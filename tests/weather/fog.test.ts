@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -21,15 +21,34 @@ afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(s
 const seen = (tau: number) => Math.exp(-tau)
 
 describe('height fog', () => {
-  it('gives volcanic nights denser mist and warm light', () => {
+  it('keeps volcanic nights calm with warm light (#683)', () => {
     applyPlanet('volcanic', 4, { source: 'preset' })
     try {
       updateFogLighting(0)
       const day = hazeNow().density
       updateFogLighting(1)
       expect(hazeNow().density).toBeGreaterThan(day)
+      expect(hazeNow().density).toBeLessThanOrEqual(day * 3.0)
       expect(fogLighting.scatter.x).toBeGreaterThan(fogLighting.scatter.z)
       expect(fogLighting.scatter.z).toBeGreaterThan(0)
+    } finally {
+      updateFogLighting(0)
+    }
+  })
+
+  it('preserves dark-smoke night tint luminance on Obsidian without changing bright-tint worlds (#666)', () => {
+    try {
+      applyPlanet('alpine', 1, { source: 'preset' })
+      updateFogLighting(1)
+      const alpineMax = Math.max(fogLighting.scatter.x, fogLighting.scatter.y, fogLighting.scatter.z)
+      expect(alpineMax).toBeCloseTo(0.024, 6)
+
+      applyPlanet('obsidian', 1, { source: 'preset' })
+      updateFogLighting(1)
+      const obsMax = Math.max(fogLighting.scatter.x, fogLighting.scatter.y, fogLighting.scatter.z)
+      // Obsidian's dark slate-indigo smoke tint (max 0.48) stays restrained instead of re-normalizing to 1.0.
+      expect(obsMax).toBeCloseTo(0.024 * 0.48, 6)
+      expect(obsMax).toBeLessThan(alpineMax * 0.6)
     } finally {
       updateFogLighting(0)
     }
@@ -55,8 +74,10 @@ describe('height fog', () => {
       if (params.get('world.atmosphere')?.value === 0) expect(h.density).toBe(0)
       else {
         expect(PLANET_WEATHER[p.id], p.id).toBeDefined()
-        // Plainly visible: at most two thirds of a shore 1 km away shows through.
-        expect(seen(hazeDepth(h, new Vector3(0, 3, 0), new Vector3(1000, 3, 0))), p.id).toBeLessThan(0.67)
+        expect(h.density, p.id).toBeGreaterThan(0)
+        // Dry lava worlds stay crisper than humid biomes (Obsidian ~0.86, Volcanic ~0.74 at 1 km); humid worlds stay below 0.67 (#683).
+        const maxSeen = p.id === 'obsidian' ? 0.9 : p.id === 'volcanic' ? 0.78 : 0.67
+        expect(seen(hazeDepth(h, new Vector3(0, 3, 0), new Vector3(1000, 3, 0))), p.id).toBeLessThan(maxSeen)
       }
     }
     expect(PLANET_WEATHER.moon['weather.hazeDensity']).toBe(0)
@@ -69,7 +90,7 @@ describe('height fog', () => {
         applyPlanet(p.id, seed, { source: 'preset' })
         params.set(storminess.def.id, 1, 'preset')
         const h = hazeNow()
-        const data = generateTerrain(seed, currentTerrainSettings())
+        const data = sharedTerrain(seed, currentTerrainSettings())
         const sampler = new HeightSampler(data)
         const v = data.layout.volcano
         const peak = sampler.heightAt(v.x, v.z)

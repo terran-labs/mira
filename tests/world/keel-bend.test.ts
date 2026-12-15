@@ -21,6 +21,7 @@ import { SHAFT_EASE_SPEED } from '../../src/world/terrain/seaShaft'
 import { SeaWake, type WakeMover } from '../../src/world/terrain/seaWake'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { waterPlantWake } from '../../shared/previewParams'
+import { plantChainContact } from '../../src/world/terrain/plantChain'
 import { sharedTerrain } from './sharedTerrain'
 
 const DT = 1 / 60
@@ -44,11 +45,9 @@ function tip(wake: SeaWake, x: number, z: number, height: number): { aside: numb
 }
 
 describe('tall sea plants under a hull (issue 533)', () => {
-  it('is a preview: off in production, on in the beta, on the registry', () => {
-    expect(waterPlantKeel.def.default).toBe(0)
-    expect(waterPlantKeel.def.betaDefault).toBe(1)
-    expect(reefSpring.def.default).toBe(0)
-    expect(reefSpring.def.betaDefault).toBe(1)
+  it('is enabled by default across channels (#680)', () => {
+    expect(waterPlantKeel.def.default).toBe(1)
+    expect(reefSpring.def.default).toBe(1)
   })
 
   it('keeps every point of a stalk under the keel, its length kept, never raised, never not finite', () => {
@@ -108,11 +107,13 @@ describe('soft reef pushes back (issue 533)', () => {
   beforeAll(async () => {
     await initPhysics()
     waterPlantWake.value = 1
+    // The soft reef's drag, as before its jointed springs (issue 710): with them on it is solid.
+    plantChainContact.value = 0
     applyPlanet('archipelago', 17)
     world = createWorld(9.81)
     reef = new BenthicReef(new T.Scene(), world, new HeightSampler(sharedTerrain(17, currentTerrainSettings())))
   })
-  afterAll(() => { reef.dispose(); world.free(); applyPlanet('volcanic', 1); reefSpring.value = reefSpring.def.default })
+  afterAll(() => { reef.dispose(); world.free(); applyPlanet('volcanic', 1); reefSpring.value = reefSpring.def.default; plantChainContact.value = plantChainContact.def.default })
 
   type Soft = { x: number; y: number; z: number; height: number; reach: number; slot: number; mesh: { count: number } }
   const softForms = (): Soft[] => (reef as unknown as { soft: Soft[][] }).soft.flat().filter(f => f.slot < f.mesh.count)

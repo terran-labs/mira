@@ -43,7 +43,11 @@ import { hazeNow } from '../../world/weather/fog'
 import { atmosphereValue } from '../../world/weather/params'
 import type { FogBanksInput } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
-import { FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, FROXEL_NO_WATER_CEIL, LAMP_ROOT, LAMP_SPREAD_KEEP, type FroxelGrid } from './froxelGrid'
+import {
+  FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_LAMP_DENSITY_CAP, FROXEL_LAMP_EMISSION_CAP,
+  FROXEL_LAMP_EYE_FADE_FAR, FROXEL_LAMP_EYE_FADE_NEAR, FROXEL_NEAR, FROXEL_NO_WATER_CEIL, LAMP_ROOT, LAMP_SPREAD_KEEP,
+  type FroxelGrid,
+} from './froxelGrid'
 import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 export type { FroxelSunInputs } from './froxelSun'
@@ -107,7 +111,7 @@ export class FroxelFogNode extends Node {
     haze: uniform(new Vector4(0, 1 / 70, 0, 0)), // density, 1 / height, sea, valley slope
     curve: uniform(new Vector4(0, 1e6, 0, 0)), // 1 / R, R, maxLampDist, 0
     weatherCam: uniform(new Vector4(0, 1, 0, 0)), // startHeight, exp(-startHeight), 0, 0
-    gain: uniform(1), forward: uniform(0.5),
+    gain: uniform(1), forward: uniform(0.25),
     lampCount: uniform(0),
   }
   private readonly lampPlace = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
@@ -251,8 +255,9 @@ export class FroxelFogNode extends Node {
         }
         // Analytic headlight cones evaluated at the unjittered slab centre so Halton depth jitter
         // never hops across a stationary/slow cone wall and trips history discard into strobing (#508).
-        const light = vec3(0).toVar()
-        If(u.lampCount.greaterThan(0.5).and(centre.lessThan(u.curve.z)).and(lampDensity.greaterThan(1e-7)), () => {
+        const emission = vec3(0).toVar()
+        If(u.lampCount.greaterThan(0.5).and(centre.greaterThan(FROXEL_LAMP_EYE_FADE_NEAR)).and(centre.lessThan(u.curve.z)).and(lampDensity.greaterThan(1e-7)), () => {
+          const light = vec3(0).toVar()
           const lampWorld = unbendAt(centre).toVar()
           const toEye = direction.negate().toVar()
           Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
@@ -289,10 +294,16 @@ export class FroxelFogNode extends Node {
               })
             })
           })
+          // Saturate mist density, ease beams away near the camera lens, and soft-cap summed lamp
+          // radiance per cell so dense fog banks and oncoming headlights cannot white out (#673).
+          const effectiveDensity = float(FROXEL_LAMP_DENSITY_CAP).mul(float(1).sub(exp(lampDensity.negate().mul(1 / FROXEL_LAMP_DENSITY_CAP))))
+          const eyeFade = smoothstep(float(FROXEL_LAMP_EYE_FADE_NEAR), float(FROXEL_LAMP_EYE_FADE_FAR), centre)
+          const rawLamp = light.mul(effectiveDensity).mul(u.gain).mul(eyeFade).toVar()
+          const lampLum = dot(rawLamp, vec3(0.2126, 0.7152, 0.0722))
+          emission.assign(rawLamp.div(float(1).add(lampLum.mul(1 / FROXEL_LAMP_EMISSION_CAP))))
         })
-        let emission: N = light.mul(lampDensity).mul(u.gain)
         if (this.sun) {
-          emission = emission.add(this.sun.scattering(world, direction, sigma.mul(this.reachWeight(centre)), extra, centre.mul(LOG_SPAN / g.slices)))
+          emission.addAssign(this.sun.scattering(world, direction, sigma.mul(this.reachWeight(centre)), extra, centre.mul(LOG_SPAN / g.slices)))
         }
         const fresh: N = vec4(emission, sigma).toVar()
         out.assign(fresh)

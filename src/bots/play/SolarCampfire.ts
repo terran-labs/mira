@@ -24,10 +24,10 @@ import {
   type CampfireGhostStory,
 } from './campfireStories'
 
-/** Nominal campfire circle radius around the Leviathan centre, metres (clears deployed 3x3 wings + bot half-length). */
-export const CAMPFIRE_RADIUS = 12.5
-/** Keep-out radius around the Leviathan during approach so bots arc cleanly around the canopy. */
-export const CAMPFIRE_KEEP_OUT = 9.5
+/** Nominal campfire circle radius around the Leviathan centre, metres (clears deployed 3x3 wings + Hovercraft half-length + drift, #695). */
+export const CAMPFIRE_RADIUS = 13.5
+/** Keep-out radius around the Leviathan during approach and station-keeping so bots stay clear of the canopy. */
+export const CAMPFIRE_KEEP_OUT = 11.0
 /** Maximum distance from a deployed Leviathan within which free bots join the campfire, metres. */
 export const CAMPFIRE_RANGE = 160
 /** Maximum bots gathered in one campfire circle. */
@@ -111,6 +111,7 @@ interface CampfireMember {
   phase: MemberPhase
   hooked: boolean
   fired: boolean
+  releasedMiss: boolean
   attempts: number
   fireAt: number
 }
@@ -534,6 +535,7 @@ export class SolarCampfireDirector {
       phase: 'approach',
       hooked: false,
       fired: false,
+      releasedMiss: false,
       attempts: 0,
       fireAt: -Infinity,
     }
@@ -622,7 +624,7 @@ export class SolarCampfireDirector {
         }
 
         // Hold calmly at the campfire circle slot during both 'hook' and 'charge'.
-        this.holdAtSlot(member, sx, sz, isJet, isHover, goal, input, dt)
+        this.holdAtSlot(member, sx, sz, lx, lz, isJet, isHover, goal, input, dt)
 
         if (member.phase === 'hook') {
           hookElapsed += dt
@@ -642,6 +644,7 @@ export class SolarCampfireDirector {
           }
           if (!member.fired) {
             member.fired = true
+            member.releasedMiss = false
             member.fireAt = hookElapsed
             member.attempts++
             member.gear.fire(session.hostVehicle)
@@ -649,12 +652,21 @@ export class SolarCampfireDirector {
           }
           // Disarm active reel as soon as the hook leaves the launcher so zero pull applies on attach.
           member.gear.slack?.(session.hostVehicle) ?? member.gear.hold(session.hostVehicle)
+          const sinceFire = hookElapsed - member.fireAt
           if (!member.gear.flying()) {
-            const sinceFire = hookElapsed - member.fireAt
+            // If the hook missed the host vehicle and anchored onto terrain or a prop, sever the
+            // stray cord immediately so it never hangs across the sky and `Bungee.mine` is free
+            // for the retry (#693). Wait 0.08 s after `fire()` so `Bungee.fixedUpdate` has launched.
+            if (sinceFire >= 0.08 && !member.releasedMiss) {
+              member.releasedMiss = true
+              member.gear.release(session.hostVehicle)
+            }
             if (member.attempts < 2 && sinceFire >= RETRY_AT_S) {
               member.fired = false
+              member.releasedMiss = false
             } else if (sinceFire >= HOOK_WAIT_S && member.attempts >= 2) {
-              // Give up firing additional hooks, stay chilling in the campfire circle.
+              // Give up firing additional hooks, ensure no stray cord remains, and stay in the circle.
+              member.gear.release(session.hostVehicle)
               member.phase = 'charge'
             }
           }
@@ -686,6 +698,8 @@ export class SolarCampfireDirector {
     member: CampfireMember,
     sx: number,
     sz: number,
+    lx: number,
+    lz: number,
     isJet: boolean,
     isHover: boolean,
     goal: DriveGoal,
@@ -693,11 +707,14 @@ export class SolarCampfireDirector {
     dt: number,
   ): void {
     if (isJet || isHover) {
+      const p = member.vehicle.body.translation()
+      const dHost = Math.hypot(p.x - lx, p.z - lz)
+      const tooClose = isHover && dHost < CAMPFIRE_KEEP_OUT
       goal.x = sx
       goal.z = sz
-      goal.speed = 6
-      goal.stopWithin = isJet ? 3.0 : 2.5
-      goal.noReverse = true
+      goal.speed = tooClose ? 8 : 6
+      goal.stopWithin = tooClose ? 1.5 : isJet ? 3.0 : 2.2
+      goal.noReverse = !tooClose
       goal.special = false
       goal.keepWings = false
       goal.tow = false

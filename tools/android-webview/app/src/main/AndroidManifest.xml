@@ -9,6 +9,7 @@
         <meta-data android:name="com.android.app.gamemode.battery.enabled" android:value="true" />
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
         <activity android:name="cc.mira.app.MainActivity" android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
             <intent-filter>
@@ -16,5 +17,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name="cc.mira.app.ShotClipboardProvider" android:authorities="${applicationId}.shot-clipboard"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

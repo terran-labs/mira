@@ -3,7 +3,7 @@ import { RAPIER } from '../../core/physics'
 import { sampleMushroomBend } from './mushroomBend'
 import type { GrottoContactProfile } from './grottoShapes'
 
-export type MushroomProfile = Pick<GrottoContactProfile, 'foot' | 'mid' | 'neck' | 'capHull'>
+export type MushroomProfile = Pick<GrottoContactProfile, 'foot' | 'mid' | 'neck' | 'capHull'> & Partial<Pick<GrottoContactProfile, 'capWedges' | 'capWedgeIndices'>>
 export interface MushroomContact {
   height: number; stem: number; cap: number; scale: number; neckHeight: number
   profile?: MushroomProfile; horizontalScale?: number; verticalScale?: number; yaw?: number
@@ -36,8 +36,59 @@ function transform(m: MushroomContact, x: number, y: number, z: number, out: THR
   return out.set(h * (x * cos + z * sin), y * (m.verticalScale ?? m.scale), h * (z * cos - x * sin))
 }
 
-/** Two overlapping capsules and a convex crown; young plants yield at the stem and
- * cap, with just a solid, rounded foot. Each collider count is independent of LOD. */
+/** The first collider of the cap; the stem's two capsules come before it. */
+export const MUSHROOM_CAP_COLLIDER = 2
+/** How many of `body`'s colliders make the cap: all after the stem but a young plant's foot. */
+export const mushroomCapColliders = (body: RAPIER.RigidBody, m: MushroomContact) =>
+  body.numColliders() - MUSHROOM_CAP_COLLIDER - (smallMushroom(m) ? 1 : 0)
+
+function capShape(m: MushroomContact, points: Float32Array, capY: number, indices?: Uint32Array) {
+  const hull = new Float32Array(points.length)
+  for (let i = 0; i < points.length; i += 3) {
+    transform(m, points[i], points[i+1], points[i+2], centre)
+    hull[i] = centre.x; hull[i+1] = centre.y - capY; hull[i+2] = centre.z
+  }
+  // The pose (yaw and scale) is affine, so a convex mesh stays convex: Rapier takes its faces as
+  // given rather than computing the hull while the cap wakes in play. A hull if it ever refuses.
+  return (indices && RAPIER.ColliderDesc.convexMesh(hull, indices)) || RAPIER.ColliderDesc.convexHull(hull)
+}
+
+/** A sphere around every piece of a cap, in the frame its pieces share (about the cap's origin). */
+export interface CapBounds { x: number; y: number; z: number; r: number }
+
+/**
+ * The sphere that holds all of a cap's pieces, for a cheap reject before querying each piece
+ * (issue 625: a cap is 16 pieces, so a chassis near a mushroom but clear of its cap must not
+ * pay 16 narrow-phase queries). Built from the same points as `mushroomColliders`' pieces.
+ */
+export function mushroomCapBounds(m: MushroomContact): CapBounds {
+  const capHalf = (m.height - m.neckHeight) / 2, capY = m.neckHeight + capHalf
+  const sets = m.profile?.capWedges?.length ? m.profile.capWedges : m.profile ? [m.profile.capHull] : []
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
+  for (const points of sets) for (let i = 0; i < points.length; i += 3) {
+    transform(m, points[i], points[i+1], points[i+2], centre)
+    const y = centre.y - capY
+    minX = Math.min(minX, centre.x); maxX = Math.max(maxX, centre.x)
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+    minZ = Math.min(minZ, centre.z); maxZ = Math.max(maxZ, centre.z)
+  }
+  // No profile: the rounded cylinder of radius m.cap and half height capHalf.
+  if (!(maxX >= minX)) return { x: 0, y: 0, z: 0, r: Math.hypot(m.cap, capHalf) }
+  const x = (minX + maxX) / 2, y = (minY + maxY) / 2, z = (minZ + maxZ) / 2
+  let r = 0
+  for (const points of sets) for (let i = 0; i < points.length; i += 3) {
+    transform(m, points[i], points[i+1], points[i+2], centre)
+    r = Math.max(r, Math.hypot(centre.x - x, centre.y - capY - y, centre.z - z))
+  }
+  return { x, y, z, r }
+}
+
+/**
+ * Two overlapping capsules and the crown: one convex piece per sector of the drawn cap, so the
+ * collider follows its dome and wandering rim (issue 625); young plants yield at the stem and
+ * cap, with just a solid, rounded foot. Each collider count is independent of LOD. The cap's
+ * pieces are colliders MUSHROOM_CAP_COLLIDER on, all posed as one rigid cap.
+ */
 export function mushroomColliders(m: MushroomContact): RAPIER.ColliderDesc[] {
   const soft = smallMushroom(m)
   const shapes: RAPIER.ColliderDesc[] = []
@@ -52,18 +103,17 @@ export function mushroomColliders(m: MushroomContact): RAPIER.ColliderDesc[] {
     a.copy(b)
   }
   const capHalf = (m.height - m.neckHeight) / 2, capY = m.neckHeight + capHalf
-  let cap: RAPIER.ColliderDesc | null = null
-  if (m.profile) {
-    const points = m.profile.capHull, hull = new Float32Array(points.length)
-    for (let i = 0; i < points.length; i += 3) {
-      transform(m, points[i], points[i+1], points[i+2], centre)
-      hull[i] = centre.x; hull[i+1] = centre.y - capY; hull[i+2] = centre.z
-    }
-    cap = RAPIER.ColliderDesc.convexHull(hull)
+  const pieces: RAPIER.ColliderDesc[] = []
+  const wedges = m.profile?.capWedges
+  const wedgeIndices = m.profile?.capWedgeIndices
+  if (wedges) wedges.forEach((w, i) => { const d = capShape(m, w, capY, wedgeIndices?.[i]); if (d) pieces.push(d) })
+  if (!pieces.length && m.profile) { const d = capShape(m, m.profile.capHull, capY); if (d) pieces.push(d) }
+  if (!pieces.length) {
+    const round = Math.min(capHalf * .75, m.cap * .45)
+    pieces.push(RAPIER.ColliderDesc.roundCylinder(capHalf - round, m.cap - round, round))
   }
-  const round = Math.min(capHalf * .75, m.cap * .45)
-  shapes.push((cap ?? RAPIER.ColliderDesc.roundCylinder(capHalf - round, m.cap - round, round))
-    .setTranslation(0, capY, 0).setSensor(soft))
+  // Every piece shares one origin, so the bend poses them all as one rigid cap.
+  for (const piece of pieces) shapes.push(piece.setTranslation(0, capY, 0).setSensor(soft))
   if (soft) {
     restPoint(m, 0, a)
     shapes.push(RAPIER.ColliderDesc.ball(Math.min(m.stem, m.neckHeight / 4)).setTranslation(a.x, a.y, a.z))
@@ -90,9 +140,14 @@ export function bendMushroomColliders(body: RAPIER.RigidBody, m: MushroomContact
   sampleMushroomBend(m.neckHeight, angle, 1, sample)
   const half = (m.height - m.neckHeight) / 2
   const offset = sample.offset + half * Math.sin(angle)
-  const cap = body.collider(2)
-  cap.setTranslationWrtParent(centre.set(dx * offset, sample.height + half * Math.cos(angle), dz * offset))
-  cap.setRotationWrtParent(turn.setFromAxisAngle(axis, angle))
+  centre.set(dx * offset, sample.height + half * Math.cos(angle), dz * offset)
+  turn.setFromAxisAngle(axis, angle)
+  const pieces = mushroomCapColliders(body, m)
+  for (let i = 0; i < pieces; i++) {
+    const cap = body.collider(MUSHROOM_CAP_COLLIDER + i)
+    cap.setTranslationWrtParent(centre)
+    cap.setRotationWrtParent(turn)
+  }
 }
 
 /**

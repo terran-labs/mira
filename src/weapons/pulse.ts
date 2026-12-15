@@ -185,6 +185,49 @@ export function ringEdges(game: Game): { look: RingEdges; release(): void } {
   return sharedLook(game, 'ring edges', () => new RingEdges(game))
 }
 
+/**
+ * Shared instanced additive pulse/glow material for ImpactPulses (ring & glow) and GroundGlow
+ * so all three compile byte-identical WGSL and share one native WebGPU pipeline (#151, #445).
+ */
+export function createPulseGlowMaterial(kind: 'ring' | 'glow', name?: string): THREE.MeshBasicNodeMaterial {
+  const p: N = uv().mul(2).sub(1)
+  // Parameterize ring vs glow by uniform so ring, impact light, and firework ground glow share one GPU pipeline.
+  const isGlowU = uniform(kind === 'glow' ? 1 : 0)
+  const opScaleU = uniform(kind === 'glow' ? 1 : 0.65)
+  // Guard 10-wave-sine waterHalfWeight, sqrt, and pow behind unit disc radius squared (skips 21.5% corners + inactive water half).
+  const sw: N = Fn(() => {
+    const out = float(0).toVar()
+    const pv = p.toVar()
+    const rSq = pv.dot(pv).toVar()
+    If(rSq.lessThan(1), () => {
+      const w = waterHalfWeight(positionWorld, 'auto').toVar()
+      If(w.greaterThan(0.001), () => {
+        const r = rSq.sqrt().toVar()
+        const inv = float(1).sub(r).toVar()
+        If(isGlowU.greaterThan(0.5), () => {
+          out.assign(inv.pow(2.2).mul(w))
+        }).Else(() => {
+          const band = max(float(0), float(1).sub(r.sub(0.74).abs().mul(5))).toVar()
+          out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)).mul(w))
+        })
+      })
+    })
+    return out
+  })().toVar()
+  const m = new THREE.MeshBasicNodeMaterial({
+    name: name ?? (kind === 'glow' ? 'gear impact light' : 'gear impact ring'),
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+  })
+  m.colorNode = sw.mul(hotExposureNode())
+  m.opacityNode = sw.mul(opScaleU)
+  m.blending = THREE.AdditiveBlending
+  m.fog = false
+  m.polygonOffset = true
+  m.polygonOffsetFactor = -2
+  m.polygonOffsetUnits = -2
+  return m
+}
+
 /** A bounded pool; a busy scene replaces the oldest ring instead of allocating more. */
 export class ImpactPulses {
   private readonly geometry = new THREE.PlaneGeometry(2, 2)
@@ -206,43 +249,7 @@ export class ImpactPulses {
   private readonly edgeFirst: number = -1
 
   constructor(private readonly game: Game, private readonly kind: 'ring' | 'glow' = 'ring') {
-    const p: N = uv().mul(2).sub(1)
-    // Parameterize ring vs glow by uniform so both ImpactPulses variants share one compiled GPU pipeline.
-    const isGlowU = uniform(kind === 'glow' ? 1 : 0)
-    const opScaleU = uniform(kind === 'glow' ? 1 : 0.65)
-    // Guard 10-wave-sine waterHalfWeight, sqrt, and pow behind unit disc radius squared (skips 21.5% corners + inactive water half).
-    const shapeFor = (half: 'near' | 'far' | 'auto') => Fn(() => {
-      const out = float(0).toVar()
-      const pv = p.toVar()
-      const rSq = pv.dot(pv).toVar()
-      If(rSq.lessThan(1), () => {
-        const w = waterHalfWeight(positionWorld, half).toVar()
-        If(w.greaterThan(0.001), () => {
-          const r = rSq.sqrt().toVar()
-          const inv = float(1).sub(r).toVar()
-          If(isGlowU.greaterThan(0.5), () => {
-            out.assign(inv.pow(2.2).mul(w))
-          }).Else(() => {
-            const band = max(float(0), float(1).sub(r.sub(0.74).abs().mul(5))).toVar()
-            out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)).mul(w))
-          })
-        })
-      })
-      return out
-    })().toVar()
-    const makeMaterial = (half: 'near' | 'far' | 'auto') => {
-      const m = new THREE.MeshBasicNodeMaterial({
-        name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
-        transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
-      })
-      const sw: N = shapeFor(half)
-      m.colorNode = sw.mul(hotExposureNode())
-      m.opacityNode = sw.mul(opScaleU)
-      m.blending = THREE.AdditiveBlending
-      m.fog = false
-      return m
-    }
-    this.material = makeMaterial('auto')
+    this.material = createPulseGlowMaterial(kind)
     this.beyondMaterial = this.material
     this.mesh = new THREE.InstancedMesh(this.geometry, this.material, CAPACITY)
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)

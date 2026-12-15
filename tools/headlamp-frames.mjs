@@ -208,9 +208,9 @@ for (const viewport of sizes) for (const vehicle of vehicles) {
   await page.waitForTimeout(2500); await take('night-cockpit')
   await page.evaluate((mode) => window.mira.params.set('camera.mode', mode), mode)
   // Sealed in the Zorb: lamps dark, nothing left glowing outside the ball.
-  await phase(page, 'zorb'); await page.keyboard.press('KeyX'); await page.waitForTimeout(2500); await pose(page, 'close'); await take('night-zorb')
+  await phase(page, 'zorb'); await page.keyboard.press('KeyZ'); await page.waitForTimeout(2500); await pose(page, 'close'); await take('night-zorb')
   report.zorbed = { ...report.zorbed, [key]: await page.evaluate(() => !!window.mira.player.zorbed) }
-  await page.keyboard.press('KeyX'); await page.waitForTimeout(3500)
+  await page.keyboard.press('KeyZ'); await page.waitForTimeout(3500)
   await phase(page, 'lamps off and on'); await pose(page, 'close')
   await set(page, 'light.headlights', false); await page.waitForTimeout(1200); await set(page, 'light.headlights', true); await page.waitForTimeout(1200)
   await phase(page, 'night, preview off'); await set(page, 'light.headlampOptics', 0); await page.waitForTimeout(1200); await pose(page, 'close'); await take('night-old')

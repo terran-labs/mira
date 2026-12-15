@@ -60,7 +60,7 @@ function slipDegOf(v: { x: number; z: number }, q: { x: number; y: number; z: nu
 }
 
 async function runDrift(
-  build: (bed: Awaited<ReturnType<typeof makeBed>>) => MiraBuggy | Omega | Hovercraft,
+  build: (bed: Awaited<ReturnType<typeof makeBed>>) => MiraBuggy | Cyber | Omega | Hovercraft,
   cruiseSpeed: number,
   holdSec: number,
 ) {
@@ -138,7 +138,8 @@ describe('high-speed e-brake drift stability across all vehicles (#473)', () => 
     expect(tap.endYaw).toBeLessThan(95)
     expect(tap.maxSlip).toBeLessThan(80)
     expect(tap.endYaw - tap.relYaw).toBeLessThan(30)
-    expect(tap.minUp).toBeGreaterThan(0.95)
+    // Graduated hover.maglevFeel (#570 Stage 3) banks expressively up to its 24 deg soft stop (~0.914) without rolling over.
+    expect(tap.minUp).toBeGreaterThan(0.85)
 
     // Even a sustained 0.8 s brake+throttle+turn hold at 28 m/s never whips 180-230°.
     const hold = await runDrift(
@@ -147,7 +148,7 @@ describe('high-speed e-brake drift stability across all vehicles (#473)', () => 
       0.8,
     )
     expect(hold.endYaw).toBeLessThan(145)
-    expect(hold.minUp).toBeGreaterThan(0.95)
+    expect(hold.minUp).toBeGreaterThan(0.85)
   })
 })
 

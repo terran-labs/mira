@@ -12,7 +12,7 @@ import { Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { applyWaterQuery } from './params'
-import type { Vehicle, VehicleObjectEvents } from '../../vehicles/Vehicle'
+import type { LiquidTransitionFx, Vehicle, VehicleObjectEvents } from '../../vehicles/Vehicle'
 import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { Ripples, rippleField, waterRipples } from './ripples'
@@ -34,6 +34,7 @@ import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
 import { AbyssalFauna, type FaunaStimulus } from './AbyssalFauna'
 import { liquidDaylight } from './daylight'
+import { updateDirectWaterSubject } from './directOptics'
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
 const HOVER_REACH=6,JET_REACH=5,INV_HOVER_REACH=1/HOVER_REACH,INV_JET_REACH=1/JET_REACH
@@ -80,7 +81,8 @@ export class WaterEffects implements System {
   private serial=0
   private point=new Vector3()
   private velocity=new Vector3()
-  private readonly shape:{ball:number;air:'cushion'|'downwash'|null;near:number;beam:number;mass:number;under:number;height:number}={ball:0,air:null,near:0,beam:1,mass:30,under:-1,height:1}
+  private readonly transitionFx: LiquidTransitionFx = { vent: 0, plunge: 0, seq: 0 }
+  private readonly shape:{ball:number;air:'cushion'|'downwash'|null;near:number;beam:number;mass:number;under:number;height:number;transitionVent:number;transitionPlunge:number;transitionSeq:number}={ball:0,air:null,near:0,beam:1,mass:30,under:-1,height:1,transitionVent:0,transitionPlunge:0,transitionSeq:0}
   constructor(private game:Game,private terrain:Terrain,private slot:PlayerSlot,private bots:{readonly vehicles:readonly Vehicle[]}){
     this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');this.vehicleFx=new VehicleLiquidFx(terrain,this.spray);
     // Idle spray is hidden (Spray.settleDrawn): the gear warm-up exposes only the active world's
@@ -209,7 +211,7 @@ export class WaterEffects implements System {
           }
           if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
           this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
-          this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=this.vehicleFx.halfBeam(v);this.shape.mass=v.mass
+          this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=this.vehicleFx.halfBeam(v);this.shape.mass=v.mass;this.shape.transitionVent=0;this.shape.transitionPlunge=0;this.shape.transitionSeq=0
           let id=existingId;if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
           if((kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,presence,dt,this.shape,false,crossing))this.vehicleFx.stats.entrySplashes++
           if(kind==='water'){
@@ -281,6 +283,15 @@ export class WaterEffects implements System {
         // Half the craft's beam from its own wheels or colliders, not a fixed figure (issue 498).
         this.shape.beam=hover?Math.max(1.6,this.vehicleFx.halfBeam(v)):this.vehicleFx.halfBeam(v) + (v.object.userData?.repulsorLoad ?? 0) * .5
         this.shape.mass=v.mass
+        if(kind==='water'&&!v.zorbed&&v.liquidTransitionFx(this.transitionFx)){
+          this.shape.transitionVent=this.transitionFx.vent
+          this.shape.transitionPlunge=this.transitionFx.plunge
+          this.shape.transitionSeq=this.transitionFx.seq
+        }else{
+          this.shape.transitionVent=0
+          this.shape.transitionPlunge=0
+          this.shape.transitionSeq=0
+        }
         const fraction=submergedFraction(bottom,top,surface)*presence
         let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
         if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
@@ -298,6 +309,7 @@ export class WaterEffects implements System {
         }
       }
     }
+    updateDirectWaterSubject(this.player, game.renderer, camPos, size, terrain, playerWaterSurface)
     this.ripples.update(dt,camPos.x,camPos.z)
     const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
     const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
@@ -411,7 +423,8 @@ export class WaterEffects implements System {
     }
   }
   private sortedFrame=-1
-  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered();this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
+  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
+  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
   prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))

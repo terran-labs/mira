@@ -4,6 +4,7 @@ import { Builder, COLLAR, GROUND_Y, PETAL, type Leg, type Mat } from './shapes'
 import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
 import { pickEnergyTint } from '../effects/energyTint'
+import { markRideInterior } from '../effects/rideVisibility'
 
 import { isSharedGeometry, markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
 
@@ -17,6 +18,29 @@ const ease = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
 const INV_GEAR_OPEN = 1 / .3
 const INV_GEAR_SWING = 1 / .6
 const INV_GEAR_EXTEND = 1 / .4
+
+/** Build a thin closed FrontSide shell (outer + inset reversed inner) so open nozzle petals need no DoubleSide material (#151). */
+function twoSidedShell(outer: THREE.BufferGeometry, inset = 0.004): THREE.BufferGeometry {
+  outer.computeVertexNormals()
+  const inner = outer.clone()
+  const pos = inner.attributes.position, norm = inner.attributes.normal
+  for (let i = 0; i < pos.count; i++) {
+    pos.setXYZ(i, pos.getX(i) - norm.getX(i) * inset, pos.getY(i) - norm.getY(i) * inset, pos.getZ(i) - norm.getZ(i) * inset)
+  }
+  const idx = inner.index
+  if (idx) {
+    for (let i = 0; i < idx.count; i += 3) {
+      const b = idx.getX(i + 1)
+      idx.setX(i + 1, idx.getX(i + 2))
+      idx.setX(i + 2, b)
+    }
+  }
+  inner.computeVertexNormals()
+  const merged = mergeGeometries([outer, inner], false)
+  outer.dispose()
+  inner.dispose()
+  return merged!
+}
 
 interface CachedOptimizedMesh {
   geometry: THREE.BufferGeometry
@@ -143,7 +167,6 @@ export class NextJet {
   readonly thruster = new THREE.Group()
   /** Current deflection: x is pitch, y is yaw, in radians. */
   readonly vector = new THREE.Vector2()
-  private petal?: THREE.MeshStandardMaterial
   private readonly vanes: { group: THREE.Group; axis: 'x' | 'y'; sign: number }[] = []
   /** A gimballed collar on each boom thruster's lip, and which side of the jet it is on. */
   private readonly pods: { group: THREE.Group; side: number }[] = []
@@ -201,14 +224,14 @@ export class NextJet {
       // toward the exit; the top and bottom pair hinge for pitch, the side pair for yaw.
       const { y, z, halfWidth, halfHeight } = template.gimbal, length = PETAL.length, arc = 82 * Math.PI / 180
       this.thruster.position.set(0, y, z); this.object.add(this.thruster)
-      this.petal = (this.materials.chrome as THREE.MeshStandardMaterial).clone(); this.petal.side = THREE.DoubleSide
       const petal = (centre: number, px: number, py: number, axis: 'x' | 'y') => {
         const group = new THREE.Group(); group.position.set(px, py, 0); this.thruster.add(group)
         // A slice of a cone, opened out along +Z from the lip and shaped to the nozzle's outline.
-        const g = this.own(new THREE.CylinderGeometry(PETAL.exit, 1, length, Math.max(4, Math.round(10 * this.detail)), 1, true, centre - arc / 2, arc))
-        g.rotateX(Math.PI / 2); g.translate(0, 0, length / 2); g.scale(halfWidth, halfHeight, 1); g.translate(-px, -py, 0)
+        const raw = new THREE.CylinderGeometry(PETAL.exit, 1, length, Math.max(4, Math.round(10 * this.detail)), 1, true, centre - arc / 2, arc)
+        raw.rotateX(Math.PI / 2); raw.translate(0, 0, length / 2); raw.scale(halfWidth, halfHeight, 1); raw.translate(-px, -py, 0)
+        const g = this.own(twoSidedShell(raw))
         // Like the hull round it, a moving part takes shadows; it casts none of its own.
-        const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = false; mesh.receiveShadow = true; group.add(mesh)
+        const mesh = new THREE.Mesh(g, this.materials.chrome); mesh.castShadow = false; mesh.receiveShadow = true; group.add(mesh)
         this.vanes.push({ group, axis, sign: 0 })
       }
       petal(Math.PI, 0, halfHeight, 'x'); petal(0, 0, -halfHeight, 'x'); petal(Math.PI / 2, halfWidth, 0, 'y'); petal(Math.PI * 1.5, -halfWidth, 0, 'y')
@@ -217,9 +240,10 @@ export class NextJet {
       for (const n of this.nozzles) {
         if (Math.abs(n.x) < .01) continue
         const group = new THREE.Group(); group.position.set(n.x, n.y, n.z); this.object.add(group)
-        const g = this.own(new THREE.CylinderGeometry(n.r * COLLAR.exit, n.r * 1.05, COLLAR.reach + .015, Math.max(6, Math.round(14 * this.detail)), 1, true))
-        g.rotateX(Math.PI / 2); g.translate(0, 0, (COLLAR.reach - .015) / 2)
-        const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = false; mesh.receiveShadow = true; group.add(mesh)
+        const raw = new THREE.CylinderGeometry(n.r * COLLAR.exit, n.r * 1.05, COLLAR.reach + .015, Math.max(6, Math.round(14 * this.detail)), 1, true)
+        raw.rotateX(Math.PI / 2); raw.translate(0, 0, (COLLAR.reach - .015) / 2)
+        const g = this.own(twoSidedShell(raw))
+        const mesh = new THREE.Mesh(g, this.materials.chrome); mesh.castShadow = false; mesh.receiveShadow = true; group.add(mesh)
         this.pods.push({ group, side: Math.sign(n.x) })
       }
       this.setVector(0, 0)
@@ -234,12 +258,16 @@ export class NextJet {
     if (template.held) {
       // The ring's panels wear the jet's own materials, and its two moving longerons the petals'
       // chrome, so in the game each joins a draw that is already there (optimize).
-      this.tail = new TailFold(template.held, this.materials, this.petal ?? this.materials.chrome, detail, { hard: design.hard ?? false, smooth: design.smooth ?? false, flaps: o.flaps ?? false })
+      this.tail = new TailFold(template.held, this.materials, this.materials.chrome, detail, { hard: design.hard ?? false, smooth: design.smooth ?? false, flaps: o.flaps ?? false })
       this.object.add(this.tail.object)
       for (const part of [...this.tail.panels, ...this.tail.nodes]) this.own(part.geometry)
       for (const f of this.tail.flaps) { this.own((f.group.children[0] as THREE.Mesh).geometry); this.flaps.push(f) }
     }
-    if (this.cockpit) this.object.userData.cockpit = true
+    if (this.cockpit) {
+      this.object.userData.cockpit = true
+      // The cockpit tub and rim fade in ride view without depth or wire: the outline is the shell's (#653).
+      markRideInterior(this.object, m => m === this.materials.trim)
+    }
     this.object.add(this.gear)
     template.legs.forEach(l => this.legs.push(this.buildLeg(l)))
     this.setGear(0)
@@ -283,6 +311,7 @@ export class NextJet {
         if (entry.mat === 'glow') { this.glowMesh = mesh; mesh.userData.glow = .8 }
         this.object.add(mesh)
       }
+      if (this.cockpit) markRideInterior(this.object, m => m === this.materials.trim)
       return
     }
     if (gearParent) body.add(this.gear)
@@ -304,6 +333,7 @@ export class NextJet {
       this.template.optimizedBody = cached
     }
     for (const o of [...body.children]) this.object.add(o)
+    if (this.cockpit) markRideInterior(this.object, m => m === this.materials.trim)
   }
   private optimized = false
 
@@ -506,6 +536,6 @@ export class NextJet {
     this.detachShowroom?.()
     this.object.traverse(o => { if (o instanceof THREE.Mesh) { if (!isSharedGeometry(o.geometry)) o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose() } })
     this.geometries.forEach(g => { if (!isSharedGeometry(g)) g.dispose() })
-    new Set(Object.values(this.materials)).forEach(m => m.dispose()); this.petal?.dispose()
+    new Set(Object.values(this.materials)).forEach(m => m.dispose())
   }
 }

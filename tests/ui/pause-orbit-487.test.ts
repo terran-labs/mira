@@ -11,6 +11,7 @@ function makeController() {
   const orbits: Array<[number, number]> = []
   const zooms: Array<[number, number, string]> = []
   const framingChanges: boolean[] = []
+  const dragChanges: boolean[] = []
   let redraws = 0
   let nextRaf = 1
   const rafs = new Map<number, () => void>()
@@ -23,6 +24,7 @@ function makeController() {
     onZoom: (dy, mode, src) => { zooms.push([dy, mode, src]); return true },
     onRedraw: () => { redraws++ },
     onFramingChange: f => framingChanges.push(f),
+    onDragChange: d => dragChanges.push(d),
     now: () => now,
     scheduleFrame: fn => { const id = nextRaf++; rafs.set(id, fn); return id },
     cancelFrame: id => { rafs.delete(id) },
@@ -49,6 +51,7 @@ function makeController() {
     orbits,
     zooms,
     framingChanges,
+    dragChanges,
     getRedraws: () => redraws,
     pendingRafs: () => rafs.size,
     flushRaf,
@@ -65,6 +68,7 @@ describe('#487 PauseOrbitController', () => {
     h.ctrl.onPointerUp(1, 1040)
     expect(h.orbits).toHaveLength(0)
     expect(h.framingChanges).toEqual([])
+    expect(h.dragChanges).toEqual([])
     expect(h.pendingRafs()).toBe(0)
     expect(h.ctrl.shouldIgnoreVeilClick(1045)).toBe(false)
   })
@@ -91,9 +95,25 @@ describe('#487 PauseOrbitController', () => {
     h.ctrl.onPointerUp(1, 1060)
     expect(h.ctrl.isFraming).toBe(false)
     expect(h.framingChanges).toEqual([true, false])
+    expect(h.dragChanges).toEqual([true, false])
     expect(h.ctrl.shouldIgnoreVeilClick(1070)).toBe(true)
     // After suppression window passes, stationary click resumes again.
     expect(h.ctrl.shouldIgnoreVeilClick(1600)).toBe(false)
+  })
+
+  it('restores the pause look on loss of focus without discarding the final camera redraw', () => {
+    const h = makeController()
+    h.ctrl.onPointerDown(1, 'touch', 0, 100, 200, 1000)
+    h.ctrl.onPointerMove(1, 130, 210, 1020)
+    h.setNow(1040)
+    h.ctrl.cancelGesture()
+    expect(h.dragChanges).toEqual([true, false])
+    expect(h.ctrl.isFraming).toBe(false)
+    expect(h.ctrl.shouldIgnoreVeilClick(1050)).toBe(true)
+    expect(h.ctrl.onPointerMove(1, 140, 210, 1060)).toBe(false)
+    h.flushRaf()
+    expect(h.getRedraws()).toBe(1)
+    expect(h.orbits).toEqual([[30, 10]])
   })
 
   it('handles wheel zoom with temporary veil fade and clean restore after scroll settles', () => {
@@ -101,6 +121,7 @@ describe('#487 PauseOrbitController', () => {
     expect(h.ctrl.onWheel(-120, 0, false, 1000)).toBe(true)
     expect(h.ctrl.isFraming).toBe(true)
     expect(h.zooms).toEqual([[-120, 0, 'wheel']])
+    expect(h.dragChanges).toEqual([])
     h.flushRaf()
     expect(h.getRedraws()).toBe(1)
 

@@ -1,6 +1,6 @@
 import { WingTipAnchors } from './wingTips'
 import * as THREE from 'three/webgpu'
-import { mergeStatic, mergedSurfaces } from './mergeStatic'
+import { markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from './mergeStatic'
 import { setRole } from './showroom'
 
 import { BUGGY_TYRE_PROFILE, BUGGY_TYRE_SEGMENTS } from './buggyTread'
@@ -80,12 +80,58 @@ function hull(sections: number[][]): THREE.BufferGeometry {
   return g
 }
 
-export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: boolean): THREE.Group {
+type DistantSurfaceKind = 'paint' | 'accent' | 'chrome' | 'lamp' | 'rubber' | 'wing'
+
+interface CachedDistantBodyTemplate {
+  /** Shared pre-folded (`wingAmount = 0`) merged geometry; never disposed by a single skin. */
+  foldedGeometry: THREE.BufferGeometry
+  /** Unfolded merged vertex positions used when a buggy deploys its flight wings at distance. */
+  basePositions: Float32Array
+  /** Indices of wing vertices inside the merged geometry. */
+  wingVertices: readonly number[]
+  /** Ordered surface kinds matching the merged `surfaceId` attribute. */
+  surfaceKinds: DistantSurfaceKind[]
+  span: number
+}
+
+const distantBodyCache: [CachedDistantBodyTemplate | undefined, CachedDistantBodyTemplate | undefined] = [undefined, undefined]
+
+function createDistantSurfaceMaterial(kind: DistantSurfaceKind, body: THREE.Color, accent: THREE.Color): THREE.MeshStandardMaterial {
+  if (kind === 'paint') {
+    const m = setRole(new THREE.MeshStandardMaterial({ color: body }), 'paint')
+    m.color = body
+    return m
+  }
+  if (kind === 'accent') {
+    const m = setRole(new THREE.MeshStandardMaterial({ color: accent }), 'accent')
+    m.color = accent
+    return m
+  }
+  if (kind === 'chrome') return setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome')
+  if (kind === 'lamp') return setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp')
+  if (kind === 'rubber') {
+    // Distant LOD2 wheels (> 30-60 m away) where tyre tread bump is sub-pixel: tag as trim with
+    // noScales so farBody merges into the shared merged16|p showroom pipeline instead of compiling
+    // a dedicated unpooled tyre-bump variant (#151).
+    const m = setRole(new THREE.MeshStandardMaterial({ color: 0x171b20, roughness: 0.92 }), 'trim')
+    m.userData.noScales = true
+    return m
+  }
+  const m = setRole(new THREE.MeshStandardMaterial({ color: accent }), 'accent')
+  m.name = 'Buggy flight wing'
+  m.color = accent
+  return m
+}
+
+function getDistantBodyTemplate(far: boolean): CachedDistantBodyTemplate {
+  const slot = far ? 1 : 0
+  const cached = distantBodyCache[slot]
+  if (cached) return cached
+
   const root = new THREE.Group()
-  const paint = setRole(new THREE.MeshStandardMaterial({ color: body }), 'paint')
-  const stripe = setRole(new THREE.MeshStandardMaterial({ color: accent }), 'accent')
-  // Keep Color identities live through mergeStatic, just like the imported near body.
-  paint.color = body; stripe.color = accent
+  const tag = (m: THREE.MeshStandardMaterial, kind: DistantSurfaceKind) => { m.userData.distantKind = kind; return m }
+  const paint = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xffffff }), 'paint'), 'paint')
+  const stripe = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xffffff }), 'accent'), 'accent')
   const add = (geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial) => {
     const m = new THREE.Mesh(geometry, material); m.castShadow = m.receiveShadow = true; root.add(m); return m
   }
@@ -98,22 +144,22 @@ export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: bo
   // At distance the energy canopy is a solid accent silhouette, sharing the body's draw.
   add(hull([[-.83, .16, .67, .75], [-.4, .48, .67, 1.03], [.5, .49, .7, 1.05], [.9, .22, .7, .78]]), stripe)
   if (!far) {
-    const chrome = setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome')
+    const chrome = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome'), 'chrome')
+    const lamp = tag(setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp'), 'lamp')
     for (const side of [-1, 1]) {
       add(new THREE.BoxGeometry(.22, .18, .1).translate(side * .62, .35, -1.7), chrome)
-      add(new THREE.BoxGeometry(.34, .045, .035).translate(side * .48, .53, 1.88),
-        setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp'))
+      add(new THREE.BoxGeometry(.34, .045, .035).translate(side * .48, .53, 1.88), lamp)
     }
   } else {
-    const rubber = setRole(new THREE.MeshStandardMaterial({ color: 0x171b20 }), 'tyre')
+    const rubber = tag(setRole(new THREE.MeshStandardMaterial({ color: 0x171b20, roughness: 0.92 }), 'trim'), 'rubber')
+    rubber.userData.noScales = true
     for (const x of [-1.1, 1.1]) for (const z of [-1.3, 1.3]) {
       add(new THREE.CylinderGeometry(.52, .52, .49, 6).rotateZ(Math.PI / 2).translate(x, -.2, z), rubber)
     }
   }
   // Wings share the silhouette draw. Their vertices collapse when flight mode is off.
-  const wingMaterial = setRole(new THREE.MeshStandardMaterial({ color: accent }), 'accent')
+  const wingMaterial = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xffffff }), 'accent'), 'wing')
   wingMaterial.name = 'Buggy flight wing'
-  wingMaterial.color = accent
   const wing = new THREE.BufferGeometry()
   // Convex outline of the original Wings mesh after the skin's X/Y rotations, metres.
   // Keeping the actual 15.95 m span avoids a silhouette jump at the detail boundaries.
@@ -128,18 +174,58 @@ export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: bo
   wing.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3)); wing.computeVertexNormals()
   add(wing, wingMaterial)
   mergeStatic(root, true)
+
   const mesh = root.children[0] as THREE.Mesh
-  const surfaces = mergedSurfaces.get(mesh.material as THREE.Material)!
-  const wingId = surfaces.indexOf(wingMaterial)
-  const pos = mesh.geometry.getAttribute('position'), ids = mesh.geometry.getAttribute('surfaceId')
-  const base = new Float32Array(pos.array)
+  const mat = mesh.material as THREE.Material
+  const sources = mergedSurfaces.get(mat)!
+  const surfaceKinds = sources.map(s => s.userData.distantKind as DistantSurfaceKind)
+  const wingId = surfaceKinds.indexOf('wing')
+  const geometry = mesh.geometry
+  const pos = geometry.getAttribute('position'), ids = geometry.getAttribute('surfaceId')
+  const basePositions = new Float32Array(pos.array)
   const wingVertices: number[] = []
   for (let i = 0; i < pos.count; i++) if (ids.getX(i) === wingId) wingVertices.push(i)
-  root.userData.wingTips = new WingTipAnchors(mesh, wingVertices)
-  const span = Math.max(...outline.map(([x]) => x))
+  const posArr = pos.array as Float32Array
+  for (let k = 0; k < wingVertices.length; k++) {
+    const off = wingVertices[k] * 3
+    posArr[off] = 0; posArr[off + 1] = 0; posArr[off + 2] = 0
+  }
+  pos.needsUpdate = true
+  geometry.computeBoundingSphere()
+  geometry.computeBoundingBox()
+  markSharedGeometry(geometry)
+  mat.dispose()
+  for (const s of sources) s.dispose()
+
+  const tpl: CachedDistantBodyTemplate = {
+    foldedGeometry: geometry,
+    basePositions,
+    wingVertices,
+    surfaceKinds,
+    span: Math.max(...outline.map(([x]) => x)),
+  }
+  distantBodyCache[slot] = tpl
+  return tpl
+}
+
+export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: boolean): THREE.Group {
+  const tpl = getDistantBodyTemplate(far)
+  const root = new THREE.Group()
+  // Keep Color identities live through mergedMaterial, just like the imported near body.
+  // Clone only the cached pre-folded BufferGeometry (skips hull/Box/Cylinder/mergeStatic
+  // rebuilds while keeping each buggy's deformable wing position buffer independent).
+  const geometry = tpl.foldedGeometry.clone()
+  const materials = tpl.surfaceKinds.map(kind => createDistantSurfaceMaterial(kind, body, accent))
+  const mesh = new THREE.Mesh(geometry, mergedMaterial(materials))
+  mesh.name = 'Merged static surfaces'
+  mesh.castShadow = mesh.receiveShadow = true
+  root.add(mesh)
+  root.userData.wingTips = new WingTipAnchors(mesh, tpl.wingVertices)
+  const { basePositions: base, wingVertices, span } = tpl
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute
   const posArr = pos.array as Float32Array
   let scanEnabled = false
-  let wingAmount = -1
+  let wingAmount = 0
   root.userData.setWings = (amount: number, scan = false) => {
     if (amount === wingAmount && scan === scanEnabled) return
     scanEnabled = scan
@@ -155,9 +241,8 @@ export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: bo
       posArr[off + 1] = base[off + 1] * yScale
       posArr[off + 2] = showZ ? base[off + 2] : 0
     }
-    pos.needsUpdate = true; mesh.geometry.computeBoundingSphere(); mesh.geometry.computeBoundingBox()
+    pos.needsUpdate = true; geometry.computeBoundingSphere(); geometry.computeBoundingBox()
   }
-  root.userData.setWings(0)
   root.name = far ? 'Box arm silhouette' : 'Box arm mid body'
   return root
 }

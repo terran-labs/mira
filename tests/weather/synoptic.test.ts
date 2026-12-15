@@ -133,7 +133,6 @@ describe('a world\'s weather in systems', () => {
       expect(buildWeatherMap(peaked, 7, look(id), 0, cells, undefined, false).data).toEqual(buildWeatherMap(peaked, 7, look(id), 0, cells).data)
     }
     expect(weatherSynoptic.def.default).toBe(1)
-    expect(weatherSynoptic.def.betaDefault).toBeUndefined()
     expect(weatherSynoptic.def.scope).toBe('world')
   })
 })

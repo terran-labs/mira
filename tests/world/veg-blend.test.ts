@@ -18,6 +18,7 @@ import {
 } from '../../src/world/terrain/vegBlend'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
 
 const TUNABLES = [vegRootBlend, vegContactShade, vegBacklight, vegSeat]
@@ -262,5 +263,46 @@ describe('plants blended into the ground (#330)', () => {
         expect(m.roughnessNode).toBeTruthy()
       }
     } finally { life.dispose(); look.dispose() }
+  })
+
+  it('specializes groundcover material on vegBlend and active ground biomes, rebuilding cleanly on transitions (#151)', () => {
+    applyPlanet('badlands', 5)
+    const data = sharedTerrain(5, currentTerrainSettings())
+    const pad = data.layout.spawns[0]
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(pad.x + 60, 0, pad.z + 40)
+    const scene = new THREE.Scene(), look = createTerrainMaterial()
+    look.setLook(0, false, false, 1e6) // Archipelago (no alpine/snow/lava)
+    params.set(vegBlend.def.id, 1)
+    const cover = new GroundCover(scene, new HeightSampler(data), camera, () => 1, look)
+    try {
+      cover.sliceMs = Infinity
+      cover.update()
+      const mesh = (scene.getObjectByName('groundcover')!.children as THREE.Mesh[]).find((m) => m.name !== 'fireflies')!
+      const mat = mesh.material as THREE.MeshStandardNodeMaterial
+      expect(mat.customProgramCacheKey()).toBe('groundcover:blend')
+      const archBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
+      expect(shaderScopeErrors(archBlend.vertex, archBlend.fragment, 'wgsl'), 'groundcover arch blend').toEqual([])
+
+      // Switching to Alpine+Snow rebuilds groundcover shader with snow+alpine branches and bumps version.
+      const v0 = mat.version
+      look.setLook(2, false, false, 80)
+      expect(mat.customProgramCacheKey()).toBe('groundcover:blend-snow-alpine')
+      expect(mat.version).toBeGreaterThan(v0)
+      const alpineBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
+      expect(shaderScopeErrors(alpineBlend.vertex, alpineBlend.fragment, 'wgsl'), 'groundcover alpine blend').toEqual([])
+      expect(alpineBlend.vertex.length).toBeGreaterThan(archBlend.vertex.length)
+
+      // Toggling terrain.vegBlend off rebuilds to compact plain shader (omits coverSurfaceF16/vPack/vMine).
+      const v1 = mat.version
+      look.setLook(0, false, false, 1e6)
+      params.set(vegBlend.def.id, 0)
+      expect(mat.customProgramCacheKey()).toBe('groundcover:plain')
+      expect(mat.version).toBeGreaterThan(v1)
+      const archPlain = buildStages(mesh, THREE.WGSLNodeBuilder)
+      expect(shaderScopeErrors(archPlain.vertex, archPlain.fragment, 'wgsl'), 'groundcover arch plain').toEqual([])
+      expect(archPlain.vertex.length).toBeLessThan(archBlend.vertex.length)
+      expect(archPlain.fragment.length).toBeLessThan(archBlend.fragment.length)
+    } finally { cover.dispose(); look.dispose() }
   })
 })

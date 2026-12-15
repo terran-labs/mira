@@ -34,8 +34,20 @@ export const FIELD_BOUNDS = [-ASPECT / 2 - FIELD_PAD, -0.5 - FIELD_PAD, ASPECT +
 export const BYTE_RANGE = 0.44
 /** Texels per wordmark unit, the least and the most baked. */
 const MIN_DENSITY = 192, MAX_DENSITY = 640
+/** Lower density used for the main pass's soft outer halo while WordmarkCrisp draws sharp letters. */
+export const HALO_FIELD_DENSITY = 64
 /** Texels per screen pixel the field is baked at, at least. */
 const OVERSAMPLE = 1.33
+
+/**
+ * Only wait for the GPU with a 1x1 `gl.readPixels` during cold boot when diagnostic switches
+ * (`?diag=1` or `?gpuTrace`) are active so ordinary player startup never stalls the main thread.
+ */
+export function shouldSyncFieldBake(search = typeof location === 'undefined' ? '' : location.search): boolean {
+  if (!search) return false
+  const q = new URLSearchParams(search)
+  return q.get('diag') === '1' || q.has('gpuTrace')
+}
 
 const DECODE_FLOAT: [number, number] = [1, 0]
 const DECODE_BYTE: [number, number] = [BYTE_RANGE, 1]
@@ -126,10 +138,10 @@ export class WordmarkField {
   /** Texels per wordmark unit of the current bake; 0 before the first. */
   density = 0
   /**
-   * Milliseconds the last bake took. Behind the loading veil it is waited for to the end of the
-   * GPU work (one pixel read back), shader compile included, for the startup phases. After
-   * that it is only the time to issue it: a bake on the lobby's new context after leaving a
-   * world must not stop the main thread for the GPU (issue 89). It decides nothing.
+   * Milliseconds the last bake took on the main thread. Under explicit diagnostic switches
+   * (`?diag=1` or `?gpuTrace`) during cold boot, a 1x1 pixel readback waits for the GPU so
+   * startup diagnostics see full GPU cost. Ordinary player boot and post-boot rebakes issue
+   * the draw asynchronously and never stall the main thread (issues 89, 151). It decides nothing.
    */
   lastBakeMs = 0
 
@@ -168,15 +180,20 @@ export class WordmarkField {
 
   /**
    * Bakes the field if the mark is to be drawn at `pixelsPerUnit` screen pixels per wordmark
-   * unit and the last bake is too coarse for that. Leaves the field bound on its unit, the
+   * unit and the last bake is too coarse for that. Optional `maxDensity` caps the requested
+   * density (e.g. `HALO_FIELD_DENSITY` when only the soft outer halo is drawn in the main pass);
+   * a later call without the cap upgrades seamlessly. Leaves the field bound on its unit, the
    * viewport changed, blending and the scissor test off, and `framebuffer` bound: the caller
    * restores its own state.
    * Returns true when it baked.
    */
-  ensure(pixelsPerUnit: number, framebuffer: WebGLFramebuffer | null): boolean {
+  ensure(pixelsPerUnit: number, framebuffer: WebGLFramebuffer | null, maxDensity = MAX_DENSITY): boolean {
     const gl = this.gl
     if (!this.ok) return false
-    const want = Math.min(MAX_DENSITY, Math.max(MIN_DENSITY, Math.ceil(pixelsPerUnit * OVERSAMPLE / 64) * 64))
+    const cap = Number.isFinite(maxDensity) ? Math.min(MAX_DENSITY, Math.max(HALO_FIELD_DENSITY, Math.floor(maxDensity))) : MAX_DENSITY
+    const floor = Math.min(MIN_DENSITY, cap)
+    const scaled = Math.ceil(Math.max(0, pixelsPerUnit || 0) * OVERSAMPLE / 64) * 64
+    const want = Math.min(cap, Math.max(floor, scaled))
     if (want <= this.density) return false
     const started = performance.now()
     const width = Math.min(this.maxSize, Math.ceil(FIELD_BOUNDS[2] * want)), height = Math.min(this.maxSize, Math.ceil(FIELD_BOUNDS[3] * want))
@@ -201,9 +218,12 @@ export class WordmarkField {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
     gl.bindTexture(gl.TEXTURE_2D, this.texture)
-    // One pixel read back waits for the GPU, so the time is the real cost: only while the
-    // loading veil hides the wait (a page without the veil, a check, measures too).
-    if (typeof document === 'undefined' || document.documentElement.dataset.boot !== 'done') gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    // Only wait for GPU finish with a 1x1 readback under explicit diagnostic flags (?diag=1 or
+    // ?gpuTrace) during cold boot; ordinary player boot issues the draw asynchronously so the
+    // main thread never stalls before Rapier WASM and renderer.init start (#151).
+    if (shouldSyncFieldBake() && (typeof document === 'undefined' || document.documentElement.dataset.boot !== 'done')) {
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    }
     this.density = want; this.bakes++
     this.lastBakeMs = performance.now() - started
     // Measured for the diagnostics only: a slow bake is a one-off cost under the opening, never

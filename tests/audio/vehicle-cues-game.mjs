@@ -43,7 +43,7 @@ try {
   await page.waitForFunction(() => mira.audio.materializing.size === 0)
   // Permit an air hop so the event check does not depend on the selected terrain's slope.
   await page.evaluate(() => mira.params.set('zorb.airHops', true))
-  await page.keyboard.press('KeyX')
+  await page.keyboard.press('KeyZ')
   await page.waitForFunction(() => mira.player.zorb.radius >= mira.player.zorb.target * .5 && mira.player.zorbed, null, { timeout: 30000 })
   await page.keyboard.press('Space')
   await page.waitForFunction(() => hopSoundEvents === 1, null, { timeout: 30000 })

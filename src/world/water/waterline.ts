@@ -275,6 +275,7 @@ export class Waterline {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     const material = new T.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false })
+    material.name = 'waterline-lens'
     material.fog = false
     // The capture camera can widen the projection after update() fits the sheet (#563).
     // Scale its vertices and the fitted liquid plane by the same render-time factor.

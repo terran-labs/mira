@@ -10,6 +10,9 @@ import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, postDisp
 import { addFroxelLamp, beginFroxelLamps, froxelLampsActive } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+import { Underwater } from '../../src/world/water/underwater'
 
 describe('post chain hook', () => {
   it('encodes AgX output for an sRGB display even when the post pipeline builds with linear output', () => {
@@ -206,6 +209,199 @@ describe('covered post graphs', () => {
       beginFroxelLamps(0, 0, 0)
       ;[P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value] = saved
       pipeline.mockRestore()
+    }
+  })
+
+  it('keeps Low (base tier) single-sample (samples = 0) even when renderer has antialias/MSAA enabled (#408)', () => {
+    const renderer = new THREE.WebGPURenderer({ antialias: true, canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    expect(renderer.samples).toBe(4)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const chain = new LivePostChain({ quality: { postTier: 'base' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const saved = [P.postOn.value, P.postTemporal.value, P.postAAMode.value] as const
+    try {
+      params.set(P.postOn.def.id, true)
+      params.set(P.postTemporal.def.id, false)
+      params.set(P.postAAMode.def.id, 0)
+      chain.render(renderer, scene, camera)
+      expect(chain['built']!.tier).toBe('base')
+      expect(chain['built']!.scenePass.options.samples).toBe(0)
+      expect(chain['built']!.scenePass.renderTarget.samples).toBe(0)
+      expect(chain.sceneSamples()).toBe(0)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      params.set(P.postOn.def.id, saved[0])
+      params.set(P.postTemporal.def.id, saved[1])
+      params.set(P.postAAMode.def.id, saved[2])
+    }
+  })
+
+  it('keeps ao/contact/velocity latches off when starting at High (zero stubs and no velocity MRT) (#408)', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    const chain = new LivePostChain({ quality: { postTier: 'lite', getQualityState: () => ({ level: 3 }) } }, { sunDirection: sun.position })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const pairs: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postAO, 0], [P.postContact, 0], [P.postGI, 0],
+      [P.postTemporal, true], [P.postAAMode, 3], [P.postTaauPreset, false],
+    ]
+    const saved = pairs.map(([p]) => p.value)
+    try {
+      pairs.forEach(([p, v]) => params.set(p.def.id, v))
+      chain.render(renderer, scene, camera)
+      const built = chain['built']!
+      expect(chain['aoStubEverOn']).toBe(false)
+      expect(chain['contactStubEverOn']).toBe(false)
+      expect(chain['velocityMrtEverOn']).toBe(false)
+      expect(built.hasVelocityMrt).toBe(false)
+      expect(built.scenePass.getMRT()).toBeFalsy()
+      expect(built.scenePass.contextNode).toBeNull()
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      pairs.forEach(([p], i) => params.set(p.def.id, saved[i]))
+    }
+  })
+
+  it('latches aoStub, contactStubLight, and velocityMrt from Cinematic down through High/Medium/Low with identical ContextNode identity and resets on dispose (#408)', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    let postTier: 'full' | 'lite' | 'base' = 'full'
+    let level: QualityLevel = 4
+    const chain = new LivePostChain({
+      quality: { get postTier() { return postTier }, getQualityState: () => ({ level }) },
+    }, { sunDirection: sun.position })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const pairs: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postAO, 1], [P.postContact, 1], [P.postGI, 0],
+      [P.postTemporal, true], [P.postAAMode, 0], [P.postTaauPreset, false],
+    ]
+    const saved = pairs.map(([p]) => p.value)
+    try {
+      // 1. Cinematic (lvl 4): AO + Contact + Velocity MRT active
+      pairs.forEach(([p, v]) => params.set(p.def.id, v))
+      chain.render(renderer, scene, camera)
+      const cinBuilt = chain['built']!
+      expect(chain['aoStubEverOn']).toBe(true)
+      expect(chain['contactStubEverOn']).toBe(true)
+      expect(chain['velocityMrtEverOn']).toBe(true)
+      expect(cinBuilt.hasVelocityMrt).toBe(true)
+      expect(cinBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      const cinMergedCtx = (cinBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)
+      expect(cinMergedCtx).toBeTruthy()
+
+      // 2. Drop to High (lvl 3, lite, ao=0, contact=0, Zero-MRT aaMode=3): reuses compiled Cinematic graph (0 rebuilds).
+      postTier = 'lite'; level = 3
+      params.set(P.postAO.def.id, 0)
+      params.set(P.postContact.def.id, 0)
+      params.set(P.postAAMode.def.id, 3)
+      chain.render(renderer, scene, camera)
+      const highBuilt = chain['built']!
+      expect(highBuilt).toBe(cinBuilt)
+      expect(highBuilt.hasVelocityMrt).toBe(true)
+      expect(highBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      expect(chain['u'].aoActive.value).toBe(0)
+      expect(chain['u'].contactActive.value).toBe(0)
+      expect((highBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
+
+      // 3. Drop to Medium (lvl 2, lite, ao=0, contact=0, aaMode=3): still reuses compiled Cinematic graph (0 rebuilds).
+      level = 2
+      chain.render(renderer, scene, camera)
+      const medBuilt = chain['built']!
+      expect(medBuilt).toBe(cinBuilt)
+      expect(medBuilt.hasVelocityMrt).toBe(true)
+      expect(medBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      expect((medBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
+
+      // 4. Drop to Low (lvl 1, base, temporal=false, aaMode=0): still reuses compiled Cinematic graph (0 rebuilds).
+      postTier = 'base'; level = 1
+      params.set(P.postTemporal.def.id, false)
+      params.set(P.postAAMode.def.id, 0)
+      chain.render(renderer, scene, camera)
+      const lowBuilt = chain['built']!
+      expect(lowBuilt).toBe(cinBuilt)
+      expect(chain.builds).toBe(1)
+      expect(lowBuilt.hasVelocityMrt).toBe(true)
+      expect(lowBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      expect(lowBuilt.scenePass.renderTarget.textures).toHaveLength(2)
+      expect((lowBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
+
+      // 5. Same-level manual toggles still latch aoStub, contactStubLight, and velocityMrt ('aa3v' / 'aa0v').
+      postTier = 'lite'; level = 4
+      params.set(P.postTemporal.def.id, true)
+      params.set(P.postAAMode.def.id, 3)
+      chain.render(renderer, scene, camera)
+      const manualAa3Built = chain['built']!
+      expect(manualAa3Built.hasVelocityMrt).toBe(true)
+      expect(manualAa3Built.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      expect(manualAa3Built.key).toContain('aa3v')
+      expect((manualAa3Built.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
+
+      postTier = 'base'; level = 4
+      params.set(P.postTemporal.def.id, false)
+      params.set(P.postAAMode.def.id, 0)
+      chain.render(renderer, scene, camera)
+      const manualBaseBuilt = chain['built']!
+      expect(manualBaseBuilt.hasVelocityMrt).toBe(true)
+      expect(manualBaseBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      expect(manualBaseBuilt.scenePass.renderTarget.textures).toHaveLength(2)
+      expect(manualBaseBuilt.key).toContain('aa0v')
+      expect((manualBaseBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
+
+      // 6. dispose() resets all latches
+      chain.dispose()
+      expect(chain['aoStubEverOn']).toBe(false)
+      expect(chain['contactStubEverOn']).toBe(false)
+      expect(chain['velocityMrtEverOn']).toBe(false)
+      expect(chain['latchedDropSpec']).toBeNull()
+      expect(chain['latchedDropLevel']).toBe(-1)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      pairs.forEach(([p], i) => params.set(p.def.id, saved[i]))
+    }
+  })
+
+  it('sets WebGPU scenePass colorSpace to LinearSRGBColorSpace across full, lite, and base tiers (#408)', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, backend: { device: {} }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    let postTier: 'full' | 'lite' | 'base' = 'full'
+    let level: QualityLevel = 4
+    const chain = new LivePostChain({
+      quality: { get postTier() { return postTier }, getQualityState: () => ({ level }) },
+    }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const saved = [P.postOn.value, P.postTemporal.value, P.postAAMode.value] as const
+    try {
+      params.set(P.postOn.def.id, true)
+      for (const [t, l, temp, aa] of [
+        ['full', 4, true, 0],
+        ['lite', 3, true, 3],
+        ['base', 1, false, 0],
+      ] as const) {
+        postTier = t; level = l
+        params.set(P.postTemporal.def.id, temp)
+        params.set(P.postAAMode.def.id, aa)
+        chain.render(renderer, scene, camera)
+        expect(chain['built']!.scenePass.renderTarget.texture.colorSpace).toBe(THREE.LinearSRGBColorSpace)
+      }
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      params.set(P.postOn.def.id, saved[0])
+      params.set(P.postTemporal.def.id, saved[1])
+      params.set(P.postAAMode.def.id, saved[2])
     }
   })
 
@@ -435,6 +631,109 @@ describe('covered post graphs', () => {
       expect(chain.needsLiveBuild()).toBe(true)
     } finally {
       P.postClouds.value = prevClouds
+      P.postOn.value = prevOn
+      chain.dispose()
+      pipelineDraw.mockRestore()
+    }
+  })
+
+  it('keeps underwater focus off in air and lava, obeys the post budget and off control, and crosses the water surface with no graph rebuild', () => {
+    const pipelineDraw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping,
+      outputColorSpace: THREE.SRGBColorSpace,
+      toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as unknown as THREE.WebGPURenderer
+    const prevFocus = P.postUnderwaterFocus.value, prevOn = P.postOn.value
+    let budget = 1
+    let liquidKind: 'water' | 'lava' | null = 'water'
+    const underwater = new Underwater(
+      { scene, camera } as unknown as Game,
+      { liquidKindAt: () => liquidKind, liquidHeightAt: () => 0 } as unknown as Terrain,
+    )
+    const chain = new LivePostChain({
+      quality: { postTier: 'full', get postBudget() { return budget }, getQualityState: () => ({ level: 3 }) },
+    }, {
+      sunDirection: new THREE.Vector3(0, 1, -1).normalize(),
+    })
+    const step = (y: number, kind: 'water' | 'lava' | null, dt = 1) => {
+      liquidKind = kind
+      camera.position.set(0, y, 0)
+      camera.updateMatrixWorld()
+      underwater.update(dt)
+      chain.render(renderer, scene, camera)
+    }
+    try {
+      P.postOn.value = true
+      P.postUnderwaterFocus.value = 0.55
+
+      // In air: focus stays off and both blur passes stay parked.
+      step(5, 'water')
+      const built = chain['built']!
+      const focusH = built.focusHorizontal, focusV = built.focusTex
+      expect(focusH).toBeTruthy()
+      expect(focusV).toBeTruthy()
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      expect(chain.builds).toBe(1)
+
+      // Crossing into water: activates blur with no new graph build and retains pass targets.
+      liquidKind = 'water'
+      camera.position.set(0, -4, 0)
+      camera.updateMatrixWorld()
+      underwater.update(1)
+      expect(chain.needsLiveBuild()).toBe(false)
+      chain.render(renderer, scene, camera)
+      expect(chain['u'].focus.value).toBeCloseTo(0.55, 6)
+      expect(focusH!.autoUpdate).toBe(true)
+      expect(focusV!.autoUpdate).toBe(true)
+      expect(chain.builds).toBe(1)
+      expect(chain['built']!.focusHorizontal).toBe(focusH)
+      expect(chain['built']!.focusTex).toBe(focusV)
+
+      // Crossing back to air: parks blur again with no graph rebuild.
+      step(5, 'water')
+      expect(chain.needsLiveBuild()).toBe(false)
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      expect(chain.builds).toBe(1)
+
+      // In lava (and during eased exit from lava): focus stays 0 and blur passes stay parked.
+      step(-4, 'lava')
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      step(5, 'lava', 0.1)
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      expect(chain.builds).toBe(1)
+
+      // Obeys post budget scaling and full shed (budget 0).
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBeCloseTo(0.55, 6)
+      budget = 0.5
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBeCloseTo(0.275, 6)
+      budget = 0
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBe(0)
+      expect(chain['built']?.focusTex).toBeNull()
+
+      // Off control (post.underwaterFocus = 0) omits the focus blur passes even in water with full budget.
+      budget = 1
+      P.postUnderwaterFocus.value = 0
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBe(0)
+      expect(chain['built']?.focusHorizontal).toBeNull()
+      expect(chain['built']?.focusTex).toBeNull()
+    } finally {
+      underwater.dispose()
+      P.postUnderwaterFocus.value = prevFocus
       P.postOn.value = prevOn
       chain.dispose()
       pipelineDraw.mockRestore()

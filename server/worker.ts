@@ -25,6 +25,7 @@ import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, t
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
+import { createReportSender, type SendEmailBinding } from './report'
 import { roomName } from './util'
 import { channelOf, type Channel } from '../shared/channel'
 import { logError, logEvent } from './log'
@@ -110,6 +111,11 @@ interface Env {
   VOICE_TURN_KEY_ID?: string
   VOICE_TURN_KEY_TOKEN?: string
   VOICE?: string
+  /**
+   * Optional Cloudflare Email Routing binding (`[[send_email]]`) for player reports (#249).
+   * Absent until Email Routing for bug@mira.cc is verified; reporting stays hidden when unset.
+   */
+  PLAYER_REPORT_EMAIL?: SendEmailBinding
 }
 
 interface Attachment {
@@ -986,6 +992,7 @@ export class RoomDO {
       analytics: this.env.ANALYTICS ? (event, common, extra) => { this.rows.write(event, common, extra) } : undefined,
       creatorKeySha256: this.env.CREATOR_KEY_SHA256, reservedNames: this.env.CREATOR_RESERVED_NAMES,
       voice: voiceProvider(this.env),
+      reportPlayer: this.env.PLAYER_REPORT_EMAIL ? createReportSender(this.env.PLAYER_REPORT_EMAIL) : null,
       track: p => this.state.waitUntil(p),
     })
     if (this.snapshot) room.restore(this.snapshot)

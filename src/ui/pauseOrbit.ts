@@ -3,7 +3,7 @@
  * without unpausing or advancing physics.
  *
  * - Mouse click-drag or 1-finger touch drag past PAUSE_DRAG_SLOP_PX (5 px) orbits smoothly,
- *   fades the pause scrim (`onFramingChange(true)`), and suppresses `.pause-veil`'s click-to-resume.
+ *   clears the pause scrim while leaving the title visible, and suppresses `.pause-veil`'s click-to-resume.
  * - Mouse wheel, trackpad pinch, or 2-finger touch pinch zooms smoothly within vehicle limits,
  *   fading the scrim during active zoom and restoring it cleanly after wheel/pinch settles.
  * - Redraws are coalesced via a single `requestAnimationFrame` ONLY while input is moving:
@@ -27,6 +27,8 @@ export interface PauseOrbitCallbacks {
   onRedraw: () => void
   /** Toggle pause veil visibility during active framing (`true` fades scrim out). */
   onFramingChange: (framing: boolean) => void
+  /** A single-pointer orbit has crossed drag slop. Wheel and pinch keep their own presentation. */
+  onDragChange?: (dragging: boolean) => void
   /** Optional clock override for deterministic unit tests. */
   now?: () => number
   /** Optional rAF override for deterministic unit tests. */
@@ -52,6 +54,7 @@ export class PauseOrbitController {
   private pinching = false
   private wheelFraming = false
   private framing = false
+  private reportedDrag = false
   private lastPinchDist = 0
   private suppressClickUntil = 0
   private rafId: number | null = null
@@ -73,6 +76,10 @@ export class PauseOrbitController {
   get isFraming(): boolean { return this.framing }
 
   private syncFraming(): void {
+    if (this.reportedDrag !== this.dragging) {
+      this.reportedDrag = this.dragging
+      this.cb.onDragChange?.(this.dragging)
+    }
     const next = this.dragging || this.pinching || this.wheelFraming
     if (next === this.framing) return
     this.framing = next
@@ -222,17 +229,23 @@ export class PauseOrbitController {
     return now < this.suppressClickUntil
   }
 
-  /** Clear all active gestures, pending redraws, and framing state (called on resume or dispose). */
-  reset(): void {
+  /** End an interrupted gesture while keeping the last camera redraw and suppressing its click. */
+  cancelGesture(): void {
+    if (this.framing) this.suppressClickUntil = this.getNow() + PAUSE_CLICK_SUPPRESS_MS
     this.pointers.clear()
     this.dragging = false
     this.pinching = false
     this.wheelFraming = false
     this.lastPinchDist = 0
-    this.suppressClickUntil = 0
-    if (this.rafId !== null) { this.cancelFrame(this.rafId); this.rafId = null }
     if (this.wheelTimer !== null) { this.clearTimer(this.wheelTimer); this.wheelTimer = null }
     this.syncFraming()
+  }
+
+  /** Clear all gesture state and redraws on resume or dispose. */
+  reset(): void {
+    this.cancelGesture()
+    this.suppressClickUntil = 0
+    if (this.rafId !== null) { this.cancelFrame(this.rafId); this.rafId = null }
   }
 }
 
@@ -253,6 +266,8 @@ export function attachPauseOrbit(veil: HTMLElement, controller: PauseOrbitContro
   }
   veil.addEventListener('pointerup', release, { signal })
   veil.addEventListener('pointercancel', release, { signal })
+  veil.addEventListener('lostpointercapture', event => controller.onPointerUp(event.pointerId, event.timeStamp), { signal })
+  window.addEventListener('blur', () => controller.cancelGesture(), { signal })
 
   veil.addEventListener('wheel', event => {
     if (controller.onWheel(event.deltaY, event.deltaMode, event.ctrlKey, event.timeStamp)) {

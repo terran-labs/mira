@@ -1,7 +1,6 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
 import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { lightHandover } from '../../world/sky/skyMath'
 import { fogDensity } from '../../world/sky/skyParams'
 import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
@@ -9,7 +8,7 @@ import { shaftLook } from '../../world/weather/shaftLooks'
 import type { SunSource } from './PostChain'
 import { postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
 import { FROXEL_FAR } from './froxelGrid'
-import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, usableCascades } from './volumetricFog'
+import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
 
 type N = any // TSL node
 
@@ -81,7 +80,9 @@ export class FroxelSun {
     const dir = source.lightDirection ?? source.sunDirection
     this.direction.value.copy(dir)
     const direct = source.sunColor, ambient = source.horizonColor
-    const strength = Math.min(1, Math.max(0, dir.y * 12)) * lightHandover(source.sunDirection.y)
+    // Match volumetricFog.ts: fade directional air shafts to zero at night so starlight/moon
+    // keys do not paint a milky forward-scattered corona across the upper night sky (#603).
+    const strength = fogSunShaftShare(source.sunDirection.y, dir.y)
     this.sunlight.value.set((direct?.r ?? 0) * look.tint[0], (direct?.g ?? 0) * look.tint[1], (direct?.b ?? 0) * look.tint[2]).multiplyScalar(strength)
     this.sky.value.set(ambient?.r ?? 0, ambient?.g ?? 0, ambient?.b ?? 0).add(fogLighting.scatter).multiplyScalar(postVolumetricFogAmbient.value * look.fill)
     // The material has already coloured the bank. Limit the extra sky illumination

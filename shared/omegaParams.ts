@@ -5,8 +5,8 @@
  */
 import { defineParam } from './params'
 
-const omega = (id: string, label: string, initial: number, min: number, max: number, step: number, betaDefault?: number) =>
-  defineParam({ id: `omega.${id}`, label, group: 'Omega', scope: 'world', default: initial, min, max, step, ...(betaDefault !== undefined ? { betaDefault } : {}) })
+const omega = (id: string, label: string, initial: number, min: number, max: number, step: number) =>
+  defineParam({ id: `omega.${id}`, label, group: 'Omega', scope: 'world', default: initial, min, max, step })
 
 /** Motor power, all wheels together, in kilowatts (620 kW is about 830 hp). */
 export const omegaPower = omega('power', 'Power, kW', 620, 150, 1200, 10)
@@ -31,6 +31,8 @@ export const omegaCrabAngle = omega('crabAngle', 'Crab steer, degrees', 22, 0, 4
 export const omegaLavaDrag = omega('lavaDrag', 'Lava drag while wading, 1/s', 3, 0.5, 12, 0.1)
 /** Rear axle grip multiplier while high-speed Shift + throttle brake-drift is held (0 disables drift). */
 export const omegaHandbrakeGrip = omega('handbrakeGrip', 'Handbrake rear grip', 0.68, 0, 1.2, 0.05)
+/** Share of remaining front tyre grip used for ABS braking after steering claims lateral traction (rear brakes first; #550). */
+export const omegaFrontBrakeBias = omega('frontBrakeBias', 'Front ABS brake share', 0.7, 0, 1, 0.05)
 /** Share of the slide-catching assists (counter-steer, drift stability) the handbrake eases while held. */
 export const omegaHandbrakeEase = omega('handbrakeEase', 'Handbrake eases assists', 0.5, 0, 1, 0.05)
 /** Counter-steer assist that points the front wheels into a slide once slip builds (0 off, 1 full). */
@@ -44,33 +46,41 @@ export const omegaCreepSpeed = omega('creepSpeed', 'Creep speed with brake + thr
 /** Steering multiplier during brake + throttle precision creep to tighten low-speed turn radius. */
 export const omegaCreepSteerScale = omega('creepSteerScale', 'Creep turn-radius tighten', 1.45, 1, 2, 0.05)
 
-// ---- Wave 3A chassis (issue 451, issue 513). On by default in beta for the owner to sign off; production
-// keeps the values it shipped with, which leave the truck as it drove before.
+// Wave 3A chassis (issue 451, issue 513). Unified defaults across beta and production (#680).
 
 /**
  * Share of the tyres' grip a full steering input asks for at speed (src/vehicles/chassis/SteeringRig.ts).
  * 1.15 was the first truck's: 3.4 degrees of lock at 30 m/s. Higher turns harder at speed.
  */
-export const omegaTurnShare = omega('turnShare', 'High-speed steering authority', 1.15, 0.8, 3, 0.05, 2.4)
+export const omegaTurnShare = omega('turnShare', 'High-speed steering authority', 2.4, 0.8, 3, 0.05)
 /** The least the front wheels turn at any speed, degrees (0: the grip curve alone). */
-export const omegaSteerFloor = omega('steerFloor', 'Least front steering at speed, degrees', 0, 0, 10, 0.25, 5.5)
+export const omegaSteerFloor = omega('steerFloor', 'Least front steering at speed, degrees', 5.5, 0, 10, 0.25)
 /** Speed (m/s) by which the rear wheels have stopped steering against the fronts. */
-export const omegaRearSteerFade = omega('rearSteerFade', 'Rear steering gone by, m/s', 30, 16, 60, 1, 50)
+export const omegaRearSteerFade = omega('rearSteerFade', 'Rear steering gone by, m/s', 50, 16, 60, 1)
 /** Tail-fin stability coefficient (1/m): how hard the truck resists a turn at speed. The buggy's is 0.005. */
-export const omegaFinCoeff = omega('finCoeff', 'High-speed fin damping', 0.04, 0, 0.08, 0.002, 0.016)
+export const omegaFinCoeff = omega('finCoeff', 'High-speed fin damping', 0.016, 0, 0.08, 0.002)
 /** Airborne wheel gyro (#513): the pitch full throttle gives in the air, rad/s^2 (0 off). Brake pitches down. */
-export const omegaAirGyro = omega('airGyro', 'Airborne wheel gyro, rad/s^2', 0, 0, 4, 0.1, 1.6)
+export const omegaAirGyro = omega('airGyro', 'Airborne wheel gyro, rad/s^2', 1.6, 0, 4, 0.1)
+/** Cooperative held midair air-roll authority (#555): continuous roll with held steer and throttle, rad/s^2 (0 off). */
+export const omegaAirRoll = omega('airRoll', 'Airborne held roll, rad/s^2', 2.8, 0, 8, 0.2)
 /** Airborne steering reach (#513): 1 lets every wheel reach its slow-speed lock while in the air, 0 keeps the speed limits. */
-export const omegaAirSteerReach = omega('airSteerReach', 'Airborne full steering', 0, 0, 1, 0.05, 1)
+export const omegaAirSteerReach = omega('airSteerReach', 'Airborne full steering', 1, 0, 1, 0.05)
 /** Spring rated for the world's gravity (1) or for Earth's (0): 1 keeps the stance on a light world. */
-export const omegaGravityPreload = omega('gravityPreload', 'Suspension follows gravity', 0, 0, 1, 0.05, 1)
+export const omegaGravityPreload = omega('gravityPreload', 'Suspension follows gravity', 1, 0, 1, 0.05)
 /** Seconds ahead the truck looks along its path for water or lava, to roll the windows up and close the roof in time (0 off). */
-export const omegaSealLookahead = omega('sealLookahead', 'Close windows before water, seconds ahead', 0, 0, 4, 0.1, 1.8)
+export const omegaSealLookahead = omega('sealLookahead', 'Close windows before water, seconds ahead', 1.8, 0, 4, 0.1)
 /**
  * On its side, steering into the ground and revving while a tyre's shoulder bites rocks the truck back onto its
  * wheels (chassis rollAssist): the push toward upright at full charge, rad/s^2 (0 off). The owner's choice,
  * 9 December 2026: tyre contact alone cannot right a truck lying on flat ground.
  */
-export const omegaRollAssist = omega('rollAssist', 'Side roll assist, rad/s^2', 0, 0, 30, 0.5, 18)
+export const omegaRollAssist = omega('rollAssist', 'Side roll assist, rad/s^2', 18, 0, 30, 0.5)
 /** Seconds of revving and digging in on its side before the roll assist is at full strength. */
 export const omegaRollAssistCharge = omega('rollAssistCharge', 'Side roll assist build-up, seconds', 1.2, 0.2, 4, 0.1)
+/**
+ * Propped steeply on its tail or nose past the departure angle with that axle off the ground (#642),
+ * revving throttle rocks the truck back onto its wheels (chassis pitchRockAssist), rad/s^2 (0 off).
+ */
+export const omegaPitchAssist = omega('pitchAssist', 'Steep pitch rock-back assist, rad/s^2', 16, 0, 30, 0.5)
+/** Seconds of revving while propped steeply on tail or nose before the pitch rock-back reaches full strength. */
+export const omegaPitchAssistCharge = omega('pitchAssistCharge', 'Steep pitch rock-back build-up, seconds', 0.75, 0.2, 3, 0.05)

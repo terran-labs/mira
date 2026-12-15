@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DISCORD_BUDGET, DISCORD_LIMIT, GITHUB_URL_LIMIT, discordMessage, displayVehicles, githubIssueUrl, sanitizeReport } from '../../src/ui/report/reportText'
 import { reportSheetHtml } from '../../src/ui/report/sheetHtml'
 import { ReportSheet } from '../../src/ui/report/ReportSheet'
-import { copyShotToClipboard, deliverShot, openExternalUrl, saveShotNatively } from '../../src/ui/screenshot'
+import { copyShotToClipboard, deliverShot, deliverShotFromGesture, openExternalUrl, saveShotNatively } from '../../src/ui/screenshot'
 
 const ROOM = 'Secret-Garage', NAME = 'Quillfeather', CHAT = 'meet me behind the volcano at nine'
 /** A worst case: a real report's shape, 400 long lines, with the room, name and chat planted in it. */
@@ -89,7 +89,8 @@ class FakeClipboardItem {
 
 function mountReportTestEnv(options: {
   writeClipboard?: (items: unknown[]) => Promise<void>
-  native?: { saveImage?: (base64: string, name: string) => boolean | Promise<boolean>; openExternal?: (url: string) => boolean | Promise<boolean> }
+  native?: { saveImage?: (base64: string, name: string) => boolean | Promise<boolean>; copyImage?: (base64: string) => boolean | Promise<boolean>; openExternal?: (url: string) => boolean | Promise<boolean> }
+  userAgent?: string
   share?: ((data: { files?: File[] }) => Promise<void>) | null
 } = {}) {
   const openCalls: Array<{ url: string; target?: string; features?: string }> = []
@@ -104,6 +105,7 @@ function mountReportTestEnv(options: {
   }
   const navigatorObj: Record<string, unknown> = {
     clipboard: options.writeClipboard ? { write: options.writeClipboard } : undefined,
+    userAgent: options.userAgent,
   }
   if (options.share) {
     navigatorObj.share = options.share
@@ -300,7 +302,7 @@ describe('report a bug', () => {
     expect(openCalls[0].url.startsWith('https://github.com/terran-labs/mira/issues/new?')).toBe(true)
     expect(links.map(link => link.download)).toEqual(touch ? [] : ['mira-report.png'])
     await vi.waitFor(() => expect(sheet.element.querySelector('.report-status')!.textContent)
-      .toBe(touch ? 'Save the picture, then attach it to the issue.' : 'Attach or drag the saved picture into the issue, then Submit.'))
+      .toBe(touch ? 'Save the picture, then attach it to the issue.' : 'Attach the picture from Downloads when it finishes, then Submit.'))
     controller.abort()
   })
 
@@ -397,5 +399,77 @@ describe('report a bug', () => {
     await vi.waitFor(() => expect(sheet.element.querySelector('.report-status')!.textContent).toMatch(/could not|couldn't|failed|unable/i))
     expect(links).toHaveLength(0)
     controller.abort()
+  })
+
+  it('requests the same PNG on clipboard and download even if Web Share is available in Android Chrome', async () => {
+    const blob = new Blob(['image'], { type: 'image/png' })
+    const share = vi.fn()
+    const writeClipboard = vi.fn(async (items: unknown[]) => {
+      expect(await (items[0] as FakeClipboardItem).items['image/png']).toBe(blob)
+    })
+    const { links } = mountReportTestEnv({ userAgent: 'Mozilla/5.0 (Linux; Android 16)', writeClipboard, share })
+    let finish!: (png: Blob) => void
+    const capture = new Promise<Blob>(resolve => { finish = resolve })
+    const result = deliverShotFromGesture(capture, 'mira.png', true)
+    expect(writeClipboard).toHaveBeenCalledOnce()
+    expect(links).toHaveLength(0)
+    finish(blob)
+    expect(await result).toEqual({ outcome: 'download-requested', file: null, copied: true })
+    expect(links.map(link => link.download)).toEqual(['mira.png'])
+    expect(share).not.toHaveBeenCalled()
+  })
+
+  it('tries native image clipboard even when browser copying and native saving fail', async () => {
+    const saveImage = vi.fn(() => false)
+    const copyImage = vi.fn(() => true)
+    mountReportTestEnv({ native: { saveImage, copyImage }, writeClipboard: async () => { throw new Error('denied') } })
+    const blob = new Blob(['image'], { type: 'image/png' })
+    expect(await deliverShotFromGesture(Promise.resolve(blob), 'mira.png', true)).toEqual({ outcome: 'failed', file: null, copied: true })
+    expect(saveImage).toHaveBeenCalledWith('aW1hZ2U=', 'mira.png')
+    expect(copyImage).toHaveBeenCalledWith('aW1hZ2U=')
+  })
+
+  it('reports a confirmed native save when image clipboard is denied on Report Save', async () => {
+    const saveImage = vi.fn(() => true)
+    const copyImage = vi.fn(() => false)
+    const share = vi.fn()
+    const { parent, links } = mountReportTestEnv({ native: { saveImage, copyImage }, share })
+    const { sheet, controller } = await openReport(parent)
+    sheet.element.querySelector<HTMLElement>('.report-save')!.click()
+    await vi.waitFor(() => expect(sheet.element.querySelector('.report-status')!.textContent)
+      .toBe('Picture saved. Image could not be copied.'))
+    expect(saveImage).toHaveBeenCalledOnce()
+    expect(copyImage).toHaveBeenCalledOnce()
+    expect(links).toHaveLength(0)
+    expect(share).not.toHaveBeenCalled()
+    controller.abort()
+  })
+
+  it('reports an unconfirmed native write without sending a second copy to sharing', async () => {
+    vi.useFakeTimers()
+    const saveImage = vi.fn(() => new Promise<boolean>(() => {}))
+    const share = vi.fn()
+    mountReportTestEnv({ native: { saveImage }, share })
+    const delivery = deliverShot(new Blob(['png'], { type: 'image/png' }), 'mira.png', true)
+    await vi.runAllTimersAsync()
+    expect(await delivery).toEqual({ outcome: 'save-unconfirmed', file: null })
+    expect(saveImage).toHaveBeenCalledOnce()
+    expect(share).not.toHaveBeenCalled()
+  })
+
+  it('keeps the native bridge byte limit without attempting a partial save', async () => {
+    const saveImage = vi.fn(() => true)
+    mountReportTestEnv({ native: { saveImage } })
+    const blob = new Blob(['png'], { type: 'image/png' })
+    Object.defineProperty(blob, 'size', { value: 27_000_001 })
+    expect(await saveShotNatively(blob, 'mira.png')).toBe(false)
+    expect(saveImage).not.toHaveBeenCalled()
+  })
+
+  it('does not report a download when the Android WebView image bridge is missing', async () => {
+    const { links } = mountReportTestEnv({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel; wv) AppleWebKit/537.36' })
+    const result = await deliverShot(new Blob(['png'], { type: 'image/png' }), 'mira.png', true)
+    expect(result).toEqual({ outcome: 'failed', file: null })
+    expect(links).toHaveLength(0)
   })
 })

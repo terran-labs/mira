@@ -1,12 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
-const views = vi.hoisted(() => ({ planet: vi.fn(), audio: vi.fn(), collection: vi.fn() }))
+const views = vi.hoisted(() => ({ planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), collection: vi.fn() }))
 vi.mock('../../src/dev/theLab/lifetime', () => ({ labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn() }))
 vi.mock('../../src/ui/scrollBoundaryFade', () => ({ mountScrollBoundaryFades: vi.fn() }))
 vi.mock('../../src/ui/cardClose', () => ({ CARD_CLOSE: '', trackFocusModality: vi.fn() }))
 vi.mock('../../src/dev/theLab/showcaseView', () => ({ mountShowcase: vi.fn() }))
 vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.planet }))
+vi.mock('../../src/dev/theLab/atmosphereWorkbench', () => ({ mountAtmosphere: views.atmosphere }))
+vi.mock('../../src/dev/theLab/spaceBasesWorkbench', () => ({ mountSpaceBases: views.spaceBases }))
 vi.mock('../../src/dev/theLab/audioWorkbench', () => ({ mountAudio: views.audio }))
 vi.mock('../../src/dev/theLab/page', () => ({ mountCollection: views.collection }))
 
@@ -57,11 +59,15 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
     const panel =
       section === 'Vehicles' ? '#showroom'
         : section === 'Planets' ? '#planet-panel'
-          : section === 'Audio' ? '#audio-panel'
-            : section === 'In This Build' ? '#showcase'
-              : '#collection'
+          : section === 'Atmosphere' ? '#atmosphere-panel'
+            : section === 'Space Bases' ? '#space-bases-panel'
+              : section === 'Audio' ? '#audio-panel'
+                : section === 'In This Build' ? '#showcase'
+                  : '#collection'
     expect(get(panel).hidden).toBe(false)
     if (section === 'Planets') expect(views.planet).toHaveBeenCalledOnce()
+    else if (section === 'Atmosphere') expect(views.atmosphere).toHaveBeenCalledOnce()
+    else if (section === 'Space Bases') expect(views.spaceBases).toHaveBeenCalledOnce()
     else if (section === 'Audio') expect(views.audio).toHaveBeenCalledOnce()
     else if (section === 'Vehicles') expect(get(panel).children[0].src).toContain('/vehicle-lab.html?')
     else if (section !== 'In This Build') expect(views.collection).toHaveBeenCalledWith(section === 'Effects' ? 'FX' : section, expect.any(AbortSignal))

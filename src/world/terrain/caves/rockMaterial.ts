@@ -12,15 +12,26 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGroup, select, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
-import type { TerrainMaterial } from '../material'
+import type { GroundNode as N, TerrainMaterial } from '../material'
+import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
+  /**
+   * Sunlight falling on open level ground right now: the sun's colour times its intensity times its
+   * height (ProceduralTerrain sets it once a frame). The cave fill (#602) is a share of it.
+   */
+  sunOnGround: { value: THREE.Color }
+  /** Linear colour of the planet's open ground (groundTone.ts, the terrain's palette), for the fill's tint. */
+  outsideGround: { value: THREE.Vector3 }
+  /** The sky's light on an up-facing surface in the open: the hemisphere light's sky colour (Environment.ts). */
+  skyLight: { value: THREE.Vector3 }
   /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
   lavaGlow: { value: number }
   /** Seconds, for the glow's slow flicker. */
@@ -38,6 +49,33 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
   // pass in the render group, not one for each mesh sharing the material.
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
+  // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
+  const sunOnGround = uniform(new THREE.Color(0, 0, 0)).setGroup(renderGroup)
+  const outsideGround = uniform(new THREE.Vector3(1, 1, 1)).setGroup(renderGroup)
+  const skyLight = uniform(new THREE.Vector3(0, 0, 0)).setGroup(renderGroup)
+  const groundShare = uniform(caveBounceGround.value).setGroup(renderGroup)
+  groundShare.onRenderUpdate(() => caveBounceGround.value)
+  const bounce = uniform(caveBounce.value).setGroup(renderGroup)
+  const kneeShare = uniform(caveBounceKnee.value).setGroup(renderGroup)
+  kneeShare.onRenderUpdate(() => caveBounceKnee.value)
+  // Share of this cavern's floor in direct sun (sunReach.ts), from the mesh being drawn: 0 on
+  // anything that never set it, which has no fill baked anyway.
+  const sunShare = uniform(0).onObjectUpdate(({ object }) => (object?.userData.caveSunShare as number | undefined) ?? 0)
+  // Daylight bounced upward off a cold water spring's sunlit mouth and pool onto its walls and
+  // overhead vault (#660): 1 on welded cold water spring caves, 0 on dry caverns, arches and lava springs.
+  const waterBounce = uniform(0).onObjectUpdate(({ object }) => (object?.userData.springWaterBounce as number | undefined) ?? 0)
+  // The sky seen through this cavern's mouth (#644): its horizon colour this frame, per mesh
+  // (Caverns.ts); black on anything that never set it, which has no fill baked anyway.
+  const mouthColour = new THREE.Vector3()
+  const mouthSky = uniform(mouthColour).onObjectUpdate(({ object }) => {
+    const c = object?.userData.caveMouthSky as [number, number, number] | undefined
+    return c ? mouthColour.set(c[0], c[1], c[2]) : mouthColour.set(0, 0, 0)
+  })
+  const mouthShare = uniform(caveMouthSky.value).setGroup(renderGroup)
+  mouthShare.onRenderUpdate(() => caveMouthSky.value)
+  const mouthGain = uniform(caveMouthSkyGain.value).setGroup(renderGroup)
+  mouthGain.onRenderUpdate(() => caveMouthSkyGain.value)
+  bounce.onRenderUpdate(() => caveBounce.value)
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
     isArch ? 1.3 : 1.25,
@@ -55,17 +93,25 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const light = cavernData.y
   const glow = cavernData.z
   const volcanic = cavernData.w
+  // The cavity fill (#602) has its own vertex value. It must never share one with the mask: the GPU
+  // blends vertex values across each triangle, so a packed value unpacked with floor() steps into
+  // contour lines wherever two corners differ. Arches carry no fill and their material never reads it.
+  const fill = isArch ? float(0) : attribute('caveFill', 'float')
+  // Where the rock's sky light is the mouth's (#644); arches carry none.
+  const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
+  if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(material, 0.84)
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
   // Share one groundColourPair pass (with slow/big macro noise in vertex varyings and one
   // emitted post-blend tail) across cave interiors, collar blends, and natural arches.
-  material.colorNode = skipInNormalsPrePass(Fn(() => {
+  // Rebuild colorNode if active ground biome flags (snow/alpine/lava) toggle across world switches.
+  const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
@@ -86,38 +132,134 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       })
       outCol.mulAssign(light)
     }).Else(() => {
+      // On steep cliff faces of exterior cave ground patches (skin = 1, inside = 0), keep subtle
+      // rock strata relief so mobile cave-rock cliffs match surrounding cliff beds instead of
+      // reading as flat smooth patches; flat grass/snow roofs (ny > 0.84) stay untouched (#662).
+      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45)
+      const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
-      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
-      outCol.assign(blended.mul(light))
+      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
+      // On exterior hill skin (a0 = skin = 1), `light` carries pre-carve #428 baked cavity AO
+      // applied through `aoNode` below (matching clipmap material.aoNode) plus gentle crevice
+      // weathering matching clipmap `weathered`, while interior rock (a0 = 0) scales albedo by
+      // cave depth occlusion `light` as before (#662).
+      const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
+      outCol.assign(blended.mul(mix(light, exteriorWeathered, a0)))
     })
     return outCol
   })(), vec3(0.5))
+  material.colorNode = buildColorNode()
+  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(float(1), light, a0)), float(1))
+  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
+  const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
+    material.colorNode = buildColorNode()
+    material.needsUpdate = true
+  })
+  if (stopBiome) material.addEventListener('dispose', stopBiome)
   material.roughnessNode = skipInNormalsPrePass(select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)), float(1))
-  material.normalNode = stone.normal(inside)
+  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5))))
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()
-    const mag = g.abs().toVar()
-    If(mag.greaterThan(0.001), () => {
-      // Positive glow: warm magma cavern bounce; negative glow: cool bioluminescent water spring bounce (#519).
-      const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
-      const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
-      out.assign(tint.mul(mag).mul(pulse))
+    // Positive glow only: warm magma cavern bounce on hot lava springs (#660 removes cyan water-spring emissive).
+    If(g.greaterThan(0.001), () => {
+      // Fade interior magma bounce past 120..260 m so distant mountain caves never
+      // read as a bright floating disc across a dark valley at night (#615).
+      const dCam = p.sub(cameraPosition)
+      const distFade = float(1).sub(smoothstep(120 * 120, 260 * 260, dCam.dot(dCam))).toVar()
+      If(distFade.greaterThan(0.001), () => {
+        const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
+        out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(pulse).mul(distFade))
+      })
+    })
+    // Sunlight bounced in through a dry cavern's mouth (#602). The sunlit ground in front of the mouth
+    // and the first metres of rock throw light deeper in. Its size is a multiple (light.caveBounce)
+    // of the sunlight on open ground; its colour mixes the rock's and the outside ground's
+    // (light.caveBounceGround); it lands mostly on the up-facing floor. It makes up a shortfall,
+    // judged coarsely, never per pixel: it fades out as the sun on the share of this cavern's floor
+    // it reaches (sunReach.ts) plus the sky's light on its rock approaches light.caveBounceKnee of open
+    // sunlight. So a dim cavern gets the full lift, a well-lit one little or none, and the marks and
+    // small shadows inside either keep their darkness. Zero in front of the portal, outside the
+    // cave, on arches and hot lava springs (no fill baked), at night, and with the setting at 0.
+    // Cold water spring caves (`waterBounce > 0.5`) use their own upward water-bounce path below (#660).
+    If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
+      // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
+      // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
+      // twice (#602 tuning frames, 12 December 2026).
+      const rgb = diffuseColor.rgb.div(light.max(0.25))
+      const rockHue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
+      const og = outsideGround
+      const groundHue = og.div(max(max(og.r, og.g), max(og.b, float(0.001))))
+      const hue = mix(rockHue, groundHue, groundShare)
+      const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
+      // How much light this rock already gets, judged coarsely and without its colour: the sky's
+      // light times the baked cave value (per vertex, so smooth across triangles: marks and small
+      // shadows do not count), plus the sun on the share of this cavern's floor it reaches. The
+      // fill makes up the gap to light.caveBounceKnee of the sunlight on open ground, softly.
+      const sunLum = sunOnGround.r.mul(0.2126).add(sunOnGround.g.mul(0.7152)).add(sunOnGround.b.mul(0.0722))
+      const skyLum = skyLight.x.mul(0.2126).add(skyLight.y.mul(0.7152)).add(skyLight.z.mul(0.0722))
+      const received = light.mul(skyLum).add(sunShare.mul(sunLum))
+      const target = sunLum.mul(kneeShare).max(1e-5)
+      const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
+      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(1 / Math.PI)))
+    })
+    // Daylight reflected upward off a cold water spring's sunlit mouth and water surface onto its
+    // curved rock walls and overhead vault (#660). Driven strictly by `sunOnGround` (zero at night
+    // so headlights govern dark caves) and `fill` (zero on exterior hill skin), active on both
+    // production and beta so removing the fake cyan glow never crushes daytime caves to black.
+    If(fill.greaterThan(0.001).and(waterBounce.greaterThan(0.5)), () => {
+      const rgb = diffuseColor.rgb.div(light.max(0.25))
+      // Upward bounce from the water floor favours downward-facing ceilings and curved walls (-N.y),
+      // while fading gently deeper into the back of the vault via `light` (0.38..1.0).
+      const ceilingWall = float(1).sub(normalGeometry.y.mul(0.35)).clamp(0.65, 1.35)
+      const depthFade = light.mul(0.55).add(0.45)
+      out.addAssign(rgb.mul(sunOnGround).mul(fill.mul(ceilingWall).mul(depthFade).mul(0.55 / Math.PI)))
     })
     return out
   })(), vec3(0))
+  // The sky a cavern's rock sees (#644): from just outside the portal on the mouth's own rock
+  // (caveMouth, 0 on open ground), a share of
+  // its sky ambient takes the hue of the horizon its mouth looks at, at the ambient's own
+  // luminance (mouthSky.ts says why), so the zenith's colour (violet on some worlds) gives way to
+  // the mouth's and the brightness stays. Done where three reads the ambient: the hemisphere
+  // light's irradiance, the sky reflection's irradiance and its radiance, before the lighting
+  // model uses them. Nothing on arches; nothing with light.caveMouthSky at 0.
+  if (!isArch) {
+    const w0 = mouthW.mul(mouthShare).clamp(0, 1)
+    const m = vec3(mouthSky)
+    // Where no mouth colour is set (black), keep the ambient: the mix weight drops to 0.
+    const mLum = m.x.mul(0.2126).add(m.y.mul(0.7152)).add(m.z.mul(0.0722))
+    const mouthUnit = m.div(mLum.max(1e-6))
+    const w = w0.mul(mLum.greaterThan(1e-6).select(float(1), float(0)))
+    const recolour = (x: N): N => {
+      const l = x.x.mul(0.2126).add(x.y.mul(0.7152)).add(x.z.mul(0.0722))
+      return mix(x, mouthUnit.mul(l).mul(mouthGain), w)
+    }
+    class CaveAmbientLighting extends THREE.PhysicalLightingModel {
+      override indirect(builder: THREE.NodeBuilder): void {
+        const ctx = (builder as unknown as { context: { irradiance?: N; iblIrradiance?: N; radiance?: N } }).context
+        // A plain mix: with w at 0 (outside the cave, the setting off) it is the ambient unchanged.
+        for (const key of ['irradiance', 'iblIrradiance', 'radiance'] as const) {
+          const x = ctx[key]
+          if (x) x.assign(recolour(x))
+        }
+        super.indirect(builder)
+      }
+    }
+    material.setupLightingModel = () => new CaveAmbientLighting()
+  }
   applyCurve(material)
-  return { material, lavaGlow, clock, dispose: () => material.dispose() }
+  return { material, lavaGlow, clock, sunOnGround, outsideGround, skyLight, dispose: () => material.dispose() }
 }
 
-/** A geometry for the cave rock material from plain arrays. */
+/** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
 export function caveRockGeometry(name: string, a: {
   positions: Float32Array; normals: Float32Array; volcanic: Float32Array
-  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array
+  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array; fill?: Float32Array; mouth?: Float32Array
 }): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.name = name
-  const { skin, light, glow, volcanic } = a
+  const { skin, light, glow, volcanic, fill, mouth } = a
   const count = skin.length
   const cavernData = new Float32Array(count * 4)
   for (let i = 0, o = 0; i < count; i++, o += 4) {
@@ -126,9 +268,17 @@ export function caveRockGeometry(name: string, a: {
     cavernData[o + 2] = glow[i]
     cavernData[o + 3] = volcanic[i]
   }
+  // Arches and hot lava spring caves pass no fill/mouth (zeros, so no daylight bounce there);
+  // dry caverns (#602/#644) and cold water spring caves (#660) bake both strictly on interior rock.
+  const caveFill = new Float32Array(count)
+  if (fill) for (let i = 0; i < count; i++) caveFill[i] = fill[i] < 0 ? 0 : fill[i] > 1 ? 1 : fill[i]
+  const caveMouth = new Float32Array(count)
+  if (mouth) for (let i = 0; i < count; i++) caveMouth[i] = mouth[i] < 0 ? 0 : mouth[i] > 1 ? 1 : mouth[i]
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
   g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))
+  g.setAttribute('caveFill', new THREE.BufferAttribute(caveFill, 1))
+  g.setAttribute('caveMouth', new THREE.BufferAttribute(caveMouth, 1))
   g.setIndex(new THREE.BufferAttribute(a.indices, 1))
   g.computeBoundingBox()
   g.computeBoundingSphere()

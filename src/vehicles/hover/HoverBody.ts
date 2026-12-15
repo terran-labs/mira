@@ -4,15 +4,16 @@ import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Mat } from '../jetgen/shapes'
 import { mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
-import { applyShowroom, setRole } from '../skins/showroom'
+import { applyShowroom, markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { headlightDrl } from '../effects/headlights'
+import { markRideInterior } from '../effects/rideVisibility'
 import { pickEnergyTint } from '../effects/energyTint'
 
 
 import type { HoverBuild } from './kit'
 import { DuctFan } from './DuctFan'
 import { noDecoration } from '../skins/decoration'
-import { applySharedPlainShowroom, dressSilhouette, silhouetteMaterial } from '../skins/sharedPlain'
+import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { stage, Torpedo, TORPEDO_AQUA } from './Torpedo'
 
 /** Triangle budgets per detail level (PATTERN.md rule 4). */
@@ -117,14 +118,15 @@ export class HoverBody {
       if (!far) {
         const pieces = spec.far(morph)
         far = mergeGeometries(pieces.map(g => { const n = g.toNonIndexed(); n.deleteAttribute('uv'); g.dispose(); return n }))
+        far.setAttribute('surfaceId', new T.BufferAttribute(new Float32Array(far.getAttribute('position').count), 1))
         hoverBuilds.count++
         if (game) farCache.set(key, far)
       }
-      const silhouette = new T.Mesh(far)
+      const silhouette = new T.Mesh(far, this.paint)
       if (morph) silhouette.name = 'torpedo-silhouette'
-      // In game the outline draws with the merged bodies' palette shader (sharedPlain.ts).
-      silhouette.material = game ? silhouetteMaterial(silhouette, this.paint) : this.paint
+      silhouette.receiveShadow = true
       this.object.add(silhouette)
+      markReducedShowroomDetail(this.object)
       return
     }
     const canopy = setRole(new T.MeshStandardMaterial({ color: design.accent, transparent: true, opacity: .18, depthWrite: false, side: T.DoubleSide }), 'canopy')
@@ -177,6 +179,8 @@ export class HoverBody {
         if (complete) levelCache.set(cacheKey, { meshes, ports: this.ports, beams: this.beams, clearance: this.cockpitClearance, detail: this.detail, thruster: this.thruster.position.clone(), pivots })
       }
     }
+    // The cockpit tub and rim fade in ride view without depth or wire: the outline is the shell's (#653).
+    markRideInterior(this.object, m => m === trim)
     // Add after caching static geometry: instance poses belong to each craft.
     if (level === 0 && spec.id === 'h4-low') {
       this.fan = new DuctFan(chrome, game)
@@ -272,8 +276,8 @@ export class HoverBody {
   showroom(): void {
     if (!this.game || this.shaded) return
     this.shaded = true
-    // The silhouette has no tiers; it takes the closer levels' night fill, lava glow and wet film.
-    if (this.level === 2) { dressSilhouette(this.object.children[0] as T.Mesh<T.BufferGeometry, T.MeshStandardNodeMaterial>, this.paint); return }
+    // All detail levels including the level-2 silhouette route through the shared showroom so
+    // distant silhouettes reuse the compiled merged16|p pipeline at shading >= 1 (and shared-plain-palette at 0) (#151).
     this.detach = applySharedPlainShowroom(this.object)
   }
 
@@ -311,11 +315,16 @@ export class HoverBody {
     colors.wingTip.emissive.copy(this.aqua).multiplyScalar(.55 * tip)
   }
 
+  /** `trim`: stern plane deflection, radians (#716): the swept wings turn as all-moving stern planes. */
   setSubPose(fold: number, trim: number): void {
     if (!this.torpedo || (fold === this.fold && trim === this.trim)) return
     const foldChanged = fold !== this.fold
     this.fold = fold
     this.trim = trim
+    // The wings pitch about their roots with the plane command, in full once they have swept back.
+    const incidence = trim * stage(fold, .55, 1)
+    const wingsPitch = this.wingGroups
+    for (let i = 0; i < wingsPitch.length; i++) wingsPitch[i].group.rotation.x = incidence
     if (foldChanged) {
       const sweep = stage(fold, .3, .75) * (26 * Math.PI / 180)
       const retract = stage(fold, .05, .35) * .14

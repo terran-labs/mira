@@ -11,6 +11,7 @@ import type { System } from '../../core/Game'
 // same MaterialX noise as before on WebGL 2 and on GPUs without it (core/shaderF16.ts).
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
@@ -26,11 +27,11 @@ import { buildArchitectureShape } from './architectureShapes'
 import { landmarkResonance, stepResonance } from './landmarkResonance'
 import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
 import { monumentPhenomena } from '../../../shared/previewParams'
-import { channel } from '../../core/channel'
 import { landmarkAnswer } from '../../audio/params'
 import { freezeMatrix } from '../staticMatrix'
 import { conduitGlow, wakeFlare } from './bioGlow'
 import { PAD_DECK_RADIUS } from './roadConstants'
+import { worldSeaKind } from './settings'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 const monumentPadColRoughF16 = wgslFn(`
@@ -63,6 +64,12 @@ fn monumentStoneFinishF16(
 export interface ArchitecturalSolidUniforms {
   /** 0 = monument/architecture, 1 = materialization pad deck, 2 = sunken structure. */
   mode?: 0 | 1 | 2
+  /**
+   * Include the sunken underwater structure mode (`archMode > 1.5`, underwater growth noise,
+   * `wakeFlare`, and `conduitGlow`). Defaults to `true`; dry and lava-sea worlds omit it at
+   * compile time to trim ~10-12 KB of dead WGSL (#151).
+   */
+  includeSunken?: boolean
   finish?: THREE.UniformNode<'vec4', THREE.Vector4>
   archLampScaled?: THREE.UniformNode<'color', THREE.Color>
   archTuning?: THREE.UniformNode<'vec3', THREE.Vector3>
@@ -89,7 +96,40 @@ export interface ArchitecturalSolidState {
   glowScale?: { value: number }
 }
 
-const sharedArchMaterials = new WeakMap<THREE.Scene, { material: THREE.MeshStandardNodeMaterial; users: number }>()
+interface SharedArchEntry {
+  material: THREE.MeshStandardNodeMaterial
+  uniforms: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> }
+  includeSunken: boolean
+  dry: boolean | null
+  stopSeaKind: () => void
+  users: number
+}
+
+const sharedArchMaterials = new WeakMap<THREE.Scene, SharedArchEntry>()
+
+function syncSharedEntry(entry: SharedArchEntry, includeSunken: boolean): void {
+  if (entry.includeSunken === includeSunken) return
+  entry.includeSunken = includeSunken
+  applyArchitecturalSolidNodes(entry.material, entry.uniforms, includeSunken)
+  entry.material.needsUpdate = true
+}
+
+/**
+ * Sync the scene's shared `architectural-solid` material to the active world's water/sunken
+ * state. When switching between a dry/lava planet and a water-sea planet (or toggling
+ * `world.seaKind`), updates the shared material's node graph and `customProgramCacheKey`
+ * in-place so Monument, MaterializationPad, and SunkenStructures never hold a stale variant.
+ */
+export function syncSharedArchitecturalSolid(
+  scene: THREE.Scene,
+  dry: boolean,
+  seaIsWater: boolean = Number(worldSeaKind.value) === 1,
+): void {
+  const entry = sharedArchMaterials.get(scene)
+  if (!entry) return
+  entry.dry = dry
+  syncSharedEntry(entry, !dry && seaIsWater)
+}
 
 /**
  * Share ONE single `MeshStandardNodeMaterial` instance across MonumentSystem, MaterializationPad,
@@ -97,7 +137,10 @@ const sharedArchMaterials = new WeakMap<THREE.Scene, { material: THREE.MeshStand
  * `NodeBuilder.build()` runs and guarantees identical `renderStruct` ordering so all three
  * systems compile ONE ~90 KB GPURenderPipeline instead of two or three.
  */
-export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
+export function sharedArchitecturalSolidMaterial(
+  scene: THREE.Scene,
+  includeSunken?: boolean,
+): {
   material: THREE.MeshStandardNodeMaterial
   release: () => void
 } {
@@ -125,7 +168,8 @@ export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
         const v = s ? read(s) : undefined
         return v !== undefined ? v : fallback
       })
-    const material = createArchitecturalSolidMaterial({
+    const initialSunken = includeSunken ?? true
+    const uniforms: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {
       archMode: perObj(0, s => s.mode),
       finish: perObj(defFinish, s => s.finish?.value),
       archLampScaled: perObj(defLamp, s => s.archLampScaled?.value),
@@ -137,9 +181,25 @@ export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
       seaUniform: perObj(0, s => s.seaUniform?.value),
       growthTint: perObj(defGrowth, s => s.growthTint?.value),
       glowScale: perObj(1, s => s.glowScale?.value),
+    }
+    const material = createArchitecturalSolidMaterial({ ...uniforms, includeSunken: initialSunken })
+    const created: SharedArchEntry = {
+      material,
+      uniforms,
+      includeSunken: initialSunken,
+      dry: null,
+      stopSeaKind: () => {},
+      users: 0,
+    }
+    created.stopSeaKind = params.onChange(id => {
+      if (id === worldSeaKind.def.id && created.dry !== null) {
+        syncSharedEntry(created, !created.dry && Number(worldSeaKind.value) === 1)
+      }
     })
-    entry = { material, users: 0 }
+    entry = created
     sharedArchMaterials.set(scene, entry)
+  } else if (includeSunken !== undefined) {
+    syncSharedEntry(entry, includeSunken)
   }
   entry.users++
   const held = entry
@@ -150,6 +210,7 @@ export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
       if (released) return
       released = true
       if (--held.users <= 0) {
+        held.stopSeaKind()
         if (sharedArchMaterials.get(scene) === held) sharedArchMaterials.delete(scene)
         held.material.dispose()
       }
@@ -157,18 +218,14 @@ export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
   }
 }
 
-/**
- * Shared opaque procedural PBR material for landmarks, secondary architecture, the
- * materialization pad deck, and sunken underwater structures. Parameterizing all three modes via
- * a single `archMode` uniform lets them share one WGSL module and one GPURenderPipeline (~186 KB
- * saved on mobile PowerVR).
- */
-export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
-  const solid = new THREE.MeshStandardNodeMaterial()
-  useAdaptiveRoughEnvironment(solid, 0.84)
+function applyArchitecturalSolidNodes(
+  solid: THREE.MeshStandardNodeMaterial,
+  opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> },
+  includeSunken: boolean,
+): void {
   const archMode = opts.archMode ?? uniform(opts.mode ?? 0)
   const isPadOn = archMode.greaterThan(0.5).and(archMode.lessThan(1.5))
-  const isSunkenOn = archMode.greaterThan(1.5)
+  const isSunkenOn = includeSunken ? archMode.greaterThan(1.5) : null
   const finish = opts.finish ?? uniform(new THREE.Vector4())
   const archLampScaled = opts.archLampScaled ?? uniform(new THREE.Color())
   const archTuning = opts.archTuning ?? uniform(new THREE.Vector3(1, 1, 1))
@@ -176,15 +233,21 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
   const emissiveGain = opts.emissiveGain ?? uniform(2.1)
   const fxColor = opts.fxColor ?? uniform(new THREE.Color(0x48e8d8))
   const padEmit = opts.padEmit ?? uniform(new THREE.Color(0x5ae8ff).multiplyScalar(0.82 * 1.6))
-  const seaUniform = opts.seaUniform ?? uniform(0)
-  const growthTint = opts.growthTint ?? uniform(new THREE.Vector3(0.27, 0.72, 0.60))
-  const glowScale = opts.glowScale ?? uniform(1)
+  const seaUniform = includeSunken ? (opts.seaUniform ?? uniform(0)) : null
+  const growthTint = includeSunken ? (opts.growthTint ?? uniform(new THREE.Vector3(0.27, 0.72, 0.60))) : null
+  const glowScale = includeSunken ? (opts.glowScale ?? uniform(1)) : null
 
   const surf = attribute('surf', 'vec3')
   // Pack per-vertex surface properties into one vec4 varying:
   //   monument/pad: (archV, courseV, polishV, glow)
   //   sunken:       (growthMask, sunkenRough, sunkenMetal, glow)
   const vSurf = Fn(() => {
+    if (!isSunkenOn) {
+      const archV = surf.z.lessThan(0).toFloat().toVar()
+      const courseV = mix(surf.z, surf.z.negate().sub(1), archV)
+      const polishV = mix(surf.y, surf.y.add(finish.x.mul(float(1).sub(surf.y))).mul(archTuning.y).clamp(0, 1), archV)
+      return vec4(archV, courseV, polishV, surf.x)
+    }
     const out = vec4(0, 0, 0, surf.x).toVar()
     If(isSunkenOn, () => {
       out.x.assign(float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))))
@@ -208,13 +271,15 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
   const vMonVert = Fn(() => {
     const vLen2 = positionView.dot(positionView).toVar()
     const fFade = float(0).toVar()
-    If(isSunkenOn, () => {
-      If(vLen2.lessThan(16900), () => {
-        If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
-          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
+    if (isSunkenOn) {
+      If(isSunkenOn, () => {
+        If(vLen2.lessThan(16900), () => {
+          If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
+            .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
+        })
+        return vec3(fFade, wakeFlare(positionWorld, 16), modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract())
       })
-      return vec3(fFade, wakeFlare(positionWorld, 16), modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract())
-    })
+    }
     If(vLen2.lessThan(19600), () => {
       If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
         .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
@@ -234,7 +299,7 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
   //   sunken: (growth, mottle, 0, 0)
   const auxData = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
-    If(isPadOn, () => {
+    const padBranch = If(isPadOn, () => {
       const pos = positionLocal
       const r = length(vec2(pos.x, pos.z)).toVar()
       const grain = float(0).toVar()
@@ -259,33 +324,36 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
       const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron)
       const trimMask = hermite(r, 4.5, 1 / 1.15).mul(invHermite(r, 5.65, 1 / (PAD_DECK_RADIUS - 5.65)))
       out.assign(vec4(inlay, trimMask, grain, 0))
-    }).ElseIf(isSunkenOn, () => {
-      const mottleFine = float(0).toVar()
-      const w = fineFade.toVar()
-      If(w.greaterThan(0.001), () => { mottleFine.assign(mx_noise_float(positionLocal.mul(4.3)).mul(0.06).mul(w)) })
-      const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine)
-      const growth = float(0).toVar()
-      const seaLo = seaUniform.sub(0.8).toVar()
-      If(vSurf.x.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)).and(positionWorld.y.lessThan(seaLo.add(1.2))), () => {
-        const submerged = float(1).toVar()
-        If(positionWorld.y.greaterThan(seaLo), () => {
-          submerged.assign(invHermite(positionWorld.y, seaLo, 1 / 1.2))
-        })
-        const gm = vSurf.x.mul(submerged).toVar()
-        If(gm.greaterThan(0.001), () => {
-          const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
-          const nyH = float(1).toVar()
-          If(normalWorld.y.lessThan(0.85), () => { nyH.assign(hermite(normalWorld.y, 0.15, 1 / 0.7)) })
-          const settled = nyH.mul(0.75).add(patch.mul(0.35)).toVar()
-          If(settled.greaterThan(0.35), () => {
-            const sh = float(1).toVar()
-            If(settled.lessThan(0.95), () => { sh.assign(hermite(settled, 0.35, 1 / 0.6)) })
-            growth.assign(sh.mul(gm))
+    })
+    if (isSunkenOn) {
+      padBranch.ElseIf(isSunkenOn, () => {
+        const mottleFine = float(0).toVar()
+        const w = fineFade.toVar()
+        If(w.greaterThan(0.001), () => { mottleFine.assign(mx_noise_float(positionLocal.mul(4.3)).mul(0.06).mul(w)) })
+        const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine)
+        const growth = float(0).toVar()
+        const seaLo = seaUniform!.sub(0.8).toVar()
+        If(vSurf.x.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)).and(positionWorld.y.lessThan(seaLo.add(1.2))), () => {
+          const submerged = float(1).toVar()
+          If(positionWorld.y.greaterThan(seaLo), () => {
+            submerged.assign(invHermite(positionWorld.y, seaLo, 1 / 1.2))
+          })
+          const gm = vSurf.x.mul(submerged).toVar()
+          If(gm.greaterThan(0.001), () => {
+            const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
+            const nyH = float(1).toVar()
+            If(normalWorld.y.lessThan(0.85), () => { nyH.assign(hermite(normalWorld.y, 0.15, 1 / 0.7)) })
+            const settled = nyH.mul(0.75).add(patch.mul(0.35)).toVar()
+            If(settled.greaterThan(0.35), () => {
+              const sh = float(1).toVar()
+              If(settled.lessThan(0.95), () => { sh.assign(hermite(settled, 0.35, 1 / 0.6)) })
+              growth.assign(sh.mul(gm))
+            })
           })
         })
+        out.assign(vec4(growth, mottle, 0, 0))
       })
-      out.assign(vec4(growth, mottle, 0, 0))
-    })
+    }
     return out
   })().toVar()
 
@@ -296,22 +364,7 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
     // metalnessNode, and emissiveNode reuse one WGSL emission instead of duplicating auxData 6x.
     const auxAnchor = auxData.x.mul(0)
     const out = vec4(auxAnchor, auxAnchor, auxAnchor, 0.76).toVar()
-    If(isPadOn, () => {
-      const inlay = auxData.x, trimMask = auxData.y, grain = auxData.z
-      if (useF16) {
-        out.assign(monumentPadColRoughF16({ inlayIn: inlay, trimIn: trimMask, grainIn: grain, fxIn: fxColor }))
-      } else {
-        const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
-        const col = mix(deckColor, fxColor, inlay.mul(0.45))
-        const rough = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
-        out.assign(vec4(col, rough))
-      }
-    }).ElseIf(isSunkenOn, () => {
-      const growth = auxData.x, mottle = auxData.y
-      const col = attribute('color', 'vec3').mul(mix(vec3(1, 1, 1), growthTint.mul(0.62), growth)).mul(mottle.add(1))
-      const rough = mix(vSurf.y, float(0.95), growth)
-      out.assign(vec4(col, rough))
-    }).Else(() => {
+    const evalStone = () => {
       const mottleFine = float(0).toVar()
       const w = fineFade.toVar()
       If(w.greaterThan(0.001), () => { mottleFine.assign(mx_noise_float(positionLocal.mul(3.7)).mul(0.045).mul(w)) })
@@ -353,7 +406,28 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
         const rough = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
         out.assign(vec4(col, rough))
       }
+    }
+    const padColBranch = If(isPadOn, () => {
+      const inlay = auxData.x, trimMask = auxData.y, grain = auxData.z
+      if (useF16) {
+        out.assign(monumentPadColRoughF16({ inlayIn: inlay, trimIn: trimMask, grainIn: grain, fxIn: fxColor }))
+      } else {
+        const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
+        const col = mix(deckColor, fxColor, inlay.mul(0.45))
+        const rough = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
+        out.assign(vec4(col, rough))
+      }
     })
+    if (isSunkenOn) {
+      padColBranch.ElseIf(isSunkenOn, () => {
+        const growth = auxData.x, mottle = auxData.y
+        const col = attribute('color', 'vec3').mul(mix(vec3(1, 1, 1), growthTint!.mul(0.62), growth)).mul(mottle.add(1))
+        const rough = mix(vSurf.y, float(0.95), growth)
+        out.assign(vec4(col, rough))
+      }).Else(evalStone)
+    } else {
+      padColBranch.Else(evalStone)
+    }
     return out
   })().toVar()
 
@@ -361,32 +435,54 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
   solid.roughnessNode = skipInNormalsPrePass(monColRough.w, float(1))
   solid.metalnessNode = skipInNormalsPrePass(isPadOn.select(
     mix(float(0.12), float(0.55), auxData.y),
-    isSunkenOn.select(vSurf.z.mul(float(1).sub(auxData.x)), polish.mul(0.62)),
+    isSunkenOn ? isSunkenOn.select(vSurf.z.mul(float(1).sub(auxData.x)), polish.mul(0.62)) : polish.mul(0.62),
   ), float(0))
   solid.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
-    If(isPadOn, () => {
-      out.assign(padEmit.mul(auxData.x))
-    }).ElseIf(isSunkenOn, () => {
-      If(glowScale.greaterThan(0.001).and(glowAttr.greaterThan(0.001)), () => {
-        const conduit = conduitGlow({
-          color: attribute('color', 'vec3').mul(auxData.y.add(1)),
-          mask: glowAttr,
-          pos: positionGeometry,
-          site: invSpacing,
-          near: groundAO,
-        })
-        out.assign(conduit.mul(6.8).mul(glowScale))
-      })
-    }).Else(() => {
+    const evalMonGlow = () => {
       const glowW = glowAttr.toVar()
       If(glowW.greaterThan(0.001), () => {
         const wave = sin(positionLocal.y.mul(0.26).sub(clock.mul(1.05))).mul(0.22).add(0.88)
         out.assign(mix(fxColor, archLampScaled, arch).mul(glowW).mul(wave).mul(emissiveGain))
       })
+    }
+    const padEmitBranch = If(isPadOn, () => {
+      out.assign(padEmit.mul(auxData.x))
     })
+    if (isSunkenOn) {
+      padEmitBranch.ElseIf(isSunkenOn, () => {
+        If(glowScale!.greaterThan(0.001).and(glowAttr.greaterThan(0.001)), () => {
+          const conduit = conduitGlow({
+            color: attribute('color', 'vec3').mul(auxData.y.add(1)),
+            mask: glowAttr,
+            pos: positionGeometry,
+            site: invSpacing,
+            near: groundAO,
+          })
+          out.assign(conduit.mul(6.8).mul(glowScale!))
+        })
+      }).Else(evalMonGlow)
+    } else {
+      padEmitBranch.Else(evalMonGlow)
+    }
     return out
   })(), vec3(0))
+  solid.customProgramCacheKey = () => includeSunken ? 'arch-solid:sunken' : 'arch-solid:dry'
+}
+
+/**
+ * Shared opaque procedural PBR material for landmarks, secondary architecture, the
+ * materialization pad deck, and sunken underwater structures. Parameterizing all three modes via
+ * a single `archMode` uniform lets them share one WGSL module and one GPURenderPipeline (~186 KB
+ * saved on mobile PowerVR). On dry or lava-sea worlds where sunken structures cannot exist,
+ * `includeSunken: false` prunes the sunken branch at compile time (~10-12 KB FS saved, #151).
+ */
+export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
+  const solid = new THREE.MeshStandardNodeMaterial()
+  solid.name = 'architectural-solid'
+  if (resolvedQualityProfile() === 'mobile') solid.userData.leanFog = 'underwater'
+  useAdaptiveRoughEnvironment(solid, 0.84)
+  applyArchitecturalSolidNodes(solid, opts, opts.includeSunken ?? true)
   applyCurve(solid)
   return solid
 }
@@ -457,12 +553,26 @@ const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSp
 const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> =>
   float(1).sub(hermite(x, lo, invSpan))
 
+const MONUMENT_ACTIVATE_R = 220
+const MONUMENT_PRUNE_R = 280
+const MONUMENT_SYNC_STEP = 6
+const MONUMENT_MOVER_ACTIVATE_R = 120
+const MONUMENT_MOVER_PRUNE_R = 160
+const MONUMENT_MOVER_POLL_TICKS = 15
+/** Secondary architectures beyond this toroidal distance from spawn are built lazily when streamColliders is on (#151). */
+const MONUMENT_ARCH_EAGER_R = 500
+/** Max camera distance (beyond arch radius + 16 m) at which place() materializes a deferred secondary arch (#151). */
+const MONUMENT_ARCH_VISUAL_BUILD_R = 440
+
 interface ArchEntry {
   placement: ArchitecturePlacement
-  mesh: THREE.Mesh
+  /** Built solid mesh, or null while deferred in streaming boot mode (#151). */
+  mesh: THREE.Mesh | null
   /** Its draped paving, bent with the ground rather than with the structure (#484). */
   paving: THREE.Mesh | null
   height: number
+  specs: MonumentCollider[]
+  yaw: number
   colliders: PlacedCollider[]
   colTileX: number
   colTileZ: number
@@ -513,7 +623,7 @@ export class Monument implements System {
   private readonly pillar = uniform(0)
   private readonly bolt = uniform(0)
   private readonly skyWhite = new THREE.Color(4, 4, 6)
-  private readonly sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
+  private readonly sanctuaryOptics = Boolean(monumentPhenomena.value)
   private readonly effect = uniform(1)
   private readonly emissiveGain = uniform(2.1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
@@ -533,14 +643,27 @@ export class Monument implements System {
   private solidMesh: THREE.Mesh | null = null
   private pavingMesh: THREE.Mesh | null = null
   private fxMesh: THREE.Mesh | null = null
+  private warmSolidMesh: THREE.Mesh | null = null
+  private warmPavingMesh: THREE.Mesh | null = null
+  private warmFxMesh: THREE.Mesh | null = null
+  private pendingMain = false
+  private warmRevision = 0
+  private disposed = false
   private placement: MonumentPlacement | null = null
+  private mainColliderSpecs: MonumentCollider[] = []
+  private mainYaw = 0
   private colliders: PlacedCollider[] = []
   private archEntries: ArchEntry[] = []
+  private unbuiltArchCount = 0
+  private hasSynced = false
   private archEnabled: boolean = Boolean(worldArchitecture.value)
   private colTileX = NaN
   private colTileZ = NaN
   private syncX = Infinity
   private syncZ = Infinity
+  private moverSyncTick = 0
+  private lastMoverCount = 0
+  private moverCoords = new Float64Array(0)
   private drawDistance = 1600
   private builtVariant = -1
   private height = 24
@@ -550,6 +673,9 @@ export class Monument implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly streamColliders = false,
+    /** Defer heavy main monument mesh/paving/mote CPU build into `warmCpuDuringBatch()` (#151). Default `false` (synchronous). */
+    private readonly deferMain = false,
   ) {
     this.group.name = 'monument'
     this.mainGroup.name = 'monument-primary'
@@ -570,7 +696,10 @@ export class Monument implements System {
       emissiveGain: this.emissiveGain,
       fxColor: this.fxColor,
     }
-    const sharedSolid = sharedArchitecturalSolidMaterial(this.scene)
+    const dry = this.sampler.data.settings.dry > 0
+    const seaIsWater = Number(worldSeaKind.value) === 1
+    const sharedSolid = sharedArchitecturalSolidMaterial(this.scene, !dry && seaIsWater)
+    syncSharedArchitecturalSolid(this.scene, dry, seaIsWater)
     this.solidMaterial = sharedSolid.material
     this.releaseSolidMaterial = sharedSolid.release
 
@@ -719,7 +848,7 @@ export class Monument implements System {
     // architecture only per piece: kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group); freezeMatrix(this.mainGroup); freezeMatrix(this.pavingGroup); freezeMatrix(this.archGroup)
     scene.add(this.group)
-    this.rebuild()
+    this.rebuildInternal(this.deferMain)
   }
 
   setDrawDistance(metres: number): void {
@@ -789,7 +918,111 @@ export class Monument implements System {
     return mesh
   }
 
+  /** Total secondary architecture sites tracked in the current world. */
+  get archSiteCount(): number { return this.archEntries.length }
+  /** Number of secondary architecture sites whose geometry is currently built. */
+  get builtArchCount(): number { return this.archEntries.length - this.unbuiltArchCount }
+  /** True once the primary monument geometry has been built (or when the world has no monument). */
+  get mainBuilt(): boolean { return !this.pendingMain }
+
+  private clearWarmMeshes(): void {
+    if (this.warmSolidMesh) {
+      this.mainGroup.remove(this.warmSolidMesh)
+      this.warmSolidMesh.geometry.dispose()
+      retire(this.warmSolidMesh)
+      this.warmSolidMesh = null
+    }
+    if (this.warmPavingMesh) {
+      this.pavingGroup.remove(this.warmPavingMesh)
+      this.warmPavingMesh.geometry.dispose()
+      retire(this.warmPavingMesh)
+      this.warmPavingMesh = null
+    }
+    if (this.warmFxMesh) {
+      unregisterAcrossWater(this.warmFxMesh)
+      this.mainGroup.remove(this.warmFxMesh)
+      this.warmFxMesh.geometry.dispose()
+      retire(this.warmFxMesh)
+      this.warmFxMesh = null
+    }
+  }
+
+  /**
+   * 1-triangle placeholder using exact `buildShapeGeometry` vertex attributes (`position`, `normal`,
+   * `color`, `surf`) and `Uint32` index buffer so covered precompile compiles `solidMaterial`
+   * while the main monument builds inside `warmCpuDuringBatch()` (#151).
+   */
+  private buildWarmShapeGeometry(): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]), 3))
+    geometry.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(9), 3))
+    geometry.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 1, 2]), 1))
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    return geometry
+  }
+
+  private ensureWarmSolidMesh(): THREE.Mesh {
+    if (this.warmSolidMesh) return this.warmSolidMesh
+    const mesh = new THREE.Mesh(this.buildWarmShapeGeometry(), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.visible = false
+    mesh.name = 'monument-structure-warm'
+    freezeMatrix(mesh)
+    this.mainGroup.add(mesh)
+    markStaticCurveTree(mesh)
+    this.warmSolidMesh = mesh
+    return mesh
+  }
+
+  private ensureWarmPavingMesh(): THREE.Mesh {
+    if (this.warmPavingMesh) return this.warmPavingMesh
+    const mesh = new THREE.Mesh(this.buildWarmShapeGeometry(), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.visible = false
+    mesh.name = 'monument-paving-warm'
+    freezeMatrix(mesh)
+    this.pavingGroup.add(mesh)
+    markStaticCurveTree(mesh)
+    this.warmPavingMesh = mesh
+    return mesh
+  }
+
+  private ensureWarmFxMesh(): THREE.Mesh {
+    if (this.warmFxMesh) return this.warmFxMesh
+    const plane = new THREE.PlaneGeometry(1, 1)
+    const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+    plane.dispose()
+    fxGeom.instanceCount = 1
+    if (this.sanctuaryOptics) {
+      fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(new Float32Array(4), 4))
+      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(new Float32Array([0.5]), 1))
+    }
+    fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(new Float32Array([0.5, 0.5, 0.5]), 3))
+    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(new Float32Array([4]), 1))
+    const mesh = new THREE.Mesh(fxGeom, this.fxMaterial)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 2
+    mesh.visible = false
+    mesh.name = 'monument-resonance-warm'
+    registerAcrossWater(mesh, 'above')
+    freezeMatrix(mesh)
+    this.mainGroup.add(mesh)
+    markStaticCurveTree(mesh)
+    this.warmFxMesh = mesh
+    return mesh
+  }
+
   private clear(): void {
+    this.warmRevision++
+    this.pendingMain = false
+    this.clearWarmMeshes()
     if (this.solidMesh) {
       this.mainGroup.remove(this.solidMesh)
       this.solidMesh.geometry.dispose()
@@ -813,10 +1046,14 @@ export class Monument implements System {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.colliders = []
+    this.mainColliderSpecs = []
+    this.mainYaw = 0
     for (const entry of this.archEntries) {
-      this.archGroup.remove(entry.mesh)
-      entry.mesh.geometry.dispose()
-      retire(entry.mesh)
+      if (entry.mesh) {
+        this.archGroup.remove(entry.mesh)
+        entry.mesh.geometry.dispose()
+        retire(entry.mesh)
+      }
       if (entry.paving) {
         this.archGroup.remove(entry.paving)
         entry.paving.geometry.dispose()
@@ -827,10 +1064,14 @@ export class Monument implements System {
       }
     }
     this.archEntries = []
+    this.unbuiltArchCount = 0
+    this.hasSynced = false
     this.colTileX = NaN
     this.colTileZ = NaN
     this.syncX = Infinity
     this.syncZ = Infinity
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     this.placement = null
     landmarkResonance.active = false
     clearSanctuary()
@@ -838,8 +1079,197 @@ export class Monument implements System {
     this.lastPlaceX = NaN
   }
 
+  private createDeferredArchEntry(a: ArchitecturePlacement): ArchEntry {
+    const yaw = Math.atan2(a.dirX, a.dirZ)
+    const shD = 1040 + a.radius + 16
+    this.unbuiltArchCount++
+    return {
+      placement: a,
+      mesh: null,
+      paving: null,
+      height: 24 * a.scale,
+      specs: [],
+      yaw,
+      colliders: [],
+      colTileX: NaN,
+      colTileZ: NaN,
+      topAngle: 0,
+      topAngleInvR: -1,
+      horizBase: 0,
+      shDSq: shD * shD,
+    }
+  }
+
+  private ensureArchBuilt(entry: ArchEntry, wx: number, wz: number, markCurve = true): void {
+    if (entry.mesh !== null) return
+    const a = entry.placement
+    const yaw = entry.yaw
+    const sinY = Math.sin(yaw)
+    const cosY = Math.cos(yaw)
+    const shape = buildArchitectureShape(a, (lx, lz) => {
+      const x = lx * a.scale, z = lz * a.scale
+      return (this.sampler.heightAt(a.x + x * cosY + z * sinY, a.z - x * sinY + z * cosY) - a.y) / a.scale
+    })
+    const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, a), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.name = `monument-architecture-${a.kind}`
+    mesh.rotation.y = yaw
+    mesh.position.set(wx, a.y, wz)
+    freezeMatrix(mesh)
+    this.archGroup.add(mesh)
+    // The long launch deck must bend along the driving surface. A single rigid pivot
+    // projects the lip above a tyre that is supported at the same flat-world position.
+    if (a.kind !== 'launch-ramp') mesh.userData.rigidCurveRoot = true
+    let paving: THREE.Mesh | null = null
+    if (shape.paving) {
+      paving = this.buildPaving(shape.paving, a, yaw, `monument-architecture-${a.kind}-paving`)
+      paving.position.set(wx, a.y, wz)
+      freezeMatrix(paving)
+      this.archGroup.add(paving)
+    }
+    entry.mesh = mesh
+    entry.paving = paving
+    entry.height = shape.height
+    entry.topAngleInvR = -1
+    entry.specs = [...shape.colliders, ...shape.fitted]
+    if (!this.streamColliders) {
+      for (const spec of entry.specs) {
+        entry.colliders.push(this.buildCollider(spec, a, yaw, this.archEnabled))
+      }
+      entry.colTileX = a.x
+      entry.colTileZ = a.z
+    }
+    this.unbuiltArchCount--
+    if (markCurve) {
+      markStaticCurveTree(this.group)
+      this.lastPlaceX = NaN
+    }
+  }
+
+  private buildMainMonument(m: MonumentPlacement): void {
+    const yaw = Math.atan2(m.dirX, m.dirZ)
+    const sinY = Math.sin(yaw)
+    const cosY = Math.cos(yaw)
+    const shape = buildMonumentShape(m, this.builtVariant, (lx, lz) => {
+      const x = lx * m.scale, z = lz * m.scale
+      return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
+    })
+    this.height = shape.height
+    this.mainTopAngleInvR = -1
+    // The fx mesh is not turned with the structure, so the opening is turned here.
+    const ap = shape.aperture
+    this.ringMode.value = ap ? 1 : 0
+    if (ap) {
+      const turned = (v: readonly [number, number, number], out: THREE.Vector3): THREE.Vector3 =>
+        out.set(v[0] * cosY + v[2] * sinY, v[1], -v[0] * sinY + v[2] * cosY)
+      turned(ap.c, this.ringCentre.value)
+      turned(ap.u, this.ringU.value)
+      turned(ap.v, this.ringV.value)
+      this.ringN.value.crossVectors(this.ringU.value, this.ringV.value)
+      // Inside the opening with room to spare for the widest mote.
+      this.ringRadius.value = Math.max(1, ap.r - 1.6)
+    }
+    const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.name = 'monument-structure'
+    mesh.rotation.y = yaw
+    freezeMatrix(mesh)
+    this.mainGroup.add(mesh)
+    this.solidMesh = mesh
+    if (shape.paving) {
+      const paving = this.buildPaving(shape.paving, m, yaw, 'monument-paving')
+      freezeMatrix(paving)
+      this.pavingGroup.add(paving)
+      this.pavingMesh = paving
+    }
+
+    // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
+    const count = MOTE_COUNT
+    const seeds = new Float32Array(count * 3)
+    const radii = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      seeds[i * 3] = hash(m.seed + i * 3)
+      seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
+      seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
+      radii[i] = Math.max(2.5, m.radius * 0.58)
+    }
+    const plane = new THREE.PlaneGeometry(1, 1)
+    const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+    plane.dispose()
+    fxGeom.instanceCount = count
+    if (this.sanctuaryOptics) {
+      const ends = new Float32Array(count * 4)
+      let x = 0, z = 0
+      for (let i = 0; i < count; i++) {
+        const nextX = Math.sin(i * 0.7) * 3 + (hash(m.seed + i * 2) - 0.5) * 5
+        const nextZ = Math.sin(i * 0.53) * 2 + (hash(m.seed + i * 2 + 1) - 0.5) * 3
+        ends.set([x, z, nextX, nextZ], i * 4)
+        x = nextX; z = nextZ
+      }
+      fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(ends, 4))
+      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / count), 1))
+    }
+    fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
+    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
+    const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
+    fxMesh.frustumCulled = false
+    fxMesh.renderOrder = 2
+    fxMesh.name = 'monument-resonance'
+    registerAcrossWater(fxMesh, 'above')
+    freezeMatrix(fxMesh)
+    this.mainGroup.add(fxMesh)
+    this.fxMesh = fxMesh
+
+    const mainSpecs = [...shape.colliders, ...shape.fitted]
+    this.mainColliderSpecs = mainSpecs
+    this.mainYaw = yaw
+    if (!this.streamColliders) {
+      for (const spec of mainSpecs) {
+        this.colliders.push(this.buildCollider(spec, m, yaw, true))
+      }
+      this.colTileX = m.x
+      this.colTileZ = m.z
+    }
+  }
+
+  /** Synchronously materialize the deferred main monument if not yet built (#151). */
+  ensureMainBuilt(markCurve = true): void {
+    if (!this.pendingMain || this.disposed || !this.placement) return
+    this.pendingMain = false
+    this.clearWarmMeshes()
+    this.buildMainMonument(this.placement)
+    if (markCurve) {
+      markStaticCurveTree(this.group)
+      this.lastPlaceX = NaN
+      this.place()
+    }
+    if (this.hasSynced && Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)) {
+      const px = this.syncX, pz = this.syncZ
+      this.syncX = this.syncZ = Infinity
+      this.syncColliders(px, pz)
+    }
+  }
+
+  /** Build the deferred main monument geometry while entry pipelines compile (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.pendingMain || this.disposed) return
+    const rev = this.warmRevision
+    await yieldFrame('Building landmark')
+    if (rev !== this.warmRevision || this.disposed || !this.pendingMain) return
+    this.ensureMainBuilt(true)
+  }
+
   rebuild(): void {
+    this.rebuildInternal(false)
+  }
+
+  private rebuildInternal(deferMain: boolean): void {
     this.clear()
+    syncSharedArchitecturalSolid(this.scene, this.sampler.data.settings.dry > 0, Number(worldSeaKind.value) === 1)
     const m = this.sampler.data.monument ?? null
     const archs = this.sampler.data.architectures ?? []
     this.placement = m
@@ -861,139 +1291,54 @@ export class Monument implements System {
 
     if (m) {
       this.mainGroup.visible = true
-      const yaw = Math.atan2(m.dirX, m.dirZ)
-      const sinY = Math.sin(yaw)
-      const cosY = Math.cos(yaw)
-      const shape = buildMonumentShape(m, this.builtVariant, (lx, lz) => {
-        const x = lx * m.scale, z = lz * m.scale
-        return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
-      })
-      this.height = shape.height
+      this.mainYaw = Math.atan2(m.dirX, m.dirZ)
       this.mainTopAngleInvR = -1
-      // The fx mesh is not turned with the structure, so the opening is turned here.
-      const ap = shape.aperture
-      this.ringMode.value = ap ? 1 : 0
-      if (ap) {
-        const turned = (v: readonly [number, number, number], out: THREE.Vector3): THREE.Vector3 =>
-          out.set(v[0] * cosY + v[2] * sinY, v[1], -v[0] * sinY + v[2] * cosY)
-        turned(ap.c, this.ringCentre.value)
-        turned(ap.u, this.ringU.value)
-        turned(ap.v, this.ringV.value)
-        this.ringN.value.crossVectors(this.ringU.value, this.ringV.value)
-        // Inside the opening with room to spare for the widest mote.
-        this.ringRadius.value = Math.max(1, ap.r - 1.6)
-      }
-      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
-      mesh.userData.archSolid = this.archSolidState
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      mesh.name = 'monument-structure'
-      mesh.rotation.y = yaw
-      freezeMatrix(mesh)
-      this.mainGroup.add(mesh)
-      this.solidMesh = mesh
-      if (shape.paving) {
-        const paving = this.buildPaving(shape.paving, m, yaw, 'monument-paving')
-        freezeMatrix(paving)
-        this.pavingGroup.add(paving)
-        this.pavingMesh = paving
-      }
-
-      // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
-      const count = MOTE_COUNT
-      const seeds = new Float32Array(count * 3)
-      const radii = new Float32Array(count)
-      for (let i = 0; i < count; i++) {
-        seeds[i * 3] = hash(m.seed + i * 3)
-        seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
-        seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
-        radii[i] = Math.max(2.5, m.radius * 0.58)
-      }
-      const plane = new THREE.PlaneGeometry(1, 1)
-      const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
-      plane.dispose()
-      fxGeom.instanceCount = count
-      if (this.sanctuaryOptics) {
-        const ends = new Float32Array(count * 4)
-        let x = 0, z = 0
-        for (let i = 0; i < count; i++) {
-          const nextX = Math.sin(i * 0.7) * 3 + (hash(m.seed + i * 2) - 0.5) * 5
-          const nextZ = Math.sin(i * 0.53) * 2 + (hash(m.seed + i * 2 + 1) - 0.5) * 3
-          ends.set([x, z, nextX, nextZ], i * 4)
-          x = nextX; z = nextZ
-        }
-        fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(ends, 4))
-        fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / count), 1))
-      }
-      fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
-      fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
-      const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
-      fxMesh.frustumCulled = false
-      fxMesh.renderOrder = 2
-      fxMesh.name = 'monument-resonance'
-      registerAcrossWater(fxMesh, 'above')
-      freezeMatrix(fxMesh)
-      this.mainGroup.add(fxMesh)
-      this.fxMesh = fxMesh
-
-      for (const spec of [...shape.colliders, ...shape.fitted]) {
-        this.colliders.push(this.buildCollider(spec, m, yaw, true))
-      }
-      this.colTileX = m.x
-      this.colTileZ = m.z
-      // The landmark's voice and answer (landmarkResonance.ts): its core sits at vehicle height
-      // in the courtyard, where a car passing through it is.
+      // The landmark's voice and answer (landmarkResonance.ts): populate synchronously even when
+      // main geometry is deferred so audio and layout queries see the landmark immediately (#151).
       const r = landmarkResonance
       r.active = true; r.kind = m.kind; r.seed = m.seed; r.radius = m.radius
       r.x = m.x; r.y = m.y + 4 * m.scale; r.z = m.z
+      if (deferMain) {
+        this.height = 24 * m.scale
+        this.pendingMain = true
+      } else {
+        this.buildMainMonument(m)
+      }
     } else {
       this.mainGroup.visible = false
     }
 
     // Secondary procedural monolith architecture (angular launch ramps, spines, overlooks, arcades).
-    for (const a of archs) {
-      const yaw = Math.atan2(a.dirX, a.dirZ)
-      const sinY = Math.sin(yaw)
-      const cosY = Math.cos(yaw)
-      const shape = buildArchitectureShape(a, (lx, lz) => {
-        const x = lx * a.scale, z = lz * a.scale
-        return (this.sampler.heightAt(a.x + x * cosY + z * sinY, a.z - x * sinY + z * cosY) - a.y) / a.scale
-      })
-      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, a), this.solidMaterial)
-      mesh.userData.archSolid = this.archSolidState
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      mesh.name = `monument-architecture-${a.kind}`
-      mesh.rotation.y = yaw
-      mesh.position.set(a.x, a.y, a.z)
-      freezeMatrix(mesh)
-      this.archGroup.add(mesh)
-      // The long launch deck must bend along the driving surface. A single rigid pivot
-      // projects the lip above a tyre that is supported at the same flat-world position.
-      if (a.kind !== 'launch-ramp') mesh.userData.rigidCurveRoot = true
-      let paving: THREE.Mesh | null = null
-      if (shape.paving) {
-        paving = this.buildPaving(shape.paving, a, yaw, `monument-architecture-${a.kind}-paving`)
-        paving.position.set(a.x, a.y, a.z)
-        freezeMatrix(paving)
-        this.archGroup.add(paving)
+    // When collider streaming is on, keep secondary sites within ~500 m of spawn eager (and at
+    // least the single nearest arch if there is no main monument, so precompileMeshes() still
+    // warms solidMaterial) and defer distant architectures until approach (#151).
+    if (archs.length > 0) {
+      const spawn = this.sampler.data.layout.spawns?.[0]
+      const refX = spawn ? spawn.x : 0
+      const refZ = spawn ? spawn.z : 0
+      const size = this.sampler.data.size, halfSize = size * 0.5, invSize = 1 / size
+      const eagerSq = MONUMENT_ARCH_EAGER_R * MONUMENT_ARCH_EAGER_R
+      let nearestIdx = 0
+      let bestDistSq = Infinity
+      const distSqs = this.streamColliders ? new Float64Array(archs.length) : null
+      if (distSqs) {
+        for (let i = 0; i < archs.length; i++) {
+          const a = archs[i]
+          const dx = a.x - refX, dz = a.z - refZ
+          const wx = dx > halfSize || dx < -halfSize ? dx - size * Math.round(dx * invSize) : dx
+          const wz = dz > halfSize || dz < -halfSize ? dz - size * Math.round(dz * invSize) : dz
+          const d2 = wx * wx + wz * wz
+          distSqs[i] = d2
+          if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
+        }
       }
-
-      const colliders = [...shape.colliders, ...shape.fitted].map(spec => this.buildCollider(spec, a, yaw, this.archEnabled))
-      const shD = 1040 + a.radius + 16
-      this.archEntries.push({
-        placement: a,
-        mesh,
-        paving,
-        height: shape.height,
-        colliders,
-        colTileX: a.x,
-        colTileZ: a.z,
-        topAngle: 0,
-        topAngleInvR: -1,
-        horizBase: 0,
-        shDSq: shD * shD,
-      })
+      for (let i = 0; i < archs.length; i++) {
+        const a = archs[i]
+        const entry = this.createDeferredArchEntry(a)
+        this.archEntries.push(entry)
+        const buildNow = !this.streamColliders || distSqs![i] <= eagerSq || (!m && i === nearestIdx)
+        if (buildNow) this.ensureArchBuilt(entry, a.x, a.z, false)
+      }
     }
 
     markStaticCurveTree(this.group)
@@ -1005,6 +1350,22 @@ export class Monument implements System {
     if (enabled === this.archEnabled) return enabled
     this.archEnabled = enabled
     this.archGroup.visible = enabled
+    if (this.streamColliders) {
+      if (!enabled) {
+        for (const entry of this.archEntries) {
+          for (const c of entry.colliders) {
+            if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
+          }
+          entry.colliders.length = 0
+          entry.colTileX = NaN
+          entry.colTileZ = NaN
+        }
+      } else {
+        this.syncX = Infinity
+        this.syncZ = Infinity
+      }
+      return enabled
+    }
     for (const entry of this.archEntries) {
       for (const c of entry.colliders) {
         if (c.collider.isValid()) c.collider.setEnabled(enabled)
@@ -1014,41 +1375,260 @@ export class Monument implements System {
   }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
+  private readonly streamTileOut = { x: NaN, z: NaN }
 
-  /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
-    this.syncArchEnabled()
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
-    this.syncX = px
-    this.syncZ = pz
-    const size = this.sampler.data.size
-    const halfSize = size * 0.5
-    const invSize = 1 / size
-    const pos = this.colPos
-    const m = this.placement
-    if (m && this.colliders.length) {
-      const dmx = m.x - px, dmz = m.z - pz
-      const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
-      const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
-      if (wx !== this.colTileX || wz !== this.colTileZ) {
-        this.colTileX = wx
-        this.colTileZ = wz
-        for (const c of this.colliders) {
-          if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = m.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+  private syncStreamSite(
+    site: { x: number; y: number; z: number; scale: number; radius: number },
+    specs: readonly MonumentCollider[],
+    yaw: number,
+    active: PlacedCollider[],
+    curTileX: number,
+    curTileZ: number,
+    enabled: boolean,
+    px: number,
+    pz: number,
+    size: number,
+    halfSize: number,
+    invSize: number,
+    activeMovers: number,
+  ): { x: number; z: number } {
+    const out = this.streamTileOut
+    if (!enabled || !specs.length) {
+      if (active.length > 0) {
+        for (let i = 0; i < active.length; i++) {
+          const col = active[i].collider
+          if (col.isValid()) this.world.removeCollider(col, true)
+        }
+        active.length = 0
+      }
+      out.x = NaN
+      out.z = NaN
+      return out
+    }
+    const dsx = site.x - px
+    const dsz = site.z - pz
+    const wx = dsx > halfSize || dsx < -halfSize ? site.x - size * Math.round(dsx * invSize) : site.x
+    const wz = dsz > halfSize || dsz < -halfSize ? site.z - size * Math.round(dsz * invSize) : site.z
+    const pdx = wx - px
+    const pdz = wz - pz
+    const pd2 = pdx * pdx + pdz * pdz
+    const coords = this.moverCoords
+    let tx = wx
+    let tz = wz
+    let keep = false
+
+    if (active.length > 0) {
+      const pruneR = MONUMENT_PRUNE_R + site.radius
+      if (pd2 <= pruneR * pruneR) {
+        keep = true
+      } else if (activeMovers > 0) {
+        const mPruneR = MONUMENT_MOVER_PRUNE_R + site.radius
+        const mPruneSq = mPruneR * mPruneR
+        for (let j = 0; j < activeMovers; j++) {
+          const mx = coords[j * 2]
+          const mz = coords[j * 2 + 1]
+          const dmx = site.x - mx
+          const dmz = site.z - mz
+          const mwx = dmx > halfSize || dmx < -halfSize ? site.x - size * Math.round(dmx * invSize) : site.x
+          const mwz = dmz > halfSize || dmz < -halfSize ? site.z - size * Math.round(dmz * invSize) : site.z
+          const mdx = mwx - mx
+          const mdz = mwz - mz
+          if (mdx * mdx + mdz * mdz <= mPruneSq) {
+            tx = mwx
+            tz = mwz
+            keep = true
+            break
+          }
+        }
+      }
+      if (!keep) {
+        for (let i = 0; i < active.length; i++) {
+          const col = active[i].collider
+          if (col.isValid()) this.world.removeCollider(col, true)
+        }
+        active.length = 0
+        out.x = NaN
+        out.z = NaN
+        return out
+      }
+      if (tx !== curTileX || tz !== curTileZ) {
+        const pos = this.colPos
+        for (let i = 0; i < active.length; i++) {
+          const c = active[i]
+          if (c.collider.isValid()) {
+            pos.x = tx + c.ox
+            pos.y = site.y + c.oy
+            pos.z = tz + c.oz
+            c.collider.setTranslation(pos)
+          }
+        }
+      }
+      out.x = tx
+      out.z = tz
+      return out
+    }
+
+    const actR = MONUMENT_ACTIVATE_R + site.radius
+    if (pd2 <= actR * actR) {
+      keep = true
+    } else if (activeMovers > 0) {
+      const mActR = MONUMENT_MOVER_ACTIVATE_R + site.radius
+      const mActSq = mActR * mActR
+      for (let j = 0; j < activeMovers; j++) {
+        const mx = coords[j * 2]
+        const mz = coords[j * 2 + 1]
+        const dmx = site.x - mx
+        const dmz = site.z - mz
+        const mwx = dmx > halfSize || dmx < -halfSize ? site.x - size * Math.round(dmx * invSize) : site.x
+        const mwz = dmz > halfSize || dmz < -halfSize ? site.z - size * Math.round(dmz * invSize) : site.z
+        const mdx = mwx - mx
+        const mdz = mwz - mz
+        if (mdx * mdx + mdz * mdz <= mActSq) {
+          tx = mwx
+          tz = mwz
+          keep = true
+          break
         }
       }
     }
-    for (const entry of this.archEntries) {
-      const a = entry.placement
-      const dax = a.x - px, daz = a.z - pz
-      const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
-      const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
-      if (wx === entry.colTileX && wz === entry.colTileZ) continue
-      entry.colTileX = wx
-      entry.colTileZ = wz
-      for (const c of entry.colliders) {
-        if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = a.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+    if (keep) {
+      const origin = { x: tx, y: site.y, z: tz, scale: site.scale }
+      for (let i = 0; i < specs.length; i++) {
+        active.push(this.buildCollider(specs[i], origin, yaw, true))
       }
+      out.x = tx
+      out.z = tz
+      return out
+    }
+    out.x = NaN
+    out.z = NaN
+    return out
+  }
+
+  /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (this.pendingMain) this.ensureMainBuilt(true)
+    this.syncArchEnabled()
+    this.hasSynced = true
+    const moved = !(Math.abs(px - this.syncX) < MONUMENT_SYNC_STEP && Math.abs(pz - this.syncZ) < MONUMENT_SYNC_STEP)
+    if (!this.streamColliders) {
+      if (!moved) return
+      this.syncX = px
+      this.syncZ = pz
+      const size = this.sampler.data.size
+      const halfSize = size * 0.5
+      const invSize = 1 / size
+      const pos = this.colPos
+      const m = this.placement
+      if (m && this.colliders.length) {
+        const dmx = m.x - px, dmz = m.z - pz
+        const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
+        const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
+        if (wx !== this.colTileX || wz !== this.colTileZ) {
+          this.colTileX = wx
+          this.colTileZ = wz
+          for (const c of this.colliders) {
+            if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = m.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+          }
+        }
+      }
+      for (const entry of this.archEntries) {
+        const a = entry.placement
+        const dax = a.x - px, daz = a.z - pz
+        const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
+        const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
+        if (wx === entry.colTileX && wz === entry.colTileZ) continue
+        entry.colTileX = wx
+        entry.colTileZ = wz
+        for (const c of entry.colliders) {
+          if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = a.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+        }
+      }
+      return
+    }
+
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MONUMENT_MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    let activeMovers = 0
+    if (movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const body = movers[i]
+        if (!body.isValid()) continue
+        const t = body.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+
+    const size = this.sampler.data.size
+    const halfSize = size * 0.5
+    const invSize = 1 / size
+    const m = this.placement
+    if (m) {
+      const res = this.syncStreamSite(
+        m, this.mainColliderSpecs, this.mainYaw, this.colliders,
+        this.colTileX, this.colTileZ, true,
+        px, pz, size, halfSize, invSize, activeMovers,
+      )
+      this.colTileX = res.x
+      this.colTileZ = res.z
+    }
+    for (let i = 0; i < this.archEntries.length; i++) {
+      const entry = this.archEntries[i]
+      if (entry.mesh === null && this.archEnabled) {
+        const a = entry.placement
+        const dsx = a.x - px, dsz = a.z - pz
+        const wx = dsx > halfSize || dsx < -halfSize ? a.x - size * Math.round(dsx * invSize) : a.x
+        const wz = dsz > halfSize || dsz < -halfSize ? a.z - size * Math.round(dsz * invSize) : a.z
+        const pdx = wx - px, pdz = wz - pz
+        const actR = MONUMENT_ACTIVATE_R + a.radius
+        if (pdx * pdx + pdz * pdz <= actR * actR) {
+          this.ensureArchBuilt(entry, wx, wz)
+        } else if (activeMovers > 0) {
+          const mActR = MONUMENT_MOVER_ACTIVATE_R + a.radius
+          const mActSq = mActR * mActR
+          const coords = this.moverCoords
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2], mz = coords[j * 2 + 1]
+            const dmx = a.x - mx, dmz = a.z - mz
+            const mwx = dmx > halfSize || dmx < -halfSize ? a.x - size * Math.round(dmx * invSize) : a.x
+            const mwz = dmz > halfSize || dmz < -halfSize ? a.z - size * Math.round(dmz * invSize) : a.z
+            const mdx = mwx - mx, mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= mActSq) {
+              this.ensureArchBuilt(entry, mwx, mwz)
+              break
+            }
+          }
+        }
+      }
+      if (entry.mesh === null) continue
+      const res = this.syncStreamSite(
+        entry.placement, entry.specs, entry.yaw, entry.colliders,
+        entry.colTileX, entry.colTileZ, this.archEnabled,
+        px, pz, size, halfSize, invSize, activeMovers,
+      )
+      entry.colTileX = res.x
+      entry.colTileZ = res.z
     }
   }
 
@@ -1132,17 +1712,13 @@ export class Monument implements System {
     }
     if (this.archEnabled) {
       const entries = this.archEntries
+      let builtThisFrame = false
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i]
         const a = entry.placement
         const dax = a.x - camX, daz = a.z - camZ
         const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
         const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
-        if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
-          entry.mesh.position.set(wx, a.y, wz)
-          entry.mesh.updateMatrix()
-          if (entry.paving) { entry.paving.position.copy(entry.mesh.position); entry.paving.updateMatrix() }
-        }
         const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
         const maxD = drawDist + a.radius + 16
         let visible = distSq <= maxD * maxD
@@ -1162,20 +1738,51 @@ export class Monument implements System {
           const hdx = wx - hsX, hdz = wz - hsZ
           if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
         }
-        entry.mesh.visible = visible
+        if (entry.mesh === null) {
+          if (visible && this.hasSynced) {
+            const buildD = Math.min(drawDist, MONUMENT_ARCH_VISUAL_BUILD_R) + a.radius + 16
+            if (distSq <= buildD * buildD) {
+              if (!builtThisFrame) {
+                this.ensureArchBuilt(entry, wx, wz)
+                builtThisFrame = true
+              } else {
+                // Amortize deferred visual builds to at most 1 per frame; re-check next frame.
+                this.lastPlaceX = NaN
+                continue
+              }
+            } else {
+              continue
+            }
+          } else {
+            continue
+          }
+        }
+        const mesh = entry.mesh!
+        if (mesh.position.x !== wx || mesh.position.z !== wz || mesh.position.y !== a.y) {
+          mesh.position.set(wx, a.y, wz)
+          mesh.updateMatrix()
+          if (entry.paving) { entry.paving.position.copy(mesh.position); entry.paving.updateMatrix() }
+        }
+        mesh.visible = visible
         if (entry.paving) entry.paving.visible = visible
-        entry.mesh.castShadow = distSq <= entry.shDSq
+        mesh.castShadow = distSq <= entry.shDSq
       }
     }
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.solidMesh) yield this.solidMesh
-    else if (this.archEntries.length > 0) yield this.archEntries[0].mesh
+    else if (this.pendingMain) yield this.ensureWarmSolidMesh()
+    else {
+      const built = this.archEntries.find(e => e.mesh !== null)?.mesh
+      if (built) yield built
+    }
     // Same material on its own object: prepared with the stone, never first built in view.
     const paving = this.pavingMesh ?? this.archEntries.find(e => e.paving)?.paving
     if (paving) yield paving
+    else if (this.pendingMain) yield this.ensureWarmPavingMesh()
     if (this.fxMesh) yield this.fxMesh
+    else if (this.pendingMain) yield this.ensureWarmFxMesh()
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -1185,9 +1792,12 @@ export class Monument implements System {
   update(dt: number): void {
     // A new design is new geometry and colliders on the same material: no shader is built.
     if (clampMonumentVariant(worldMonumentVariant.value) !== this.builtVariant) {
-      const px = this.colTileX, pz = this.colTileZ
+      const px = Number.isFinite(this.syncX) ? this.syncX : this.colTileX
+      const pz = Number.isFinite(this.syncZ) ? this.syncZ : this.colTileZ
       this.rebuild()
       if (Number.isFinite(px) && Number.isFinite(pz)) this.syncColliders(px, pz)
+    } else if (this.pendingMain) {
+      this.ensureMainBuilt(true)
     }
     this.syncArchEnabled()
     const inlay = structureInlay.value
@@ -1229,6 +1839,7 @@ export class Monument implements System {
   }
 
   dispose(): void {
+    this.disposed = true
     this.clear()
     this.releaseSolidMaterial()
     this.fxMaterial.dispose()

@@ -42,11 +42,11 @@ export const SYNOPTIC: readonly SynopticArchetype[] = [
   // 1 desert: wide clear highs, one or two long dust-front ribbons, little else.
   { lows: NONE, lowRadius: 0.2, arms: 2, highs: [2, 2], highRadius: 0.36, fronts: [1, 2], frontWidth: 0.035, cells: NONE, cellRadius: 0.06, background: 0.12, plume: 0 },
   // 2 alpine: caps on the peaks (the lift channel), a front, a high over clear ridges.
-  { lows: [0, 1], lowRadius: 0.22, arms: 2, highs: [1, 1], highRadius: 0.28, fronts: [1, 1], frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.4, plume: 0 },
+  { lows: [0, 1], lowRadius: 0.22, arms: 2, highs: [1, 1], highRadius: 0.28, fronts: [1, 1], frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.32, plume: 0 },
   // 3 archipelago: one great comma spiral with a towering core, trade cumulus between.
-  { lows: [1, 1], lowRadius: 0.3, arms: 2, highs: [1, 1], highRadius: 0.24, fronts: [0, 1], frontWidth: 0.045, cells: NONE, cellRadius: 0.06, background: 0.5, plume: 0 },
+  { lows: [1, 1], lowRadius: 0.3, arms: 2, highs: [1, 1], highRadius: 0.24, fronts: [0, 1], frontWidth: 0.045, cells: NONE, cellRadius: 0.06, background: 0.42, plume: 0 },
   // 4 ice: a polar vortex in three bands, low sheets, a clear cold high.
-  { lows: [1, 1], lowRadius: 0.32, arms: 3, highs: [1, 1], highRadius: 0.26, fronts: NONE, frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.35, plume: 0 },
+  { lows: [1, 1], lowRadius: 0.32, arms: 3, highs: [1, 1], highRadius: 0.26, fronts: NONE, frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.30, plume: 0 },
   // 5 obsidian: as volcanic.
   { lows: NONE, lowRadius: 0.2, arms: 2, highs: [1, 1], highRadius: 0.26, fronts: [1, 2], frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.3, plume: 1 },
   // 6 badlands: a few isolated storm cells and vast clear sky.

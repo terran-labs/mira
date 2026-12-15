@@ -37,9 +37,9 @@ describe('orbit camera reticle clearance & 3D cavern anti-clipping (#516)', () =
   it('keeps the center aim reticle strictly above every vehicle silhouette from every horizontal and vertical angle', () => {
     const cases: [string, number, number, number][] = [
       ['buggy', 3, 0, 1.5],
-      ['omega', 3.5, 0, 2.0],
-      ['cyber', 3.5, 0, 2.1],
-      ['buggy', 3, 5.25, 3.0], // Zorbed
+      ['omega', 3.5, 0, 1.55],
+      ['cyber', 3.5, 0, 1.95],
+      ['buggy', 3, 5.25, 2.7], // Zorbed
     ]
     const pitches = [-55, -25, 0, 25, 55]
     const yaws = [0, 90, 180, 270]

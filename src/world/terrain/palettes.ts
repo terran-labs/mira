@@ -83,12 +83,14 @@ export const PALETTES: readonly Palette[] = [
     sparkle: 0.7, accent: 0x3fd0e0, accentShore: 0,
     track: 0.7,
   },
-  // 5 Obsidian: black volcanic glass with faint magenta seams.
+  // 5 Obsidian: deep volcanic glass with magenta seams. Keeps physically realistic dark-charcoal
+  // reflectance (~1.5-6.5% linear instead of sub-1% black) so twilight slopes, roads, and
+  // headlights stay readable after night fog cleanup (#683, #696).
   {
-    groundDark: 0x0e0c12, groundLight: 0x262130, rockDark: 0x08070b, rockLight: 0x2c2636,
-    darkRockA: 0x050507, darkRockB: 0x1c1826, shore: 0x140a08,
-    roadDark: 0x2c2630, roadLight: 0x3a3340, roadLine: 0x9a4a8a,
-    snow: 0xeef2f6, gloss: 0.2, seam: 0xff2a9a, ...WATER,
+    groundDark: 0x262133, groundLight: 0x453d56, rockDark: 0x1d1927, rockLight: 0x4d4460,
+    darkRockA: 0x16131f, darkRockB: 0x362f46, shore: 0x221614,
+    roadDark: 0x4c4258, roadLight: 0x665a74, roadLine: 0xc272b0,
+    snow: 0xeef2f6, gloss: 0.38, seam: 0xff2a9a, ...WATER,
     ...NO_ACCENT,
     track: 0.55,
   },

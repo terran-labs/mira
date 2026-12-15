@@ -22,7 +22,7 @@
  * Rapier or the DOM, so it runs in tests, a worker or a server unchanged. See noise.ts for
  * the determinism rules this file must follow.
  */
-import { hash2, perlin, pfbm, phash2, pperlin, pridged, ridged, rng, smoothstep, subSeed } from './noise'
+import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
@@ -30,12 +30,16 @@ import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
+import { archipelagoCascadesPass } from './archipelagoCascades'
 import type { CavernPlacement } from './caves/cavernShape'
 import { cavernPass } from './caves/cavernLayout'
+import { seaCavesPass } from './caves/seaCaveLayout'
+import { alpineTurnoutPass } from './alpineTurnout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
+import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
@@ -152,6 +156,8 @@ let cDetail = 0, kDetail = 0
 let cCragMask = 0, kCragMask = 0
 let cRidge = 0, kRidge = 0
 let cSpireRidge = 0, kSpireRidge = 0
+let cObsCleavage = 0, kObsCleavage = 0
+let cObsShard = 0
 let cDuneU = 0, cDuneW = 0
 let cMassif0 = 0, cMassif1 = 0, cMassif2 = 0
 let cSpire = 0
@@ -164,6 +170,8 @@ function syncTileCache(): void {
   cCragMask = cells(0.009); kCragMask = cCragMask / TILE
   cRidge = cells(0.0052); kRidge = cRidge / TILE
   cSpireRidge = cells(0.014); kSpireRidge = cSpireRidge / TILE
+  cObsCleavage = cells(0.021); kObsCleavage = cObsCleavage / TILE
+  cObsShard = cells(1 / 46)
   cDuneU = cells(0.017)
   cDuneW = cells(0.005)
   cMassif0 = cells(1 / 150)
@@ -189,21 +197,31 @@ function computeFields(size: number, S: TerrainLayout['seeds']): LowFields {
   const cRoll = cells(0.0021), kRoll = cRoll / TILE
   const cMask = cells(0.0031), kMask = cMask / TILE
   const cDune = cells(0.004), kDune = cDune / TILE
+  const coastRow = createPfbmRow(2)
+  const contRow = createPfbmRow(3)
+  const warpXRow = createPperlinRow()
+  const warpZRow = createPperlinRow()
+  const maskRow = createPperlinRow()
   for (let iz = 0; iz < n; iz++) {
     const z = -half + iz * F.step
     const row = iz * n
+    preparePfbmRow(z * kCoast, S.coast, 2, cCoast, coastRow)
+    preparePfbmRow(z * kCont, S.continent, 3, cCont, contRow)
+    preparePperlinRow(z * kWarp, S.warpX, cWarp, warpXRow)
+    preparePperlinRow(z * kWarp, S.warpZ, cWarp, warpZRow)
+    preparePperlinRow(z * kMask, S.cragMask, cMask, maskRow)
     for (let ix = 0; ix < n; ix++) {
       const x = -half + ix * F.step
       const i = row + ix
-      F.coast[i] = pfbm(x * kCoast, z * kCoast, S.coast, 2, cCoast, cCoast)
+      F.coast[i] = pfbmAtX(x * kCoast, cCoast, coastRow)
       // Continents: broad shapes, two or three across a medium tile, with ragged edges.
-      F.continent[i] = pfbm(x * kCont, z * kCont, S.continent, 3, cCont, cCont)
-      const wx = 60 * pperlin(x * kWarp, z * kWarp, S.warpX, cWarp, cWarp)
-      const wz = 60 * pperlin(x * kWarp, z * kWarp, S.warpZ, cWarp, cWarp)
+      F.continent[i] = pfbmAtX(x * kCont, cCont, contRow)
+      const wx = 60 * pperlinAtX(x * kWarp, cWarp, warpXRow)
+      const wz = 60 * pperlinAtX(x * kWarp, cWarp, warpZRow)
       F.warpX[i] = wx
       F.warpZ[i] = wz
       F.roll[i] = pfbm((x + wx) * kRoll, (z + wz) * kRoll, S.roll, 2, cRoll, cRoll)
-      F.mask[i] = pperlin(x * kMask, z * kMask, S.cragMask, cMask, cMask)
+      F.mask[i] = pperlinAtX(x * kMask, cMask, maskRow)
       F.duneWarp[i] = pperlin((x + wx) * kDune, (z + wz) * kDune, S.dune + 3, cDune, cDune)
     }
   }
@@ -229,6 +247,16 @@ function locate(F: LowFields, x: number, z: number): void {
   fZ = gz - iz
   fN = F.n
   fI = iz * F.n + ix
+}
+
+/** Locate only the X column for a row whose `fZ`, `fN`, and `rowBase = iz * F.n` were hoisted. */
+function locateX(F: LowFields, x: number, rowBase: number): void {
+  let gx = (x + F.half) / F.step
+  const max = F.n - 1.001
+  gx = gx < 0 ? 0 : gx > max ? max : gx
+  const ix = Math.floor(gx)
+  fX = gx - ix
+  fI = rowBase + ix
 }
 
 /** Bilinear read of one lattice layer at the located sample. */
@@ -430,8 +458,10 @@ function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number, 
   const wobble = field(F.coast)
   maskWobble = wobble
   let rr = r / L.islandRadius - s.coastWobble * wobble
-  const isle = isleMask(L.isles, x, z, F.half * 2, wobble, s.coastWobble)
-  if (isle < rr) rr = isle
+  if (L.isles.length > 0) {
+    const isle = isleMask(L.isles, x, z, F.half * 2, wobble, s.coastWobble)
+    if (isle < rr) rr = isle
+  }
   const cont = 1 - (field(F.continent) + 0.12 * wobble - L.continentLevel) * 4
   // Continents keep clear of the volcano and its ring road.
   const strait = cont + smoothstep(L.islandRadius * 0.75, L.islandRadius * 0.45, r) * 2
@@ -548,16 +578,14 @@ function getCellularTable(seed: number, count: number): Float64Array {
 }
 
 /**
- * Cellular Voronoi, the "cellular" blend of MapMagic's Voronoi node: the gap between the
- * nearest and second nearest feature point. It is 0 on cell borders and largest at the
- * points, so it draws peaks separated by a network of sharp valleys. Returns about 0..1.
+ * Cellular Voronoi over a pre-resolved jitter table. Unrolled 3x3 search preserving exact
+ * IEEE-754 `(cxi + 0.15) + jitter[o]` operation order for 0-ULP determinism.
  */
-function cellular(x: number, z: number, count: number, seed: number): number {
+function cellularWithTable(x: number, z: number, count: number, jitter: Float64Array): number {
   const gx = (x * count) / TILE
   const gz = (z * count) / TILE
   const cx = Math.floor(gx)
   const cz = Math.floor(gz)
-  const jitter = getCellularTable(seed, count)
   let rx0 = cx % count; if (rx0 < 0) rx0 += count
   let rz0 = cz % count; if (rz0 < 0) rz0 += count
   const rxM = rx0 === 0 ? count - 1 : rx0 - 1
@@ -565,39 +593,107 @@ function cellular(x: number, z: number, count: number, seed: number): number {
   const rzM = (rz0 === 0 ? count - 1 : rz0 - 1) * count
   const rzC = rz0 * count
   const rzP = (rz0 + 1 === count ? 0 : rz0 + 1) * count
+  const cxM = (cx - 1) + 0.15
+  const cx0 = cx + 0.15
+  const cxP = (cx + 1) + 0.15
+  const czM = (cz - 1) + 0.15
+  const cz0 = cz + 0.15
+  const czP = (cz + 1) + 0.15
   let d1 = 9
   let d2 = 9
-  for (let j = -1; j <= 1; j++) {
-    const czj = cz + j
-    const row = j === -1 ? rzM : j === 0 ? rzC : rzP
-    for (let i = -1; i <= 1; i++) {
-      const cxi = cx + i
-      const o = (row + (i === -1 ? rxM : i === 0 ? rx0 : rxP)) << 1
-      const px = cxi + 0.15 + jitter[o]
-      const pz = czj + 0.15 + jitter[o + 1]
-      const ddx = gx - px
-      const ddz = gz - pz
-      const d = ddx * ddx + ddz * ddz
-      if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
-    }
-  }
+  let o: number, ddx: number, ddz: number, d: number
+  // Row j = -1
+  o = (rzM + rxM) << 1; ddx = gx - (cxM + jitter[o]); ddz = gz - (czM + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  o = (rzM + rx0) << 1; ddx = gx - (cx0 + jitter[o]); ddz = gz - (czM + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  o = (rzM + rxP) << 1; ddx = gx - (cxP + jitter[o]); ddz = gz - (czM + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  // Row j = 0
+  o = (rzC + rxM) << 1; ddx = gx - (cxM + jitter[o]); ddz = gz - (cz0 + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  o = (rzC + rx0) << 1; ddx = gx - (cx0 + jitter[o]); ddz = gz - (cz0 + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  o = (rzC + rxP) << 1; ddx = gx - (cxP + jitter[o]); ddz = gz - (cz0 + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  // Row j = +1
+  o = (rzP + rxM) << 1; ddx = gx - (cxM + jitter[o]); ddz = gz - (czP + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  o = (rzP + rx0) << 1; ddx = gx - (cx0 + jitter[o]); ddz = gz - (czP + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
+  o = (rzP + rxP) << 1; ddx = gx - (cxP + jitter[o]); ddz = gz - (czP + jitter[o + 1]); d = ddx * ddx + ddz * ddz; if (d < d1) { d2 = d1; d1 = d } else if (d < d2) d2 = d
   const v = Math.sqrt(d2) - Math.sqrt(d1)
   return v > 1 ? 1 : v
 }
 
+/**
+ * Cellular Voronoi, the "cellular" blend of MapMagic's Voronoi node: the gap between the
+ * nearest and second nearest feature point. It is 0 on cell borders and largest at the
+ * points, so it draws peaks separated by a network of sharp valleys. Returns about 0..1.
+ */
+function cellular(x: number, z: number, count: number, seed: number): number {
+  return cellularWithTable(x, z, count, getCellularTable(seed, count))
+}
+
 /** Mountain relief: three octaves of cellular Voronoi, the chain the Xylia graph uses. */
-function massifField(x: number, z: number, seed: number): number {
+function massifFieldWithTables(x: number, z: number, t0: Float64Array, t1: Float64Array, t2: Float64Array): number {
   const v = (
-    0.58 * cellular(x, z, cMassif0, seed) +
-    0.28 * cellular(x, z, cMassif1, seed + 1) +
-    0.14 * cellular(x, z, cMassif2, seed + 2)
+    0.58 * cellularWithTable(x, z, cMassif0, t0) +
+    0.28 * cellularWithTable(x, z, cMassif1, t1) +
+    0.14 * cellularWithTable(x, z, cMassif2, t2)
   ) * 1.25
   return v > 1 ? 1 : v
 }
 
+function massifField(x: number, z: number, seed: number): number {
+  return massifFieldWithTables(
+    x, z,
+    getCellularTable(seed, cMassif0),
+    getCellularTable(seed + 1, cMassif1),
+    getCellularTable(seed + 2, cMassif2),
+  )
+}
+
+interface SpireTable {
+  seed: number
+  count: number
+  size: Float64Array
+  pxOff: Float64Array
+  pzOff: Float64Array
+  maxR: Float64Array
+  maxR2: Float64Array
+}
+const SPIRE_CACHE_SIZE = 4
+const spireCache: SpireTable[] = []
+let spireCacheNext = 0
+
+function getSpireTable(seed: number, count: number): SpireTable {
+  for (let i = 0; i < spireCache.length; i++) {
+    const e = spireCache[i]
+    if (e.seed === seed && e.count === count) return e
+  }
+  const n = count * count
+  const size = new Float64Array(n)
+  const pxOff = new Float64Array(n)
+  const pzOff = new Float64Array(n)
+  const maxR = new Float64Array(n)
+  const maxR2 = new Float64Array(n)
+  for (let z = 0; z < count; z++) {
+    const row = z * count
+    for (let x = 0; x < count; x++) {
+      const h = phash2(x, z, seed, count)
+      if ((h & 255) > 96) continue
+      const o = row + x
+      const s = 0.55 + 0.45 * (((h >>> 28) & 15) / 15)
+      const r = 0.3 * s
+      size[o] = s
+      pxOff[o] = 0.5 * (((h >>> 8) & 1023) / 1023)
+      pzOff[o] = 0.5 * (((h >>> 18) & 1023) / 1023)
+      maxR[o] = r
+      maxR2[o] = r * r
+    }
+  }
+  const entry: SpireTable = { seed, count, size, pxOff, pzOff, maxR, maxR2 }
+  if (spireCache.length < SPIRE_CACHE_SIZE) spireCache.push(entry)
+  else { spireCache[spireCacheNext] = entry; spireCacheNext = (spireCacheNext + 1) % SPIRE_CACHE_SIZE }
+  return entry
+}
+
 /** Lone spires: sparse Voronoi points, each a narrow pointed peak. Returns 0..1. */
-function spireField(x: number, z: number, seed: number): number {
-  const count = cSpire
+function spireFieldWithTable(x: number, z: number, tbl: SpireTable): number {
+  const count = tbl.count
   const gx = (x * count) / TILE
   const gz = (z * count) / TILE
   const cx = Math.floor(gx)
@@ -610,26 +706,76 @@ function spireField(x: number, z: number, seed: number): number {
   const iMax = fx > 0.9499999 ? 1 : 0
   const jMin = fz < 0.0500001 ? -1 : 0
   const jMax = fz > 0.9499999 ? 1 : 0
+  const sizeArr = tbl.size, pxOffArr = tbl.pxOff, pzOffArr = tbl.pzOff, maxRArr = tbl.maxR, maxR2Arr = tbl.maxR2
   let best = 0
   for (let j = jMin; j <= jMax; j++) {
     const czj = cz + j
+    let rz = czj % count; if (rz < 0) rz += count
+    const row = rz * count
     for (let i = iMin; i <= iMax; i++) {
       const cxi = cx + i
-      const h = phash2(cxi, czj, seed, count)
-      if ((h & 255) > 96) continue // most cells are empty
-      const px = cxi + 0.25 + 0.5 * (((h >>> 8) & 1023) / 1023)
-      const pz = czj + 0.25 + 0.5 * (((h >>> 18) & 1023) / 1023)
-      const size = 0.55 + 0.45 * (((h >>> 28) & 15) / 15)
+      let rx = cxi % count; if (rx < 0) rx += count
+      const o = row + rx
+      const size = sizeArr[o]
+      if (size === 0) continue
+      const px = (cxi + 0.25) + pxOffArr[o]
+      const pz = (czj + 0.25) + pzOffArr[o]
       const ddx = gx - px
       const ddz = gz - pz
-      const maxR = 0.3 * size
       const d2 = ddx * ddx + ddz * ddz
-      if (d2 >= maxR * maxR) continue
-      const v = (1 - Math.sqrt(d2) / maxR) * size
+      if (d2 >= maxR2Arr[o]) continue
+      const v = (1 - Math.sqrt(d2) / maxRArr[o]) * size
       if (v > best) best = v
     }
   }
   return best
+}
+
+function spireField(x: number, z: number, seed: number): number {
+  return spireFieldWithTable(x, z, getSpireTable(seed, cSpire))
+}
+
+interface CraterTable {
+  seed: number
+  count: number
+  hashLow: Uint8Array
+  pxOff: Float64Array
+  pzOff: Float64Array
+  radius: Float64Array
+  radius2: Float64Array
+}
+const CRATER_CACHE_SIZE = 6
+const craterCache: CraterTable[] = []
+let craterCacheNext = 0
+
+function getCraterTable(seed: number, count: number): CraterTable {
+  for (let i = 0; i < craterCache.length; i++) {
+    const e = craterCache[i]
+    if (e.seed === seed && e.count === count) return e
+  }
+  const n = count * count
+  const hashLow = new Uint8Array(n)
+  const pxOff = new Float64Array(n)
+  const pzOff = new Float64Array(n)
+  const radius = new Float64Array(n)
+  const radius2 = new Float64Array(n)
+  for (let z = 0; z < count; z++) {
+    const row = z * count
+    for (let x = 0; x < count; x++) {
+      const h = phash2(x, z, seed, count)
+      const o = row + x
+      hashLow[o] = h & 255
+      pxOff[o] = 0.6 * (((h >>> 8) & 1023) / 1023)
+      pzOff[o] = 0.6 * (((h >>> 18) & 1023) / 1023)
+      const r = 0.16 + 0.26 * (((h >>> 28) & 15) / 15)
+      radius[o] = r
+      radius2[o] = r * r
+    }
+  }
+  const entry: CraterTable = { seed, count, hashLow, pxOff, pzOff, radius, radius2 }
+  if (craterCache.length < CRATER_CACHE_SIZE) craterCache.push(entry)
+  else { craterCache[craterCacheNext] = entry; craterCacheNext = (craterCacheNext + 1) % CRATER_CACHE_SIZE }
+  return entry
 }
 
 /**
@@ -637,7 +783,8 @@ function spireField(x: number, z: number, seed: number): number {
  * and a short apron, one per occupied cell of a lattice that repeats at the tile's width.
  * Overlapping craters add, so old ones are dented by new ones.
  */
-function craterField(x: number, z: number, count: number, cell: number, seed: number, fill: number): number {
+function craterFieldWithTable(x: number, z: number, cell: number, tbl: CraterTable, fill: number): number {
+  const count = tbl.count
   const gx = x / cell
   const gz = z / cell
   const cx = Math.floor(gx)
@@ -650,22 +797,24 @@ function craterField(x: number, z: number, count: number, cell: number, seed: nu
   const iMax = fx > 0.5279999 ? 1 : 0
   const jMin = fz < 0.4720001 ? -1 : 0
   const jMax = fz > 0.5279999 ? 1 : 0
+  const hashLow = tbl.hashLow, pxOffArr = tbl.pxOff, pzOffArr = tbl.pzOff, radiusArr = tbl.radius, radius2Arr = tbl.radius2
   let sum = 0
   for (let j = jMin; j <= jMax; j++) {
     const czj = cz + j
+    let rz = czj % count; if (rz < 0) rz += count
+    const row = rz * count
     for (let i = iMin; i <= iMax; i++) {
       const cxi = cx + i
-      const h = phash2(cxi, czj, seed, count)
-      if ((h & 255) > fill) continue
-      const px = cxi + 0.2 + 0.6 * (((h >>> 8) & 1023) / 1023)
-      const pz = czj + 0.2 + 0.6 * (((h >>> 18) & 1023) / 1023)
-      // Radius in cells: 0.16 to 0.42, so a crater and its apron stay within the 3 by 3 search.
-      const radius = 0.16 + 0.26 * (((h >>> 28) & 15) / 15)
+      let rx = cxi % count; if (rx < 0) rx += count
+      const o = row + rx
+      if (hashLow[o] > fill) continue
+      const px = (cxi + 0.2) + pxOffArr[o]
+      const pz = (czj + 0.2) + pzOffArr[o]
       const ddx = gx - px
       const ddz = gz - pz
-      const d2 = (ddx * ddx + ddz * ddz) / (radius * radius)
+      const d2 = (ddx * ddx + ddz * ddz) / radius2Arr[o]
       if (d2 >= 2.56) continue
-      const metres = radius * cell
+      const metres = radiusArr[o] * cell
       if (d2 < 1) {
         sum += metres * (-0.2 * (1 - d2) + 0.055 * d2 * d2)
       } else {
@@ -678,12 +827,21 @@ function craterField(x: number, z: number, count: number, cell: number, seed: nu
 }
 
 /** Three scales of crater, from basins hundreds of metres across to pits the size of a pad. */
-function craters(x: number, z: number, seed: number, amount: number): number {
+function cratersWithTables(x: number, z: number, amount: number, t0: CraterTable, t1: CraterTable, t2: CraterTable): number {
   const fill = 40 + 190 * amount
   return amount * (
-    craterField(x, z, cCrater0, cellCrater0, seed, fill * 0.6) +
-    craterField(x + 91, z - 57, cCrater1, cellCrater1, seed + 1, fill) +
-    craterField(x - 33, z + 141, cCrater2, cellCrater2, seed + 2, fill)
+    craterFieldWithTable(x, z, cellCrater0, t0, fill * 0.6) +
+    craterFieldWithTable(x + 91, z - 57, cellCrater1, t1, fill) +
+    craterFieldWithTable(x - 33, z + 141, cellCrater2, t2, fill)
+  )
+}
+
+function craters(x: number, z: number, seed: number, amount: number): number {
+  return cratersWithTables(
+    x, z, amount,
+    getCraterTable(seed, cCrater0),
+    getCraterTable(seed + 1, cCrater1),
+    getCraterTable(seed + 2, cCrater2),
   )
 }
 
@@ -699,46 +857,338 @@ function terrace(v: number, steps: number, steepness: number): number {
 
 /** Volcanic influence of the last `shapeHeight` call. */
 export let shapeVolcanic = 0
+const BADLANDS_SCRATCH: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
+const KALRAITH_GEO_SCRATCH: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
+
+const EMPTY_F64 = new Float64Array(0)
+const EMPTY_U8 = new Uint8Array(0)
+const EMPTY_SPIRE: SpireTable = { seed: 0, count: 1, size: EMPTY_F64, pxOff: EMPTY_F64, pzOff: EMPTY_F64, maxR: EMPTY_F64, maxR2: EMPTY_F64 }
+const EMPTY_CRATER: CraterTable = { seed: 0, count: 1, hashLow: EMPTY_U8, pxOff: EMPTY_F64, pzOff: EMPTY_F64, radius: EMPTY_F64, radius2: EMPTY_F64 }
+
+interface ShapeRowCtx {
+  n: number
+  half: number
+  cell: number
+  worldSize: number
+  z: number
+  localZ: number
+  localZ2: number
+  fRowBase: number
+  fIxArr: Int32Array
+  fXArr: Float64Array
+  alongX: boolean
+  detailRow: Float64Array
+  detailReady: boolean
+  cragMaskRow: Float64Array
+  cragMaskReady: boolean
+  rowDune: PperlinRow
+  spawnDz: Float64Array
+  massifT0: Float64Array
+  massifT1: Float64Array
+  massifT2: Float64Array
+  hasObsShard: boolean
+  obsShardT0: Float64Array
+  obsShardT1: Float64Array
+  hasSpire: boolean
+  spireT: SpireTable
+  hasCraters: boolean
+  craterT0: CraterTable
+  craterT1: CraterTable
+  craterT2: CraterTable
+}
+
+/** Cold helper: non-massif stratovolcano/horn/mesa cone relief (extracted so V8 inlines the hot spine). */
+function evalConeVolcano(
+  v: Volcano, s: TerrainSettings, S: TerrainLayout['seeds'], F: LowFields,
+  x: number, z: number, ux: number, uz: number, r: number, t: number, gentle: number,
+): number {
+  const baseProfile = v.height * centreProfile(s.kind, t)
+  let cone = baseProfile
+  const gn = perlin(ux * 4 + r * 0.003, uz * 4 - r * 0.003, S.gully)
+  let valley = 1 - Math.abs(gn)
+  valley *= valley
+  valley *= valley
+  const rho = rimRadius(v)
+  const belowSummit = smoothstep(rho * 1.2, rho * 2.1, r)
+  const flank = belowSummit * smoothstep(1.0, 0.55, t)
+  const branch = perlin(ux * 7 + gn * 2, uz * 7 + t * 3, S.ridge)
+  const spur = Math.max(0, 1 - Math.abs(gn + branch * 0.42) * 3)
+  const crest = s.look === 4 ? spur * (0.55 + 0.45 * spur) : spur * spur
+  cone += v.height * 0.19 * crest * flank * (1 - gentle * 0.65)
+  cone -= s.roughness * (v.height < 480 ? v.height : 480) * 0.13 * flank * valley * (1 - 0.7 * gentle)
+  if (t < 0.75) {
+    const wx = x + field(F.warpX)
+    const wz = z + field(F.warpZ)
+    const rough = ridged(wx * 0.011, wz * 0.011, S.ridge, 2) - 0.35
+    cone += s.roughness * (v.height < 420 ? v.height : 420) * 0.2 * rough * smoothstep(0.75, 0.2, t) * belowSummit * (1 - 0.6 * gentle)
+  }
+  if (s.macroShapes) {
+    cone += (baseProfile - cone) * gentle * 0.6
+    cone *= smoothstep(1, 0.82, t)
+  }
+  return cone
+}
+
+/** Cold helper: Kalraith obsidian vein foothill benches and fissure dikes (#690). */
+function evalKalraithFoothill(
+  S: TerrainLayout['seeds'], F: LowFields, ctx: ShapeRowCtx | null,
+  x: number, z: number, fine: number, foothill: number, kg: KalraithObsidianGeology,
+): number {
+  const kalraithObs = kg.zone
+  const flowStep = smoothstep(0.12, 0.62, kalraithObs)
+  const benchHeight = (4.2 + 3.2 * kg.junction) * flowStep
+  const leveeLip = 1.05 * kg.benchEdge * (0.45 + 0.55 * fine)
+  let dh = (benchHeight + leveeLip) * foothill
+  const benchVol = smoothstep(0.05, 0.35, foothill) * (0.28 * flowStep + 0.38 * kg.benchEdge)
+  let vol = benchVol
+  const spineForce = kg.spine > kg.junction * 0.85 ? kg.spine : kg.junction * 0.85
+  if (spineForce > 0.22) {
+    const wx = x + field(F.warpX)
+    const wz = z + field(F.warpZ)
+    const dikeA = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 19, 2, cSpireRidge, cSpireRidge)
+    const dikeB = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 31, 2, cObsCleavage, cObsCleavage)
+    const dikeRib = dikeA > dikeB ? dikeA : dikeB
+    const dikeShardRaw = ctx && ctx.hasObsShard
+      ? cellularWithTable(wx + 29, wz - 17, cObsShard, ctx.obsShardT0)
+      : cellular(wx + 29, wz - 17, cObsShard, S.spire + 53)
+    const dikeShard = terrace(dikeShardRaw, 3, 0.88)
+    const core = smoothstep(0.22, 0.90, spineForce)
+    const dikeBench = obsidianCleavageProfile(core * (0.35 + 0.65 * dikeRib))
+    const dikeBlade = dikeRib * dikeRib * dikeRib * (0.52 + 0.48 * dikeShard)
+    const dikeAmp = (24 + 24 * kg.junction) * foothill
+    dh += dikeAmp * (0.32 * dikeBench + 0.68 * dikeBlade)
+    const dikeVol = smoothstep(0.18, 0.56, core) * 0.82 * foothill
+    if (dikeVol > vol) vol = dikeVol
+  }
+  helperVolcanic = vol
+  return dh
+}
+
+let helperVolcanic = 0
+
+/** Cold helper: massif relief, terracing, granite bench, and Kalraith/Badlands fracture ribs. */
+function evalMassifCell(
+  L: TerrainLayout, s: TerrainSettings, S: TerrainLayout['seeds'], ctx: ShapeRowCtx | null,
+  x: number, z: number, wx: number, wz: number, h: number, m: number, mask: number,
+  granite: boolean, kalraithObs: number, bl: BadlandsProvinces | null,
+): number {
+  let relief = ctx
+    ? massifFieldWithTables(wx, wz, ctx.massifT0, ctx.massifT1, ctx.massifT2)
+    : massifField(wx, wz, S.crag)
+  if (s.kind === KIND_ALPINE) {
+    const ridge = pridged(wx * kRidge, wz * kRidge, S.ridge + 11, 3, cRidge, cRidge)
+    relief = 0.3 * relief + 0.7 * ridge * (0.55 + 0.45 * relief)
+    relief *= relief * 1.25
+    if (relief > 1) relief = 1
+  } else {
+    if (s.kind === KIND_DESERT) relief = relief > 0.5 ? 1 : relief * 2
+    const obsCore = kalraithObs * smoothstep(0.28, 0.72, mask)
+    if (bl) {
+      const baseTerr = terrace(relief, 9, 0.5)
+      const capTerr = terrace(relief, 6, 0.72)
+      const hoodooTerr = terrace(relief, 13, 0.58)
+      relief = baseTerr + (capTerr - baseTerr) * bl.basalt + (hoodooTerr - baseTerr) * bl.hoodoo
+    } else if (obsCore > 0.001) {
+      const soilTerr = terrace(relief, 9, 0.5)
+      const obsTerr = obsidianCleavageProfile(relief)
+      relief = soilTerr + (obsTerr - soilTerr) * obsCore
+    } else {
+      relief = terrace(relief, 9, 0.5)
+    }
+  }
+  const obsCore = kalraithObs * smoothstep(0.28, 0.72, mask)
+  const base = s.kind === KIND_ALPINE ? 0.12 : 0.34 + 0.06 * obsCore
+  const alkaliDrop = bl ? 1 - 0.55 * bl.alkali : 1
+  const scale = (0.75 + 0.45 * smoothstep(-0.2, 0.6, m)) * alkaliDrop
+  let body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
+  if (granite) {
+    const exposure = smoothstep(0.12, 0.28, body) * smoothstep(0.52, 0.86, mask)
+    body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z, L.half * 2)
+  }
+  let dh = s.mesaHeight * body * scale
+  if (kalraithObs > 0.05) {
+    const glassA = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 17, 2, cSpireRidge, cSpireRidge)
+    if (obsCore > 0.001) {
+      const glassB = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 29, 2, cObsCleavage, cObsCleavage)
+      const rib = glassA > glassB ? glassA : glassB
+      const shardCell = ctx && ctx.hasObsShard
+        ? cellularWithTable(wx + 19, wz - 31, cObsShard, ctx.obsShardT1)
+        : cellular(wx + 19, wz - 31, cObsShard, S.spire + 43)
+      const prism = terrace(shardCell, 3, 0.88)
+      const shardWeight = smoothstep(0.24, 0.72, body)
+      const baseRidge = 12 * kalraithObs * glassA * glassA * mask
+      const sculpted = (22 * rib * rib * rib + 16 * prism * shardWeight) * kalraithObs * mask
+      dh += baseRidge + (sculpted - baseRidge) * smoothstep(0.28, 0.72, mask)
+    } else {
+      dh += 12 * kalraithObs * glassA * glassA * mask
+    }
+  } else if (bl && bl.basalt > 0.05) {
+    const dyke = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 23, 2, cSpireRidge, cSpireRidge)
+    dh += 13 * bl.basalt * dyke * dyke * mask
+  }
+  helperVolcanic = bl ? mask * (0.35 + 0.4 * bl.basalt) : mask * (0.35 + 0.45 * kalraithObs)
+  return dh
+}
+
+/** Cold helper: lone spire sculpting when `sp > 0`. */
+function evalSpireCell(
+  s: TerrainSettings, S: TerrainLayout['seeds'], wx: number, wz: number,
+  spRaw: number, band: number, clear: number, isKalraith: boolean, kalraithObs: number, bl: BadlandsProvinces | null,
+): number {
+  const soilSp = 0.45 * spRaw + 0.55 * spRaw * spRaw
+  const spRidge = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 5, 2, cSpireRidge, cSpireRidge)
+  const spObs = kalraithObs * smoothstep(0.15, 0.48, spRaw)
+  let sp: number
+  if (spObs > 0.001) {
+    const sharpSp = 0.22 * spRaw + 0.78 * spRaw * spRaw * spRaw
+    const steppedSp = sharpSp * 0.74 + terrace(sharpSp, 4, 0.84) * 0.26
+    const spCross = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 37, 2, cObsCleavage, cObsCleavage)
+    const blade = spRidge > spCross ? spRidge : spCross
+    const obsSp = steppedSp * (0.62 + 0.76 * blade)
+    sp = soilSp * (0.7 + 0.6 * spRidge) * (1 - spObs) + obsSp * spObs
+  } else {
+    sp = soilSp * (0.7 + 0.6 * spRidge)
+  }
+  const spireScale = kalraithObs > 0
+    ? 0.72 + 0.97 * spObs
+    : isKalraith
+      ? 0.72
+      : bl
+        ? Math.max(0.25, 1 + 0.5 * bl.hoodoo - 0.6 * bl.alkali)
+        : 1
+  helperVolcanic = smoothstep(0.1, 0.5, sp) * (kalraithObs > 0 ? 0.35 + 0.5 * kalraithObs : 0.35)
+  return s.spireHeight * spireScale * sp * band * clear
+}
+
+/** Cold helper: summit crater, battlements, and caldera lake (<2% of cells). */
+function evalSummit(
+  L: TerrainLayout, s: TerrainSettings, v: Volcano, S: TerrainLayout['seeds'],
+  ux: number, uz: number, r: number, gentle: number, rc: number, rho: number, h: number,
+): number {
+  if (L.massif && !s.dry && r < rc * 1.35) {
+    const shore = rc * (0.86 + 0.09 * perlin(ux * 2, uz * 2, S.rim))
+    const bottom = v.floorHeight + summitLakeDepth(s) * smoothstep(0.35 * shore, shore, r)
+    return bottom + (h - bottom) * smoothstep(0.75 * shore, rc * 1.35, r)
+  }
+  if (!L.massif && s.macroShapes && r < rho * 2.2) {
+    const basin = smoothstep(0.22 * rc, rc, r)
+    const rim = v.floorHeight + (L.summitHeight - v.floorHeight) * basin
+    const blend = smoothstep(rho, rho * 2.2, r)
+    const shoulder = smoothstep(rho, rho * 1.55, r) * smoothstep(rho * 2.2, rho * 1.55, r)
+    const spur = 0.5 + 0.5 * perlin(ux * 1.6, uz * 1.6, S.rim)
+    let out = rim + (h - rim) * blend + shoulder * spur * s.roughness * rc * (1 - gentle) * 0.35
+    if (s.craters > 0 && s.dry > 0) out += 0.12 * rc * smoothstep(0.48 * rc, 0, r)
+    return out
+  }
+  if (!L.massif && r < rho * 1.9) {
+    const top = L.summitHeight
+    const fracture = perlin(ux * 2.7, uz * 2.7, S.rim)
+    const shoulder = top + 16 * fracture * smoothstep(rho + 5, rho + SUMMIT_MARGIN, r)
+    if (h > shoulder) h = shoulder
+    h -= 1.5 * smoothstep(rho - 6, rc, r)
+    const transverse = ux * v.gentleZ - uz * v.gentleX
+    const ridgeRun = 1 + 0.7 * fracture + 0.38 * transverse
+    const lip = rho + SUMMIT_MARGIN * ridgeRun
+    const talus = 12 + SUMMIT_MARGIN * Math.max(0, transverse + fracture)
+    if (r > lip - 9 && r < lip + talus) {
+      const fin = smoothstep(0.0, 0.45, perlin(ux * 5.2, uz * 5.2, S.rim + 5) + 0.3 * perlin(ux * 13, uz * 13, S.rim + 6))
+      h += s.roughness * (s.kind === KIND_ALPINE ? 130 : 84) * fin * smoothstep(lip - 9, lip - 2, r) * smoothstep(lip + talus, lip + 1, r)
+    }
+    const fault = 0.23 * smoothstep(0.18, 0.88, transverse)
+    const sN = r / (rc * (1 + 0.14 * fracture - fault))
+    if (sN < 1.24) {
+      const fang = smoothstep(0.02, 0.5, perlin(ux * 3.4, uz * 3.4, S.rim) + 0.25 * perlin(ux * 9, uz * 9, S.rim + 1))
+      const crown = s.roughness * (s.kind === KIND_ALPINE ? 150 : 56) * fang +
+        (s.kind === KIND_VOLCANIC ? 60 : s.kind === KIND_ALPINE ? 120 : 22) * smoothstep(0.72, 0.97, gentle)
+      if (sN >= 1) {
+        h += crown * smoothstep(1.24, 1.1, sN) * smoothstep(0.98, 1.05, sN)
+      } else {
+        const edge = h + crown * 0.25
+        h = edge + (v.floorHeight - edge) * smoothstep(1.0, 0.74, sN)
+        if (s.craters > 0 && s.dry > 0) h += 0.42 * rc * smoothstep(0.42, 0.0, sN) * smoothstep(0.42, 0.0, sN)
+      }
+    }
+  }
+  return h
+}
 
 /** The analytic height field. Exported so tests and tools can sample between grid points. */
 export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
-  if (cachedTile !== TILE) syncTileCache()
+  return evalShapeHeight(L, s, x, z, null, 0)
+}
+
+function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number, ctx: ShapeRowCtx | null, ix: number): number {
+  if (!ctx && cachedTile !== TILE) syncTileCache()
   const S = L.seeds
   const v = L.volcano
-  const localZ = wrapDelta(z, v.z, L.half * 2)
-  const r = Math.sqrt(x * x + localZ * localZ)
+  const worldSize = ctx ? ctx.worldSize : L.half * 2
+  const localZ = ctx ? ctx.localZ : wrapDelta(z, v.z, worldSize)
+  const r = Math.sqrt(x * x + (ctx ? ctx.localZ2 : localZ * localZ))
   const inv = r > 1e-6 ? 1 / r : 0
   const ux = x * inv
   const uz = localZ * inv
 
   // --- Island mask: a radial form, wobbled into capes and bays ---------------------------
-  // The main island is a radial form, wobbled into capes and bays, and so is each isle.
-  // Beyond them, continents rise wherever a broad periodic noise clears a threshold set by
-  // the land share, so land and sea both cross the edges of the tile seamlessly. `rr` is 1
-  // at the waterline and falls inland, whichever landmass this is. islandMask leaves the
-  // low fields located at (x, z) for the reads below.
   const F = L.fields
-  const rr = islandMask(L, s, x, z, r)
-  const land = smoothstep(1.0, 0.7, rr) // 1 inland, 0 at the waterline
+  let rr: number
+  if (ctx) {
+    fX = ctx.fXArr[ix]
+    fI = ctx.fRowBase + ctx.fIxArr[ix]
+    const wobble = field(F.coast)
+    maskWobble = wobble
+    rr = r / L.islandRadius - s.coastWobble * wobble
+    if (L.isles.length > 0) {
+      const isle = isleMask(L.isles, x, z, worldSize, wobble, s.coastWobble)
+      if (isle < rr) rr = isle
+    }
+    const cont = 1 - (field(F.continent) + 0.12 * wobble - L.continentLevel) * 4
+    const strait = cont + smoothstep(L.islandRadius * 0.75, L.islandRadius * 0.45, r) * 2
+    if (strait < rr) rr = strait
+  } else {
+    rr = islandMask(L, s, x, z, r)
+  }
+  const land = smoothstep(1.0, 0.7, rr)
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
   if (rr > 1.16) {
-    // Open sea: only the floor, which nobody sees under the liquid. Skipping every other
-    // layer here saves a third of the time. On a dry world the floor is in plain view, so
-    // it keeps its craters.
     shapeVolcanic = 0
-    if (s.craters > 0 && s.dry > 0) h += craters(x, z, S.spire + 77, s.craters)
+    if (s.craters > 0 && s.dry > 0) {
+      h += ctx && ctx.hasCraters
+        ? cratersWithTables(x, z, s.craters, ctx.craterT0, ctx.craterT1, ctx.craterT2)
+        : craters(x, z, S.spire + 77, s.craters)
+    }
     return h
   }
-  const fine = pperlin(x * kDetail, z * kDetail, S.detail, cDetail, cDetail)
+  let fine: number
+  if (ctx) {
+    if (!ctx.detailReady) {
+      fillPperlinRow(ctx.detailRow, ctx.half, ctx.cell, ctx.n, kDetail, ctx.z, S.detail, cDetail, cDetail)
+      ctx.detailReady = true
+    }
+    fine = ctx.detailRow[ix]
+  } else {
+    fine = pperlin(x * kDetail, z * kDetail, S.detail, cDetail, cDetail)
+  }
 
-  // Domain warp keeps every layer from looking round or grid aligned.
-  const wx = x + field(F.warpX)
-  const wz = z + field(F.warpZ)
+  let warpReady = false
+  let wx = 0
+  let wz = 0
+  const isKalraith = s.look === LOOK_KALRAITH
+  let kalraithReady = false
+  let kalraithGeo: KalraithObsidianGeology | null = null
+  let kalraithObs = 0
+  const isBadlands = s.look === LOOK_BADLANDS
+  let badlandsReady = false
+  let badlands: BadlandsProvinces | null = null
 
   // --- Plains: rolling, lightly stepped ground -------------------------------------------
   let roll = 0.5 + 0.5 * field(F.roll)
   roll = terrace(roll, 6, 0.35)
-  h += (4 + 12 * s.roughness) * 2 * (roll - 0.35) * land
+  if (isBadlands && land > 0) {
+    badlandsReady = true
+    badlands = badlandsProvinces(x, z, worldSize, BADLANDS_SCRATCH)
+  }
+  const plainRollScale = badlands ? 1 - 0.68 * badlands.alkali : 1
+  h += (4 + 12 * s.roughness) * 2 * (roll - 0.35) * land * plainRollScale
 
   // --- Volcano ------------------------------------------------------------------------------
   let gentle = ux * v.gentleX + uz * v.gentleZ
@@ -753,58 +1203,33 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
       volcanic = smoothstep(1, 0.45, t)
     }
   } else if (t < 1) {
-    const baseProfile = v.height * centreProfile(s.kind, t)
-    let cone = baseProfile
-    // Radial gullies down the flanks, shallower on the side the road climbs.
-    const gn = perlin(ux * 4 + r * 0.003, uz * 4 - r * 0.003, S.gully)
-    let valley = 1 - Math.abs(gn)
-    valley *= valley
-    valley *= valley
-    // Gullies and broken rock fade out toward the summit, which stays a clean flat top.
-    const rho = rimRadius(v)
-    const belowSummit = smoothstep(rho * 1.2, rho * 2.1, r)
-    const flank = belowSummit * smoothstep(1.0, 0.55, t)
-    const branch = perlin(ux * 7 + gn * 2, uz * 7 + t * 3, S.ridge)
-    const spur = Math.max(0, 1 - Math.abs(gn + branch * 0.42) * 3)
-    const crest = s.look === 4 ? spur * (0.55 + 0.45 * spur) : spur * spur
-    cone += v.height * 0.19 * crest * flank * (1 - gentle * 0.65)
-    cone -= s.roughness * (v.height < 480 ? v.height : 480) * 0.13 * flank * valley * (1 - 0.7 * gentle)
-    // Broken, ridged rock toward the summit so the silhouette is not smooth.
-    if (t < 0.75) {
-      const rough = ridged(wx * 0.011, wz * 0.011, S.ridge, 2) - 0.35
-      cone += s.roughness * (v.height < 420 ? v.height : 420) * 0.2 * rough * smoothstep(0.75, 0.2, t) * belowSummit * (1 - 0.6 * gentle)
-    }
-    if (s.macroShapes) {
-      // Ease the last section of the apron into the surrounding plain. On the
-      // ascent side, blend gullies back toward the biome's main profile.
-      cone += (baseProfile - cone) * gentle * 0.6
-      cone *= smoothstep(1, 0.82, t)
-    }
-    h += cone
+    h += evalConeVolcano(v, s, S, F, x, z, ux, uz, r, t, gentle)
     volcanic = smoothstep(1.0, 0.45, t)
   }
 
   // --- Massifs and spires: steep rock standing abruptly out of smooth plains ------------
-  // Between the volcano's ring road and the coast, with a few sea stacks past the shore.
   const foot = radius * FOOT_RING
   const band = smoothstep(foot + 45, foot + 115, r) * smoothstep(1.12, 0.9, rr)
   if (band > 0) {
-    // An open approach from every spawn pad to the volcano: the way in is never walled
-    // off, and it is where that pad's road runs.
     let clear = 1
     for (let i = 0; i < L.spawns.length; i++) {
       const p = L.spawns[i]
       const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
       const pr = L.spawnRadius
-      const lp = -x * p.dirZ + localZ * p.dirX - approachMeander(pr - ap, S.approach + 31 * i)
-      const a = lp < 0 ? -lp : lp
-      // A corridor inward of the pad, and a round clearing at the pad itself.
       const inward = smoothstep(pr + 70, pr + 20, ap)
-      clear *= 1 - inward * smoothstep(150, 80, a)
-      if (clear <= 0) break
+      if (inward > 0) {
+        const crossP = -x * p.dirZ + localZ * p.dirX
+        // |approachMeander| <= 50 * sqrt(2) < 71, so |crossP| >= 230 always yields |lp| > 150 (smoothstep === 0).
+        if (crossP > -230 && crossP < 230) {
+          const lp = crossP - approachMeander(pr - ap, S.approach + 31 * i)
+          const a = lp < 0 ? -lp : lp
+          clear *= 1 - inward * smoothstep(150, 80, a)
+          if (clear <= 0) break
+        }
+      }
       const dx = x - p.x
-      const dz = wrapDelta(z, p.z, L.half * 2)
+      const dz = ctx ? ctx.spawnDz[i] : wrapDelta(z, p.z, worldSize)
       const d2 = dx * dx + dz * dz
       if (d2 < 150 * 150) {
         clear *= smoothstep(70, 150, Math.sqrt(d2))
@@ -812,70 +1237,106 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
       }
     }
     if (clear > 0 && s.mesaHeight > 0) {
-      // Where massifs stand: a low frequency mask with a hard edge, so they rise as cliffs.
-      const m = field(F.mask) + 0.35 * pperlin(x * kCragMask, z * kCragMask, S.cragMask + 9, cCragMask, cCragMask)
+      let cragMaskNoise: number
+      if (ctx) {
+        if (!ctx.cragMaskReady) {
+          fillPperlinRow(ctx.cragMaskRow, ctx.half, ctx.cell, ctx.n, kCragMask, ctx.z, S.cragMask + 9, cCragMask, cCragMask)
+          ctx.cragMaskReady = true
+        }
+        cragMaskNoise = ctx.cragMaskRow[ix]
+      } else {
+        cragMaskNoise = pperlin(x * kCragMask, z * kCragMask, S.cragMask + 9, cCragMask, cCragMask)
+      }
+      const m = field(F.mask) + 0.35 * cragMaskNoise
       const edge0 = 0.52 - s.cragDensity * 1.15
       const mask = smoothstep(edge0, edge0 + 0.11, m) * band * clear
+      if (isKalraith) {
+        const foothill = smoothstep(edge0 - 0.015, edge0 + 0.08, m) * band * clear
+        if (foothill > 0.001) {
+          if (!kalraithReady) {
+            kalraithReady = true
+            kalraithGeo = kalraithObsidianGeology(x, z, worldSize, KALRAITH_GEO_SCRATCH)
+            kalraithObs = kalraithGeo.zone
+          }
+          if (kalraithGeo && kalraithObs > 0.02) {
+            h += evalKalraithFoothill(S, F, ctx, x, z, fine, foothill, kalraithGeo)
+            if (helperVolcanic > volcanic) volcanic = helperVolcanic
+          }
+        }
+      }
       if (mask > 0) {
-        let relief = massifField(wx, wz, S.crag)
-        if (s.kind === KIND_ALPINE) {
-          // Alpine ranges: knife ridges and branching spurs from ridged noise, lifted
-          // where the cellular peaks are, with no terracing. They read as mountains, not
-          // lumps.
-          const ridge = pridged(wx * kRidge, wz * kRidge, S.ridge + 11, 3, cRidge, cRidge)
-          relief = 0.3 * relief + 0.7 * ridge * (0.55 + 0.45 * relief)
-          relief *= relief * 1.25
-          if (relief > 1) relief = 1
-        } else {
-          // Desert mountains are buttes: the peaks are sliced off into flat tops.
-          if (s.kind === KIND_DESERT) relief = relief > 0.5 ? 1 : relief * 2
-          relief = terrace(relief, 9, 0.5)
+        if (!warpReady) { wx = x + field(F.warpX); wz = z + field(F.warpZ); warpReady = true }
+        if (isKalraith && !kalraithReady) {
+          kalraithReady = true
+          kalraithGeo = kalraithObsidianGeology(x, z, worldSize, KALRAITH_GEO_SCRATCH)
+          kalraithObs = kalraithGeo.zone
         }
-        // A cliff base from the mask edge, then the peaks on top.
-        const base = s.kind === KIND_ALPINE ? 0.12 : 0.34
-        const scale = 0.75 + 0.45 * smoothstep(-0.2, 0.6, m)
-        let body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
-        if (granite) {
-          const exposure = smoothstep(0.12, 0.28, body) * smoothstep(0.52, 0.86, mask)
-          body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z)
+        if (isBadlands && !badlandsReady) {
+          badlandsReady = true
+          badlands = badlandsProvinces(x, z, worldSize, BADLANDS_SCRATCH)
         }
-        h += s.mesaHeight * body * scale
-        if (mask * 0.35 > volcanic) volcanic = mask * 0.35
+        h += evalMassifCell(L, s, S, ctx, x, z, wx, wz, h, m, mask, granite, kalraithObs, badlands)
+        if (helperVolcanic > volcanic) volcanic = helperVolcanic
       }
     }
     if (clear > 0 && s.spireHeight > 0) {
-      let sp = spireField(wx, wz, S.spire)
+      if (!warpReady) { wx = x + field(F.warpX); wz = z + field(F.warpZ); warpReady = true }
+      const sp = ctx && ctx.hasSpire ? spireFieldWithTable(wx, wz, ctx.spireT) : spireField(wx, wz, S.spire)
       if (sp > 0) {
-        // Pointed, with a flared foot and a ragged ridge.
-        sp = 0.45 * sp + 0.55 * sp * sp
-        sp *= 0.7 + 0.6 * pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 5, 2, cSpireRidge, cSpireRidge)
-        h += s.spireHeight * sp * band * clear
-        const cv = smoothstep(0.1, 0.5, sp) * 0.35
-        if (cv > volcanic) volcanic = cv
+        if (isKalraith && !kalraithReady) {
+          kalraithReady = true
+          kalraithGeo = kalraithObsidianGeology(x, z, worldSize, KALRAITH_GEO_SCRATCH)
+          kalraithObs = kalraithGeo.zone
+        }
+        if (isBadlands && !badlandsReady) {
+          badlandsReady = true
+          badlands = badlandsProvinces(x, z, worldSize, BADLANDS_SCRATCH)
+        }
+        h += evalSpireCell(s, S, wx, wz, sp, band, clear, isKalraith, kalraithObs, badlands)
+        if (helperVolcanic > volcanic) volcanic = helperVolcanic
       }
     }
   }
 
   // --- Peaks: the extra mountains (landforms.ts), fading out where their foot meets the sea --
   if (L.peaks.length > 0) {
-    const ph = peaksHeight(L.peaks, x, z, L.half * 2, s.roughness, s.look === 0 || s.look === 5)
+    let ph = peaksHeight(L.peaks, x, z, worldSize, s.roughness, s.look === 0 || s.look === 5)
     if (ph !== 0) {
+      let pv = peaksVolcanic
+      if (isKalraith && ph > 18) {
+        if (!kalraithReady) {
+          kalraithReady = true
+          kalraithGeo = kalraithObsidianGeology(x, z, worldSize, KALRAITH_GEO_SCRATCH)
+          kalraithObs = kalraithGeo.zone
+        }
+        if (kalraithObs > 0.001) {
+          if (!warpReady) { wx = x + field(F.warpX); wz = z + field(F.warpZ); warpReady = true }
+          const pkBlend = smoothstep(18, 45, ph) * kalraithObs
+          const pTerr = terrace(Math.min(1, ph / 140), 5, 0.84) * 140
+          ph += (pTerr - ph) * 0.55 * pkBlend
+          const pkMask = smoothstep(26, 56, ph) * kalraithObs
+          const pkRib = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 41, 2, cObsCleavage, cObsCleavage)
+          ph += 11 * pkMask * pkRib * pkRib
+          const obsPv = 0.55 * pkBlend
+          if (obsPv > pv) pv = obsPv
+        }
+      }
       h += ph * smoothstep(1.1, 0.9, rr)
-      if (peaksVolcanic > volcanic) volcanic = peaksVolcanic
+      if (pv > volcanic) volcanic = pv
     }
   }
 
   // --- Dunes and grain on open ground ----------------------------------------------------
   const calm = (1 - volcanic) * land
   if (s.duneHeight > 0 && calm > 0.05) {
-    // Crests run across the wind: the noise is stretched along the crest direction. The
-    // wind is snapped to the nearer axis so the dune field repeats across the tile.
-    const alongX = L.windX * L.windX > L.windZ * L.windZ
+    const alongX = ctx ? ctx.alongX : L.windX * L.windX > L.windZ * L.windZ
     const cu = cDuneU
     const cw = cDuneW
     const u = ((alongX ? x : z) * cu) / TILE
-    const w = ((alongX ? z : x) * cw) / TILE
-    let d = 1 - Math.abs(pperlin(u + 0.6 * field(F.duneWarp), w, S.dune, cu, cw))
+    const duneNoise = ctx && alongX
+      ? pperlinAtX(u + 0.6 * field(F.duneWarp), cu, ctx.rowDune)
+      : pperlin(u + 0.6 * field(F.duneWarp), ((alongX ? z : x) * cw) / TILE, S.dune, cu, cw)
+    let d = 1 - Math.abs(duneNoise)
     d *= d
     h += s.duneHeight * d * calm
   }
@@ -884,76 +1345,28 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   // --- Impact craters on open ground, clear of the centre feature and its ring road -------
   if (s.craters > 0) {
     const open = (s.dry > 0 ? 1 : land) * smoothstep(1.02, 1.3, t)
-    if (open > 0) h += craters(x, z, S.spire + 77, s.craters) * open
+    if (open > 0) {
+      h += (ctx && ctx.hasCraters
+        ? cratersWithTables(x, z, s.craters, ctx.craterT0, ctx.craterT1, ctx.craterT2)
+        : craters(x, z, S.spire + 77, s.craters)) * open
+    }
   }
 
   // --- Summit: a flat top for the rim road, a crown of rock fangs, and the crater -------
-  // The cone is cut off where the rim road runs, leaving a flat summit to fight on. A
-  // broken crown stands round the crater edge with gaps between the fangs, so a rammed
-  // player can go over the edge into the lake. One tall tooth marks the gentle side.
   const rc = v.calderaRadius
   const rho = rimRadius(v)
-  if (L.massif && !s.dry && r < rc * 1.35) {
-    // Seat the preview lake in the actual heightfield, including its shallow
-    // shore. Outer walls still belong to the massif and rise independently.
-    const shore = rc * (0.86 + 0.09 * perlin(ux * 2, uz * 2, S.rim))
-    const bottom = v.floorHeight + summitLakeDepth(s) * smoothstep(0.35 * shore, shore, r)
-    h = bottom + (h - bottom) * smoothstep(0.75 * shore, rc * 1.35, r)
-  } else if (!L.massif && s.macroShapes && r < rho * 2.2) {
-    const basin = smoothstep(0.22 * rc, rc, r)
-    const rim = v.floorHeight + (L.summitHeight - v.floorHeight) * basin
-    const blend = smoothstep(rho, rho * 2.2, r)
-    const shoulder = smoothstep(rho, rho * 1.55, r) * smoothstep(rho * 2.2, rho * 1.55, r)
-    const spur = 0.5 + 0.5 * perlin(ux * 1.6, uz * 1.6, S.rim)
-    h = rim + (h - rim) * blend + shoulder * spur * s.roughness * rc * (1 - gentle) * 0.35
-    if (s.craters > 0 && s.dry > 0) h += 0.12 * rc * smoothstep(0.48 * rc, 0, r)
-  } else if (!L.massif && r < rho * 1.9) {
-    const top = L.summitHeight
-    const fracture = perlin(ux * 2.7, uz * 2.7, S.rim)
-    const shoulder = top + 16 * fracture * smoothstep(rho + 5, rho + SUMMIT_MARGIN, r)
-    if (h > shoulder) h = shoulder
-    // The summit tips gently toward the crater, so a car shoved inward keeps rolling.
-    h -= 1.5 * smoothstep(rho - 6, rc, r)
-    // Outer battlements: fins of rock on the lip of the summit, outside the ring road. From
-    // below they give the volcano a jagged crown instead of a flat table top, and on the
-    // summit they are a broken guard rail with gaps to be knocked through.
-    const transverse = ux * v.gentleZ - uz * v.gentleX
-    const ridgeRun = 1 + 0.7 * fracture + 0.38 * transverse
-    const lip = rho + SUMMIT_MARGIN * ridgeRun
-    const talus = 12 + SUMMIT_MARGIN * Math.max(0, transverse + fracture)
-    if (r > lip - 9 && r < lip + talus) {
-      const fin = smoothstep(0.0, 0.45, perlin(ux * 5.2, uz * 5.2, S.rim + 5) + 0.3 * perlin(ux * 13, uz * 13, S.rim + 6))
-      h += s.roughness * (s.kind === KIND_ALPINE ? 130 : 84) * fin * smoothstep(lip - 9, lip - 2, r) * smoothstep(lip + talus, lip + 1, r)
-    }
-    // A fault cuts one shore back into the basin.
-    const fault = 0.23 * smoothstep(0.18, 0.88, transverse)
-    const sN = r / (rc * (1 + 0.14 * fracture - fault))
-    if (sN < 1.24) {
-      const fang = smoothstep(0.02, 0.5, perlin(ux * 3.4, uz * 3.4, S.rim) + 0.25 * perlin(ux * 9, uz * 9, S.rim + 1))
-      // Only a volcano has a tall tooth; a mesa or a horn keeps a lower, broken edge.
-      // An alpine peak is crowned with tall pinnacles round its tarn, one of them the true
-      // summit, so from below it is a horn and not a table.
-      const crown = s.roughness * (s.kind === KIND_ALPINE ? 150 : 56) * fang +
-        (s.kind === KIND_VOLCANIC ? 60 : s.kind === KIND_ALPINE ? 120 : 22) * smoothstep(0.72, 0.97, gentle)
-      if (sN >= 1) {
-        h += crown * smoothstep(1.24, 1.1, sN) * smoothstep(0.98, 1.05, sN)
-      } else {
-        // Inside: a steep wall from the edge down to the floor.
-        const edge = h + crown * 0.25
-        h = edge + (v.floorHeight - edge) * smoothstep(1.0, 0.74, sN)
-        // An impact crater, not a caldera: a central peak stands on the empty floor.
-        if (s.craters > 0 && s.dry > 0) h += 0.42 * rc * smoothstep(0.42, 0.0, sN) * smoothstep(0.42, 0.0, sN)
-      }
-    }
+  if ((L.massif && !s.dry && r < rc * 1.35) || (!L.massif && r < rho * 2.2)) {
+    h = evalSummit(L, s, v, S, ux, uz, r, gentle, rc, rho, h)
   }
 
   // --- Spawn pads: flat ground near the coast --------------------------------------------
   // Every pad is on the spawn ring, so only samples near that ring need the search.
   const offRing = r - L.spawnRadius
   if (offRing < SPAWN_BLEND_RADIUS && offRing > -SPAWN_BLEND_RADIUS) {
-    for (const p of L.spawns) {
+    for (let i = 0; i < L.spawns.length; i++) {
+      const p = L.spawns[i]
       const dx = x - p.x
-      const dz = wrapDelta(z, p.z, L.half * 2)
+      const dz = ctx ? ctx.spawnDz[i] : wrapDelta(z, p.z, worldSize)
       const d2 = dx * dx + dz * dz
       if (d2 < SPAWN_BLEND_RADIUS * SPAWN_BLEND_RADIUS) {
         const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, Math.sqrt(d2))
@@ -980,13 +1393,80 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
 export const shapePass: TerrainPass = {
   name: 'shape',
   run(data) {
+    if (cachedTile !== TILE) syncTileCache()
     const { resolution: n, cell, heights, volcanic, layout, settings } = data
     const half = data.size / 2
+    const worldSize = layout.half * 2
+    const S = layout.seeds
+    const F = layout.fields
+    const fMax = F.n - 1.001
+    const alongX = layout.windX * layout.windX > layout.windZ * layout.windZ
+    const needDuneRow = settings.duneHeight > 0 && alongX
+    const needCraters = settings.craters > 0
+    const isKalraith = settings.look === LOOK_KALRAITH
+    const fIxArr = new Int32Array(n)
+    const fXArr = new Float64Array(n)
+    for (let ix = 0; ix < n; ix++) {
+      let gx = (-half + ix * cell + F.half) / F.step
+      gx = gx < 0 ? 0 : gx > fMax ? fMax : gx
+      const fi = Math.floor(gx)
+      fIxArr[ix] = fi
+      fXArr[ix] = gx - fi
+    }
+    const ctx: ShapeRowCtx = {
+      n,
+      half,
+      cell,
+      worldSize,
+      z: 0,
+      localZ: 0,
+      localZ2: 0,
+      fRowBase: 0,
+      fIxArr,
+      fXArr,
+      alongX,
+      detailRow: new Float64Array(n),
+      detailReady: false,
+      cragMaskRow: new Float64Array(n),
+      cragMaskReady: false,
+      rowDune: createPperlinRow(),
+      spawnDz: new Float64Array(layout.spawns.length),
+      massifT0: getCellularTable(S.crag, cMassif0),
+      massifT1: getCellularTable(S.crag + 1, cMassif1),
+      massifT2: getCellularTable(S.crag + 2, cMassif2),
+      hasObsShard: isKalraith,
+      obsShardT0: isKalraith ? getCellularTable(S.spire + 53, cObsShard) : EMPTY_F64,
+      obsShardT1: isKalraith ? getCellularTable(S.spire + 43, cObsShard) : EMPTY_F64,
+      hasSpire: settings.spireHeight > 0,
+      spireT: settings.spireHeight > 0 ? getSpireTable(S.spire, cSpire) : EMPTY_SPIRE,
+      hasCraters: needCraters,
+      craterT0: needCraters ? getCraterTable(S.spire + 77, cCrater0) : EMPTY_CRATER,
+      craterT1: needCraters ? getCraterTable(S.spire + 78, cCrater1) : EMPTY_CRATER,
+      craterT2: needCraters ? getCraterTable(S.spire + 79, cCrater2) : EMPTY_CRATER,
+    }
+    const spawns = layout.spawns
+    const spawnCount = spawns.length
+    const spawnDz = ctx.spawnDz
+    const vZ = layout.volcano.z
+    fN = F.n
     for (let iz = 0; iz < n; iz++) {
       const z = -half + iz * cell
       const row = iz * n
+      const localZ = wrapDelta(z, vZ, worldSize)
+      ctx.z = z
+      ctx.localZ = localZ
+      ctx.localZ2 = localZ * localZ
+      let gz = (z + F.half) / F.step
+      gz = gz < 0 ? 0 : gz > fMax ? fMax : gz
+      const fIz = Math.floor(gz)
+      fZ = gz - fIz
+      ctx.fRowBase = fIz * F.n
+      ctx.detailReady = false
+      ctx.cragMaskReady = false
+      if (needDuneRow) preparePperlinRow((z * cDuneW) / TILE, S.dune, cDuneW, ctx.rowDune)
+      for (let i = 0; i < spawnCount; i++) spawnDz[i] = wrapDelta(z, spawns[i].z, worldSize)
       for (let ix = 0; ix < n; ix++) {
-        heights[row + ix] = shapeHeight(layout, settings, -half + ix * cell, z)
+        heights[row + ix] = evalShapeHeight(layout, settings, -half + ix * cell, z, ctx, ix)
         volcanic[row + ix] = shapeVolcanic
       }
     }
@@ -998,7 +1478,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */

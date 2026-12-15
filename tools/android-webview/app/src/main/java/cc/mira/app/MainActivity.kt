@@ -3,7 +3,10 @@ package cc.mira.app
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.GameManager
+import android.app.GameState
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
@@ -17,7 +20,9 @@ import android.os.Message
 import android.os.PerformanceHintManager
 import android.os.Process
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
+import java.io.File
 import android.util.Base64
 import android.util.Log
 import android.view.FrameMetrics
@@ -54,6 +59,19 @@ class MainActivity : Activity() {
     private val reportWorker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val reportScript by lazy { resources.openRawResource(R.raw.report_bridge).bufferedReader().use { it.readText() } }
+    @Volatile private var requestedRate: Float = 0f
+    private var uiFrameHintsEnabled = false
+    private var gameStateHintsEnabled = true
+    private var lastGameStateLoading: Boolean? = null
+    private var lastGameStateMode: Int? = null
+    private val thermalHeadroomLock = Any()
+    private val thermalHeadroomCache = HashMap<Int, Pair<Float, Long>>()
+    private val displayLog = object : Runnable {
+        override fun run() {
+            Log.i(TAG, "display ${display?.refreshRate} Hz mode ${display?.mode?.modeId} thermal ${power?.currentThermalStatus}")
+            if (::web.isInitialized) web.postDelayed(this, 5000)
+        }
+    }
 
     private var frameHints: PerformanceHintManager.Session? = null
     private var hintTargetNs = 0L
@@ -78,21 +96,40 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun applyGameState(isLoading: Boolean, mode: Int) {
+        if (Build.VERSION.SDK_INT < 33 || !gameStateHintsEnabled) return
+        val clamped = mode.coerceIn(0, 4)
+        if (lastGameStateLoading == isLoading && lastGameStateMode == clamped) return
+        lastGameStateLoading = isLoading
+        lastGameStateMode = clamped
+        try {
+            getSystemService(GameManager::class.java)?.setGameState(GameState(isLoading, clamped))
+            Log.i(TAG, "gameState isLoading=$isLoading mode=$clamped")
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "setGameState failed", error)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Game Dashboard can change modes in an overlay while the page stays visible.
         val mode = MiraNative().gameMode()
         web.evaluateJavascript("window.dispatchEvent(new Event('mira:gamemode'))", null)
-        val rate = display?.refreshRate ?: return
-        if (rate <= 0) return
-        hintTargetNs = (1_000_000_000.0 / rate).toLong()
-        frameHints = getSystemService(PerformanceHintManager::class.java)
-            ?.createHintSession(intArrayOf(Process.myTid()), hintTargetNs)
-        if (frameHints != null) window.addOnFrameMetricsAvailableListener(onFrameMetrics, main)
-        Log.i(TAG, "resumed gameMode=$mode frameHints=${frameHints != null}")
+        web.removeCallbacks(displayLog)
+        web.postDelayed(displayLog, 2000)
+        val rate = display?.refreshRate
+        if (uiFrameHintsEnabled && rate != null && rate > 0) {
+            hintTargetNs = (1_000_000_000.0 / rate).toLong()
+            frameHints = getSystemService(PerformanceHintManager::class.java)
+                ?.createHintSession(intArrayOf(Process.myTid()), hintTargetNs)
+            if (frameHints != null) window.addOnFrameMetricsAvailableListener(onFrameMetrics, main)
+        }
+        Log.i(TAG, "resumed gameMode=$mode frameHints=${frameHints != null} uiFrameHints=$uiFrameHintsEnabled gameStateHints=$gameStateHintsEnabled")
     }
 
     override fun onPause() {
+        if (::web.isInitialized) web.removeCallbacks(displayLog)
+        if (Build.VERSION.SDK_INT >= 33) applyGameState(false, GameState.MODE_NONE)
         frameHints?.let {
             window.removeOnFrameMetricsAvailableListener(onFrameMetrics)
             it.close()
@@ -101,16 +138,66 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
-    /** Read-only telemetry. Android injects this interface into every document frame. */
+    private fun cachedThermalHeadroom(seconds: Int): Float {
+        val clamped = seconds.coerceIn(0, 60)
+        val now = SystemClock.elapsedRealtime()
+        synchronized(thermalHeadroomLock) {
+            val cached = thermalHeadroomCache[clamped]
+            if (cached != null && now - cached.second < THERMAL_HEADROOM_CACHE_MS) {
+                return cached.first
+            }
+        }
+        val value = power?.getThermalHeadroom(clamped) ?: Float.NaN
+        if (value.isFinite()) {
+            synchronized(thermalHeadroomLock) {
+                thermalHeadroomCache[clamped] = value to now
+            }
+        }
+        return value
+    }
+
+    private fun applyRequestedFrameRate(hz: Float) {
+        val clamped = if (hz.isFinite() && hz > 0f) hz.coerceIn(24f, 240f) else 0f
+        requestedRate = clamped
+        // Modes at the current resolution only: the fastest mode overall can be a smaller one.
+        val now = display?.mode
+        val modes = display?.supportedModes.orEmpty().filter {
+            now == null || (it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight)
+        }
+        val mode = if (clamped > 0f) modes.minByOrNull { kotlin.math.abs(it.refreshRate - clamped) }
+            else modes.maxByOrNull { it.refreshRate }
+        if (mode != null) {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = mode.modeId
+                preferredRefreshRate = mode.refreshRate
+            }
+            Log.i(TAG, "asked for mode ${mode.modeId} at ${mode.refreshRate} Hz of ${modes.joinToString { "${it.modeId}:${it.refreshRate}" }}")
+        } else if (clamped > 0f) {
+            window.attributes = window.attributes.apply { preferredRefreshRate = clamped }
+        }
+        if (Build.VERSION.SDK_INT >= 35 && ::web.isInitialized) {
+            web.setRequestedFrameRate(if (clamped > 0f) clamped else View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+        }
+    }
+
+    /** Read-only telemetry and display frame-rate hint. Android injects this interface into every document frame. */
     inner class MiraNative {
         /** Android's thermal status: 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown. */
         @JavascriptInterface fun thermalStatus(): Int = power?.currentThermalStatus ?: 0
         /** Forecast headroom in `seconds`: 1.0 is where throttling starts; NaN where the device cannot say. */
-        @JavascriptInterface fun thermalHeadroom(seconds: Int): Float = power?.getThermalHeadroom(seconds.coerceIn(0, 60)) ?: Float.NaN
+        @JavascriptInterface fun thermalHeadroom(seconds: Int): Float = cachedThermalHeadroom(seconds)
+        /** Hint SurfaceFlinger to target `hz` (60 when capped, 120 when uncapped). */
+        @JavascriptInterface fun setFrameRate(hz: Float) {
+            main.post { applyRequestedFrameRate(hz) }
+        }
         /** The display's current refresh rate in Hz, to compare with what the page measures. */
         @JavascriptInterface fun displayRefreshRate(): Float = display?.refreshRate ?: 0f
         /** Game Mode the system runs us in: 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom. */
         @JavascriptInterface fun gameMode(): Int = getSystemService(GameManager::class.java)?.gameMode ?: 0
+        /** Report Android 13+ GameState loading and gameplay mode hints to GameManager. */
+        @JavascriptInterface fun setGameState(isLoading: Boolean, mode: Int) {
+            main.post { applyGameState(isLoading, mode) }
+        }
         @JavascriptInterface fun version(): String = "mira-android ${BuildConfig.VERSION_NAME}"
     }
 
@@ -142,8 +229,17 @@ class MainActivity : Activity() {
                     }
                     "saveImage" -> reportWorker.execute {
                         val args = args() ?: return@execute
-                        val saved = savePngToPictures(args.optString(1), args.optString(2))
+                        val saved = decodePng(args.optString(1))?.let { savePngToMedia(it, args.optString(2)) } ?: false
                         main.post { reply(args.optLong(0), saved) }
+                    }
+                    "copyImage" -> reportWorker.execute {
+                        val args = args() ?: return@execute
+                        val image = decodePng(args.optString(1))?.let { stageClipboardPng(it) }
+                        main.post {
+                            val copied = image != null && reportPort === port && copyPng(image)
+                            if (!copied) image?.delete()
+                            reply(args.optLong(0), copied)
+                        }
                     }
                 }
             }
@@ -182,15 +278,50 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun savePngToPictures(base64Png: String, rawName: String): Boolean {
+    private fun decodePng(base64Png: String): ByteArray? {
         val payload = base64Png.substringAfter(',', base64Png).trim()
-        if (payload.isEmpty() || payload.length > 36_000_000) return false
+        if (payload.isEmpty() || payload.length > 36_000_000) return null
         val bytes = try {
             Base64.decode(payload, Base64.DEFAULT)
         } catch (_: IllegalArgumentException) {
-            return false
+            return null
         }
-        if (bytes.size < PNG_SIGNATURE.size || PNG_SIGNATURE.indices.any { bytes[it] != PNG_SIGNATURE[it] }) return false
+        if (bytes.size < PNG_SIGNATURE.size || PNG_SIGNATURE.indices.any { bytes[it] != PNG_SIGNATURE[it] }) return null
+        return bytes
+    }
+
+    private fun stageClipboardPng(bytes: ByteArray): File? {
+        val directory = ShotClipboardProvider.directory(this)
+        val image = File(directory, "mira-${UUID.randomUUID()}.png")
+        return try {
+            directory.mkdirs()
+            image.writeBytes(bytes)
+            image
+        } catch (error: Exception) {
+            image.delete()
+            Log.w(TAG, "Failed to prepare screenshot clipboard image", error)
+            null
+        }
+    }
+
+    private fun copyPng(image: File): Boolean {
+        return try {
+            val clipboard = getSystemService(ClipboardManager::class.java) ?: return false
+            val uri = ShotClipboardProvider.uri(this, image)
+            clipboard.setPrimaryClip(ClipData.newUri(contentResolver, "Mira screenshot", uri))
+            reportWorker.execute {
+                // Keep recent clipboard history available without growing the cache indefinitely.
+                image.parentFile?.listFiles()?.filter { it != image }
+                    ?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+            }
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "Failed to copy screenshot", error)
+            false
+        }
+    }
+
+    private fun savePngToMedia(bytes: ByteArray, rawName: String): Boolean {
         val cleaned = rawName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^A-Za-z0-9._-]"), "-")
             .trim('-', '.')
@@ -202,16 +333,22 @@ class MainActivity : Activity() {
             cleaned
         }
         val safeName = "${baseName.take(180)}.png"
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        return writePng(bytes, safeName, MediaStore.Images.Media.getContentUri(volume), Environment.DIRECTORY_PICTURES) ||
+            writePng(bytes, safeName, MediaStore.Downloads.getContentUri(volume), Environment.DIRECTORY_DOWNLOADS)
+    }
+
+    private fun writePng(bytes: ByteArray, name: String, collection: Uri, directory: String): Boolean {
         val resolver = contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Mira")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$directory/Mira")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         var row: Uri? = null
         return try {
-            row = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            row = resolver.insert(collection, values) ?: return false
             val stream = resolver.openOutputStream(row) ?: throw IllegalStateException("No output stream")
             stream.use { it.write(bytes) }
             values.clear()
@@ -231,15 +368,22 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         power = getSystemService(PowerManager::class.java)
-        val wanted = intent.getFloatExtra("rate", 0f)
+        val initialRate = intent.getFloatExtra("rate", 0f)
+        requestedRate = if (initialRate.isFinite() && initialRate > 0f) initialRate.coerceIn(24f, 240f) else 0f
+        uiFrameHintsEnabled = intent.getBooleanExtra("uiFrameHints", false)
+        gameStateHintsEnabled = intent.getBooleanExtra("gameStateHints", true)
         // WebView sets its own frame-rate vote (the High category, 90 to 120 Hz) on every draw on
         // Android 15 and later; voting again right after its draw makes the explicit rate stick.
         web = object : WebView(this) {
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                if (Build.VERSION.SDK_INT >= 35) setRequestedFrameRate(if (wanted > 0) wanted else 120f)
+                if (Build.VERSION.SDK_INT >= 35) {
+                    val rate = requestedRate
+                    setRequestedFrameRate(if (rate > 0f) rate else 120f)
+                }
             }
         }
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
@@ -369,29 +513,32 @@ class MainActivity : Activity() {
             it.hide(WindowInsets.Type.systemBars())
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        // Modes at the current resolution only: the fastest mode overall can be a smaller one.
-        val now = display?.mode
-        val modes = display?.supportedModes.orEmpty().filter { now == null || (it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight) }
-        val mode = if (wanted > 0) modes.minByOrNull { kotlin.math.abs(it.refreshRate - wanted) } else modes.maxByOrNull { it.refreshRate }
-        if (mode != null) {
-            window.attributes = window.attributes.apply { preferredDisplayModeId = mode.modeId; preferredRefreshRate = mode.refreshRate }
-            Log.i(TAG, "asked for mode ${mode.modeId} at ${mode.refreshRate} Hz of ${modes.joinToString { "${it.modeId}:${it.refreshRate}" }}")
-        }
-        if (Build.VERSION.SDK_INT >= 35) web.setRequestedFrameRate(if (wanted > 0) wanted else View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+        applyRequestedFrameRate(requestedRate)
         // --ez sustained true: the clocks the device can hold indefinitely, instead of bursting and throttling.
         val sustained = intent.getBooleanExtra("sustained", false)
         if (sustained && power?.isSustainedPerformanceModeSupported == true) window.setSustainedPerformanceMode(true)
         Log.i(TAG, "sustained supported=${power?.isSustainedPerformanceModeSupported} requested=$sustained gameMode=${MiraNative().gameMode()}")
         // Thermal status to the page as it changes; the page reads the current one through the bridge.
         thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
-            Log.i(TAG, "thermal status $status headroom ${power?.getThermalHeadroom(10)}")
+            Log.i(TAG, "thermal status $status headroom ${cachedThermalHeadroom(10)}")
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mira:thermal', { detail: { status: $status } }))", null)
         }
         thermalListener?.let { power?.addThermalStatusListener(mainExecutor, it) }
-        // The display's actual rate every five seconds, to compare with what the page measures.
-        val log = object : Runnable { override fun run() { Log.i(TAG, "display ${display?.refreshRate} Hz mode ${display?.mode?.modeId} thermal ${power?.currentThermalStatus}"); web.postDelayed(this, 5000) } }
-        web.postDelayed(log, 2000)
         web.loadUrl("https://${BuildConfig.HOST}/")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra("rate")) {
+            applyRequestedFrameRate(intent.getFloatExtra("rate", 0f))
+        }
+        if (intent.hasExtra("uiFrameHints")) {
+            uiFrameHintsEnabled = intent.getBooleanExtra("uiFrameHints", false)
+        }
+        if (intent.hasExtra("gameStateHints")) {
+            gameStateHintsEnabled = intent.getBooleanExtra("gameStateHints", true)
+        }
     }
 
     private fun navigateBack() {
@@ -436,6 +583,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::web.isInitialized) web.removeCallbacks(displayLog)
         dismissPopup?.invoke()
         disconnectReports()
         reportWorker.shutdown()
@@ -447,6 +595,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val TAG = "Mira"
+        private const val THERMAL_HEADROOM_CACHE_MS = 11_000L
         private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
     }
 }

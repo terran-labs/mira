@@ -126,7 +126,7 @@ describe('#540 unified floating toast stack', () => {
 
   it('formats camera, headlights, and vehicle loadout toast labels cleanly', () => {
     expect(cameraModeToastText(0)).toBe('Switched camera to Chase')
-    expect(cameraModeToastText(1)).toBe('Switched camera to Cockpit')
+    expect(cameraModeToastText(1)).toBe('Switched camera to Ride')
     expect(cameraModeToastText(2)).toBe('Switched camera to Orbit')
     expect(cameraModeToastText(3)).toBe('Switched camera to Stationary')
     expect(cameraModeToastText(4)).toBe('Switched camera to Roam')

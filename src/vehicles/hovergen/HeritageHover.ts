@@ -2,8 +2,8 @@ import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { bodyRings, loft, type Mat } from '../jetgen/shapes'
 import { mergeStatic } from '../skins/mergeStatic'
-import { applyShowroom, setRole } from '../skins/showroom'
-import { dressSilhouette, silhouetteMaterial } from '../skins/sharedPlain'
+import { applyShowroom, markReducedShowroomDetail, setRole } from '../skins/showroom'
+import { applySharedPlainShowroom } from '../skins/sharedPlain'
 
 
 import { buildHeritage, heritageHull, addHeritageBox, type HeritageDesign } from './heritage'
@@ -45,10 +45,11 @@ export class HeritageHover {
       for (const x of [-.78, .78]) pieces.push(new T.BoxGeometry(.18, .72, .42).rotateX(.35).translate(x, .87, 1.47))
       if (design.bridge) pieces.push(new T.BoxGeometry(1.56, .05, .30).translate(0, 1.22 * design.blade, 1.67))
       const merged = mergeGeometries(pieces); pieces.forEach(g => g.dispose())
-      const silhouette = new T.Mesh(merged)
-      // In game the outline draws with the merged bodies' palette shader (sharedPlain.ts).
-      silhouette.material = game ? silhouetteMaterial(silhouette, this.paint) : this.paint
+      merged.setAttribute('surfaceId', new T.BufferAttribute(new Float32Array(merged.getAttribute('position').count), 1))
+      const silhouette = new T.Mesh(merged, this.paint)
+      silhouette.receiveShadow = true
       this.object.add(silhouette)
+      markReducedShowroomDetail(this.object)
       return
     }
     const b = buildHeritage(design, level === 0 ? .55 : .16)
@@ -104,8 +105,7 @@ export class HeritageHover {
   showroom(): void {
     if (!this.game || this.shaded) return
     this.shaded = true
-    // The silhouette has no tiers; it takes the closer levels' night fill, lava glow and wet film.
-    if (this.level === 2) { dressSilhouette(this.object.children[0] as T.Mesh<T.BufferGeometry, T.MeshStandardNodeMaterial>, this.paint); return }
+    if (this.level === 2) { this.detach = applySharedPlainShowroom(this.object); return }
     this.detach = applyShowroom(this.object, vehicleDecoration)
   }
   private shaded = false

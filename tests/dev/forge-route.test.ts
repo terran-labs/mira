@@ -17,6 +17,23 @@ it('opens the actual workbench exhibits with their valid options', () => {
   for (const alias of ['hover-sub','hover-sub-morph']) expect(route('forge=' + alias + '&scheme=veil&morph=51')).toEqual({ section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'veil', morph: '51' })
   for (const alias of ['volcanoes', 'planets']) expect(route('forge=' + alias)).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
   expect(route('forge=planets&planet=ice&volcano=rift-spine&hour=5')).toMatchObject({ planet: 'ice', volcano: 'rift-spine', hour: '5' })
+  for (const alias of ['atmosphere', 'atmospheric-studies', 'skies']) expect(route('forge=' + alias)).toEqual({ section: 'atmosphere', planet: 'obsidian' })
+  expect(route('forge=atmosphere&planet=karaith&style=jade-ember&camera=orbit&hour=5.75&seed=685348')).toEqual({
+    section: 'atmosphere',
+    planet: 'obsidian',
+    style: 'jade-ember',
+    camera: 'orbit',
+    hour: '5.75',
+    seed: '685348',
+  })
+  expect(route('forge=atmosphere&planet=kalraith&style=jade-obsidian-ember&camera=orbit&hour=5.75&seed=7')).toEqual({
+    section: 'atmosphere',
+    planet: 'volcanic',
+    style: 'jade-obsidian-ember',
+    camera: 'orbit',
+    hour: '5.75',
+    seed: '7',
+  })
   expect(route('forge=effects&lineup=0&item=waterfall&biome=alpine')).toMatchObject({ item: 'waterfall', lineup: '0', biome: 'alpine' })
   for (const alias of ['audio', 'music', 'soundscapes']) expect(route('forge=' + alias)).toEqual({ section: 'audio' })
   expect(route('forge=audio&world=mire&variation=2&state=battle&seed=42')).toEqual({
@@ -27,6 +44,21 @@ it('opens the actual workbench exhibits with their valid options', () => {
     seed: '42',
   })
   expect(route('forge=audio&world=invalid&variation=99&state=nope')).toEqual({ section: 'audio' })
+  for (const alias of ['space-bases', 'spacebases']) expect(route('forge=' + alias)).toEqual({ section: 'space bases' })
+  expect(route('forge=arrival-court')).toEqual({ section: 'space bases', archetype: 'arrival-court' })
+  expect(route('forge=space-bases&archetype=mire-spire-atrium&biome=mire&vehicle=omega&mode=drive&lod=1&lighting=dusk&seed=77')).toEqual({
+    section: 'space bases',
+    archetype: 'mire-spire-atrium',
+    biome: 'swamp',
+    vehicle: 'omega',
+    mode: 'drive',
+    lod: '1',
+    lighting: 'dusk',
+    seed: '77',
+  })
+  expect(route('forge=space-bases&archetype=nope&biome=invalid&vehicle=tank&mode=fly&lod=9&lighting=noon&seed=-5')).toEqual({
+    section: 'space bases',
+  })
 })
 
 it('drops foreign and malformed options and leaves the playtest free of entry routing and private tokens', () => {

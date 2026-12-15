@@ -27,6 +27,7 @@ import {
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import { params } from '../../../shared/params'
 import {
   marsPebbleBudget, marsPebbleReach, marsPebbleShare, terrainMarsPebbleDensity, terrainMarsPebbleDust, terrainMarsPebbles,
@@ -185,6 +186,7 @@ export class MarsPebbles implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0 })
     mat.name = 'Mars pebbles'
+    if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
     useRoughEnvironment(mat)
     const s0 = attribute('aStone0', 'vec4') as N, s1 = attribute('aStone1', 'vec4') as N
     const s2 = attribute('aStone2', 'vec4') as N, s3 = attribute('aStone3', 'vec4') as N

@@ -2,9 +2,12 @@
 // view snapping round behind the new vehicle (the owner, 25 November 2026: "The camera should
 // instead just continue to smoothly orbit. There should be no hitch.").
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Euler, Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { BoxGeometry, Euler, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { ChaseCamera, HANDOVER_METRES, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { drawLobbyLook } from '../../src/core/lobbyWarm'
+import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
+import { RIDE_HULL_LAYER, rideOverlayState, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -87,4 +90,88 @@ describe('switching vehicles keeps the camera where it was looking', () => {
     chase.update(DT)
     expect(camera.position.z).toBeGreaterThan(far.object.position.z + 5)
   })
+})
+
+it('isolates opaque hulls onto RIDE_HULL_LAYER without cloning shaders and restores cleanly across vehicle switches (#653)', () => {
+  const { chase } = harness()
+  const active = vehicle('buggy', 3, 0, new Vector3())
+  const jet = vehicle('jet', 3, 0, new Vector3())
+  Object.assign(jet, { colors: { body: 0xffffff, accent: 0xffffff } })
+  jet.object.userData.cockpit = true
+  const material = new MeshBasicNodeMaterial()
+  const source = new InstancedMesh(new BoxGeometry(), material, 2)
+  source.castShadow = source.receiveShadow = true
+  source.layers.enable(1)
+  const hidden = new Mesh(source.geometry, material)
+  hidden.visible = false
+  const glow = new MeshBasicNodeMaterial({ transparent: true })
+  const plume = new Mesh(source.geometry, glow), far = new Mesh(source.geometry, glow)
+  const detach = attachWaterHalf(plume, far, 0)
+  far.visible = false
+  jet.object.add(source, hidden, plume)
+  chase.setVehicle(active)
+  try {
+    // Parked draw keeps opaque hulls untouched (zero cloned fade/depth children) and restores non-inline transparent warm copies on failure.
+    expect(() => chase.drawParkedRide(jet.object, () => {
+      expect(chase.target).toBe(active.object)
+      expect(source.material).toBe(material)
+      expect(source.children).toHaveLength(0)
+      expect(jet.object.userData.rideSolid).toBeUndefined()
+      expect(hidden.visible || hidden.children.some(o => o.visible)).toBe(false)
+      throw new Error('draw interrupted')
+    })).toThrow('draw interrupted')
+
+    const draw = (check: () => void) => drawLobbyLook(jet.object, jet.object, [], check)
+    chase.drawParkedRide(jet.object, () => draw(() => {
+      expect(far.visible && far.children.some(o => o.visible && o.userData.waterFarHalf && o.renderOrder === far.renderOrder)).toBe(true)
+    }))
+    draw(() => {
+      expect(far.visible).toBe(true)
+      expect(far.children.some(o => o.visible)).toBe(false)
+    })
+    expect(far.visible).toBe(false)
+
+    chase.setVehicle(jet)
+    params.set('camera.mode', 1)
+    params.set('camera.rideVehicleVisibility', 25)
+    chase.update(DT)
+    expect(source.material).toBe(material)
+    expect(source.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+    expect(source.castShadow).toBe(false)
+    expect(source.receiveShadow).toBe(true)
+    expect(rideOverlayState.active).toBe(true)
+    expect(jet.object.userData.rideSolid).toBeCloseTo(rideVisibilityMix(25).solid, 6)
+
+    params.set('camera.rideVehicleVisibility', 75)
+    chase.update(DT)
+    expect(source.material).toBe(material)
+    expect(source.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+    expect(rideOverlayState.active).toBe(true)
+    expect(jet.object.userData.rideSolid).toBeCloseTo(rideVisibilityMix(75).solid, 6)
+
+    params.set('camera.rideVehicleVisibility', 100)
+    chase.update(DT)
+    expect(source.layers.mask).toBe(3)
+    expect(source.castShadow).toBe(true)
+    expect(rideOverlayState.active).toBe(false)
+    expect(jet.object.userData.rideSolid).toBeUndefined()
+
+    params.set('camera.rideVehicleVisibility', 50)
+    chase.update(DT)
+    expect(source.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+    chase.setVehicle(active)
+    expect(source.material).toBe(material)
+    expect(source.layers.mask).toBe(3)
+    expect(source.castShadow).toBe(true)
+    expect(rideOverlayState.active).toBe(false)
+    expect(jet.object.userData.rideSolid).toBeUndefined()
+  } finally {
+    chase.dispose()
+    params.set('camera.mode', 0)
+    detach()
+    glow.dispose()
+    source.dispose()
+    source.geometry.dispose()
+    material.dispose()
+  }
 })

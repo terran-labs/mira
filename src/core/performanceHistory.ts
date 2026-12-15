@@ -2,7 +2,7 @@ import type { EffectiveQuality, FrameMetrics, GraphicsLevel } from './quality'
 import type { PerformanceBots, PerformanceLongFrames, PerformancePipelines, PerformancePoint, PerformanceRecommendation } from './performance'
 import { thermalHeadroom, thermalStatus } from './thermal'
 
-export const PERFORMANCE_POLICY = Object.freeze({ historyPoints: 120, windowMs: 1000, warmupMs: 5000, slowMs: 10000, slowRatio: .8, interruptedMs: 1000, maxWindowFrames: 2048 })
+export const PERFORMANCE_POLICY = Object.freeze({ historyPoints: 120, windowMs: 1000, warmupMs: 5000, slowMs: 15000, slowRatio: 0.6, interruptedMs: 1000, maxWindowFrames: 2048 })
 const SLOW_FRAME_SCALE = 1000 / PERFORMANCE_POLICY.slowRatio
 export const RECOMMENDATION_IGNORE_KEY = 'mira.performance.ignore'
 /**
@@ -129,10 +129,12 @@ export class PerformanceHistory {
     const pressureFrames = freeze ? n - 1 : n
     this.warmup += pressureMs
     const fps = 1000/point.frameMs
-    // Match the governor's p90 pressure test. Let Auto exhaust its cheap sheds first.
+    // Judge player-facing tier-drop offers by sustained median (p50) frame time (#553) so
+    // devices cruising in the 40s-50s with occasional spikes are not nagged, while
+    // QualityGovernor keeps scaling resolution silently via its own p90 test.
     const exhausted = !quality.auto || quality.rung === quality.rungs - 1
     if (pressureFrames > 0) {
-      const slow = sorted[Math.floor(pressureFrames * .9)] > SLOW_FRAME_SCALE / quality.targetFps
+      const slow = sorted[Math.floor(pressureFrames * 0.5)] > SLOW_FRAME_SCALE / quality.targetFps
       this.slow = exhausted && slow ? this.slow + pressureMs : 0
     }
     // Bots are part of the offer when they measurably cost frames: fewer bots, or a lower level

@@ -47,7 +47,7 @@ interface Lore {
 /** Written for each planet by recipe id. Every recipe must have one (tests/world/planet-facts.test.ts). */
 export const PLANET_LORE: Readonly<Record<string, Lore>> = {
   volcanic: {
-    history: 'Its crust never finished cooling, so the planet keeps trying. The volcano at its centre has erupted on schedule for longer than anyone has kept a schedule.',
+    history: 'Black obsidian glass fields collide with Martian rust soil where the crust never finished cooling. The volcano at its centre has erupted on schedule for longer than anyone has kept a schedule.',
     temperature: [340, 680], weather: ['Ashfall', 'Grey, warm and constant'],
   },
   desert: {
@@ -71,7 +71,7 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [210, 520], weather: ['Glass rain', 'Fine, sharp and rare'],
   },
   badlands: {
-    history: 'Rivers spent ten million years carving these canyons, then mostly dried up, pleased with the work. The banded buttes are the pages they left, one layer for every bad season.',
+    history: 'Ancient rivers carved striped clay canyons, pale alkali flats and golden sandstone hoodoos before drying up. Dark basalt caprock still crowns the mesas like the last stubborn lid on the desert.',
     temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
   },
   moon: {

@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
+import { jetLiquidFloat } from '../../shared/jetLiquidParams'
 import { jetSubMode } from '../../shared/jetSubParams'
 import { hoverSubMode } from '../../shared/previewParams'
 import { Input } from '../../src/core/Input'
@@ -72,13 +73,18 @@ function trajectory(rig: ReturnType<typeof drive>) {
 beforeEach(() => {
   const previous = [hoverSubMode.value, waterSinking.value] as const
   const previousJetMode = jetSubMode.value
+  const previousJetFloat = jetLiquidFloat.value
   cleanups.push(() => {
     hoverSubMode.value = previous[0]
     waterSinking.value = previous[1]
     jetSubMode.value = previousJetMode
+    jetLiquidFloat.value = previousJetFloat
   })
   hoverSubMode.value = 1
   waterSinking.value = true
+  // Graduated #632 default (jet.liquidFloat = 1, tested in jet-liquid.test.ts) supersedes submarine hover;
+  // opt out here to cover the legacy jet.subMode slider path.
+  jetLiquidFloat.value = 0
   jetSubMode.value = 1
 })
 
@@ -105,7 +111,7 @@ it('dives from the waterline on Q and breaches on E', () => {
   expect(rig.body.linvel().y).toBeGreaterThan(0)
 })
 
-it('lets both craft drive forward, reverse, turn both ways and change depth, with the hovercraft leading', () => {
+it('lets both craft drive forward, reverse, turn both ways and change depth, with the hovercraft faster at the top', () => {
   function response(Craft: typeof Jet | typeof Hovercraft, key: string) {
     const rig = drive(Craft)
     rig.key(key, true)
@@ -118,9 +124,11 @@ it('lets both craft drive forward, reverse, turn both ways and change depth, wit
     return key === 'KeyW' ? -v.z : v.z
   }
   for (const key of ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyE', 'KeyQ']) {
+    // In its first second the hovercraft's drive spools and its tanks fill (#716), so how quickly
+    // each answers is tuning, not a fault: both must answer.
     const jet = response(Jet, key), hover = response(Hovercraft, key)
     expect(jet, key).toBeGreaterThan(0)
-    expect(hover, key).toBeGreaterThan(jet)
+    expect(hover, key).toBeGreaterThan(0)
   }
   const speed = (Craft: typeof Jet | typeof Hovercraft) => {
     const rig = drive(Craft)

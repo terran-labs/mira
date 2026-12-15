@@ -106,7 +106,7 @@ async function verifyWorldInput(view) {
       await page.evaluate(() => document.fonts.ready.then(() => true))
       await waitForState(page, 'the settled Galaxy with maps and world controls', () => {
         const { galaxy } = window.mira.shell
-        const expected = window.mira.planets.PLANETS.filter(p => p.id !== 'ares').length
+        const expected = window.mira.planets.lobbyOrbitPlanets().length
         return galaxy.live && !galaxy.opening && galaxy.painted >= expected &&
           document.querySelector('.galaxy-label:not([hidden]):not(.is-suppressed)')
       }, undefined, 120)
@@ -158,7 +158,7 @@ async function verifyWorldInput(view) {
       window.__worldInput = { taps: [], original: shell.tapWorld }
       // Keep the real input and picking code. Only suppress the descent after it dispatches.
       shell.tapWorld = id => { window.__worldInput.taps.push(id); return true }
-      return planets.PLANETS.filter(planet => planet.id !== 'ares').map(planet => planet.id)
+      return planets.lobbyOrbitPlanets().map(planet => planet.id)
     })
     assert.ok(worlds.length, 'the access check has playable recipe worlds')
     for (const id of worlds) {
@@ -270,7 +270,7 @@ try {
       await page.waitForTimeout(50)
     }
     assert.equal(first.open, true); assert.equal(first.live, true)
-    const planets = await page.evaluate(() => window.mira.planets.PLANETS.filter(p => p.id !== 'ares').map(p => p.id))
+    const planets = await page.evaluate(() => window.mira.planets.lobbyOrbitPlanets().map(p => p.id))
     assert.deepEqual(planets.filter(id => !first.ids.includes(id)), [], `${view.name}: a caption for each recipe`)
     assert.ok(first.required.length, `${view.name}: the default arrival has reachable, unoccluded discs`)
     const missing = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
@@ -387,7 +387,7 @@ try {
     await page.goto(`${base}?room=galaxy-still-${Date.now()}`, { waitUntil: 'load' }); await ready(page)
     await page.evaluate(() => { window.__pin = setInterval(() => { window.mira.shell.stopAttract(); window.mira.params.set('gfx.level', 0) }, 200) })
     // Every map painted first: each one arriving is a reason to draw.
-    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.filter(p => p.id !== 'ares').length, null, { timeout: 60000 })
+    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 60000 })
     // Count renderer decisions. A busy machine can go a whole second without delivering
     // a frame, and a map upload or presence refresh legitimately interrupts an idle window.
     const idleWindow = await page.evaluate(() => new Promise(resolve => {
@@ -463,7 +463,7 @@ try {
   await flat.goto(`${base}?room=galaxy-flat-${Date.now()}`, { waitUntil: 'load' }); await ready(flat)
   assert.equal(await flat.evaluate(() => document.querySelector('.mira-shell').classList.contains('galaxy-flat')), true)
   // Every world must be reachable, including those in the same column as the Settings dock.
-  const flatWorlds = await flat.evaluate(() => window.mira.planets.PLANETS.filter(p => p.id !== 'ares').map(planet => planet.id))
+  const flatWorlds = await flat.evaluate(() => window.mira.planets.lobbyOrbitPlanets().map(planet => planet.id))
   for (const id of flatWorlds) await flat.locator(`.galaxy-label[data-world="${id}"]`).click({ trial: true })
   await flat.screenshot({ path: `${out}/flat.png` })
   await flat.locator('.galaxy-label[data-world=desert]').click()

@@ -35,6 +35,11 @@ describe('generated next-generation hovercraft', () => {
       const glass = craft.object.getObjectByName('hover-glass') as THREE.Mesh
       glass.geometry.computeBoundingBox(); const g = glass.geometry.boundingBox!
       expect(g.min.z).toBeLessThan(EYE[2]); expect(g.max.z).toBeGreaterThan(EYE[2]); expect(g.max.y).toBeGreaterThan(EYE[1])
+      // Main hull casts shadows while recessed interior thruster vanes skip shadow passes.
+      const paint = craft.object.getObjectByName('hover-paint') as THREE.Mesh
+      expect(paint.castShadow).toBe(true)
+      const vanes = craft.object.getObjectByName('hover-thruster-vanes') as THREE.Mesh | undefined
+      if (vanes) expect(vanes.castShadow).toBe(false)
       craft.dispose()
       // Both generated detail levels meet the vehicle pattern's triangle budgets and keep every function.
       const [near, mid] = hoverLevels(design)

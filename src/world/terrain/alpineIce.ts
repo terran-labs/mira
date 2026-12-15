@@ -97,6 +97,20 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
   return { ice: makeSide(true), water: makeSide(false) }
 }
 
+/**
+ * Keep only the liquid portion of a parabolic waterfall sheet below `line` (#598).
+ * A waterfall sheet is a visual drop curtain, never solid ground ice: above `line` it is
+ * dropped rather than converted into a mid-air `seaIce` slab or Rapier trimesh collider.
+ * Returns the original `geometry` when wholly below `line` (or `line` is infinite), a new
+ * clipped geometry when straddling `line`, or `null` when wholly at/above `line`.
+ */
+export function liquidFallSheetAtIceLine(geometry: BufferGeometry, line: number): BufferGeometry | null {
+  if (!Number.isFinite(line)) return geometry
+  const { ice, water } = splitWaterAtIceLine(geometry, line)
+  if (ice && ice !== geometry) ice.dispose()
+  return water ?? null
+}
+
 const CELL = 4
 const GRID_STRIDE = 4096
 type IceTriangle = {

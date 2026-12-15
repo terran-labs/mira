@@ -14,6 +14,19 @@ export const materializeHover=defineParam({
   default:1.5,min:0,max:5,step:.1,
 })
 
+/**
+ * Share of `materialize.hover` used on world entry (#668): holds arriving vehicles visibly floating
+ * above the materialization point (~1.05 m at the 1.5 m default) so every vehicle drops cleanly and
+ * gives a tactile bounce on suspension, cushion, landing gear, or feet without hitting hard stops.
+ */
+export const WORLD_ENTRY_HOVER_SHARE=0.7
+
+/** Height (m) above resting clearance at which an arriving vehicle floats on world entry (#668). */
+export function worldEntryHover(hover:number=materializeHover.value):number {
+  const h=Number.isFinite(hover)?Math.max(0,hover):0
+  return h*WORLD_ENTRY_HOVER_SHARE
+}
+
 export const materializeCloudSize=defineParam({
   id:'materialize.cloudSize',label:'Materialize cloud size',group:'Vehicle looks',scope:'world',
   default:1,min:.25,max:3,step:.05,
@@ -78,7 +91,7 @@ export const materializeXray=defineParam({
  */
 export const materializeScanIn=defineParam({
   id:'materialize.scanInShare',label:'Materialize: X-ray scan-in share',group:'Vehicle looks',scope:'client',
-  default:0,betaDefault:.45,min:0,max:.5,step:.05,
+  default:.45,min:0,max:.5,step:.05,
 })
 
 /** Direction of the Pass 1 X-ray scan-in: 1 beams down top-to-bottom, 0 scans bottom-to-top (#538). */

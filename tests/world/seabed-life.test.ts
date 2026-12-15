@@ -1,14 +1,18 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { presetFor, type QualityLevel } from '../../src/core/quality'
+import { presetFor, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { Chimneys } from '../../src/world/terrain/thermalVents'
 import { KELP_LOD_HOLD, KELP_LOD_REACH, SeabedLife, buildKelpForms, buildSeabedLifeLayout, kelpLod, nearestOnTriangle, waterKelpDetail, waterKelpFade, waterKelpMorph } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { waterBioPulse, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
+import { waterBioPulse, waterClarity, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
+import { waterRootedContact, waterShaftContact } from '../../shared/previewParams'
+import { KELP_FOOT_SIDES, KELP_FOOT_TOP, kelpFootVertices } from '../../src/world/terrain/kelpFoot'
 import { setFrondParting } from '../../src/world/terrain/SeabedLife'
 
 afterEach(() => {
@@ -21,6 +25,54 @@ afterEach(() => {
   params.set(waterKelpDetail.def.id, waterKelpDetail.def.default)
   params.set(waterKelpFade.def.id, waterKelpFade.def.default)
   params.set(waterKelpMorph.def.id, waterKelpMorph.def.default)
+  params.set(waterRootedContact.def.id, waterRootedContact.def.default)
+  params.set(waterShaftContact.def.id, waterShaftContact.def.default)
+  params.set(waterClarity.def.id, waterClarity.def.default)
+  params.set(qualityProfile.def.id, qualityProfile.def.default)
+})
+
+describe('rooted seabed contact (#566)', () => {
+  beforeAll(async () => { await RAPIER.init() })
+
+  it('keeps the generated kelp cone solid with flexible shafts enabled', () => {
+    applyPlanet('swamp', 562949, { nameSeed: 233193579 })
+    snapSeaLevel()
+    params.set(waterRootedContact.def.id, 1)
+    params.set(waterShaftContact.def.id, 1)
+    params.set(waterSeabedLife.def.id, 1)
+    const data = sharedTerrain(562949, currentTerrainSettings())
+    const plants = buildSeabedLifeLayout(data, 0, 1, false, true).kelp
+    const plant = plants.reduce((a, b) => Math.hypot(a.x - 733.4, a.z + 669.2) < Math.hypot(b.x - 733.4, b.z + 669.2) ? a : b)
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const life = new SeabedLife(new THREE.Scene(), new HeightSampler(data), undefined, world)
+    try {
+      life.syncColliders(plant.x, plant.z)
+      let foot: RAPIER.Collider | undefined
+      world.forEachCollider(collider => {
+        const p = collider.translation()
+        if (Math.hypot(p.x - plant.x, p.y - plant.y, p.z - plant.z) < 0.01) foot = collider
+      })
+      expect(foot?.parent()).toBeNull()
+      expect(foot?.shapeType()).toBe(RAPIER.ShapeType.TriMesh)
+      const points = kelpFootVertices(plant.height, plant.girth, plant.yaw)
+      const high = { x: plant.x, y: plant.y + KELP_FOOT_TOP * plant.height, z: plant.z }
+      const row = 2 * KELP_FOOT_SIDES * 3
+      const vertex = { x: plant.x + points[row], y: plant.y + points[row + 1], z: plant.z + points[row + 2] }
+      expect(foot?.projectPoint(vertex, false)?.point).toMatchObject({
+        x: expect.closeTo(vertex.x, 3), y: expect.closeTo(vertex.y, 3), z: expect.closeTo(vertex.z, 3),
+      })
+      const shaftOnly = { ...high, y: high.y + 0.2 }
+      expect(foot?.projectPoint(shaftOnly, false)?.isInside).toBe(false)
+      const nearMiss = { ...vertex, x: plant.x + points[row] * 1.1, z: plant.z + points[row + 2] * 1.1 }
+      expect(foot?.projectPoint(nearMiss, false)?.isInside).toBe(false)
+      const sideRay = new RAPIER.Ray(nearMiss, { x: -points[row], y: 0, z: -points[row + 2] })
+      expect(foot?.castRay(sideRay, 1, false)).toBeCloseTo(0.1, 3)
+    } finally {
+      life.dispose()
+      world.free()
+    }
+  })
+
 })
 
 describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)', () => {
@@ -399,5 +451,157 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     expect(onGpu.size).toBe(0)
     expect(scene.getObjectByName('seabed-kelp')).toBeUndefined()
     expect(scene.getObjectByName('seabed-kelp-detail')).toBeUndefined()
+  })
+
+  it('frustum-culls behind the camera underwater, respects Beer-Lambert maxDist, and disables mobile receiveShadow (#445)', () => {
+    applyPlanet('archipelago', 1)
+    snapSeaLevel()
+    const data = sharedTerrain(1, currentTerrainSettings())
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1000)
+    camera.updateProjectionMatrix()
+
+    // Mobile build disables CSM receiveShadow on swaying seabed meshes and hydrothermal chimneys (#151/#445).
+    params.set(qualityProfile.def.id, 1)
+    const mobileLife = new SeabedLife(scene, new HeightSampler(data), camera)
+    const mobileStone = new THREE.MeshStandardNodeMaterial()
+    const mobileChimneys = new Chimneys(scene, mobileStone)
+    expect(mobileChimneys.mesh.receiveShadow).toBe(false)
+    mobileChimneys.dispose()
+    mobileStone.dispose()
+    mobileLife.setDrawDistance(240)
+    const mobileMeshes: THREE.Mesh[] = []
+    scene.getObjectByName('seabed-life')!.traverse(o => {
+      if (o instanceof THREE.Mesh && o.name.startsWith('seabed-')) mobileMeshes.push(o)
+    })
+    expect(mobileMeshes.length).toBeGreaterThan(0)
+    for (const m of mobileMeshes) expect(m.receiveShadow, m.name).toBe(false)
+
+    // Pick a real kelp patch and place the submerged camera outside its cull sphere (+16 m margin).
+    const kelp = mobileMeshes.find(m => m.name === 'seabed-kelp' && m.geometry.boundingSphere)!
+    const sp = kelp.geometry.boundingSphere!
+    const distFromCenter = sp.radius + 32
+    camera.position.set(sp.center.x, -4, sp.center.z + distFromCenter)
+    // Looking toward -Z (directly at the patch) keeps it visible.
+    camera.lookAt(sp.center.x, -4, sp.center.z)
+    params.set(waterClarity.def.id, 20)
+    mobileLife.update()
+    expect(kelp.visible).toBe(true)
+
+    // Turning 180 degrees away (+Z) underwater culls the patch behind the camera.
+    camera.lookAt(sp.center.x, -4, sp.center.z + distFromCenter + 100)
+    mobileLife.update()
+    expect(kelp.visible).toBe(false)
+
+    // Beer-Lambert underwater maxDist cap: beyond mobile cap (max(65, clarity*3.2)) culls even in front.
+    params.set(waterClarity.def.id, 10)
+    camera.position.set(sp.center.x, -4, sp.center.z + sp.radius + 85)
+    camera.lookAt(sp.center.x, -4, sp.center.z)
+    mobileLife.update()
+    expect(kelp.visible).toBe(false)
+
+    // Raising clarity expands Beer-Lambert underwater reach and reveals the patch again.
+    params.set(waterClarity.def.id, 35)
+    mobileLife.update()
+    expect(kelp.visible).toBe(true)
+    mobileLife.dispose()
+
+    // Desktop retains receiveShadow = true on seabed meshes and hydrothermal chimneys.
+    params.set(qualityProfile.def.id, 2)
+    const desktopLife = new SeabedLife(scene, new HeightSampler(data), camera)
+    const desktopStone = new THREE.MeshStandardNodeMaterial()
+    const desktopChimneys = new Chimneys(scene, desktopStone)
+    expect(desktopChimneys.mesh.receiveShadow).toBe(true)
+    desktopChimneys.dispose()
+    desktopStone.dispose()
+    const desktopMeshes: THREE.Mesh[] = []
+    scene.getObjectByName('seabed-life')!.traverse(o => {
+      if (o instanceof THREE.Mesh && o.name.startsWith('seabed-')) desktopMeshes.push(o)
+    })
+    expect(desktopMeshes.length).toBeGreaterThan(0)
+    for (const m of desktopMeshes) expect(m.receiveShadow, m.name).toBe(true)
+    desktopLife.dispose()
+  })
+})
+
+describe('uniform seabed density thinning across patches (#600)', () => {
+  beforeAll(async () => { await RAPIER.init() })
+
+  it('thins kelp uniformly across north and south halves of every patch at density < 1 without raising global counts', () => {
+    applyPlanet('alpine', 7)
+    snapSeaLevel()
+    params.set(waterSeabedLife.def.id, 0.35)
+    params.set(waterKelpDetail.def.id, 0)
+    const data = sharedTerrain(7, currentTerrainSettings())
+    const fullLayout = buildSeabedLifeLayout(data, 0, 1, false, true)
+    const scene = new THREE.Scene()
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const life = new SeabedLife(scene, new HeightSampler(data), undefined, world)
+    try {
+      life.update()
+      const grp = scene.getObjectByName('seabed-life')!
+      const cell = data.size / 8
+      const half = data.size * 0.5
+      let northHalf = 0
+      let southHalf = 0
+      let drawnTotal = 0
+      const drawnKeys = new Set<string>()
+      let southGroveWithin40 = 0
+
+      // Pick the densest southern-patch-edge grove from the full layout (terrain-excavated
+      // submarine sea caves may occupy any one fixed coordinate, #705) and verify proportional
+      // coverage survives uniform 0.35 thinning.
+      let groveX = 444, groveZ = 764, groveFull = 0
+      for (const k of fullLayout.kelp) {
+        const lz = ((k.z + half) % cell + cell) % cell
+        if (lz < cell * 0.72) continue
+        let count = 0
+        for (const o of fullLayout.kelp) {
+          if (Math.hypot(o.x - k.x, o.z - k.z) <= 40) count++
+        }
+        if (count > groveFull) { groveFull = count; groveX = k.x; groveZ = k.z }
+      }
+      expect(groveFull).toBeGreaterThanOrEqual(15)
+
+      for (const ch of grp.children) {
+        if (!(ch instanceof THREE.Mesh) || ch.name !== 'seabed-kelp') continue
+        const geom = ch.geometry as THREE.InstancedBufferGeometry
+        const arr = geom.getAttribute('floraOrigin').array
+        const count = geom.instanceCount
+        drawnTotal += count
+        for (let i = 0; i < count; i++) {
+          const x = arr[i * 4]
+          const z = arr[i * 4 + 2]
+          drawnKeys.add(`${x.toFixed(2)},${z.toFixed(2)}`)
+          const localZ = ((z + half) % cell + cell) % cell
+          if (localZ < cell * 0.5) northHalf++
+          else southHalf++
+          if (Math.hypot(x - groveX, z - groveZ) <= 40) southGroveWithin40++
+        }
+      }
+
+      // Total drawn count matches ~35% of the unchanged layout (no global density inflation).
+      expect(drawnTotal).toBeGreaterThan(Math.floor(fullLayout.kelp.length * 0.30))
+      expect(drawnTotal).toBeLessThan(Math.ceil(fullLayout.kelp.length * 0.40))
+      // Southern halves of patches must not be shaved bare by row-major prefix slicing.
+      const southShare = southHalf / Math.max(1, northHalf + southHalf)
+      expect(southShare).toBeGreaterThan(0.35)
+      expect(southShare).toBeLessThan(0.65)
+      // Dense southern-patch-edge grove on Alpine seed 7 retains proportional coverage.
+      expect(southGroveWithin40).toBeGreaterThanOrEqual(5)
+
+      // 1:1 collider-to-drawn parity at density 0.35 (zero invisible holdfasts).
+      life.syncColliders(groveX, groveZ)
+      let colliderCount = 0
+      world.forEachCollider(col => {
+        const p = col.translation()
+        colliderCount++
+        expect(drawnKeys.has(`${p.x.toFixed(2)},${p.z.toFixed(2)}`)).toBe(true)
+      })
+      expect(colliderCount).toBeGreaterThan(0)
+    } finally {
+      life.dispose()
+      world.free()
+    }
   })
 })

@@ -28,6 +28,7 @@
  *    bright as it was. Both are grading, as Preetham's own were.
  */
 import { createDustOptics, type DustOptics } from './marsSky'
+import { duskLiftAway, spreadSunHeight, terminatorLive } from './terminator'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -50,6 +51,57 @@ export const ATMO_MIN_ALTITUDE = 0.5
 export const ATMO_EYE_HEIGHT = 3
 /** Preetham's contrast: its in-scattered light is raised to this power, and so is this model's. */
 export const ATMO_POWER = 1.5
+/** Earth's planet radius over atmosphere shell height: 6371 km / (6 * 8.4 km), about 126.4 (issue 649). */
+export const EARTH_ATMO_RATIO = 6_371_000 / (RAYLEIGH_ZENITH_LENGTH / RAYLEIGH_SCALE_SHARE)
+/**
+ * How far a step's altitude fraction in the Earth-like sun optical path is compressed into the
+ * lower troposphere while flying inside the small planet's air (issue 649). On a 720 m shell,
+ * 400 m is just above the cloud deck (~2 to 3 km on Earth), not the 28 km stratosphere where even
+ * Earth has no sunrise colour. Multiplied by `sunPathPin`, so it is 0 when sunPath is 0 and eases
+ * smoothly back to 0 by the top of the air for orbit.
+ */
+export const SUN_PATH_ALT_COMPRESS = 0.85
+/**
+ * Air-mass threshold above which Earth-path grazing multiple-scattering luminance recovery and
+ * gentle Chappuis-band green absorption engage (issue 649). Strictly above noon's ~1.0 to 1.5
+ * air-mass sun path so midday skies are identically untouched.
+ */
+export const SUN_PATH_MS_START = 2.0
+/** Multiple-scattering sunrise luminance recovery slope and log cap (issue 649). */
+export const SUN_PATH_MS_GAIN = 0.68
+export const SUN_PATH_MS_CAP = 1.40
+/** Gentle Chappuis-band ozone green absorption along grazing Earth-like sun paths on blue skies. */
+export const SUN_PATH_OZONE_G = 0.015
+
+/**
+ * Effective planet radius over shell height for sunlight's optical path (issue 649, sky.atmoSunPath):
+ * the drawn planet's own `radius / height` at 0 (exact shipped sky), interpolated linearly in square
+ * root (so grazing horizon airmass grows linearly) to Earth's ratio at 1, and continuing smoothly above 1.
+ */
+export function sunPathRatio(shape: AtmoShape, sunPath: number): number {
+  const base = shape.radius / Math.max(1, shape.height)
+  if (!(sunPath > 0) || !Number.isFinite(sunPath)) return base
+  const s0 = Math.sqrt(Math.max(1e-6, base))
+  const s1 = Math.max(s0, Math.sqrt(EARTH_ATMO_RATIO))
+  const s = s0 + (s1 - s0) * sunPath
+  return s * s
+}
+
+/**
+ * Share by which each sky ray step's local sun angle is held to the camera's own sun height when
+ * sampling the Earth-like sun optical path (issue 649). On a planet of radius R_sun a ray of length t
+ * wraps only R / R_sun as far round the sphere as on the drawn radius R, so pathCos = mix(sunCos, sunY, pin)
+ * with pin = 1 - R / R_sun inside the air, easing back to 0 from half the shell height to the top so
+ * orbital views keep every part of the globe on its own true sun angle. 0 whenever sunPath <= 0.
+ */
+export function sunPathPin(altitude: number, shape: AtmoShape, sunPath: number): number {
+  if (!(sunPath > 0) || !Number.isFinite(sunPath) || !Number.isFinite(altitude)) return 0
+  const base = shape.radius / Math.max(1, shape.height)
+  const ratio = sunPathRatio(shape, sunPath)
+  if (!(ratio > base)) return 0
+  const inAir = 1 - smoothstep(0.5 * shape.height, shape.height, altitude)
+  return (1 - base / ratio) * inAir
+}
 
 /**
  * The upper air's daylight hold (sky.upperDaylight, issue 556). The air thins to a third every
@@ -59,7 +111,8 @@ export const ATMO_POWER = 1.5
  *
  * Graded, not physical: a thin sight line (under one zenith column) is lit as if the camera were
  * no higher than `from` of the shell, by at most `strength` of the way, and the hold lets go
- * evenly between `to` of the shell and its top, where the sky is the black of space as before.
+ * between `to` of the shell and its top, evenly in log light (issue 649), where the sky is the black of
+ * space as before.
  * Below `from` and above the shell nothing changes. Returned as scale heights of air given back:
  * the ray's column is multiplied by up to e to this power, never past one zenith column, so the
  * limb, whose sight lines cross more than that, is untouched and stays the brightest air in view.
@@ -68,8 +121,15 @@ export function upperDaylightLift(altitude: number, shellHeight: number, strengt
   if (!(strength > 0) || !(shellHeight > 0)) return 0
   const held = Math.max(0, altitude - from * shellHeight)
   if (held === 0) return 0
-  const release = 1 - smoothstep(Math.min(to, 0.999) * shellHeight, shellHeight, altitude)
-  return Math.min(1, strength) * release * held / (shellHeight * RAYLEIGH_SCALE_SHARE)
+  const scale = shellHeight * RAYLEIGH_SCALE_SHARE, k = Math.min(1, strength)
+  const start = Math.max(from, Math.min(to, 0.999)) * shellHeight
+  if (altitude <= start) return k * held / scale
+  if (altitude >= shellHeight) return 0
+  // The release (issue 649): the lift held at its value where the release starts, let go linearly to
+  // the top. The air's log falls linearly with height, so the held sight line's log light falls at one
+  // even rate per metre climbed from start to top: no part of the climb darkens faster than another.
+  // A smoothstep on the growing lift had put most of the drop in a few tens of metres near the middle.
+  return k * (start - from * shellHeight) / scale * (shellHeight - altitude) / (shellHeight - start)
 }
 
 /**
@@ -82,8 +142,154 @@ export function upperDaylightGain(column: number, lift: number): number {
   return ATMO_POWER === 1.5 ? raise * Math.sqrt(raise) : Math.pow(raise, ATMO_POWER)
 }
 
+/**
+ * The share of the day's stars that shows under the upper air's daylight hold (issue 645), 1 to 0.
+ *
+ * The hold (upperDaylightLift) lights a thin sight line as if its column of air were e^lift times
+ * deeper, up to one zenith column. Near the top of the air the column is so thin that even raised
+ * it draws a black sky, and hiding the stars there left a black zenith with none in it. So the stars
+ * follow the light the hold adds to the zenith, not whether it is lifting: the raised column to
+ * ATMO_POWER, as upperDaylightGain grades it, less the column's own. Hidden from `to` of that added
+ * light up, all back at `from` and below, smoothly between. 1 wherever the hold does not lift.
+ * `column` is the camera's zenith column as a share of the ground's (airAt).
+ */
+export function upperDaylightStars(column: number, lift: number, from: number, to: number): number {
+  if (!(lift > 0)) return 1
+  const c = clamp(column, 0, 1)
+  const raised = Math.min(1, c * Math.exp(lift))
+  const added = Math.pow(raised, ATMO_POWER) - Math.pow(c, ATMO_POWER)
+  const share = 1 - smoothstep(from, Math.max(to, from + 1e-6), added)
+  return Number.isFinite(share) ? share : 1
+}
+
 const THREE_OVER_SIXTEENPI = 0.05968310365946075
 const ONE_OVER_FOURPI = 0.07957747154594767
+
+/**
+ * The sky's drawn light at a camera `altitude` metres up, for the setting `glow` (sky.orbitGlow) and a
+ * shell `height` metres deep: exactly 1 below a quarter of the shell, so the sky from the ground never
+ * changes, `glow` from the shell's top up, and smooth between.
+ */
+export function orbitGlowScale(glow: number, altitude: number, height: number): number {
+  if (!Number.isFinite(glow) || glow === 1) return 1
+  const from = 0.25 * height, to = Math.max(from + 1, height)
+  const t = Math.min(1, Math.max(0, (altitude - from) / (to - from)))
+  return 1 + (Math.max(0, glow) - 1) * t * t * (3 - 2 * t)
+}
+
+/**
+ * The night-side glow at strength 1 where a sight line grazes deep air, as a share of the planet's own day
+ * sky brightness (Environment multiplies by AtmoState.sunScale): 0.08 percent of the day limb. Solved
+ * analytically through Three.js r187 AgX (post.toneMap 1) and ACESFilmic (post.toneMap 0) plus orbital
+ * autoExposure (#607, 13 December 2026) with the fixed-reference sunlit suppression gate below: at beta
+ * default 0.5, terminator limb pixels land around AgX RGB (23, 67, 52) on Desert and (25, 70, 54) on
+ * Archipelago/Alpine (sat 0.64 to 0.66), fading to a soft tinted antisolar limb around (0, 21, 12); at max
+ * slider 3.0, terminator pixels rise to (98, 149, 130) to (116, 154, 127) across all worlds while staying
+ * cleanly saturated (AgX sat >= 0.25) and well below bloom threshold.
+ */
+export const NIGHT_GLOW_BASE = 0.0008
+/**
+ * Fixed share of the sky's sunlit scale (`atmoU.light.x`) above which sunlit air suppresses the night-side
+ * glow (`1 - smoothstep(0.25 * ref, ref, litLum)`). Held independent of `sky.nightGlow` and `towardDusk`
+ * so the night limb stays linear in slider strength and never gets cut off at beta default or opposite the
+ * sun, while handing over monotonically to the sunlit day halo across the terminator with zero sunlit tint.
+ */
+export const NIGHT_GLOW_SUN_SUPPRESS = 0.0012
+
+/**
+ * Geometric terminator weight for the night-side limb glow, keyed on `sunUp = dot(limbUp, sunDir)`.
+ * Held fixed to the shipped curve: 0 on the sunlit arc (`sunUp >= 0.35`), 1 at the terminator (`sunUp = 0`),
+ * and 0.25 opposite the sun (`sunUp <= -0.7`). Uses ascending smoothstep bounds for strict WGSL/GLSL parity.
+ */
+export function nightGlowLimbWeight(sunUp: number): { dayCut: number; towardDusk: number } {
+  const dayCut = 1 - smoothstep(0, 0.35, sunUp)
+  const towardDusk = (smoothstep(-0.7, 0, sunUp) * 0.75 + 0.25) * dayCut
+  return { dayCut, towardDusk }
+}
+
+/**
+ * Fixed-reference sunlit-air suppression gate matching `AlienSkyMesh.ts`: 1 where the air's own sunlit
+ * luminance `litLum` is dim (`<= 0.25 * ref`), fading smoothly to 0 by `ref = max(1e-5, lightScale * NIGHT_GLOW_SUN_SUPPRESS)`.
+ */
+export function nightGlowSunGate(litLum: number, lightScale: number): number {
+  const ref = Math.max(1e-5, Math.max(0, lightScale) * NIGHT_GLOW_SUN_SUPPRESS)
+  return 1 - smoothstep(ref * 0.25, ref, Math.max(0, litLum))
+}
+/** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
+const AIRGLOW_OXYGEN: RGB = [0.15, 1, 0.45]
+/** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
+const STARLIGHT: RGB = [0.62, 0.75, 1], STARLIGHT_SHARE = 0.1
+/** A neighbour this size (6 degrees across), fully lit and of middling brightness, gives planetshine 1. */
+export const PLANETSHINE_REF = Math.sin(3 * Math.PI / 180) ** 2 * 0.6
+
+const lumOf = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+const toLum1 = (c: RGB, out: RGB): RGB => { const l = Math.max(1e-6, lumOf(c)); out[0] = c[0] / l; out[1] = c[1] / l; out[2] = c[2] / l; return out }
+
+/**
+ * The airglow's colour for a world whose air scatters by `betaR` (Rayleigh, per channel): oxygen's green
+ * leaned toward the world's own sky colour, so an Earth-like air glows teal and a redder air warmer.
+ * Luminance 1.
+ */
+export function airglowTint(betaR: ArrayLike<number>, out: RGB = [0, 0, 0]): RGB {
+  const top = Math.max(1e-12, betaR[0], betaR[1], betaR[2])
+  const sky: RGB = [betaR[0] / top, betaR[1] / top, betaR[2] / top]
+  // Mostly oxygen's own green, so the night glow reads as its own colour and not a dim copy of the day
+  // halo. The shares are kept saturated on purpose: the tone curve pales a faint glow, and at 0.75 oxygen
+  // with a fifth of starlight the #607 frames of 12 December read cream-white on Desert 2.
+  const mixed: RGB = [AIRGLOW_OXYGEN[0] * 0.85 + sky[0] * 0.15, AIRGLOW_OXYGEN[1] * 0.85 + sky[1] * 0.15, AIRGLOW_OXYGEN[2] * 0.85 + sky[2] * 0.15]
+  return toLum1(mixed, out)
+}
+
+/** A hue in degrees at a gentle saturation, luminance 1: the owner's override of the airglow's colour. */
+function hueColour(hueDegrees: number, out: RGB): RGB {
+  const h = (((hueDegrees % 360) + 360) % 360) / 60, c = 0.75, x = c * (1 - Math.abs((h % 2) - 1)), m = 0.45 * (1 - c)
+  const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x]
+  return toLum1([r + m, g + m, b + m], out)
+}
+
+/** The camera-height fade shared by the glow settings: 0 below a quarter of the shell, 1 from its top. */
+function highFade(altitude: number, height: number): number {
+  const from = 0.25 * height, to = Math.max(from + 1, height)
+  const t = Math.min(1, Math.max(0, (altitude - from) / (to - from)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * The night-side glow (the owner, 12 December 2026: "there's still atmosphere on the dark side and it's
+ * still being... illuminated by starlight slash bounce lights off planets"), into `out`. Two of its
+ * three sources, each luminance-weighted: the upper air's own airglow (its colour from `airTint`, the
+ * world's air, unless `hueDegrees` is 0 or more, the owner's override) and starlight scattered by the air
+ * (a neutral blue, STARLIGHT_SHARE of it). At `strength` times NIGHT_GLOW_BASE, faded in with the
+ * camera's height, so the night sky from the ground is unchanged. The third source, planetshine, is
+ * planetshineColour. AlienSkyMesh shapes all of it by the sight line's air (strongest at the limb) and
+ * lets the sun's own scattered light outshine it, so it hands over to the day glow without a seam.
+ */
+export function nightGlowColour(strength: number, hueDegrees: number, airTint: RGB, altitude: number, height: number, out: RGB): RGB {
+  const k = Math.max(0, Number.isFinite(strength) ? strength : 0) * NIGHT_GLOW_BASE * highFade(altitude, height)
+  if (!(k > 0)) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
+  const air: RGB = hueDegrees >= 0 ? hueColour(hueDegrees, [0, 0, 0]) : [airTint[0], airTint[1], airTint[2]]
+  const star = toLum1(STARLIGHT, [0, 0, 0])
+  for (let i = 0; i < 3; i++) out[i] = (air[i] * (1 - STARLIGHT_SHARE) + star[i] * STARLIGHT_SHARE) * k
+  return out
+}
+
+/** How much light a neighbouring world or moon throws on the air, 0 to 1: its apparent area, lit share and brightness. */
+export function planetshineWeight(sinRadius: number, phase: number, colour: RGB): number {
+  if (!(sinRadius > 0) || !(phase > 0)) return 0
+  return Math.min(1, (sinRadius * sinRadius * phase * lumOf(colour)) / PLANETSHINE_REF)
+}
+
+/**
+ * Planetshine on the night-side glow, into `out`: the brightest neighbour's colour (luminance 1) at
+ * `strength` times `share` (sky.nightGlowPlanetshine) times its weight, faded with height as the glow is.
+ */
+export function planetshineColour(strength: number, share: number, weight: number, colour: RGB, altitude: number, height: number, out: RGB): RGB {
+  const k = Math.max(0, strength) * Math.max(0, share) * Math.max(0, weight) * NIGHT_GLOW_BASE * highFade(altitude, height)
+  if (!(k > 0)) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
+  toLum1(colour, out)
+  out[0] *= k; out[1] *= k; out[2] *= k
+  return out
+}
 
 /**
  * What the renderer reads each frame, written by Environment: the gate, and the numbers the
@@ -96,6 +302,12 @@ export const atmoLive = {
   altitude: ATMO_MIN_ALTITUDE,
   /** Ray steps, and the sky's brightness scale now: the planet's (AtmoState.sunScale) times the sun's strength to ATMO_POWER. */
   steps: 8, sunScale: 0,
+  /** sky.orbitGlow for the camera's height now (orbitGlowScale): multiplies only the sky's drawn light. */
+  glow: 1,
+  /** The night-side glow's colour now (nightGlowColour): added to the sky where its own light is dim. */
+  nightGlow: [0, 0, 0] as RGB,
+  /** Planetshine on the night glow (planetshineColour), and the direction of the neighbour that throws it. */
+  planetshine: [0, 0, 0] as RGB, planetshineDir: [0, 1, 0] as RGB,
   /** The planet's own air, 0 to 1 (AtmoState.air). */
   planetAir: 1,
   /** limbSine for the camera. */
@@ -119,6 +331,10 @@ export const atmoLive = {
   local: 0,
   /** upperDaylightLift for the camera now (sky.upperDaylight): 0 below the hold and above the air. */
   daylightLift: 0,
+  /** Earth-like sun optical path strength (sky.atmoSunPath, issue 649): 0 is the shipped small-planet path. */
+  sunPath: 0,
+  /** sunPathPin for the camera now (issue 649): 0 when sunPath is 0 or above the air. */
+  sunPathPin: 0,
 }
 
 /**
@@ -287,6 +503,10 @@ export function sampleAtmoLut(lut: AtmoLut, altitudeFrac: number, sunCos: number
 export interface AtmoState {
   shape: AtmoShape
   lut: AtmoLut
+  /** Earth-like sun optical depth table for sky.atmoSunPath > 0 (issue 649); unused at 0. */
+  sunLut: AtmoLut
+  /** sky.atmoSunPath strength (issue 649): 0 uses `lut` directly with exact zero change. */
+  sunPath: number
   /** Rayleigh and Mie optical depth straight up from the ground, per channel. */
   tauR: RGB
   tauM: RGB
@@ -311,11 +531,61 @@ export interface AtmoState {
 }
 
 export function createAtmoState(): AtmoState {
-  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0, dust: createDustOptics(), daylight: { strength: 0, from: 0.2, to: 0.8 } }
+  return {
+    shape: { radius: 770, height: 720 },
+    lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) },
+    sunLut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) },
+    sunPath: 0,
+    tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0,
+    dust: createDustOptics(), daylight: { strength: 0, from: 0.2, to: 0.8 },
+  }
 }
 
+/** Sample the sun optical path table: Earth-like `sunLut` while sky.atmoSunPath > 0, else the drawn planet's `lut`. */
+export function sampleAtmoSunLut(a: AtmoState, altitudeFrac: number, sunCos: number, out: [number, number] = [0, 0]): [number, number] {
+  return sampleAtmoLut(a.sunPath > 0 && a.sunLut.ratio > 0 ? a.sunLut : a.lut, altitudeFrac, sunCos, out)
+}
+
+/**
+ * Energy-preserving warm Earth-path chromatic multiplier for volumetric cloud lighting at low sun
+ * (issue 649). Returns `[1, 1, 1]` whenever `sky.atmoSunPath <= 0` (production default) or at high
+ * sun (`lowSunGrade(sunY) === 0`, exact noon parity), so cloud undersides catch luminous amber-pink
+ * sunrise light without darkening or altering noon clouds.
+ */
+export function atmoSunPathCloudTint(a: AtmoState, sunY: number, altitude: number, out: RGB = [1, 1, 1]): RGB {
+  const grade = lowSunGrade(sunY)
+  if (!(a.sunPath > 0) || !(a.sunLut.ratio > 0) || !(grade > 0)) {
+    out[0] = 1; out[1] = 1; out[2] = 1
+    return out
+  }
+  const h = Math.max(altitude, ATMO_MIN_ALTITUDE)
+  const pin = sunPathPin(h, a.shape, a.sunPath)
+  const altFrac = (h / Math.max(1, a.shape.height)) * (1 - SUN_PATH_ALT_COMPRESS * pin)
+  const toSun = sampleAtmoLut(a.sunLut, altFrac, sunY, _cloudLut)
+  const exR = Math.max(0, toSun[0] - SUN_PATH_MS_START)
+  const blueSky = Math.max(0, a.tauR[2] - a.tauR[0]) / Math.max(a.tauR[2], 1e-6)
+  const ozG = exR * SUN_PATH_OZONE_G * blueSky
+  const tr0 = Math.exp(-(a.tauR[0] * toSun[0] + a.tauM[0] * toSun[1]))
+  const tr1 = Math.exp(-(a.tauR[1] * toSun[0] + a.tauM[1] * toSun[1] + ozG))
+  const tr2 = Math.exp(-(a.tauR[2] * toSun[0] + a.tauM[2] * toSun[1]))
+  const peak = Math.max(tr0, tr1, tr2, 1e-6)
+  const n0 = Math.max(0.18, tr0 / peak)
+  const n1 = Math.max(0.18, tr1 / peak)
+  const n2 = Math.max(0.18, tr2 / peak)
+  const lum = Math.max(1e-6, luminance([n0, n1, n2]))
+  const k = grade * Math.min(1, a.sunPath)
+  const c0 = Math.min(1.85, n0 / lum)
+  const c1 = Math.min(1.85, n1 / lum)
+  const c2 = Math.min(1.85, n2 / lum)
+  out[0] = 1 + (c0 - 1) * k
+  out[1] = 1 + (c1 - 1) * k
+  out[2] = 1 + (c2 - 1) * k
+  return out
+}
+const _cloudLut: [number, number] = [0, 0]
+
 interface AtmoCacheKey {
-  radius: number; height: number; density: number; steps: number
+  radius: number; height: number; density: number; steps: number; sunPath: number
   rayleigh: number; turbidity: number; mieCoefficient: number; mieDirectionalG: number
   atmosphere: number; r0: number; r1: number; r2: number
 }
@@ -323,19 +593,20 @@ const atmoStateCache = new WeakMap<AtmoState, AtmoCacheKey>()
 
 /**
  * Bring `state` up to date with the sky's settings and the planet's size. The table is rebuilt
- * only when R / H has changed. `density` is sky.atmoDensity.
+ * only when R / H has changed. `density` is sky.atmoDensity. `sunPath` is sky.atmoSunPath (0 shipped).
  */
-export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, height: number, density: number, steps: number): AtmoState {
+export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, height: number, density: number, steps: number, sunPath = 0): AtmoState {
   const clampedH = Math.max(1, height)
   const clampedD = Math.max(0, density)
   const clampedSteps = clamp(Math.round(steps), 2, ATMO_MAX_STEPS)
+  const clampedSunPath = Math.max(0, Number.isFinite(sunPath) ? sunPath : 0)
   const atmo = p.atmosphere ?? 1
   const rc = p.rayleighColor
   const cached = atmoStateCache.get(state)
   if (
     cached
     && cached.radius === radius && cached.height === clampedH
-    && cached.density === clampedD && cached.steps === clampedSteps
+    && cached.density === clampedD && cached.steps === clampedSteps && cached.sunPath === clampedSunPath
     && cached.rayleigh === p.rayleigh && cached.turbidity === p.turbidity
     && cached.mieCoefficient === p.mieCoefficient && cached.mieDirectionalG === p.mieDirectionalG
     && cached.atmosphere === atmo && cached.r0 === rc[0] && cached.r1 === rc[1] && cached.r2 === rc[2]
@@ -344,8 +615,15 @@ export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, 
   }
   state.shape.radius = radius
   state.shape.height = clampedH
+  state.sunPath = clampedSunPath
   const ratio = state.shape.radius / state.shape.height
   if (Math.abs(ratio - state.lut.ratio) > 1e-6 * ratio) buildAtmoLut(state.shape, state.lut)
+  if (clampedSunPath > 0) {
+    const sunRatio = sunPathRatio(state.shape, clampedSunPath)
+    if (Math.abs(sunRatio - state.sunLut.ratio) > 1e-6 * sunRatio) {
+      buildAtmoLut({ radius: sunRatio * state.shape.height, height: state.shape.height }, state.sunLut)
+    }
+  }
   betaR(p, state.tauR)
   betaM(p, state.tauM)
   const rayScale = RAYLEIGH_ZENITH_LENGTH * clampedD
@@ -356,13 +634,13 @@ export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, 
   state.air = clamp(atmo, 0, 1)
   state.sunScale = atmoSunScale(state, p)
   if (cached) {
-    cached.radius = radius; cached.height = clampedH; cached.density = clampedD; cached.steps = clampedSteps
+    cached.radius = radius; cached.height = clampedH; cached.density = clampedD; cached.steps = clampedSteps; cached.sunPath = clampedSunPath
     cached.rayleigh = p.rayleigh; cached.turbidity = p.turbidity
     cached.mieCoefficient = p.mieCoefficient; cached.mieDirectionalG = p.mieDirectionalG
     cached.atmosphere = atmo; cached.r0 = rc[0]; cached.r1 = rc[1]; cached.r2 = rc[2]
   } else {
     atmoStateCache.set(state, {
-      radius, height: clampedH, density: clampedD, steps: clampedSteps,
+      radius, height: clampedH, density: clampedD, steps: clampedSteps, sunPath: clampedSunPath,
       rayleigh: p.rayleigh, turbidity: p.turbidity,
       mieCoefficient: p.mieCoefficient, mieDirectionalG: p.mieDirectionalG,
       atmosphere: atmo, r0: rc[0], r1: rc[1], r2: rc[2],
@@ -436,6 +714,14 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   }
   const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   const local = a.local > 0
+  // Issue 649 (sky.atmoSunPath): sun optical path from Earth-like sunLut while view ray and terminator stay small-planet.
+  const useSunPath = a.sunPath > 0 && a.sunLut.ratio > 0
+  const pin = useSunPath ? sunPathPin(h0, a.shape, a.sunPath) : 0
+  const sunAltScale = 1 - SUN_PATH_ALT_COMPRESS * pin
+  const sunLut = useSunPath ? a.sunLut : a.lut
+  const avgTauR = (tauR0 + tauR1 + tauR2) * (1 / 3)
+  const avgTauM = (tauM0 + tauM1 + tauM2) * (1 / 3)
+  const blueSky = Math.max(0, tauR2 - tauR0) / Math.max(tauR2, 1e-6)
   let colR = 0, colM = 0
   let light0 = 0, light1 = 0, light2 = 0
   for (let i = 0; i < n; i++) {
@@ -448,15 +734,27 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const eR2 = eR * eR
     const dM = (exactMieQuartic ? eR2 * eR2 : Math.exp(-h * invHm)) * dsOverHm
     const sunCos = (rcSunY + t * cosTheta) / pr
-    const toSun = sampleAtmoLut(a.lut, h * invH, sunCos, _lut)
+    const pathCos = pin > 0 ? sunCos + (sun[1] - sunCos) * pin : sunCos
+    const toSun = sampleAtmoLut(sunLut, h * invH * sunAltScale, pathCos, _lut)
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
-    const lit = local ? localSunlight(sunCos) : 1
+    // Issue 640: the step's light from the spread geometry (terminatorLive.lightSpread).
+    const spread = terminatorLive.lightSpread
+    let lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
+    let ozG = 0
+    if (pin > 0 && lit > 0 && toSun[0] > SUN_PATH_MS_START) {
+      const exR = toSun[0] - SUN_PATH_MS_START
+      const exM = Math.max(0, toSun[1] - SUN_PATH_MS_START)
+      lit *= Math.exp(Math.min((exR * avgTauR + exM * avgTauM) * SUN_PATH_MS_GAIN, SUN_PATH_MS_CAP) * pin)
+      ozG = exR * SUN_PATH_OZONE_G * blueSky * pin
+    }
     light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM)) * lit
-    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM)) * lit
+    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM + ozG)) * lit
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
     colR += dR; colM += dM
   }
-  out.light[0] = light0; out.light[1] = light1; out.light[2] = light2
+  // Issue 654 (sky.duskSkyLift): the dusk and dawn lift away from the sun, as the shader's march takes it.
+  const lift = 1 + terminatorLive.duskLift * duskLiftAway(cosTheta)
+  out.light[0] = light0 * lift; out.light[1] = light1 * lift; out.light[2] = light2 * lift
   out.through[0] = Math.exp(-(tauR0 * colR + tauM0 * colM))
   out.through[1] = Math.exp(-(tauR1 * colR + tauM1 * colM))
   out.through[2] = Math.exp(-(tauR2 * colR + tauM2 * colM))
@@ -515,6 +813,8 @@ const INV_ATMO_SUN_STEEPNESS = 1 / ATMO_SUN_STEEPNESS
 const INV_ATMO_DUSK_COLUMN = 1 / ATMO_DUSK_COLUMN
 const ATMO_SUN_ZENITH = Math.max(0, 1 - Math.exp(-CUTOFF_ANGLE * INV_ATMO_SUN_STEEPNESS))
 const INV_ATMO_SUN_ZENITH = 1 / ATMO_SUN_ZENITH
+/** Issue 640: localSunlight's constants, for the sky march's spread step sun on the GPU. */
+export const LOCAL_SUN = { invSteepness: INV_ATMO_SUN_STEEPNESS, invZenith: INV_ATMO_SUN_ZENITH }
 let _sunL_y = NaN, _sunL_r = NaN, _sunL_h = NaN, _sunL_alt = NaN, _sunL_val = 0
 export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): number {
   if (sunY === _sunL_y && shape.radius === _sunL_r && shape.height === _sunL_h && altitude === _sunL_alt) return _sunL_val
@@ -655,5 +955,32 @@ export function planetarySkyRadiance(dir: Vec3, sun: Vec3, altitude: number, a: 
   return out
 }
 const _ray2 = createAtmoRay()
+const _zenith: RGB = [0, 0, 0]
+const UP: Vec3 = [0, 1, 0]
+
+/**
+ * How lit the sky drawn straight overhead is now (issue 654), as a share of this planet's zenith seen
+ * from the ground at noon: the CPU sky at the camera's `altitude` with the sun at `sun`, times `sunPow`
+ * (the sun's strength to ATMO_POWER where the shader applies it outside the march, sky.orbitalTerminator
+ * off), over the same sky from the ground with the sun overhead. It carries the upper-air hold, the
+ * round-planet light and the dusk lift as the shaders draw them. 0 for an airless sky.
+ */
+export function zenithSkyShare(sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, sunPow = 1): number {
+  const now = luminance(planetarySkyRadiance(UP, sun, altitude, a, p, _zenith)) * sunPow
+  const ref = luminance(planetarySkyRadiance(UP, UP, 2, a, p, _zenith))
+  const share = ref > 0 ? now / ref : 0
+  return Number.isFinite(share) ? Math.max(0, share) : 0
+}
+
+/**
+ * The share of the day's stars that shows (issue 654): all of them while the sky drawn overhead is darker
+ * than `from` of the ground's noon zenith (zenithSkyShare), none once it is lit past `to`, smooth between.
+ * `from` and `to` are sky.upperDaylightStarsFrom and sky.upperDaylightStarsTo (issue 645), so the one
+ * pair of sliders sets where stars come and go, with or without the hold.
+ */
+export function daylightStarShare(skyShare: number, from: number, to: number): number {
+  const s = 1 - smoothstep(from, Math.max(to, from + 1e-6), skyShare)
+  return Number.isFinite(s) ? s : 1
+}
 const _tint: RGB = [0, 0, 0]
 const _twTint: RGB = [0, 0, 0]

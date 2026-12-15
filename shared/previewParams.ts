@@ -28,7 +28,7 @@ export const fogDayDensity = defineParam<number>({
 })
 export const fogNightDensity = defineParam<number>({
   id: 'weather.fogNightDensity', label: 'Nighttime haze density', group: 'Weather', scope: 'world',
-  default: 1.65, min: 0, max: 3, step: 0.01,
+  default: 0.9, min: 0, max: 3, step: 0.01,
 })
 export const fogNightLight = defineParam<number>({
   id: 'weather.fogNightLight', label: 'Night mist radiance', group: 'Weather', scope: 'world',
@@ -36,7 +36,7 @@ export const fogNightLight = defineParam<number>({
 })
 export const fogNightBankShare = defineParam<number>({
   id: 'weather.fogNightBankShare', label: 'Night bank share of dawn peak', group: 'Weather', scope: 'world',
-  default: 0.95, min: 0, max: 1, step: 0.01,
+  default: 0.5, min: 0, max: 1, step: 0.01,
 })
 export const fogValleyFalloff = defineParam<number>({
   id: 'weather.fogValleyFalloff', label: 'Valley mist falloff (m)', group: 'Weather', scope: 'world',
@@ -44,7 +44,7 @@ export const fogValleyFalloff = defineParam<number>({
 })
 export const fogLavaCoast = defineParam<boolean>({
   id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
-  default: true,
+  default: false,
 })
 
 export const buggySkipCoastDrag = defineParam<number>({
@@ -76,6 +76,62 @@ export const microDisplacement = defineParam<number>({
 export const microDisplacementScale = defineParam<number>({
   id: 'terrain.microDisplacementScale', label: 'Close terrain relief strength', group: 'Terrain', scope: 'client',
   default: 0, min: 0, max: 1, step: 0.05,
+})
+
+/**
+ * The owner, 12 December 2026: "this atmospheric glow feels very intense. Can you make the atmospheric
+ * glow adjustable". Scales the sky's own light (the air's glow round the planet seen from high up and
+ * from orbit), fading in with the camera's height from a quarter of the air shell to its top, so the
+ * sky seen from the ground is unchanged (planetaryAtmo.ts orbitGlowScale). 1 is the look as shipped.
+ * Lighting of the land is untouched: only the sky's drawn colour scales.
+ */
+export const skyOrbitGlow = defineParam<number>({
+  id: 'sky.orbitGlow', label: 'Atmosphere glow seen from high up (1 = as now)', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+/**
+ * The owner, 12 December 2026: "perhaps we could just have a bit of a glow, perhaps a slightly different
+ * color on the night side of the planet". A faint airglow in the planet's air seen from high up and from
+ * orbit, strongest at the limb, showing where the sun's own light in the air is dim (planetaryAtmo.ts
+ * nightGlowColour). Fades in with height as sky.orbitGlow does, so the night sky from the ground is unchanged.
+ * Beta starts at 0.5 (analytically calibrated through AgX and ACESFilmic with fixed-reference sunlit
+ * suppression, #607); production stays at 0 (zero shader cost).
+ */
+export const skyNightGlow = defineParam<number>({
+  id: 'sky.nightGlow', label: 'Night-side glow seen from high up (0 off)', group: 'Sky', scope: 'client',
+  default: 0.5, min: 0, max: 3, step: 0.05,
+})
+/**
+ * The night-side glow's airglow colour: -1 (the default) takes it from the world's own air (oxygen's green
+ * leaned toward the sky's colour, planetaryAtmo.ts airglowTint), 0 to 360 overrides it with that hue.
+ */
+export const skyNightGlowHue = defineParam<number>({
+  id: 'sky.nightGlowHue', label: 'Night-side glow colour (hue in degrees; -1 from the world\'s air)', group: 'Sky', scope: 'client',
+  default: -1, min: -1, max: 360, step: 1,
+})
+/** How much light from neighbouring worlds and moons above the horizon adds to the night-side glow (planetshine). */
+export const skyNightGlowPlanetshine = defineParam<number>({
+  id: 'sky.nightGlowPlanetshine', label: 'Night-side glow: light from neighbouring worlds and moons', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/**
+ * Issue 607. From high over a small planet, the land near the limb is drawn eased toward the
+ * sphere, so the outline meets the sky's smooth ground instead of a ring of crags standing proud of
+ * it (src/world/terrain/limbEase.ts), and everything standing on the land with it (curve.ts). Drawn only:
+ * physics is untouched. Exactly 0 below an altitude
+ * derived from the tile, the radius and the highest relief, so nothing changes on or near the ground.
+ * The owner, 12 December 2026, on 1: "rounding it too much ... split the difference between on and off
+ * or make this adjustable". Beta starts at 0.5; production keeps the shipped outline (0). The shadow
+ * lowering in the sky's shafts and the fog follows the same strength (curve.ts limbEasedHeight).
+ */
+export const terrainLimbEase = defineParam<number>({
+  id: 'terrain.limbEase', label: 'Planet outline from above: rounding (0 off, 1 full)', group: 'Terrain', scope: 'client',
+  default: 0.5, min: 0, max: 1, step: 0.05,
+})
+/** How far before the limb (degrees round the planet) the ease begins. 60 cleared Desert 2's crag ring in the #607 sweep (25, 45 and a grazing band did not). */
+export const terrainLimbEaseStart = defineParam<number>({
+  id: 'terrain.limbEaseStart', label: 'Planet outline from above: how far in from the edge rounding begins (degrees)', group: 'Terrain', scope: 'client',
+  default: 60, min: 2, max: 80, step: 1,
 })
 
 export const rigidCurve = defineParam<number>({
@@ -141,6 +197,25 @@ export const skyLimbShafts = defineParam<number>({
   group: 'Sky', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })
 /**
+ * sky.shaftSkyFloor: the sky light that stays inside a shaft's shadow, a share of the sun there (#556).
+ * Without it the blue sky behind bright cloud at a low sun went grey; 0.38 is the value ported from the
+ * unshipped fix and lifts about 40 percent of that grey. A beta preview (the verifier, #556: it changes the
+ * look at every sun height): production 0 is the shafts exactly as shipped. A client setting: it is a look.
+ */
+export const skyShaftSkyFloor = defineParam<number>({
+  id: 'sky.shaftSkyFloor', label: 'Sky light kept inside cloud and mountain shadows (preview)',
+  group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
+})
+/**
+ * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
+ * is the shafts as shipped; the beta's 0.45, ported with the sky floor, keeps the sky behind cloud from
+ * going grey. A client setting: it is a look.
+ */
+export const skyShaftCloudShade = defineParam<number>({
+  id: 'sky.shaftCloudShade', label: 'How deep cloud shadows are in the air (preview)',
+  group: 'Sky', scope: 'client', default: 0.45, min: 0, max: 1, step: 0.01,
+})
+/**
  * sky.spaceSun: the sun sharpens as the air thins with height: a harder disc, a tighter corona,
  * less haze round it and fine diffraction spikes (src/world/sky/AlienSkyMesh.ts). 0 is the sun
  * as shipped at every height. A client setting: it is a look.
@@ -157,9 +232,15 @@ export const skyOrbitalStars = defineParam<number>({
   id: 'sky.orbitalStars', label: 'Spectral stars above the atmosphere', group: 'Sky', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Issue 613. How bright the Milky Way is wherever it shows: from the ground at night and by day,
+ * at altitude and from orbit. Every part of the galaxy (glow, dust clouds, its star clusters) is
+ * multiplied by it after the exposure and the star boosts, so 0 removes it and 1 is the look as
+ * shipped. The owner, 12 December 2026: "It's still annoyingly bright." Beta starts dimmer.
+ */
 export const skyMilkyWay = defineParam<number>({
-  id: 'sky.milkyWay', label: 'Milky Way band', group: 'Sky', scope: 'client',
-  default: 1, min: 0, max: 2, step: 0.05,
+  id: 'sky.milkyWay', label: 'Milky Way brightness', group: 'Sky', scope: 'client',
+  default: 0.4, min: 0, max: 2, step: 0.05,
 })
 /**
  * Issue 556. The Milky Way's glow by day, as a share of its night strength. The band is drawn at a
@@ -168,7 +249,7 @@ export const skyMilkyWay = defineParam<number>({
  */
 export const skyMilkyWayByDay = defineParam<number>({
   id: 'sky.milkyWayByDay', label: 'Milky Way by day (preview)', group: 'Sky', scope: 'client',
-  default: 1, betaDefault: 0.1, min: 0, max: 1, step: 0.05,
+  default: 0.1, min: 0, max: 1, step: 0.05,
 })
 export const skyOrbitalStarBoost = defineParam<number>({
   id: 'sky.orbitalStarBoost', label: 'Orbital star brightness', group: 'Sky', scope: 'client',
@@ -179,6 +260,17 @@ export const skyPlanetaryAtmo = defineParam<number>({
   group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 /**
+ * Issue 649. Earth-like optical air path for sunlight in the planetary atmosphere: a 770 m planet
+ * with a 120 m scale height crosses only about 3 zenith columns at the horizon against Earth's 38,
+ * so a low sunrise barely reddens. 0 (production default) uses the drawn planet's own shell;
+ * 1 uses Earth's radius-to-air ratio for sunlight transmittance while keeping the small planet's
+ * geometry, horizon dip, view transmittance and day-night line intact.
+ */
+export const skyAtmoSunPath = defineParam<number>({
+  id: 'sky.atmoSunPath', label: 'Planetary sky: Earth-like sunrise air path (preview)',
+  group: 'Sky', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05,
+})
+/**
  * Issue 556. The day sky stays blue for a flight over the cloud deck (planetaryAtmo.upperDaylightLift):
  * thin sight lines are lit as if the camera were no higher than `sky.upperDaylightFrom` of the air's
  * height, and let go to the black of space between `sky.upperDaylightTo` of it and its top. 0 is the
@@ -187,7 +279,7 @@ export const skyPlanetaryAtmo = defineParam<number>({
  */
 export const skyUpperDaylight = defineParam<number>({
   id: 'sky.upperDaylight', label: 'Blue day sky over the clouds (preview)', group: 'Sky', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 export const skyUpperDaylightFrom = defineParam<number>({
   id: 'sky.upperDaylightFrom', label: 'Blue day sky: held from (share of air height)', group: 'Sky', scope: 'client',
@@ -195,7 +287,31 @@ export const skyUpperDaylightFrom = defineParam<number>({
 })
 export const skyUpperDaylightTo = defineParam<number>({
   id: 'sky.upperDaylightTo', label: 'Blue day sky: space begins (share of air height)', group: 'Sky', scope: 'client',
-  default: 0.8, min: 0.3, max: 0.99, step: 0.01,
+  // Calibrated to 0.6 (issue 649, 12 December 2026): on a 720 m air the 0.8 release let the sky go from day blue to
+  // black over 144 m, 42 percent of its light in one 7.5 m climb step; 0.6 halves that and keeps about
+  // 80 percent of the held light at 470 m. The owner's standard: "extremely smooth and gradual".
+  default: 0.6, min: 0.3, max: 0.99, step: 0.01,
+})
+/**
+ * How much of the sun's own colour grade, warm at sunrise and sunset, the sky keeps under the upper
+ * air's daylight hold (issue 649). 1 is the sun's own; 0 the above-the-air grade the sky had before.
+ */
+export const skyUpperDaylightSunrise = defineParam<number>({
+  id: 'sky.upperDaylightSunrise', label: 'Blue day sky: keeps the sunrise colour', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.01,
+})
+/**
+ * The day's stars follow the light the sky draws overhead (issues 645, 654), as a share of this planet's
+ * zenith seen from the ground at noon: all of them at or below `From`, none at or above `To`. In a real sky
+ * stars show once it is about a thousandth of noon or less, and not at a hundredth (a sun 1.5 degrees up).
+ */
+export const skyUpperDaylightStarsFrom = defineParam<number>({
+  id: 'sky.upperDaylightStarsFrom', label: 'Stars: all show below this share of noon sky light overhead', group: 'Sky', scope: 'client',
+  default: 0.0005, min: 0, max: 0.2, step: 0.0005,
+})
+export const skyUpperDaylightStarsTo = defineParam<number>({
+  id: 'sky.upperDaylightStarsTo', label: 'Stars: none show above this share of noon sky light overhead', group: 'Sky', scope: 'client',
+  default: 0.005, min: 0.0005, max: 1, step: 0.0005,
 })
 
 /**
@@ -262,6 +378,11 @@ export const skyAuroraActivity = defineParam<number>({
 
 export const auroraFrequency = defineParam<number>({
   id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)',
+  group: 'Weather', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
+})
+
+export const sunDogFrequency = defineParam<number>({
+  id: 'weather.sunDogFrequency', label: 'Sun Dog rarity (0 off, 0.5 natural, 1 always)',
   group: 'Weather', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
 })
 
@@ -334,12 +455,17 @@ export const massifStyle = defineParam<number>({
 
 export const alpineGranite = defineParam<number>({
   id: 'terrain.alpineGranite', label: 'Alpine granite cliffs and benches',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 export const alpineIceLine = defineParam<number>({
   id: 'terrain.alpineIceLine', label: 'Freeze Alpine inland water above the snow line',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
+export const alpineValleyPilot = defineParam<number>({
+  id: 'terrain.alpineValleyPilot', label: 'Treeless Alpine valley and lookout on seed 373048',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -352,6 +478,18 @@ export const alpineIceLine = defineParam<number>({
  */
 export const riverSeating = defineParam<number>({
   id: 'terrain.riverSeating', label: 'Rivers seated in their channels and blended into pools',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Issue 569. First-principles waterways redesign: dual-bank river containment with tucked edges
+ * (zero open-air water slabs), enlarged vaulted spring caverns encircling a calm central spring
+ * pool with dry rocky shore ledges, and watershed/saddle-breaching routing into the sea or broad
+ * natural terminal lakes (zero dead-end box canyons). Production stays bit-for-bit unchanged (0)
+ * until signed off; beta enables it (1).
+ */
+export const terrainWaterwaysV2 = defineParam<number>({
+  id: 'terrain.waterwaysV2', label: 'Bank-seated waterways, vaulted spring caverns, and watershed routing (preview)',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
@@ -393,6 +531,11 @@ export const thermalVents = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+export const waterChimneyContact = defineParam<number>({
+  id: 'water.chimneyContact', label: 'Solid mineral chimney walls', group: 'Water', scope: 'world',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
 /**
  * Beads of water on the camera lens after it comes up out of the sea. Off, in production and in the beta
  * (the owner, 8 December 2026, issue 457: "I don't like these water drops on the camera lens. Turn them
@@ -415,6 +558,16 @@ export const mushroomSpringUpgrade = defineParam<number>({
 export const mushroomSpringResistance = defineParam<number>({
   id: 'world.mushroomSpringResistance', label: 'Medium mushroom stiffness multiplier',
   group: 'World', scope: 'world', default: 2.5, min: 1, max: 5, step: 0.1,
+})
+/**
+ * How far a giant mushroom's cap gives under wheels resting or landing on it (issue 625): its
+ * weight on the cap's off-centre side tips the cap that way and a landing sets it swaying. Read
+ * through every vehicle's wheel contract (`Vehicle.getWaterWheels`), never by vehicle kind.
+ * 0 keeps caps rigid under wheels, as before; on in beta for the owner to judge.
+ */
+export const mushroomWheelGive = defineParam<number>({
+  id: 'world.mushroomWheelGive', label: 'Mushroom cap give under wheels',
+  group: 'World', scope: 'world', default: 0.5, min: 0, max: 2, step: 0.05,
 })
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
@@ -456,6 +609,11 @@ export const sceneryStemStrength = defineParam<number>({
 export const waterShaftContact = defineParam<number>({
   id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Solid kelp holdfasts with flexible growth above them (#566). */
+export const waterRootedContact = defineParam<number>({
+  id: 'water.rootedContact', label: 'Sea kelp: solid cone bases (preview)', group: 'Water', scope: 'world',
+  default: 1, min: 0, max: 1, step: 1,
 })
 /**
  * Sea plants that remember (issue 465, owner 8 December 2026: "I just want to be able to make the vegetation
@@ -739,7 +897,7 @@ export const skyPlanetTooltips = defineParam<number>({
 
 export const hoverStrafeThrust = defineParam<number>({
   id: 'hover.strafeThrust', label: 'Side thrust (N)', group: 'Hovercraft', scope: 'world',
-  default: 0, betaDefault: 90, min: 0, max: 300, step: 1,
+  default: 90, min: 0, max: 300, step: 1,
 })
 
 export const hoverSubMode = defineParam<number>({
@@ -749,7 +907,7 @@ export const hoverSubMode = defineParam<number>({
 
 export const hoverSubMorphTime = defineParam<number>({
   id: 'hover.subMorphTime', label: 'Submarine transition time (s)', group: 'Hovercraft',
-  scope: 'world', default: 1.5, min: 0.1, max: 4, step: 0.05,
+  scope: 'world', default: 2.4, min: 0.1, max: 4, step: 0.05,
 })
 
 /**
@@ -778,6 +936,68 @@ export const skyOrbitalTerminator = defineParam<number>({
 export const skyTerminatorSoftness = defineParam<number>({
   id: 'sky.terminatorSoftness', label: 'Terminator: twilight belt width', group: 'Sky', scope: 'world',
   default: 1, min: 0.4, max: 3, step: 0.05,
+})
+/**
+ * How many times wider than the drawn sphere the round planet's day and night fall off near the
+ * ground (issue 640): surfaces, sea and lakes, fog, clouds, the sky and its stars alike. On a
+ * 770 m planet the drawn sphere put night a few hundred metres from a 5 PM camera. Eased back to 1
+ * between sky.terminatorScaleFrom of the air's height and its top, so from orbit the line between
+ * day and night lies on the drawn globe. The owner chose 8 on 12 December 2026 ("8 times gentler
+ * looks wonderful"): a beta preview until he signs it off; production keeps the drawn sphere's own (1).
+ */
+export const skyTerminatorScale = defineParam<number>({
+  id: 'sky.terminatorScale', label: 'Terminator: day and night spread near the ground', group: 'Sky', scope: 'world',
+  default: 8, min: 1, max: 16, step: 0.1,
+})
+/**
+ * The other worlds and moons drawn in the sky (issue 640, owner 12 December 2026: "let's make the gradient
+ * transition from day to night of the other planets in the sky, 8 times smoother as well ... make it
+ * adjustable, and have their night side be slightly lighter"): how many times softer the day-to-night band
+ * across their faces is than plain Lambert light. 1 is the shipped look. A slider read into one uniform.
+ */
+export const skyBodyTerminatorSoftness = defineParam<number>({
+  id: 'sky.bodyTerminatorSoftness', label: 'Other worlds: day to night softness (times)', group: 'Sky', scope: 'client',
+  // Calibrated to 4 (12 December 2026): his "8 times smoother as well ... or at least 4 times smoother, make it adjustable";
+  // at 8 a mostly lit moon's night side all but disappears, losing the shape he asked to keep. The slider reaches 8.
+  default: 4, min: 1, max: 8, step: 0.1,
+})
+/** The other worlds' night side, lifted by this share of their day light (issue 640). 0 is the shipped look. */
+export const skyBodyNightLift = defineParam<number>({
+  id: 'sky.bodyNightLift', label: 'Other worlds: night side lift', group: 'Sky', scope: 'client',
+  default: 0.03, min: 0, max: 0.2, step: 0.005,
+})
+/**
+ * Issue 654, the owner's tuning control: lifts the sky's light on the side away from a low sun, at
+ * dawn and dusk, where a small planet's sunset sky went near-black over sunlit land. Weighted by how
+ * low the camera's sun is (nothing at midday or in deep night) and by the angle from the sun (nothing
+ * toward it). 0 is the shipped sky; 1 doubles the light straight away from a setting sun; the top of
+ * the range (10) reaches a clear twilight blue at a small planet's dusk, for the owner to tune by hand.
+ */
+export const skyDuskSkyLift = defineParam<number>({
+  // A look, not a shared rule, so client-scoped like sky.upperDaylight. Calibrated to 4: at 1 the sky away from the sun
+  // still read as starless night (12 December 2026 frames, #654).
+  id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'client',
+  default: 4, min: 0, max: 10, step: 0.1,
+})
+/**
+ * Issue 659 (owner direction locked 12 December 2026): uniform starlight at night with a smooth,
+ * monotonic dusk and dawn handover. 0 restores the legacy variable moonlight and twilight handover;
+ * 1 replaces moon-count variance with steady shadowless starlight from a gentle fixed key plus
+ * smooth twilight-to-starlight hemisphere fill.
+ */
+export const skyStarlightNight = defineParam<number>({
+  id: 'sky.starlightNight', label: 'Uniform starlight night and smooth twilight (preview)', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+/** Live starlight night ground brightness multiplier when sky.starlightNight is on (#659). */
+export const skyStarlightBrightness = defineParam<number>({
+  id: 'sky.starlightBrightness', label: 'Starlight night brightness', group: 'Sky', scope: 'client',
+  default: 1, min: 0.2, max: 3, step: 0.05,
+})
+/** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
+export const skyTerminatorScaleFrom = defineParam<number>({
+  id: 'sky.terminatorScaleFrom', label: 'Terminator: spread eases out from (share of the air)', group: 'Sky', scope: 'world',
+  default: 0.5, min: 0, max: 1, step: 0.05,
 })
 /** How far the twilight belt's light leans to the planet's sunset colour. 1 is the ground's own low sun. */
 export const skyTerminatorWarmth = defineParam<number>({
@@ -1109,14 +1329,15 @@ export const skyMarsCirrusScale = defineParam<number>({
 })
 
 /**
- * Issue 542 (Phase 2). Seed-driven procedural sci-fi space bases with connected multi-structure
- * elevated decks, guard railings, Buckminster Fuller geodesic domes, and living biosphere
- * greenhouse domes (ferns, succulents, swirling interior mist, fluttering butterflies).
+ * Issue 542 (Phase 2), paused in active worlds by #665 (owner previewable and drivable in Solar Lab).
+ * Seed-driven procedural sci-fi space bases with connected multi-structure elevated decks, guard
+ * railings, Buckminster Fuller geodesic domes, and living biosphere greenhouse domes (ferns,
+ * succulents, swirling interior mist, fluttering butterflies).
  * World-scoped so host and guest share identical placements and terrain plinth grading.
  */
 export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -1125,15 +1346,40 @@ export const worldSpaceBases = defineParam<number>({
  * keeps near water vivid while melting curved oceans into the directional sky horizon color,
  * and adds a distance-monotonic Beer-Lambert terrain aerial veil (1200 m scale height, skyline
  * cap 0.72) while easing shallow near-slope haze so far ridges never read clearer than nearer
- * slopes. 0 preserves the shipped production look; 1 enables Balanced A in beta.
+ * slopes.
  */
 export const weatherHorizonBlend = defineParam<number>({
   id: 'weather.horizonBlend', label: 'Balanced horizon blending and aerial depth (preview)',
-  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Weather', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
-/** Build the connected court around the primary arrival pad without moving the pad. */
+/** Build the connected court around the primary arrival pad without moving the pad (paused in active worlds by #665). */
 export const worldArrivalCourt = defineParam<number>({
   id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Issue 549 (owner-selected Option B, calibrated for #659 uniform starlight night).
+ * Enriches SkyEnvironmentMap lower-hemisphere terrain bounce so metallic vehicle flanks stay
+ * readable at twilight/night, activates headlights earlier across golden hour and desert dusk,
+ * provides a bounded clear-air cone dust floor, applies exposure-calibrated dusk beam lift, and
+ * supplies a zero-SpotLight ground pool for the player on tiers where real-time SpotLights are
+ * off (Desktop Medium and Mobile Low..High).
+ */
+export const lightTwilightReadability = defineParam<number>({
+  id: 'light.twilightReadability', label: 'Twilight vehicle readability and dusk headlights (preview)',
+  group: 'Light', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
+})
+
+/**
+ * Issue 558. Luminous energy FX and force fields: scores a vehicle's full [accent, body, trim]
+ * palette to choose the brightest chromatic hue, lifts dark or dull palettes to a glowing energy
+ * floor (falling back to electric cyan when achromatic), wires the tint consistently into Zorbs,
+ * force fields, wingtip trails, thruster plumes, and materialization FX, and adds selective HDR
+ * rim bloom.
+ */
+export const fxLuminousEnergy = defineParam<number>({
+  id: 'fx.luminousEnergy', label: 'Luminous energy FX and force fields (preview)',
+  group: 'Vehicle looks', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })

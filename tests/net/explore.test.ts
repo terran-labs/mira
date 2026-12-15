@@ -10,6 +10,7 @@ import {
 } from '../../shared/protocol'
 import { gameMode } from '../../src/modes/params'
 import { emptyInputLike } from './helpers'
+import { knownParams } from './known-params'
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []
@@ -237,10 +238,11 @@ describe('Rooms and clients from before Explore', () => {
     delete old.modes
     const again = new Room('old', { now: () => clock })
     again.restore(old)
-    const w = join('Back', {}, again).peer.last('welcome')!
+    const back = join('Back', {}, again).peer
+    const w = back.last('welcome')!
     expect(w.game.mode).toBe(MODE_EXPLORE)
     expect(w.game.it).toBe(0)
-    expect(w.params['game.mode']).toBe(MODE_EXPLORE)
+    expect(knownParams(back.json)['game.mode']).toBe(MODE_EXPLORE)
     expect(Object.values(w.game.scores).every(score => score === 0)).toBe(true)
   })
 

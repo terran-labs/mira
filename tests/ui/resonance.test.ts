@@ -166,15 +166,15 @@ describe('the resonant chain', () => {
     expect(sixOrMore / steps).toBeGreaterThan(0.03)
   })
 
-  it('keeps the four minute day and a lively lobby', () => {
-    expect(dayFloor.def.default).toBe(240)
+  it('keeps the twelve minute day floor (#669) and a lively lobby', () => {
+    expect(dayFloor.def.default).toBe(720)
     set(lobbyResonantOrbits, 1)
     for (const { p, id } of primaries(orbitalPaths(bodies))) {
       const year = 2 * Math.PI / p.rate!
       // Every planet goes round in minutes: the innermost in about four, the outermost in under an hour (it was three quarters before a ninth lane).
       expect(year, id).toBeGreaterThan(150)
       expect(year, id).toBeLessThan(3600)
-      expect(planetDayLength(id!), id).toBeGreaterThanOrEqual(240)
+      expect(planetDayLength(id!), id).toBeGreaterThanOrEqual(dayFloor.def.default)
     }
   })
 

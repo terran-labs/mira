@@ -1,7 +1,9 @@
 import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
-import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO } from '../../../shared/previewParams'
+import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
+import { curveFactor, setLimbEase } from '../curve'
+import { limbEase, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
@@ -14,13 +16,23 @@ import { HeightSampler } from './sampler'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
+export interface ClipmapOptions {
+  /** Defer `bakeCavity(data)` into `warmCavity()` / `ensureCavityBuilt()` (#151). Default `false`. */
+  deferCavity?: boolean
+}
+
 export function createClipmap(data: TerrainData, material: T.Material, field: ClipmapField,
-  clock: () => number = () => performance.now()): TerrainMeshes {
+  clock: () => number = () => performance.now(), options?: ClipmapOptions): TerrainMeshes {
   const group = new T.Group()
   group.name = 'terrain-clipmap'
   const sampler = new HeightSampler(data)
-  field.setCavity(terrainCavityAO.value > 0.5)
-  field.update(data)
+  const wantCavity = terrainCavityAO.value > 0.5
+  if (options?.deferCavity && wantCavity) {
+    field.update(data, { deferCavity: true })
+  } else {
+    field.setCavity(wantCavity)
+    field.update(data)
+  }
   const lattice = createClipmapLattice()
   const rings: T.Mesh[] = []
   const cutover = new ClipmapCutover()
@@ -61,6 +73,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
+  const limb: LimbEase = { gain: 0, from: 0, to: 0 }
   const updateLod = (camera: T.Vector3) => {
     const cx = camera.x, cz = camera.z
     field.eye.value.set(cx, cz)
@@ -81,9 +94,19 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.maxMorphStep.value = cap ? cap / 2 : 1e10
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
-    field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
+    field.setMicroGain(finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0)
+    // The planet's outline from above (#607): 0 below the derived floor, so the ground is untouched.
+    // This is the flat world's triangle (ground effects and cords query it); the bend draws the ease.
+    const invR = curveFactor()
+    limbEase({
+      radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
+      relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
+    }, limb)
+    // curve.ts draws everything standing on the land with it, and this clipmap's normals follow.
+    setLimbEase(limb.gain, limb.from, limb.to)
     field.sea.value = seaLevel()
-    field.setCavity(terrainCavityAO.value > 0.5)
+    const wantCavity = terrainCavityAO.value > 0.5
+    if (!wantCavity || !field.cavityPending) field.setCavity(wantCavity)
     group.userData.radius = radius
     group.userData.maxStep = cap
     group.userData.morphStart = cutover.start
@@ -242,6 +265,6 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       for (let i = 0; i < drawnCount; i++) drawn += rings[i].geometry.drawRange.count / 3
       return { levels, drawn, full: 2 * (data.resolution - 1) ** 2 }
     },
-    dispose() { for (const ring of rings) ring.geometry.dispose(); field.atlas.dispose() },
+    dispose() { for (const ring of rings) ring.geometry.dispose(); field.dispose() },
   }
 }

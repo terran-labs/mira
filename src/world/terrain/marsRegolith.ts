@@ -59,7 +59,7 @@ export const MARS_WHEEL: MarsWheelOverrides = {
   // Stays strictly lighter in slip darkening than swamp mud (`treads.test.ts` invariant).
   tread: { shade: 0.27, sat: 0.92, frost: 0, roll: 0.26, slip: 0.49, tread: 0.88, width: 1.08, life: 95 },
   // Fine iron-oxide dust billows higher and hangs longer in 0.38g thin air, catching low Martian sun.
-  dust: { shade: 1.32, sat: 0.96, frost: 0, amount: 1.48, life: 1.85, size: 0.44, rise: 0.82 },
+  dust: { shade: 1.18, sat: 0.96, frost: 0, amount: 1.55, life: 5.4, size: 0.50, rise: 1.42 },
 }
 
 /** Subtle warm butterscotch shift applied to Martian dust clouds so sunlit plumes glow warm ochre. */

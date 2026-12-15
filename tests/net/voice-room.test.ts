@@ -88,6 +88,7 @@ function fixture(name = 'voice-test', sfu: FakeSfu | null = new FakeSfu()) {
     return peer
   }
   const voiceJoin = async (peer: TestPeer, listen = false) => { send(peer, { type: 'voice-join', ...(listen ? { listen } : {}) }); await flush() }
+  const channel = (peer: TestPeer, ch: unknown) => { send(peer, { type: 'voice-channel', channel: ch }) }
   const publish = async (peer: TestPeer, gen = peer.gen, sdp = VALID_OFFER_SDP) => { send(peer, { type: 'voice-publish', gen, sdp, mid: '0' }); await flush() }
   /** Answer every SFU offer this peer has not answered yet. */
   const answerAll = async (peer: TestPeer) => {
@@ -108,7 +109,7 @@ function fixture(name = 'voice-test', sfu: FakeSfu | null = new FakeSfu()) {
     for (const peer of peers) room.adopt(peer, previous.info(peer)!, previous.token(peer), false, undefined, peer.inVoice)
   }
   return {
-    sfu: sfu!, join, send, voiceJoin, publish, answerAll, speak, wake,
+    sfu: sfu!, join, send, voiceJoin, channel, publish, answerAll, speak, wake,
     advance: (ms: number) => { now += ms },
     disconnect: (peer: TestPeer) => room.disconnect(peer),
     switchVoice: (peer: TestPeer, value: boolean) => send(peer, { type: 'param', id: voiceOn.def.id, value }),
@@ -393,5 +394,104 @@ describe('room voice through the SFU', () => {
     await vi.advanceTimersByTimeAsync(VOICE_PUBLISH_MS + 50)
     expect(a.last('voice-end')).toEqual({ type: 'voice-end', reason: 'timeout' })
     expect(f.room['voice'].size).toBe(0)
+  })
+
+  it('syncs each speaker channel only to opted-in peers and attributes changes to the real sender', async () => {
+    const f = fixture('voice-room-one')
+    const a = f.join(), b = f.join(), spectator = f.join()
+    const otherRoom = fixture('voice-room-two', f.sfu)
+    const c = otherRoom.join(), d = otherRoom.join()
+    await otherRoom.voiceJoin(c, true)
+    await otherRoom.voiceJoin(d, true)
+
+    // Non-members cannot change or receive channels before opting in.
+    f.channel(b, 'global')
+    await f.voiceJoin(a, true)
+    f.channel(a, 'global')
+    expect(b.all('voice-channel')).toHaveLength(0)
+
+    await f.voiceJoin(b, true)
+    expect(b.messages.filter(msg => msg.type === 'voice-ready' || msg.type === 'voice-channel')).toEqual([
+      { type: 'voice-ready', from: a.id, enabled: true },
+      { type: 'voice-channel', from: a.id, channel: 'global' },
+    ])
+    expect(a.all('voice-channel')).toEqual([
+      { type: 'voice-channel', from: a.id, channel: 'global' },
+      { type: 'voice-channel', from: b.id, channel: 'spatial' },
+    ])
+
+    // Malformed, duplicate and non-member channel requests are ignored; forged `from` is attributed to the real sender.
+    f.channel(a, 'GLOBAL')
+    f.channel(a, { channel: 'spatial' })
+    f.channel(a, 'global')
+    f.channel(spectator, 'global')
+    expect(b.all('voice-channel')).toHaveLength(1)
+    f.send(a, { type: 'voice-channel', channel: 'spatial', from: spectator.id })
+    expect(b.all('voice-channel').at(-1)).toEqual({ type: 'voice-channel', from: a.id, channel: 'spatial' })
+    expect(spectator.all('voice-channel')).toHaveLength(0)
+    expect(c.all('voice-channel')).toEqual([{ type: 'voice-channel', from: d.id, channel: 'spatial' }])
+    expect(d.all('voice-channel')).toEqual([{ type: 'voice-channel', from: c.id, channel: 'spatial' }])
+  })
+
+  it('bounds repeated speaker channel changes and resets on opt-out or host disable', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.voiceJoin(a, true)
+    await f.voiceJoin(b, true)
+
+    for (let i = 0; i < 100; i++) f.channel(a, i % 2 ? 'spatial' : 'global')
+    const relayed = b.all('voice-channel').length
+    expect(relayed).toBeGreaterThan(1)
+    expect(relayed).toBeLessThan(101)
+
+    // Leaving voice resets channel to spatial, and refilled budget lets a fresh join advertise spatial cleanly.
+    f.send(a, { type: 'voice-leave' })
+    await flush()
+    expect(a.channel).toBe('spatial')
+
+    f.advance(5_000)
+    await f.voiceJoin(a, true)
+    expect(b.all('voice-channel').at(-1)).toEqual({ type: 'voice-channel', from: a.id, channel: 'spatial' })
+
+    // Host turning room voice off resets every member's channel to spatial and ignores later channel changes.
+    f.channel(a, 'global')
+    f.channel(b, 'global')
+    expect(a.channel).toBe('global')
+    expect(b.channel).toBe('global')
+    f.switchVoice(a, false)
+    await flush()
+    f.channel(b, 'global')
+    expect(a.channel).toBe('spatial')
+    expect(b.channel).toBe('spatial')
+  })
+
+  it('resets speaker channel on hibernation wake and on disconnect-reconnect', async () => {
+    const f = fixture()
+    const a = f.join('test-resume-token-for-a'), b = f.join()
+    await f.voiceJoin(a, true)
+    await f.voiceJoin(b, true)
+    f.channel(a, 'global')
+    expect(a.channel).toBe('global')
+    expect(b.last('voice-channel')).toEqual({ type: 'voice-channel', from: a.id, channel: 'global' })
+
+    // SFU sessions do not survive hibernation: wake resets channel back to spatial alongside voice-end.
+    f.wake([a, b])
+    expect(a.channel).toBe('spatial')
+    expect(a.last('voice-end')).toEqual({ type: 'voice-end', reason: 'reset' })
+
+    // Rejoining after wake advertises spatial, and setting global again resets to spatial across disconnect-reconnect.
+    await f.voiceJoin(a, true)
+    await f.voiceJoin(b, true)
+    expect(b.last('voice-channel')).toEqual({ type: 'voice-channel', from: a.id, channel: 'spatial' })
+    f.channel(a, 'global')
+    expect(b.last('voice-channel')).toEqual({ type: 'voice-channel', from: a.id, channel: 'global' })
+
+    f.disconnect(a)
+    await flush()
+    expect(a.channel).toBe('spatial')
+    const resumed = f.join('test-resume-token-for-a')
+    expect(resumed.id).toBe(a.id)
+    await f.voiceJoin(resumed, true)
+    expect(b.last('voice-channel')).toEqual({ type: 'voice-channel', from: resumed.id, channel: 'spatial' })
   })
 })

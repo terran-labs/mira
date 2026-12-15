@@ -18,6 +18,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cos, float, floor, instanceIndex, mix, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { graphicsLevel, levelNumber } from '../../core/quality'
+import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { pesterGlow, pesterHue, pesterSize } from './params'
@@ -139,22 +140,6 @@ export class PesterCloud {
     const moteWeight = twinkle.mul(float(1).sub(lag.mul(0.6)))
     const coreFlag = isCore.select(float(1), float(0))
     const pQuad: N = uv().mul(2).sub(1)
-    const lightOpacity = Fn(([info]: [N]) => {
-      const out = float(0).toVar()
-      const pv = pQuad.toVar()
-      const r2 = pv.dot(pv).toVar()
-      If(r2.lessThan(1.0).and(info.z.greaterThan(0.001)), () => {
-        const soft = float(1).sub(r2.sqrt()).toVar()
-        const soft2 = soft.mul(soft).toVar()
-        If(info.x.greaterThan(0.5), () => {
-          const soft4 = soft2.mul(soft2).toVar()
-          out.assign(soft2.mul(0.75).add(soft4.mul(soft4).mul(0.6)).mul(info.z).clamp(0, 1))
-        }).Else(() => {
-          out.assign(soft2.mul(info.y).mul(info.z).clamp(0, 1))
-        })
-      })
-      return out
-    })
     const makeLight = (half: 'near' | 'far' | 'auto') => {
       const m = new THREE.SpriteNodeMaterial({
         name: half === 'far' ? 'gear pester light beyond water' : 'gear pester light',
@@ -170,25 +155,44 @@ export class PesterCloud {
       // Pack per-instance brightness into vInfo.w to drop the separate vCol vec3 varying.
       const vInfo: N = vec4(coreFlag as N, moteWeight as N, fade.mul(hw) as N, bright as N).toVarying('vPesterInfo')
       const sideScaled: N = side.mul(hw).toVar()
+      const vLightSize: N = sideScaled.toVarying('vPesterLightSize')
+      const lightDepthTex = createSoftDepthTexture()
+      // Guard both radial falloff and soft depth reads inside r2 < 1.0 && alpha > 0.001 (#684).
+      const lightShaded = Fn(() => {
+        const alpha = float(0).toVar()
+        const soft = float(1).toVar()
+        const pv = pQuad.toVar()
+        const r2 = pv.dot(pv).toVar()
+        If(r2.lessThan(1.0).and(vInfo.z.greaterThan(0.001)), () => {
+          const edge = float(1).sub(r2.sqrt()).toVar()
+          const edge2 = edge.mul(edge).toVar()
+          If(vInfo.x.greaterThan(0.5), () => {
+            const edge4 = edge2.mul(edge2).toVar()
+            alpha.assign(edge2.mul(0.75).add(edge4.mul(edge4).mul(0.6)).mul(vInfo.z).clamp(0, 1))
+          }).Else(() => {
+            alpha.assign(edge2.mul(vInfo.y).mul(vInfo.z).clamp(0, 1))
+          })
+          soft.assign(softParticleDepthFactor(vLightSize.mul(0.4), {
+            depthTex: lightDepthTex,
+            nearFade: true,
+            nearStart: 0.35,
+            nearEnd: 1.2,
+            minRange: 0.25,
+            maxRange: 1.5,
+          }))
+        })
+        return vec2(alpha, soft)
+      })().toVar()
       m.positionNode = lightPos
       m.scaleNode = vec2(sideScaled, sideScaled)
-      m.colorNode = this.color.mul(hotExposureNode()).mul(vInfo.w)
-      m.opacityNode = lightOpacity(vInfo)
+      // AdditiveBlending: scale RGB color directly by soft depth factor (#684).
+      m.colorNode = this.color.mul(hotExposureNode()).mul(vInfo.w).mul(lightShaded.y)
+      m.opacityNode = lightShaded.x
       return m
     }
 
     const hazeCentre: N = attribute('pcCentre', 'vec4'), hazeMotion: N = attribute('pcMotion', 'vec4')
     const hazeSide = this.size.mul(2.4).mul(hazeCentre.w.greaterThan(0).select(1, 0)).mul(hazeMotion.w.mul(1.5).add(1))
-    const hazeOpacity = Fn(([alpha]: [N]) => {
-      const out = float(0).toVar()
-      const pv = pQuad.toVar()
-      const r2 = pv.dot(pv).toVar()
-      If(r2.lessThan(1.0).and(alpha.greaterThan(0.001)), () => {
-        const soft = float(1).sub(r2.sqrt()).toVar()
-        out.assign(soft.mul(soft.sqrt()).mul(alpha))
-      })
-      return out
-    })
     const makeHaze = (half: 'near' | 'far' | 'auto') => {
       const m = new THREE.SpriteNodeMaterial({
         name: half === 'far' ? 'gear pester haze beyond water' : 'gear pester haze',
@@ -201,11 +205,31 @@ export class PesterCloud {
       })().toVar()
       const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying('vPesterHaze')
       const hSide: N = hazeSide.mul(hw).toVar()
+      const vHazeSize: N = hSide.toVarying('vPesterHazeSize')
+      const hazeDepthTex = createSoftDepthTexture()
+      const hazeOpacity = Fn(() => {
+        const out = float(0).toVar()
+        const pv = pQuad.toVar()
+        const r2 = pv.dot(pv).toVar()
+        If(r2.lessThan(1.0).and(vAlpha.greaterThan(0.001)), () => {
+          const edge = float(1).sub(r2.sqrt()).toVar()
+          const depthSoft = softParticleDepthFactor(vHazeSize.mul(0.55), {
+            depthTex: hazeDepthTex,
+            nearFade: true,
+            nearStart: 0.4,
+            nearEnd: 1.4,
+            minRange: 0.35,
+            maxRange: 2.5,
+          })
+          out.assign(edge.mul(edge.sqrt()).mul(vAlpha).mul(depthSoft))
+        })
+        return out
+      })()
       m.positionNode = hazeCentre.xyz
       m.scaleNode = vec2(hSide, hSide)
       // Use CPU-premultiplied hazeColor uniform instead of a uniform-only vec3 varying.
       m.colorNode = this.hazeColor
-      m.opacityNode = hazeOpacity(vAlpha)
+      m.opacityNode = hazeOpacity
       return m
     }
 

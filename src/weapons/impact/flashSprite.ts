@@ -5,9 +5,9 @@
  * flash drawn with it could not be seen by day.
  */
 import { Fn, If, float, vec2, vec3 } from 'three/tsl'
-import type { Sprite } from '../../vehicles/effects/sprites'
+import { additiveFxPoolMeta, type PooledSpriteMeta, type Sprite } from '../../vehicles/effects/sprites'
 
-export const flashSprite: Sprite = (p, _seed, _age, _octaves, _unit, pLen) => {
+export const flashSprite: Sprite & { pooledSprite?: PooledSpriteMeta } = (p, _seed, _age, _octaves, _unit, pLen) => {
   // Reuse ParticleBatch's pre-checked pLen = sqrt(pLenSq) when provided to skip redundant dot + sqrt.
   const res = Fn(() => {
     const out = vec2(1, 0).toVar() // (brightness, alpha)
@@ -32,3 +32,4 @@ export const flashSprite: Sprite = (p, _seed, _age, _octaves, _unit, pLen) => {
   })().toVar()
   return { rgb: vec3(res.x, res.x, res.x), alpha: res.y }
 }
+flashSprite.pooledSprite = additiveFxPoolMeta(4)

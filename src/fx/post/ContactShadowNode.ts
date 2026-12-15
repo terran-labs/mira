@@ -206,7 +206,7 @@ export class ContactShadowNode extends Node {
         const clipStep = this.projection.mul(vec4(stepVec, 0)).toVar()
         const rayDist = firstQ.z.negate().toVar()
         const stepRayDist = stepVec.z.negate().toVar()
-        Loop(int(this.steps), () => {
+        Loop(int(this.steps), ({ i }) => {
           If(rayDist.lessThanEqual(near), () => { Break() })
           const su = getScreenPositionFromClip(clipPos).toVar()
           If(su.x.lessThan(0).or(su.x.greaterThan(1)).or(su.y.lessThan(0)).or(su.y.greaterThan(1)), () => { Break() })
@@ -215,7 +215,9 @@ export class ContactShadowNode extends Node {
           If(delta.greaterThan(rayDist.mul(CONTACT.depthBias)).and(delta.lessThan(thick)), () => {
             const edge = smooth(float(0), float(CONTACT.edge), min(su.x, su.x.oneMinus()))
               .mul(smooth(float(0), float(CONTACT.edge), min(su.y, su.y.oneMinus())))
-            shade.assign(dbg === CONTACT_DEBUG.hit ? float(0) : float(1).sub(weight.mul(edge)))
+            // Fade smoothly along the march so opt-in contact shadows never end on a hard cutoff (#672).
+            const rayFade = float(1).sub(float(i).div(max(this.steps, float(1))))
+            shade.assign(dbg === CONTACT_DEBUG.hit ? float(0) : float(1).sub(weight.mul(edge).mul(rayFade)))
             Break()
           })
           clipPos.addAssign(clipStep)

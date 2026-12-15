@@ -89,3 +89,54 @@ it('suspends Low shadow draws and restores Medium on the same sun and cascades',
     params.set(shadowQuality.def.id, previous)
   }
 })
+
+it('latches CSM cascade count on quality drops 3 -> 2 -> 1 -> 0 -> 2 -> 3 without disposing the sun light (#408)', () => {
+  const scene = new Scene()
+  const previous = shadowQuality.value
+  params.set(shadowQuality.def.id, 3)
+  const environment = createEnvironment({ scene } as Game, { size: 0 } as Terrain)
+  try {
+    const sun = scene.children.find(o => o instanceof DirectionalLight)!
+    let disposed = 0
+    sun.addEventListener('dispose', () => { disposed++ })
+    const rig = (sun.shadow as typeof sun.shadow & {
+      shadowNode: CSMShadowNode & {
+        enabled: { value: boolean }
+        activeCascades: number
+        _cascades: { x: number; y: number }[]
+        _init(builder: object): void
+      }
+    }).shadowNode
+    rig._init({ camera: new PerspectiveCamera(), renderer: { coordinateSystem: WebGLCoordinateSystem } })
+    const compiledCascades = rig.cascades
+    expect(compiledCascades).toBeGreaterThanOrEqual(3)
+
+    for (const quality of [2, 1, 0, 2, 3]) {
+      params.set(shadowQuality.def.id, quality)
+      expect(disposed, `dispose count after quality ${quality}`).toBe(0)
+      expect((sun.shadow as typeof sun.shadow & { shadowNode?: object }).shadowNode).toBe(rig)
+      expect(rig.cascades).toBe(compiledCascades)
+      expect(rig.enabled.value).toBe(quality > 0)
+      if (quality > 0) {
+        expect(rig.activeCascades).toBeLessThanOrEqual(compiledCascades)
+        rig.updateBefore({ camera: new PerspectiveCamera() } as unknown as Parameters<CSMShadowNode['updateBefore']>[0])
+        for (let i = 0; i < compiledCascades; i++) {
+          const sh = rig.lights[i].shadow!
+          if (i < rig.activeCascades) {
+            expect(sh.mapSize.width).toBeGreaterThan(1)
+            expect(rig._cascades[i].y).toBeGreaterThan(0)
+          } else {
+            expect(sh.autoUpdate).toBe(false)
+            expect(sh.needsUpdate).toBe(false)
+            expect(sh.mapSize.width).toBe(1)
+            expect(rig._cascades[i].x).toBe(-1)
+            expect(rig._cascades[i].y).toBe(-1)
+          }
+        }
+      }
+    }
+  } finally {
+    environment.dispose?.()
+    params.set(shadowQuality.def.id, previous)
+  }
+})

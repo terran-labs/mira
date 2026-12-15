@@ -2,6 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
+import { RIDE_HULL_LAYER, RideVehicleLook, rideOverlayState } from '../../src/vehicles/effects/rideVisibility'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
@@ -84,6 +85,35 @@ describe('Omega procedural base and configuration geometry', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
+  it('keeps the Ride fade alive when the sculpted wheels arrive mid-drive', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    const ride = new RideVehicleLook()
+    const wheel = truck.gear.meshes[0]
+    const original = wheel.material as THREE.Material
+    let retired = 0
+    original.addEventListener('dispose', () => { retired++ })
+    ride.select(truck)
+    ride.apply(75)
+    expect(wheel.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+    expect(wheel.material).toBe(original)
+    try {
+      truck.mountSculpted(base)
+      expect(retired).toBe(1)
+      ride.restore()
+      ride.apply(75)
+      expect(rideOverlayState.active).toBe(true)
+      expect(truck.gear.meshes[0].layers.mask).toBe(1 << RIDE_HULL_LAYER)
+      expect((truck.gear.meshes[0].material as THREE.Material).transparent).toBe(false)
+      ride.restore()
+      expect(truck.gear.meshes[0].layers.mask).toBe(1)
+    } finally {
+      ride.dispose()
+      truck.dispose()
+    }
+  })
+
   it.each(BUILDS)('%s: keeps a second truck drawn and independently paintable when the first leaves', async (_name, id) => {
     const h = harness()
     const spawn = async () => {
@@ -248,5 +278,143 @@ describe('Omega sculpted meshes mounted', () => {
       if (pose.drop >= GLASS_SWING) expect(pose.side).toBeCloseTo(omegaGlassPose(1).side, 9)
     }
     for (const bad of [NaN, -3, 7]) expect(Object.values(omegaGlassPose(bad)).every(Number.isFinite)).toBe(true)
+  })
+
+  it('keeps Omega glass forceSinglePass and LOD2 opaque receiveShadow parity (#151)', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    try {
+      // Box roof glass (before sculpted mount) also carries forceSinglePass so roof-glass merges.
+      const boxTruck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+      try {
+        let roofGlass = 0
+        boxTruck.craft.roof.object.traverse(o => {
+          if (o instanceof THREE.Mesh && (o.material as THREE.Material).userData.glass) {
+            roofGlass++
+            expect((o.material as THREE.Material).forceSinglePass).toBe(true)
+          }
+        })
+        expect(roofGlass).toBeGreaterThan(0)
+      } finally {
+        boxTruck.dispose()
+      }
+
+      truck.mountSculpted(base)
+      let glassCount = 0
+      truck.craft.object.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        const m = o.material as THREE.Material
+        if (m.userData.glass) {
+          glassCount++
+          expect(m.forceSinglePass, m.name).toBe(true)
+        }
+      })
+      expect(glassCount).toBeGreaterThan(0)
+
+      const lod1 = truck.craft.object.getObjectByName('omega-lod1')
+      const lod2 = truck.craft.object.getObjectByName('omega-lod2')
+      expect(lod1).toBeDefined()
+      expect(lod2).toBeDefined()
+      // Distant LOD1/LOD2 merged bodies reuse the pooled merged16|p showroom pipeline (no 'tyre' role).
+      for (const lod of [lod1!, lod2!]) {
+        lod.traverse(o => {
+          if (!(o instanceof THREE.Mesh)) return
+          const m = o.material as THREE.Material
+          expect(m.name).not.toContain('tyre')
+        })
+      }
+      let opaqueLod2 = 0
+      lod2!.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        const m = o.material as THREE.Material
+        if (!m.transparent && m.name !== 'head' && m.name !== 'tail' && m.name !== 'amber') {
+          opaqueLod2++
+          expect(o.castShadow).toBe(false)
+          expect(o.receiveShadow).toBe(true)
+        }
+      })
+      expect(opaqueLod2).toBeGreaterThan(0)
+    } finally {
+      truck.dispose()
+    }
+  })
+
+  it('merges sculpted wheels into one tyre4 InstancedMesh, trims interior/linkage shadows, and merges closed roof/drop glass (#445)', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    try {
+      truck.mountSculpted(base)
+      // 1. Single merged wheel InstancedMesh hitting the tyre4 palette (tyre at slot 0).
+      expect(truck.gear.meshes).toHaveLength(1)
+      const wheelMesh = truck.gear.meshes[0]
+      expect(wheelMesh.name).toBe('omega-road:wheel')
+      expect(wheelMesh.castShadow).toBe(true)
+      expect(wheelMesh.receiveShadow).toBe(true)
+      const sources = mergedSurfaces.get(wheelMesh.material as THREE.Material)
+      expect(sources).toBeDefined()
+      expect(sources!.length).toBeGreaterThanOrEqual(2)
+      expect(sources!.length).toBeLessThanOrEqual(4)
+      expect(sources![0].userData.showroom).toBe('tyre')
+
+      // 2. Linkage and interior steering wheel do not cast exterior shadows.
+      expect(truck.linkage).not.toBeNull()
+      expect(truck.linkage!.steel.castShadow).toBe(false)
+      expect(truck.linkage!.steel.receiveShadow).toBe(true)
+      expect(truck.linkage!.shocks.castShadow).toBe(false)
+      expect(truck.linkage!.shocks.receiveShadow).toBe(true)
+      const parts = truck.craft.sculptedParts!
+      parts.steer.traverse(o => {
+        if (o instanceof THREE.Mesh) expect(o.castShadow).toBe(false)
+      })
+
+      // 3. Closed roof/drop glass uses one merged draw at open=0 and flips cleanly on 0 -> 0.5 -> 1 -> 0.
+      expect(parts.closedGlass).not.toBeNull()
+      expect(parts.closedGlass!.castShadow).toBe(false)
+      expect(parts.closedGlass!.receiveShadow).toBe(false)
+      expect(parts.closedGlass!.userData.hideInRide).toBe(true)
+      const countVisible = () => {
+        let draws = 0, casters = 0
+        const walk = (o: THREE.Object3D) => {
+          if (!o.visible) return
+          if (o instanceof THREE.Mesh) {
+            draws++
+            if (o.castShadow) casters++
+          }
+          for (const c of o.children) walk(c)
+        }
+        walk(truck.object)
+        return { draws, casters }
+      }
+      truck.craft.setRoofOpen(0)
+      expect(parts.closedGlass!.visible).toBe(true)
+      expect(parts.roof.visible).toBe(false)
+      expect(parts.drop.visible).toBe(false)
+      const closedCounts = countVisible()
+      // Sculpted closed Omega: body (<=2), closedGlass (1), steer (1), driver (<=4), merged wheel (1), linkage (2) = <= 11 draws!
+      expect(closedCounts.draws).toBeLessThanOrEqual(12)
+      // Shadow casters: body (1), wheel (1), driver (<=3) — zero linkage, zero steering wheel, zero 3 extra wheel surfaces.
+      expect(closedCounts.casters).toBeLessThanOrEqual(5)
+
+      truck.craft.setRoofOpen(0.5)
+      expect(parts.closedGlass!.visible).toBe(false)
+      expect(parts.roof.visible).toBe(true)
+      expect(parts.drop.visible).toBe(true)
+      const openCounts = countVisible()
+      expect(openCounts.draws).toBeGreaterThan(closedCounts.draws)
+
+      truck.craft.setRoofOpen(1)
+      expect(parts.closedGlass!.visible).toBe(false)
+      expect(parts.roof.visible).toBe(true)
+      expect(parts.drop.visible).toBe(true)
+
+      truck.craft.setRoofOpen(0)
+      expect(parts.closedGlass!.visible).toBe(true)
+      expect(parts.roof.visible).toBe(false)
+      expect(parts.drop.visible).toBe(false)
+    } finally {
+      truck.dispose()
+    }
   })
 })

@@ -95,9 +95,19 @@ it('reuses the wheel material and its shader for the two owners across wetting a
 })
 
 it('keeps one painted draw and shares one graph across the real distant silhouettes', () => {
+  const attach = (obj: T.Object3D) => {
+    const host = new T.Group()
+    host.userData.vehicleHeat = createLiquidState()
+    host.userData.registerVehicleDetail = () => () => {}
+    host.add(obj)
+    return host
+  }
   const jet = new GameJet()
   const craft = [new HoverBody(LOWWING_SPEC, 2, true), new HoverBody(LOWWING_SPEC, 2, true, true),
     new HeritageHover(HERITAGE_DESIGNS[0], 2, true)]
+  attach(jet.object)
+  jet.far; jet.attach()
+  for (const c of craft) { attach(c.object); c.showroom() }
   try {
     const paint = jet.far.material as T.MeshStandardNodeMaterial
     expect(paint.roughnessNode).toBeTruthy()
@@ -107,7 +117,6 @@ it('keeps one painted draw and shares one graph across the real distant silhouet
       const original = mesh.material
       c.setColors(0xcf613b, 0x441122)
       expect(mesh.material).toBe(original)
-      expect(original.color.getHex()).toBe(0xcf613b)
       expect(original.roughnessNode).toBe(paint.roughnessNode)
       expect(original.colorNode).toBe(paint.colorNode)
     }

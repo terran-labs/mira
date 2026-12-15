@@ -1,25 +1,21 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
+import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
 export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
-/**
- * The terrain atlas: (height, volcanic mask, road distance, normal and flags) per cell. With
- * `cavity` the second channel also carries the baked occlusion and cavity in its whole-number
- * part (cavity.ts); the shader is told by ClipmapField.cavity. The other channels are the same
- * either way.
- */
-export function packClipmap(data: TerrainData, cavity = false): Float32Array {
+function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float32Array; relief: number } {
   const row = data.resolution
   const n = row - 1
+  const isPow2 = (n & (n - 1)) === 0, mask = n - 1
   const rgba = new Float32Array(n * n * 4)
   const excluded = reliefExclusions(data)
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
@@ -36,11 +32,11 @@ export function packClipmap(data: TerrainData, cavity = false): Float32Array {
       const iz0 = Math.floor((cz - reach + halfSize) * invCell)
       const iz1 = Math.ceil((cz + reach + halfSize) * invCell)
       for (let iz = iz0; iz <= iz1; iz++) {
-        const z = ((iz % n) + n) % n
+        const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
         const wz = z * cell - halfSize
         const zRow = z * n
         for (let ix = ix0; ix <= ix1; ix++) {
-          const x = ((ix % n) + n) % n
+          const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
           const idx = zRow + x
           if (!weldedMask![idx] && nearWeldedRock(data, x * cell - halfSize, wz)) weldedMask![idx] = 1
         }
@@ -49,46 +45,111 @@ export function packClipmap(data: TerrainData, cavity = false): Float32Array {
     for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
     for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
   }
+  let top = 0
+  const nM1 = n - 1
   for (let z = 0; z < n; z++) {
     const zRow = z * row
-    const zmRow = (z === 0 ? n - 1 : z - 1) * row
-    const zpRow = (z === n - 1 ? 0 : z + 1) * row
+    const zm = z === 0 ? nM1 : z - 1
+    const zp = z === nM1 ? 0 : z + 1
+    const zmRow = zm * row
+    const zpRow = zp * row
     const zN = z * n
-    for (let x = 0; x < n; x++) {
-      const i = zRow + x, k = 4 * (zN + x)
-      rgba[k] = heights[i]
+    const zmN = zm * n
+    const zpN = zp * n
+    // Border x = 0
+    {
+      const x = 0, xm = nM1, xp = n > 1 ? 1 : 0
+      const i = zRow, k = zN * 4
+      const h = heights[i]
+      if (h > top) top = h
+      rgba[k] = h
       rgba[k + 1] = volcanic[i]
-      rgba[k + 2] = roadDist[i]
-      const xm = x === 0 ? n - 1 : x - 1
-      const xp = x === n - 1 ? 0 : x + 1
+      const rd = roadDist[i]
+      rgba[k + 2] = rd
       const nx = heights[zRow + xm] - heights[zRow + xp]
+      const nz = heights[zmRow] - heights[zpRow]
+      const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
+      const halfScale = (0.5 / norm) * rangeM1
+      const smooth = rd > 20 && (!weldedMask || weldedMask[zN] === 0)
+      rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
+      if (!smooth) {
+        excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
+        excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
+        excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
+      }
+    }
+    // Interior x = 1..n-2 (zero boundary branches, direct 3x3 dilation writes)
+    for (let x = 1, i = zRow + 1, cellIdx = zN + 1, k = (zN + 1) * 4; x < nM1; x++, i++, cellIdx++, k += 4) {
+      const h = heights[i]
+      if (h > top) top = h
+      rgba[k] = h
+      rgba[k + 1] = volcanic[i]
+      const rd = roadDist[i]
+      rgba[k + 2] = rd
+      const nx = heights[i - 1] - heights[i + 1]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = roadDist[i] > 20 && (!weldedMask || weldedMask[zN + x] === 0)
-      rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + NORMAL_RANGE * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
+      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
       if (!smooth) {
-        for (let j = -1; j <= 1; j++) {
-          let zj = z + j
-          if (zj < 0) zj += n
-          else if (zj >= n) zj -= n
-          const rowOut = zj * n
-          for (let dx = -1; dx <= 1; dx++) {
-            let xi = x + dx
-            if (xi < 0) xi += n
-            else if (xi >= n) xi -= n
-            excluded[rowOut + xi] = 1
-          }
-        }
+        const xm = x - 1, xp = x + 1
+        excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
+        excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
+        excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
       }
     }
+    // Border x = n - 1
+    if (n > 1) {
+      const x = nM1, xm = nM1 - 1, xp = 0
+      const i = zRow + x, cellIdx = zN + x, k = cellIdx * 4
+      const h = heights[i]
+      if (h > top) top = h
+      rgba[k] = h
+      rgba[k + 1] = volcanic[i]
+      const rd = roadDist[i]
+      rgba[k + 2] = rd
+      const nx = heights[i - 1] - heights[zRow]
+      const nz = heights[zmRow + x] - heights[zpRow + x]
+      const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
+      const halfScale = (0.5 / norm) * rangeM1
+      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
+      if (!smooth) {
+        excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
+        excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
+        excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
+      }
+    }
+    // Include seam column x = n so relief stays exact even on unsealed grids.
+    const seamColH = heights[zRow + n]
+    if (seamColH > top) top = seamColH
   }
-  for (let i = 0; i < excluded.length; i++) if (!excluded[i]) rgba[4 * i + 3] += MICRO_FLAG
+  // Include seam row z = n (row samples) so relief matches scanning all of data.heights.
+  for (let i = n * row, end = heights.length; i < end; i++) {
+    if (heights[i] > top) top = heights[i]
+  }
+  for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
   if (cavity) {
     const baked = bakeCavity(data)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
   }
-  return rgba
+  return { rgba, relief: top }
+}
+
+/**
+ * The terrain atlas: (height, volcanic mask, road distance, normal and flags) per cell. With
+ * `cavity` the second channel also carries the baked occlusion and cavity in its whole-number
+ * part (cavity.ts); the shader is told by ClipmapField.cavity. The other channels are the same
+ * either way.
+ */
+export function packClipmap(data: TerrainData, cavity = false): Float32Array {
+  return packClipmapWithRelief(data, cavity).rgba
+}
+
+export interface ClipmapUpdateOptions {
+  /** Defer `bakeCavity(data)` into `warmCavity()` / `ensureCavityBuilt()` (#151). Default `false`. */
+  deferCavity?: boolean
 }
 
 export class ClipmapField {
@@ -110,18 +171,39 @@ export class ClipmapField {
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
+  /** The world's highest relief over the sphere, metres, from the last update: the ease's floor needs it. */
+  relief = 0
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
+  /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
+  private microInGraph = false
+  private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
+  private _cavityPending = false
+  private revision = 0
+  private disposed = false
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
   }
-  update(data: TerrainData) {
+
+  /** True while cavity AO is wanted and deferred awaiting `warmCavity()` or `ensureCavityBuilt()`. */
+  get cavityPending(): boolean {
+    return this._cavityPending
+  }
+
+  update(data: TerrainData, options?: ClipmapUpdateOptions) {
+    if (this.disposed) return
     const n = data.resolution - 1
     if (this.atlas.image.width !== n) this.atlas.dispose()
     this.data = data
-    this.atlas.image = { data: packClipmap(data, this.cavity.value > 0.5), width: n, height: n }
+    this.revision++
+    const deferCavity = Boolean(options?.deferCavity)
+    const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
+    this._cavityPending = deferCavity
+    this.cavity.value = wantCavity ? 1 : 0
+    const packed = packClipmapWithRelief(data, wantCavity)
+    this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
     this.invPeriod.value = 1 / n
@@ -129,8 +211,38 @@ export class ClipmapField {
     this.cell.value = data.cell
     this.invCell.value = 1 / data.cell
     this.halfTile.value = data.cell * n * 0.5
+    this.relief = packed.relief
     this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
+  }
+
+  private applyCavityInPlace(): void {
+    const data = this.data
+    const rgba = this.atlas.image.data as Float32Array | null | undefined
+    if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
+    const baked = bakeCavity(data)
+    for (let i = 0; i < baked.ao.length; i++) {
+      rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
+    }
+    this._cavityPending = false
+    this.cavity.value = 1
+    this.revision++
+    this.atlas.needsUpdate = true
+  }
+
+  /** Synchronously bake and patch deferred cavity into the existing atlas if still pending. */
+  ensureCavityBuilt(): void {
+    if (!this._cavityPending || this.disposed) return
+    this.applyCavityInPlace()
+  }
+
+  /** Bake deferred cavity asynchronously during covered pipeline compilation and patch the atlas in place (#151). */
+  async warmCavity(yieldFrame?: (label: string) => Promise<void>): Promise<void> {
+    if (!this._cavityPending || this.disposed) return
+    const rev = this.revision
+    if (yieldFrame) await yieldFrame('Baking terrain cavity')
+    if (this.disposed || !this._cavityPending || this.revision !== rev) return
+    this.applyCavityInPlace()
   }
 
   /**
@@ -138,9 +250,60 @@ export class ClipmapField {
    * same call, so no frame reads one layout as the other. A texture upload, never a shader build.
    */
   setCavity(on: boolean): void {
-    if ((this.cavity.value > 0.5) === on) return
-    this.cavity.value = on ? 1 : 0
-    if (this.data) this.update(this.data)
+    if (this.disposed) return
+    if (!on) {
+      if (!this._cavityPending && this.cavity.value <= 0.5) return
+      if (this._cavityPending) {
+        this._cavityPending = false
+        this.cavity.value = 0
+        this.revision++
+        return
+      }
+      this._cavityPending = false
+      this.cavity.value = 0
+      this.revision++
+      if (this.data) this.update(this.data)
+      return
+    }
+    if (this.cavity.value > 0.5 && !this._cavityPending) return
+    if (this.data) {
+      this.applyCavityInPlace()
+      return
+    }
+    this._cavityPending = false
+    this.cavity.value = 1
+    this.revision++
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this._cavityPending = false
+    this.revision++
+    this.data = null
+    this.atlas.dispose()
+  }
+
+  /** Whether vertex micro-displacement is latched into the compiled clipmap vertex graph. */
+  hasMicro(): boolean {
+    return this.microInGraph || this.microGain.value > 0
+  }
+
+  /** Subscribe to one-way micro-displacement activation (e.g. player switches up to Ultra). */
+  onMicroEnable(listener: () => void): () => void {
+    this.microListeners.add(listener)
+    return () => { this.microListeners.delete(listener) }
+  }
+
+  /**
+   * Update vertex micro-displacement gain. When gain rises above 0 for the first time, latches
+   * micro-relief into the vertex graph and notifies attached terrain materials to rebuild once.
+   */
+  setMicroGain(gain: number): void {
+    this.microGain.value = gain
+    if (gain > 0 && !this.microInGraph) {
+      this.microInGraph = true
+      for (const fn of this.microListeners) fn()
+    }
   }
 
   nodes() {
@@ -281,7 +444,34 @@ export class ClipmapField {
     const nB = unpackNormal(unpackBits(b)).toVar()
     const nC = unpackNormal(unpackBits(c)).toVar()
     const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
-    const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying('vClipNormal')
+    // The planet's outline from above (#607): curve.ts draws what stands above the sphere lowered
+    // near the limb by y * (1 - w). A height scaled by (1 - w) has its slope scaled the same, so the
+    // normal follows; eased in over the first 2 m above the sphere so the kink at y 0 does not light
+    // as a seam. Uniform branch: at gain 0 (below the derived floor, and production) the normal is the
+    // shipped one.
+    // Omit micro-displacement and its analytical normal perturbation from vertex WGSL whenever
+    // microGain is 0 at build time (Mobile Minimal..Cinematic and Desktop Minimal..High); a one-way
+    // latch in setMicroGain rebuilds cleanly if the player later switches up to Ultra.
+    const raw = Fn((_: unknown[], _builder: unknown) => {
+      if (!this.microInGraph && this.microGain.value <= 0) return elevation
+      this.microInGraph = true
+      return elevation.add(micro.x)
+    })().toVar()
+    const shaded = Fn((_: unknown[], _builder: unknown) => {
+      if (!this.microInGraph && this.microGain.value <= 0) return baseNormal.normalize()
+      this.microInGraph = true
+      return baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize()
+    })().toVar()
+    const normal = Fn(() => {
+      const n = shaded.toVar()
+      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)), () => {
+        const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
+        const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
+        const k = float(1).sub(w.mul(smoothstep(0, 2, raw))).toVar()
+        n.assign(vec3(shaded.x.mul(k), shaded.y, shaded.z.mul(k)).normalize())
+      })
+      return n
+    })().toVarying('vClipNormal')
     // The baked cavity light rides the volcanic channel's whole-number part (cavity.ts). Each corner
     // is taken apart before the three are mixed: a mix of packed values means nothing. Off, the
     // channel is the plain mask, read exactly as it always was.
@@ -304,7 +494,7 @@ export class ClipmapField {
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
     return {
-      position: vec3(local.x, fetchAnchor.add(elevation).add(micro.x), local.y),
+      position: vec3(local.x, fetchAnchor.add(raw), local.y),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
@@ -314,6 +504,8 @@ export class ClipmapField {
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
+      hasMicro: () => this.hasMicro(),
+      onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }
   }
 }

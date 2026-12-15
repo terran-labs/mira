@@ -9,6 +9,7 @@ import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite} from '../../src/vehicles/effects/sprites'
 import {attachVehicleEffects,writeVehicleLamps} from '../../src/vehicles/effects'
 import {buggyHeadlights,HeadlightFade,headlightFadeIn,headlightFadeOut,headlightsEnabled} from '../../src/vehicles/effects/headlights'
+import {lightTwilightReadability} from '../../shared/previewParams'
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {qualityLevel} from '../../src/core/quality'
 import {params} from '../../shared/params'
@@ -156,9 +157,9 @@ describe('shared vehicle headlight fade', () => {
   expect(fade.sample(.01)).toBeUndefined()
  })
  it('shares the manual fade with spots, remote pools, cones and optics in a dark world', ({onTestFinished}) => {
-  const up=headlightFadeIn.value, down=headlightFadeOut.value, optics=headlampOptics.value, enabled=headlightsEnabled.value, cones=headlightCones.value
-  onTestFinished(()=>{headlightFadeIn.value=up;headlightFadeOut.value=down;headlampOptics.value=optics;headlightsEnabled.value=enabled;headlightCones.value=cones})
-  headlightFadeIn.value=.2;headlightFadeOut.value=.2;headlampOptics.value=1;headlightCones.value=1
+  const up=headlightFadeIn.value, down=headlightFadeOut.value, optics=headlampOptics.value, enabled=headlightsEnabled.value, cones=headlightCones.value, twilight=lightTwilightReadability.value
+  onTestFinished(()=>{headlightFadeIn.value=up;headlightFadeOut.value=down;headlampOptics.value=optics;headlightsEnabled.value=enabled;headlightCones.value=cones;lightTwilightReadability.value=twilight})
+  headlightFadeIn.value=.2;headlightFadeOut.value=.2;headlampOptics.value=1;headlightCones.value=1;lightTwilightReadability.value=0
   const s=scene(), own=stand(), remote=stand()
   let submerged=false, sheltered=false
   s.terrain.liquidKindAt=()=>submerged?'water':null
@@ -227,7 +228,10 @@ describe('buggy headlights',()=>{
   updateLights()
   headlightsEnabled.value=false;updateLights()
   expect(beams.every(beam=>beam.intensity===0)).toBe(true)
-  { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(0) }
+  expect(beams.every(beam=>beam.castShadow===false)).toBe(true)
+  // One-way session latch (#408): once attached, SpotLights stay in the scene at intensity 0
+  // so disabling headlights during gameplay/Auto drops never recompiles lit scene shaders.
+  { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(2) }
   headlightsEnabled.value=true;updateLights()
   { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(2) }
   // Both beams share the night strength, which follows the headlight setting (headlights.ts).
@@ -254,6 +258,45 @@ describe('buggy headlights',()=>{
   const s=scene(),v=stand(),dispose=attachVehicleEffects(s.game,s.terrain,v as unknown as Vehicle,{local:false})
   const beams:T.SpotLight[]=[];s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)beams.push(o)})
   expect(beams).toHaveLength(0);dispose()
+ })
+ it('latches headlights one-way per session: detached if never enabled, stays attached at intensity 0 once enabled',()=>{
+  headlightsEnabled.value=false
+  const s=scene(),v1=stand(),v2=stand()
+  s.game.scene.userData.headlightLevel=1
+  s.game.scene.add(v1.object,v2.object)
+  const spotsInScene=()=>{const out:T.SpotLight[]=[];s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)out.push(o)});return out}
+  const d1=attachVehicleEffects(s.game,s.terrain,v1 as unknown as Vehicle,{local:true})
+  try{
+   // Never enabled at start: zero SpotLights attached to scene (cold-entry savings).
+   s.world().update(1);s.game.scene.updateMatrixWorld()
+   expect(spotsInScene()).toHaveLength(0)
+   // Enable once: attaches and lights up.
+   headlightsEnabled.value=true
+   s.world().update(1);s.game.scene.updateMatrixWorld()
+   const latched=spotsInScene()
+   expect(latched).toHaveLength(2)
+   expect(latched.every(b=>b.intensity>0)).toBe(true)
+   // Disable during gameplay or covered sync: stays attached with intensity 0 and castShadow false.
+   headlightsEnabled.value=false
+   s.world().update(1);s.game.scene.updateMatrixWorld()
+   expect(spotsInScene()).toHaveLength(2)
+   expect(latched.every(b=>b.intensity===0&&!b.castShadow&&b.visible)).toBe(true)
+   ;(s.world() as unknown as {prepareClimb():void}).prepareClimb()
+   s.game.scene.updateMatrixWorld()
+   expect(spotsInScene()).toHaveLength(2)
+   expect(latched.every(b=>b.intensity===0&&!b.castShadow)).toBe(true)
+   // Vehicle swap on the same session while headlights are off keeps the latched rig attached at 0.
+   const d2=attachVehicleEffects(s.game,s.terrain,v2 as unknown as Vehicle,{local:true})
+   try{
+    d1()
+    s.world().update(1);s.game.scene.updateMatrixWorld()
+    const swapped=spotsInScene()
+    expect(swapped).toHaveLength(2)
+    expect(swapped.every(b=>b.intensity===0&&!b.castShadow)).toBe(true)
+   }finally{d2()}
+   // After final disposal, teardown detaches the rig cleanly.
+   expect(spotsInScene()).toHaveLength(0)
+  }finally{d1()}
  })
 })
 /** Drive a stand-in buggy 40 m along +X from x=180, shifting it back a tile at x=204 if asked. */
@@ -360,8 +403,8 @@ describe('independent headlight cones',()=>{
   return {kind,object,body:{translation:()=>({x,y:.5,z:0}),linvel:()=>({x:0,y:0,z:0})},prevPos:new T.Vector3(),currPos:new T.Vector3(),input:{x:0,y:0,z:0,brakes:false,special:false},colors:{accent:'#40c0ff'},wheelsGrounded:4,wingsOpen:false,landedThisStep:false,landingImpact:0,zorbed:false} as unknown as Vehicle
  }
  it('draws cones for player, bot and remote vehicles at Low quality even when Headlights is off',({onTestFinished})=>{
-  const initialHeadlights=headlightsEnabled.value,initialCones=headlightCones.value,initialQuality=qualityLevel.value
-  onTestFinished(()=>{headlightsEnabled.value=initialHeadlights;params.set(headlightCones.def.id,initialCones);qualityLevel.value=initialQuality})
+  const initialHeadlights=headlightsEnabled.value,initialCones=headlightCones.value,initialQuality=qualityLevel.value,initialTwilight=lightTwilightReadability.value
+  onTestFinished(()=>{headlightsEnabled.value=initialHeadlights;params.set(headlightCones.def.id,initialCones);qualityLevel.value=initialQuality;lightTwilightReadability.value=initialTwilight})
   headlightsEnabled.value=false;params.set(headlightCones.def.id,1);qualityLevel.value=1
   const s=scene()
   s.game.scene.userData.headlightLevel=1
@@ -379,8 +422,14 @@ describe('independent headlight cones',()=>{
    s.world().update(1)
    s.game.scene.updateMatrixWorld()
    expect(cones.visible).toBe(true)
-   expect(poolsCount(s)).toBe(0)
+   // Graduated #549 (light.twilightReadability = 1) adds 1 zero-SpotLight local ground pool at Low quality; 0 when off.
+   expect(poolsCount(s)).toBe(1)
    expect(collectBeams()).toHaveLength(0)
+   lightTwilightReadability.value=0
+   s.world().update(1)
+   expect(poolsCount(s)).toBe(0)
+   lightTwilightReadability.value=initialTwilight
+   s.world().update(1)
    cones.onBeforeRender({} as never,s.game.scene,s.game.camera,cones.geometry,cones.material as T.Material,s.game.scene as never)
    const m=new T.Matrix4()
    // Four vehicles * 2 front lamps = 8 cone slots; every vehicle draws non-zero cones.

@@ -25,6 +25,7 @@ describe('#499 Daydream HUD class lifecycle and CSS invariants', () => {
       hidden: false,
       textContent: '',
       dataset: {} as Record<string, string>,
+      classList: { toggle: vi.fn() },
       setAttribute: vi.fn(),
       focus: vi.fn(),
       querySelector: () => makeEl(),

@@ -154,7 +154,6 @@ describe('the dust devils system', () => {
 
   it('ships on by default and stays off on every world but Mars: nothing drawn, nothing prepared', () => {
     expect(weatherDustDevils.def.default).toBe(1)
-    expect(weatherDustDevils.def.betaDefault).toBeUndefined()
     for (const look of [0, 1, 2, 3, 4, 5, 6, 7, 8]) expect(dustDevilsActive(look, 1)).toBe(false)
     expect(dustDevilsActive(LOOK_MARS, 0)).toBe(false)
     const { devils } = make()

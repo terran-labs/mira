@@ -3,7 +3,7 @@
  *  - World-scoped params (`water.surfBreaks`, `water.surfHeight`) and Room replication
  *  - Deterministic Archipelago placement over deep channels, clear of spawn pads and shores
  *  - Exact CPU kinematics (`evalSurfField`, analytic derivatives, wrapping, shoaling, set envelope)
- *  - WGSL and GLSL `shaderScopeErrors` and `'sea'`/`'river'` single-pipeline parity
+ *  - WGSL and GLSL `shaderScopeErrors` and shared water shader code
  *  - Wave-face physics for Rey (hoverboard), Hovercraft, and Cybertruck (Boat Mode)
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -69,10 +69,9 @@ function fakePeer() {
 }
 
 describe('surf break parameters and Room server replication', () => {
-  it('registers world-scoped water.surfBreaks (betaDefault 1) and water.surfHeight and accepts Room updates', () => {
+  it('registers world-scoped water.surfBreaks (default 1) and water.surfHeight and accepts Room updates', () => {
     expect(waterSurfBreaks.def.scope).toBe('world')
-    expect(waterSurfBreaks.def.default).toBe(0)
-    expect(waterSurfBreaks.def.betaDefault).toBe(1)
+    expect(waterSurfBreaks.def.default).toBe(1)
     expect(waterSurfHeight.def.scope).toBe('world')
     expect(waterSurfHeight.def.default).toBe(6.5)
 
@@ -90,7 +89,7 @@ describe('surf break parameters and Room server replication', () => {
     }))
 
     const welcome = guest.sent.find((m) => m.type === 'welcome') as { params: Record<string, unknown> }
-    expect(welcome.params['water.surfBreaks']).toBe(1)
+    expect(welcome.params['water.surfBreaks'] ?? waterSurfBreaks.def.default).toBe(1)
     expect(welcome.params['water.surfHeight']).toBe(7.5)
     expect(room.snapshot().params['water.surfBreaks']).toBe(1)
     expect(room.snapshot().params['water.surfHeight']).toBe(7.5)
@@ -303,8 +302,8 @@ describe('surf break kinematics, wrapping, shoaling, and set envelope', () => {
   })
 })
 
-describe('WGSL & GLSL shader compilation and single-pipeline parity', () => {
-  it('compiles WaterSurface (sea & river identically), beyondSurfaceNode, and drawnSeaHeight cleanly in WGSL and GLSL', () => {
+describe('WGSL and GLSL water shaders', () => {
+  it('shares sea and river shader code without sharing their captured bindings', () => {
     const sea = createWaterSurface('sea')
     const river = createWaterSurface('river')
     const ground = { size: 200, heightAt: () => -20 }
@@ -320,6 +319,9 @@ describe('WGSL & GLSL shader compilation and single-pipeline parity', () => {
     const splitMesh = new THREE.Mesh(boxGeo, splitMat)
 
     try {
+      // The apron has the inland layout. The node builder must still bind each material’s mode
+      // and wave state separately, or the WebGL 2 river can disappear into the seabed.
+      expect(sea.material.customProgramCacheKey()).not.toBe(river.material.customProgramCacheKey())
       const seaWgsl = buildStages(seaMesh, THREE.WGSLNodeBuilder)
       const riverWgsl = buildStages(riverMesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(seaWgsl.vertex, seaWgsl.fragment, 'wgsl'), 'Sea WGSL').toEqual([])

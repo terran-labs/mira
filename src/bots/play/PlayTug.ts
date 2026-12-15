@@ -9,6 +9,7 @@
  */
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
+import { isSolarCapableCyber } from '../mind/Mind'
 import type { DriveGoal, Pilot } from '../pilot/types'
 import type { TowGear } from '../rescue/TowRescue'
 
@@ -37,14 +38,15 @@ export class PlayTug {
     if (this.phase === 'hook') {
       this.brake(input)
       if (this.gear.attachedTo(this.target)) this.set('reel')
-      else if (!this.gear.flying() && this.phaseTime > HOOK_WAIT_S) this.letGo()
+      else if (!this.gear.flying() && (this.phaseTime > 0.15 || this.phaseTime > HOOK_WAIT_S)) this.letGo()
       return
     }
     const b = this.bot.body.translation()
     if (this.phase === 'approach') {
       const t = this.target.body.translation()
-      // Come in from the pull side, a little way off, and match the person's pace.
-      this.goal.x = t.x + this.pull.x * 12; this.goal.z = t.z + this.pull.z * 12
+      // Come in from the pull side, a little way off (wide enough to clear Cyber Leviathan's solar canopy, #695).
+      const standOff = isSolarCapableCyber(this.target) ? 14.5 : 12
+      this.goal.x = t.x + this.pull.x * standOff; this.goal.z = t.z + this.pull.z * standOff
       const v = this.target.body.linvel()
       this.goal.speed = Math.max(6, Math.sqrt(v.x * v.x + v.z * v.z) + 4); this.goal.stopWithin = undefined
       this.pilot.drive(this.goal, input, dt)

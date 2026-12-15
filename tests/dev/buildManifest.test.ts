@@ -8,6 +8,7 @@ import { FIELD_SWITCHES } from '../../src/core/fieldSwitches'
 import { type PlaytestAction, buildManifest, issueURL, playtestURL } from '../../src/dev/theLab/buildManifest'
 import { exhibits } from '../../src/dev/theLab/catalog'
 import { sections } from '../../src/dev/theLab/routes'
+import { SPACE_BASE_DESIGN_IDS } from '../../src/dev/theLab/spaceBasesState'
 import { archetypes } from '../../src/dev/theLab/volcanoArchetypes'
 import { exhibits as vehicleExhibits } from '../../src/dev/vehicleLab/registry'
 import { SUB_SCHEMES } from '../../src/dev/vehicleLab/hoverSub/rig'
@@ -20,8 +21,8 @@ const original = params.snapshot('world')
 afterEach(() => params.applySnapshot(original, 'preset'))
 
 describe('In This Build', () => {
-  it('has the nineteen cards, each its own, each written for someone about to judge it', () => {
-    expect(buildManifest).toHaveLength(19)
+  it('has the twenty cards, each its own, each written for someone about to judge it', () => {
+    expect(buildManifest).toHaveLength(20)
     expect(new Set(buildManifest.map(f => f.id)).size).toBe(buildManifest.length)
     expect(new Set(buildManifest.map(f => f.title)).size).toBe(buildManifest.length)
     for (const f of buildManifest) {
@@ -57,6 +58,8 @@ describe('In This Build', () => {
         if (a.query.scheme) expect(SUB_SCHEMES.some(scheme => scheme.id === a.query.scheme), `${f.id}: ${a.query.scheme}`).toBe(true)
       } else if (a.section === 'Audio') {
         expect(SOUNDSCAPE_TARGETS).toContain(a.query.world ?? 'lobby')
+      } else if (a.section === 'Space Bases') {
+        expect(SPACE_BASE_DESIGN_IDS).toContain(a.query.archetype)
       } else {
         const exhibit = exhibits.find(exhibit => exhibit.id === a.query.item)
         expect(exhibit?.category).toBe(a.section === 'Effects' ? 'FX' : a.section)
@@ -69,7 +72,7 @@ describe('In This Build', () => {
   })
 
   it('keeps every section of the Void reachable', () => {
-    expect([...sections]).toEqual(['In This Build', 'Planets', 'Vehicles', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects'])
+    expect([...sections]).toEqual(['In This Build', 'Planets', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects'])
     for (const category of ['Vegetation', 'Creatures', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
     for (const id of ['hover-sub-morph', 'jet-headlights', 'buggy-headlights']) expect(vehicleExhibits.some(e => e.id === id), id).toBe(true)
   })

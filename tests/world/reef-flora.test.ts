@@ -10,6 +10,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { seaWake } from '../../src/world/terrain/seaWake'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { scenerySpringPhysics } from '../../shared/previewParams'
+import { plantChainContact } from '../../src/world/terrain/plantChain'
 import { sharedTerrain } from './sharedTerrain'
 import { waterPlantWake } from '../../shared/previewParams'
 // Issue 465's preview on, as the beta has it: what these hold is its behaviour.
@@ -28,10 +29,14 @@ let world: RAPIER.World
 let reef: BenthicReef
 let inside: Inside
 const springWas = scenerySpringPhysics.value
+const chainWas = plantChainContact.value
 
 beforeAll(async () => {
   await initPhysics()
   scenerySpringPhysics.value = 1
+  // The soft reef as it was before its jointed springs (issue 710, world.plantChain off): a drag
+  // and a shader bend. With them on, tests/world/plant-chain.test.ts holds the soft reef.
+  plantChainContact.value = 0
   applyPlanet('archipelago', 17)
   const data = sharedTerrain(17, currentTerrainSettings())
   world = createWorld(9.81)
@@ -43,6 +48,7 @@ afterAll(() => {
   world.free()
   seaWake.clear()
   scenerySpringPhysics.value = springWas
+  plantChainContact.value = chainWas
   applyPlanet('volcanic', 1)
 })
 
@@ -113,7 +119,9 @@ describe('reef flora (issue 465)', () => {
       reef.interact(body, 1 / 60)
       const v = body.linvel()
       expect(Number.isFinite(v.x + v.y + v.z)).toBe(true)
-      expect(v.y).toBe(v0.y)
+      // Graduated water.reefSpring (#533) applies gentle drag on vertical motion too, never lifting, sinking, or reversing it.
+      expect(v.y * v0.y).toBeGreaterThanOrEqual(0)
+      expect(Math.abs(v.y)).toBeLessThanOrEqual(Math.abs(v0.y) + 1e-9)
       expect(Math.hypot(v.x, v.z)).toBeLessThanOrEqual(Math.hypot(v0.x, v0.z) + 1e-9)
       // The same heading: a drag, not a shove.
       expect((v.x * start.z - v.z * start.x) / (Math.hypot(v.x, v.z) * Math.hypot(start.x, start.z))).toBeCloseTo(0, 5)

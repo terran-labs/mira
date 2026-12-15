@@ -4,6 +4,10 @@ import { round7 } from '../../src/vehicles/tankDesigns/round7'
 import { round8 } from '../../src/vehicles/tankDesigns/round8'
 import { round9 } from '../../src/vehicles/tankDesigns/round9'
 import { round10 } from '../../src/vehicles/tankDesigns/round10'
+import { designs as round4 } from '../../src/vehicles/tankDesigns/designs'
+import { round5 } from '../../src/vehicles/tankDesigns/round5'
+import { round6 } from '../../src/vehicles/tankDesigns/round6'
+import { makeMats } from '../../src/vehicles/tankDesigns/kit'
 import { ExpeditionTank, POD_TRAVEL } from '../../src/vehicles/tankDesigns/expeditionKit'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { roleOf } from '../../src/vehicles/skins/showroom'
@@ -98,5 +102,27 @@ describe('generated tanks', () => {
       expect(away / (away + toward)).toBeGreaterThan(.6)
     }
     tank.dispose()
+  })
+
+  it('skips shadow casting on decorative tank study details while keeping hulls and tracks casting', () => {
+    for (const design of [round6[0], round5[2], round5[4], round4[1], round4[4]]) {
+      const mats = makeMats(design.color, design.accent)
+      const root = design.build(mats)
+      let casters = 0, skipped = 0
+      root.traverse(o => {
+        if (!(o instanceof T.Mesh)) return
+        if (o.castShadow) {
+          casters++
+          expect((o.material as T.Material).transparent).toBe(false)
+          expect(o.geometry.type).not.toBe('TorusGeometry')
+          expect(o.geometry.type).not.toBe('ConeGeometry')
+        } else {
+          skipped++
+        }
+      })
+      // Structural hull, fenders, and tracks still cast shadows; decorative rings, dimples, cones, and dishes do not.
+      expect(casters).toBeGreaterThanOrEqual(40)
+      expect(skipped).toBeGreaterThanOrEqual(190)
+    }
   })
 })

@@ -130,16 +130,9 @@ function amount(value: number | undefined | null, minimum: number, maximum: numb
     ? String(Number(value.toFixed(precision))) : unavailable
 }
 
-/** A read-only summary of the active values for parameters previewed on beta. */
+/** Beta and production share identical defaults (#680), so no separate beta-only preview overrides exist. */
 export function betaPreviewSummary(): string | undefined {
-  if (channel() !== 'beta') return undefined
-  let out = ''
-  for (const { def, value } of params.all()) {
-    if (def.betaDefault === undefined) continue
-    if (out) out += ' · '
-    out += `${def.label} = ${typeof value === 'boolean' ? (value ? 'On' : 'Off') : value}`
-  }
-  return out || 'None'
+  return channel() === 'beta' ? 'None' : undefined
 }
 
 type PixelSize = { readonly width: number; readonly height: number }
@@ -188,6 +181,9 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null, renderSi
     `Renderer: ${backend}; reason: ${rendererReason(environment)}`,
     `Adapter: ${safeAdapter(environment)}; max texture dimension: ${amount(environment?.maxTextureSize, 1, 131072)}`,
   ]
+  // Seasons (#602): off by default; named when on, since they move the sun at a fixed hour.
+  const yearDays = Number(params.get('sun.yearDays')?.value ?? 0)
+  if (yearDays > 0) lines.push(`Seasons: on, a year of ${Math.round(yearDays)} game days (sun.yearDays)`)
   const previews = betaPreviewSummary()
   if (previews !== undefined) lines.push(`In preview on beta: ${previews}`)
   if (environment?.deviceLost) lines.push('Graphics device or context loss recorded')

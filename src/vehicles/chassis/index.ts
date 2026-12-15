@@ -4,6 +4,7 @@
  * does and why; none of them touches the physics world or the scene.
  */
 export * from './WheelSuspension'
+export * from './WheelContact'
 export * from './BrushDrivetrain'
 export * from './SteeringRig'
 export * from './ThrusterPack'

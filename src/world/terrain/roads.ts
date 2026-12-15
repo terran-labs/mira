@@ -27,7 +27,7 @@ import {
   FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
-import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
+import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
@@ -386,6 +386,7 @@ interface RoadBox {
   segCount: number
   chunks: Float64Array
   segs: Float64Array
+  segLen2: Float64Array
 }
 
 function makeRoadBox(road: Road): RoadBox {
@@ -393,6 +394,7 @@ function makeRoadBox(road: Road): RoadBox {
   const ptsLen = pts.length
   const segCount = Math.max(0, road.closed ? ptsLen : ptsLen - 1)
   const segs = new Float64Array(segCount * 8)
+  const segLen2 = new Float64Array(segCount)
   const chunkCount = Math.ceil(segCount / ROAD_BOX_CHUNK)
   const chunks = new Float64Array(chunkCount * 4)
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
@@ -406,6 +408,7 @@ function makeRoadBox(road: Road): RoadBox {
     if (sMaxX > maxX) maxX = sMaxX
     if (sMinZ < minZ) minZ = sMinZ
     if (sMaxZ > maxZ) maxZ = sMaxZ
+    const dx = bx - ax, dz = bz - az
     const o = s << 3
     segs[o] = sMinX
     segs[o + 1] = sMaxX
@@ -413,8 +416,9 @@ function makeRoadBox(road: Road): RoadBox {
     segs[o + 3] = sMaxZ
     segs[o + 4] = ax
     segs[o + 5] = az
-    segs[o + 6] = bx - ax
-    segs[o + 7] = bz - az
+    segs[o + 6] = dx
+    segs[o + 7] = dz
+    segLen2[s] = dx * dx + dz * dz
   }
   for (let c = 0; c < chunkCount; c++) {
     const start = c * ROAD_BOX_CHUNK
@@ -433,37 +437,42 @@ function makeRoadBox(road: Road): RoadBox {
     chunks[co + 2] = cMinZ
     chunks[co + 3] = cMaxZ
   }
-  return { road, minX, maxX, minZ, maxZ, segCount, chunks, segs }
+  return { road, minX, maxX, minZ, maxZ, segCount, chunks, segs, segLen2 }
+}
+
+function pointNearBox(b: RoadBox, x: number, z: number, dist: number, pad: number, r2: number): boolean {
+  if (x < b.minX - dist || x > b.maxX + dist || z < b.minZ - dist || z > b.maxZ + dist) return false
+  const chunks = b.chunks, segs = b.segs, segLen2 = b.segLen2, segCount = b.segCount
+  const chunkCount = chunks.length >> 2
+  for (let c = 0; c < chunkCount; c++) {
+    const co = c << 2
+    if (x < chunks[co] - pad || x > chunks[co + 1] + pad || z < chunks[co + 2] - pad || z > chunks[co + 3] + pad) continue
+    const start = c << 4
+    const end = start + ROAD_BOX_CHUNK < segCount ? start + ROAD_BOX_CHUNK : segCount
+    for (let s = start; s < end; s++) {
+      const o = s << 3
+      if (x < segs[o] - pad || x > segs[o + 1] + pad || z < segs[o + 2] - pad || z > segs[o + 3] + pad) continue
+      const ax = segs[o + 4], az = segs[o + 5], dx = segs[o + 6], dz = segs[o + 7]
+      const len2 = segLen2[s]
+      let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
+      t = t < 0 ? 0 : t > 1 ? 1 : t
+      const px = ax + dx * t - x
+      const pz = az + dz * t - z
+      const d2 = px * px + pz * pz
+      if (d2 <= r2 && Math.sqrt(d2) < dist) return true
+    }
+  }
+  return false
 }
 
 function pointNearBoxes(boxes: readonly RoadBox[], x: number, z: number, dist: number, ignoreA?: Road, ignoreB?: Road): boolean {
-  if (!(dist > 0)) return false
+  if (!(dist > 0) || boxes.length === 0) return false
   const pad = dist + 1e-6
   const r2 = dist * dist * (1 + 1e-12)
   for (let bi = 0; bi < boxes.length; bi++) {
     const b = boxes[bi]
     if (b.road === ignoreA || b.road === ignoreB) continue
-    if (x < b.minX - dist || x > b.maxX + dist || z < b.minZ - dist || z > b.maxZ + dist) continue
-    const chunks = b.chunks, segs = b.segs, segCount = b.segCount
-    const chunkCount = chunks.length >> 2
-    for (let c = 0; c < chunkCount; c++) {
-      const co = c << 2
-      if (x < chunks[co] - pad || x > chunks[co + 1] + pad || z < chunks[co + 2] - pad || z > chunks[co + 3] + pad) continue
-      const start = c << 4
-      const end = start + ROAD_BOX_CHUNK < segCount ? start + ROAD_BOX_CHUNK : segCount
-      for (let s = start; s < end; s++) {
-        const o = s << 3
-        if (x < segs[o] - pad || x > segs[o + 1] + pad || z < segs[o + 2] - pad || z > segs[o + 3] + pad) continue
-        const ax = segs[o + 4], az = segs[o + 5], dx = segs[o + 6], dz = segs[o + 7]
-        const len2 = dx * dx + dz * dz
-        let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
-        t = t < 0 ? 0 : t > 1 ? 1 : t
-        const px = ax + dx * t - x
-        const pz = az + dz * t - z
-        const d2 = px * px + pz * pz
-        if (d2 <= r2 && Math.sqrt(d2) < dist) return true
-      }
-    }
+    if (pointNearBox(b, x, z, dist, pad, r2)) return true
   }
   return false
 }
@@ -579,6 +588,15 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
   const dirZ = new Float64Array(11)
   const [gentleC, gentleS] = TURN_GENTLE
   const [hairpinC, hairpinS] = TURN_HAIRPIN
+  // Upper bound on footRadius() since |perlin()| <= 1 and gentleStretch >= 0: lets outer-hill probes skip perlin().
+  const maxFootR = v.radius * (1 + v.gentleStretch) * (FOOT_RING + 0.12) + 14
+  const stepBoxes: RoadBox[] = []
+  const stepBoxDist = 40 + STEP + 0.01
+  const stepBoxPad = stepBoxDist + 1e-6
+  const stepBoxR2 = stepBoxDist * stepBoxDist * (1 + 1e-12)
+  const spawnBroadR2 = sq(SPAWN_BLEND_RADIUS + 42)
+  const footBroadR2 = sq(maxFootR + 41 + STEP)
+  const footHairpinBroadR2 = sq(maxFootR + 21 + STEP)
 
   const traceRoute = (
     anchorA: { pt: RoadPoint; roadRef: Road },
@@ -588,14 +606,23 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     const start = anchorA.pt
     const goal = anchorB.pt
     const points: RoadPoint[] = [{ x: start.x, y: start.y, z: start.z }]
+    let selfMinX = Infinity, selfMaxX = -Infinity, selfMinZ = Infinity, selfMaxZ = -Infinity
     let [hx, hz] = normalize2(waypoint.x - start.x, waypoint.z - start.z)
     let px = start.x
     let pz = start.z
     let curY = start.y
+    let gCur = s.heightAt(px, pz)
     let phase: 0 | 1 = 0
     let divSteps = 0
 
     for (let step = 0; step < 260; step++) {
+      if (points.length > 16) {
+        const ep = points[points.length - 17]
+        if (ep.x < selfMinX) selfMinX = ep.x
+        if (ep.x > selfMaxX) selfMaxX = ep.x
+        if (ep.z < selfMinZ) selfMinZ = ep.z
+        if (ep.z > selfMaxZ) selfMaxZ = ep.z
+      }
       const tx = phase === 0 ? waypoint.x : goal.x
       const tz = phase === 0 ? waypoint.z : goal.z
       const toX = tx - px
@@ -624,11 +651,27 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       writeTurn(dirX, dirZ, 8, gx, gz, C96, -S96)
       writeTurn(dirX, dirZ, 9, gx, gz, C120, S120)
       writeTurn(dirX, dirZ, 10, gx, gz, C120, -S120)
-      const gCur = s.heightAt(px, pz)
       const valley = perlin(px / 170, pz / 170, data.seed)
       const useHairpin = distTarget < 72 && phase === 1
       const tc = useHairpin ? hairpinC : gentleC
       const ts = useHairpin ? hairpinS : gentleS
+
+      // Pre-filter step-local road boxes, spawn proximity, foot-ring proximity, and self-crossing
+      // once per step instead of repeating across up to 22 direction probes (#151).
+      stepBoxes.length = 0
+      for (let bi = 0; bi < allBoxes.length; bi++) {
+        const b = allBoxes[bi]
+        if (pointNearBox(b, px, pz, stepBoxDist, stepBoxPad, stepBoxR2)) stepBoxes.push(b)
+      }
+      let stepNearSpawn = false
+      for (let si = 0; si < L.routeAnchors.length; si++) {
+        const sp = L.routeAnchors[si]
+        if (sq(px - sp.x) + sq(pz - sp.z) < spawnBroadR2) { stepNearSpawn = true; break }
+      }
+      const pDistVolcSq = sq(px - v.x) + sq(pz - v.z)
+      const stepCheckFoot = pDistVolcSq < footBroadR2
+      const stepCheckFootHairpin = pDistVolcSq < footHairpinBroadR2
+      const stepCheckSelf = points.length > 16 && px >= selfMinX - 48 && px <= selfMaxX + 48 && pz >= selfMinZ - 48 && pz <= selfMaxZ + 48
 
       let bestScore = -Infinity
       let bestHx = 0
@@ -684,42 +727,55 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const dASq = sq(nx - start.x) + sq(nz - start.z)
         const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
         const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
-        if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
+        if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
           if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
           continue
         }
 
         // Avoid crossing earlier segments of this same route before costlier noise/polyline checks.
         let selfClose = false
-        for (let j = 0; j < points.length - 16; j++) {
-          if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
+        if (stepCheckSelf) {
+          for (let j = 0; j < points.length - 16; j++) {
+            if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
+          }
         }
         if (selfClose) {
           if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
           continue
         }
 
-        const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
-        const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
-        if (nr < fR + (nearEnd ? -2 : 20)) {
-          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
-          continue
-        }
-
-        const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
-        const skipB = nearEnd ? foot : undefined
-        if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) {
-          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
-          continue
+        let fR = 0
+        let needFootPen = false
+        if (stepCheckFoot) {
+          const nrSq = sq(nx - v.x) + sq(nz - v.z)
+          if (nrSq < sq(maxFootR + 41)) {
+            const nr = Math.sqrt(nrSq)
+            fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
+            if (nr < fR + (nearEnd ? -2 : 20)) {
+              if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+              continue
+            }
+            needFootPen = true
+          }
         }
 
         const nh = s.heightAt(nx, nz)
         const lh = s.heightAt(lx, lz)
-        const fh = Math.abs(fx) <= half - 20 && Math.abs(fz) <= half - 20 ? s.heightAt(fx, fz) : lh
         if (!dry && (nh < 2.6 || lh < 2.6)) {
           if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
           continue
         }
+
+        if (stepBoxes.length > 0) {
+          const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
+          const skipB = nearEnd ? foot : undefined
+          if (pointNearBoxes(stepBoxes, nx, nz, 40, skipA, skipB)) {
+            if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+            continue
+          }
+        }
+
+        const fh = Math.abs(fx) <= half - 20 && Math.abs(fz) <= half - 20 ? s.heightAt(fx, fz) : lh
 
         const dh1 = Math.abs(lh - curY)
         const dh2 = Math.abs(fh - curY)
@@ -727,9 +783,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const excess2 = dh2 > 44 * TRACE_HILL_GRADE ? dh2 - 44 * TRACE_HILL_GRADE : 0
         const wallPen = (dh1 > 24 ? 140 + (dh1 - 24) * 5 : 0) + (dh2 > 34 ? 80 + (dh2 - 34) * 3 : 0)
         const stepSteep = Math.abs(gCur - nh) > 4 ? 30 : 0
-        const spawnPen = clearOfSpawns(lx, lz, 22) ? 0 : 14
-        const fLim = fR + 24
-        const footPen = sq(lx - v.x) + sq(lz - v.z) < fLim * fLim ? 14 : 0
+        const spawnPen = stepNearSpawn && !clearOfSpawns(lx, lz, 22) ? 14 : 0
+        const footPen = needFootPen && sq(lx - v.x) + sq(lz - v.z) < sq(fR + 24) ? 14 : 0
         const goalAlign = cdx * gx + cdz * gz
         const smoothAlign = nhx * hx + nhz * hz
         const elevBonus = Math.min(70, Math.max(0, lh - SPAWN_LEVEL)) * valley * 0.2
@@ -787,35 +842,44 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
           const dASq = sq(nx - start.x) + sq(nz - start.z)
           const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
           const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
-          if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
+          if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
             if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
             continue
           }
           let selfClose = false
-          for (let j = 0; j < points.length - 16; j++) {
-            if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
+          if (stepCheckSelf) {
+            for (let j = 0; j < points.length - 16; j++) {
+              if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
+            }
           }
           if (selfClose) {
             if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
             continue
           }
-          const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
-          const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
-          if (nr < fR + (nearEnd ? -2 : 20)) {
-            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
-            continue
-          }
-          const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
-          const skipB = nearEnd ? foot : undefined
-          if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) {
-            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
-            continue
+          if (stepCheckFootHairpin) {
+            const nrSq = sq(nx - v.x) + sq(nz - v.z)
+            if (nrSq < sq(maxFootR + 21)) {
+              const nr = Math.sqrt(nrSq)
+              const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
+              if (nr < fR + (nearEnd ? -2 : 20)) {
+                if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+                continue
+              }
+            }
           }
           const nh = s.heightAt(nx, nz)
           const lh = s.heightAt(lx, lz)
           if (!dry && (nh < 2.6 || lh < 2.6)) {
             if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
             continue
+          }
+          if (stepBoxes.length > 0) {
+            const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
+            const skipB = nearEnd ? foot : undefined
+            if (pointNearBoxes(stepBoxes, nx, nz, 40, skipA, skipB)) {
+              if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+              continue
+            }
           }
           const dh1 = Math.abs(lh - curY)
           const wallPen = dh1 > 24 ? 140 + (dh1 - 24) * 5 : 0
@@ -839,6 +903,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       px = bestNx
       pz = bestNz
       const gHere = s.heightAt(px, pz)
+      gCur = gHere
       const stepLim = 0.17 * STEP
       const diff = gHere - curY
       curY += diff > stepLim ? stepLim : diff < -stepLim ? -stepLim : diff
@@ -1050,17 +1115,56 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 /** Level the ground under every road and record the distance field for road paint. */
 export function flattenRoads(data: TerrainData, roads: readonly Road[]): void {
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  const r2 = reach * reach
   const best = data.roadDist
   const target = new Float32Array(best.length)
-  for (const road of roads) {
+  const n = data.resolution
+  const c = data.cell
+  const half = data.size / 2
+  const nMax = n - 1
+  for (let ri = 0; ri < roads.length; ri++) {
+    const road = roads[ri]
     const pts = road.points
-    visitNearPolyline(data, pts, road.closed, reach, (i, d, seg, t) => {
-      if (d >= best[i]) return
-      best[i] = d
-      const a = pts[seg]
-      const b = pts[(seg + 1) % pts.length]
-      target[i] = a.y + (b.y - a.y) * t
-    })
+    const ptsLen = pts.length
+    const segs = road.closed ? ptsLen : ptsLen - 1
+    for (let s = 0; s < segs; s++) {
+      const a = pts[s]
+      const bPt = pts[s + 1 < ptsLen ? s + 1 : 0]
+      const ax = a.x, az = a.z, bx = bPt.x, bz = bPt.z
+      const ay = a.y, dy = bPt.y - ay
+      const minXRaw = Math.floor(((ax < bx ? ax : bx) - reach + half) / c)
+      const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + reach + half) / c)
+      const minZRaw = Math.floor(((az < bz ? az : bz) - reach + half) / c)
+      const maxZRaw = Math.ceil(((az > bz ? az : bz) + reach + half) / c)
+      const minX = minXRaw > 0 ? minXRaw : 0
+      const maxX = maxXRaw < nMax ? maxXRaw : nMax
+      const minZ = minZRaw > 0 ? minZRaw : 0
+      const maxZ = maxZRaw < nMax ? maxZRaw : nMax
+      const dx = bx - ax, dz = bz - az
+      const len2 = dx * dx + dz * dz
+      const hasLen = len2 > 0
+      for (let iz = minZ; iz <= maxZ; iz++) {
+        const z = -half + iz * c
+        const zDot = (z - az) * dz
+        const izRow = iz * n
+        for (let ix = minX; ix <= maxX; ix++) {
+          const x = -half + ix * c
+          let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          const px = ax + dx * t - x
+          const pz = az + dz * t - z
+          const d2 = px * px + pz * pz
+          if (d2 > r2) continue
+          const idx = izRow + ix
+          const cur = best[idx]
+          if (cur < reach && d2 > cur * cur * 1.000001) continue
+          const d = Math.sqrt(d2)
+          if (d >= cur) continue
+          best[idx] = d
+          target[idx] = ay + dy * t
+        }
+      }
+    }
   }
   const h = data.heights
   for (let i = 0; i < h.length; i++) {
@@ -1289,23 +1393,77 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
  * where the natural slope would otherwise leave a near-vertical wall. */
 function gradeMassifBanks(data: TerrainData): void {
   const reach = Math.min(60, data.layout.volcano.radius * 0.2)
+  const r2 = reach * reach
   const best = data.roadDist
   const grade = new Float32Array(best.length)
-  for (const road of data.roads) {
+  const touched = new Int32Array(best.length)
+  let touchedCount = 0
+  const n = data.resolution
+  const c = data.cell
+  const invC = 1 / c
+  const half = data.size / 2
+  const nMax = n - 1
+  for (let ri = 0; ri < data.roads.length; ri++) {
+    const road = data.roads[ri]
     if (road.kind !== 'volcano' && road.kind !== 'rim') continue
-    visitNearPolyline(data, road.points, false, reach, (i, d, seg, t) => {
-      if (d >= best[i]) return
-      best[i] = d
-      const a = road.points[seg], b = road.points[seg + 1]
-      grade[i] = a.y + t * (b.y - a.y)
-    })
+    const pts = road.points
+    const segs = pts.length - 1
+    for (let s = 0; s < segs; s++) {
+      const a = pts[s], bPt = pts[s + 1]
+      const ax = a.x, az = a.z, bx = bPt.x, bz = bPt.z
+      const ay = a.y, dy = bPt.y - ay
+      const sMinX = ax < bx ? ax : bx, sMaxX = ax > bx ? ax : bx
+      const sMinZ = az < bz ? az : bz, sMaxZ = az > bz ? az : bz
+      const minZRaw = Math.floor((sMinZ - reach + half) * invC)
+      const maxZRaw = Math.ceil((sMaxZ + reach + half) * invC)
+      const minZ = minZRaw > 0 ? minZRaw : 0
+      const maxZ = maxZRaw < nMax ? maxZRaw : nMax
+      const dx = bx - ax, dz = bz - az
+      const len2 = dx * dx + dz * dz
+      const hasLen = len2 > 0
+      for (let iz = minZ; iz <= maxZ; iz++) {
+        const z = -half + iz * c
+        const dzMin = z < sMinZ ? sMinZ - z : z > sMaxZ ? z - sMaxZ : 0
+        let xSpan = reach
+        if (dzMin > 0) {
+          const rem2 = r2 - dzMin * dzMin
+          if (rem2 < 0) continue
+          xSpan = Math.sqrt(rem2) + 1e-6
+        }
+        const minXRaw = Math.floor((sMinX - xSpan + half) * invC)
+        const maxXRaw = Math.ceil((sMaxX + xSpan + half) * invC)
+        const minX = minXRaw > 0 ? minXRaw : 0
+        const maxX = maxXRaw < nMax ? maxXRaw : nMax
+        const zDot = (z - az) * dz
+        const izRow = iz * n
+        for (let ix = minX; ix <= maxX; ix++) {
+          const x = -half + ix * c
+          let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          const px = ax + dx * t - x
+          const pz = az + dz * t - z
+          const d2 = px * px + pz * pz
+          if (d2 > r2) continue
+          const idx = izRow + ix
+          const cur = best[idx]
+          if (cur < reach && d2 > cur * cur * 1.000001) continue
+          const d = Math.sqrt(d2)
+          if (d >= cur) continue
+          if (cur >= reach) touched[touchedCount++] = idx
+          best[idx] = d
+          grade[idx] = ay + t * dy
+        }
+      }
+    }
   }
-  for (let i = 0; i < best.length; i++) {
-    if (best[i] >= reach) continue
-    const bankHeight = Math.max(0, best[i] - ROAD_FLAT_HALF) * 0.78
-    const h = data.heights[i]
+  const hArr = data.heights
+  for (let ti = 0; ti < touchedCount; ti++) {
+    const i = touched[ti]
+    const b = best[i]
+    const bankHeight = Math.max(0, b - ROAD_FLAT_HALF) * 0.78
+    const h = hArr[i]
     const target = Math.max(grade[i] - bankHeight, Math.min(grade[i] + bankHeight, h))
-    data.heights[i] = h + (target - h) * smoothstep(reach, reach * 0.6, best[i])
+    hArr[i] = h + (target - h) * smoothstep(reach, reach * 0.6, b)
     best[i] = ROAD_DIST_CAP
   }
 }

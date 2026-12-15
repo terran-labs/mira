@@ -106,3 +106,47 @@ export function steerRig(steer: number, crab: number, speed: number, wheelbase: 
 export function wheelYaw(isFront: boolean, steerShare: number, rig: SteerOut): number {
   return (isFront ? rig.front : rig.rear * steerShare) + rig.same
 }
+
+/**
+ * Physical steering-rack actuator smoothing (#674): every wheel's steering yaw eases smoothly
+ * toward its target angle with an exponential response bounded by a physical slew-rate ceiling,
+ * keeping active steering rapid and crisp while preventing single-frame snaps on mode changes
+ * (brake tight-lock toggle, airborne 4WS transition, speed thresholds, or crab-walk toggle).
+ */
+export interface WheelSteerSmoothTune {
+  /** Exponential response time constant (s). */
+  tau: number
+  /** Maximum steering rack angular slew rate (rad/s). */
+  maxRateRad: number
+}
+
+export const DEFAULT_WHEEL_STEER_SMOOTH: Readonly<WheelSteerSmoothTune> = {
+  tau: 0.055,
+  maxRateRad: 4.2,
+}
+
+/**
+ * Advance a wheel or axle steering yaw (rad) smoothly toward `target` over `dt` seconds.
+ * Guaranteed monotonic (zero overshoot) and bounded to `<= tune.maxRateRad * dt` per step.
+ */
+export function smoothWheelSteer(
+  current: number,
+  target: number,
+  dt: number,
+  tune: WheelSteerSmoothTune = DEFAULT_WHEEL_STEER_SMOOTH,
+): number {
+  const cur = Number.isFinite(current) ? current : 0
+  const tgt = Number.isFinite(target) ? target : 0
+  if (!(dt > 0) || !Number.isFinite(dt)) return cur
+  const delta = tgt - cur
+  if (Math.abs(delta) < 1e-6) return tgt + 0
+  const alpha = tune.tau > 0 ? 1 - Math.exp(-dt / tune.tau) : 1
+  let step = delta * alpha
+  if (tune.maxRateRad > 0 && Number.isFinite(tune.maxRateRad)) {
+    const maxStep = tune.maxRateRad * dt
+    if (step > maxStep) step = maxStep
+    else if (step < -maxStep) step = -maxStep
+  }
+  const next = cur + step
+  return Math.abs(tgt - next) < 1e-6 ? tgt + 0 : next + 0
+}

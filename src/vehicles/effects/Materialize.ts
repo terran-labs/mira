@@ -60,8 +60,10 @@ import {REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
 import {graphicsLevel,legacyTier,levelNumber,type QualityLevel} from '../../core/quality'
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
-import type {Sprite} from './sprites'
-import {materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress} from './materializeParams'
+import {additiveFxPoolMeta,type PooledSpriteMeta,type Sprite} from './sprites'
+import {WORLD_ENTRY_HOVER_SHARE,materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress,worldEntryHover} from './materializeParams'
+export {WORLD_ENTRY_HOVER_SHARE,worldEntryHover}
+import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {ArrivalLook, ArrivalMaterials} from './arrivalLook'
 import {registerAcrossWater,unregisterAcrossWater} from '../../world/water/acrossSurface'
 
@@ -197,7 +199,7 @@ export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'li
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 /** A soft round puff, white in its body and pale blue at its frayed rim. */
-const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number,_unit?:N,pLen?:N)=>{
+const cloudSprite:Sprite & { pooledSprite?: PooledSpriteMeta }=(p:N,seed:N,age:N,octaves:number,_unit?:N,pLen?:N)=>{
   // ParticleBatch already guards pLenSq < 1.0 and passes pLen = sqrt(pLenSq): reuse pLen to skip
   // a redundant dot, branch, and sqrt on every cloud particle fragment.
   const dist:N = pLen ?? p.length()
@@ -215,6 +217,7 @@ const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number,_unit?:N,pLen?:N)=>{
   })()
   return {rgb,alpha:body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)}
 }
+cloudSprite.pooledSprite = additiveFxPoolMeta(1)
 /** Height the vehicle's origin rests at above the surface, as Vehicle.heightAboveSurface reads it. */
 export function restHeight(vehicle:Vehicle):number {
   return vehicle.kind in REST_HEIGHT?vehicle.restHeight():.7
@@ -226,6 +229,21 @@ export function headingOf(rotation:{x:number;y:number;z:number;w:number}):number
   forward.set(0,0,-1).applyQuaternion(q)
   if(forward.x*forward.x+forward.z*forward.z<1e-4)forward.set(0,1,0).applyQuaternion(q).negate()
   return Math.atan2(-forward.x,-forward.z)
+}
+
+/**
+ * Options for a player's world-entry materialization (#668): staged while the camera descends,
+ * hovering above the materialization point so the vehicle drops and bounces lightly on release,
+ * and stacking above any occupant if another player already sits on the pad.
+ */
+export function worldEntryMaterializeOptions(heading?:number):MaterializeOptions {
+  const options:MaterializeOptions={
+    stagedArrival:true,
+    hover:worldEntryHover(),
+    stack:true,
+  }
+  if(heading!==undefined&&Number.isFinite(heading))options.heading=heading
+  return options
 }
 
 export class Materialize implements System {
@@ -598,7 +616,8 @@ export class Materialize implements System {
 
   /** The vehicle's body and accent colours, linear, into the scratch colours. */
   private colorsOf(vehicle:Vehicle):void {
-    bodyTint.set(vehicle.colors.body);accentTint.set(vehicle.colors.accent)
+    bodyTint.set(vehicle.colors.body)
+    accentTint.set(fxLuminousEnergy.value > 0 ? vehicle.energyTint() : vehicle.colors.accent)
   }
 
   dispose():void {

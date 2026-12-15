@@ -128,7 +128,7 @@ describe('vegetation', () => {
   it('measures closeness to rivers and pools, falling to nothing far away', () => {
     const data = generateTerrain(3, defaultTerrainSettings())
     const sampler = new HeightSampler(data)
-    const pool = data.lava.pools[0]
+    const pool = data.lava.pools[0] ?? data.lava.lake!
     expect(flowAt(sampler, pool.x + pool.radius, pool.z, 100)).toBeCloseTo(1, 5)
     const r = data.lava.rivers[0]
     const m = r.points[Math.floor(r.points.length / 2)]

@@ -160,7 +160,7 @@ const planeAt = uniform(planeAtVal).setGroup(renderGroup).onRenderUpdate(() => p
 /** The surface's rise per metre along x and z at the lens. */
 const planeSlope = uniform(planeSlopeVal).setGroup(renderGroup).onRenderUpdate(() => planeSlopeVal.set(planeState.slopeX, planeState.slopeZ))
 /** 0 while the lens's liquid is lava: the water surface's underside must not follow it. */
-const lensWater = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (planeState.on ? planeState.water : 1))
+const lensWater = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (planeState.on ? planeState.water : (seaState.lava ? 0 : 1)))
 const refreshNear = () => { near = planeState.on ? 1 : seaNear }
 
 const seaState = {
@@ -169,6 +169,7 @@ const seaState = {
   lensDepth: 0,
   cell: 1,
   near: false,
+  lava: false,
   camX: 0,
   camZ: 0,
   compKx: new Float64Array(SEA_COMPONENTS),
@@ -189,6 +190,9 @@ let bakedRev = -1
 let bakedCamX = NaN
 let bakedCamZ = NaN
 let bakedNear = NaN
+let bakedAspect = NaN
+let bakedFov = NaN
+let bakedLava = false
 let bakedDetail = false
 let bakedWaveVisual = NaN
 let bakedSurfBreaks = NaN
@@ -220,51 +224,61 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   const camX = cam.position.x
   const camZ = cam.position.z
   const nearDist = Math.max(1e-4, cam.near ?? 0.5)
+  const aspect = cam.aspect || 1
+  const fov = cam.fov ?? 60
   const detail = waterDetail.value
   const waveVisual = waterWaveVisual.value
   const surfOn = waterSurfBreaks.value
   const surfH = waterSurfHeight.value
   const surfScale = waveScale()
   const lensDepth = seaState.lensDepth
+  const isLava = seaState.lava
   if (fid === bakedFrame && t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
-    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
-    && detail === bakedDetail && waveVisual === bakedWaveVisual
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov
+    && isLava === bakedLava && detail === bakedDetail && waveVisual === bakedWaveVisual
     && surfOn === bakedSurfBreaks && surfH === bakedSurfHeight && surfScale === bakedSurfScale && lensDepth === bakedLensDepth) return
-  const snap = currentSeaDetailSnapshot(t)
-  const phase0 = snap.phases[0] ?? 0
+  const snap = isLava ? null : currentSeaDetailSnapshot(t)
+  const phase0 = snap ? (snap.phases[0] ?? 0) : 0
   if (t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
-    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
-    && detail === bakedDetail && waveVisual === bakedWaveVisual
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov
+    && isLava === bakedLava && detail === bakedDetail && waveVisual === bakedWaveVisual
     && surfOn === bakedSurfBreaks && surfH === bakedSurfHeight && surfScale === bakedSurfScale && lensDepth === bakedLensDepth
-    && snap.windCos === bakedWindCos && snap.windSin === bakedWindSin
-    && snap.chopStrength === bakedChopStrength && snap.patchDepth === bakedPatchDepth
-    && snap.seedOx === bakedSeedOx && snap.driftDelta === bakedDriftDelta
-    && phase0 === bakedPhase0 && snap.gustPhaseA === bakedGustPhaseA && snap.noiseT === bakedNoiseT) {
+    && (snap === null || (
+      snap.windCos === bakedWindCos && snap.windSin === bakedWindSin
+      && snap.chopStrength === bakedChopStrength && snap.patchDepth === bakedPatchDepth
+      && snap.seedOx === bakedSeedOx && snap.driftDelta === bakedDriftDelta
+      && phase0 === bakedPhase0 && snap.gustPhaseA === bakedGustPhaseA && snap.noiseT === bakedNoiseT
+    ))) {
     bakedFrame = fid
     return
   }
   bakedFrame = fid
   bakedTime = t
+  bakedLava = isLava
   bakedDetail = detail
   bakedWaveVisual = waveVisual
   bakedSurfBreaks = surfOn
   bakedSurfHeight = surfH
   bakedSurfScale = surfScale
   bakedLensDepth = lensDepth
-  bakedWindCos = snap.windCos
-  bakedWindSin = snap.windSin
-  bakedChopStrength = snap.chopStrength
-  bakedPatchDepth = snap.patchDepth
-  bakedSeedOx = snap.seedOx
-  bakedDriftDelta = snap.driftDelta
-  bakedPhase0 = phase0
-  bakedGustPhaseA = snap.gustPhaseA
-  bakedNoiseT = snap.noiseT
+  if (snap) {
+    bakedWindCos = snap.windCos
+    bakedWindSin = snap.windSin
+    bakedChopStrength = snap.chopStrength
+    bakedPatchDepth = snap.patchDepth
+    bakedSeedOx = snap.seedOx
+    bakedDriftDelta = snap.driftDelta
+    bakedPhase0 = phase0
+    bakedGustPhaseA = snap.gustPhaseA
+    bakedNoiseT = snap.noiseT
+  }
   bakedCam = cam
   bakedRev = seaState.rev
   bakedCamX = camX
   bakedCamZ = camZ
   bakedNear = nearDist
+  bakedAspect = aspect
+  bakedFov = fov
 
   const cell = Math.max(1e-4, seaState.cell)
   const invCell = 1 / cell
@@ -272,13 +286,11 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   const oz = Math.floor(camZ * invCell) - PATCH_HALF
   gridOriginVal.set(ox, oz)
 
-  const fov = cam.fov ?? 60
   if (fov !== lastPatchFov) {
     lastPatchFov = fov
     lastPatchTanHalf = Math.tan((fov * Math.PI) / 360)
   }
   const tanHalf = lastPatchTanHalf
-  const aspect = cam.aspect || 1
   const r = nearDist * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
   const bMinX = Math.max(0, Math.floor((camX - r) * invCell) - ox)
   const bMaxX = Math.min(PATCH_N - 1, Math.ceil((camX + r) * invCell) - ox)
@@ -288,16 +300,16 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   // while skipping unused outer border vertices of the 9x9 patch (typically 3x3..4x4 active).
   const endX = Math.min(PATCH_N - 1, bMaxX + 1)
   const endZ = Math.min(PATCH_N - 1, bMaxZ + 1)
+  gridBoundsVal.set(bMinX, bMinZ, endX, endZ)
 
   let minH = Infinity
   let maxH = -Infinity
   const { level: seaLvl, shoal: shoalVal, compKx, compKz, compPhase, compAmp } = seaState
-  const surfActiveNow = surfBreaksActive(false, false) && lensDepth > SURF_SHOAL_MIN && surfScale > 1e-4
+  const surfActiveNow = !isLava && surfBreaksActive(false, false) && lensDepth > SURF_SHOAL_MIN && surfScale > 1e-4
   const surfInfo = surfActiveNow ? getActiveSurfBreaks() : null
   const surfGrav = worldGravity.value
   for (let gz = bMinZ; gz <= endZ; gz++) {
     const vz = (oz + gz) * cell
-    const inZ = gz <= bMaxZ
     for (let gx = bMinX; gx <= endX; gx++) {
       const vx = (ox + gx) * cell
       let sum = 0
@@ -310,7 +322,9 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
       const surfLift = surfInfo
         ? evalSurfVertexHeight(surfInfo.breaks, surfInfo.tileSize, vx, vz, lensDepth, t, surfGrav, surfH * surfScale, cell)
         : 0
-      const h = seaLvl + sum * shoalVal + surfLift + cpuDetailHeight(vx, vz, camX, camZ, cell, t, snap)
+      const detailLift = snap ? cpuDetailHeight(vx, vz, camX, camZ, cell, t, snap) : 0
+      // Match surface.ts and mobileSea.ts: both swell and wind detail shoal by shoalVal; surfLift already shoals via evalSurfVertexHeight.
+      const h = seaLvl + (sum + detailLift) * shoalVal + surfLift
       const idx = gz * PATCH_N + gx
       const slot = packedVecs[idx >> 2]
       const lane = idx & 3
@@ -318,10 +332,8 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
       else if (lane === 1) slot.y = h
       else if (lane === 2) slot.z = h
       else slot.w = h
-      if (inZ && gx <= bMaxX) {
-        if (h < minH) minH = h
-        if (h > maxH) maxH = h
-      }
+      if (h < minH) minH = h
+      if (h > maxH) maxH = h
     }
   }
   if (!Number.isFinite(minH)) {
@@ -335,6 +347,8 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
 
 const gridPacked = uniformArray(packedVecs, 'vec4').setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame) })
 const gridOrigin = uniform(gridOriginVal).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return gridOriginVal })
+const gridBoundsVal = new THREE.Vector4()
+const gridBounds = uniform(gridBoundsVal).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return gridBoundsVal })
 /** Conservative world-Y interval of the drawn surface across the near plane, for fast fragment early-out. */
 const bandMin = uniform(-1e9).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return bandMinVal })
 const bandMax = uniform(1e9).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return bandMaxVal })
@@ -429,8 +443,10 @@ export interface DrawnSeaFrame {
   lensDepth?: number
   /** The clipmap's finest cell, metres (CLIPMAP_LAYOUTS[level].base). */
   cell: number
-  /** The lens is within LENS_BAND of a water sea's surface. */
+  /** The lens is within LENS_BAND of a sea's surface (water or lava). */
   near: boolean
+  /** Liquid kind of the drawn sea clipmap (default 'water'). */
+  liquid?: 'water' | 'lava'
   /** Camera world XZ and near-plane reach for bounding the sea band on CPU. */
   camX?: number
   camZ?: number
@@ -469,6 +485,7 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   seaState.lensDepth = f.lensDepth ?? 0
   seaState.cell = f.cell
   seaState.near = f.near
+  seaState.lava = f.liquid === 'lava'
   if (f.camX != null) seaState.camX = f.camX
   if (f.camZ != null) seaState.camZ = f.camZ
   const safeCell = Math.max(1e-4, f.cell)
@@ -479,7 +496,7 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   // seaState wave arrays, so skip the per-component hypot/smoothstep packing loop completely.
   if (!f.near) return
   if (!planeState.on) {
-    let reach = VISUAL_DETAIL_MAX + surfMaxAmplitude(false, false) + 0.05
+    let reach = (f.liquid === 'lava' ? 0 : VISUAL_DETAIL_MAX + surfMaxAmplitude(false, false)) + 0.05
     for (let i = 0; i < f.components.length; i++) reach += Math.abs(f.components[i].amplitude)
     bandMinVal = f.level - reach
     bandMaxVal = f.level + reach
@@ -519,6 +536,44 @@ function sampleGrid(gx: N, gz: N): N {
   const slot = slotF.toInt()
   const lane = idx.sub(slotF.mul(4)).toInt()
   return (gridPacked.element(slot) as N).element(lane)
+}
+
+/**
+ * Use the CPU-baked 9x9 near-plane patch height for finest-ring water-sea vertices covering the
+ * camera near plane, so the drawn sea mesh and the per-pixel lens waterline agree bit-for-bit
+ * (#563). Leaves lava (#655), lakes, rivers, and outer clipmap rings untouched.
+ */
+export function useLensSeaVertex(xz: N, cell: N, useHeight: (height: N) => void): void {
+  If(lensNearSea.greaterThan(0.5).and(lensWater.greaterThan(0.5)).and(planeOn.lessThan(0.5)).and(cell.mul(invBaseCell).sub(1).abs().lessThan(0.001)), () => {
+    const g = floor(xz.mul(invBaseCell).add(0.5)).sub(gridOrigin).toVar()
+    If(g.x.greaterThanEqual(gridBounds.x).and(g.y.greaterThanEqual(gridBounds.y))
+      .and(g.x.lessThanEqual(gridBounds.z)).and(g.y.lessThanEqual(gridBounds.w)), () => {
+      useHeight(sampleGrid(g.x, g.y))
+    })
+  })
+}
+
+/** Test-only inspector that triggers `syncPatch` and reads back the baked 9x9 patch metadata and heights. */
+export function syncLensPatchForTest(frame: { frameId?: number; time?: number; camera?: THREE.Camera | null }): {
+  origin: [number, number]
+  bounds: [number, number, number, number]
+  band: [number, number]
+  heightAt(gx: number, gz: number): number
+} {
+  syncPatch(frame)
+  return {
+    origin: [gridOriginVal.x, gridOriginVal.y],
+    bounds: [gridBoundsVal.x, gridBoundsVal.y, gridBoundsVal.z, gridBoundsVal.w],
+    band: [bandMinVal, bandMaxVal],
+    heightAt(gx: number, gz: number): number {
+      const cx = Math.max(0, Math.min(PATCH_N - 1, gx))
+      const cz = Math.max(0, Math.min(PATCH_N - 1, gz))
+      const idx = cz * PATCH_N + cx
+      const slot = packedVecs[idx >> 2]
+      const lane = idx & 3
+      return lane === 0 ? slot.x : lane === 1 ? slot.y : lane === 2 ? slot.z : slot.w
+    },
+  }
 }
 
 /**
@@ -633,7 +688,7 @@ const underAt = Fn(([p, invFeather2]: [N, N]) => {
 /**
  * Single-evaluation cached near-plane medium mask (0 air, 1 liquid, feathered across FEATHER_PX),
  * guarded by `lensNearSea > 0.5`. Anchoring this var once at top-level lets water opacity, fog,
- * hazeCurve, and refraction share one 9x9 clipmap lookup instead of re-emitting it in each branch.
+ * water fog, and refraction share one 9x9 clipmap lookup instead of re-emitting it in each branch.
  */
 export const seaUnderAtLensVar = Fn(() => {
   const out = float(0).toVar()

@@ -64,6 +64,22 @@ export const cyberPower = defineParam({
   default: 1, min: 0.4, max: 2, step: 0.05,
 })
 
+/** Cooperative held midair air-roll authority under steer + throttle on non-thruster Cyber configs (#555): rad/s^2. */
+export const cyberAirRoll = defineParam({
+  id: 'cyber.airRoll', label: 'Midair held roll control', group: 'Cyber', scope: 'world',
+  default: 3.0, min: 0, max: 8, step: 0.2,
+})
+
+/**
+ * Rear-first service braking with front ABS steering control (#550): when braking without throttle,
+ * the rear axle carries full braking load first while the front axle prioritizes lateral steering
+ * and uses at most this share of its remaining friction circle for longitudinal braking.
+ */
+export const cyberFrontBrakeBias = defineParam({
+  id: 'cyber.frontBrakeBias', label: 'Front ABS brake share', group: 'Cyber', scope: 'world',
+  default: 0.7, min: 0, max: 1, step: 0.05,
+})
+
 /**
  * Cold-gas thruster vertical lift acceleration (m/s^2) on Cyber configs 0..2 (disabled on 6x6
  * Leviathan). Combined with cyber.thrusterBurn, default 24 m/s^2 for 2.5 s launches ~105 m.

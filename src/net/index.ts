@@ -73,6 +73,7 @@ import { botGameOptions } from './bots'
 import { BotRamReporter } from './botRams'
 import { RamContacts, type RamWorld } from './ramContacts'
 import { botManagement, canModerate, type ModerationReason, type RoomKind } from '../../shared/moderation'
+import type { ReportReasonId, ReportResult, ReportStatus } from '../../shared/report'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
 import { CLOSE_EJECTED, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
@@ -88,7 +89,7 @@ import { HillMarker } from '../modes/HillMarker'
 import { LocalRescue, StuckTimer, inStickyLiquid } from '../modes/Koth'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { ServerClock } from './Clock'
-import { Connection, serverUrl } from './Connection'
+import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } from './Connection'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
@@ -110,7 +111,8 @@ import { RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
-import { setCreatorSession } from '../vehicles/available'
+import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
+import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
 import { grappleGroundHeight } from '../weapons/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
@@ -204,6 +206,10 @@ export interface NetContext {
   onJoinStatus?(message: string): void
   /** Each welcome into the room (first entry and every rejoin). */
   onWelcome?(): void
+  /** Restore a valid in-play reload pose before publishing the first position. */
+  restoreArrivalPose?(offline?: boolean): boolean
+  /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
+  onFreshArrival?(): void
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
   onHostChange?(id: number, from?: number, reason?: 'left' | 'away' | 'ejected'): void
   /** This player was ejected (or turned away as banished) from this world: the UI takes them to the lobby. */
@@ -266,6 +272,8 @@ export interface MapMarker {
   color: string
   accent?: string
   kind?: 'person' | 'bot' | 'zone' | 'flare' | 'landmark' | 'surf'
+  /** Landmark subtype for 3-tier vector iconography and layer filtering (#557). */
+  landmark?: LandmarkKind
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   zorbed?: boolean
@@ -350,6 +358,10 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** The room accepts player reports (its welcome announced `canReport: true`). */
+  private roomCanReport = false
+  /** Pending report-result callbacks keyed by target player id. */
+  private readonly pendingReports = new Map<number, { resolve: (result: ReportResult) => void; timer: ReturnType<typeof setTimeout> }[]>()
   readonly pesters: Pesters
   /** Which remote vehicles a round world lets this frame skip (roundCull.ts). */
   private readonly remoteCull = new RoundCull()
@@ -444,6 +456,7 @@ export class NetClient implements System {
   private sessionDrops = 0
   private sessionRejoins = 0
   private everWelcomed = false
+  private arrivalSpawnNeeded = true
   private readonly spotNormal = new THREE.Vector3()
   private pendingPadStack: {
     pad: THREE.Vector3
@@ -496,6 +509,7 @@ export class NetClient implements System {
   private velHistCount = 0
   private zoneTimer = 0
   private mapTimer = 0
+  private readonly mapLayersScratch: MapLayerVisibility = { show: true, bases: true, landmarks: true, minorFeatures: true, players: true }
   /** Seconds until the status lines, match state and name tag text are next rebuilt. */
   private uiTimer = 0
   /** Something those show has changed (a room message, an event): rebuild on the next frame. */
@@ -845,6 +859,8 @@ export class NetClient implements System {
   private resumeAfterPageHide = false
 
   private closeRoom(): void {
+    this.roomCanReport = false
+    this.clearPendingReports('failed')
     try { this.send({ type: 'leave' }) }
     finally { this.conn.close() }
   }
@@ -859,10 +875,37 @@ export class NetClient implements System {
     this.unsentWorld.clear()
   }
 
-  returnToWorld(): void {
-    if (!this.outsideWorld) return
-    this.outsideWorld = false
-    this.conn.open()
+  returnToWorld(spawn = false): void {
+    if (spawn && (this.outsideWorld || this.localAfterFull)) this.arrivalSpawnNeeded = true
+    if (this.outsideWorld) {
+      this.outsideWorld = false
+      this.conn.open()
+    } else if (spawn && this.localAfterFull) {
+      this.localAfterFull = false
+      this.joinStatus = ''
+      this.refusedRoom = null
+      this.overflowRetries = 0
+      this.busyRetries = 0
+      this.uiDirty = true
+      this.conn.open()
+    }
+  }
+
+  get arrivalPlacementPending(): boolean { return this.arrivalSpawnNeeded || this.pendingPadStack !== null }
+
+  /** Finish before the lobby reveals play, including a room that could not answer in time. */
+  finishArrivalPlacement(): void {
+    if (this.arrivalSpawnNeeded) {
+      if (this.connected) this.placeArrivalAfterWelcome()
+      else {
+        this.arrivalSpawnNeeded = false
+        if (!this.ctx.restoreArrivalPose?.(true)) {
+          this.ctx.onFreshArrival?.()
+          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+        }
+      }
+    }
+    if (this.pendingPadStack) this.finishPadStack()
   }
 
   /**
@@ -888,6 +931,7 @@ export class NetClient implements System {
     this.hitAt.clear()
     this.welcomed = false
     this.everWelcomed = false
+    this.arrivalSpawnNeeded = true
     this.pendingPadStack = null
     this.helloSent = false
     this.welcomedAt = -Infinity
@@ -940,15 +984,7 @@ export class NetClient implements System {
   }
 
   private wsUrl(): string {
-    const room = this.ctx.room
-    if (!isDefaultRoom(room)) return serverUrl(room)
-    const base = canonicalRoom(room)
-    const extra: Record<string, string> = { assign: '1' }
-    if (this.assignedRoom && this.assignedRoom !== this.refusedRoom && (this.assignedRoom === base || this.assignedRoom.startsWith(`${base}#`))) {
-      extra.prefer = this.assignedRoom
-    }
-    if (this.refusedRoom) extra.full = this.refusedRoom
-    return serverUrl(base, extra)
+    return roomWsUrl(this.ctx.room, this.assignedRoom, this.refusedRoom)
   }
 
   get connected(): boolean {
@@ -1283,6 +1319,10 @@ export class NetClient implements System {
     else this.rescue.release()
     this.cordHint()
     if (!this.connected) return
+    if (this.arrivalSpawnNeeded) {
+      if (this.ctx.terrain.ready === false) return
+      this.placeArrivalAfterWelcome()
+    }
     if (this.pendingPadStack) {
       if (performance.now() >= this.pendingPadStack.deadline) {
         this.finishPadStack()
@@ -1402,23 +1442,27 @@ export class NetClient implements System {
 
   private mapMarkers(): MapMarker[] {
     const list: MapMarker[] = []
+    const layers = effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch)
+    if (!layers.show) return list
     const now = this.ctx.game.time
     for (let i = this.flares.length - 1; i >= 0; i--) if (this.flares[i].until <= now) this.flares.splice(i, 1)
     for (const f of this.flares) if (f.from <= now) list.push({ x: f.x, z: f.z, heading: 0, color: f.color, kind: 'flare', fade: 1 - (now - f.from) / Math.max(0.01, f.until - f.from) })
     const it = this.game.mode === MODE_TAG ? this.game.it : 0
     // Colour is identity: each vehicle's own paint, as '#rrggbb' (Vehicle.setColors normalizes it).
-    const add = (id: number, vehicle: Vehicle): void => {
-      const p = vehicle.object.position
-      const q = vehicle.object.quaternion
-      // Heading from the forward (-Z) axis: atan2(-fx, -fz).
-      const fx = -2 * (q.x * q.z + q.w * q.y)
-      const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-      list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it })
-    }
-    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle)
-    // The bots this client simulates (the host's, or everyone's offline) are not remotes.
-    if (this.bots && !this.bots.remote) {
-      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+    if (layers.players) {
+      const add = (id: number, vehicle: Vehicle): void => {
+        const p = vehicle.object.position
+        const q = vehicle.object.quaternion
+        // Heading from the forward (-Z) axis: atan2(-fx, -fz).
+        const fx = -2 * (q.x * q.z + q.w * q.y)
+        const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+        list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it })
+      }
+      for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle)
+      // The bots this client simulates (the host's, or everyone's offline) are not remotes.
+      if (this.bots && !this.bots.remote) {
+        for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+      }
     }
     const zone = this.mode === MODE_KOTH ? this.zone : null
     if (zone) {
@@ -1426,20 +1470,33 @@ export class NetClient implements System {
       const color = k.contested ? '#bf26ff' : k.holder === this.id ? '#1aff40' : k.holder ? '#ff1f0d' : '#ffb814'
       list.push({ x: zone.x, z: zone.z, heading: 0, color, kind: 'zone' })
     }
-    if (this.players.get(this.id)?.role === 'creator') {
+    // Landmarks are default-on for all players (#557), filtered by the host's world layer controls
+    // (with full visibility when the local session has authenticated full-visibility access).
+    if (layers.bases || layers.landmarks || layers.minorFeatures) {
       const landmarks = this.ctx.terrain.landmarks?.()
       if (landmarks) {
         for (let i = 0; i < landmarks.length; i++) {
           const lm = landmarks[i]
-          list.push({ x: lm.x, z: lm.z, heading: 0, color: lm.color ?? '#f4d35e', kind: 'landmark' })
+          if (!shouldShowLandmark(lm.kind, layers)) continue
+          const subtype: LandmarkKind = lm.kind ?? 'monument'
+          list.push({
+            x: lm.x,
+            z: lm.z,
+            heading: lm.heading ?? 0,
+            color: lm.color ?? LANDMARK_DEFAULT_COLORS[subtype],
+            kind: 'landmark',
+            landmark: subtype,
+          })
         }
       }
     }
-    const surfBreaks = this.ctx.terrain.surfBreaks?.()
-    if (surfBreaks) {
-      for (let i = 0; i < surfBreaks.length; i++) {
-        const sb = surfBreaks[i]
-        list.push({ x: sb.cx, z: sb.cz, heading: Math.atan2(-sb.ux, -sb.uz), color: '#4ef2e8', kind: 'surf' })
+    if (layers.minorFeatures) {
+      const surfBreaks = this.ctx.terrain.surfBreaks?.()
+      if (surfBreaks) {
+        for (let i = 0; i < surfBreaks.length; i++) {
+          const sb = surfBreaks[i]
+          list.push({ x: sb.cx, z: sb.cz, heading: Math.atan2(-sb.ux, -sb.uz), color: '#4ef2e8', kind: 'surf' })
+        }
       }
     }
     return list
@@ -2379,7 +2436,7 @@ export class NetClient implements System {
   }
 
   private sendHeartbeat(): void {
-    if (!this.connected) return
+    if (!this.connected || this.arrivalSpawnNeeded) return
     if (this.pendingPadStack) {
       if (performance.now() < this.pendingPadStack.deadline) return
       this.finishPadStack()
@@ -2434,6 +2491,41 @@ export class NetClient implements System {
     const fallback = reseatPosition(pad.position, this.ctx.terrain, this.ctx.player.restHeight())
     this.ctx.player.teleport(fallback, pad.heading)
     return fallback
+  }
+
+  private placeArrivalAfterWelcome(): void {
+    this.arrivalSpawnNeeded = false
+    if (this.ctx.restoreArrivalPose?.(false)) return
+    this.ctx.onFreshArrival?.()
+    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+    const occupants: MaterializationOccupant[] = []
+    for (const [id, r] of this.remotes) {
+      if (!this.shown(id)) continue
+      const p = r.vehicle.body.translation()
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
+      occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
+    }
+    for (const b of this.bots?.vehicles ?? []) {
+      const p = b.body.translation()
+      if (Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) {
+        occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
+      }
+    }
+    const expected = new Set<number>()
+    for (const p of this.players.values()) {
+      if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
+    }
+    const placed = this.placePlayerAtMaterialization(pad, occupants)
+    if (expected.size > 0) {
+      this.pendingPadStack = {
+        pad: pad.position.clone(),
+        heading: pad.heading,
+        expected,
+        seen: new Set(),
+        occupants,
+        deadline: performance.now() + 250,
+      }
+    } else this.ctx.audio?.play('materialize', placed)
   }
 
   private finishPadStack(): void {
@@ -2514,6 +2606,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomCanReport = msg.canReport === true
+        this.uiDirty = true
         this.chargeAim.reset()
         this.botChargeAim.clear()
         this.localAfterFull = false
@@ -2548,6 +2642,7 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
@@ -2558,45 +2653,12 @@ export class NetClient implements System {
         this.raceBridge.update()
         this.botKinds.clear()
         this.bounds.slot = msg.slot
-        if (!this.everWelcomed) {
-          // Enter at the planet's designated materialization point, moving aside if occupied.
-          const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
-          const occupants: MaterializationOccupant[] = []
-          for (const [id, r] of this.remotes) {
-            if (!this.shown(id)) continue
-            const p = r.vehicle.body.translation()
-            if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
-            occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
-          }
-          for (const b of this.bots?.vehicles ?? []) {
-            const p = b.body.translation()
-            if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
-            occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
-          }
-          const expected = new Set<number>()
-          for (const p of msg.players) {
-            if (p.id !== msg.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
-          }
-          if (expected.size > 0) {
-            this.placePlayerAtMaterialization(pad, occupants)
-            this.pendingPadStack = {
-              pad: pad.position.clone(),
-              heading: pad.heading,
-              expected,
-              seen: new Set(),
-              occupants,
-              deadline: performance.now() + 250,
-            }
-          } else {
-            const placed = this.placePlayerAtMaterialization(pad, occupants)
-            this.ctx.audio?.play('materialize', placed)
-          }
-        }
+        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.resendUnsent()
         // Announce our pose immediately (paused heartbeat if hidden/paused, else live state)
         // so players already in the room see us without waiting for a throttled background timer.
-        if (!this.pendingPadStack) {
+        if (!this.arrivalPlacementPending) {
           if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
             this.sendHeartbeat()
           } else {
@@ -2641,6 +2703,7 @@ export class NetClient implements System {
       case 'param':
         longFrames.event('network.param')
         params.set(msg.id, msg.value, 'remote')
+        if (msg.id.startsWith('map.')) this.mapTimer = 0
         if (msg.from === 0) this.event(`Shared sliders are locked by the host`)
         break
       case 'fire':
@@ -2715,6 +2778,7 @@ export class NetClient implements System {
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
         this.zoneTimer = 0
+        this.mapTimer = 0
         this.onGame({ type: 'game', game: msg.game })
         this.event(msg.reason === 'host' ? `${this.nameOf(msg.from)} reset the world to defaults`
           : msg.reason === 'join' ? 'A new player brought their world' : 'The room was idle: world reset to defaults')
@@ -2741,6 +2805,16 @@ export class NetClient implements System {
       case 'banish-refused':
         this.ctx.onBanishRefused?.()
         break
+      case 'report-result': {
+        const list = this.pendingReports.get(msg.id)
+        if (list?.length) {
+          const entry = list.shift()!
+          if (!list.length) this.pendingReports.delete(msg.id)
+          clearTimeout(entry.timer)
+          entry.resolve({ ok: msg.ok, status: msg.status, ...(msg.wait !== undefined ? { wait: msg.wait } : {}) })
+        }
+        break
+      }
       case 'error':
         if (msg.message === 'busy') break
         if (msg.message === 'room is full') {
@@ -2780,6 +2854,41 @@ export class NetClient implements System {
   muteForEveryone(id: number, muted: boolean): void { this.send({ type: 'mute', id, muted }) }
   /** Eject a player, kept out of this world for `banish`, or remove a bot. */
   eject(id: number, banish: BanishChoice = 'none'): void { this.send({ type: 'eject', id, banish }) }
+  /** True when this room accepts player reports (server advertised `canReport: true`). */
+  get canReport(): boolean { return this.connected && this.roomCanReport }
+  /** Report another person in this room (#249). Returns immediately when reporting is unavailable. */
+  reportPlayer(id: number, reason: ReportReasonId, note?: string): Promise<ReportResult> {
+    if (!this.canReport) return Promise.resolve({ ok: false, status: 'unavailable' })
+    const trimmed = typeof note === 'string' ? note.trim() : ''
+    return new Promise<ReportResult>(resolve => {
+      const entry = {
+        resolve,
+        timer: setTimeout(() => {
+          const list = this.pendingReports.get(id)
+          if (list) {
+            const at = list.indexOf(entry)
+            if (at >= 0) list.splice(at, 1)
+            if (!list.length) this.pendingReports.delete(id)
+          }
+          resolve({ ok: false, status: 'failed' })
+        }, 15_000),
+      }
+      const list = this.pendingReports.get(id) ?? []
+      list.push(entry)
+      this.pendingReports.set(id, list)
+      this.send({ type: 'report', id, reason, ...(trimmed ? { note: trimmed } : {}) })
+    })
+  }
+  private clearPendingReports(status: ReportStatus): void {
+    if (!this.pendingReports) return
+    for (const list of this.pendingReports.values()) {
+      for (const entry of list) {
+        clearTimeout(entry.timer)
+        entry.resolve({ ok: false, status })
+      }
+    }
+    this.pendingReports.clear()
+  }
   /** Set traits (0..1) or drop overrides (null: back to the bot's nature, PlayerInfo.nature). */
   setBotTraits(bot: number, traits: BotTraitsPatch): void { this.send({ type: 'bot-traits', bot, traits }) }
   /** Host only: switch a bot's vehicle kind in place and replicate to the room. */
@@ -2962,6 +3071,8 @@ export class NetClient implements System {
     // had lost its GPU once threw from disposing a remote vehicle); the first error is thrown
     // on afterwards, for the Connection to report. Reconnecting never waits on any of this.
     this.welcomed = false
+    this.roomCanReport = false
+    this.clearPendingReports('failed')
     this.clock.reset()
     this.pingsSent = 0
     let failed = false
@@ -3294,6 +3405,36 @@ function playerName(): string {
 
 /** The running client, for UI code (a lock button, a colour picker) and automated checks. */
 export let net: NetClient | null = null
+
+function loadSavedPublicSeat(room: string): string | null {
+  if (!isDefaultRoom(room)) return null
+  const base = canonicalRoom(room)
+  try {
+    const saved = sessionStorage.getItem(`mira.publicSeat.${base}`)
+    return saved && (saved === base || saved.startsWith(`${base}#`)) ? saved : null
+  } catch {
+    return null
+  }
+}
+
+/** Build the room WebSocket URL shared by NetClient.wsUrl() and preconnectRoom() (#151). */
+export function roomWsUrl(room: string, assignedRoom: string | null = loadSavedPublicSeat(room), refusedRoom: string | null = null): string {
+  if (!isDefaultRoom(room)) return serverUrl(room)
+  const base = canonicalRoom(room)
+  const extra: Record<string, string> = { assign: '1' }
+  if (assignedRoom && assignedRoom !== refusedRoom && (assignedRoom === base || assignedRoom.startsWith(`${base}#`))) {
+    extra.prefer = assignedRoom
+  }
+  if (refusedRoom) extra.full = refusedRoom
+  return serverUrl(base, extra)
+}
+
+/** Start the room WebSocket handshake early after Play is clicked, overlapping the galaxy dive (#151). */
+export function preconnectRoom(room: string): boolean {
+  return preconnectRoomSocket(roomWsUrl(room))
+}
+
+export { closePreconnectedSocket }
 
 export function startNetworking(ctx: NetContext): NetClient {
   preferredName = ctx.name?.trim() ?? ''

@@ -68,6 +68,9 @@ export class GeckoDriver {
   constructor(options: GeckoOptions = {}) {
     const wheel = options.wheel ?? [0, 0.32, -0.42], rake = options.wheelRake ?? 0.42
     this.object.name = 'gecko-driver'
+    // Seated driver is always hidden in local Ride view at every opacity level (#679).
+    this.object.userData.hideInRide = true
+    this.object.userData.rideDriver = true
     const skin = craftMaterial('trim', GECKO_COLOURS.skin, { roughness: 0.55 }); skin.name = 'skin'
     const belly = craftMaterial('trim', GECKO_COLOURS.belly, { roughness: 0.6 }); belly.name = 'belly'
     const suit = craftMaterial('trim', GECKO_COLOURS.suit, { roughness: 0.42, metalness: 0.15 }); suit.name = 'suit'
@@ -78,7 +81,7 @@ export class GeckoDriver {
     const eye = craftMaterial('trim', GECKO_COLOURS.eye, { roughness: 0.08, metalness: 0.1 }); eye.name = 'eye'
     const dark = craftMaterial('trim', 0x0b0c10, { roughness: 0.25 }); dark.name = 'dark'
     const light = craftMaterial('lamp', 0xffffff, { glow: 0xffffff, glowStrength: 1.6 }); light.name = 'catchlight'
-    const cloth = craftMaterial('trim', GECKO_COLOURS.cape, { roughness: 0.85, doubleSided: true }); cloth.name = 'cape'
+    const cloth = craftMaterial('trim', GECKO_COLOURS.cape, { roughness: 0.85 }); cloth.name = 'cape'
 
     // The body: an armoured torso, wider at the shoulders, with plates, gold seams and the chest core.
     const body = new Batch()
@@ -166,8 +169,23 @@ export class GeckoDriver {
       p.setXYZ(i, u * (0.24 + 0.08 * (1 - v)), (v - 1) * 0.58, 0.02 + (1 - v) * 0.1 - wrap + fold)
     }
     sheet.computeVertexNormals()
+    // Build a thin two-sided FrontSide shell instead of DoubleSide so the cape shares the pooled
+    // FrontSide showroom, ride-depth, and ride-fade pipelines (-3 WebGPU pipelines, #151).
+    const back = sheet.clone()
+    const bp = back.attributes.position, bn = back.attributes.normal
+    for (let i = 0; i < bp.count; i++) {
+      bp.setXYZ(i, bp.getX(i) - bn.getX(i) * 0.004, bp.getY(i) - bn.getY(i) * 0.004, bp.getZ(i) - bn.getZ(i) * 0.004)
+    }
+    const idx = back.index!
+    for (let i = 0; i < idx.count; i += 3) {
+      const b1 = idx.getX(i + 1)
+      idx.setX(i + 1, idx.getX(i + 2))
+      idx.setX(i + 2, b1)
+    }
+    back.computeVertexNormals()
     const cape = new Batch()
     cape.add(cloth, sheet)
+    cape.add(cloth, back)
     cape.build(this.cape, 'gecko-cape')
     this.cape.name = 'gecko-cape'
     this.cape.position.set(0, 0.47, 0.1)

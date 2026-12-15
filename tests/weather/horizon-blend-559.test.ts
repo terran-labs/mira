@@ -6,20 +6,20 @@
  *   mountain elevations (no Desert depth inversion), crisp foreground onset, and skyline cap <= 0.72.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { MeshStandardNodeMaterial, Vector3 } from 'three/webgpu'
-import { uniform, vec3, vec4 } from 'three/tsl'
+import { Vector3 } from 'three/webgpu'
 import { applyChannelDefaults, params } from '../../shared/params'
 import { weatherHorizonBlend } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { aerialLive, aerialPerspective } from '../../src/world/sky/aerialPerspective'
-import { WATER_HAZE, hazeCurve } from '../../src/world/water/surface'
-import { hazeDepth, hazeNow, heightFog, weatherFog } from '../../src/world/weather/fog'
+import { hazeDepth, hazeNow } from '../../src/world/weather/fog'
 import {
   HORIZON_BALANCED_A,
+  TERRAIN_VEIL_RAYLEIGH_REF,
   WATER_HAZE_NEAR_SHIPPED,
   evalHorizonAerialVeil,
   horizonBlendState,
   horizonBlendWeight,
+  terrainVeilScale,
 } from '../../src/world/weather/horizonBlend'
 
 afterEach(() => {
@@ -29,12 +29,21 @@ afterEach(() => {
 })
 
 describe('Balanced horizon blending (#559)', () => {
-  it('defaults off in production and on in beta with exact Balanced A constants', () => {
+  it('defaults on across production and beta with exact Balanced A constants and preserves legacy math at 0', () => {
     applyChannelDefaults('production')
-    expect(weatherHorizonBlend.value).toBe(0)
+    expect(weatherHorizonBlend.value).toBe(1)
+    expect(horizonBlendWeight()).toBe(1)
+    expect(horizonBlendState()).toEqual(HORIZON_BALANCED_A)
+
+    applyChannelDefaults('beta')
+    expect(weatherHorizonBlend.value).toBe(1)
+    expect(horizonBlendWeight()).toBe(1)
+    expect(horizonBlendState()).toEqual(HORIZON_BALANCED_A)
+
+    params.set(weatherHorizonBlend.def.id, 0)
     expect(horizonBlendWeight()).toBe(0)
     expect(horizonBlendState()).toEqual({
-      waterNearHaze: WATER_HAZE.near,
+      waterNearHaze: WATER_HAZE_NEAR_SHIPPED,
       waterNearBankKeep: 0,
       waterHorizonSkyBlend: 0,
       waterMeltWidthScale: 1,
@@ -44,12 +53,6 @@ describe('Balanced horizon blending (#559)', () => {
       terrainAerialCap: 0,
       terrainLowHazeDamp: 0,
     })
-    expect(WATER_HAZE_NEAR_SHIPPED).toBe(WATER_HAZE.near)
-
-    applyChannelDefaults('beta')
-    expect(weatherHorizonBlend.value).toBe(1)
-    expect(horizonBlendWeight()).toBe(1)
-    expect(horizonBlendState()).toEqual(HORIZON_BALANCED_A)
   })
 
   it('keeps foreground crisp, caps skyline veil, and preserves strict near > mid > far transmittance across rising peaks', () => {
@@ -101,16 +104,23 @@ describe('Balanced horizon blending (#559)', () => {
     }
   })
 
-  it('builds weatherFog and water hazeCurve graphs cleanly with Balanced A enabled', () => {
-    applyChannelDefaults('beta')
-    const layers = heightFog(vec3(0.55, 0.65, 0.78), uniform(0.0002))
-    const fogNode = weatherFog(layers)
-    expect(fogNode).toBeTruthy()
-    const material = new MeshStandardNodeMaterial() as MeshStandardNodeMaterial & {
-      setupFog(builder: { fogNode: unknown }, output: unknown): unknown
-    }
-    hazeCurve(material, true)
-    const out = material.setupFog({ fogNode }, vec4(0.1, 0.2, 0.3, 1))
-    expect(out).toBeTruthy()
+  it('scales Balanced A terrain veil by aerialRayleigh so restrained worlds like Obsidian avoid purple washout (#666)', () => {
+    expect(terrainVeilScale(TERRAIN_VEIL_RAYLEIGH_REF)).toBe(1)
+    expect(terrainVeilScale(0.14)).toBeCloseTo(0.28, 6)
+    expect(terrainVeilScale(0)).toBe(0)
+
+    applyPlanet('desert', 1042, { source: 'preset' })
+    const desertState = horizonBlendState(1)
+    expect(desertState.terrainAerialDensity).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialDensity, 10)
+    expect(desertState.terrainAerialCap).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialCap, 10)
+
+    applyPlanet('obsidian', 17, { source: 'preset' })
+    const obsidianState = horizonBlendState(1)
+    expect(obsidianState.terrainAerialDensity).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialDensity * 0.28, 10)
+    expect(obsidianState.terrainAerialCap).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialCap * 0.28, 10)
+    const obsFar = evalHorizonAerialVeil(950, 250, 0, 1)
+    const desFar = evalHorizonAerialVeil(950, 250, 0, 1, 0, TERRAIN_VEIL_RAYLEIGH_REF)
+    expect(obsFar.veil).toBeLessThan(desFar.veil * 0.45)
+    expect(obsFar.veil).toBeLessThanOrEqual(obsidianState.terrainAerialCap)
   })
 })

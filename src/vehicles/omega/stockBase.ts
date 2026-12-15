@@ -1,4 +1,4 @@
-import { Group } from 'three/webgpu'
+import { Group, type Object3D } from 'three/webgpu'
 import { buildStockBody } from './stockBody'
 import { buildStockHardware } from './stockHardware'
 import { buildOmegaDistant, buildStockMovingParts } from './stockMovingParts'
@@ -15,6 +15,11 @@ function omegaSharedBase(): Group {
     shared = scene
   }
   return shared
+}
+
+/** The road wheel every non-Behemoth build mounts, from the shared moving parts, without building a shell. */
+export function omegaRoadWheel(): Object3D | undefined {
+  return omegaSharedBase().getObjectByName('omega-wheel')
 }
 
 export function stockOmegaBase(): Group {

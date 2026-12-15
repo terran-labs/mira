@@ -46,6 +46,8 @@ export interface SurfaceInput {
   padDist?: number
   /** Depth of liquid water above the ground at this point, metres (0 or absent on dry land or lava). */
   waterDepth?: number
+  /** Optional 0..1 regional obsidian glass share on Kalraith (look 0, #690). */
+  obsidianZone?: number
 }
 
 // Looks, by index into palettes.ts LOOK_NAMES.
@@ -94,6 +96,8 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   }
   // Alpine meadow gives way to tundra and scree well below the snow.
   if (i.look === ALPINE && i.height > i.snowHeight * 0.67) return 'dust'
+  // Kalraith regional obsidian provinces classify flat volcanic glass as 'glass', while Martian soil stays 'dust' (#690).
+  if (i.look === 0 && (i.obsidianZone ?? 0) > 0.55) return 'glass'
   return BASE[i.look] ?? 'dust'
 }
 

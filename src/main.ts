@@ -16,9 +16,9 @@ import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
-import { ResumeSession, RESUME_KEY, resumesHere } from './core/resume'
+import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld } from './core/startWorld'
-import { createWorldEntry, freshVehicle, seatAfterRebuild, worldIdentity } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -43,12 +43,13 @@ import { startFlashCounter } from './ui/flashCounter'
 import { fieldSwitchLine, setFieldSwitchHooks } from './core/fieldSwitches'
 import { diagnosticReport } from './core/diagnosticReport'
 import { refractionState } from './world/water/refraction'
+import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptureLimits } from './core/captureLimits'
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, startNetworking } from './net'
+import { botColors, closePreconnectedSocket, preconnectRoom, startNetworking } from './net'
 import { BOT_ID_BASE } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
@@ -62,7 +63,7 @@ import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } fro
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
-import { Materialize } from './vehicles/effects/Materialize'
+import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
 import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
@@ -73,6 +74,7 @@ import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
+import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
@@ -93,7 +95,8 @@ async function main(): Promise<void> {
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
-  const { saved } = applyStartWorld(query, sessionStore(), navigator.webdriver ? () => 1 : randomSeed)
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  const { saved } = applyStartWorld(query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null, navigator.webdriver ? () => 1 : randomSeed)
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
@@ -238,24 +241,35 @@ async function main(): Promise<void> {
       }
     }
 
+    // Overlap GlassPost dynamic import/evaluation with createTerrain and createEnvironment (#151).
+    const glassPromise = driveGlassActive()
+      ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
+      : null
+
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
-    environment = game.add(createEnvironment(game, terrain), 'Environment and sky')
+    environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')
     game.add({ dispose: stopMaterial }, 'Interface material preference')
     post = new PostChain(game, environment)
-    if (driveGlassActive()) {
+    if (glassPromise) {
+      await glassPromise
+    } else if (driveGlassActive()) {
       try {
         await loadGlass()
-        if (glass && !post.glassPrepared) post.attachGlass(glass)
       } catch (error) { console.warn('Glass shader unavailable, using CSS', error) }
     }
+    if (driveGlassActive() && glass && !post.glassPrepared) post.attachGlass(glass)
     // ?post=off (core/flashSwitches.ts): the scene straight to the canvas, no post chain.
     game.setPostChain(flashSwitches.post === 'off' ? null : post)
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
-    const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent, ...(saved.colors.trim ? { trimColor: saved.colors.trim } : {}) } : readVehicleChoice()
+    const preferences = readVehicleChoice()
+    const choice = saved ? {
+      ...preferences, vehicleKind: saved.kind, bodyColor: saved.colors.body,
+      accentColor: saved.colors.accent, trimColor: saved.colors.trim,
+    } : preferences
     if (saved) saveVehicleChoice(choice)
     const kind = resolveInitialVehicleKind(query.get('vehicle'), choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
@@ -279,7 +293,7 @@ async function main(): Promise<void> {
     game.vehicleKind = () => slot.current.kind
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
     // swapper owns them from here on: it moves them when the vehicle changes.
-    swapper = createVehicleSwapper(game, terrain, slot)
+    swapper = createVehicleSwapper(game, terrain, slot, undefined, (root, draw) => camera.drawParkedRide(root, draw))
     // A new seed or terrain parameter rebuilds the ground in place: put the player back on it.
     // Entering a different world (another planet from the galaxy, or the room moving everyone
     // to one) gives the player a fresh vehicle on the spawn pad: modes off, nothing held,
@@ -359,6 +373,41 @@ async function main(): Promise<void> {
   const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))
   game.add({ dispose: offZorbPulse }, 'Zorb audio')
   let sessionNetwork: ReturnType<typeof startNetworking> | undefined
+  // Procedural beach space crabs (#707): single-draw instanced wildlife with zero Rapier colliders
+  // that scuttle sideways, raise claws defensively, and burrow fast before vehicles or lasers arrive.
+  const crabVehiclePool: CrabVehicleThreat[] = []
+  const pushCrabVehicle = (out: CrabVehicleThreat[], v: Vehicle, fallbackVel?: readonly [number, number, number]) => {
+    const body = v.body
+    if (!body || !body.isValid()) return
+    const p = body.translation()
+    const lv = body.linvel()
+    const vx = fallbackVel ? fallbackVel[0] : lv.x
+    const vy = fallbackVel ? fallbackVel[1] : lv.y
+    const vz = fallbackVel ? fallbackVel[2] : lv.z
+    const idx = out.length
+    let entry = crabVehiclePool[idx]
+    if (!entry) {
+      entry = { x: p.x, y: p.y, z: p.z, vx, vy, vz }
+      crabVehiclePool[idx] = entry
+    } else {
+      entry.x = p.x; entry.y = p.y; entry.z = p.z
+      entry.vx = vx; entry.vy = vy; entry.vz = vz
+    }
+    out.push(entry)
+  }
+  game.add(new SpaceCrabs(game, terrain, {
+    fillVehicles: (out) => {
+      pushCrabVehicle(out, slot.current)
+      const bv = bots.vehicles
+      for (let i = 0; i < bv.length; i++) pushCrabVehicle(out, bv[i])
+      if (sessionNetwork) {
+        for (const remote of sessionNetwork.remotes.values()) {
+          pushCrabVehicle(out, remote.vehicle, remote.sample.v)
+        }
+      }
+    },
+    lasers: () => sessionNetwork?.lasers,
+  }), 'Beach space crabs')
   const glassDiagnostics = () => {
     if (glassStyle.value !== 0) return 'Glass: off, 0 surfaces'
     if (!liquidEligible()) return 'Glass: ' + liquidQualityHint
@@ -458,8 +507,13 @@ async function main(): Promise<void> {
   // pause from the shell. The loop stops while either holds.
   const pause = new PauseState()
   pause.subscribe((paused, reason) => {
-    if (paused) game.pause()
-    else game.resume()
+    if (paused) {
+      game.pause()
+      shell.setVisualResuming(false)
+    } else {
+      environment?.resumeVisualClock()
+      game.resume()
+    }
     glass?.setPausedDraw(reason === 'user' ? () => game.redrawPaused() : undefined)
   })
   const lifecycle = new PageLifecycle()
@@ -502,7 +556,8 @@ async function main(): Promise<void> {
   let perfFrom: { at: number; level: number } | null = null
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
-  const join = (entry?: { timeOfDay?: number }) => {
+  let sessionResume: ResumeSession | undefined
+  const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
@@ -536,7 +591,7 @@ async function main(): Promise<void> {
     joined = true
     // A public join goes to this planet's own public room, which starts as the planet's canonical
     // world (core/publicWorlds.ts); an occupied room's own world still replaces it on welcome.
-    const freshTime = !saved && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
+    const freshTime = !(entry?.automatic && saved) && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
     const target = joinRoom(asked, currentPlanet().id)
     joinedRoom = target.room
     let appliedPreset = false
@@ -587,6 +642,8 @@ async function main(): Promise<void> {
       // networking has already started). Any other status is shown as it is.
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
       onWelcome: () => universes.onWelcome(),
+      restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
+      onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
       voiceSwitches: voiceSwitches(query),
@@ -682,6 +739,8 @@ async function main(): Promise<void> {
       setBotTrait: (id, trait, value) => connection.setBotTraits(id, { [trait]: value }),
       resetBotTraits: (id, traits) => { if (traits.length) connection.setBotTraits(id, Object.fromEntries(traits.map(t => [t, null]))) },
       setBotKind: (id, kind) => { connection.setBotKind(id, kind) },
+      canReport: () => connection.canReport,
+      report: (id, reason, note) => connection.reportPlayer(id, reason, note),
     })
     connection.requestBanishes()
     // One store for "Show my location": the net client's, which the room hears.
@@ -694,21 +753,41 @@ async function main(): Promise<void> {
     Object.assign(window, { miraChat: { net: connection, panel: chat, banter } })
     // Remote players and bots are audible, positioned in space.
     audio.setVehicles(() => connection.audibleVehicles())
-    game.add(new ResumeSession({ game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room }, saved, network: connection, entrySearch: lobbyAddress.playURL().search }), 'Session resume')
+    sessionResume = game.add(new ResumeSession({
+      game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
+      saved: entry?.automatic ? saved : null, network: connection,
+      canSave: () => shell.playing && !shell.transitioning,
+      entrySearch: lobbyAddress.playURL().search,
+    }), 'Session resume')
   }
-  let lastArrivalWorld: string | undefined
+  let preparedArrival = false
+  shell.onLeaveWorld = () => {
+    try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+  }
   shell.onPrepareWorldArrival = () => {
-    const identity = worldIdentity()
-    const resuming = lastArrivalWorld === undefined && resumesHere(saved, joinedRoom ?? '', slot.current.kind)
-    const changed = identity !== lastArrivalWorld
-    lastArrivalWorld = identity
-    if (!changed || resuming) return
-    const pad = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    void materialize.begin(slot.current, { stagedArrival: true, hover: 0, heading: pad.heading })
+    const first = !preparedArrival
+    sessionNetwork?.finishArrivalPlacement()
+    preparedArrival = true
+    if (first && sessionResume?.restoreOnEntry(true)) return
+    sessionResume?.retire()
+    void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
   shell.onPlay = join
+  shell.onPreconnect = (galaxyId: string) => {
+    if (joined) return
+    const player = slot.current
+    // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
+    if (!query.has('vehicle') && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
+    const asked = shell.room || roomFromQuery(query)
+    // Saved worlds and seed-named links mint a fresh parallelRoomName() inside join().
+    if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return
+    const planetId = galaxyId.split('~')[0] || currentPlanet().id
+    const target = joinRoom(asked, planetId)
+    preconnectRoom(target.room)
+  }
+  shell.onCancelPreconnect = () => { closePreconnectedSocket() }
   shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
     if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
     const next = joinRoom(DEFAULT_ROOM, recipe)
@@ -730,7 +809,7 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && query.has('autoplay') && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
@@ -753,7 +832,8 @@ async function main(): Promise<void> {
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics } })
+  const captureLimits = { apply: applyCaptureLimits, restore: restoreCaptureLimits, state: captureLimitsState, preset4k: CAPTURE_4K_PRESET }
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, captureLimits } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

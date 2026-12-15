@@ -255,7 +255,7 @@ describe('issue 493: the wisps, measured on their CPU mirror', () => {
   }
   it('at the default amount they are sparse, faint, small and well away from the sun', () => {
     // The bugs: bright scratches across the sky, a band across the sun, or nothing to find at all.
-    const amount = Number(params.get('sky.marsCirrus')?.def.betaDefault ?? 0.5) || 0.5
+    const amount = Number(params.get('sky.marsCirrus')?.def.default ?? 0.5) || 0.5
     for (const sunEl of [60, 20, 8]) for (const drift of [0, 13.7]) {
       const m = wispMetrics(sunEl, amount, drift)
       expect(m.coverage).toBeGreaterThan(0.005)

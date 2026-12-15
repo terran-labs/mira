@@ -63,7 +63,7 @@ try {
       await page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
       const known = await page.evaluate(() => window.mira.planets.PLANETS.map(p => p.id))
       if (!known.includes(planet)) { results.push({ id: planet, skipped: `no such planet; known: ${known.join(',')}` }); continue }
-      await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.length, null, { timeout: 90000 })
+      await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 90000 })
       // First from a fresh lobby, then again from the menu after playing, to a different world.
       const again = planets[(planets.indexOf(planet) + 1) % planets.length]
       for (const [id, world] of [[`${planet}-from-lobby`, planet], [`${again}-from-menu-after-${planet}`, again]]) {

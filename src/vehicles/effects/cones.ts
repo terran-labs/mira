@@ -21,14 +21,14 @@ import {
   Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, inverseSqrt, max, mix, normalize, perspectiveDepthToViewZ,
   positionGeometry, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
-import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
+import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
-import { underwaterReachScale } from '../../../shared/previewParams'
+import { lightTwilightReadability, underwaterReachScale } from '../../../shared/previewParams'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
 import { FROXEL_NO_WATER_CEIL, LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
 
@@ -40,6 +40,8 @@ export function froxelLampDryShare(depth: number): number {
 
 type N = any // TSL node
 
+/** Clear-air dust scatter floor for headlight cones in dry dusk/night air (#549 Option B, gated by light.twilightReadability). */
+export const CLEAR_AIR_CONE_DUST = 0.00075
 /** How bright the cones are, on top of the lamps' own brightness. 0 turns them off. */
 export const headlightCones = defineParam({ id: 'light.headlightCones', label: 'Headlight beams in mist', group: 'Light', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
 
@@ -73,8 +75,12 @@ export function hasCone(kind: string): boolean {
  * reads as a bright beam rather than a white-out. Tuned by frames.
  */
 export const CONE_GAIN = 19.6, CONE_DENSITY_SCALE = 120
-/** Fraction of a cone's length over which its root eases in from nothing at the lamp. Was 0.2. */
+/** Fraction of a cone's length over which its root eases in from nothing at the lamp. */
 export const CONE_ROOT = 0.32
+/** Water extends the throw without pushing the visible start of the beam away from its lamp. */
+export const underwaterConeRoot = defineParam({ id: 'light.underwaterConeRoot', label: 'Underwater beam fade-in (m)', group: 'Light', scope: 'client', default: 3, min: .5, max: 10, step: .5 })
+/** Brightness of light scattered toward an immersed camera, before water sight attenuation. */
+export const underwaterConeScatterGain = defineParam({ id: 'light.underwaterConeScatterGain', label: 'Underwater beam scatter brightness', group: 'Light', scope: 'client', default: 5, min: 1, max: 8, step: .25 })
 /** Metres over which a cone fades where it meets the scene behind it. */
 export const CONE_SOFT_DEPTH = 1.5
 /**
@@ -117,8 +123,8 @@ function coneGeometry(): T.BufferGeometry {
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
   addCurvePivots(g, MAX_CONES)
   // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
-  // whether its beam meets the sea, and the local ceiling of a submerged inland beam.
-  g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 3), 3).setUsage(T.StreamDrawUsage))
+  // whether its beam meets the sea, the inland water ceiling, and its root fade as a share of length.
+  g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
   return g
 }
 
@@ -161,28 +167,33 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
 
 function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true, blending: T.AdditiveBlending, fog: false })
-  const depthTex = new GatedViewportDepthTexture()
+  material.name = 'headlamp-cones'
+  const depthTex = midPassCopyAllowed() ? new GatedViewportDepthTexture() : null
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
   const eye = attribute('lampEye', 'vec4')
+  const water = attribute('lampWater', 'vec4') as N
+  const wetScatterGain = uniform(0).onRenderUpdate(() => underwaterConeScatterGain.value - 1)
+  const scatterGain = float(1).add(water.x.mul(cameraInWaterNode).mul(wetScatterGain))
   // With the froxel volume drawing the beams (fx/post/froxelLamps.ts) the simulated cones are dark.
-  const vCone = vec4(vec3(instanceColor).mul(float(CONE_GAIN).mul(float(1).sub(froxelLampsActive))), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying('vCone')
-  const water = attribute('lampWater', 'vec3') as N
+  const vCone = vec4(vec3(instanceColor).mul(float(CONE_GAIN).mul(float(1).sub(froxelLampsActive)).mul(scatterGain)), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying('vCone')
   const wetScatter = uniform(0).onRenderUpdate(() => Math.min(1, underwaterReachScale.value - 1))
+  const airDustFloor = uniform(0).onRenderUpdate(() => (lightTwilightReadability.value > 0 ? CLEAR_AIR_CONE_DUST * lightTwilightReadability.value : 0))
   const isFar = uniform(0).onObjectUpdate(({ object }: { object?: T.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0)) as N
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
-    const hermite = (x: N, lo: number, invSpan: number): N => {
+    const hermite = (x: N, lo: number, invSpan: N): N => {
       const t = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0, 1).toVar() as N
       return t.mul(t).mul(float(3).sub(t.mul(2)))
     }
-    // Uniform early-out: in clear air (no height haze or fog banks) or for the far half when
-    // camera is submerged (halfWeight == 0), skip surfaceOffsetNode (10 wave sines), depth copy,
-    // fog-bank texture fetch, pow(2.6), and 2x normalize across the entire cone batch.
+    // Uniform early-out: in clear air (no height haze, fog banks, or active dry-air dust floor)
+    // or for the far half when camera is submerged (halfWeight == 0), skip surfaceOffsetNode
+    // (10 wave sines), depth copy, fog-bank texture fetch, pow(2.6), and 2x normalize across the batch.
     const hasHeightHaze = (haze.hazeD as N).greaterThan(0.0001).toVar()
     const hasBankHaze = (haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001).toVar()
-    const hasAirHaze = hasHeightHaze.or(hasBankHaze)
+    const hasDustFloor = airDustFloor.greaterThan(0.00001).and(froxelLampsActive.lessThan(0.5)).toVar()
+    const hasAirHaze = hasHeightHaze.or(hasBankHaze).or(hasDustFloor)
     const waterDensity = water.x.mul(wetScatter).mul(.006).toVar() as N
     const hasMedium = hasAirHaze.or(waterDensity.greaterThan(.0001))
     const activeHalf = hasMedium.and(isFar.lessThan(0.5).or(cameraInWaterNode.lessThan(0.999)))
@@ -202,9 +213,8 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
       const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75))).toVar()
       If(rim.greaterThan(0.0001).and(along.lessThan(0.985)), () => {
         const rootFade = float(1).toVar()
-        // Outer 68% of cone (along >= CONE_ROOT) has rootFade == 1: skip Hermite.
-        If(along.lessThan(CONE_ROOT), () => {
-          rootFade.assign(hermite(along, 0, 1 / CONE_ROOT))
+        If(along.lessThan(water.w), () => {
+          rootFade.assign(hermite(along, 0, float(1).div(water.w)))
         })
         const fall = pow(float(1).sub(along), float(2.6)).mul(rootFade)
         const rf = rim.mul(fall).toVar()
@@ -251,19 +261,22 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
               })
             })
             If(kept.greaterThan(0.001), () => {
-              const soft = float(1).toVar()
-              If(midPassCopyNode.greaterThan(0.5), () => {
-                const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-                const dz = positionView.z.sub(sceneZ).toVar()
-                If(dz.lessThan(CONE_SOFT_DEPTH), () => {
-                  If(dz.greaterThan(0), () => {
-                    soft.assign(hermite(dz, 0, 1 / CONE_SOFT_DEPTH))
-                  }).Else(() => {
-                    soft.assign(0)
+              let shapeWeight: N = rf
+              if (depthTex) {
+                const soft = float(1).toVar()
+                If(midPassCopyNode.greaterThan(0.5), () => {
+                  const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
+                  const dz = positionView.z.sub(sceneZ).toVar()
+                  If(dz.lessThan(CONE_SOFT_DEPTH), () => {
+                    If(dz.greaterThan(0), () => {
+                      soft.assign(hermite(dz, 0, 1 / CONE_SOFT_DEPTH))
+                    }).Else(() => {
+                      soft.assign(0)
+                    })
                   })
                 })
-              })
-              const shapeWeight = rf.mul(soft).toVar()
+                shapeWeight = rf.mul(soft).toVar()
+              }
               If(shapeWeight.greaterThan(0.0001), () => {
                 // The haze here: height haze, plus the fog banks from the map at this place.
                 const height = float(0).toVar()
@@ -278,7 +291,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                   const bm = m.toVar()
                   bank.assign(bm.r.mul(haze.bankWeights.x).add(bm.g.mul(haze.bankWeights.y)))
                 })
-                const density = max(height.add(bank), waterDensity).toVar()
+                const density = max(max(height.add(bank), airDustFloor), waterDensity).toVar()
                 If(density.greaterThan(0.0001), () => {
                   const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
                   out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))
@@ -316,7 +329,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
   if (!active) {
     for (let i = 0; i < points.length && index < MAX_CONES; i += 2, index++) {
       lampEye.setXYZW(index, 0, 0, 1, 0)
-      if (lampWater) lampWater.setXYZ(index, 0, 0, 1e9)
+      if (lampWater) lampWater.setXYZW(index, 0, 0, 1e9, CONE_ROOT)
       mesh.setMatrixAt(index, hidden)
       mesh.setColorAt(index, zeroColour)
     }
@@ -335,8 +348,14 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     const spreadAngle = Math.min(MAX_SPREAD, pose.spread * boost.spread)
     if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
     const slope = cachedSpreadTan
-    // A cone that met no ground runs to the reach, which the water extends.
-    const length = Math.max(.1, lengths[k] ?? pose.reach * boost.reach), radius = length * slope
+    const wet = water?.[k * 2] ?? 0
+    const reach = pose.reach * boost.reach
+    const axisLength = Math.max(.1, lengths[k] ?? reach)
+    const rootMetres = underwaterConeRoot.value
+    // Near the bed the axis can hit almost at the lamp while the upper beam still lights open
+    // water. Leave room for that part of a wet cone and let the scene depth clip the buried part.
+    const wetLength = Math.max(axisLength, Math.min(reach, rootMetres / CONE_ROOT))
+    const length = T.MathUtils.lerp(axisLength, wetLength, wet), radius = length * slope
     // Apply X-rotation tilt and (radius, radius, length) scale directly to columns of points[i].matrixWorld.
     se[0] = pe[0] * radius; se[1] = pe[1] * radius; se[2] = pe[2] * radius; se[3] = 0
     se[4] = (pe[4] * cp + pe[8] * sp) * radius
@@ -354,7 +373,8 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     if (lampWater) {
       const sea = water?.[k * 2 + 1] ?? 0
       const inlandLevel = !sea && depth > 0 && underwaterReachScale.value > 1 ? points[i].matrixWorld.elements[13] + depth : 1e9
-      lampWater.setXYZ(index, water?.[k * 2] ?? 0, sea, inlandLevel)
+      const wetRoot = Math.min(CONE_ROOT, rootMetres / length)
+      lampWater.setXYZW(index, wet, sea, inlandLevel, T.MathUtils.lerp(CONE_ROOT, wetRoot, wet))
     }
     if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)

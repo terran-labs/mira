@@ -26,3 +26,12 @@ export function buildBehemothWheel() {
       }
   })
 }
+
+let shared: T.Group | undefined
+/**
+ * The one Behemoth wheel, built once: the off-road shape carries it (omegaVariant), and the loading
+ * cover reads its contact points from it (treadWarm.ts) without building a body.
+ */
+export function omegaBehemothWheel(): T.Group {
+  return shared ??= buildBehemothWheel()
+}

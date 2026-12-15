@@ -98,6 +98,100 @@ export function omegaBuild(config: number): OmegaBuild {
 /** Where a wheel's hub sits along the body, metres (-Z is forward). */
 export const wheelZ = (wheel: WheelSpec): number => -OMEGA_HUB_Z * wheel.axle
 
+/**
+ * Omega main chassis contact hull vertices (issues 578, 656): 12 vertices forming three rings
+ * matched to the drawn body (`omegaBody.ts`):
+ *  - sill ring (`x +/-1.02`, `y -0.42`, `z [-2.50, +2.50 + extra]`): exact breakover belly;
+ *  - upper shoulder/belt ring (`x +/-1.02`, `y +0.91`, `z [-2.50, +2.50 + extra]`): continuous
+ *    flat side face from sill to rail so side-lying driver recovery stays balanced on all builds;
+ *  - cab roof ring (`x +/-0.985`, `y +1.025`, `z [-0.98, +1.95 + extra]`): ends at the windscreen
+ *    and rear header so empty air above the hood and cargo bay cannot hold the truck flat on ledges.
+ */
+export function omegaContactHull(extra = 0): Float32Array {
+  const front = -2.5
+  const rear = 2.5 + extra
+  const roof = 1.025
+  const side = 1.02
+  const out = new Float32Array(12 * 3)
+  let o = 0
+  for (const [width, y, first, last] of [
+    [side, -0.42, front, rear],
+    [side, 0.91, front, rear],
+    [0.985, roof, front + 1.52, rear - 0.55],
+  ] as const) {
+    out[o++] = -width; out[o++] = y; out[o++] = first
+    out[o++] = width; out[o++] = y; out[o++] = first
+    out[o++] = -width; out[o++] = y; out[o++] = last
+    out[o++] = width; out[o++] = y; out[o++] = last
+  }
+  return out
+}
+
+/**
+ * Omega main chassis AABB envelope / fallback cuboid (issue 656): exact symmetric box
+ * (`x +/-1.02`, `y [-0.42, +1.02]`, `z [-2.50, +2.50 + extra]`). Preserves the side-wall width
+ * and -0.42 m centre breakover belly; used as fallback if `omegaContactHull` cannot build.
+ * Dedicated front/rear bumper-skid wedges (`omegaSkidWedges`) and the rear spare carrier
+ * (`omegaSpareCollider`) protect the lower bumpers, skids and tailgate spare on kerbs and walls.
+ */
+export function omegaMainCollider(extra = 0): { half: readonly [number, number, number]; center: readonly [number, number, number] } {
+  return {
+    half: [1.02, 0.72, 2.5 + extra / 2],
+    center: [0, 0.3, extra / 2],
+  }
+}
+
+/**
+ * Bevelled front and rear bumper/skid wedges beneath the main hull (issue 656): protect the
+ * front skid plate (down to -0.56 m, raked up to -0.48 m at the -2.50 m nose) and rear
+ * bumper/skid (down to -0.52 m, raked up to -0.48 m at the rear bumper) on kerbs and ramps
+ * without lowering the centre breakover belly between axles.
+ */
+export function omegaSkidWedges(extra = 0): readonly [Float32Array, Float32Array] {
+  // Matches the real 1.16 m front / 1.14 m rear skid-and-bumper span between the wheel wells,
+  // staying well inboard of the +/-1.08 m side flanks so side-lying stability is unchanged.
+  const halfW = 0.62
+  const rear = 2.5 + extra
+  const build = (profile: readonly (readonly [number, number])[]) => {
+    const out = new Float32Array(profile.length * 2 * 3)
+    let o = 0
+    for (const side of [-1, 1]) {
+      for (const [z, y] of profile) {
+        out[o++] = side * halfW
+        out[o++] = y
+        out[o++] = z
+      }
+    }
+    return out
+  }
+  const front = build([
+    [-2.5, -0.48],
+    [-2.1, -0.56],
+    [-2.05, -0.43],
+    [-2.5, -0.43],
+  ])
+  const back = build([
+    [rear - 0.45, -0.43],
+    [rear - 0.4, -0.52],
+    [rear, -0.48],
+    [rear, -0.43],
+  ])
+  return [front, back]
+}
+
+/**
+ * Dedicated rear spare-tyre carrier cuboid (issue 656): covers x [-0.45, +0.45], y [-0.16, +0.73],
+ * z [2.48 + extra, 2.74 + extra]. Prevents the spare from burying into walls/kerbs when backing
+ * up while leaving rear corners clear and keeping towHitchLocal (y -0.34, z 2.54 + extra) 18 cm
+ * below the spare.
+ */
+export function omegaSpareCollider(extra = 0): { half: readonly [number, number, number]; center: readonly [number, number, number] } {
+  return {
+    half: [0.45, 0.445, 0.13],
+    center: [0, 0.285, 2.61 + extra],
+  }
+}
+
 export interface OmegaSteerLimits { steerAngle: number; rearSteer: number; crabAngle: number; grip: number }
 /** `front` and `rear` are each end's steering; `same` is crab steer, added to every wheel whole. */
 export interface OmegaSteer { front: number; rear: number; same: number }

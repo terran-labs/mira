@@ -18,8 +18,6 @@ import { inviteAddress } from '../../src/ui/LobbyAddress'
 import { versionText } from '../../src/ui/LobbySettings'
 import { FEED_URL, VERSIONS_URL } from '../../src/ui/updates/feed'
 import { systemReportLines } from '../../src/core/diagnosticSystem'
-import { previewFixture } from '../core/previewFixture'
-import { defineParam, params } from '../../shared/params'
 
 describe('which channel a host is', () => {
   it('is beta on beta.* and any workers.dev address, production everywhere else', () => {
@@ -89,16 +87,9 @@ describe('what a beta page shows and shares', () => {
     vi.stubGlobal('location', { hostname: 'mira.cc', href: 'https://mira.cc/' })
     expect(systemReportLines(null).find(l => l.startsWith('Version:'))).not.toMatch(/beta/)
   })
-  it('reports current beta preview values and omits the section on production', () => {
+  it('reports no separate beta preview overrides on beta and omits the section on production (#680)', () => {
     vi.stubGlobal('location', { hostname: 'beta.mira.cc' })
-    const all = vi.spyOn(params, 'all').mockReturnValueOnce([])
-    try { expect(systemReportLines(null)).toContain('In preview on beta: None') } finally { all.mockRestore() }
-
-    const preview = defineParam<number>(previewFixture)
-    params.set(preview.def.id, 3)
-    const previews = systemReportLines(null).find(line => line.startsWith('In preview on beta:'))
-    expect(previews).toContain('Test preview = 3')
-    expect(previews).not.toContain('Voice volume')
+    expect(systemReportLines(null)).toContain('In preview on beta: None')
 
     vi.stubGlobal('location', { hostname: 'mira.cc' })
     expect(systemReportLines(null).some(line => line.startsWith('In preview on beta:'))).toBe(false)

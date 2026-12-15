@@ -3,14 +3,17 @@
  * Zero Three.js or DOM imports so tests and terrain helpers run identically everywhere.
  */
 import { wrapDelta } from '../../../shared/wrap'
-import { waterPlantWake } from '../../../shared/previewParams'
+import { waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
 import { HeightSampler } from './sampler'
+import { lavaSurfaceAt } from './lava'
+import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { reefCatalog } from './sceneryCatalog'
+import { nearCavern } from './caves/cavernLayout'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -45,14 +48,15 @@ export interface BenthicLayout {
   look: number
 }
 
-const worldReefs = new WeakMap<TerrainData, { sea: number; layout: BenthicLayout }>()
+const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; layout: BenthicLayout }>()
 
 /** Both visual passes use the same placements for this terrain generation and water level. */
 export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
   const prior = worldReefs.get(data)
-  if (prior?.sea === sea) return prior.layout
+  const chimneyContact = waterChimneyContact.value > 0
+  if (prior?.sea === sea && prior.chimneyContact === chimneyContact) return prior.layout
   const layout = buildBenthicLayout(data, sea)
-  worldReefs.set(data, { sea, layout })
+  worldReefs.set(data, { sea, chimneyContact, layout })
   return layout
 }
 
@@ -92,6 +96,8 @@ export const benthicSoft = (kind: number): boolean =>
   kind === REEF_KIND.staghornCoral || kind === REEF_KIND.fanCoral || kind === REEF_KIND.anemoneCrown
 
 export function benthicSolid(kind: number, scale: number): boolean {
+  // Even the smallest placed chimney has a substantial stack and side mouths.
+  if (kind === REEF_KIND.hydroChimney && waterChimneyContact.value > 0) return true
   // Every stony coral is solid with the preview on (water.plantWake, world-scoped so a room agrees); off, the sizes as shipped.
   if (waterPlantWake.value > 0 && benthicStony(kind)) return true
   return kind >= 0 && kind < MIN_SOLID_SCALE.length && scale >= MIN_SOLID_SCALE[kind]
@@ -208,6 +214,8 @@ export function buildBenthicLayout(
       const y = s.heightAt(x, z)
       const depth = sea - y
       if (depth < MIN_BENTHIC_DEPTH) continue
+      if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) continue
+      if (nearCavern(data, x, z, 12)) continue
       const flat = s.normalAt(x, z, n).y
       if (flat < 0.72) continue
 

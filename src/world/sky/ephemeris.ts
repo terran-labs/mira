@@ -3,7 +3,7 @@ import { ORDINARY_BODY, PLANETS } from '../planets'
 import { sunDirection, type Vec3 } from './skyMath'
 import { defineParam } from '../../../shared/params'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../../shared/previewParams'
-import { planetDayLength } from './dayCycle'
+import { planetDayLength, seasonOrbitTime, seasonsOn, sunPath } from './dayCycle'
 
 export const MAX_CELESTIAL_BODIES = 8
 export const celestialScale = defineParam({ id: 'sky.celestialScale', label: 'Celestial disk scale',
@@ -96,6 +96,7 @@ function projectAt(
   hour: number,
   latitude: number,
   azimuth: number,
+  orbitTime = time,
 ) {
   const observer = model.paths[index]
   const spin = spinForSolarHour(position, hour)
@@ -108,7 +109,7 @@ function projectAt(
     const i = related ? related[k] : k
     const path = model.paths[i]
     if (!related && path.parent !== index && observer.parent !== i) continue
-    const at = path.positionAt(time)
+    const at = path.positionAt(time, orbitTime)
     const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
     _offset[0] = ox; _offset[1] = oy; _offset[2] = oz
     const centerDistance = Math.sqrt(ox * ox + oy * oy + oz * oz)
@@ -201,7 +202,12 @@ export function surfaceSky(recipe: string, time: number, hour: number, latitude:
     sunDirection(hour, latitude, azimuth, sun, 0)
     return []
   }
-  const position = path.positionAt(time)
-  sunDirection(hour, latitude, azimuth, sun, solarDeclination(position))
-  return projectAt(system, index, position, time, hour, latitude, azimuth)
+  // The planets stand where the world's season puts them (dayCycle.ts, seasonOrbitTime: its
+  // equinox with seasons off); the moons' months run on the room clock.
+  // A moon's season is its planet's: its own month would rock the sun by the parallax of its orbit.
+  const seasonal = sunPath(system.paths, path)
+  const orbitTime = seasonOrbitTime(time, seasonal, recipe)
+  const position = path.positionAt(time, orbitTime)
+  sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? solarDeclination(seasonal.positionAt(orbitTime)) : 0)
+  return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime)
 }

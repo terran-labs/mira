@@ -1,7 +1,7 @@
 /**
  * Balanced horizon blending and strictly distance-monotonic terrain aerial depth (Issue #559).
  *
- * Driven by `weather.horizonBlend` (`default: 0` in production, `betaDefault: 1` in beta).
+ * Driven by `weather.horizonBlend` (unified `default: 1`).
  * Packs all water and terrain parameters into two shared `renderGroup` `vec4` uniforms updated
  * on render with zero per-frame allocations and zero shader recompiles:
  * - Curved ocean surfaces use `bentGrazing` to melt smoothly into the directional sky horizon
@@ -16,7 +16,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { float, max, renderGroup, smoothstep, uniform } from 'three/tsl'
-import { weatherHorizonBlend } from '../../../shared/previewParams'
+import { aerialRayleigh, weatherHorizonBlend } from '../../../shared/previewParams'
 
 type N = any // TSL node
 
@@ -72,18 +72,32 @@ export function veilGrazingNode(drop: N, dist: N): N {
   return float(1).sub(smoothstep(VEIL_GRAZE.from, VEIL_GRAZE.to, drop.div(max(dist, 1e-3))))
 }
 
+/** Reference `weather.aerialRayleigh` shared by standard planets (Volcanic, Desert, Alpine, Archipelago, Ice, Badlands). */
+export const TERRAIN_VEIL_RAYLEIGH_REF = 0.5
+
+/**
+ * Scale the Balanced A terrain aerial veil by a planet's own Rayleigh aerial setting so worlds
+ * with deliberately restrained aerial scattering (Obsidian, Mars) keep crisp spires and silhouettes
+ * while standard 0.5 worlds stay bit-for-bit unchanged (#666).
+ */
+export function terrainVeilScale(rayleigh = Number(aerialRayleigh.value)): number {
+  if (!Number.isFinite(rayleigh) || rayleigh <= 0) return 0
+  return Math.min(1, rayleigh / TERRAIN_VEIL_RAYLEIGH_REF)
+}
+
 /** Resolve exact water and terrain parameters for blend weight `t` in [0, 1]. */
-export function horizonBlendState(t = horizonBlendWeight()): HorizonBlendState {
+export function horizonBlendState(t = horizonBlendWeight(), rayleigh = Number(aerialRayleigh.value)): HorizonBlendState {
   const k = Math.max(0, Math.min(1, t))
+  const v = k * terrainVeilScale(rayleigh)
   return {
     waterNearHaze: WATER_HAZE_NEAR_SHIPPED + (HORIZON_BALANCED_A.waterNearHaze - WATER_HAZE_NEAR_SHIPPED) * k,
     waterNearBankKeep: HORIZON_BALANCED_A.waterNearBankKeep * k,
     waterHorizonSkyBlend: HORIZON_BALANCED_A.waterHorizonSkyBlend * k,
     waterMeltWidthScale: 1 + (HORIZON_BALANCED_A.waterMeltWidthScale - 1) * k,
     terrainAerialStart: HORIZON_BALANCED_A.terrainAerialStart,
-    terrainAerialDensity: HORIZON_BALANCED_A.terrainAerialDensity * k,
+    terrainAerialDensity: HORIZON_BALANCED_A.terrainAerialDensity * v,
     terrainAerialInvH: HORIZON_BALANCED_A.terrainAerialInvH,
-    terrainAerialCap: HORIZON_BALANCED_A.terrainAerialCap * k,
+    terrainAerialCap: HORIZON_BALANCED_A.terrainAerialCap * v,
     terrainLowHazeDamp: HORIZON_BALANCED_A.terrainLowHazeDamp * k,
   }
 }
@@ -117,10 +131,11 @@ export const horizonWaterUniform = uniform(waterVec).setGroup(renderGroup).onRen
  */
 export const horizonTerrainUniform = uniform(terrainVec).setGroup(renderGroup).onRenderUpdate(() => {
   const k = horizonBlendWeight()
+  const v = k * terrainVeilScale()
   return terrainVec.set(
     HORIZON_BALANCED_A.terrainAerialStart,
-    HORIZON_BALANCED_A.terrainAerialDensity * k,
-    HORIZON_BALANCED_A.terrainAerialCap * k,
+    HORIZON_BALANCED_A.terrainAerialDensity * v,
+    HORIZON_BALANCED_A.terrainAerialCap * v,
     HORIZON_BALANCED_A.terrainLowHazeDamp * k,
   )
 })
@@ -136,8 +151,9 @@ export function evalHorizonAerialVeil(
   sea: number,
   blend = horizonBlendWeight(),
   drop = 0,
+  rayleigh = Number(aerialRayleigh.value),
 ): { veil: number; transmittance: number; tau: number } {
-  const s = horizonBlendState(blend)
+  const s = horizonBlendState(blend, rayleigh)
   if (!(s.terrainAerialDensity > 0) || !(s.terrainAerialCap > 0)) {
     return { veil: 0, transmittance: 1, tau: 0 }
   }

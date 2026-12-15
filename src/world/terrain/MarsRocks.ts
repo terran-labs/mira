@@ -18,10 +18,12 @@ import {
 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
+import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -161,6 +163,13 @@ export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3): THREE.Buff
   return g
 }
 
+const STREAM_ACTIVATE_R = 160
+const STREAM_PRUNE_R = 200
+const STREAM_STEP = 6
+const MOVER_ACTIVATE_R = 90
+const MOVER_PRUNE_R = 120
+const MOVER_POLL_TICKS = 15
+
 interface RockBlock {
   group: THREE.Group
   fine: THREE.InstancedMesh[]
@@ -178,6 +187,22 @@ interface PlacedRockCollider {
   wz: number
 }
 
+interface SolidRockSpec {
+  x: number
+  y: number
+  z: number
+  hx: number
+  hy: number
+  hz: number
+  qx: number
+  qy: number
+  qz: number
+  qw: number
+  collider: RAPIER.Collider | null
+  wx: number
+  wz: number
+}
+
 export class MarsRocks implements System {
   readonly group = new THREE.Group()
   private readonly fineGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
@@ -185,6 +210,7 @@ export class MarsRocks implements System {
   private readonly material: THREE.MeshStandardNodeMaterial
   private blocks: RockBlock[] = []
   private colliders: PlacedRockCollider[] = []
+  private solidSpecs: SolidRockSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
   private drawDistSq = ROCK_FAR_SQ
@@ -192,7 +218,12 @@ export class MarsRocks implements System {
   private lastCamZ = NaN
   private syncX = NaN
   private syncZ = NaN
+  private moverSyncTick = 0
+  private lastMoverCount = 0
+  private moverCoords = new Float64Array(0)
   private readonly syncPos = { x: 0, y: 0, z: 0 }
+  private readonly rotEuler = new THREE.Euler()
+  private readonly rotQuat = new THREE.Quaternion()
   private readonly unsubscribe: () => void
   private lastActive = false
   /** Total Mars rocks planted for the current world (0 on non-Mars or when preview is off). */
@@ -205,6 +236,7 @@ export class MarsRocks implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera,
+    private readonly streamColliders = false,
   ) {
     this.group.name = 'mars-basalt-rocks'
     freezeMatrix(this.group)
@@ -223,6 +255,7 @@ export class MarsRocks implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.04 })
     mat.name = 'Mars basalt float rocks'
+    if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(mat, 0.84)
     const p = positionWorld as N
     const nW = normalWorld as N
@@ -309,7 +342,7 @@ export class MarsRocks implements System {
   }
 
   setDrawDistance(distance: number): void {
-    const far = Math.min(ROCK_FAR, Math.max(ROCK_NEAR + 20, distance))
+    const far = Math.min(effectiveSubsystemCeiling(ROCK_FAR), Math.max(ROCK_NEAR + 20, distance))
     this.drawDistSq = far * far
     this.lastCamX = NaN
   }
@@ -407,35 +440,185 @@ export class MarsRocks implements System {
     const hy = Math.max(0.32, r.sy * 0.62)
     const hz = Math.max(0.35, r.sz * 0.68)
     const cy = r.y + hy * 0.72
+    this.rotEuler.set(r.pitch, r.yaw, r.roll, 'YXZ')
+    const q = this.rotQuat.setFromEuler(this.rotEuler)
+    if (this.streamColliders) {
+      this.solidSpecs.push({
+        x: r.x, y: cy, z: r.z,
+        hx, hy, hz,
+        qx: q.x, qy: q.y, qz: q.z, qw: q.w,
+        collider: null, wx: NaN, wz: NaN,
+      })
+      return
+    }
     const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz)
       .setTranslation(r.x, cy, r.z)
       .setFriction(0.85)
       .setRestitution(0.15)
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(r.pitch, r.yaw, r.roll, 'YXZ'))
-    desc.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
     const collider = this.world.createCollider(desc)
     this.colliders.push({ collider, x: r.x, y: cy, z: r.z, wx: r.x, wz: r.z })
   }
 
-  /** Shift solid boulder colliders to the tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
-    if (!this.colliders.length || (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)) return
-    this.syncX = px
-    this.syncZ = pz
+  private createSpecCollider(s: SolidRockSpec, wx: number, wz: number): RAPIER.Collider {
+    const desc = RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz)
+      .setTranslation(wx, s.y, wz)
+      .setFriction(0.85)
+      .setRestitution(0.15)
+      .setRotation({ x: s.qx, y: s.qy, z: s.qz, w: s.qw })
+    return this.world.createCollider(desc)
+  }
+
+  /** Shift and stream solid boulder colliders around the player and movers (`keepSeam()`). */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!this.streamColliders) {
+      if (!this.colliders.length || (Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP)) return
+      this.syncX = px
+      this.syncZ = pz
+      const size = this.size
+      const pos = this.syncPos
+      for (let i = 0; i < this.colliders.length; i++) {
+        const c = this.colliders[i]
+        const wx = nearestImage(c.x, px, size)
+        const wz = nearestImage(c.z, pz, size)
+        if (wx === c.wx && wz === c.wz) continue
+        c.wx = wx
+        c.wz = wz
+        if (c.collider.isValid()) {
+          pos.x = wx
+          pos.y = c.y
+          pos.z = wz
+          c.collider.setTranslation(pos)
+        }
+      }
+      return
+    }
+
+    if (!this.solidSpecs.length) return
+    const moved = !(Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP)
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    let activeMovers = 0
+    if (movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const m = movers[i]
+        if (!m.isValid()) continue
+        const t = m.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+
     const size = this.size
     const pos = this.syncPos
-    for (let i = 0; i < this.colliders.length; i++) {
-      const c = this.colliders[i]
-      const wx = nearestImage(c.x, px, size)
-      const wz = nearestImage(c.z, pz, size)
-      if (wx === c.wx && wz === c.wz) continue
-      c.wx = wx
-      c.wz = wz
-      if (c.collider.isValid()) {
-        pos.x = wx
-        pos.y = c.y
-        pos.z = wz
-        c.collider.setTranslation(pos)
+    const actSq = STREAM_ACTIVATE_R * STREAM_ACTIVATE_R
+    const pruneSq = STREAM_PRUNE_R * STREAM_PRUNE_R
+    const moverActSq = MOVER_ACTIVATE_R * MOVER_ACTIVATE_R
+    const moverPruneSq = MOVER_PRUNE_R * MOVER_PRUNE_R
+    const coords = this.moverCoords
+    let dirty = false
+
+    for (let i = 0; i < this.solidSpecs.length; i++) {
+      const s = this.solidSpecs[i]
+      const wx = nearestImage(s.x, px, size)
+      const wz = nearestImage(s.z, pz, size)
+      const pdx = wx - px
+      const pdz = wz - pz
+      const pd2 = pdx * pdx + pdz * pdz
+      let tx = wx
+      let tz = wz
+      let keep = false
+
+      if (s.collider !== null) {
+        if (pd2 <= pruneSq) {
+          keep = true
+        } else if (activeMovers > 0) {
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2]
+            const mz = coords[j * 2 + 1]
+            const mwx = nearestImage(s.x, mx, size)
+            const mwz = nearestImage(s.z, mz, size)
+            const mdx = mwx - mx
+            const mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= moverPruneSq) {
+              tx = mwx
+              tz = mwz
+              keep = true
+              break
+            }
+          }
+        }
+        if (!keep) {
+          if (s.collider.isValid()) this.world.removeCollider(s.collider, true)
+          s.collider = null
+          s.wx = NaN
+          s.wz = NaN
+          dirty = true
+        } else if (tx !== s.wx || tz !== s.wz) {
+          s.wx = tx
+          s.wz = tz
+          if (s.collider.isValid()) {
+            pos.x = tx
+            pos.y = s.y
+            pos.z = tz
+            s.collider.setTranslation(pos)
+          }
+        }
+      } else {
+        if (pd2 <= actSq) {
+          keep = true
+        } else if (activeMovers > 0) {
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2]
+            const mz = coords[j * 2 + 1]
+            const mwx = nearestImage(s.x, mx, size)
+            const mwz = nearestImage(s.z, mz, size)
+            const mdx = mwx - mx
+            const mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= moverActSq) {
+              tx = mwx
+              tz = mwz
+              keep = true
+              break
+            }
+          }
+        }
+        if (keep) {
+          s.collider = this.createSpecCollider(s, tx, tz)
+          s.wx = tx
+          s.wz = tz
+          dirty = true
+        }
+      }
+    }
+
+    if (dirty) {
+      this.colliders.length = 0
+      for (let i = 0; i < this.solidSpecs.length; i++) {
+        const s = this.solidSpecs[i]
+        if (s.collider !== null) {
+          this.colliders.push({ collider: s.collider, x: s.x, y: s.y, z: s.z, wx: s.wx, wz: s.wz })
+        }
       }
     }
   }
@@ -504,8 +687,11 @@ export class MarsRocks implements System {
       if (c.isValid()) this.world.removeCollider(c, true)
     }
     this.colliders = []
+    this.solidSpecs = []
     this.syncX = NaN
     this.syncZ = NaN
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     this.solidObstaclesList = []
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i]

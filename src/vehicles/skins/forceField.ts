@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, cameraFar, cameraNear, clamp, dot, exp, float, fwidth, normalLocal, normalView, perspectiveDepthToViewZ,
+  Fn, If, abs, cameraFar, cameraNear, clamp, dot, exp, float, fwidth, max, normalLocal, normalView, perspectiveDepthToViewZ,
   positionLocal, positionView, positionViewDirection, renderGroup, uniform, uniformArray,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
@@ -161,7 +161,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
           lf.assign(invHermite(fpSq.sqrt().mul(invCell), 0.7, 2.5))
         })
         If(lf.greaterThan(0.001), () => {
-          const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+          const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(max(w4.x.add(w4.y).add(w4.z), float(1e-5)))).toVar()
           const p = positionLocal.mul(invCell).toVar()
           const edge = float(0).toVar()
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })

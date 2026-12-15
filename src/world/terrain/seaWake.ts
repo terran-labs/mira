@@ -60,7 +60,7 @@ const PRESS = 9
 const REST = 0.004
 
 export class SeaWake {
-  /** RGBA half floats: lean x, lean z, the world height of the last push, and half the pusher's height. */
+  /** RGBA half floats: lean x/z, touch height, and span. A negative span marks direct shaft load. */
   readonly data = new Uint16Array(WAKE_N * WAKE_N * 4)
   readonly texture = new THREE.DataTexture(this.data, WAKE_N, WAKE_N, THREE.RGBAFormat, THREE.HalfFloatType)
   /** The window's centre in world metres, for the shader's fade at its edge. */
@@ -70,6 +70,17 @@ export class SeaWake {
   private readonly touchY = new Float32Array(WAKE_N * WAKE_N)
   private readonly span = new Float32Array(WAKE_N * WAKE_N)
   private readonly pressed = new Uint8Array(WAKE_N * WAKE_N)
+  private readonly contacts = new Map<number, { x: number; y: number; z: number; load: number; keel: number }>()
+  /**
+   * How much of each cell lies under a hull this step, 0..1 (issue 710): 1 under its footprint,
+   * easing to 0 a little past its side. The wake's push reaches metres beyond a hull, and a plant
+   * there parts and sways; only a plant a keel is actually over is bowed down to it (keelBend.ts).
+   * Rebuilt every step from the hulls present; a direct shaft touch counts as under.
+   */
+  private readonly cover = new Float32Array(WAKE_N * WAKE_N)
+  private readonly coverList: number[] = []
+  readonly coverData = new Uint16Array(WAKE_N * WAKE_N)
+  readonly coverTexture = new THREE.DataTexture(this.coverData, WAKE_N, WAKE_N, THREE.RedFormat, THREE.HalfFloatType)
   private readonly activeList = new Int32Array(WAKE_N * WAKE_N)
   private readonly activePos = new Int32Array(WAKE_N * WAKE_N).fill(-1)
   private activeCount = 0
@@ -78,11 +89,21 @@ export class SeaWake {
   private oz = NaN
 
   constructor() {
-    const t = this.texture
-    t.wrapS = t.wrapT = THREE.RepeatWrapping
-    t.magFilter = t.minFilter = THREE.LinearFilter
-    t.generateMipmaps = false
-    t.needsUpdate = true
+    for (const t of [this.texture, this.coverTexture]) {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      t.magFilter = t.minFilter = THREE.LinearFilter
+      t.generateMipmaps = false
+      t.needsUpdate = true
+    }
+  }
+
+  /** How much of the cell over a world point a hull covers now, 0..1. For tests. */
+  coverAt(x: number, z: number): number { return this.cover[this.cell(x, z)] }
+
+  private covered(i: number, amount: number): void {
+    if (!(amount > this.cover[i])) return
+    if (this.cover[i] === 0) this.coverList.push(i)
+    this.cover[i] = Math.min(1, amount)
   }
 
   /** True while any cell is leaning or moving. */
@@ -98,7 +119,20 @@ export class SeaWake {
   /** The height the plants over a world point were last pushed at. */
   touchAt(x: number, z: number): number { return this.touchY[this.cell(x, z)] }
   /** Half the height of what last pushed the plants over a world point: with `touchAt`, where its keel is (keelBend.ts). */
-  spanAt(x: number, z: number): number { return this.span[this.cell(x, z)] }
+  spanAt(x: number, z: number): number { return Math.abs(this.span[this.cell(x, z)]) }
+
+  /** Keep the strongest real shaft touch per cell until the next rendered update. */
+  contact(x: number, y: number, z: number, alongX: number, alongZ: number, load: number, keel: number): void {
+    const direction = Math.hypot(alongX, alongZ)
+    if (!(load > 0 && direction > 1e-6) || !Number.isFinite(x + y + z + load + direction + keel) || !this.inside(x, z, WAKE_CELL)) return
+    // Drive all four texels sampled at the shaft's root, including where it lies on a cell seam.
+    const i = Math.floor(x / WAKE_CELL - 0.5), j = Math.floor(z / WAKE_CELL - 0.5)
+    for (let dz = 0; dz < 2; dz++) for (let dx = 0; dx < 2; dx++) {
+      const cell = mod(j + dz, WAKE_N) * WAKE_N + mod(i + dx, WAKE_N)
+      if ((this.contacts.get(cell)?.load ?? 0) >= load) continue
+      this.contacts.set(cell, { x: alongX / direction, y, z: alongZ / direction, load, keel })
+    }
+  }
 
   private wake(i: number): void {
     if (this.activePos[i] !== -1) return
@@ -111,8 +145,9 @@ export class SeaWake {
     if (pos !== last) { const moved = this.activeList[last]; this.activeList[pos] = moved; this.activePos[moved] = pos }
     this.activePos[i] = -1
     this.lean[i * 2] = this.lean[i * 2 + 1] = this.speed[i * 2] = this.speed[i * 2 + 1] = 0
+    this.span[i] = 0
     const d = this.data, k = i * 4
-    d[k] = d[k + 1] = 0
+    d[k] = d[k + 1] = d[k + 2] = d[k + 3] = 0
   }
   private write(i: number): void {
     const d = this.data, k = i * 4, half = THREE.DataUtils.toHalfFloat
@@ -121,9 +156,11 @@ export class SeaWake {
 
   /** Forget everything: a new world, or a jump further than the window is wide. */
   clear(): void {
+    this.contacts.clear()
     this.activeCount = 0; this.activePos.fill(-1)
     this.lean.fill(0); this.speed.fill(0); this.touchY.fill(0); this.span.fill(0); this.data.fill(0)
-    this.texture.needsUpdate = true
+    this.cover.fill(0); this.coverData.fill(0); this.coverList.length = 0
+    this.texture.needsUpdate = true; this.coverTexture.needsUpdate = true
   }
 
   /** Move the window so the camera is at its centre, clearing the rows and columns it takes on. */
@@ -166,9 +203,28 @@ export class SeaWake {
     if (!(dt > 0) || !Number.isFinite(dt)) { if (dirty) this.texture.needsUpdate = true; return }
     const step = Math.min(dt, 1 / 20)
     this.pressed.fill(0)
+    // Last step's cover is gone: the hulls present now lay theirs.
+    const hadCover = this.coverList.length > 0
+    for (const i of this.coverList) { this.cover[i] = 0; this.coverData[i] = 0 }
+    this.coverList.length = 0
     this.memory = memory
     if (!memory && this.activeCount > 0) { while (this.activeCount > 0) this.rest(this.activeList[this.activeCount - 1]); dirty = true }
     for (let m = 0; m < count; m++) this.press(movers[m], step, bend)
+    const take = Math.min(1, PRESS * step)
+    for (const [cell, touch] of this.contacts) {
+      const a = cell * 2
+      const target = Math.min(WAKE_LEAN_MOST, touch.load * Math.max(0, bend))
+      const vx = (touch.x * target - this.lean[a]) * take
+      const vz = (touch.z * target - this.lean[a + 1]) * take
+      this.lean[a] += vx; this.lean[a + 1] += vz
+      this.speed[a] = vx / step * 0.35; this.speed[a + 1] = vz / step * 0.35
+      this.touchY[cell] = touch.y
+      this.span[cell] = -Math.max(0.01, touch.y - touch.keel)
+      this.pressed[cell] = 1
+      this.covered(cell, 1)
+      this.wake(cell)
+    }
+    this.contacts.clear()
     if (this.activeCount > 0) {
       const omega = OMEGA * Math.max(0.3, waterWakeSpring.value), damp = 2 * ZETA * Math.max(0.3, waterWakeDamping.value) * omega
       const k = omega * omega, lean = this.lean, speed = this.speed
@@ -192,6 +248,11 @@ export class SeaWake {
       dirty = true
     }
     if (dirty) this.texture.needsUpdate = true
+    if (hadCover || this.coverList.length) {
+      const half = THREE.DataUtils.toHalfFloat
+      for (const i of this.coverList) this.coverData[i] = half(this.cover[i])
+      this.coverTexture.needsUpdate = true
+    }
   }
 
   /** Press a hull's footprint in: plants beside it lean out from its sides and forward with it. */
@@ -224,6 +285,9 @@ export class SeaWake {
       // Full under the hull and a little past its side, easing to nothing at the reach.
       const fall = 1 - smooth((dist - m.halfWidth - 0.4) / (WAKE_REACH - 0.4))
       if (fall <= 0) continue
+      // Under it: inside the hull's footprint (a capsule round its axis), easing out over 0.6 m.
+      const under = 1 - smooth((dist - m.halfWidth) / 0.6)
+      if (under > 0) this.covered(mod(j, WAKE_N) * WAKE_N + mod(i, WAKE_N), under * Math.min(1, m.w))
       // Out from the hull's side; moving, the part of that along its travel becomes a sweep forward with it.
       const alongTravel = ox * tx + oz * tz
       let px = ox - swept * tx * alongTravel + swept * tx, pz = oz - swept * tz * alongTravel + swept * tz
@@ -231,6 +295,9 @@ export class SeaWake {
       if (size > 1) { px /= size; pz /= size }
       px *= full * fall; pz *= full * fall
       const c = mod(j, WAKE_N) * WAKE_N + mod(i, WAKE_N), a = c * 2
+      // Let the direct touch recover on its spring instead of replacing it with a broad wake
+      // while the vehicle is still nearby.
+      if (this.span[c] < 0 || this.contacts.has(c)) continue
       const lean = this.lean, speed = this.speed
       // A hull only ever adds lean: where another has pushed harder, that stands.
       const had = Math.hypot(lean[a], lean[a + 1]), want = Math.hypot(px, pz)
@@ -317,14 +384,24 @@ const wakeCentre = uniform(seaWake.centre).setGroup(renderGroup).onRenderUpdate(
 /**
  * The wake over a world point (x, z), for a plant's vertex shader: a vec4 of the lean (x, z, in
  * the shader's units, fading to nothing at the window's edge), the world height of the last
- * push, and half the pusher's height. One texture and one uniform, shared by every material
+ * push, and its span (negative for direct shaft load). One texture and one uniform, shared by every material
  * that reads it, so no setting builds a shader.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function wakeNode(xz: any): any {
+export function wakeNode(xz: any, signedSpan = false): any {
   const sample = texture(seaWake.texture, xz.mul(1 / WAKE_SPAN)).level(float(0))
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const off: any = abs(xz.sub(wakeCentre))
   const fade = clamp(float(WAKE_SPAN * 0.5 - 1.5).sub(max(off.x, off.y)).mul(1 / 6), 0, 1)
-  return vec4(sample.xy.mul(fade), sample.z, sample.w)
+  return vec4(sample.xy.mul(fade), sample.z, signedSpan ? sample.w : abs(sample.w))
+}
+
+/**
+ * How much of the water over a world point (x, z) a hull covers now, 0..1 (issue 710): 1 under
+ * its footprint, easing to 0 just past its side. Gates the keel bow, so a plant beside a hull
+ * parts and sways but is only bowed down where a keel is actually over it.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function wakeCoverNode(xz: any): any {
+  return texture(seaWake.coverTexture, xz.mul(1 / WAKE_SPAN)).level(float(0)).x
 }

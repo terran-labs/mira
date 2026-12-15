@@ -15,7 +15,9 @@ import { headlightLevel } from '../world/headlightDaylight'
  * Unity semantics (forces, drag, ForceMode, euler angles, handedness) live in unityBody.ts.
  */
 import * as THREE from 'three/webgpu'
-import { buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer } from '../../shared/params'
+import {
+  buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel,
+} from '../../shared/params'
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
@@ -23,22 +25,32 @@ import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
-  buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyGrip,
-  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
+  buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
+  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggyStallPitch, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
 import { applyLava, floatPoints, lavaThickness } from './lava'
 import { gripAt } from './surfaceGrip'
 import type { BuggySkin } from './skins/BuggySkin'
-import { buggyTreadExtent } from './skins/buggyTread'
 import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from './Vehicle'
-import { RayCaster } from './rayCast'
+import { RayCaster, ShapeCaster } from './rayCast'
 import { zorbMorph } from './zorb'
+import {
+  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, airborneGyro, armedAirInput, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, resetAirGyroState, stepAirArming, stepAirGyroState,
+  type AirArmInput, type AirGyroInput, type AirGyroOut, type AirGyroState, type BrakeSteerOut,
+} from './chassis/BrushDrivetrain'
+import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
+import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
+import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
+import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
+
+/** Buggy steering-rack slew ceiling without double-filtering inputSmoothed/followPast (#674). */
+const BUGGY_RACK_TUNE = { tau: 0, maxRateRad: DEFAULT_WHEEL_STEER_SMOOTH.maxRateRad } as const
 
 /** Rigidbody m_Mass, m_Drag, m_AngularDrag. VB 180 no longer forces the mass in code. */
 const MASS = 30
@@ -65,6 +77,11 @@ const TYRE_VISUAL_RADIUS = 0.52
 const TYRE_HALF_WIDTH = 0.245
 const TYRE_WIDTH_RATE = 0.5
 const TYRE_GAP = 0.15
+/** Steered multi-ray fallback probes for wheeled Buggy (5-ray player fallback, 3-ray fast bot probe, #691). */
+const BUGGY_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 5)
+const BUGGY_BOT_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 3)
+const BUGGY_VOL_HIT = createWheelVolumeHit()
+const BUGGY_VOL_Q = {} as WheelVolumeQuery
 /**
  * Share of the extra radius by which the centre of mass sits lower than the body's lift. Big
  * tyres and the hubs and axles that carry them are heavy and low, so the buggy's weight does
@@ -99,6 +116,7 @@ const WING_OPEN_SPEED = 12
 const WING_FOLD_TURNS = 3.5
 /** Vhicl prefab InputSmoothingFactor. */
 const INPUT_SMOOTHING = 10
+const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
 /** VhiclMe.AutoBrakeMaxVelocitySquared (component default; VhiclMe is added at runtime). */
 const AUTO_BRAKE_V2 = 1
 
@@ -222,15 +240,107 @@ export const BUGGY_CHASSIS: ChassisSpec = {
 
 interface ChassisParts {
   readonly pieces: { lower: Float32Array; upper: Float32Array }
+  readonly toboggan: Float32Array
   readonly inertia: { x: number; y: number; z: number }
   readonly frame: { x: number; y: number; z: number; w: number }
   readonly floatPoints: ReturnType<typeof floatPoints>
 }
+
+/**
+ * Build the waxed-toboggan underbody convex hull for a buggy chassis (#697):
+ * a flat central gliding sole at the skid floor (`y = center.y - half.y`) with beveled side
+ * chines, progressive multi-station upturned bow/tail rockers that shield the protruding lower
+ * hull chin and tail across 0 to 45 deg ramp transitions, and a buried central CCD cap inside
+ * the lower hull waist keeping vertical thickness >= 0.385 m (above `this.hull`'s 0.378 m) so
+ * Rapier CCD thickness and upper side/roof tumbling stay unchanged.
+ */
+export function buildTobogganSkidPoints(
+  skid: ChassisSpec['skid'],
+  hull: readonly number[] = HULL,
+  hullCut = HULL_CUT,
+): Float32Array {
+  const { half, center } = skid
+  const yFloor = center.y - half.y
+  const yTop = Math.min(hullCut - 0.15, center.y + half.y * 0.55)
+  // Buried central cap keeps the collider's vertical span >= 0.385 m (above this.hull's 0.378 m)
+  // so Rapier CCD's minimum rigid-body thickness stays unchanged without altering outer faces (#697).
+  const yCap = Math.min(hullCut - 0.12, Math.max(yTop, yFloor + 0.385))
+  const skidFront = center.z - half.z
+  const skidRear = center.z + half.z
+
+  let lowerMinZ = skidFront
+  let lowerMaxZ = skidRear
+  let lowerMaxX = half.x
+  let lowerMinY = yTop
+  for (let i = 0; i + 2 < hull.length; i += 3) {
+    const x = Math.abs(hull[i])
+    const y = hull[i + 1]
+    const z = hull[i + 2]
+    if (y <= yTop) {
+      if (z < lowerMinZ) lowerMinZ = z
+      if (z > lowerMaxZ) lowerMaxZ = z
+      if (x > lowerMaxX) lowerMaxX = x
+      if (y < lowerMinY) lowerMinY = y
+    }
+  }
+
+  const zBowTip = Math.min(skidFront, lowerMinZ - 0.025)
+  const zTailTip = Math.max(skidRear, lowerMaxZ + 0.025)
+  const chineX = Math.max(half.x, lowerMaxX + 0.016)
+  // Keep full original skid width across the wheelbase so uneven-camber cornering retains its
+  // lateral anti-roll outrigger lever arm (#4, #688), curving smoothly upward fore and aft (#697).
+  const soleX = half.x
+  const topX = Math.max(soleX, chineX - 0.03)
+  const rise = Math.max(0.18, Math.min(yTop - 0.09, lowerMinY - 0.017) - yFloor)
+  const yChine = yFloor + rise
+
+  const zSoleF = Math.min(center.z - half.z * 0.72, skidFront + 0.41)
+  const zSoleR = Math.max(center.z + half.z * 0.72, skidRear - 0.30)
+  const zBow1 = lerp(zSoleF, zBowTip, 0.49)
+  const zBow2 = lerp(zSoleF, zBowTip, 0.83)
+  const zTail1 = lerp(zSoleR, zTailTip, 0.59)
+  const zChineF = Math.min(skidFront + 0.11, zBow1)
+
+  const yBow1 = yFloor + rise * 0.29
+  const yBow2 = yFloor + rise * 0.655
+  const yTail1 = yFloor + rise * 0.375
+
+  const rows: readonly (readonly [number, number, number])[] = [
+    // Flat central gliding sole (full skid width across both axles)
+    [soleX, yFloor, zSoleF],
+    [soleX, yFloor, zSoleR],
+    // Progressive upturned front toboggan bow rocker (13 -> 22 -> 38 deg)
+    [soleX, yBow1, zBow1],
+    [half.x * 0.672, yBow2, zBow2],
+    [half.x * 0.272, yChine, zBowTip],
+    [half.x * 0.208, yTop, zBowTip - 0.008],
+    // Beveled outer front chine and top shoulder
+    [chineX, yChine, zChineF],
+    [topX, yTop, zChineF + 0.07],
+    // Buried central CCD cap strictly inside the lower hull waist
+    [half.x * 0.4, yCap, center.z - half.z * 0.48],
+    [half.x * 0.4, yCap, center.z + half.z * 0.48],
+    // Progressive upturned rear departure rocker and rear chine (17 -> 35 deg)
+    [soleX, yTail1, zTail1],
+    [chineX, yChine, zTailTip],
+    [topX, yTop, zTailTip + 0.008],
+  ]
+
+  const pts = new Float32Array(rows.length * 2 * 3)
+  let o = 0
+  for (const [x, y, z] of rows) {
+    pts[o++] = -x; pts[o++] = y; pts[o++] = z
+    pts[o++] = x; pts[o++] = y; pts[o++] = z
+  }
+  return pts
+}
+
 const chassisPartsCache = new WeakMap<ChassisSpec, ChassisParts>()
 /**
- * A chassis's split hull, float points and principal inertia, worked out once. The inertia is
- * measured from the unsplit hull and skid at uniform density scaled to the chassis's mass, so
- * splitting the hull for friction does not perturb the wheels-down inertia.
+ * A chassis's split hull, waxed toboggan skid hull, float points and principal inertia, worked
+ * out once. The inertia is measured from the unsplit hull and skid at uniform density scaled to
+ * the chassis's mass, so splitting the hull or shaping the skid does not perturb the wheels-down
+ * inertia.
  */
 function chassisParts(chassis: ChassisSpec): ChassisParts {
   const cached = chassisPartsCache.get(chassis)
@@ -245,6 +355,7 @@ function chassisParts(chassis: ChassisSpec): ChassisParts {
     const s = chassis.mass / body.mass(), pi = body.principalInertia(), pf = body.principalInertiaLocalFrame()
     const parts: ChassisParts = {
       pieces: splitHull(chassis.hull, chassis.hullCut),
+      toboggan: buildTobogganSkidPoints(chassis.skid, chassis.hull, chassis.hullCut),
       inertia: { x: pi.x * s, y: pi.y * s, z: pi.z * s },
       frame: { x: pf.x, y: pf.y, z: pf.z, w: pf.w },
       floatPoints: floatPoints(chassis.float.halfWidth, chassis.float.halfLength, chassis.float.low, chassis.float.high),
@@ -268,6 +379,24 @@ function chassisParts(chassis: ChassisSpec): ChassisParts {
 const TYRE_DAMP = 0.5
 const TYRE_OMEGA = 15
 const TYRE_K = TYRE_OMEGA * TYRE_OMEGA
+const TYRE_BRUSH = { k: TYRE_K, damp: TYRE_DAMP }
+const BUGGY_GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0, wheelAccel: 0, steerAngle: 0, airTime: 0, spool: 0, pitchRate: 0, rollRate: 0 }
+const BUGGY_GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
+const BUGGY_ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const BUGGY_ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
+const BUGGY_FIN_TUNE: FinTune = { finCoeff: 0, yawStability: 0, aeroMax: 35, assistFrom: 6, assistTo: 18 }
+const BUGGY_FIN_STATE: FinState = { sideSpeed: 0, yawRate: 0, speed: 0, finZ: 1.8, steer: 0, strength: 0, mass: 30, yawInertia: 1 }
+const BUGGY_FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
+/** Reusable Baja hydraulic shock options scratch passed into progressiveSuspensionLoad (#688). */
+const BAJA_SHOCK_OPTS: BajaShockOptions = {
+  vN: 0,
+  share: 7.5,
+  dt: 1 / 60,
+  gravity: 9.81,
+  blowOffSpeed: 2.5,
+  bumpRebound: 0.55,
+  loadMax: 6.0,
+}
 const INV_DEG = 1 / DEG
 const INV_90 = 1 / 90
 /** Slip speeds (m/s) over which friction falls from its peak to SLIDE_RATIO of it. */
@@ -297,6 +426,92 @@ const CATCH_END = 360
 const GLIDE_LIFT = 0.07
 const GLIDE_G = 5
 const GLIDE_GRAVITY = 0.6
+/**
+ * Winged stall nose-down pitch recovery tuning (#687). When forward airspeed along the nose drops
+ * below `recoverSpeed`, an aerodynamic center-of-pressure restoring moment pitches the nose smoothly
+ * and aggressively toward `targetPitchRad` (~-45 deg dive) so gravity accelerates the buggy back to
+ * flying speed and hands off seamlessly into locked-in glide with zero porpoising.
+ */
+export const BUGGY_STALL_TUNE = {
+  /** Forward airspeed (m/s at 1 atm) at or below which stall recovery reaches full authority. */
+  fullSpeed: 6,
+  /** Forward airspeed (m/s at 1 atm) at or above which wings are locked in (zero stall torque). */
+  recoverSpeed: 14,
+  /** Target recovery dive pitch (rad, negative = nose down; -0.78 rad is ~-45 deg). */
+  targetPitchRad: -0.78,
+  /** Nose-down aerodynamic restoring stiffness (rad/s^2 per rad above target dive pitch). */
+  pitchK: 14,
+  /** Aerodynamic pitch-rate damping during stall recovery (1/s) for critically damped settling. */
+  pitchDamp: 5,
+  /** Maximum nose-down angular acceleration (rad/s^2) so steep stalls stay smooth, never snappy. */
+  maxDownAlpha: 18,
+  /** Maximum arresting angular acceleration (rad/s^2) when braking excess downward pitch rate. */
+  maxDampAlpha: 8,
+  /** Minimum |up.y| for full pitch projection; tapers linearly through 0 at knife-edge roll. */
+  upFull: 0.25,
+  /** Rotational damping in deep stall; blends smoothly into cruise angular drag as stall fades. */
+  stallAngularDrag: 1.8,
+} as const
+
+export interface WingStallOut {
+  /** Smooth stall severity in [0, 1] (0 = locked-in flight, 1 = deep stall). */
+  stall: number
+  /** Body-local Unity X angular acceleration (rad/s^2, positive = nose toward belly). */
+  pitchAlpha: number
+}
+
+const BUGGY_STALL_OUT: WingStallOut = { stall: 0, pitchAlpha: 0 }
+
+/**
+ * Pure aerodynamic stall nose-down pitching moment for winged buggy flight (#687).
+ * Uses gimbal-lock-free world pitch (`asin(fwdY)`) and projects onto the body's pitch axis via
+ * `upY` so both upright and inverted stalls pitch the nose world-down without flat-spinning at
+ * knife-edge roll. Returns strictly `{ stall: 0, pitchAlpha: 0 }` above `recoverSpeed` or in vacuum.
+ */
+export function buggyWingStallRecovery(
+  vFwd: number,
+  fwdY: number,
+  upY: number,
+  pitchDownRate: number,
+  air: number,
+  wingState: number,
+  gain = 1,
+  out: WingStallOut = { stall: 0, pitchAlpha: 0 },
+): WingStallOut {
+  out.stall = 0
+  out.pitchAlpha = 0
+  if (!(air > 0) || !(wingState > 0) || !(gain > 0)) return out
+  if (!Number.isFinite(vFwd) || !Number.isFinite(fwdY) || !Number.isFinite(upY) || !Number.isFinite(pitchDownRate)) return out
+  const airScale = air > 1 ? 1 / Math.sqrt(air) : 1
+  const fullSpeed = BUGGY_STALL_TUNE.fullSpeed * airScale
+  const recoverSpeed = BUGGY_STALL_TUNE.recoverSpeed * airScale
+  if (vFwd >= recoverSpeed) return out
+  const span = Math.max(1e-4, recoverSpeed - fullSpeed)
+  const u = vFwd <= fullSpeed ? 1 : (recoverSpeed - vFwd) / span
+  const stall = u * u * (3 - 2 * u)
+  out.stall = stall
+
+  const clampedFwdY = Math.max(-1, Math.min(1, fwdY))
+  const pitchRad = Math.asin(clampedFwdY)
+  const pitchErr = pitchRad - BUGGY_STALL_TUNE.targetPitchRad
+  const upAlign = Math.abs(upY) >= BUGGY_STALL_TUNE.upFull
+    ? Math.sign(upY)
+    : upY / BUGGY_STALL_TUNE.upFull
+  const worldDownRate = pitchDownRate * upAlign
+  let worldDownAlpha = 0
+  if (pitchErr > 0) {
+    worldDownAlpha = pitchErr * BUGGY_STALL_TUNE.pitchK - worldDownRate * BUGGY_STALL_TUNE.pitchDamp
+    if (worldDownAlpha > BUGGY_STALL_TUNE.maxDownAlpha) worldDownAlpha = BUGGY_STALL_TUNE.maxDownAlpha
+    else if (worldDownAlpha < -BUGGY_STALL_TUNE.maxDampAlpha) worldDownAlpha = -BUGGY_STALL_TUNE.maxDampAlpha
+  } else if (worldDownRate > 0) {
+    // At or steeper than the recovery dive angle: damp excess downward tumble without pulling up.
+    worldDownAlpha = Math.max(-BUGGY_STALL_TUNE.maxDampAlpha, -worldDownRate * BUGGY_STALL_TUNE.pitchDamp)
+  }
+  const airAuthority = Math.min(1, air)
+  const envelope = stall * airAuthority * Math.min(1, wingState) * gain
+  out.pitchAlpha = worldDownAlpha * upAlign * envelope
+  return out
+}
 /** A change of velocity in one step (m/s) that counts as a blow, for the force fields' absorb effect. */
 const BLOW_MIN = 4
 /** The change that shows at full strength, and the shortest time (s) between two blows shown. */
@@ -408,7 +623,7 @@ export class MiraBuggy extends Vehicle {
   /** The front-most tip of the cage: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.28, -1.96) }
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, 1.96) }
-  readonly kind: 'buggy' | 'buggy-syn3h' | 'cyber'
+  readonly kind: 'buggy' | 'buggy-syn3h'
   /** The lower hull, below the roof (HULL_CUT). */
   readonly hull: RAPIER.Collider
   /** The hull above HULL_CUT: roof, cage and upper body. */
@@ -436,6 +651,12 @@ export class MiraBuggy extends Vehicle {
   /** This step's steering angle of each end, before a wheel's own share. */
   private steerFront = 0
   private steerRear = 0
+  /** Smooth 0..1 blend for slow-speed creep / brake-lock steering amplification (#674). */
+  private creepSteerBlend = 0
+  /** Remaining seconds of brief bump-unload continuity for rough-ground assist (#4). */
+  private bumpGroundHold = 0
+  /** Grounded wheel share recorded before a brief bump unload (#4). */
+  private peakGroundShare = 0
 
   // VhiclBuggy registers (VB 14-47). Buggy wheels: 0 FL, 1 FR, 2 RL, 3 RR.
   suspensionRange = 0
@@ -456,9 +677,11 @@ export class MiraBuggy extends Vehicle {
   readonly inputRaw = new THREE.Vector4()
   /** Effective brake flag this step: the player's brakes or the idle auto brake. */
   brakes = false
-  /** Shift as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
+  /** Shift + throttle as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
+  /** Off-throttle service braking for a person: rear brakes first, front keeps ABS steering (#550). */
+  private serviceBrake = false
   /** Slow-speed / stopped brake + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -469,6 +692,8 @@ export class MiraBuggy extends Vehicle {
   readonly hitVelocity: THREE.Vector3[]
   /** Steering yaw per wheel, radians about our +Y. */
   readonly steer: number[]
+  private readonly lastSteer: number[]
+  private wheelAlpha = 1
   /** Track pod pitch per wheel, radians about local +X, eased toward the slope under each corner. */
   readonly podRock: number[]
   /** The counter-steer assist's front-wheel swing, degrees, smoothed (buggy.followSmoothing). */
@@ -486,6 +711,9 @@ export class MiraBuggy extends Vehicle {
   private landingSlide = 0
   /** Seconds the wings have been asked open, for the Catch flight model. */
   private wingTime = 0
+  /** Shared ECU contact grace and drivetrain spin-up envelope for airborne gyro (#570). */
+  private readonly airGyro = createAirGyroState()
+  override get airAttitude(): AirGyroState { return this.airGyro }
 
 
   /** The driver's eye, for the ride camera (see RIDE_HEIGHT). */
@@ -536,7 +764,7 @@ export class MiraBuggy extends Vehicle {
     terrain: Terrain,
     position: THREE.Vector3,
     heading = 0,
-    kind: 'buggy' | 'buggy-syn3h' | 'cyber' = 'buggy',
+    kind: 'buggy' | 'buggy-syn3h' = 'buggy',
     skinFactory?: SkinFactory,
     spec?: { wheels?: readonly WheelSpec[]; chassis?: ChassisSpec },
   ) {
@@ -557,6 +785,7 @@ export class MiraBuggy extends Vehicle {
     this.suspForce = this.wheels.map(() => 0)
     this.hitVelocity = this.wheels.map(() => new THREE.Vector3())
     this.steer = this.wheels.map(() => 0)
+    this.lastSteer = this.wheels.map(() => 0)
     this.podRock = this.wheels.map(() => 0)
     this.sliding = this.wheels.map(() => false)
     this.windX = this.wheels.map(() => 0)
@@ -571,14 +800,16 @@ export class MiraBuggy extends Vehicle {
     this.hubZ = this.chassis.wheel.z
     this.comLocal = new THREE.Vector3(0, 0, this.chassis.comZ)
     const world = game.world
-    // Physic material "Vehicle Body": friction 1, bounce 0.5, both Average. The hull is split
-    // into a lower body (buggyBodyGrip, 0.6 default) and a grippy roof (buggyRoofGrip, Max rule
-    // so terrain cannot dilute it) that tumbles an upside-down buggy back onto its wheels.
+    // Physic material "Vehicle Body": lower body keeps buggyBodyGrip (0.6 default) for side
+    // tumbling and Min restitution combine rule so it never bounces off 0-restitution terrain or
+    // ramps while preserving vehicle-to-vehicle bumper-car bounce (#697). The grippy roof
+    // (buggyRoofGrip, Max rule) tumbles an upside-down buggy back onto its wheels.
     this.hull = world.createCollider(
       RAPIER.ColliderDesc.convexHull(this.parts.pieces.lower)!
         .setDensity(0)
         .setFriction(buggyBodyGrip.value)
         .setRestitution(0.5)
+        .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
@@ -591,15 +822,19 @@ export class MiraBuggy extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    // Physic material "Vehicle Slick": dynamic friction 0 (static 0.5) with Multiply, bounce 0.25
-    // Average. Rapier has one friction coefficient: we use the dynamic one, 0.
-    this.skid = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(this.chassis.skid.half.x, this.chassis.skid.half.y, this.chassis.skid.half.z)
+    // Waxed toboggan underbody (#697): smooth upturned bow/tail/chine convex hull with zero
+    // friction (Multiply) and zero bounce (Min) so ramp entries and multi-angle facet transitions
+    // glide smoothly without hitching or pogo-bouncing.
+    const skidShape = RAPIER.ColliderDesc.convexHull(this.parts.toboggan)
+      ?? RAPIER.ColliderDesc.cuboid(this.chassis.skid.half.x, this.chassis.skid.half.y, this.chassis.skid.half.z)
         .setTranslation(this.chassis.skid.center.x, this.chassis.skid.center.y, this.chassis.skid.center.z)
+    this.skid = world.createCollider(
+      skidShape
         .setDensity(0)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
-        .setRestitution(0.25)
+        .setRestitution(0)
+        .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
@@ -607,7 +842,9 @@ export class MiraBuggy extends Vehicle {
     // scaled to 30 kg, keeping wheels-down inertia identical to the unsplit chassis.
     this.inertia = { ...this.parts.inertia }
     this.inertiaFrame = { ...this.parts.frame }
-    if (this.chassis.lift() > 0 || this.chassis.speedRideHeight !== undefined) {
+    if (buggyNextGen.value && this.chassis === BUGGY_CHASSIS) {
+      this.suspensionRange = buggyTravel.value + this.chassis.lift()
+    } else if (this.chassis.lift() > 0 || this.chassis.speedRideHeight !== undefined) {
       this.suspensionRange = 0.4 + this.chassis.lift()
     }
     this.updateMassProperties()
@@ -794,10 +1031,15 @@ export class MiraBuggy extends Vehicle {
   private readonly worldOrigins: THREE.Vector3[]
 
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
-  /** The wheel rays, without per-ray garbage. Slots 0 to 2: a track pod compares three hits; 3 the climb probe. */
-  private readonly rays = new RayCaster(4)
+  /** The wheel rays, without per-ray garbage. Slots 0 to 4: steered fallback / track pods; 3/7 climb & roof probes. */
+  private readonly rays = new RayCaster(8)
+  /** Zero-garbage swept RoundCylinder wheel contact caster (#691). */
+  private readonly shapes = new ShapeCaster()
+  /** Per-wheel contact normal smoother to filter heightfield/mushroom-wedge micro-seam spikes (#691). */
+  private readonly contactNormals = new ContactNormalSmoother(8)
   /** A hit stays valid until the next cast into the same `slot`. */
   private raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, slot = 0): RAPIER.RayColliderIntersection | null {
+    if (this.chassis === BUGGY_CHASSIS) return castWheelGround(this.rays, this.game.world, origin, dir, maxDist, this.body, slot)
     return this.rays.cast(this.game.world, origin, dir, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, this.body, slot)
   }
 
@@ -823,13 +1065,15 @@ export class MiraBuggy extends Vehicle {
     const idle = raw.x === 0 && raw.y === 0 && raw.z === 0 && raw.w === 0
     // Next-gen replaces the auto brake with the drivetrain hold (see drivetrain()).
     this.shouldWingsBeOpen = this.chassis.wings && i.special
-    // Next-gen, for a person: above walking pace Shift is a rear handbrake; below it, holding
-    // Shift together with throttle enters precision creep (issue 463) instead of locking all four
-    // wheels, while Shift alone still stops and parks. Bots and Daydream keep the full brake.
+    // Next-gen, for a person: above walking pace Shift + throttle is a rear handbrake drift; below it,
+    // holding Shift together with throttle enters precision creep (issue 463); holding Shift alone
+    // enters rear-first ABS service braking (#550) so steering stays crisp without triggering handbraking.
     const humanNextGen = buggyNextGen.value && !this.shouldWingsBeOpen && !this.botDriven && !this.object.userData.autopilot
     const handbrakeGate = this.creep ? Math.max(buggyHandbrakeStop.value, buggyCreepSpeed.value + 1) : buggyHandbrakeStop.value
-    this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && horizSpeedSq > handbrakeGate * handbrakeGate
-    this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && Math.abs(raw.y) > THROTTLE_DEADZONE
+    const hasThrottle = Math.abs(raw.y) > THROTTLE_DEADZONE
+    this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && hasThrottle && horizSpeedSq > handbrakeGate * handbrakeGate
+    this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && hasThrottle
+    this.serviceBrake = i.brakes && humanNextGen && !this.handbrake && !this.creep
     this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
     // Vhicl 266-270.
     this.inputSmoothed.lerp(raw, Math.min(1, dt * INPUT_SMOOTHING))
@@ -852,6 +1096,7 @@ export class MiraBuggy extends Vehicle {
   protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
 
   protected applyForces(dt: number): void {
+    for (let i = 0; i < this.wheelCount; i++) this.lastSteer[i] = this.steer[i]
     const ub = this.ub
     const b = this.body
     const kinematic = this.stepPreReady ? this.stepKinematic : b.isKinematic()
@@ -876,13 +1121,22 @@ export class MiraBuggy extends Vehicle {
     this.updateInput(dt, speedSq, horizSpeedSq)
     if (this.zorbed) {
       this.isInverted = false
+      this.contactNormals.resetAll()
       this.brakes = false
       this.handbrake = false
+      this.serviceBrake = false
       this.creep = false
+      this.creepSteerBlend = 0
       this.stuckSteps = 0
       this.wheelsGrounded = 0
       this.hitDistance.fill(-1)
       this.sliding.fill(false)
+      this.steerFront = smoothWheelSteer(this.steerFront, 0, dt)
+      this.steerRear = smoothWheelSteer(this.steerRear, 0, dt)
+      for (let i = 0; i < this.wheelCount; i++) {
+        const wheel = this.wheels[i]
+        this.steer[i] = (wheel.front ? this.steerFront : this.steerRear) * wheel.steerShare
+      }
       this.brakePower = 0
       this.regenForce = 0
       this.drive = 'hold'
@@ -917,12 +1171,13 @@ export class MiraBuggy extends Vehicle {
     // Smart suspension, VB 160-176. Always on in Mira, driven by body speed, lerp rate 1.
     const invS = 1 / S
     const vOverS = myVelocity * invS
+    const restTravel = this.chassis === BUGGY_CHASSIS ? buggyTravel.value : 0.4
     let desired = 0.5
     if (this.areWingsOpen) {
       if (!this.raycast(pos, this.v1.set(0, -1, 0), 5)) desired = 0
     } else {
-      const fastRide = this.chassis.speedRideHeight ?? (buggyNextGen.value ? buggyRideHeight.value : 0.1)
-      desired = lerp(0.4, fastRide, Math.min(1, vOverS)) + this.chassis.lift()
+      const fastRide = this.chassis.speedRideHeight ?? (buggyNextGen.value ? Math.min(restTravel, buggyRideHeight.value) : 0.1)
+      desired = lerp(restTravel, fastRide, Math.min(1, vOverS)) + this.chassis.lift()
     }
     this.suspensionRange = lerp(this.suspensionRange, desired, dt * 1)
     this.updateMassProperties()
@@ -952,21 +1207,33 @@ export class MiraBuggy extends Vehicle {
       this.liquidState.skipping > 0 || this.liquidState.skimT > 0 ||
       this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0
     const thrusterControlled = this.ownsQE && Math.abs(this.input.w) > 0.05
-    const airborne4ws = this.wheelsGrounded === 0 && !this.areWingsOpen && !this.shouldWingsBeOpen &&
+    const roughAssist = this.chassis === BUGGY_CHASSIS ? buggyRoughGroundAssist.value : 0
+    // Lazily computed at most once per step while airborne (zero grounded cost; #4, #555).
+    let stepClearance = NaN
+    const getClearance = () => (Number.isNaN(stepClearance) ? (stepClearance = this.groundClearance(pos)) : stepClearance)
+    // On rough ground (#4), delay airborne 4WS full-lock unlock until the vehicle clears a real jump
+    // (past ECU grace and above low-bump-hop clearance) so brief bump hops do not land at +/-22.5 deg.
+    const lowBumpHop = this.wheelsGrounded === 0 && roughAssist > 0 && (
+      this.airGyro.airTime <= AIR_GYRO_GRACE ||
+      getClearance() <= AIR_ROLL_CLEARANCE_LO
+    )
+    const airborne4ws = this.wheelsGrounded === 0 && !lowBumpHop && !this.areWingsOpen && !this.shouldWingsBeOpen &&
       !crabbing && !onLiquidSurface && !thrusterControlled
+    let targetFront = 0
+    let targetRear = 0
     if (smoothed.x === 0) {
-      this.steerFront = this.steerRear = 0
+      targetFront = targetRear = 0
     } else if (crabbing) {
       // 4-track diagonal crab walk: every corner steers in phase up to maxSteerDeg (e.g. +/-15 deg).
       const lim = (this.chassis.maxSteerDeg ?? 15) * INV_DEG
-      this.steerFront = this.steerRear = -smoothed.x * lim
+      targetFront = targetRear = -smoothed.x * lim
     } else if (airborne4ws) {
       const airMaxRad = Math.min(buggyAirMaxSteer.value, this.chassis.maxSteerDeg ?? 90) * INV_DEG
-      this.steerFront = -smoothed.x * airMaxRad
-      this.steerRear = smoothed.x * airMaxRad
+      targetFront = -smoothed.x * airMaxRad
+      targetRear = smoothed.x * airMaxRad
     } else {
       let s = smoothed.x * (lerp(30, 25, vOverS) * INV_90)
-      this.steerFront = -Math.atan2(s, 1 - Math.abs(s))
+      targetFront = -Math.atan2(s, 1 - Math.abs(s))
       s = -smoothed.x * (lerp(30, 10, vOverS) * INV_90)
       // Next-gen: the rear wheels steer against the fronts when slow, and fade to
       // buggy.rearSteerFast of that (straight, or with the fronts) by the grip fade speed.
@@ -977,12 +1244,19 @@ export class MiraBuggy extends Vehicle {
         else if (myVelocity > gfHalf) { const u = (myVelocity - gfHalf) / (gripFade - gfHalf); rsFade = u * u * (3 - 2 * u) }
         s *= lerp(1, buggyRearSteerFast.value, rsFade)
       }
-      this.steerRear = -Math.atan2(s, 1 - Math.abs(s))
-      // Precision creep (issue 463): tighten both front and opposing rear steer angles for tight docks and gaps.
-      if (nextGen && this.creep && buggyCreepSteerScale.value > 1) {
-        const scale = buggyCreepSteerScale.value
-        this.steerFront = THREE.MathUtils.clamp(this.steerFront * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
-        this.steerRear = THREE.MathUtils.clamp(this.steerRear * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+      targetRear = -Math.atan2(s, 1 - Math.abs(s))
+      // Precision creep (issue 463) and stopped-on-brake full steering lock (#550): ease the
+      // amplification smoothly (#674) so toggling brake at slow speed never snaps the wheels.
+      const creepRange = buggyCreepSpeed.value + 1
+      const brakeLock = this.serviceBrake && horizSpeedSq < creepRange * creepRange
+      const wantCreepBlend = nextGen && (this.creep || brakeLock) && buggyCreepSteerScale.value > 1 ? 1 : 0
+      const blendAlpha = 1 - Math.exp(-dt / DEFAULT_WHEEL_STEER_SMOOTH.tau)
+      this.creepSteerBlend += (wantCreepBlend - this.creepSteerBlend) * blendAlpha
+      if (Math.abs(this.creepSteerBlend - wantCreepBlend) < 1e-5) this.creepSteerBlend = wantCreepBlend
+      if (this.creepSteerBlend > 0 && buggyCreepSteerScale.value > 1) {
+        const scale = lerp(1, buggyCreepSteerScale.value, this.creepSteerBlend)
+        targetFront = THREE.MathUtils.clamp(targetFront * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+        targetRear = THREE.MathUtils.clamp(targetRear * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
       }
     }
     // Body velocity and turn rate in the body's frame (Unity: x right, z forward; yaw left
@@ -998,7 +1272,7 @@ export class MiraBuggy extends Vehicle {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
       // Cap that sum so full lock asks for buggy.steerLimit times the grip the tyres have.
       // Skip speed-clamping while airborne so 4WS stays at max reach for mid-air attitude control (#513).
-      if (!airborne4ws && (this.steerFront !== 0 || this.steerRear !== 0)) {
+      if (!airborne4ws && (targetFront !== 0 || targetRear !== 0)) {
         const v2 = Math.max(speedSq, 1)
         // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
         // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
@@ -1007,12 +1281,12 @@ export class MiraBuggy extends Vehicle {
         const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
         const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
         // Front minus rear: they add when opposed and cancel when the rear steers with the front.
-        const tanF = Math.tan(this.steerFront), tanR = Math.tan(this.steerRear)
+        const tanF = Math.tan(targetFront), tanR = Math.tan(targetRear)
         const sum = Math.abs(tanF - tanR)
         if (sum > cap) {
           const f = cap / sum
-          this.steerFront = Math.atan(tanF * f)
-          this.steerRear = Math.atan(tanR * f)
+          targetFront = Math.atan(tanF * f)
+          targetRear = Math.atan(tanR * f)
         }
       }
       // Counter-steer assist (buggy.steerFollow). The limit above is measured from the body, so
@@ -1025,16 +1299,27 @@ export class MiraBuggy extends Vehicle {
       // and it weakens with each wheel off the ground (last step's count), so a bounce over
       // rough ground does not swing the wheels while they cannot grip.
       // People only: bot pilots hold heavy lock and lean on the assist to come out of a spin.
-      const override = !this.botDriven && buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
+      let override = !this.botDriven && buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
       let followVel = 0
       if (myVelocity >= ASSIST_SPEED_FULL) followVel = 1
       else if (myVelocity > ASSIST_SPEED_MIN) { const u = (myVelocity - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN); followVel = u * u * (3 - 2 * u) }
-      const follow = crabbing ? 0 : buggySteerFollow.value * handbrakeEase * followVel *
-        (1 - override) * (this.wheelsGrounded * this.wheelShare)
+      const rawGroundShare = this.wheelsGrounded * this.wheelShare
+      const holdFrac = roughAssist > 0 && this.bumpGroundHold > 0 ? Math.min(1, this.bumpGroundHold / 0.18) : 0
+      const groundShare = Math.max(rawGroundShare, rawGroundShare + (this.peakGroundShare - rawGroundShare) * holdFrac * roughAssist)
+      const baseFollow = crabbing ? 0 : buggySteerFollow.value * handbrakeEase * followVel * groundShare
       let target = 0
-      if (follow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
+      if (baseFollow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
         const travel = Math.atan2(-(vl.x - this.hubZ * yawRate), vl.z) * DEG
-        target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
+        // When a rough-ground bump kicks the tail past 12 deg while holding turn lock (never during
+        // Shift handbrake), ease steer override so counter-steer catches the slide on 1-2 wheels (#4).
+        if (roughAssist > 0 && !this.handbrake && override > 0 && Math.abs(travel) > 12) {
+          const excess = Math.min(1, (Math.abs(travel) - 12) / 18)
+          override *= 1 - 0.65 * excess * roughAssist
+        }
+        const follow = baseFollow * (1 - override)
+        if (follow > 0) {
+          target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
+        }
       }
       const tau = buggyFollowSmoothing.value
       let followAlpha = 1
@@ -1046,14 +1331,20 @@ export class MiraBuggy extends Vehicle {
         }
         followAlpha = this.lastFollowAlpha
       }
-      this.followPast = crabbing ? 0 : this.followPast + (target - this.followPast) * followAlpha
-      if (this.followPast !== 0) this.steerFront = this.steerFront + this.followPast * INV_DEG
+      const followGoal = crabbing ? 0 : target
+      this.followPast = this.followPast + (followGoal - this.followPast) * followAlpha
+      if (Math.abs(this.followPast) < 1e-6 && followGoal === 0) this.followPast = 0
+      if (this.followPast !== 0) targetFront = targetFront + this.followPast * INV_DEG
     }
     if (this.chassis.maxSteerDeg !== undefined) {
       const lim = this.chassis.maxSteerDeg * INV_DEG
-      this.steerFront = THREE.MathUtils.clamp(this.steerFront, -lim, lim)
-      this.steerRear = THREE.MathUtils.clamp(this.steerRear, -lim, lim)
+      targetFront = THREE.MathUtils.clamp(targetFront, -lim, lim)
+      targetRear = THREE.MathUtils.clamp(targetRear, -lim, lim)
     }
+    // Enforce the shared steering-rack slew ceiling without double-filtering Buggy's already
+    // smoothed inputSmoothed and followPast at 30 m/s (#674, preserving #4 real-ground stability).
+    this.steerFront = smoothWheelSteer(this.steerFront, targetFront, dt, BUGGY_RACK_TUNE)
+    this.steerRear = smoothWheelSteer(this.steerRear, targetRear, dt, BUGGY_RACK_TUNE)
     // Every wheel takes its end's angle; a tandem axle takes its share of it (WheelSpec.steerShare).
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i]
@@ -1183,23 +1474,91 @@ export class MiraBuggy extends Vehicle {
     const creepCurvature = this.creep && this.hubZ > 1e-4
       ? (Math.tan(this.steerFront) - Math.tan(this.steerRear)) / (2 * this.hubZ)
       : 0
+    const serviceBrakeMoving = this.serviceBrake && horizSpeedSq > HOLD_SPEED * HOLD_SPEED
     const podReach = (this.chassis.dualRayReach ?? 0) * this.tyreSize
+    const widthScale = (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE) * (this.chassis.wheelRadius / WHEEL_RADIUS)
+    const wheelHalfWidth = TYRE_HALF_WIDTH * widthScale
+    const buggyGroups = this.chassis === BUGGY_CHASSIS ? undefined : RAY_GROUPS
     for (let i = 0; i < this.wheelCount; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
-      let hit = this.raycast(worldOrigin, this.down, rayLength)
+      const eff = this.wheelEffects[i]
+      let toi = -1
+      let effPx = 0, effPy = 0, effPz = 0
+      let hitNormalX = 0, hitNormalY = 1, hitNormalZ = 0
+      let hitCollider: RAPIER.Collider | null = null
       if (podReach > 0) {
         // Dual-ray track pod ground sampling: cast fore & aft under the triangular pod and take the
-        // higher ground so tracks bridge ruts/bumps smoothly like Omega Tracks.
+        // higher ground so tracks bridge ruts/bumps smoothly like Omega Tracks. Track the winning
+        // ray's origin so `hitPoint` (`wheelEffects[i].point`) lies on the true ground plane (#639).
+        let hit = this.raycast(worldOrigin, this.down, rayLength)
+        let hitOx = worldOrigin.x, hitOy = worldOrigin.y, hitOz = worldOrigin.z
         const fx = -ub.r02 * podReach, fy = -ub.r12 * podReach, fz = -ub.r22 * podReach
         const foreOrigin = this.v1.set(worldOrigin.x + fx, worldOrigin.y + fy, worldOrigin.z + fz)
         const foreHit = this.raycast(foreOrigin, this.down, rayLength, 1)
         const aftOrigin = this.v2.set(worldOrigin.x - fx, worldOrigin.y - fy, worldOrigin.z - fz)
         const aftHit = this.raycast(aftOrigin, this.down, rayLength, 2)
-        if (foreHit && (!hit || foreHit.timeOfImpact < hit.timeOfImpact)) hit = foreHit
-        if (aftHit && (!hit || aftHit.timeOfImpact < hit.timeOfImpact)) hit = aftHit
+        if (foreHit && (!hit || foreHit.timeOfImpact < hit.timeOfImpact)) {
+          hit = foreHit
+          hitOx = foreOrigin.x; hitOy = foreOrigin.y; hitOz = foreOrigin.z
+        }
+        if (aftHit && (!hit || aftHit.timeOfImpact < hit.timeOfImpact)) {
+          hit = aftHit
+          hitOx = aftOrigin.x; hitOy = aftOrigin.y; hitOz = aftOrigin.z
+        }
+        if (hit) {
+          toi = hit.timeOfImpact
+          effPx = hitOx + this.down.x * toi
+          effPy = hitOy + this.down.y * toi
+          effPz = hitOz + this.down.z * toi
+          this.hitPoint.set(effPx, effPy, effPz)
+          hitNormalX = hit.normal.x; hitNormalY = hit.normal.y; hitNormalZ = hit.normal.z
+          hitCollider = hit.collider
+        }
+      } else {
+        // Swept RoundCylinder wheel-volume contact centered at the true visual hub (steered multi-ray
+        // fallback for bots, wall scrapes, or ray-only worlds, #691). Preserves `worldOrigin` as the
+        // suspension spring lever arm so flat-ground roll stiffness stays identical.
+        const wheel = this.wheels[i]
+        const lx = wheel.side * this.hubX, ly = this.chassis.wheel.y, lz = -this.hubZ * wheel.axle
+        const yaw = this.steer[i], cy = Math.cos(yaw), sy = Math.sin(yaw)
+        BUGGY_VOL_Q.world = this.game.world
+        BUGGY_VOL_Q.body = this.body
+        BUGGY_VOL_Q.rays = this.rays
+        BUGGY_VOL_Q.shapes = this.shapes
+        BUGGY_VOL_Q.bx = pos.x + ub.r00 * lx + ub.r01 * ly + ub.r02 * lz
+        BUGGY_VOL_Q.by = pos.y + ub.r10 * lx + ub.r11 * ly + ub.r12 * lz
+        BUGGY_VOL_Q.bz = pos.z + ub.r20 * lx + ub.r21 * ly + ub.r22 * lz
+        BUGGY_VOL_Q.qx = ub.q.x; BUGGY_VOL_Q.qy = ub.q.y; BUGGY_VOL_Q.qz = ub.q.z; BUGGY_VOL_Q.qw = ub.q.w
+        BUGGY_VOL_Q.downX = this.down.x; BUGGY_VOL_Q.downY = this.down.y; BUGGY_VOL_Q.downZ = this.down.z
+        BUGGY_VOL_Q.wsx = ub.r00 * cy - ub.r02 * sy; BUGGY_VOL_Q.wsy = ub.r10 * cy - ub.r12 * sy; BUGGY_VOL_Q.wsz = ub.r20 * cy - ub.r22 * sy
+        BUGGY_VOL_Q.wfx = -(ub.r02 * cy + ub.r00 * sy); BUGGY_VOL_Q.wfy = -(ub.r12 * cy + ub.r10 * sy); BUGGY_VOL_Q.wfz = -(ub.r22 * cy + ub.r20 * sy)
+        BUGGY_VOL_Q.yaw = yaw
+        BUGGY_VOL_Q.radius = this.wheelRadius
+        BUGGY_VOL_Q.halfWidth = wheelHalfWidth
+        BUGGY_VOL_Q.reach = this.suspensionRange
+        BUGGY_VOL_Q.probe = this.botDriven ? BUGGY_BOT_PROBE : BUGGY_PROBE
+        BUGGY_VOL_Q.widthScale = widthScale
+        BUGGY_VOL_Q.filterGroups = buggyGroups
+        BUGGY_VOL_Q.groundMin = 0.2
+        BUGGY_VOL_Q.botDriven = this.botDriven
+        BUGGY_VOL_Q.smoother = this.contactNormals
+        BUGGY_VOL_Q.wheelIndex = i
+        BUGGY_VOL_Q.dt = dt
+        if (castWheelVolume(BUGGY_VOL_Q, BUGGY_VOL_HIT)) {
+          toi = BUGGY_VOL_HIT.drop + this.wheelRadius
+          // Keep tyre force application aligned with `worldOrigin` (VB 73 RAY_OUTSET) so cornering
+          // roll/yaw lever arms match flat-ground tuning, while `eff.point` uses the true tread contact.
+          this.hitPoint.set(
+            worldOrigin.x + this.down.x * toi,
+            worldOrigin.y + this.down.y * toi,
+            worldOrigin.z + this.down.z * toi,
+          )
+          effPx = BUGGY_VOL_HIT.px; effPy = BUGGY_VOL_HIT.py; effPz = BUGGY_VOL_HIT.pz
+          hitNormalX = BUGGY_VOL_HIT.nx; hitNormalY = BUGGY_VOL_HIT.ny; hitNormalZ = BUGGY_VOL_HIT.nz
+          hitCollider = BUGGY_VOL_HIT.collider
+        }
       }
-      const eff = this.wheelEffects[i]
-      if (!hit) {
+      if (toi < 0 || !hitCollider) {
         this.hitDistance[i] = -1
         eff.grounded = false
         eff.slip = 0
@@ -1209,27 +1568,40 @@ export class MiraBuggy extends Vehicle {
       }
       wheelsAreTouchingGround = true
       grounded++
-      const toi = hit.timeOfImpact
+      // Match free-air wheel spin to ground speed on first touchdown when wheels were spun opposite
+      // to forward travel (e.g. after pitching nose-down with S in mid-air) so landing never slams
+      // reverse brakes when coasting or resuming forward throttle (#692).
+      if (wasAirborne && grounded === 1 && nextGen && vl.z > 2 && this.motorSpeed < 0) {
+        this.motorSpeed = this.motorStep = vl.z
+      }
+      const prevToi = this.hitDistance[i]
       this.hitDistance[i] = toi
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
-      this.hitPoint.set(
-        worldOrigin.x + this.down.x * toi,
-        worldOrigin.y + this.down.y * toi,
-        worldOrigin.z + this.down.z * toi,
-      )
 
       const pv = this.mountVelocity(i, ub.velocityAtPoint(worldOrigin, this.v3))
       const hitVel = this.hitVelocity[i]
+      // Asymmetric rebound valving (`reboundVal > 1`) only belongs to an extending shock. At high
+      // speed with nose-down pitch, forward velocity leaks `+speed * sin(pitch)` into `hitVel.y`;
+      // zero that false positive velocity while travelling mostly forward (`|hitVel.x| < |hitVel.z|`)
+      // and actively plunging into the bump stop (`toi < prevToi && pv.y < -0.5`) so rebound +
+      // bump-rebound damping never cancels the bump stop right before skid contact (#691).
+      const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
+      if (
+        nextGen && reboundVal > 1 && ub.r11 > 0.7 && prevToi >= 0 && toi < prevToi &&
+        pv.y < -0.5 && hitVel.y > 0 && Math.abs(hitVel.x) < Math.abs(hitVel.z) && toi - this.tyreExtra < bumpStart
+      ) {
+        hitVel.y = 0
+      }
       eff.grounded = true
-      eff.point.copy(this.hitPoint)
-      eff.normal.set(hit.normal.x, hit.normal.y, hit.normal.z)
+      eff.point.set(effPx, effPy, effPz)
+      eff.normal.set(hitNormalX, hitNormalY, hitNormalZ)
       eff.slip = Math.abs(hitVel.x)
 
       // VB 299-306, riding on rigid bodies. Only dynamic bodies in the terrain group can be hit
       // (wheel rays ignore vehicles), and the sign is the corrected one from the classic port:
       // inherit one wheel's share (a quarter on four wheels) of the other body's motion per wheel, in world space.
-      const other = hit.collider.parent()
+      const other = hitCollider.parent()
       if (other && other.isDynamic()) {
         const ov = other.velocityAtPoint(this.hitPoint)
         this.v2.set((ov.x - pv.x) * share, (ov.y - pv.y) * share, (ov.z - pv.z) * share)
@@ -1237,7 +1609,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -1252,20 +1624,47 @@ export class MiraBuggy extends Vehicle {
       ub.addForceAtPosition(this.v2, this.hitPoint)
       this.motorSpeed += (hitVel.z - this.motorSpeed) * friction * dt * invMotorTorque
       if (!inverted) {
-        const f = this.suspensionForce(i, mass, false, shocksVal, reboundVal, bumpVal)
+        const f = this.suspensionForce(i, dt, mass, false, shocksVal, reboundVal, bumpVal)
         ub.addForceAtPosition(this.v2.set(this.up.x * f, this.up.y * f, this.up.z * f), worldOrigin)
       }
     }
-    if (nextGen && this.drive === 'drive' && !this.brakes && !this.creep && Math.abs(smoothed.y) > THROTTLE_DEADZONE) this.driveFloor(smoothed.y)
+    if (nextGen && grounded > 0 && this.drive === 'drive' && !this.brakes && !this.creep && Math.abs(smoothed.y) > THROTTLE_DEADZONE) this.driveFloor(smoothed.y)
     this.wheelsGrounded = grounded
+    if (grounded >= 3) {
+      this.bumpGroundHold = 0.18
+      this.peakGroundShare = grounded * this.wheelShare
+    } else {
+      this.bumpGroundHold = Math.max(0, this.bumpGroundHold - dt)
+    }
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
-    if (grounded === 0 && !this.areWingsOpen && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled) {
-      this.applyAirborneGyro(dt, smoothed, prevMotorSpeed, wv)
+    const roofGrounded = grounded === 0 && ub.r11 < 0.25 && (
+      pos.y - this.terrain.heightAt(pos.x, pos.z) <= 1.4
+      || this.rays.cast(ub.world, this.v1.set(pos.x, pos.y, pos.z), this.v2.set(0, -1, 0), 1.4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_VEHICLE, GROUP_TERRAIN), this.body, 3) !== null
+    )
+    const creepBlocked = this.creep && getClearance() <= AIR_ROLL_CLEARANCE_LO
+    const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
+    // Bypass input smoothing only on deliberate mid-air throttle steps or reversals (e.g. coast -> W/S
+    // or W -> S) where raw and smoothed diverge meaningfully, preserving smooth ground-to-crest ramp-in (#692).
+    const gyroThrottle = rawThrottle !== 0 && (rawThrottle * smoothed.y <= 0 || Math.abs(rawThrottle - smoothed.y) > 0.15)
+      ? rawThrottle
+      : smoothed.y
+    const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
+    // Arming (#712): the raw pedals decide what is held; only an input released and pressed again
+    // in this flight reaches the gyro. Held from takeoff, it reads as coasting.
+    BUGGY_ARM_IN.throttle = rawThrottle
+    BUGGY_ARM_IN.brakes = this.brakes || this.handbrake
+    stepAirArming(this.airGyro, gyroAirborne, dt, BUGGY_ARM_IN)
+    const armed = armedAirInput(this.airGyro, BUGGY_ARM_IN, BUGGY_ARM_OUT)
+    const armedThrottle = armed.throttle !== 0 ? gyroThrottle : 0
+    const gyroCommand = armed.brakes || Math.abs(armedThrottle) > THROTTLE_DEADZONE
+    stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
+    if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
+      this.applyAirborneGyro(dt, smoothed, armedThrottle, armed.brakes, prevMotorSpeed, wv, getClearance)
     }
-    if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed)
+    if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed, grounded, onLiquidSurface)
     else if (nextGen) {
       // The tyres do the braking and the parking, so only the free rolling drag remains.
       ub.maxAngularVelocity = 7
@@ -1350,53 +1749,65 @@ export class MiraBuggy extends Vehicle {
   /** Subclass hook for vehicle-specific actuators (e.g. Cyber cold-gas thrusters, Omega crab-walk). */
   protected applyExtraForces(_dt: number, _kinematic: boolean): void {}
 
+  /** Vertical clearance above terrain or decks minus rest ride height (m), used to gate low bump hops (#4, #555). */
+  private groundClearance(pos: THREE.Vector3): number {
+    const restH = this.restHeight()
+    let clearance = pos.y - this.terrain.heightAt(pos.x, pos.z) - restH
+    if (clearance > AIR_ROLL_CLEARANCE_LO) {
+      const hit = this.rays.cast(
+        this.ub.world,
+        this.v1.set(pos.x, pos.y, pos.z),
+        this.v2.set(0, -1, 0),
+        restH + AIR_ROLL_CLEARANCE_HI,
+        true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        groups(GROUP_VEHICLE, GROUP_TERRAIN),
+        this.body,
+        3,
+      )
+      if (hit) clearance = Math.min(clearance, hit.timeOfImpact - restH)
+    }
+    return clearance
+  }
+
   /**
-   * Mid-air wheel rotational inertia and 4WS gyroscopic attitude control (#513):
-   * - Throttle forward spins the wheels forward, pitching the nose UP by reaction torque.
-   * - Braking or reverse decelerates/reverses wheel spin, pitching the nose DOWN.
-   * - Steering with unlocked max-reach 4WS tilts the spinning wheel axes to roll and bank
-   *   left and right smoothly for clean landings.
+   * Mid-air wheel rotational inertia and 4WS gyroscopic attitude control (#513, #570):
+   * routed through shared BrushDrivetrain.airborneGyro with airtime grace gating so brief bump
+   * unloading never pops wheelies while real jumps retain crisp pitch and roll authority.
    */
-  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, prevMotorSpeed: number, wv: THREE.Vector3): void {
+  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, gyroThrottle: number, gyroBrakes: boolean, prevMotorSpeed: number, wv: THREE.Vector3, getClearance: () => number): void {
     const pitchGain = buggyAirGyroPitch.value
     const rollGain = buggyAirGyroRoll.value
-    if (pitchGain <= 0 && rollGain <= 0) return
+    const airRollGain = buggyAirRoll.value
+    if (pitchGain <= 0 && rollGain <= 0 && airRollGain <= 0) return
     const ub = this.ub
     const invRadius = 1 / Math.max(0.25, this.wheelRadius)
-    const pitchRate = wv.x * ub.r00 + wv.y * ub.r10 + wv.z * ub.r20
-    const rollRate = wv.x * ub.r02 + wv.y * ub.r12 + wv.z * ub.r22
-
-    // Pitch reaction torque (+pitchAccel = nose UP about local +X; Unity addRelativeTorqueAcceleration negates X).
-    let pitchAccel = 0
-    if (pitchGain > 0) {
-      const braking = this.brakes || this.handbrake
-      const pitchCmd = braking ? -1 : smoothed.y
-      const cosSteer = Math.cos(this.steerFront)
-      // Wheel spin-rate change gives an immediate inertia kick (especially braking spinning wheels).
-      const deltaOmega = THREE.MathUtils.clamp((this.motorSpeed - prevMotorSpeed) * invRadius, -30, 30)
-      const spinKick = THREE.MathUtils.clamp((deltaOmega / Math.max(dt, 1e-3)) * 0.014 * (pitchGain / 4.8), -pitchGain * 0.75, pitchGain * 0.75)
-      const rawPitch = pitchCmd * pitchGain * (0.65 + 0.35 * cosSteer) + spinKick
-      if (Math.abs(rawPitch) > 1e-4) {
-        const taper = pitchRate * rawPitch > 0 ? Math.max(0, 1 - Math.abs(pitchRate) / AIR_GYRO_MAX_RATE) : 1
-        pitchAccel = rawPitch * taper
-      }
-    }
-
-    // Steered-wheel gyroscopic roll torque (-rollAccel = roll RIGHT about local +Z, matching fly()).
-    let rollAccel = 0
-    if (rollGain > 0 && Math.abs(this.steerFront) > 1e-4) {
-      const wheelSpin = Math.abs(this.motorSpeed) * invRadius
-      // Spinning wheels amplify gyroscopic roll authority while low-speed jumps retain gentle leveling control.
-      const spinFactor = 0.5 + 0.5 * Math.min(1.5, wheelSpin / 35)
-      // Normalize by sin(45 deg) so full 4WS lock produces full rollGain and smaller chassis caps scale naturally.
-      const steerSinNorm = Math.sin(this.steerFront) * 1.4142135623730951
-      const rawRoll = steerSinNorm * rollGain * spinFactor
-      const taper = rollRate * rawRoll > 0 ? Math.max(0, 1 - Math.abs(rollRate) / AIR_GYRO_MAX_RATE) : 1
-      rollAccel = rawRoll * taper
-    }
-
-    if (pitchAccel !== 0 || rollAccel !== 0) {
-      ub.addRelativeTorqueAcceleration(-pitchAccel, 0, rollAccel, dt)
+    const cosSteer = Math.cos(this.steerFront)
+    const deltaOmega = THREE.MathUtils.clamp((this.motorSpeed - prevMotorSpeed) * invRadius, -30, 30)
+    BUGGY_GYRO_IN.throttle = gyroThrottle
+    // Braking spinning wheels in mid-air arrests wheel angular momentum and tugs the nose down,
+    // but holding brakes on already-stopped wheels must not invent continuous pitch torque and
+    // front-flip an airborne buggy onto its roof (reverse throttle S drives active nose-down pitch).
+    const wheelsSpinning = Math.abs(prevMotorSpeed) > 1 || Math.abs(this.motorSpeed) > 1
+    BUGGY_GYRO_IN.brakes = gyroBrakes && wheelsSpinning
+    BUGGY_GYRO_IN.steerRate = 0
+    BUGGY_GYRO_IN.steerAngle = this.steerFront
+    BUGGY_GYRO_IN.wheelSpin = this.motorSpeed * invRadius
+    BUGGY_GYRO_IN.wheelAccel = deltaOmega / Math.max(dt, 1e-3)
+    BUGGY_GYRO_IN.airTime = this.airGyro.airTime
+    BUGGY_GYRO_IN.spool = this.airGyro.spool
+    BUGGY_GYRO_IN.pitchRate = wv.x * ub.r00 + wv.y * ub.r10 + wv.z * ub.r20
+    BUGGY_GYRO_IN.rollRate = wv.x * ub.r02 + wv.y * ub.r12 + wv.z * ub.r22
+    BUGGY_GYRO_IN.steer = smoothed.x
+    BUGGY_GYRO_IN.rightY = ub.r10
+    BUGGY_GYRO_IN.upY = ub.r11
+    BUGGY_GYRO_IN.airRollStrength = airRollGain
+    BUGGY_GYRO_IN.groundClearance = airRollGain > 0 ? getClearance() : undefined
+    const g = airborneGyro(BUGGY_GYRO_IN, pitchGain * (0.65 + 0.35 * cosSteer), BUGGY_GYRO_OUT, rollGain, AIR_GYRO_MAX_RATE)
+    this.airGyro.pitch = g.pitch
+    if (g.pitch !== 0 || g.roll !== 0) {
+      // Pitch reaction torque (+g.pitch = nose UP about local +X; Unity addRelativeTorqueAcceleration negates X).
+      ub.addRelativeTorqueAcceleration(-g.pitch, 0, g.roll, dt)
     }
   }
 
@@ -1524,11 +1935,13 @@ export class MiraBuggy extends Vehicle {
    * so a hard hit is absorbed before the body strikes the ground and bounces off it. The damper
    * is also firmer on rebound than on compression (buggy.rebound). Next-gen never pulls: a wheel cannot hold the body down to the ground.
    */
-  private suspensionForce(i: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number): number {
+  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number): number {
     const wings = this.areWingsOpen
+    const isBuggy = this.chassis === BUGGY_CHASSIS
     // Scale spring stiffness by (4 / wheelCount) and shock damping by (tyreMass / (MASS / 4)) so
     // heavier 4x4 and 6x6 trucks keep the exact same damping ratio as the 4-wheel Buggy (Buggy = 1.0x).
-    const springBase = 20 * mass * (4 / this.wheelCount) * (this.chassis.springScale ?? 1)
+    const springMult = isBuggy ? buggySpringRate.value : 1
+    const springBase = 20 * mass * (4 / this.wheelCount) * (this.chassis.springScale ?? 1) * springMult
     const dampMassScale = this.tyreMass / (MASS * 0.25)
     let damper = -this.hitVelocity[i].y * shocks * 0.8 * dampMassScale * (this.chassis.shockScale ?? 1) * (wings ? 3 : 1)
     let spring = this.hitCompress[i] * springBase * (wings && this.wheels[i].front ? 8 : 1)
@@ -1536,15 +1949,22 @@ export class MiraBuggy extends Vehicle {
     if (!wings) {
       // Rebound: the wheel is extending. Damping it harder keeps a compressed spring from
       // flinging the body up and pitching it as it leaves a crest.
-      if (damper < 0) damper *= rebound * (this.chassis.reboundScale ?? 1)
+      const reboundScale = rebound * (this.chassis.reboundScale ?? 1)
       const effBump = bump * (this.chassis.bumpScale ?? 1)
-      if (effBump > 0) {
-        const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
-        const x = Math.max(0, (bumpStart - (this.hitDistance[i] - this.tyreExtra)) * INV_BUMP_SPAN)
-        if (x > 0) {
-          spring += effBump * springBase * (x < 1 ? x * x : 2 * x - 1)
-          damper *= 1 + BUMP_DAMP * Math.min(1, x)
-        }
+      const bumpDamp = isBuggy ? buggyBumpDamp.value : BUMP_DAMP
+      const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
+      const x = effBump > 0 || bumpDamp > 0 ? Math.max(0, (bumpStart - (this.hitDistance[i] - this.tyreExtra)) * INV_BUMP_SPAN) : 0
+      if (isBuggy) {
+        BAJA_SHOCK_OPTS.vN = this.hitVelocity[i].y
+        BAJA_SHOCK_OPTS.share = this.tyreMass
+        BAJA_SHOCK_OPTS.dt = dt
+        BAJA_SHOCK_OPTS.gravity = Math.max(1, -this.ub.world.gravity.y)
+        return progressiveSuspensionLoad(spring, damper, reboundScale, x, effBump * springBase, bumpDamp, BAJA_SHOCK_OPTS)
+      }
+      if (damper < 0) damper *= reboundScale
+      if (x > 0) {
+        spring += effBump * springBase * (x < 1 ? x * x : 2 * x - 1)
+        damper *= 1 + bumpDamp * Math.min(1, x)
       }
     }
     return Math.max(0, damper + spring)
@@ -1573,18 +1993,23 @@ export class MiraBuggy extends Vehicle {
     sideHold: number,
     handbrakeGrip: number,
     creepCurvature: number,
+    serviceBrakeMoving: boolean,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
     // Load is the force the suspension pass applies at this wheel; cache for the suspension pass.
-    const load = inverted ? 0 : this.suspensionForce(i, mass, true, shocks, rebound, bump)
+    const load = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump)
     this.suspForce[i] = load
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
     const slipX = hv.x
-    // The handbrake loosens the rear wheels (2 and 3 on 4x4; tandem rear axles on 6x6 with a
-    // higher rear-grip floor so 4 rear wheels do not dump two-thirds of lateral stability at once).
-    const rearLoose = this.handbrake && !this.wheels[i].front
+    // Throttle-on handbrake drift loosens the rear wheels (2 and 3 on 4x4; tandem rear axles on
+    // 6x6 with a higher rear-grip floor so 4 rear wheels do not dump two-thirds of lateral stability at once).
+    // Off-throttle service braking (#550) brakes the rear axle first at full grip while keeping
+    // front ABS lateral steering priority so the vehicle both slows down and turns cleanly.
+    const isFront = this.wheels[i].front
+    const rearLoose = this.handbrake && !isFront
+    const serviceAbs = this.serviceBrake && serviceBrakeMoving
     const travelSq = slipX * slipX + hv.z * hv.z
     const fastTravel = travelSq > SIDE_SPEED_MIN * SIDE_SPEED_MIN
     // Skip Math.atan2 and Math.sqrt during normal driving where neither handbrake recovery nor >40 deg broadside runs.
@@ -1606,14 +2031,20 @@ export class MiraBuggy extends Vehicle {
       const scale = (1 + creepCurvature * o.x) * this.steerCos + (creepCurvature * -o.z) * this.steerSin
       wheelTarget = this.motorStep * THREE.MathUtils.clamp(scale, 0.1, 2.2)
     }
-    const slipZ = rearLoose ? hv.z * (1 - recovery) : hv.z - wheelTarget
+    const slipZ = rearLoose ? hv.z * (1 - recovery) : this.serviceBrake ? hv.z : hv.z - wheelTarget
     // Each wheel drives its share of the motor; all of them see the same motor speed this step.
-    const locked = rearLoose || this.brakes || this.creep || this.drive === 'regen' || this.drive === 'hold'
+    const locked = rearLoose || this.serviceBrake || this.brakes || this.creep || this.drive === 'regen' || this.drive === 'hold'
     const longMass = locked ? this.tyreMass : freeLongMass
-    this.windX[i] += slipX * dt
-    this.windZ[i] += slipZ * dt
-    let fx = -this.tyreMass * (slipX * damp + this.windX[i] * TYRE_K)
-    let fz = -longMass * (slipZ * damp + this.windZ[i] * TYRE_K)
+    let fx: number, fz: number
+    if (this.chassis === BUGGY_CHASSIS) {
+      fx = brushForce(this.windX, i, slipX, dt, this.tyreMass, TYRE_BRUSH)
+      fz = brushForce(this.windZ, i, slipZ, dt, longMass, TYRE_BRUSH)
+    } else {
+      this.windX[i] += slipX * dt
+      this.windZ[i] += slipZ * dt
+      fx = -this.tyreMass * (slipX * damp + this.windX[i] * TYRE_K)
+      fz = -longMass * (slipZ * damp + this.windZ[i] * TYRE_K)
+    }
     // Friction falls to SLIDE_RATIO of its peak as the contact patch slips faster (a Stribeck curve),
     // so a tyre that has let go keeps most of its bite while it is only just sliding. ABS
     // keeps braking at the peak.
@@ -1655,19 +2086,30 @@ export class MiraBuggy extends Vehicle {
     }
     // What the wheel is on: ice slides, wet shallows a little (surfaceGrip.ts).
     const cap = load === 0 ? 0 : mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z)
-    const nSq = fx * fx + fz * fz
-    const sliding = nSq > cap * cap
-    this.sliding[i] = sliding
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
-    const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose ? this.regenForce * this.wheelShare : Infinity
-    if (sliding) {
-      // Saturated: the brush cannot wind up any further than the friction it can carry.
-      const f = cap / Math.sqrt(nSq)
-      fx *= f
-      fz *= f
-      this.windX[i] *= f
-      this.windZ[i] *= f
+    const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose && !this.serviceBrake ? this.regenForce * this.wheelShare : Infinity
+    let sliding: boolean
+    if (serviceAbs) {
+      const brakeShare = isFront ? buggyFrontBrakeBias.value : 1
+      const sideCap = isFront ? 0.74 : 0.64
+      lateralPriorityBrake(fx, fz, cap, brakeShare, sideCap, BRAKE_OUT)
+      fx = BRAKE_OUT.side
+      fz = BRAKE_OUT.along
+      this.windX[i] *= BRAKE_OUT.sideKeep
+      this.windZ[i] *= BRAKE_OUT.alongKeep
+      sliding = BRAKE_OUT.sideKeep < 1 || BRAKE_OUT.alongKeep < 1
+    } else {
+      const fCircle = this.chassis === BUGGY_CHASSIS ? frictionCircle(fx, fz, cap) : (fx * fx + fz * fz > cap * cap ? cap / Math.hypot(fx, fz) : 1)
+      sliding = fCircle < 1
+      if (sliding) {
+        // Saturated: the brush cannot wind up any further than the friction it can carry.
+        fx *= fCircle
+        fz *= fCircle
+        this.windX[i] *= fCircle
+        this.windZ[i] *= fCircle
+      }
     }
+    this.sliding[i] = sliding
     if (Math.abs(fz) > regenCap) {
       const f = regenCap / Math.abs(fz)
       fz *= f
@@ -1712,6 +2154,51 @@ export class MiraBuggy extends Vehicle {
     }
     // The fin and the stability damper exist to catch slides; the handbrake eases them (buggy.handbrakeEase).
     const fin = buggyFin.value * handbrakeEase
+    if (this.chassis === BUGGY_CHASSIS) {
+      const finZ = FIN_Z * (this.hubZ / WHEEL_POS.z)
+      if (fin > 0 && speed > 1 && (grounded > 0 || buggyFinAir.value)) {
+        BUGGY_FIN_TUNE.finCoeff = FIN; BUGGY_FIN_TUNE.yawStability = 0
+        BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
+        BUGGY_FIN_STATE.sideSpeed = side; BUGGY_FIN_STATE.yawRate = yawRate; BUGGY_FIN_STATE.speed = speed
+        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = fin
+        BUGGY_FIN_STATE.mass = mass; BUGGY_FIN_STATE.yawInertia = 1
+        const fOut = finStability(BUGGY_FIN_STATE, BUGGY_FIN_TUNE, BUGGY_FIN_OUT)
+        const right = this.v2.set(ub.r00 * fOut.side, ub.r10 * fOut.side, ub.r20 * fOut.side)
+        ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * finZ, pos.y + ub.r12 * finZ, pos.z + ub.r22 * finZ))
+      }
+      const roughAssist = buggyRoughGroundAssist.value
+      const stabilityGrounded = grounded >= 2 || (roughAssist > 0 && grounded >= 1 && this.bumpGroundHold > 0)
+      if (stabilityGrounded && speed > ASSIST_SPEED_MIN && absSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
+        BUGGY_FIN_TUNE.finCoeff = 0; BUGGY_FIN_TUNE.yawStability = buggyStability.value
+        BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
+        BUGGY_FIN_STATE.sideSpeed = side; BUGGY_FIN_STATE.yawRate = yawRate; BUGGY_FIN_STATE.speed = speed
+        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = handbrakeEase
+        BUGGY_FIN_STATE.mass = mass; BUGGY_FIN_STATE.yawInertia = 1
+        const yOut = finStability(BUGGY_FIN_STATE, BUGGY_FIN_TUNE, BUGGY_FIN_OUT)
+        if (yOut.yawTorque !== 0) {
+          ub.addTorqueAcceleration(this.v2.set(this.up.x * yOut.yawTorque, this.up.y * yOut.yawTorque, this.up.z * yOut.yawTorque), dt)
+        }
+      }
+      // Mid-turn crest yaw-rate damping (#4): when an Assisted/Balanced/Planted buggy launches off
+      // a rough-ground crest while turning (grounded === 0, finAir off), gently damp residual yaw
+      // rate so it does not spin 60+ deg sideways in midair before touchdown. Strictly yaw-rate
+      // only: zero torque when yawRate === 0 (no artificial weathervaning), zero pitch/roll
+      // auto-level, and off while skipping/skimming liquid or lying on a door (ub.r11 <= 0.25).
+      const hasAssist = buggyFin.value > 0 || buggyStability.value > 0 || buggySteerFollow.value > 0
+      const liquidFree = !this.inLiquid && this.lavaDepth <= 0 &&
+        this.liquidState.skipping <= 0 && this.liquidState.skimT <= 0 &&
+        this.liquidState.hullWet <= 0 && this.liquidState.hull.mean <= 0
+      if (roughAssist > 0 && grounded === 0 && hasAssist && liquidFree && ub.r11 > 0.25 && !this.handbrake && !buggyFinAir.value && speed > ASSIST_SPEED_MIN && handbrakeEase > 0 && Math.abs(yawRate) > 1e-4) {
+        let airSpeedScale = 1
+        if (speed < ASSIST_SPEED_FULL) {
+          const u = (speed - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN)
+          airSpeedScale = u * u * (3 - 2 * u)
+        }
+        const ay = -3.2 * roughAssist * handbrakeEase * airSpeedScale * yawRate
+        ub.addTorqueAcceleration(this.v2.set(this.up.x * ay, this.up.y * ay, this.up.z * ay), dt)
+      }
+      return
+    }
     if (fin > 0 && speed > 1 && (grounded > 0 || buggyFinAir.value)) {
       // Scale the tail-fin arm with wheelbase (equals FIN_Z identically on Buggy) so longer,
       // higher-inertia trucks like Cyber 4x4 and Leviathan 6x6 get proportional yaw damping.
@@ -1747,8 +2234,15 @@ export class MiraBuggy extends Vehicle {
    */
   private drivetrain(dt: number, y: number, vf: number): void {
     this.drive = this.driveMode(y, vf)
+    if (this.serviceBrake && this.wheelsGrounded > 0) {
+      this.motorSpeed = Math.abs(vf) > HOLD_SPEED ? vf * (1 - 0.18 * buggyFrontBrakeBias.value) : 0
+      return
+    }
     if (this.brakes) {
-      this.motorSpeed = 0
+      // On the ground the hubs lock immediately; in free air calipers bleed off unloaded wheel
+      // momentum smoothly so braking arrests spinning wheels (nose-down gyro) without inventing
+      // perpetual pitch torque once the wheels have stopped.
+      this.motorSpeed = this.wheelsGrounded > 0 ? 0 : moveToward(this.motorSpeed, 0, 32 * dt)
       return
     }
 
@@ -1771,7 +2265,7 @@ export class MiraBuggy extends Vehicle {
     } else {
       this.motorSpeed += (y * this.motorAccel) / MOTOR_MASS * dt
       this.motorSpeed -= (this.motorSpeed * MOTOR_DRAG) / this.motorTorque * dt
-      this.driveFloor(y)
+      if (this.wheelsGrounded > 0) this.driveFloor(y)
     }
   }
 
@@ -1781,9 +2275,9 @@ export class MiraBuggy extends Vehicle {
     if (Math.abs(y) <= THROTTLE_DEADZONE) {
       return !this.freeRoll && buggyIdleHold.value && Math.abs(vf) < HOLD_SPEED && this.wheelsGrounded > 0 ? 'hold' : 'coast'
     }
-    // Only the reverse key regenerates. The forward key always drives: rolling back down a
-    // hill with it held is the moment the motor must pull hardest, not brake gently.
-    return y < 0 && vf > REVERSE_SPEED ? 'regen' : 'drive'
+    // Only the reverse key regenerates, and only with wheels grounded: in free air the reverse
+    // key brakes and reverses the unloaded wheels directly for mid-air attitude control (#692).
+    return y < 0 && vf > REVERSE_SPEED && this.wheelsGrounded > 0 ? 'regen' : 'drive'
   }
 
   /**
@@ -1799,7 +2293,7 @@ export class MiraBuggy extends Vehicle {
   }
 
   /** Flight, VB 389-480. Runs on the wish to fly (`_shouldWingsBeOpen`), as in the source. */
-  private fly(dt: number, myVelocity: number, smoothed: THREE.Vector4): void {
+  private fly(dt: number, myVelocity: number, smoothed: THREE.Vector4, grounded: number, onLiquidSurface: boolean): void {
     const ub = this.ub
     const q = ub.q
     this.motorInputSmoothed = lerp(
@@ -1819,6 +2313,12 @@ export class MiraBuggy extends Vehicle {
     const pitch = signedAngle(e.x)
     const agility = buggyFlightAgility.value
     const locVelSq = locVel.lengthSq()
+    const stallGain = buggyStallPitch.value
+    const airborneStallEligible = grounded === 0 && !onLiquidSurface && !this.brakes && air > 0 && stallGain > 0
+    const pitchDownRate = -(ub.angvel.x * ub.r00 + ub.angvel.y * ub.r10 + ub.angvel.z * ub.r20)
+    const stallOut = airborneStallEligible
+      ? buggyWingStallRecovery(locVel.z, -ub.r12, ub.r11, pitchDownRate, air, this.wingState, stallGain, BUGGY_STALL_OUT)
+      : (BUGGY_STALL_OUT.stall = 0, BUGGY_STALL_OUT.pitchAlpha = 0, BUGGY_STALL_OUT)
     if (locVelSq > stallSpeed) {
       ub.drag = (myVelocity / buggyFlightDrag.value) * 0.3 * air
 
@@ -1873,7 +2373,7 @@ export class MiraBuggy extends Vehicle {
           groundVelocity.y += this.thermalAirspeed
           ub.setVelocity(groundVelocity)
         }
-        ub.addRelativeTorqueAcceleration(mis * 10 * agility * aeroTorque, 0, smoothed.x * -13 * agility * aeroTorque, dt)
+        ub.addRelativeTorqueAcceleration(mis * 10 * agility * aeroTorque + stallOut.pitchAlpha, 0, smoothed.x * -13 * agility * aeroTorque, dt)
       }
 
       // Dihedral, VB 436-451.
@@ -1883,12 +2383,23 @@ export class MiraBuggy extends Vehicle {
         ub.addRelativeTorque(0, (e.z - 180) * 0.4 * aeroTorque, 0)
       }
 
-      ub.angularDrag = 5 * (air > 1 ? 1 + (air - 1) * 0.35 : 1)
+      const cruiseAngularDrag = 5 * (air > 1 ? 1 + (air - 1) * 0.35 : 1)
+      ub.angularDrag = stallOut.stall > 0
+        ? lerp(cruiseAngularDrag, BUGGY_STALL_TUNE.stallAngularDrag, stallOut.stall)
+        : cruiseAngularDrag
     } else {
-      // Stalling, VB 474-479. `y + 0.5 * 100` is the source's precedence: y + 50.
-      ub.angularDrag = 1
+      // Deep low-speed stall, VB 474-479. Airborne stalls use the unified smooth aerodynamic
+      // nose-down recovery (#687); grounded or disabled recovery retains the legacy low-speed fall.
       ub.drag = (myVelocity / buggyFlightDrag.value) * 9 * air
-      ub.addRelativeTorque((smoothed.y + 0.5 * 100) * aeroTorque, 0, smoothed.x * -30 * aeroTorque)
+      if (airborneStallEligible) {
+        ub.angularDrag = BUGGY_STALL_TUNE.stallAngularDrag
+        const airAuthority = Math.min(1, air)
+        ub.addRelativeTorqueAcceleration(smoothed.y * 4 * agility * airAuthority + stallOut.pitchAlpha, 0, 0, dt)
+        ub.addRelativeTorque(0, 0, smoothed.x * -30 * aeroTorque)
+      } else {
+        ub.angularDrag = 1
+        ub.addRelativeTorque((smoothed.y + 0.5 * 100) * aeroTorque, 0, smoothed.x * -30 * aeroTorque)
+      }
     }
   }
 
@@ -1955,8 +2466,10 @@ export class MiraBuggy extends Vehicle {
     this.updateTyres(0, false, true)
     const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
+    this.contactNormals.resetAll()
     this.isInverted = false
     this.handbrake = false
+    this.serviceBrake = false
     this.creep = false
     this.stuckSteps = 0
     this.motorSpeed = this.motorStep = 0
@@ -1965,15 +2478,21 @@ export class MiraBuggy extends Vehicle {
     this.regenForce = 0
     this.drive = 'hold'
     this.inputSmoothed.set(0, 0, 0, 0)
+    this.steerFront = this.steerRear = this.creepSteerBlend = 0
+    this.steer.fill(0)
+    this.lastSteer.fill(0)
     this.wingState = 0
     this.areWingsOpen = this.wingsOpen = false
     // Rest length, so it lands on its wheels and not on its skid plate.
-    this.suspensionRange = 0.4 + this.chassis.lift()
+    this.suspensionRange = (this.chassis === BUGGY_CHASSIS ? buggyTravel.value : 0.4) + this.chassis.lift()
     this.updateMassProperties()
     this.wheelsGrounded = 0
+    this.bumpGroundHold = 0
+    this.peakGroundShare = 0
     this.followPast = 0
     this.landingSlide = 0
     this.wingTime = 0
+    resetAirGyroState(this.airGyro)
     this.blowValid = false
     this.carriedValid = false
     for (let i = 0; i < this.wheelCount; i++) {
@@ -2111,30 +2630,43 @@ export class MiraBuggy extends Vehicle {
     return true
   }
 
+  /**
+   * Seat each grounded drawn wheel or track pod on the drawn ground just before the world draws
+   * (issues 592, 639): render only, along the wheel's own suspension axis, with the reach of the
+   * tyre or track belt the skin draws (BuggySkin.treadReach). A skin that seats nothing keeps the
+   * suspension's placement from update().
+   */
+  private static readonly UP = new THREE.Vector3(0, 1, 0)
+  override seatsDrawnTyres(): boolean {
+    return this.skinReady && (this.skin?.treadReach?.(0, MiraBuggy.UP) ?? null) !== null
+  }
+
   prepareWorldDraw(): void {
     const skin = this.skin
-    if (this.kind === 'cyber' || !this.skinReady || !skin || !this.object.visible ||
+    if (!this.skinReady || !skin?.treadReach || !this.object.visible ||
         this.object.userData.materializing || !this.hitDistance.some(d => d >= 0)) return
     const support = this.wheelRenderSupport
     support.setFrame(this.object)
     const base = this.chassis.wheel.y
-    const tyreScale = this.tyreSize
-    const visualRadius = TYRE_VISUAL_RADIUS * tyreScale
-    const widthScale = 1 + (tyreScale - 1) * TYRE_WIDTH_RATE
+    // The same drawn radius update() hangs the wheels by.
+    const visualRadius = TYRE_VISUAL_RADIUS * (this.chassis.wheelRadius / WHEEL_RADIUS) * this.tyreSize
     for (let i = 0; i < this.wheelCount; i++) {
       const hit = this.hitDistance[i], wheel = this.wheels[i], effect = this.wheelEffects[i]
       if (hit < 0 || !effect.grounded || !support.setPlane(effect.point, effect.normal)) continue
+      const reach = skin.treadReach(i, support.normal)
+      if (reach === null || !Number.isFinite(reach)) continue
       this.wheelPos.set(this.hubX * wheel.side, base + visualRadius - hit, -this.hubZ * wheel.axle)
-      const extent = buggyTreadExtent(support.normal, this.steer[i], this.spin, tyreScale, widthScale)
-      const height = support.height(this.wheelPos, extent)
+      const height = support.height(this.wheelPos, reach)
       this.wheelPos.y = THREE.MathUtils.clamp(height, base - this.suspensionRange, base + visualRadius)
-      skin.setWheel(i, this.wheelPos, this.steer[i], this.spin)
+      const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * this.wheelAlpha
+      skin.setWheel(i, this.wheelPos, steer, this.spin)
     }
   }
 
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     this.showBody()
+    this.wheelAlpha = alpha
     // Advance wheel/track spin even while culled so wheels resume smoothly when re-entering view.
     // Hard invariant: under forward throttle tracks/wheels NEVER roll backward; under reverse
     // throttle they NEVER roll forward (during counter-braking they lock/skid or spin in reverse);
@@ -2186,7 +2718,8 @@ export class MiraBuggy extends Vehicle {
         targetRock = THREE.MathUtils.clamp(Math.atan2(localZ, Math.max(0.2, localY)), -0.42, 0.42)
       }
       this.podRock[i] += (targetRock - this.podRock[i]) * podEase
-      skin?.setWheel(i, this.wheelPos, this.steer[i], this.spin)
+      const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
+      skin?.setWheel(i, this.wheelPos, steer, this.spin)
       skin?.setPodRock?.(i, this.podRock[i])
       if (setDrive) {
         const drive = motorDrive(this.motorDriveInput(i), this.driveOut)
@@ -2202,7 +2735,7 @@ export class MiraBuggy extends Vehicle {
       if (fallbackVisible) {
         const g = this.fbWheels[i]
         g.position.copy(this.wheelPos)
-        g.rotation.y = this.steer[i]
+        g.rotation.y = steer
         this.fbSpinners[i].rotation.x = this.spin
       }
     }
@@ -2220,6 +2753,8 @@ export class MiraBuggy extends Vehicle {
   override dispose(): void {
     this.disposed = true
     clearTimeout(this.skinRetry)
+    this.rays.dispose()
+    this.shapes.dispose()
     this.skin?.dispose()
     super.dispose()
   }

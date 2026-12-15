@@ -13,7 +13,9 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, fract, mix, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { fastFractalNoise3 } from '../../core/shaderF16'
+import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -28,14 +30,17 @@ import { LavaBankRocks } from './LavaBankRocks'
 import { LavaBankEmbers } from './LavaBankEmbers'
 import { applyCurve, horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
-import { AlpineIceGround, alpineIceLine, splitWaterAtIceLine } from './alpineIce'
+import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine } from './alpineIce'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
+import { isSpringOutlet } from './caves/cavernShape'
+import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
@@ -46,7 +51,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
-import { clipRiverAboveLevel, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { type ConfluencePoint, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 
@@ -62,7 +67,13 @@ export const WATER_RENDER_ORDER = -2
  * Added to a seated river ribbon's render order: after the lake or pool it runs onto, and still
  * before the first thing drawn over the water (a wing's tint, -1).
  */
-const RIVER_OVER_STILL = 0.5
+export const RIVER_OVER_STILL = 0.5
+/**
+ * Added to a waterfall sheet's render order (#598): after still pools (0) and seated river
+ * ribbons (0.5) so unified river water compositing `waterSceneCopy` at opacity 1 never overwrites
+ * the falling sheet, while staying before vehicle wings (-1) and mist (0).
+ */
+export const FALL_OVER_RIVER = 0.75
 
 /** The bodies each surface draws the waves of (liquidWaves.ts). */
 const SEA_BODY: LiquidBody = { kind: 'sea', liquid: 'water', frozen: false }
@@ -150,7 +161,7 @@ function geyserHash(i: number): number {
 }
 
 /** GPU-animated magma & ash geyser plume drawn with two reusable instanced sprite batches. */
-class GeyserPlume {
+export class GeyserPlume {
   private readonly group = new THREE.Group()
   private readonly origin = uniform(new THREE.Vector3())
   private readonly size = uniform(new THREE.Vector2(10, 55))
@@ -226,6 +237,7 @@ class GeyserPlume {
       // Collapse faded-out geyser sprites to zero size so invisible instances pay zero fill.
       const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age)).mul(gAlpha.greaterThan(0.001).select(1, 0)).toVar()
       material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
+      const vGeyserInfo = vec4(seed.x, seed.y, age, scale).toVarying(smoke ? 'vGeyserSmokeInfo' : 'vGeyserFlameInfo')
       const vCA = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         If(gAlpha.greaterThan(0.001), () => {
@@ -246,22 +258,59 @@ class GeyserPlume {
         })
         return out
       })().toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
-      const disc2 = Fn(() => {
-        const out = float(0).toVar()
-        const pUv = uv().sub(0.5).toVar()
-        const r2 = pUv.dot(pUv).toVar()
-        If(vCA.w.greaterThan(0.001).and(r2.lessThan(0.25)), () => {
-          const d = float(1).toVar()
-          If(r2.greaterThan(0.0036), () => {
-            const t = r2.sqrt().sub(0.06).mul(1 / 0.44).clamp(0, 1).toVar()
-            d.assign(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))))
+      const geyserDepthTex = createSoftDepthTexture()
+      const geyserLight = smoke ? particleLightingNodes() : null
+      // Turbulent multi-octave billowing FBM + soft depth feathering (#684) replacing plain smooth discs.
+      const geyserShaded = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        const q = uv().mul(2).sub(1).toVar()
+        const r2 = q.dot(q).toVar()
+        If(vCA.w.greaterThan(0.001).and(r2.lessThan(1.0)), () => {
+          const gSeed = vGeyserInfo.xy
+          const gAge = vGeyserInfo.z
+          const gScale = vGeyserInfo.w
+          const nCoord = vec3(
+            q.x.mul(smoke ? 1.85 : 2.3).add(gSeed.x.mul(31.7)),
+            q.y.mul(smoke ? 1.85 : 1.5).sub(gAge.mul(smoke ? 2.1 : 3.6)).add(gSeed.y.mul(19.3)),
+            gAge.mul(smoke ? 1.1 : 1.8).add(gSeed.x.mul(11.1)),
+          )
+          const turb = fastFractalNoise3(nCoord, 2, 2, 0.5).mul(0.5).add(0.5).toVar()
+          const rWarp = r2.sqrt().add(turb.sub(0.5).mul(smoke ? 0.42 : 0.36)).toVar()
+          If(rWarp.lessThan(0.96), () => {
+            const env = float(1).toVar()
+            If(rWarp.greaterThan(0.08), () => { env.assign(invHermite(rWarp, 0.96, 1 / 0.88)) })
+            const soft = softParticleDepthFactor(gScale.mul(0.5), {
+              depthTex: geyserDepthTex,
+              nearFade: true,
+              nearStart: 1.0,
+              nearEnd: 3.5,
+              minRange: 0.5,
+              maxRange: 4.5,
+              scaleByFlameSoftness: true,
+            }).toVar()
+            if (smoke) {
+              const zBulge = float(1.0).sub(r2).max(0.08).sqrt().toVar()
+              const nView = vec3(q.x, q.y, zBulge).mul(inverseSqrt(r2.add(zBulge.mul(zBulge)))).toVar()
+              const sunView = geyserLight!.sunViewDir
+              const upView = geyserLight!.upViewDir
+              const sunWrap = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
+              const crown = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
+              const skyTint = mix(vec3(0.68, 0.65, 0.70), vec3(1.18, 1.15, 1.18), crown)
+              const volLit = mix(vec3(0.88), skyTint.add(vec3(0.32, 0.26, 0.22).mul(sunWrap)), geyserLight!.sunDay)
+              const magmaUnder = vec3(0.95, 0.30, 0.06).mul(this.dim).mul(smoothstep(0.4, -0.8, q.y)).mul(float(1).sub(gAge).max(0)).mul(0.45)
+              const wispOp = env.mul(env).mul(turb.mul(0.65).add(0.45)).mul(vCA.w).mul(soft)
+              out.assign(vec4(vCA.xyz.mul(volLit).add(magmaUnder).mul(turb.mul(0.35).add(0.82)), wispOp))
+            } else {
+              // AdditiveBlending flame plume: multiply soft factor directly into RGB colorNode (#684).
+              const filament = env.mul(env).mul(turb.mul(0.85).add(0.35))
+              out.assign(vec4(vCA.xyz.mul(turb.mul(0.45).add(0.75)).mul(soft), filament.mul(vCA.w)))
+            }
           })
-          out.assign(d.mul(d))
         })
         return out
-      })()
-      material.opacityNode = disc2.mul(vCA.w)
-      material.colorNode = vCA.xyz
+      })().toVar()
+      material.colorNode = geyserShaded.xyz
+      material.opacityNode = geyserShaded.w
       applyCurve(material)
 
       const mesh = new THREE.Mesh(geometry, material)
@@ -305,16 +354,77 @@ class GeyserPlume {
   }
 }
 
-function clearCascadeBed(ribbon: THREE.BufferGeometry): void {
+function clearCascadeBed(ribbon: THREE.BufferGeometry, bankTucked = false, innerHalf = 0): void {
   const positions = ribbon.getAttribute("position")
   const bed = ribbon.getAttribute("groundHeight")
   const slope = ribbon.getAttribute("slope")
   const edge = ribbon.getAttribute("edge")
+  const uvAttr = bankTucked ? ribbon.getAttribute("uv") : null
+  const safeHalf = innerHalf + 0.05
   for (let i = 0; i < positions.count; i++) {
-    if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
+    if (bankTucked) {
+      // Bank-tucked rivers (#569): lift all interior wet cascade vertices (edge >= 1.25) above the
+      // bed while leaving buried bank-tuck outer skirts (edge <= RIVER_SKIRT = 0.75) inside raised banks.
+      if (slope.getX(i) > 0.3 && edge.getX(i) > 0.8) {
+        positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
+      }
+    } else if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
       positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
     }
   }
+}
+
+/**
+ * Move a static mesh whose `matrixAutoUpdate` / `matrixWorldAutoUpdate` are disabled and keep
+ * both `matrix` and `matrixWorld` in sync with `position` (#655).
+ */
+export function syncStaticMeshPosition(mesh: THREE.Object3D, x: number, y: number, z: number): void {
+  mesh.position.set(x, y, z)
+  mesh.updateMatrix()
+  mesh.matrixWorld.copy(mesh.matrix)
+}
+
+interface PendingStillBody {
+  x: number
+  y: number
+  z: number
+  radius: number
+  spacing: number
+  useLip: boolean
+  calm: boolean
+  minY: number
+}
+
+interface PendingWaterRiver {
+  river: TerrainData['lava']['rivers'][number]
+  riverLine: readonly (ConfluencePoint | { x: number; y: number; z: number })[]
+  riverBlendAt: (x: number, z: number) => number
+  spacing: number
+  carvedHead: boolean
+}
+
+interface PendingLavaRiver {
+  river: TerrainData['lava']['rivers'][number]
+  riverLine: readonly (ConfluencePoint | { x: number; y: number; z: number })[]
+  seated: boolean
+}
+
+interface PendingInland {
+  revision: number
+  hot: boolean
+  data: TerrainData
+  ground: Ground
+  seaLevel: number
+  seated: boolean
+  v2: boolean
+  stillSpacing: number
+  riverStep: number
+  lip?: (x: number, z: number) => boolean
+  stillAt?: (x: number, z: number) => number
+  stills: PendingStillBody[]
+  waterRivers: PendingWaterRiver[]
+  lavaRivers: PendingLavaRiver[]
+  needBankDress: boolean
 }
 
 export class Volcanics implements System {
@@ -348,6 +458,8 @@ export class Volcanics implements System {
         const iz = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(z, data.size) + half) * inv)))
         return data.roadDist[iz * res + ix]
       },
+      // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
+      blocked: (x, z) => nearCavern(data, x, z, 4),
     }, data.seed)
   }
   /** True once this world has lava banks and lava.bankStyle has been on: the ground's shader then carries them. */
@@ -360,6 +472,7 @@ export class Volcanics implements System {
   private readonly newStill = this.newRiver
   /** The height field under every water surface, rebuilt with the terrain. */
   private bed: WaterBed | null = null
+  private bedSource: { data: TerrainData; heights: Float32Array } | null = null
   private builtGravity = worldGravity.value
   /** Quality level the clipmap and the lake, pool and river meshes were built for. */
   private bodyLevel = -1
@@ -387,6 +500,9 @@ export class Volcanics implements System {
   private hasRiverMesh = false
   private hasFalls = false
   private geyserActive = false
+  private pendingInland: PendingInland | null = null
+  private warmRevision = 0
+  private warmInlandMesh: THREE.Mesh | null = null
   private readonly emitters: Emitters
   /** Flames, embers, shore sparks and wisps over a lava sea. */
   readonly ambient: LavaAmbient
@@ -407,7 +523,7 @@ export class Volcanics implements System {
   private lastSunI = NaN
   private sunDirtyMask = 7
   private readonly drawnSeaOpts: Parameters<typeof updateDrawnSea>[0] = {
-    level: 0, components: [], shoal: 0, cell: 1, near: false, camX: 0, camZ: 0, nearReach: 1.25,
+    level: 0, components: [], shoal: 0, cell: 1, near: false, liquid: 'water', camX: 0, camZ: 0, nearReach: 1.25,
   }
   /** Coarse 128x128 cell-minimum height table for skipping inner sea clipmap rings buried under land. */
   private minGroundGrid: Float32Array | null = null
@@ -449,6 +565,8 @@ export class Volcanics implements System {
     /** When true (opaque lobby cover with no world draw due), skip visual-only surface updates; buoyancy stays unaffected. */
     private readonly skipVisual?: () => boolean,
     private readonly world?: RAPIER.World,
+    /** Defer heavy inland water/lava/bank visual mesh builds from synchronous boot into warmCpuDuringBatch() (#151). */
+    private readonly deferInland = false,
   ) {
     this.group.name = 'volcanics'
     this.newRiver.material.name = 'Inland water'
@@ -460,18 +578,83 @@ export class Volcanics implements System {
     this.rebuild()
   }
 
+  private clearWarmInlandMesh(): void {
+    if (!this.warmInlandMesh) return
+    this.group.remove(this.warmInlandMesh)
+    this.warmInlandMesh.geometry.dispose()
+    retire(this.warmInlandMesh)
+    this.warmInlandMesh = null
+  }
+
+  /**
+   * 1-triangle placeholder with the exact 8-attribute layout of buildStillSurface / buildRiverSurface
+   * so covered precompile compiles Inland water or lava-surface during batch discovery while the real
+   * inland meshes build inside warmCpuDuringBatch() (#151).
+   */
+  private ensureWarmInlandMesh(hot: boolean, spacing: number): void {
+    this.clearWarmInlandMesh()
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
+    geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2))
+    geometry.setAttribute('groundHeight', new THREE.BufferAttribute(new Float32Array(3), 1))
+    geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(3), 1))
+    geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(3), 1))
+    geometry.setAttribute('churn', new THREE.BufferAttribute(new Float32Array(3), 1))
+    geometry.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(3), 1))
+    geometry.setAttribute('confluence', new THREE.BufferAttribute(new Float32Array(6), 2))
+    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+    geometry.computeBoundingSphere()
+    geometry.computeBoundingBox()
+    const mesh = new THREE.Mesh(geometry, hot ? this.lavaRiver.material : this.newRiver.material)
+    mesh.name = hot ? 'lava-inland-warm' : 'water-inland-warm'
+    mesh.userData.spacing = spacing
+    mesh.renderOrder = hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER
+    mesh.frustumCulled = false
+    mesh.visible = false
+    mesh.matrixAutoUpdate = false
+    mesh.matrixWorldAutoUpdate = false
+    mesh.updateMatrix()
+    mesh.matrixWorld.copy(mesh.matrix)
+    markStaticCurveTree(mesh)
+    this.group.add(mesh)
+    this.warmInlandMesh = mesh
+  }
+
+  /**
+   * Seed LavaBankRocks with a single tiny warm disc (without marking stonesFor) so covered
+   * precompile compiles the real Lava bank stones / embers / fumes shaders while the full world
+   * stone placement builds in warmCpuDuringBatch() (#151).
+   */
+  private ensureBankDressWarm(): void {
+    if (!this.banksWanted) return
+    this.bankRocks ??= new LavaBankRocks(this.group)
+    this.bankEmbers ??= new LavaBankEmbers(this.group)
+    if (this.bankRocks.planted === 0) {
+      this.bankRocks.rebuild(
+        { strips: [], discs: [{ x: 0, z: 0, radius: 2, surface: 1 }], worldSize: 64 },
+        { size: 64, heightAt: () => 0, roadDistanceAt: () => 1e6 },
+        1,
+      )
+    }
+  }
+
   drawEntryMist(draw: (root: THREE.Mesh) => void): void { this.mist.drawCovered(draw) }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     const mist = this.mist.coveredMesh
     if (mist) yield mist
+    if (this.warmInlandMesh) yield this.warmInlandMesh
     // Cadence and strength can change in play. Prepare every caldera that can erupt.
     const { settings, lava } = this.sampler.data
     if (this.flowsAreLava && !settings.dry && lava.lake) {
       yield* this.geyser.precompileMeshes()
     }
-    // The banks' stones, embers and fumes are hidden until the camera is near: build them now.
-    this.makeBankDress()
+    // The banks' stones, embers and fumes are hidden until the camera is near: warm them now.
+    if (this.pendingInland && this.banksWanted && this.stonesFor !== this.sampler.data) {
+      this.ensureBankDressWarm()
+    } else {
+      this.makeBankDress()
+    }
     if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
   }
@@ -497,6 +680,7 @@ export class Volcanics implements System {
     this.emitters.prepareBatches()
     this.ambient.prepareBatches(this.seaIsLava && !this.sampler.data.settings.dry)
     for (let i = 0; i < this.meshes.length; i++) this.meshes[i].mesh.visible = true
+    if (this.warmInlandMesh) this.warmInlandMesh.visible = true
   }
 
   /** True when the sea is lava (world.seaKind 0). */
@@ -509,20 +693,16 @@ export class Volcanics implements System {
     return this.sampler.data.settings.kind === KIND_VOLCANIC
   }
 
-  /** Throw away and rebuild everything for the terrain data the sampler now holds. */
-  rebuild(): void {
-    this.clear()
-    const data: TerrainData = this.sampler.data
-    const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
+  private groundFor(data: TerrainData, qualityOnly: boolean): WaterBed {
+    // Heights are immutable between explicit rebuilds. Staged regeneration can replace
+    // the sampler's data before it reaches the water rebuild.
+    const source = this.bedSource
+    if (qualityOnly && this.bed && this.minGroundGrid && source?.data === data && source.heights === data.heights &&
+        this.bed.size === data.size && this.bed.texture.image.width === data.resolution - 1 &&
+        seaSettled() && Object.is(this.bed.reference, seaLevel())) return this.bed
 
-    this.builtGravity = worldGravity.value
-    this.builtRiverSpeed = waterRiverMaxSpeed.value
-    const palette = paletteFor(data.settings.look)
-    this.fallMaterial.color.set(palette.seaShallow)
-    this.bed?.texture.dispose()
-    this.builtSea = seaLevel()
-    this.bed = buildBedTexture(data, this.builtSea)
-    // Build conservative 64x64 cell-minimum height grid so clipmap rings wholly buried under land skip draws.
+    const bed = buildBedTexture(data, seaLevel())
+    // Conservative cell minima let clipmap rings wholly buried under land skip draws.
     const nCells = this.minGroundCells
     const grid = this.minGroundGrid ?? (this.minGroundGrid = new Float32Array(nCells * nCells))
     grid.fill(Infinity)
@@ -548,7 +728,169 @@ export class Volcanics implements System {
         grid[row + gx] = minH
       }
     }
+    setWaterSplitBed(null)
+    this.bed?.texture.dispose()
+    this.bedSource = { data, heights }
+    return bed
+  }
+
+  /** Explicit rebuilds always replace the ground, even if the sampler is unchanged. */
+  rebuild(): void {
+    this.rebuildSurfaces(false)
+  }
+
+  private addMesh(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    worldUv: boolean,
+    spacing: number,
+    order: number,
+    hot: boolean,
+    collider?: RAPIER.Collider,
+  ): void {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.userData.spacing = spacing
+    mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
+    mesh.matrixAutoUpdate = false
+    mesh.matrixWorldAutoUpdate = false
+    mesh.updateMatrix()
+    mesh.matrixWorld.copy(mesh.matrix)
+    markStaticCurveTree(mesh)
+    geometry.computeBoundingSphere()
+    geometry.computeBoundingBox()
+    const bs = geometry.boundingSphere!
+    const bb = geometry.boundingBox!
+    const c = bs.center
+    this.meshes.push({ mesh, x: c.x, z: c.z, radius: bs.radius, top: bb.max.y, bottom: bb.min.y, worldUv, collider })
+    this.group.add(mesh)
+  }
+
+  private buildPendingStill(p: PendingInland, body: PendingStillBody): void {
+    const geom = buildStillSurface(
+      p.ground, body.x, body.y, body.z, body.radius, body.spacing,
+      body.useLip ? p.lip : undefined, body.calm, body.minY,
+    )
+    this.addMesh(geom, p.hot ? this.lavaStill.material : this.newStill.material, true, body.spacing, 0, p.hot)
+    this.hasStillMesh = true
+  }
+
+  private buildPendingWaterRiver(p: PendingInland, item: PendingWaterRiver): void {
+    const { river: r, riverLine, riverBlendAt, spacing, carvedHead } = item
+    const ribbon = p.v2
+      ? buildRiverSurface(
+        p.ground, riverLine, r.width + 2.5,
+        (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
+        {
+          seat: seatLevel(r, riverBlendAt),
+          minY: p.seaLevel,
+          bankTucked: true,
+          skirt: 1.25,
+          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, riverBlendAt, !!r.cascade),
+        },
+      )
+      : buildRiverSurface(
+        p.ground, riverLine, r.width + 1.5,
+        (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
+        p.seated ? { seat: seatLevel(r, riverBlendAt), minY: p.seaLevel } : { minY: p.seaLevel },
+      )
+    if (!carvedHead) clearCascadeBed(ribbon, p.v2, r.width * 0.5)
+    this.addMesh(ribbon, this.newRiver.material, false, spacing, p.seated ? RIVER_OVER_STILL : 0, false)
+    this.hasRiverMesh = true
+  }
+
+  private buildPendingLavaRiver(p: PendingInland, item: PendingLavaRiver): void {
+    const { river: r, riverLine, seated } = item
+    if (seated) {
+      const stillAt = p.stillAt!
+      const ribbon = p.v2
+        ? buildRiverSurface(p.ground, riverLine, r.width + 2.5, () => 0, p.riverStep, {
+          seat: seatLevel(r, stillAt),
+          minY: p.seaLevel,
+          alongSurface: true,
+          bankTucked: true,
+          skirt: 1.25,
+          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, stillAt),
+        })
+        : buildRiverSurface(p.ground, riverLine, r.width + 1.5, () => 0, p.riverStep, {
+          seat: seatLevel(r, stillAt),
+          minY: p.seaLevel,
+          alongSurface: true,
+        })
+      clearCascadeBed(ribbon, p.v2, r.width * 0.5)
+      this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
+      this.hasRiverMesh = true
+      return
+    }
+    const ribbon = buildRiverSurface(p.ground, riverLine, r.width + 1.5, () => 0, p.riverStep, { minY: p.seaLevel })
+    this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
+    this.hasRiverMesh = true
+  }
+
+  private finishPendingInland(): void {
+    this.pendingInland = null
+    this.clearWarmInlandMesh()
+    this.placedCamX = NaN
+    this.placedCamZ = NaN
+    this.placedSeaLevel = NaN
+    this.place()
+  }
+
+  private flushPendingInland(): void {
+    const p = this.pendingInland
+    if (!p) return
+    while (p.stills.length > 0) this.buildPendingStill(p, p.stills.shift()!)
+    while (p.waterRivers.length > 0) this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
+    while (p.lavaRivers.length > 0) this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
+    if (p.needBankDress) {
+      p.needBankDress = false
+      this.makeBankDress()
+    }
+    this.finishPendingInland()
+  }
+
+  /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    const p = this.pendingInland
+    if (!p) return
+    const rev = p.revision
+    if (p.stills.length > 0) {
+      await yieldFrame(p.hot ? 'Building lava lakes' : 'Building inland water')
+      if (rev !== this.warmRevision || this.pendingInland !== p) return
+      while (p.stills.length > 0) this.buildPendingStill(p, p.stills.shift()!)
+    }
+    while (p.waterRivers.length > 0) {
+      await yieldFrame('Building inland rivers')
+      if (rev !== this.warmRevision || this.pendingInland !== p) return
+      this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
+    }
+    while (p.lavaRivers.length > 0) {
+      await yieldFrame('Building lava rivers')
+      if (rev !== this.warmRevision || this.pendingInland !== p) return
+      this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
+    }
+    if (p.needBankDress) {
+      await yieldFrame('Building lava banks')
+      if (rev !== this.warmRevision || this.pendingInland !== p) return
+      p.needBankDress = false
+      this.makeBankDress()
+    }
+    if (rev !== this.warmRevision || this.pendingInland !== p) return
+    this.finishPendingInland()
+  }
+
+  private rebuildSurfaces(qualityOnly: boolean): void {
+    this.clear()
+    const data: TerrainData = this.sampler.data
+    const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
+
+    this.builtGravity = worldGravity.value
+    this.builtRiverSpeed = waterRiverMaxSpeed.value
+    const palette = paletteFor(data.settings.look)
+    this.fallMaterial.color.set(palette.seaShallow)
+    this.bed = this.groundFor(data, qualityOnly)
+    this.builtSea = this.bed.reference
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
+    setWaterSplitBed(this.bed)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is
     // drawn are the same surface. Lava has one field everywhere.
@@ -579,6 +921,7 @@ export class Volcanics implements System {
     // their width, lava rivers are draped like water ones, and a ribbon carries the weights
     // that blend it into the still liquid it meets. Off, every ribbon is built as before.
     const seated = !!data.settings.riverSeating
+    const v2 = !!data.settings.waterwaysV2
     // Seated, a lake's or pool's rim lies on the ground where its lip is low, but for a river's way in or out.
     const crossing = riverCrossing(lava)
     const lip = seated ? (x: number, z: number) => !crossing(x, z) : undefined
@@ -588,28 +931,14 @@ export class Volcanics implements System {
     const stillSpacing = [4, 3, 2, 1.5, 1, 0.75][level]
     const riverStep = [4, 3, 2.5, 2, 1.5, 1][level]
     this.bodyLevel = level
-    const addMesh = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing: number, order: number, collider?: RAPIER.Collider) => {
-      const mesh = new THREE.Mesh(geometry, material)
-      mesh.userData.spacing = spacing
-      mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
-      mesh.matrixAutoUpdate = false
-      mesh.matrixWorldAutoUpdate = false
-      mesh.updateMatrix()
-      mesh.matrixWorld.copy(mesh.matrix)
-      markStaticCurveTree(mesh)
-      geometry.computeBoundingSphere()
-      geometry.computeBoundingBox()
-      const bs = geometry.boundingSphere!
-      const bb = geometry.boundingBox!
-      const c = bs.center
-      this.meshes.push({ mesh, x: c.x, z: c.z, radius: bs.radius, top: bb.max.y, bottom: bb.min.y, worldUv, collider })
-      this.group.add(mesh)
-    }
     const iceLine = Math.fround(alpineIceLine(data))
     this.newRiver.setIceLine(iceLine)
+    // Frozen Alpine / ice worlds build alpineIceGround + Rapier trimesh colliders synchronously so
+    // inlandIceHeightAt() is populated before the first physics step (#572).
+    const defer = this.deferInland && !qualityOnly && !(Number.isFinite(iceLine) && !hot)
     const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
       if (!Number.isFinite(iceLine) || hot) {
-        addMesh(geometry, material, worldUv, spacing, order)
+        this.addMesh(geometry, material, worldUv, spacing, order, hot)
         return
       }
       // A still basin has one phase, including its tucked-down shore skirt. A river uses
@@ -628,9 +957,9 @@ export class Volcanics implements System {
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             .setFriction(SEA_ICE_FRICTION),
         )
-        addMesh(ice, this.seaIce, false, spacing, 0, collider)
+        this.addMesh(ice, this.seaIce, false, spacing, 0, hot, collider)
       }
-      if (water) addMesh(water, material, worldUv, spacing, order)
+      if (water) this.addMesh(water, material, worldUv, spacing, order, hot)
       if (geometry !== ice && geometry !== water) geometry.dispose()
     }
     if (!hot) {
@@ -640,22 +969,41 @@ export class Volcanics implements System {
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
       const seaLevel = data.settings.dry ? -Infinity : this.builtSea
       const aboveSea = (surface: number) => data.settings.dry > 0 || surface > seaLevel + 0.02
+      const pendingStills: PendingStillBody[] = []
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      if (lava.lake && aboveSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
-      for (const p of lava.pools) {
-        if (!aboveSea(p.surface)) continue
-        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
-        this.hasStillMesh = true
-      }
-      for (const c of data.caves ?? []) {
-        if (c.poolRadius > 0) {
-          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing, lip), still, true)
+      const queueStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean) => {
+        if (defer) {
+          pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
+        } else {
+          add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true)
           this.hasStillMesh = true
         }
       }
+      if (lava.lake && aboveSea(lava.lake.surface)) queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
+      for (const p of lava.pools) {
+        if (!aboveSea(p.surface)) continue
+        queueStill(p.x, p.surface, p.z, p.radius, true, false)
+      }
+      const caves = data.caves ?? []
+      for (const c of caves) {
+        if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
+          // Spring cave pools sit inside the carved rock chamber; omitting `lip` keeps the
+          // entire interior surface flat at `c.surfaceY` to match `springCavePoolSurfaceAt` (#629).
+          // Under waterwaysV2 (#569), tuck the disc 0.85 m into the rising interior stone ramp
+          // and mark `calm = true` so sheltered cave pools stay glassy calm.
+          const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
+          queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+        }
+      }
+      for (const { source: p } of lava.rivers) {
+        if (!p || !aboveSea(p.surface)) continue
+        if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
+        queueStill(p.x, p.surface, p.z, p.radius, true, false)
+      }
       const waterAt = receivingWater(lava, seaLevel)
+      const blendAt = receivingWater(lava, seaLevel, true)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
       // The lake and inland pools above sea level alone: what a river's mouth is carried on over (confluenceLine).
       const bodyAt = receivingWater({
@@ -664,36 +1012,88 @@ export class Volcanics implements System {
         pools: lava.pools.filter((p) => aboveSea(p.surface)),
       }, -Infinity)
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
+      const pendingRivers: PendingWaterRiver[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
+      const outlets = (data.caverns ?? []).filter(isSpringOutlet)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
-        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri])
+        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2, !!r.cascade)
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
+        const riverBlendAt = r.tributary
+          ? (x: number, z: number) => {
+            const dx = x - r.pool.x, dz = z - r.pool.z
+            const base = blendAt(x, z)
+            return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
+          }
+          : blendAt
         // Seated: the mouth runs on over the water it reaches and thins away there, and the
         // lake is still water for an overflow river's head (it is only draped past it).
-        const rawLine = seated ? confluenceLine(pieces.points, waterAt, bodyAt) : pieces.points
+        const confluence = seated || r.cascade ? confluenceLine(pieces.points, riverBlendAt, bodyAt) : undefined
+        const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
-        const ribbon = buildRiverSurface(
-          ground, riverLine, r.width + 1.5,
-          (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-          seated ? { seat: seatLevel(r, waterAt), minY: seaLevel } : { minY: seaLevel },
-        )
-        clearCascadeBed(ribbon)
-        // Seated, a river is drawn after the still water it runs onto, every frame from every
-        // side (they were sorted by distance, and whichever came second covered the other where
-        // the water composites what is behind it). Still below everything drawn over the water.
-        add(ribbon, this.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
-        this.hasRiverMesh = true
-        for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
+        // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
+        // to their height makes spikes above the waterline at the carved throat (#572, #705).
+        const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
+        if (defer) {
+          pendingRivers.push({ river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead })
+        } else {
+          const ribbon = v2
+            ? buildRiverSurface(
+              ground, riverLine, r.width + 2.5,
+              (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
+              {
+                seat: seatLevel(r, riverBlendAt),
+                minY: seaLevel,
+                bankTucked: true,
+                skirt: 1.25,
+                halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, !!r.cascade),
+              },
+            )
+            : buildRiverSurface(
+              ground, riverLine, r.width + 1.5,
+              (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
+              seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
+            )
+          if (!carvedHead) clearCascadeBed(ribbon, v2, r.width * 0.5)
+          // Seated, a river is drawn after the still water it runs onto, every frame from every
+          // side (they were sorted by distance, and whichever came second covered the other where
+          // the water composites what is behind it). Still below everything drawn over the water.
+          add(ribbon, this.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
+          this.hasRiverMesh = true
+        }
+        for (const sheet of pieces.sheets) {
+          const liquidSheet = liquidFallSheetAtIceLine(sheet, iceLine)
+          if (liquidSheet) this.addMesh(liquidSheet, this.fallMaterial, false, stillSpacing, FALL_OVER_RIVER, false)
+          if (liquidSheet !== sheet) sheet.dispose()
+        }
         drawn.push({ ...pieces, width: r.width })
       }
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       this.hasFalls = falls.length > 0
       this.mist.set(falls, data.size)
+      if (defer && (pendingStills.length > 0 || pendingRivers.length > 0)) {
+        this.pendingInland = {
+          revision: this.warmRevision,
+          hot: false,
+          data,
+          ground,
+          seaLevel,
+          seated,
+          v2,
+          stillSpacing,
+          riverStep,
+          lip,
+          stills: pendingStills,
+          waterRivers: pendingRivers,
+          lavaRivers: [],
+          needBankDress: false,
+        }
+        this.ensureWarmInlandMesh(false, stillSpacing)
+      }
       this.placedVents = []
       this.place()
       return
@@ -703,18 +1103,40 @@ export class Volcanics implements System {
     const still = this.lavaStill.material
     const hotSeaLevel = data.settings.dry ? -Infinity : this.builtSea
     const aboveHotSea = (surface: number) => data.settings.dry > 0 || surface > hotSeaLevel + 0.02
-    // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
-    if (lava.lake && aboveHotSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5); this.hasStillMesh = true }
-    for (const p of lava.pools) {
-      if (!aboveHotSea(p.surface)) continue
-      add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
-      this.hasStillMesh = true
-    }
-    for (const c of data.caves ?? []) {
-      if (c.poolRadius > 0) {
-        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+    const pendingLavaStills: PendingStillBody[] = []
+    const queueLavaStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, minY: number) => {
+      const sp = stillSpacing * 1.5
+      if (defer) {
+        pendingLavaStills.push({ x, y, z, radius, spacing: sp, useLip, calm, minY })
+      } else {
+        add(buildStillSurface(ground, x, y, z, radius, sp, useLip ? lip : undefined, calm, minY), still, true, sp)
         this.hasStillMesh = true
       }
+    }
+    // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
+    if (lava.lake && aboveHotSea(lava.lake.surface)) queueLavaStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false, hotSeaLevel)
+    for (const p of lava.pools) {
+      if (!aboveHotSea(p.surface)) continue
+      queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, hotSeaLevel)
+    }
+    const hotCaves = data.caves ?? []
+    for (const c of hotCaves) {
+      if (c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
+        const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
+        queueLavaStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, -Infinity)
+      }
+    }
+    for (const c of data.caverns ?? []) {
+      const mp = c.magmaPool
+      if (mp && aboveHotSea(mp.surface)) {
+        // Extend disc 1.6 m past nominal radius so molten edge tucks seamlessly under the rising basalt dish lip (#705 Phase 3).
+        queueLavaStill(mp.x, mp.surface, mp.z, mp.radius + 1.6, false, true, -Infinity)
+      }
+    }
+    for (const { source: p } of lava.rivers) {
+      if (!p || !aboveHotSea(p.surface)) continue
+      if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
+      queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, -Infinity)
     }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
     // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
@@ -722,18 +1144,40 @@ export class Volcanics implements System {
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
-    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea)
+    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea, true)
     // The banks' field: every river as it is drawn, and the lake and pools.
     const strips: BankStrip[] = []
     const discs: BankDisc[] = lava.pools.map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface }))
     if (lava.lake) discs.push({ x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface })
+    for (const { source: p } of lava.rivers) {
+      if (!p || !aboveHotSea(p.surface)) continue
+      if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
+      discs.push({ x: p.x, z: p.z, radius: p.radius, surface: p.surface })
+    }
+    const pendingLavaRivers: PendingLavaRiver[] = []
     for (const [ri, r] of lava.rivers.entries()) {
       if (r.points.length < 2) continue
       if (lines) {
         if (lines[ri].length < 2) continue
         strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
-        const ribbon = buildRiverSurface(ground, confluenceLine(lines[ri], stillAt), r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
-        clearCascadeBed(ribbon)
+        const rawRiverLine = confluenceLine(lines[ri], stillAt)
+        const riverLine = clipRiverAboveLevel(rawRiverLine, hotSeaLevel)
+        if (riverLine.length < 2) continue
+        if (defer) {
+          pendingLavaRivers.push({ river: r, riverLine, seated: true })
+          continue
+        }
+        const ribbon = v2
+          ? buildRiverSurface(ground, riverLine, r.width + 2.5, () => 0, riverStep, {
+            seat: seatLevel(r, stillAt),
+            minY: hotSeaLevel,
+            alongSurface: true,
+            bankTucked: true,
+            skirt: 1.25,
+            halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt),
+          })
+          : buildRiverSurface(ground, riverLine, r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), minY: hotSeaLevel, alongSurface: true })
+        clearCascadeBed(ribbon, v2, r.width * 0.5)
         // Unlit lava material does not use vertex normals; omitting them matches buildStillSurface
         // so lava rivers and lava pools share one GPUShaderModule and render pipeline.
         add(ribbon, this.lavaRiver.material, false, riverStep)
@@ -741,14 +1185,43 @@ export class Volcanics implements System {
         continue
       }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
-      strips.push({ points: r.points, half: (r.width + 1.5) * 0.5 })
-      const ribbon = buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, riverStep)
+      const unseatedLine = clipRiverAboveLevel(r.points, hotSeaLevel)
+      if (unseatedLine.length < 2) continue
+      strips.push({ points: unseatedLine, half: (r.width + 1.5) * 0.5 })
+      if (defer) {
+        pendingLavaRivers.push({ river: r, riverLine: unseatedLine, seated: false })
+        continue
+      }
+      const ribbon = buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel })
       add(ribbon, this.lavaRiver.material, false, riverStep)
       this.hasRiverMesh = true
     }
     this.banks.setSources({ strips, discs, worldSize: data.size })
     this.stonesFor = null
-    this.makeBankDress()
+    if (defer && (pendingLavaStills.length > 0 || pendingLavaRivers.length > 0 || this.banksWanted)) {
+      this.pendingInland = {
+        revision: this.warmRevision,
+        hot: true,
+        data,
+        ground,
+        seaLevel: hotSeaLevel,
+        seated,
+        v2,
+        stillSpacing,
+        riverStep,
+        lip,
+        stillAt,
+        stills: pendingLavaStills,
+        waterRivers: [],
+        lavaRivers: pendingLavaRivers,
+        needBankDress: this.banksWanted,
+      }
+      if (pendingLavaStills.length > 0 || pendingLavaRivers.length > 0) {
+        this.ensureWarmInlandMesh(true, stillSpacing * 1.5)
+      }
+    } else {
+      this.makeBankDress()
+    }
     this.placedVents = []
     this.placedCamX = NaN
     this.placedCamZ = NaN
@@ -793,7 +1266,7 @@ export class Volcanics implements System {
     this.placedSeaLevel = level
     if (this.clip) {
       const outer = this.clip.update(camX, camZ, level, this.minGroundInSquare)
-      this.apron!.position.set(outer.x, level, outer.z)
+      syncStaticMeshPosition(this.apron!, outer.x, level, outer.z)
     }
     if (!samePos || !sameFwd) {
       const invSize = 1 / size
@@ -892,17 +1365,19 @@ export class Volcanics implements System {
     // The full-screen passes cannot see transparent water in the depth buffer (water/seaShield.ts);
     // opaque lava seas write real depth and must never activate the water sea shield (#496).
     setSeaShield(this.clip && !this.seaIsLava ? level : null)
-    if (cam && this.clip && !this.seaIsLava) {
-      const field = liquidWaves(SEA_BODY)
+    if (cam && this.clip) {
+      const body = this.seaIsLava ? LAVA_BODY : SEA_BODY
+      const field = liquidWaves(body)
       let nearBand = false
-      if (waterUnderwater.value && !SEA_BODY.frozen) {
-        let reach = VISUAL_DETAIL_MAX + surfMaxAmplitude(SEA_BODY.frozen, this.seaIsLava)
+      if (waterUnderwater.value && (this.seaIsLava || !SEA_BODY.frozen)) {
+        let reach = this.seaIsLava ? 0 : VISUAL_DETAIL_MAX + surfMaxAmplitude(SEA_BODY.frozen, false)
         for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
         nearBand = Math.abs(cam.y - level) < LENS_BAND + reach
       }
       opts.level = level
       opts.components = field.components
       opts.cell = clipmapLayoutFor(this.clipLevel).base
+      opts.liquid = this.seaIsLava ? 'lava' : 'water'
       opts.camX = cam.x
       opts.camZ = cam.z
       opts.nearReach = ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5
@@ -924,6 +1399,7 @@ export class Volcanics implements System {
       opts.shoal = 0
       opts.lensDepth = 0
       opts.cell = 1
+      opts.liquid = 'water'
       opts.near = false
       updateDrawnSea(opts)
     }
@@ -937,7 +1413,9 @@ export class Volcanics implements System {
     // Gravity, river speed and a settled sea level are baked into the rivers and pools; the
     // clipmap's layout follows the quality level.
     if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
-      (!Object.is(level, this.builtSea) && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
+      (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
+    else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
+    if (this.pendingInland && !this.skipVisual?.()) this.flushPendingInland()
   }
 
   prepareWorldDraw(): void {
@@ -949,6 +1427,7 @@ export class Volcanics implements System {
 
   renderUpdate(dt: number): void {
     if (this.skipVisual?.()) return
+    if (this.pendingInland) this.flushPendingInland()
     const level = seaLevel()
     if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.
@@ -962,7 +1441,9 @@ export class Volcanics implements System {
       this.clip.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
     }
     if (this.apron) {
-      this.apron.position.y = level
+      if (this.apron.position.y !== level) {
+        syncStaticMeshPosition(this.apron, this.apron.position.x, level, this.apron.position.z)
+      }
       this.apron.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
       if (this.apron.material !== want) this.apron.material = want
     }
@@ -1082,6 +1563,9 @@ export class Volcanics implements System {
   }
 
   private clear(): void {
+    this.warmRevision++
+    this.pendingInland = null
+    this.clearWarmInlandMesh()
     this.placedCamX = NaN
     this.placedCamZ = NaN
     this.placedSeaLevel = NaN
@@ -1113,7 +1597,10 @@ export class Volcanics implements System {
     this.mist.clear()
     this.geyser.dispose()
     this.fallMaterial.dispose()
+    setWaterSplitBed(null)
     this.bed?.texture.dispose()
+    this.bed = null
+    this.bedSource = null
     this.emitters.dispose()
     this.ambient.dispose()
     this.banks.dispose()

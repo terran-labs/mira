@@ -37,41 +37,89 @@ import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
 import { ViewFit } from './viewFit'
 import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
+import { disposeSharedRideHullFallback, renderRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
-import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
+import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
-import { thermalStatus } from './thermal'
+import { setNativeFrameRate, thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
+
+const VSYNC_SNAP_RATES = [240, 165, 144, 120, 100, 90, 75, 72, 60, 50, 48, 30] as const
+function snapVsyncMs(ms: number): number {
+  for (let i = 0; i < VSYNC_SNAP_RATES.length; i++) {
+    const hz = VSYNC_SNAP_RATES[i]
+    if (Math.abs(ms * hz / 1000 - 1) < 0.08) return 1000 / hz
+  }
+  return ms
+}
 
 /**
  * Phase-locked frame-rate pacer for `gfx.frameCap`.
- * Advances an ideal cadence (`1000 / capHz`) with half-vsync tolerance instead of snapping
- * `lastDraw = now` to jittered rAF wake times, so 60 fps on 60/120 Hz holds 60 fps under rAF
- * jitter (instead of beating down to 30/40 fps) and 90 fps on 120 Hz draws 3 of every 4 vsyncs.
+ * Uses integer vsync-divider counting whenever `(1000 / capHz) / vsyncMs` is within 6% of an
+ * integer `N >= 2` (e.g. 60 fps on 120 Hz -> N=2, 30 fps on 120 Hz -> N=4), eliminating 1/2/3-vsync
+ * beat jitter even under +/-4 ms rAF wakeup jitter. Falls back to an ideal-cadence accumulator with
+ * half-vsync tolerance for non-integer ratios (e.g. 90 fps on 120 Hz) or unknown vsync intervals.
  */
 export class FramePacer {
   private nextDraw = 0
+  private lastDraw = 0
+  private lastTick = 0
+  private ticksSinceDraw = 0
+  private divider = 0
   private capHz = 0
-  due(now: number, capHz: number): boolean {
-    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return true }
-    if (capHz !== this.capHz || this.nextDraw === 0) {
+  private static dividerFor(period: number, vsyncMs: number): number {
+    if (!(vsyncMs > 0)) return 0
+    const ratio = period / vsyncMs
+    const n = Math.round(ratio)
+    return n >= 2 && Math.abs(ratio - n) / n <= 0.06 ? n : 0
+  }
+  due(now: number, capHz: number, vsyncMs = 0): boolean {
+    if (!(capHz > 0)) { this.reset(); return true }
+    const period = 1000 / capHz
+    const div = FramePacer.dividerFor(period, vsyncMs)
+    if (capHz !== this.capHz || (this.nextDraw === 0 && this.lastDraw === 0)) {
       this.capHz = capHz
+      this.divider = div
+      this.ticksSinceDraw = 0
       return true
     }
-    const period = 1000 / capHz
-    const tol = Math.min(4, period * 0.35)
+    if (div >= 2) {
+      this.divider = div
+      if (now !== this.lastTick) {
+        this.ticksSinceDraw++
+        this.lastTick = now
+      }
+      // Real stall recovery: if elapsed time already crossed 1.5 periods, draw now so stalls never add an extra skip.
+      if (now - this.lastDraw >= period * 1.5) return true
+      return this.ticksSinceDraw >= div
+    }
+    this.divider = 0
+    const tol = Math.min(4, vsyncMs > 0 ? vsyncMs * 0.45 : period * 0.35)
     return now >= this.nextDraw - tol
   }
-  drawn(now: number, capHz: number): void {
-    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return }
+  drawn(now: number, capHz: number, vsyncMs = 0): void {
+    if (!(capHz > 0)) { this.reset(); return }
     const period = 1000 / capHz
-    if (capHz !== this.capHz || this.nextDraw === 0) {
+    const div = FramePacer.dividerFor(period, vsyncMs)
+    if (capHz !== this.capHz || (this.nextDraw === 0 && this.lastDraw === 0)) {
       this.capHz = capHz
+      this.divider = div
+      this.lastDraw = now
+      this.lastTick = now
+      this.ticksSinceDraw = 0
+      this.nextDraw = now + period
+      return
+    }
+    this.lastDraw = now
+    this.lastTick = now
+    this.ticksSinceDraw = 0
+    this.divider = div
+    if (div >= 2) {
       this.nextDraw = now + period
       return
     }
@@ -83,7 +131,14 @@ export class FramePacer {
       this.nextDraw = now + period
     }
   }
-  reset(): void { this.capHz = 0; this.nextDraw = 0 }
+  reset(): void {
+    this.capHz = 0
+    this.nextDraw = 0
+    this.lastDraw = 0
+    this.lastTick = 0
+    this.ticksSinceDraw = 0
+    this.divider = 0
+  }
 }
 
 type RapierWorldInternals = RAPIER.World & {
@@ -135,6 +190,8 @@ export interface CoveredWarm {
 export interface System {
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
   prefetchEntryFleet?(): void
+  /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
+  warmCpuDuringBatch?(yieldFrame: (label: string) => Promise<void>): Promise<void>
   warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
@@ -143,6 +200,8 @@ export interface System {
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
   drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
+  /** Discover off-screen helper pass pipelines asynchronously inside CoveredPipelines during entry discovery (#151). */
+  discoverCoveredHelpers?(): void
   /** Apply scene-wide material inputs to any model temporarily attached for this draw. */
   prepareCoveredDraw?(): void
   /** Apply world render state after updates can attach actors or switch their materials. */
@@ -331,6 +390,7 @@ export class Game {
     this.renderer.onDeviceLost = info => {
       if (reported) return
       reported = true
+      disposeSharedRideHullFallback()
       // The record first: it is kept across the reload the notice asks for (lossRecord.ts).
       this.lossRecorder?.record(info, (this.renderer as unknown as GuardedRenderer).__miraDisposing === true)
       lost.call(this.renderer, info); showRendererLost(info)
@@ -490,13 +550,17 @@ export class Game {
     if (dispose) system.dispose?.()
   }
 
-  private readonly frameBound = () => this.frame()
+  private readonly frameBound = (time?: number) => this.frame(time)
 
   start(): void {
     if (this.buildMark) recordStartupPhase('param panel and wiring to game.start', this.buildMark)
     this.buildMark = 0
     this.loopStart = performance.now()
     this.last = performance.now()
+    this.lastDraw = 0
+    this.lastRafTime = 0
+    this.pendingPhysicsMs = 0
+    this.framePacer.reset()
     this.started = true
     if (!this.paused) this.renderer.setAnimationLoop(this.frameBound)
   }
@@ -534,6 +598,10 @@ export class Game {
     this.paused = false
     if (!this.started) return
     this.last = performance.now()
+    this.lastDraw = 0
+    this.lastRafTime = 0
+    this.pendingPhysicsMs = 0
+    this.framePacer.reset()
     this.accumulator = 0
     this.renderer.setAnimationLoop(this.frameBound)
   }
@@ -635,6 +703,7 @@ export class Game {
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
   private drawPresentedWorld(frameMs: number): void {
     drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+    if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }
 
@@ -677,15 +746,17 @@ export class Game {
    * renderer is lost the world still steps (the room and other players go on) but nothing is
    * drawn and no frame's work can throw a dead device's errors into the page.
    */
-  private readonly stepBound = () => this.step()
+  private currentRafTime: number | undefined = undefined
+  private readonly stepBound = () => this.step(this.currentRafTime)
 
-  private frame(): void {
-    if (this.coveredTickSkipped()) {
+  private frame(rafTime?: DOMHighResTimeStamp): void {
+    if (this.coveredTickSkipped(rafTime)) {
       this.stepLobbyTick()
       return
     }
+    this.currentRafTime = rafTime
     try { runGuarded(this.renderer as unknown as GuardedRenderer, this.stepBound) }
-    finally { longFrames.finish(performance.now()) }
+    finally { this.currentRafTime = undefined; longFrames.finish(performance.now()) }
   }
 
   /**
@@ -716,13 +787,14 @@ export class Game {
   /** Optional hook telling Game that the player has not yet entered a world (pre-entry lobby). */
   isPreEntry?: () => boolean
 
-  private coveredTickSkipped(): boolean {
+  private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
     // The galaxy owns the moving picture throughout a held flight, even though its
     // descent class normally means the world is visible. Cold startup must also wait
     // unless world shader compilation is deferred to first world entry.
     const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
     if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
-    const elapsed = performance.now() - this.last
+    const now = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : performance.now()
+    const elapsed = Math.max(0, now - this.last)
     // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
     // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
     // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
@@ -742,15 +814,41 @@ export class Game {
     }
   }
 
-  private step(): void {
+  private sampleVsyncMs(paceNow: number): number {
+    if (this.lastRafTime > 0) {
+      const delta = paceNow - this.lastRafTime
+      if (delta >= 3 && delta <= 40) {
+        this.vsyncRing[this.vsyncIndex] = delta
+        this.vsyncIndex = (this.vsyncIndex + 1) % this.vsyncRing.length
+        if (this.vsyncCount < this.vsyncRing.length) this.vsyncCount++
+        if (this.vsyncCount >= 3) {
+          const n = this.vsyncCount
+          for (let i = 0; i < n; i++) this.vsyncScratch[i] = this.vsyncRing[i]
+          for (let i = 1; i < n; i++) {
+            const v = this.vsyncScratch[i]
+            let j = i - 1
+            while (j >= 0 && this.vsyncScratch[j] > v) { this.vsyncScratch[j + 1] = this.vsyncScratch[j]; j-- }
+            this.vsyncScratch[j + 1] = v
+          }
+          this.liveVsyncMs = snapVsyncMs(this.vsyncScratch[n >> 1])
+        }
+      }
+    }
+    this.lastRafTime = paceNow
+    return this.liveVsyncMs
+  }
+
+  private step(rafTime?: DOMHighResTimeStamp): void {
     const now = performance.now()
+    const paceNow = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : now
+    const vsyncMs = this.sampleVsyncMs(paceNow)
     this.frames++
     longFrames.begin(now, this.frames, this.backend, this.quality.governor.level, this.vehicleKind())
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
-    const frameMs = now - this.last
+    const frameMs = paceNow > this.last ? paceNow - this.last : Math.max(0, now - this.last)
     this.lastFrameMs = frameMs
     const frameDt = Math.min(0.25, frameMs * 0.001)
-    this.last = now
+    this.last = paceNow
 
     this.input.poll()
 
@@ -786,12 +884,14 @@ export class Game {
     if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0
 
     const afterPhysics = performance.now()
-    this.performance.physicsMs = afterPhysics - physicsStart
+    this.pendingPhysicsMs += afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
     const view = this.view()
     const capHz = flashSwitches.frameCap30 ? 30 : frameCapHz()
-    const pacing = capHz > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
-    const capped = pacing && (flashSwitches.frameCap30 ? sinceDraw < 30 : !this.framePacer.due(now, capHz))
+    setNativeFrameRate(capHz)
+    const pacing = capHz > 0 && (view === 'playing' || view === 'lobby')
+    const sinceDraw = this.lastDraw > 0 ? Math.max(0, paceNow - this.lastDraw) : frameMs
+    const capped = pacing && (flashSwitches.frameCap30 ? sinceDraw < 30 : !this.framePacer.due(paceNow, capHz, vsyncMs))
     const updateStart = afterPhysics
     this.updateDt += frameDt
     if (!capped) {
@@ -882,8 +982,8 @@ export class Game {
       this.blankFrames?.afterDraw()
       if (view === 'playing') this.rememberVehicleLevel(this.quality.governor.level)
       longFrames.end('Render submission', renderStart)
-      this.lastDraw = now; this.draws++
-      if (pacing && !flashSwitches.frameCap30) this.framePacer.drawn(now, capHz)
+      this.lastDraw = paceNow; this.draws++
+      if (pacing && !flashSwitches.frameCap30) this.framePacer.drawn(paceNow, capHz, vsyncMs)
       else this.framePacer.reset()
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
@@ -897,11 +997,15 @@ export class Game {
     // governor would read a 60 cap on a 120 Hz phone as twice the headroom and climb into heat.
     const judged = !pacing || draw, judgedMs = pacing ? sinceDraw : frameMs
     const metrics = this.performance
-    if (judged && judgedMs > 0) {
-      this.averageFrameMs += (judgedMs - this.averageFrameMs) * 0.1
-      this.fps = 1000 / this.averageFrameMs
-      // A paced tick that drew nothing leaves the last judged frame in place for whoever reads it.
-      metrics.fps = this.fps; metrics.frameMs = judgedMs
+    if (judged) {
+      metrics.physicsMs = this.pendingPhysicsMs
+      this.pendingPhysicsMs = 0
+      if (judgedMs > 0) {
+        this.averageFrameMs += (judgedMs - this.averageFrameMs) * 0.1
+        this.fps = 1000 / this.averageFrameMs
+        // A paced tick that drew nothing leaves the last judged frame in place for whoever reads it.
+        metrics.fps = this.fps; metrics.frameMs = judgedMs
+      }
     }
     metrics.draws = this.draws
     metrics.paced = pacing
@@ -1176,6 +1280,7 @@ export class Game {
       slice(() => { this.quality.takePixelRatio(); this.viewFit?.fit(); this.drawPresentedWorld(16) })
       await this.finishWorldFrame(run.signal, check, false)
       check()
+      this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
       // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
       this.applyingQuality = false
       let clean = 0
@@ -1237,6 +1342,7 @@ export class Game {
     const previous = this.manualVehicleLevels.get(actor) ?? 0
     const levels = previous | (1 << level)
     if (levels !== previous) this.manualVehicleLevels.set(actor, levels)
+    this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
   }
 
   manualQualityReady(level: QualityLevel): boolean {
@@ -1252,7 +1358,7 @@ export class Game {
         Math.abs(level - current.level) > 1) return false
     const fromPreset = presetFor(current.level)
     const toPreset = presetFor(level)
-    for (const id of ['light.headlights', 'vehicle.shading', 'light.landShadow', 'weather.cloudShadows', 'terrain.cliffGeologyDetail', 'sky.ionoLayers', 'sky.limbShafts'] as const) {
+    for (const id of ['light.headlights', 'gfx.vehicleShading', 'light.landShadow', 'weather.cloudShadows', 'terrain.cliffGeologyDetail', 'sky.ionoLayers', 'sky.limbShafts'] as const) {
       if (fromPreset[id] !== toPreset[id]) return false
     }
     const actor = this.scene.userData.playerVehicleCache?.active
@@ -1266,7 +1372,8 @@ export class Game {
   }
 
   /** The caller installs the opaque veil before starting this operation. */
-  async prepareManualQuality(apply: () => void, signal: AbortSignal, progress: (phase: string) => void = () => {}, prepareGlass = false): Promise<void> {
+  async prepareManualQuality(apply: () => void, signal: AbortSignal, progress: (phase: string) => void = () => {},
+    prepareGlass = false, onShadingTimeout?: () => void): Promise<void> {
     if (signal.aborted) return
     const stop = new AbortController()
     let release!: () => void
@@ -1293,6 +1400,7 @@ export class Game {
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
         await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
         if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
@@ -1307,11 +1415,13 @@ export class Game {
         result = await withDeadline(work, MANUAL_PREPARE_HARD_MS - MANUAL_PREPARE_SOFT_MS)
       }
       if (!result.ok && !signal.aborted) {
-        console.warn('Manual graphics preparation', result.reason, applied ? '- returning to the previous level' : '')
-        if (applied && result.reason === 'timeout') {
+        console.warn('Manual graphics preparation', result.reason, onShadingTimeout ? '- vehicle shading' : applied ? '- returning to the previous level' : '')
+        // Shading was written synchronously, even if the first two frames stalled.
+        if ((applied || onShadingTimeout) && result.reason === 'timeout') {
           stop.abort()
-          progress('Could not prepare this level: staying at the previous one')
           this.manualQualityFallbacks++
+          if (onShadingTimeout) { onShadingTimeout(); return }
+          progress('Could not prepare this level: staying at the previous one')
           // The shell queues this behind its veil (Shell.ts manualChange), where the previous level,
           // live a moment ago, prepares at once.
           this.quality.setLevel(previous)
@@ -1463,6 +1573,11 @@ export class Game {
     }
   }
 
+  /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
+  prefetchEntryFleet(): void {
+    for (const system of this.systems) system.prefetchEntryFleet?.()
+  }
+
   private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<void> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
@@ -1476,6 +1591,7 @@ export class Game {
     }
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let sliceStart = performance.now()
+    let confirmSliceStart = sliceStart
     let lastShaderWork = shaderWorkCount()
     let discover = !!batch
     let confirmationDraws = 0
@@ -1487,10 +1603,18 @@ export class Game {
       } else if (!discovery) {
         // Confirmation submits real GPU draws. Pace across animation frames, and drain the
         // queue on warm/throttled devices so stacked draws cannot trip a 2s GPU watchdog.
-        if (confirmationDraws > 0 && (thermalStatus() ?? 0) >= 2) {
+        // On cool WebGPU devices, avoid empty pre-draw rAF bubbles and batch fast pose groups within entrySliceMs.
+        const warmDevice = (thermalStatus() ?? 0) >= 2
+        if (confirmationDraws > 0 && warmDevice) {
           await this.finishWorldFrame(signal, check, false)
         }
-        await nextFrame()
+        const needRaf = this.backend !== 'webgpu' || (confirmationDraws > 0 && (warmDevice || performance.now() - confirmSliceStart >= entrySliceMs.value))
+        if (needRaf) {
+          await nextFrame()
+          confirmSliceStart = performance.now()
+        } else if (confirmationDraws === 0) {
+          confirmSliceStart = performance.now()
+        }
         sliceStart = performance.now()
         lastShaderWork = shaderWorkCount()
       } else if (performance.now() - sliceStart >= entrySliceMs.value && shaderWorkCount() !== lastShaderWork) {
@@ -1501,12 +1625,38 @@ export class Game {
       }
       check()
     }
+    let helpersDiscovered = false
     const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
-      for (const system of this.systems) system.prepareCoveredDraw?.()
-      for (const system of this.systems) system.prepareWorldDraw?.()
+      if (discover && batch) {
+        // Discover off-screen helper pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
+        // WaterRipples) asynchronously inside this batch once, then run remaining CPU world/covered
+        // syncs (e.g. volcanics binding scene.environment) before scene pipeline discovery (#151).
+        if (!helpersDiscovered) {
+          helpersDiscovered = true
+          runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+            batch!.runHelpers(() => {
+              for (const system of this.systems) system.discoverCoveredHelpers?.()
+            })
+          })
+          // Bind scene.environment onto already-attached showroom materials (including unlit
+          // MeshBasicNodeMaterial canopies) BEFORE the primary world draw so Cockpit force field
+          // compiles once with envMap instead of twice across world + fleet (#151).
+          syncShowroomEnvironment()
+        }
+        for (const system of this.systems) {
+          if (!system.discoverCoveredHelpers) {
+            system.prepareCoveredDraw?.()
+            system.prepareWorldDraw?.()
+          }
+        }
+      } else {
+        for (const system of this.systems) system.prepareCoveredDraw?.()
+        for (const system of this.systems) system.prepareWorldDraw?.()
+        syncShowroomEnvironment()
+      }
       const culled: THREE.Object3D[] = []
       if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
@@ -1552,6 +1702,7 @@ export class Game {
       }
     }
     const preparedLevels = new Set<QualityLevel>()
+    const preparedShades = new Set<number>()
     const bots = this.systems.find(system => system.drawReliefFleet)
     const effects = this.systems.find(system => system.drawReliefEffects)
     const gear = this.systems.find(system => system.drawCoveredGear)
@@ -1573,10 +1724,11 @@ export class Game {
     }
     const warmCurrentWorld = async () => {
       if (discover) {
-        // On WebGPU, discovery issues non-blocking createRenderPipelineAsync calls without GPU
+        // With an async pipeline batch (WebGPU createRenderPipelineAsync or WebGL 2
+        // KHR_parallel_shader_compile), discovery issues non-blocking compilation calls without GPU
         // draws, so one sweep dispatches the heaviest world shaders (water, terrain, reefs, caves)
         // immediately instead of slicing across 6 redundant scene traversals.
-        if (this.backend === 'webgpu') {
+        if (batch) {
           await yieldFrame('Preparing world')
           withArrivals(() => draw(undefined, 'entry'))
           return
@@ -1598,7 +1750,8 @@ export class Game {
           withArrivals(() => draw(undefined, 'entry', undefined, groups.filter(other => other !== group).flat()))
         }
       } else {
-        for (let i = 0; i < 2; i++) {
+        const passes = batch ? 1 : 2
+        for (let i = 0; i < passes; i++) {
           await yieldFrame('Preparing world')
           withArrivals(() => draw(undefined, 'entry'))
         }
@@ -1629,61 +1782,80 @@ export class Game {
             drawFleet(undefined, true, fullDraw, chain.drawCoveredVehicle ? nextPose : undefined)) }, shed)
         }
       }
-      const warm: CoveredWarm = {
-        draw: (kind, root) => draw(kind, 'all', root),
-        yieldFrame,
-      }
-      for (const [index, system] of [...this.systems].entries()) {
-        check()
-        if (!system.warmCovered || system.warmInLobby) continue
-        try {
-          await system.warmCovered(warm)
-        } catch (error) {
+      const warmRemainingSystems = async () => {
+        const warm: CoveredWarm = {
+          draw: (kind, root) => draw(kind, 'all', root),
+          yieldFrame,
+        }
+        for (const [index, system] of [...this.systems].entries()) {
           check()
-          recordEntryWarmIssue('System warm-up failed', index + 1)
-          console.warn('Covered system warm-up failed', systemName(system), error)
-        }
-      }
-      // Match the destination pass for the visible room, reserved bots and departures.
-      // Use exact destination targets, including the direct-to-canvas Minimal path.
-      if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
-      const entryLevel = governor.level
-      // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
-      // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
-      const mobile = deviceClassSync() !== 'desktop'
-      const severeThermal = (thermalStatus() ?? 0) >= 3
-      const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
-      for (let lower = entryLevel - 1; lower >= lowest; lower--) {
-        const level = lower as QualityLevel
-        const preset = this.quality.renderPreset(level, true)
-        const shade = Number(preset.value(vehicleShading.def.id))
-        const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-        const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
-        const drawVariants = () => (shade === 0 || shade === 1 || shade === 2)
-          ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
-        // Medium entry already warms the parked Low models on WebGPU for later swaps.
-        const fleet = existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
-          ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
-        let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
-        if (entryLevel <= 3) {
-          const playerDraw = submit
-          submit = () => drawFleet(level, level === 0 && this.backend === 'webgpu', playerDraw)
-        }
-        if (level === 0) {
-          for (const system of this.systems) {
-            if (!system.drawCoveredMinimal) continue
-            const inner = submit
-            submit = () => system.drawCoveredMinimal!(inner)
+          if (!system.warmCovered || system.warmInLobby) continue
+          try {
+            await system.warmCovered(warm)
+          } catch (error) {
+            check()
+            recordEntryWarmIssue('System warm-up failed', index + 1)
+            console.warn('Covered system warm-up failed', systemName(system), error)
           }
         }
-        const seen = new Set<string>()
-        for (const target of [preset, { ...preset, shed: true }]) {
-          const key = chain.coveredVariantKey?.(target)
-          if (key && seen.has(key)) continue
-          if (key) seen.add(key)
-          await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
+      }
+      const warmReliefLevels = async () => {
+        // Match the destination pass for the visible room, reserved bots and departures.
+        // Use exact destination targets, including the direct-to-canvas Minimal path.
+        if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
+        const entryLevel = governor.level
+        // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
+        // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
+        const mobile = deviceClassSync() !== 'desktop'
+        const severeThermal = (thermalStatus() ?? 0) >= 3
+        const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
+        for (let lower = entryLevel - 1; lower >= lowest; lower--) {
+          const level = lower as QualityLevel
+          const preset = this.quality.renderPreset(level, true)
+          const shade = Number(preset.value(vehicleShading.def.id))
+          // Uncovered Auto drops from Medium+ clamp gfx.vehicleShading to an already-warmed tier
+          // (QualityController.resolveVehicleShading, #408), and manual switches to Low run behind
+          // the quality veil. Skip compiling unused shade = 0 Low fleet pipelines during cold entry
+          // while still warming the lower level's PostChain (base/off) and world passes (#151).
+          const skipLowShade = entryLevel >= 2 && shade === 0
+          const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
+          const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
+          const drawVariants = () => (!skipLowShade && (shade === 0 || shade === 1 || shade === 2))
+            ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
+          // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
+          const fleet = !skipLowShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
+            ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
+          let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
+          if (entryLevel <= 3) {
+            const playerDraw = submit
+            submit = () => drawFleet(level, level === 0 && this.backend === 'webgpu', playerDraw)
+          }
+          if (level === 0) {
+            for (const system of this.systems) {
+              if (!system.drawCoveredMinimal) continue
+              const inner = submit
+              submit = () => system.drawCoveredMinimal!(inner)
+            }
+          }
+          const seen = new Set<string>()
+          for (const target of [preset, { ...preset, shed: true }]) {
+            const key = chain.coveredVariantKey?.(target)
+            if (key && seen.has(key)) continue
+            if (key) seen.add(key)
+            await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
+          }
+          preparedLevels.add(level)
+          if (!skipLowShade) preparedShades.add(shade)
         }
-        preparedLevels.add(level)
+      }
+      // Longest-Job-First async discovery: dispatch heavy lower-level relief PostChain + world
+      // passes ahead of smaller non-lobby system warms so the driver compiles them in parallel (#151).
+      if (discover && batch) {
+        await warmReliefLevels()
+        await warmRemainingSystems()
+      } else {
+        await warmRemainingSystems()
+        await warmReliefLevels()
       }
     }
     // Request and confirm these live scene pipelines before scenery or the parked fleet
@@ -1722,9 +1894,10 @@ export class Game {
     // A cold autoplay can arrive before there has been a live scene target. One
     // normal covered draw establishes the production graph. The priority draws
     // above already did that if the world has mist or the player has submarine fittings.
-    // On WebGPU, warmCurrentWorld() runs first and establishes the production graph directly,
+    // With an async CoveredPipelines batch (WebGPU or WebGL 2 KHR_parallel_shader_compile),
+    // the unified discovery pass runs draw(undefined, 'settled') directly before fleet staging,
     // so skip the redundant settled draw before discovery.
-    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !(batch && this.backend === 'webgpu')
+    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !batch
     if (establish) draw(undefined, 'settled')
     phaseAt = markPhase('priority', phaseAt)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -1747,12 +1920,14 @@ export class Game {
           const prepared = warm.prepared
           warm.prepared = key => directNear.has(key) || !!prepared?.(key)
         }
+        const tasks: Promise<void>[] = []
         for (const system of fleet) {
           const prepare = near ? system.warmEntryFleet ?? system.warmCovered : system.warmCovered
           if (!prepare || (!near && (!system.warmEntryFleet || prepare === system.warmEntryFleet))) continue
           check()
-          await prepare.call(system, warm)
+          tasks.push(prepare.call(system, warm))
         }
+        await Promise.all(tasks)
       }, this.confirmedVehicleLooks(), sharedBatch,
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
@@ -1773,12 +1948,14 @@ export class Game {
           const prepared = warm.prepared
           warm.prepared = key => directNear.has(key) || !!prepared?.(key)
         }
+        const tasks: Promise<void>[] = []
         for (const system of fleet) {
           const prepare = near ? system.warmEntryFleet ?? system.warmCovered : system.warmCovered
           if (!prepare || (!near && (!system.warmEntryFleet || prepare === system.warmEntryFleet))) continue
           check()
-          await prepare.call(system, warm)
+          tasks.push(prepare.call(system, warm))
         }
+        await Promise.all(tasks)
       }, this.confirmedVehicleLooks(), CoveredPipelines.forRenderer(this.renderer, this.scene),
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
@@ -1798,25 +1975,118 @@ export class Game {
       discover = false
       if (batch.needsConfirmation) await sweep()
     }
-    // Longest-Job-First WebGPU async discovery: dispatch the heaviest world pipelines (water 166 KB,
-    // terrain 170 KB, reefs, caves) at t = 0 so Dawn's background compiler threads work on the
-    // critical-path stragglers while main-thread vehicle staging (fleetNear, fleetFar) and
-    // alternate target discovery overlap in the same batch.
-    if (batch && this.backend === 'webgpu') {
+    let cpuWarmDone = false
+    const runCpuWarm = async (duringBatch: boolean): Promise<void> => {
+      if (cpuWarmDone) return
+      cpuWarmDone = true
+      const cpuYield = async (label: string) => {
+        check()
+        if (duringBatch) progress?.()
+        else progress?.(label)
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        check()
+      }
+      for (const system of this.systems) {
+        if (!system.warmCpuDuringBatch) continue
+        check()
+        try {
+          await system.warmCpuDuringBatch(cpuYield)
+        } catch (error) {
+          check()
+          console.warn('Covered CPU warm-up failed', systemName(system), error)
+        }
+      }
+    }
+    // Longest-Job-First async discovery (WebGPU createRenderPipelineAsync + WebGL 2
+    // KHR_parallel_shader_compile): dispatch relief PostChain quads and primary visible world
+    // (terrain, water, sky, visible reefs, player Buggy) at t = 0, then near fleet, hidden world FX,
+    // alternates, and distant fleet poses behind ONE batch.ready() barrier (#151).
+    if (batch) {
       discover = true
-      for (const system of this.systems) system.prefetchEntryFleet?.()
+      this.prefetchEntryFleet()
       const worldStart = performance.now()
-      await warmCurrentWorld()
-      const nearStart = markPhase('worldDiscovery', worldStart)
+      // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()
+      // (including lower relief levels on unpinned Auto alongside shed) using an empty-scene pass
+      // so ONLY PostChain's own resolve quads compile in parallel with worldDiscovery without
+      // compiling scene meshes (e.g. Cockpit force field) under base post (#151).
+      const chain = this.postChain, governor = this.quality?.governor
+      if (chain?.warmCovered && governor?.auto) {
+        const entryLevel = governor.level
+        const full = this.quality.renderPreset(entryLevel, true)
+        const shed = this.quality.renderPreset(entryLevel, true, true)
+        const seen = new Set<string>()
+        const fullKey = chain.coveredVariantKey?.(full)
+        if (fullKey) seen.add(fullKey)
+        const preTargets: (typeof full)[] = []
+        const addPreTarget = (preset: typeof full) => {
+          const key = chain.coveredVariantKey?.(preset)
+          if (!key || key === 'off' || seen.has(key)) return
+          seen.add(key)
+          preTargets.push(preset)
+        }
+        addPreTarget(shed)
+        if (!governor.levelPinned && entryLevel >= 2) {
+          const mobile = deviceClassSync() !== 'desktop'
+          const severeThermal = (thermalStatus() ?? 0) >= 3
+          const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
+          for (let lower = entryLevel - 1; lower >= lowest; lower--) {
+            const preset = this.quality.renderPreset(lower as QualityLevel, true)
+            addPreTarget(preset)
+            addPreTarget({ ...preset, shed: true })
+          }
+        }
+        if (preTargets.length > 0) {
+          const drawPostOnly = () => {
+            check()
+            const omit: THREE.Object3D[] = []
+            const layerMasks: number[] = []
+            this.scene.traverse(object => {
+              if ((object as THREE.Mesh).material) {
+                omit.push(object)
+                layerMasks.push(object.layers.mask)
+                object.layers.disableAll()
+              }
+            })
+            try {
+              this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+              const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+              runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+                if (batch) batch.run(discover, submit)
+                else submit()
+              })
+              progress?.()
+            } finally {
+              this.postChain?.setCovered?.(false)
+              for (let i = 0; i < omit.length; i++) omit[i].layers.mask = layerMasks[i]
+            }
+          }
+          for (const target of preTargets) {
+            check()
+            if (!this.quality) break
+            await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, target)
+          }
+        }
+      }
+      // Dispatch primary visible world (terrain, water, sky, visible reefs, player Buggy) first,
+      // then stageFleet(true) immediately so heavy vehicle pipelines (#85 Mid suspension, #86 glass)
+      // compile in Dawn in parallel while warmCurrentWorld() exposes smaller hidden world FX (#151).
+      await yieldFrame('Preparing world')
+      draw(undefined, 'settled')
+      const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
       phaseAt = markPhase('fleetNear', phaseAt)
+      await warmCurrentWorld()
+      markPhase('worldDiscovery', worldStart)
       beginScenery?.()
-      const farStaged = await stageFleet(false, batch)
-      phaseAt = markPhase('fleetFar', phaseAt)
       discover = true
       await warmAlternates()
-      if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+      phaseAt = markPhase('alternatesDiscovery', phaseAt)
+      const farStaged = await stageFleet(false, batch)
+      phaseAt = markPhase('fleetFar', phaseAt)
+      progress?.('Compiling graphics pipelines')
+      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       check()
       const startup = this.startupWarm
       if (startup) await wait(startup)
@@ -1828,45 +2098,7 @@ export class Game {
       phaseAt = markPhase('world', phaseAt)
       if (batch.needsConfirmation) await warmAlternates()
       phaseAt = markPhase('alternates', phaseAt)
-    } else if (batch && deviceClassSync() === 'desktop') {
-      const nearStaged = await stageFleet(true, batch)
-      phaseAt = markPhase('fleetNear', phaseAt)
-      beginScenery?.()
-      discover = true
-      await warmCurrentWorld()
-      if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
-      check()
-      const startup = this.startupWarm
-      if (startup) await wait(startup)
-      discover = false
-      if (drewPriority) drawPriority()
-      if (nearStaged && !await nearStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
-      if (batch.needsConfirmation) await warmCurrentWorld()
-      phaseAt = markPhase('world', phaseAt)
-      // Stage 2: overlap distant fleet poses and alternate relief targets into one async batch.
-      batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
-      const farStaged = await stageFleet(false, batch)
-      phaseAt = markPhase('fleetFar', phaseAt)
-      discover = !!batch
-      await warmAlternates()
-      if (batch) {
-        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
-        check()
-        discover = false
-        if (farStaged && !await farStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
-        if (batch.needsConfirmation) await warmAlternates()
-      }
-      phaseAt = markPhase('alternates', phaseAt)
     } else {
-      if ((drewPriority || establish) && batch && discover) {
-        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
-        check()
-        if (drewPriority) {
-          discover = false
-          try { drawPriority() }
-          finally { discover = true }
-        }
-      }
       await warmFleet(true)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
@@ -1874,10 +2106,10 @@ export class Game {
       phaseAt = markPhase('world', phaseAt)
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
-      if (batch) batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
       await runSweep(warmAlternates)
       phaseAt = markPhase('alternates', phaseAt)
     }
+    if (!cpuWarmDone) await runCpuWarm(false)
     if (batch) {
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
@@ -1892,7 +2124,9 @@ export class Game {
     await yieldFrame('Finishing graphics')
     markPhase('final', phaseAt)
     await this.finishWorldFrame(signal, check, true)
+    this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
+    for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
   }
 
   private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<void> {
@@ -1922,6 +2156,7 @@ export class Game {
 
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
     readonly activeGraphKey?: string | null
+    readonly drawnPostTier?: PostTier
     readonly vehicleWarmContext?: object | null
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
@@ -1930,6 +2165,8 @@ export class Game {
     hasRenderPreset?(preset: AdjacentRenderPreset): boolean
     needsLiveBuild?(shedOverride?: number): boolean
   }) | null = null
+  get drawnPostTier(): PostTier | undefined { return this.postChain ? this.postChain.drawnPostTier : 'off' }
+
   /**
    * Hand every frame to a post-processing chain, or pass null to draw straight through the
    * renderer again. With no chain the frame is `renderer.render(scene, camera)`, unchanged.
@@ -1937,6 +2174,7 @@ export class Game {
    */
   setPostChain(chain: Game['postChain']): void {
     this.postChain = chain
+    if (chain) disposeSharedRideHullFallback()
     this.quality.governor.canClimbVisible = level => {
       const last = this.quality.levelChanges.at(-1)
       if (last?.from !== level) return false
@@ -1947,6 +2185,13 @@ export class Game {
     }
   }
   private lastDraw = 0
+  private lastRafTime = 0
+  private liveVsyncMs = 0
+  private readonly vsyncRing = new Float64Array(7)
+  private readonly vsyncScratch = new Float64Array(7)
+  private vsyncIndex = 0
+  private vsyncCount = 0
+  private pendingPhysicsMs = 0
   private readonly framePacer = new FramePacer()
   private updateDt = 0
   private renderDt = 0

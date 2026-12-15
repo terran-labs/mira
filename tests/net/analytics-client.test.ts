@@ -3,7 +3,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  anonymousId, cleanRef, CRASHES_PER_PAGE, deviceClass, entryRef, EVENTS_PER_PAGE, reportCrash, reportEvent,
+  anonymousId, cleanRef, CRASHES_PER_PAGE, defaultReportTransport, deviceClass, entryRef, EVENTS_PER_PAGE, reportCrash, reportEvent,
   setReportTransport, stackHash, topFrames,
 } from '../../src/net/analytics'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
@@ -36,6 +36,33 @@ describe('anonymous id and campaign tag', () => {
     expect(entryRef('?ref=discord&room=x', tab as unknown as Storage)).toBe('discord')
     expect(entryRef('?ref=email', tab as unknown as Storage)).toBe('discord') // the first load's tag stays for the tab
     expect(entryRef('', memory() as unknown as Storage)).toBe('')
+  })
+
+  // Bug (#583): campaign arrivals uncounted, double-counted on reload, or fired on untagged/malformed visits.
+  it('sends one arrive event per tagged tab, none on reload, and none when untagged or malformed', () => {
+    const sent: { body: Record<string, unknown>; key: string }[] = []
+    setReportTransport((body, key) => { sent.push({ body: JSON.parse(body), key }) })
+
+    // Fresh tab on /?ref=test-tag sends exactly one arrive event carrying the cleaned tag.
+    const tab = memory()
+    expect(entryRef('?ref=Test-Tag', tab as unknown as Storage)).toBe('test-tag')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].body.type).toBe('event')
+    expect(sent[0].body.kind).toBe('arrive')
+    expect(sent[0].body.ref).toBe('test-tag')
+
+    // Reload of the same tab (cleaned bar or re-passed ?ref=) sends no second arrive event.
+    expect(entryRef('', tab as unknown as Storage)).toBe('test-tag')
+    expect(entryRef('?ref=test-tag', tab as unknown as Storage)).toBe('test-tag')
+    expect(entryRef('?ref=other', tab as unknown as Storage)).toBe('test-tag')
+    expect(sent).toHaveLength(1)
+
+    // Untagged visit and malformed tags send nothing.
+    expect(entryRef('', memory() as unknown as Storage)).toBe('')
+    for (const bad of ['?ref=https://evil.example/', '?ref=<script>', '?ref=' + 'x'.repeat(25), '?ref=a%20b']) {
+      expect(entryRef(bad, memory() as unknown as Storage)).toBe('')
+    }
+    expect(sent).toHaveLength(1)
   })
 
   // Bug: ?ref= left in the bar, carried by an invite, or changing the room.
@@ -93,5 +120,36 @@ describe('crash and health reports', () => {
     expect(() => reportCrash('error', new Error('x'))).not.toThrow()
     expect(() => reportEvent('physics_retry', 1)).not.toThrow()
     expect(topFrames('no frames here', 'http://localhost:3000')).toBe('')
+  })
+
+  // Bug (#148): POST /e via sendBeacon or default fetch leaks a private ?room=p-... invite in the Referer header.
+  it('sends /e with fetch keepalive and referrerPolicy no-referrer, and never sendBeacons a ?room= URL', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })))
+    const beaconMock = vi.fn(() => true)
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('navigator', { sendBeacon: beaconMock })
+    vi.stubGlobal('location', { origin: 'https://mira.cc', search: '?twins=1&room=p-secretroom0123456789ab&ref=yt1' })
+
+    setReportTransport(defaultReportTransport)
+    reportEvent('arrive', 0, 'yt1')
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toMatch(/^\/e\?k=[0-9a-f]{16,32}$/)
+    expect(init.method).toBe('POST')
+    expect(init.keepalive).toBe(true)
+    expect(init.referrerPolicy).toBe('no-referrer')
+    expect(init.headers).toEqual({ 'content-type': 'application/json' })
+    expect(beaconMock).not.toHaveBeenCalled()
+
+    // Fallback when fetch is unavailable: skip sendBeacon if ?room= is present so Referer cannot leak it.
+    vi.stubGlobal('fetch', undefined)
+    defaultReportTransport('{"type":"event","kind":"arrive"}', '0123456789abcdef')
+    expect(beaconMock).not.toHaveBeenCalled()
+
+    // Fallback when fetch is unavailable and the URL has no ?room=: sendBeacon is allowed.
+    vi.stubGlobal('location', { origin: 'https://mira.cc', search: '?ref=yt1' })
+    defaultReportTransport('{"type":"event","kind":"arrive"}', '0123456789abcdef')
+    expect(beaconMock).toHaveBeenCalledTimes(1)
   })
 })

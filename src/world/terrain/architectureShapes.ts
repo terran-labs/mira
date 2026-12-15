@@ -181,10 +181,12 @@ function addRampDeck(
       const botY = footMin
       const midY = (topY + botY) * 0.5
       const hy = Math.max(0.4, (topY - botY) * 0.5)
+      const zSkirt = (crestAtStart && i === loIdx) ? s.z + 0.8
+        : (!crestAtStart && i === hiIdx) ? s.z - 0.8
+        : s.z
       skirtFrames.push({
-        // Keep the foundation cap behind the lip. Both caps previously occupied the
-        // same plane and overlapped through the lower part of the deck.
-        o: [centerX, midY, opts.primaryLaunch && i === hiIdx ? s.z - 0.8 : s.z],
+        // Keep the foundation cap behind the crest lip on whichever end holds the crest (#592).
+        o: [centerX, midY, zSkirt],
         u: [Math.max(1.2, halfW - 1.1), 0, 0],
         v: [0, hy, 0],
       })
@@ -194,7 +196,13 @@ function addRampDeck(
       const width = halfW + 0.8
       const collar: Frame[] = []
       for (let i = loIdx; i <= hiIdx; i++) {
-        const z = samples[i].z
+        const rawZ = samples[i].z
+        // Offset both collar caps off the deck and foundation skirt Z planes (#592).
+        const z = (crestAtStart && i === loIdx) ? rawZ + 0.55
+          : (!crestAtStart && i === hiIdx) ? rawZ - 0.55
+          : (crestAtStart && i === hiIdx) ? rawZ + 0.35
+          : (!crestAtStart && i === loIdx) ? rawZ - 0.35
+          : rawZ
         const left = ground(centerX - width, z), right = ground(centerX + width, z)
         collar.push({ o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] })
       }
@@ -222,7 +230,11 @@ function addRampDeck(
         const cx = centerX + side * (halfW + 0.28)
         const cFrames: Frame[] = []
         for (let i = i0; i <= i1; i++) {
-          cFrames.push({ o: [cx, samples[i].y + ch * 0.35 - 0.12, samples[i].z], u: [0.34, 0, 0], v: [0, ch * 0.65, 0] })
+          // Inset curb end caps off deck start/end planes so curb and deck caps never coplanar-overlap (#592).
+          const z = i === 0 ? samples[i].z + 0.08
+            : i === samples.length - 1 ? samples[i].z - 0.08
+            : samples[i].z
+          cFrames.push({ o: [cx, samples[i].y + ch * 0.35 - 0.12, z], u: [0.34, 0, 0], v: [0, ch * 0.65, 0] })
         }
         b.sweep(cFrames, CURB_PROFILE, (e, t) => {
           if (e === 2) return { c: C.inlay, glow: 0.45 + 0.35 * t, gloss: 0.4 }

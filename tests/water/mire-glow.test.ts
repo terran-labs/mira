@@ -183,7 +183,6 @@ describe('the plankton veils in the water\'s draw order', () => {
 describe('the setting', () => {
   it('ships on in production and beta, for the player\'s own device', () => {
     expect(waterMireNightGlow.def.default).toBe(1)
-    expect(waterMireNightGlow.def.betaDefault).toBeUndefined()
     expect(waterMireNightGlow.def.scope).toBe('client')
   })
 

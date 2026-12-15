@@ -329,6 +329,35 @@ describe('client posts and the Worker', () => {
     expect((await post(JSON.stringify({ type: 'event', kind: 'ws_fail' }), { ANALYTICS: throwing }, 'abcdef0123456780')).status).toBe(204)
   })
 
+  // Bug (#583): arrive events dropping their ?ref= tag or accepting malformed/empty tags.
+  it('POST /e stores ref on valid arrive events and rejects missing or malformed tags', async () => {
+    const geo = geoOf({ country: 'US', continent: 'NA' }, 'production')
+    const valid = cleanClientPost({ type: 'event', kind: 'arrive', aid: AID, ref: 'ep1-launch', device: 'desktop' }, AID, geo, 'production')
+    expect(valid).not.toBeNull()
+    expect(valid!.row.event).toBe('client')
+    expect(valid!.row.extra.vehicle).toBe('arrive')
+    expect(valid!.row.extra.ref).toBe('ep1-launch')
+    expect(valid!.row.common.aid).toBe(AID)
+    const pt = dataPoint(valid!.row.event, valid!.row.common, valid!.row.extra)
+    expect(pt.blobs[10]).toBe('arrive')
+    expect(pt.blobs[15]).toBe('ep1-launch')
+
+    for (const badRef of [undefined, '', 'UPPER', 'a b', 'https://evil.example', '<script>', 'x'.repeat(25)]) {
+      expect(cleanClientPost({ type: 'event', kind: 'arrive', aid: AID, ref: badRef }, AID, geo, 'production')).toBeNull()
+    }
+
+    const { rows, sink } = recorder()
+    const post = (body: object, key = 'abcdef0123456789') =>
+      worker.fetch(new Request(`https://mira.cc/e?k=${key}`, { method: 'POST', body: JSON.stringify(body) }), { ANALYTICS: sink } as never)
+    expect((await post({ type: 'event', kind: 'arrive', aid: AID, ref: 'ep1-launch' }, 'abcdef0123456790')).status).toBe(204)
+    expect((await post({ type: 'event', kind: 'arrive', aid: AID, ref: 'BAD TAG!' }, 'abcdef0123456791')).status).toBe(204)
+    expect((await post({ type: 'event', kind: 'arrive', aid: AID }, 'abcdef0123456792')).status).toBe(204)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].blobs[10]).toBe('arrive')
+    expect(rows[0].blobs[15]).toBe('ep1-launch')
+    expect(rows[0].blobs[9]).toBe(AID)
+  })
+
   // Bug: a huge post buffered whole before any limit (memory on the Worker), with or without
   // a declared length.
   it('POST /e never reads past its cap: a declared large body is refused unread, an undeclared one is cut off', async () => {

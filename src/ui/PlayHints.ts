@@ -34,7 +34,7 @@ export interface Hint { id: 'liftoff' | 'zorb' | 'wings'; text: string; touchAct
 const LIFTOFF_TOUCH: Hint = { id: 'liftoff', text: 'Hold THR + to lift off', touchAction: 'throttleUp' }
 const LIFTOFF_KEY: Hint = { id: 'liftoff', text: 'Hold E to lift off' }
 const ZORB_TOUCH: Hint = { id: 'zorb', text: 'The Zorb floats you out', cue: 'zorb' }
-const ZORB_KEY: Hint = { id: 'zorb', text: 'X: the Zorb floats you out', cue: 'zorb' }
+const ZORB_KEY: Hint = { id: 'zorb', text: 'Z: the Zorb floats you out', cue: 'zorb' }
 const WINGS_TOUCH: Hint = { id: 'wings', text: 'WINGS: lift out', touchAction: 'special' }
 const WINGS_KEY: Hint = { id: 'wings', text: 'Space: wings to lift out' }
 

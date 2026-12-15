@@ -193,4 +193,70 @@ describe('Cyber procedural base and configuration meshes', () => {
     expect(skin.object.getObjectByName('cyber-lod2')?.visible).toBe(false)
     skin.dispose()
   })
+
+  it.each([
+    ['Standard 4x4', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE],
+    ['Leviathan 6x6', CYBER_CONFIG.leviathan, LEVIATHAN_WHEELS, LEVIATHAN_SHAPE],
+  ])('batches %s sculpted wheels into 1 tyre4 spin InstancedMesh + 1 non-shadow caliper InstancedMesh and trims SolarTonneau shadows (#445)', async (_label, cfg, layout, shape) => {
+    const [base, delta, wheels] = await loadCyberShape(cfg)
+    const skin = new CyberSkin(layout, shape, cfg)
+    try {
+      skin.attachGlbAssets(base, wheels!, delta)
+      const wheelsGroup = skin.object.getObjectByName('cyber-wheels')!
+      const batched = wheelsGroup.getObjectByName('cyber-batched-wheels')!
+      expect(batched).toBeDefined()
+
+      const spinMesh = batched.getObjectByName('cyber-wheel:spin') as THREE.InstancedMesh
+      const calMesh = batched.getObjectByName('Wheel_Caliper') as THREE.InstancedMesh
+      expect(spinMesh).toBeInstanceOf(THREE.InstancedMesh)
+      expect(spinMesh.count).toBe(layout.length)
+      expect(spinMesh.castShadow).toBe(true)
+      expect(spinMesh.receiveShadow).toBe(true)
+      const sources = mergedSurfaces.get(spinMesh.material as THREE.Material)
+      expect(sources).toBeDefined()
+      expect(sources!.length).toBeGreaterThanOrEqual(2)
+      expect(sources!.length).toBeLessThanOrEqual(4)
+      expect(roleOf(sources![0])).toBe('tyre')
+
+      expect(calMesh).toBeInstanceOf(THREE.InstancedMesh)
+      expect(calMesh.count).toBe(layout.length)
+      expect(calMesh.castShadow).toBe(false)
+      expect(calMesh.receiveShadow).toBe(true)
+
+      // Zero per-corner wheel meshes remain inside cyber-wheel-0..n-1.
+      for (let i = 0; i < layout.length; i++) {
+        const corner = wheelsGroup.getObjectByName(`cyber-wheel-${i}`)!
+        let meshes = 0
+        corner.traverse(o => { if (o instanceof THREE.Mesh) meshes++ })
+        expect(meshes).toBe(0)
+      }
+
+      // setWheel syncs both batched InstancedMesh instance matrices and treadReach stays finite.
+      skin.setWheel(0, new THREE.Vector3(-1.1, 0.2, -2.0), 0.2, 0.7)
+      const mSpin = new THREE.Matrix4(), mCal = new THREE.Matrix4()
+      const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3()
+      spinMesh.getMatrixAt(0, mSpin); mSpin.decompose(pos, q, sc)
+      expect(pos.x).toBeCloseTo(-1.1, 5)
+      expect(pos.z).toBeCloseTo(-2.0, 5)
+      calMesh.getMatrixAt(0, mCal); mCal.decompose(pos, q, sc)
+      expect(pos.x).toBeCloseTo(-1.1, 5)
+      expect(pos.z).toBeCloseTo(-2.0, 5)
+      const reach = skin.treadReach(0, new THREE.Vector3(0, 1, 0))
+      expect(reach).not.toBeNull()
+      expect(reach!).toBeGreaterThan(shape.wheelRadius * 0.8)
+
+      // SolarTonneau casts shadows ONLY on cyber-solar-backing.
+      skin.solar.setEnabled(true)
+      skin.solar.update(true, 10)
+      const solarCasters: string[] = []
+      skin.solar.object.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        expect(o.receiveShadow, o.name).toBe(true)
+        if (o.castShadow) solarCasters.push(o.name)
+      })
+      expect(solarCasters).toEqual(['cyber-solar-frame'])
+    } finally {
+      skin.dispose()
+    }
+  })
 })

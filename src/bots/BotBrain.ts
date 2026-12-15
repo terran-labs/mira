@@ -925,7 +925,10 @@ export class BotBrain implements System {
     const error = steeringError(this.forward, this.aimScratch)
     // VhiclBot.cs:35-55 and VehicleBot.js:79-91: wrap yaw, divide by 20 degrees,
     // 2 degree dead zone, full steering within 15 metres, 0.6 clamp farther away.
-    const rotation = error * (180 / (20 * Math.PI))
+    // Predict heading slightly ahead at speed using yaw rate so steer slew + input smoothing lag
+    // cannot sustain a high-speed S-slalom limit cycle when chasing a moving target.
+    const yawLead = !this.reversing && speed > 8 ? this.vehicle.state.angvel().y * Math.min(0.22, (speed - 8) * 0.025) : 0
+    const rotation = (error + yawLead) * (180 / (20 * Math.PI))
     if (p.canDrive.value && p.topThrottle.value > 0 && p.aggression.value > 0) {
       this.strategyTime += dt
       this.flippedTime = this.up.y < 0.2 && !this.vehicle.zorbed ? this.flippedTime + dt : 0

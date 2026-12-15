@@ -277,7 +277,6 @@ describe('land shadow on surfaces', () => {
   it('is read at Medium and above only, on both production and beta', () => {
     const row = () => levels.map(level => presetFor(level)['light.landShadow'])
     expect(landShadow.def.default).toBe(1)
-    expect(landShadow.def.betaDefault).toBeUndefined()
     expect(row()).toEqual([0, 0, 1, 1, 1, 1])
     try {
       applyChannelDefaults('beta')

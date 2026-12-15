@@ -8,14 +8,15 @@ import { ARRIVAL_COURT_RADIUS } from '../../src/world/architecture/arrivalCourt'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { materializationPointOf, resolveMaterializationSpot, spawnPointAt } from '../../src/world/terrain/spawn'
 
 beforeAll(() => RAPIER.init())
 
 describe('connected arrival court', () => {
-  it('inherits beta only, preserves the pad and secondary stations, and can rebuild off', () => {
-    expect(worldArrivalCourt.def).toMatchObject({ scope: 'world', default: 0, betaDefault: 1 })
+  it('defaults off in active worlds (#665), preserves the pad and secondary stations when opted in, and can rebuild off', () => {
+    expect(worldArrivalCourt.def).toMatchObject({ scope: 'world', default: 0 })
     const recipe = PLANETS.find(p => p.id === 'alpine')!
     const settings = { ...settingsForRecipe(recipe), spaceBases: 1 }
     const off = generateTerrain(1042, { ...settings, arrivalCourt: 0 })
@@ -33,9 +34,21 @@ describe('connected arrival court', () => {
       const pad = materializationPointOf(sampler)
       const arrival = scene.getObjectByName('arrival-court')!
       expect(arrival).toBeDefined()
-      expect(arrival.children.map(mesh => mesh.name)).toEqual([
-        'arrival-court-solid', 'arrival-court-glass', 'arrival-court-mist', 'arrival-court-butterflies',
+      // Without a close camera, Hero LOD0 is deferred; LOD1 is active alongside mist and butterflies (#151).
+      expect(arrival.children.filter(mesh => mesh.visible).map(mesh => mesh.name)).toEqual([
+        'arrival-court-solid-lod1', 'arrival-court-glass-lod1', 'arrival-court-mist', 'arrival-court-butterflies',
       ])
+      expect(arrival.children.map(mesh => mesh.name)).toEqual([
+        'arrival-court-solid-lod1', 'arrival-court-glass-lod1',
+        'arrival-court-solid-lod2', 'arrival-court-glass-lod2',
+        'arrival-court-solid-lod3', 'arrival-court-glass-lod3',
+        'arrival-court-mist', 'arrival-court-butterflies',
+      ])
+      // Requesting full LOD triangle counts lazily realizes Hero LOD0.
+      const arrivalIdx = stations.length
+      expect(bases.lodTriangleCounts(arrivalIdx)![0]).toBeGreaterThan(bases.lodTriangleCounts(arrivalIdx)![1])
+      expect(arrival.children.map(mesh => mesh.name)).toContain('arrival-court-solid-lod0')
+      expect(arrival.children.map(mesh => mesh.name)).toContain('arrival-court-glass-lod0')
       for (const station of stations) {
         expect(wrapDistance(pad.x, pad.z, station.x, station.z, on.size)).toBeGreaterThan(ARRIVAL_COURT_RADIUS + station.footprintRadius)
       }
@@ -52,7 +65,7 @@ describe('connected arrival court', () => {
   })
 
   it.each(PLANETS)('keeps 8 large vehicle arrivals and four ground exits clear on $label', recipe => {
-    const data = generateTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 })
+    const data = sharedTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 })
     const sampler = new HeightSampler(data)
     const pad = materializationPointOf(sampler)
     const cos = Math.cos(pad.heading), sin = Math.sin(pad.heading)
@@ -95,7 +108,7 @@ describe('connected arrival court', () => {
 
   it('supports a vehicle from the pavilion across the lookout spur without a curb across the lane', () => {
     const recipe = PLANETS.find(p => p.id === 'alpine')!
-    const sampler = new HeightSampler(generateTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 }))
+    const sampler = new HeightSampler(sharedTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 }))
     const pad = materializationPointOf(sampler)
     const floor = sampler.heightAt(pad.x, pad.z)
     const cos = Math.cos(pad.heading), sin = Math.sin(pad.heading)

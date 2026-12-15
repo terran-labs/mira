@@ -17,9 +17,10 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, floor, mix, output, positionWorld, renderGroup, select, sin, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, float, floor, mix, output, positionWorld, renderGroup, select, sin, smoothstep, texture, uniform, vec2, vec4 } from 'three/tsl'
 import { worldGravity } from '../../../shared/params'
 import { MAX_SURF_BREAKS, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA, SURF_HARMONIC_R, packSurfUniformFrame, surfMaxAmplitude } from '../../../shared/water/surfBreaks'
+import { NO_BED, type WaterBed } from './bed'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
 import { SEA_COMPONENTS, waterTime, waveScale } from './seaWaves'
 import { waterSeaFrozen } from './params'
@@ -140,6 +141,7 @@ export function resetWaterSplitSurface(): void {
   splitState.managed = 0
   splitDirty = true
   syncedSwellFrame = -1
+  setWaterSplitBed(null)
   halvesDirty = true
   syncWaterHalves()
 }
@@ -159,6 +161,35 @@ const splitSurfGeomVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THRE
 const splitSurfDirVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4(1, 0, 0, 1))
 const splitSurfPhaseVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4())
 const splitSurfWorldVec = new THREE.Vector4(2048, 1 / 2048, 3.0, 1 / 4.5)
+/** Shared terrain bed height texture for surf-break shoaling inside the water-split shader (#599). */
+const splitBedMap: N = texture(NO_BED)
+const splitBedFrameVec = new THREE.Vector4(1 / 2048, 0, 0, 1)
+const splitBedFrame = uniform(splitBedFrameVec).setGroup(renderGroup).onRenderUpdate(() => splitBedFrameVec)
+
+/** Wire the active terrain bed texture into the water-split shader so surf breaks shoal identically to surface.ts. */
+export function setWaterSplitBed(bed: WaterBed | null): void {
+  if (!bed) {
+    if (splitBedMap.value !== NO_BED) splitBedMap.value = NO_BED
+    if (
+      splitBedFrameVec.x !== 1 / 2048 || splitBedFrameVec.y !== 0
+      || splitBedFrameVec.z !== 0 || splitBedFrameVec.w !== 1
+    ) {
+      splitBedFrameVec.set(1 / 2048, 0, 0, 1)
+    }
+    return
+  }
+  if (splitBedMap.value !== bed.texture) splitBedMap.value = bed.texture
+  const invSize = 1 / Math.max(1e-3, bed.size)
+  const w = Math.max(1, bed.texture.image?.width ?? 1)
+  const halfTexel = 0.5 / w
+  if (
+    splitBedFrameVec.x !== invSize || splitBedFrameVec.y !== halfTexel
+    || splitBedFrameVec.z !== bed.reference || splitBedFrameVec.w !== w
+  ) {
+    splitBedFrameVec.set(invSize, halfTexel, bed.reference, w)
+  }
+}
+
 let splitSurfActiveVal = 0
 let swellMarginVal = SWELL_CULL_MARGIN
 let syncedSwellFrame = -1
@@ -221,45 +252,82 @@ const splitSurfPhase = splitSurfPhaseVecs.map((v) =>
   }),
 )
 
-function swellHeightNode(xz: N): N {
-  const h: N = float(0).toVar()
-  for (const u of swell) {
-    // Uniform guard skips inactive wave fan slots (~50% on steady sea).
-    If(u.w.greaterThan(0.0001), () => {
-      h.addAssign(u.w.mul(sin(u.x.mul(xz.x).add(u.y.mul(xz.y)).add(u.z))))
+// Pure typed TSL helpers (zero closed-over uniforms) keep the 10x swell and surf-break
+// evaluations emitted once per shader instead of JS-unrolled across every water-split caller (#151).
+const evalSwellSlotFn = Fn(([xz, u]: [N, N]) => {
+  const out = float(0).toVar()
+  // Uniform guard skips inactive wave fan slots (~50% on steady sea).
+  If(u.w.greaterThan(0.0001), () => {
+    out.assign(u.w.mul(sin(u.x.mul(xz.x).add(u.y.mul(xz.y)).add(u.z))))
+  })
+  return out
+}).setLayout({
+  name: 'waterSplitSwell',
+  type: 'float',
+  inputs: [
+    { name: 'xz', type: 'vec2' },
+    { name: 'u', type: 'vec4' },
+  ],
+})
+
+const evalSurfBreakSlotFn = Fn(([xz, surfWorld, geom, sPhase, sDir]: [N, N, N, N, N]) => {
+  const out = float(0).toVar()
+  If(sPhase.z.greaterThan(0.0001), () => {
+    const invTile = surfWorld.y
+    const tile = surfWorld.x
+    const rawDx = xz.x.sub(geom.x)
+    const rawDz = xz.y.sub(geom.y)
+    const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
+    const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
+    const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
+    const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
+    const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
+    If(r2.lessThan(1), () => {
+      const tM = float(1).sub(r2).toVar()
+      const mask = tM.mul(tM).mul(float(1).add(r2.mul(2)))
+      const theta = sDir.z.mul(along).add(sPhase.x).toVar()
+      const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
+      const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
+      const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
+      out.assign(sPhase.z.mul(mask).mul(sEnv).mul(wv))
     })
+  })
+  return out
+}).setLayout({
+  name: 'waterSplitSurf',
+  type: 'float',
+  inputs: [
+    { name: 'xz', type: 'vec2' },
+    { name: 'surfWorld', type: 'vec4' },
+    { name: 'geom', type: 'vec4' },
+    { name: 'sPhase', type: 'vec4' },
+    { name: 'sDir', type: 'vec4' },
+  ],
+})
+
+function swellHeightNode(xz: N, baseLevel: N): N {
+  let swellSum: N = evalSwellSlotFn(xz, swell[0])
+  for (let i = 1; i < swell.length; i++) {
+    swellSum = swellSum.add(evalSwellSlotFn(xz, swell[i]))
   }
+  const h: N = swellSum.toVar()
   If(splitSurfActive.greaterThan(0.5), () => {
-    const invTile = splitSurfWorld.y, tile = splitSurfWorld.x
-    for (let i = 0; i < MAX_SURF_BREAKS; i++) {
-      const geom = splitSurfGeom[i]
-      const sPhase = splitSurfPhase[i]
-      const sDir = splitSurfDir[i]
-      If(sPhase.z.greaterThan(0.0001), () => {
-        const rawDx = xz.x.sub(geom.x), rawDz = xz.y.sub(geom.y)
-        const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
-        const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
-        const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
-        const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
-        const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
-        If(r2.lessThan(1), () => {
-          const tM = float(1).sub(r2).toVar()
-          const mask = tM.mul(tM).mul(float(1).add(r2.mul(2)))
-          const theta = sDir.z.mul(along).add(sPhase.x).toVar()
-          const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
-          const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
-          const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
-          h.addAssign(sPhase.z.mul(mask).mul(sEnv).mul(wv))
-        })
-      })
-    }
+    const bedY = splitBedMap.sample(xz.mul(splitBedFrame.x).add(splitBedFrame.y.add(0.5))).level(float(0)).r.add(splitBedFrame.z)
+    const sShoal = smoothstep(0, 1, baseLevel.sub(bedY).sub(splitSurfWorld.z).mul(splitSurfWorld.w)).toVar()
+    If(sShoal.greaterThan(0.0001), () => {
+      let surfSum: N = evalSurfBreakSlotFn(xz, splitSurfWorld, splitSurfGeom[0], splitSurfPhase[0], splitSurfDir[0])
+      for (let i = 1; i < MAX_SURF_BREAKS; i++) {
+        surfSum = surfSum.add(evalSurfBreakSlotFn(xz, splitSurfWorld, splitSurfGeom[i], splitSurfPhase[i], splitSurfDir[i]))
+      }
+      h.addAssign(surfSum.mul(sShoal))
+    })
   })
   return h
 }
 
 /** Height of the sea's surface over (x, z) for a sea at rest height `level`: the deep-water swell. */
 export function seaSurfaceNode(xz: N, level: N): N {
-  return level.add(swellHeightNode(xz))
+  return Fn(() => level.add(swellHeightNode(xz, level)))()
 }
 
 const beyondSurfaceLiveFn = Fn(([pos]: [N]) => {
@@ -307,7 +375,7 @@ function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => voi
     // Skip the 10-sine swell evaluation when calm (sum <= 0.0001) or whenever pos.y is strictly outside
     // max swell + soft band: both beyondSurfaceNode and surfaceOffsetNode saturate to 0 or 1 beyond this margin.
     If(wantSwell.greaterThan(0.5).and(waterSplitSwellMarginNode.greaterThan(1.0001)).and(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode)), () => {
-      waveOffset.assign(swellHeightNode(vec2(pos.x, pos.z)))
+      waveOffset.assign(swellHeightNode(vec2(pos.x, pos.z), baseLevel))
     })
     body(baseLevel.add(waveOffset))
   })

@@ -63,7 +63,7 @@ export const COMET_CYCLE_SECONDS = 180
  * How often polar auroras appear during night skies (0 off, ~0.06 rare treat, 1 always active).
  * Driven from Weather params so most nights keep a quiet starfield while diagnostics can force it.
  */
-export { auroraFrequency } from '../../../shared/previewParams'
+export { auroraFrequency, sunDogFrequency } from '../../../shared/previewParams'
 
 /**
  * How often a rare comet drifts across the night sky (0 off, ~0.04 rare treat, 1 always active).

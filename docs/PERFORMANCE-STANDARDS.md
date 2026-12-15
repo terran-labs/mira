@@ -3,7 +3,7 @@
 Companion to `docs/ART-STYLE.md`: that guide says what a thing should look like, this one says
 what it may cost. Every agent adding or changing a mesh, material, effect or pass follows both.
 
-Last reviewed: 2026-12-04. How this document is kept true is in section 10.
+Last reviewed: 2026-12-13. How this document is kept true is in section 10.
 
 This document states only what has been measured, what the code enforces, and what the owner
 has decided. Each entry says which. Anything not yet settled is left out until it is. The
@@ -14,15 +14,20 @@ rules they point at.
 ## Reference devices, and what has not been measured
 
 - **Phone: Galaxy Z Fold8** (Snapdragon, Adreno 8xx, 120 Hz, 7.6 inch inner display), in
-  Chrome 158 and in the Mira app, at the clocks it sustains after a minute of play. Every phone
-  number in this document is from it (`docs/research/fold-frame-rate.md`, 3 to 4 December 2026).
+  Chrome 158 and in the Mira app, at the clocks it sustains after a minute of play. The Fold8
+  tables in sections 1 and 2 are from it (`docs/research/fold-frame-rate.md`, 3 to 4 December 2026).
+- **Phone: Pixel 11 Pro** (`grizzly`, Tensor G5 / PowerVR, 120 Hz), in `cc.mira.beta` WebView
+  and Android Chrome, measured across `v26.12.1300` through `v26.12.1304` (12 to 13 December 2026,
+  issues `#445`, `#408`, `#151`). Sustained High Auto: 59.3 fps with 0% sheds at 69.8% render scale
+  (`523x1170`); Open Ocean 57 to 68 fps, Underwater 64.1 fps, Volcanic 67 to 72 fps, Space Bases
+  68.3 fps. Cool cold entry `entryPrecompileMs` dropped below 5 s (4.84 s on `v26.12.1304` plus
+  the `#151` sub-5 s pack, 102 native WebGPU render pipelines before further particle and chimney
+  trimming).
 - **Desktop: not measured beyond noise.** The one desktop table (`tests/core/quality.md`, a
   shared and loaded Mac, 14 November 2026) found only the full resolution range above the
   spread between passes. A desktop claim needs a quiet machine and `tools/quality-frame-cost.mjs`
   or `tools/perf-baseline.mjs`.
 - **iPhone and WebKit: not measured.** Nothing here says what a frame costs there.
-- **A second Android device: not measured.** The thermal hold and drop statuses in section 3 are
-  this phone's.
 
 ## 1. What a frame has
 
@@ -132,13 +137,13 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `sky.atmoRaySteps` | 4 | 4 | 6 | 8 | 10 | 12 |
 | `sky.ionoLayers` | 0 | 0 | 4 | 6 | 8 | 8 |
 | `post.ao` | 0 | 0 | 0 | 0 | default | default |
-| `post.contact` | 0 | 0 | 0 | 0 | default | default |
+| `post.contact` | 0 | 0 | 0 | 0 | 0 | 0 |
 | `post.bloom` | 0 | 0 | 0 | default | default | default |
 | `post.temporal` | false | false | false | false | true | true |
 | `post.gi` | 0 | 0 | 0 | 0 | 0 | default |
 <!-- /generated:presets -->
 
-Round-planet day and night (`sky.orbitalTerminator`, issue #358, 5 December 2026; graduated to default 9 December 2026) adds no draw, pass, material or texture, and switching it in play builds no shader: every part of it sits behind one uniform test in shaders that are built either way (`src/world/sky/terminatorNodes.ts`). Off, each lit fragment pays that test in the sun light, the sky light, the shadow lookup and the fog. On, each lit fragment works out its place on the planet (a sine, a cosine and an inverse square root) three times, once each for the sun's direction, its colour and the sky light, and the fog once more; the sky's march reads a channel of the table it already samples; a cloud ray works out its light once; and the sun's look costs three noise lookups on sky pixels within a right angle of the sun. Its frame cost has not been measured on the reference phone or on desktop.
+Round-planet day and night (`sky.orbitalTerminator`, issue #358, 5 December 2026; graduated to default 9 December 2026) adds no draw, pass, material or texture, and switching it in play builds no shader: every part of it sits behind one uniform test in shaders that are built either way (`src/world/sky/terminatorNodes.ts`). Off, each lit fragment pays that test in the sun light, the sky light, the shadow lookup and the fog. On, each lit fragment works out its place on the planet (a sine, a cosine and an inverse square root) three times, once each for the sun's direction, its colour and the sky light, and the fog once more; the sky's march reads a channel of the table it already samples; a cloud ray works out its light once; and the sun's look costs three noise lookups on sky pixels within a right angle of the sun. The spread near the ground (`sky.terminatorScale`, issue #640, 12 December 2026) costs the surfaces nothing more: it divides the frame's 1 / R once a frame on the CPU. A cloud sample and each step of the sky's march add an arc cosine, a sine and a cosine while the spread is above 1, and the march's step also works out the step's sunlight in place of the table's channel (an arc cosine and an exponential). Cinematic and Ultra now pay the round-planet sun light like every other level: before #640 the contact-shadow pass made them skip it. Its frame cost has not been measured on the reference phone or on desktop.
 
 Orbital Sky Phase 2 (issue #387, 7 December 2026; graduated to default 9 December 2026). Shafts in the planet's air (`sky.limbShafts`; `src/world/sky/atmoNodes.ts`) run at High, Cinematic and Ultra and only with the planet's air on and the sun up. Each step of a sky ray under the cloud deck's height reads the terrain shade once and, under cloud, the weather map once: at most two more texture reads a step on sky pixels, 8 to 12 steps at those levels. Both are in the sky's own shader, which had two samplers and now has four; the ground's shader is untouched (the Volcanic ground at Ultra stays at 16 of 16). They are in the shader from the start behind a uniform, so the setting and the level build nothing. While on, the terrain shade is kept swept for the sun as the fog and the land shadow keep it. Neighbour planets and small moons (`sky.neighbourWorlds`) use the sky's existing eight body slots: no new draw, texture or pass, and at most eight discs where there were one. The space sun (`sky.spaceSun`) changes numbers in the sun's existing terms and adds one spike term within a right angle of the sun above the air. None of the three has been measured for frame cost.
 
@@ -162,13 +167,17 @@ Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleW
 
 Underwater focus is enabled from High upward. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
+Sea, river and still water keep distinct material builder cache keys so each surface gets its own mode and wave bindings (#638, 11 December 2026). The correction adds no draw pass. The matched WebGPU check on the release Mac reported one water shader module and pipeline before and after. Reference phone cost was not measured.
+
+The mobile water tier uses a lighter surface path for open sea, rivers and still inland water (#445 and #151, 13 December 2026). The mobile underwater path retains capillary ripples. Underwater vegetation and reefs cull by view and distance on mobile (#445, 13 December 2026).
+
 The wide underwater focus (`post.underwaterFocusWidth`, issue #501, 9 December 2026, `src/fx/post/underwaterFocusWidth.ts`) changes only the reduced picture's first pass away from a waterline: four colour and four depth reads a reduced texel in place of one and one at half resolution (Cinematic, Ultra), the same four and four at quarter resolution (High). Texture reads a screen pixel, counted from the shaders: 5 previously and 6.5 wide at half resolution, 3.1 either way at quarter resolution. This width is a uniform, so changing it builds nothing. The closer ramp (`post.underwaterFocusNear` 9 m and `post.underwaterFocusFar` 32 m, graduated from 14 m and 60 m) softens more of the frame, so the composite's one blurred read is taken on more pixels; it was already counted. The force-field canopy, nozzle glows, wings, tank field, zorb shells, thruster plumes, headlight beams and lamp glare now fade with the water between them and the camera (`src/world/water/glowSight.ts`): above water a fragment pays one uniform compare, under water one exponential and an inverse square root. The focus's guard round the watched vehicle is sized from the vehicle's mesh bounds (`src/fx/post/focusGuard.ts`, never smaller than the 3.6 m it replaced): a walk of the vehicle's visible meshes on the CPU twice a second while the focus is on, nothing on the GPU. Not measured on the reference phone or an idle desktop.
 
 The manta focus buffer (issue #564, 10 December 2026) draws the manta batch at half resolution during underwater focus when mantas are present. The focus shader then reads wing distance and coverage for pixels beyond its clear range. The color pass and its depth buffer keep their existing water ordering. The added cost has yet to be measured on the reference phone or an idle desktop.
 
 The reworked sun shafts (`post.shaftRework`, issue #360, 5 December 2026; graduated to default 9 December 2026; `src/fx/post/godRays.ts`) run wherever the shipped sun rays run in the post chain, Medium and up, and replace them in the graph; with the switch off the graph is the shipped one. They are one pass more and fewer samples. Shipped: a mask and one march at half the frame's resolution at Cinematic and Ultra and a quarter at Medium and High, 48 taps a pixel (24 at Medium and High), then one mask read and five march reads a screen pixel. Reworked: the same mask, then two radial blurs at a quarter of the frame's resolution at every level, 12 taps a pixel each (8 at Medium and High), then one mask read and four blur reads a screen pixel. In texels drawn, as a share of the frame: 0.375 against 0.5 at Cinematic and Ultra, and 0.1875 against 0.125 at Medium and High. In taps, as full frames of single reads: 1.5 against 12 at Cinematic and Ultra, and 1 against 1.5 at Medium and High. Both blur targets are half float (the shipped march target was 8 bit at twice the size on a side at Cinematic and Ultra). The three looks and every slider are uniforms and build nothing. All three passes sleep while the sun is out of view, as the shipped ones do, and also wherever there is no air in view (an airless world, space) or none the physical sun (`sky.sunLook` 4, issue #470, 8 December 2026) finds to light; the composite skips them on the same strength. The physical sun's halo, parhelic band and sundogs are a few exponentials and two arc cosines inside the sky's existing guarded sun block, each behind its own strength and angle test: no pass, no render target. The in-world composite no longer evaluates the three-octave streak pattern. Since issue #493 (10 December 2026) the mask writes a third channel, the emitter as if nothing stood in the way, and evaluates the emitter on every mask texel, terrain included (it skipped solid texels before): a sky direction and the emitter's square root, inverse square root and two guarded exponentials more on solid texels, at a quarter or a sixteenth of the frame's pixels. The two blurs carry three channels in the same texture reads. The composite adds no light any more: where the way to the sun is open (most of the sky) it stops at one subtraction and compare, and where it is shut, within 45 degrees of the sun, it takes a division and two smoothsteps in place of the old lift, warm light and shoulder. The cascade now always reaches at least 0.95 of the way to the sun (the same taps, spread over a longer way). Expected about the same or cheaper overall; not measured. The sky's cheap rays gain one uniform branch that picks the pattern; with the switch off it evaluates the shipped arithmetic. Its frame cost has not been measured on the reference phone or on an idle desktop.
 
-Volumetric fog (`post.volumetricFogSteps`, setting `post.volumetricFog`, issue #328, 5 December 2026) runs at Cinematic and Ultra only; below them the level gives it no steps and the post graph is the one without it. When it supplies the sunlight, it uses three passes at 0.3 of the frame's resolution (0.35 at Ultra): the march, 12 steps a pixel (16 at Ultra), and two 3x3 filters, plus a four-sample depth-aware read in the final pass. A step reads the terrain shade once, the fog bank map once where a bank lies (since issue #357, 5 December 2026, in sunlight as well as in shadow: sunlit bank mist glows), and one sun shadow cascade. The steps gather toward the camera (`post.volumetricFogNear`) at the same count. The three looks (`post.volumetricFogLook`) are uniforms: changing one builds nothing. It draws no shadow map of its own. The terrain shade (`src/world/weather/terrainShade.ts`) is a 256 by 256 four-channel half-float texture (512 KB) holding two sweeps (see the land shadow's glide below), swept on the main thread in stages when the light has moved its step, and only while volumetric fog, land shadows or orbital limb shafts use it. Its frame cost has not been measured on an idle machine or on the reference phone: the one desktop run (`tools/quality-frame-cost.mjs`, M2 Max, Chrome 158, 1280 by 720, 5 December 2026) was taken at a machine load of 7.6 to 26, where the GPU time of Cinematic and Ultra moved by -1.8 to +1.0 ms with the fog on, no more than levels that never draw it moved between the two runs.
+Volumetric fog (`post.volumetricFogSteps`, setting `post.volumetricFog`, issue #328, 5 December 2026) runs at Cinematic and Ultra only; below them the level gives it no steps and the post graph is the one without it. When it supplies the sunlight, it uses three passes at 0.3 of the frame's resolution (0.35 at Ultra): the march, 12 steps a pixel (16 at Ultra), and two 3x3 filters, plus a four-sample depth-aware read in the final pass. A step reads the terrain shade once, the fog bank map once where a bank lies (since issue #357, 5 December 2026, in sunlight as well as in shadow: sunlit bank mist glows), and one sun shadow cascade. The steps gather toward the camera (`post.volumetricFogNear`) at the same count. The three looks (`post.volumetricFogLook`) are uniforms: changing one builds nothing. It draws no shadow map of its own. The terrain shade (`src/world/weather/terrainShade.ts`) is a 256 by 256 four-channel half-float texture (512 KiB) holding two sweeps (see the land shadow's glide below), swept on the main thread in stages when the light has moved its step, and only while volumetric fog, land shadows or orbital limb shafts use it. Its frame cost has not been measured on an idle machine or on the reference phone: the one desktop run (`tools/quality-frame-cost.mjs`, M2 Max, Chrome 158, 1280 by 720, 5 December 2026) was taken at a machine load of 7.6 to 26, where the GPU time of Cinematic and Ultra moved by -1.8 to +1.0 ms with the fog on, no more than levels that never draw it moved between the two runs.
 
 Land shadows (`light.landShadow`, issue #357, 5 December 2026; graduated to default 9 December 2026) are on at Medium and above and off at Minimal and Low, which draw no sun shadows. Where on, every lit surface reads the terrain shade once (one bilinear four-channel half-float sample and two smoothsteps): the sun's shadow node takes the lesser of it and the cascades, and the hemisphere light's sky colour is scaled by the same read. The read is part of the light graph from the first time the setting is on in a page, and stays: that first time makes the sun's shadow node and the hemisphere light anew and rebuilds the lit materials behind the settings veil, as a change of `gfx.shadowQuality` does. After it, off is a uniform at 0, so a change between Low and Medium builds nothing for it; the cost is that a page which has had it on keeps the one read in its lit shaders at Minimal and Low, where its result is multiplied out (6 December 2026: making the lights anew at every crossing rebuilt every lit material, about 50 programs a crossing on WebGL 2 in desktop Chrome, some of them after the veil had lifted). A page that never has it on has it in no shader. The sea reads it at every level behind a uniform that is 0 while the setting is off, so the read is skipped. Each sweep also smooths two 256 by 256 fields on the main thread.
 
@@ -187,6 +196,15 @@ Baked cavity light on the land (`terrain.cavityAO`, issue #428, 8 December 2026;
 Wet shores and light through thin things (`terrain.wetShores` and `terrain.subsurfaceLook`, issues #429 and #430, 8 December 2026; graduated to default 9 December 2026; `src/world/terrain/surfaceLook.ts`) run at every level and add no texture, sampler, pass or noise sample. The wet band reuses the ground's own mid noise and is skipped by one uniform and a height test everywhere but the metre above a water sea, where it costs one per-channel power. The light is a lighting model on the terrain, tree and sea ice materials that adds, per direct light, two dot products and a few multiplies behind one uniform; with the preview off it adds nothing to the light. Both switch by a uniform: no shader build. In Chrome on the M2 Max (built bundle, 8 December 2026) 22 off and on pairs on four worlds, WebGPU and WebGL 2, built 0 shader modules, pipelines or programs between the two frames of a pair, with 0 page errors and 0 GL errors over 44 frames; at Ultra on Volcanic the most any one shader binds is what `main` binds (17 textures and 16 samplers in one WebGPU layout, 17 sampler uniforms in one WebGL 2 program, both stages together). They ship 1,075 bytes more JavaScript after gzip than the cavity light they are stacked on. Their frame cost has not been measured.
 
 Water's optics (`water.opticalLook`, issue #442, 8 December 2026; graduated to default 9 December 2026; `src/world/water/opticalLook.ts`) add no texture, sampler, pass or noise sample to the water. The crest light is one dot product, one normalise and a few multiplies, behind one uniform and three tests (the sun low, the surface seen from above, a crest), so it runs only on crests under a low sun. The body's colour with depth is one per-channel power on every water pixel seen from above, on every backend and level, with the preview on. The bed's colour loss is one per-channel exponential, only where the water already composites the bed itself (the refraction path). Both switch by a uniform: no shader build. They ship 721 bytes more JavaScript after gzip than `main` at `6649d4aaa` (`npm run build` of both, 8 December 2026). Their frame cost has not been measured.
+
+The path-based water optics (#631) reuse the existing colour and depth copies on eligible WebGPU paths. The surface reads the centre depth before bending the sample. The direct path uses the same absorption law with terrain depth and live vehicle bounds, without either copy. The change adds no pass, draw or render target.
+
+Fog continuity (#647, #652) uses the existing fog evaluation. The bank depth skips zero contributions and retains thin positive ones. Height haze bounds the haze-only veil, and the grazing weight confines foreground haze reduction to shallow sight lines.
+
+One atmosphere for land and every water (#631, 11 December 2026; `src/world/weather/atmosphere.ts`, `src/world/weather/fog.ts`): land, the sea, lakes, rivers and pools take the air between the camera and a point from one evaluation of the existing fog sums (height haze, aerial scattering, the Balanced horizon veil and the fog banks), as a per-channel transmit and in-scatter pair. Water applies it to its own surface once, and takes the same evaluation at the bed point out of the refracted scene, so air is counted once. The open-water horizon melt and the fog banks are terms inside that one evaluation: no texture, sampler or pass is added for them. The melt reads only the sea's height and the sight line, and fades out between 3 and 15 m above the sea on what stands there (`SEA_MELT_SHORE`). The fog banks apply in full on land and water alike. The full unified build has no frame-cost measurement. Four shared-air runs of `tools/quality-frame-cost.mjs` (Apple M2 Max, Chrome 158, 1280 by 720 at DPR 1, Alpine seed 4 at 23:00, 11 to 12 December 2026, beta v26.12.1104 against the shared-air branch at `9928381f2`, alternating builds) were each taken while the machine's load rose above its 12 cores (sampled peaks 29.3, 17.8, 15.5 and 12.6). The two beta runs at WebGPU Cinematic measured 22.5 and 14.9 ms total p50. In one pair WebGL 2 was slower with the change at every level (Cinematic 24.8 against 17.8 ms), and in the other it was not. This leaves the WebGL 2 cost unresolved. It has not been measured on the reference phone.
+
+The inland water level map (#631 audit row A7; `src/world/weather/waterLevelMap.ts`) stops the froxel volume's air where a sight line meets a lake, river or pool, as the sea's sphere stops it at the sea. It is one 512 by 512 single-channel half-float texture (512 KiB) on any tile, holding each cell's inland surface height or a sea or dry mark. Wet worlds build it from analytic water bodies in slices only when froxel fog is active. A covered world rebuild prepares it when that fog is already enabled. Raising quality later can start the build on demand. The post chain reads it once per pixel inside the froxel branch, normally at Cinematic and Ultra (#151, 13 December 2026). The build batches clock checks to avoid a timer call for each cell. On Swamp 7 (Apple M2 Max, Chrome 158, WebGPU, Ultra, 11 December 2026, machine load 17.9) the earlier build took 33.8 ms in 12 slices, the longest 3.3 ms. Before the per-4-cell clock check, one slice measured 17.7 ms (77.9 ms in total), because river rows cost far more than dry ones. The build has not been timed on the reference phone.
+
 
 Cloud look 2 (`post.cloudLook` 2, issue #384, 6 December 2026; graduated to default 9 December 2026) draws the low deck from two 3D textures baked once on the main thread when the first look 2 cloud graph is built, behind the entry cover or the settings veil: 64 cubed and 32 cubed RGBA8, 1,179,648 bytes of video memory together, kept for the life of the page (`src/fx/post/cloudAtlas.ts`). The bake took 32 ms warm and 58 ms cold in Node on an M2 Max; in Chrome 158 on the same machine at a load of 31 to 36 it took 61 to 329 ms (`performance.measure` entry `cloud-atlas-bake`). Each world also builds one 256 by 256 RGBA8 weather map with its terrain (`src/world/weather/weatherMap.ts`, entry `weather-map-build`): 5 to 94 ms in the same loaded runs. Neither has been timed on a quiet machine or on the reference phone. A march step reads the weather map once and the shape texture once, and the detail texture where cloud stands; a shadow tap reads the first two. Its frame cost against look 1 has not been measured: every desktop run was taken at a machine load of 17 to 52, where the numbers moved more between runs than between looks. It runs where the levels draw volumetric clouds, High and above.
 
@@ -217,14 +235,18 @@ On 8 December 2026, native Chrome on the M2 Max drew both Ultra Volcanic sky fra
 
 Cliff geology (`terrain.cliffGeology`, issue #448, 8 December 2026; graduated to default 9 December 2026; `src/world/terrain/cliffGeology.ts`) adds no texture, sampler, draw or pass to the ground, and no noise call: its beds are sines of the position and the slow noise the colour already computes, and its grain is the three close octaves the normal already computed. `terrain.cliffGeologyDetail` sets what a level draws (desktop draws beds at Medium and full detail from High, while phones and tablets draw none through Medium, beds at High and full detail from Cinematic); it is a uniform, so a change builds nothing. Every part is skipped past 320 m, off rock, and where a bed is under two pixels thick. Its frame cost has not been measured.
 
+Cloud history over open sky (issue #709, 15 December 2026; `src/fx/post/cloudTemporal.ts`) adds no draw, pass, render target, texture or sampler. Its two settings (`post.cloudSkyHistory`, `post.cloudFreshSmooth`) are uniforms, so switching them builds nothing. In the history resolve, which runs at the cloud volume's resolution and only where cloud is near, each pixel adds one depth comparison against the far plane and one four-channel mix. Neither is in the shed graph, which has no history. Measured on 15 December 2026 (`tools/quality-frame-cost.mjs` with `MIRA_FRAME_COST_SKY=1`, Chrome 159, Apple M2 Max, 1280x720, Alpine seed 4, sampled load 4.4 to 9.4): native GPU span p50 at High, Cinematic and Ultra moved by -1.8 to -0.06 ms on WebGPU and -1.2 to -0.2 ms on WebGL 2 against both settings at 0, inside the run-to-run spread (Minimal, which draws no cloud volume, moved 1.3 ms between the runs). No cost was measurable. Not measured on the reference phone.
+
 When the governor sheds every post effect on a level that draws the cloud volume, the volume stays (issue #433, 8 December 2026): a quarter resolution, twelve steps, no temporal pass and no full-resolution high layers, in the shed graph the level already prepares. Inside cloud the march stops at 2 percent transmission, leaves out the far shadow tap where under a quarter of the light still reaches the eye, and uses one tap in the thinnest wisps. Its frame cost, in cloud and out, has not been measured: the attempt on 8 December 2026 ran beside other lanes' jobs and read 60 to 85 ms a frame on both the old build and the new.
 
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
+Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).
+
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
 - The governor never sheds resolution below a pixel ratio of 0.8 (`MOBILE_RESOLUTION_FLOOR`), and Mobile Minimal starts there. Pixel ratios are in CSS pixels: the shared axis's floor of 0.6 is about a fifth of a phone panel each way. Below the floor a phone drops a level.
-- A level drop the governor takes on frame times gives back up to two rungs of resolution (`LEVEL_DROP_RESTORE`), never the post budget. A thermal drop and a drop the player asks for keep what was shed, as before.
+- A level drop the governor takes on frame times gives back up to two rungs of resolution (`LEVEL_DROP_RESTORE`), never the post budget. When the lower level starts at the terrain radius already reduced under pressure, only output resolution can recover on the second step. On high-DPR manual resolution with post effects shed, recovery restores internal TAAU sharpness before re-enabling post effects; while warm, mobile levels hold reduced terrain radius and continue recovering sharpness and resolution toward base. A thermal drop and a drop the player asks for keep what was shed, as before.
 - Recovery follows `MOBILE_RECOVERY`: a window counts as headroom when 93% of its frames are on time (95% elsewhere); headroom leaks away through a window that is neither clean nor slow and is lost only to a slow one; a resolution rung comes back after 6 s of headroom (10 s elsewhere); and a rung climb that keeps failing waits at most 4 times that (32 times elsewhere). A level climb keeps the shared rules.
 - Mobile High draws no shafts in the planet's air (`sky.limbShafts`), and Mobile Medium draws no land shadows (`light.landShadow`) and no sun rays (`post.shafts`), so each level down sheds real work.
 - None of these has been measured on a phone yet. The desktop profile's ladder, timings and presets are unchanged.
@@ -303,6 +325,10 @@ also controls the width of this blend and the
 largest permitted outer cell. Setting a cap extends the outer grid at its final spacing
 to the world's wrap boundary. The shipped clipmap setting uses a radius of 32 with no cap.
 
+The orbital outline ease (#607) lowers relief on distant land toward the sphere in the
+existing terrain draw. Static scenery and the terrain shadow ceiling follow the same
+drawn height. Local ground and physics retain their own heights.
+
 <!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Radius (cells) | Reach at 2 m spacing | Centre triangles | Triangles per surrounding ring |
 |---:|---:|---:|---:|
@@ -328,9 +354,20 @@ clamped cells at the wrap boundary.
 Grotto mushrooms bend in the existing instanced material at every level of detail. The
 instance matrix supplies the tip direction and the existing vertex buffer carries the neck
 height. A hit adds no vertex buffers, draw calls or material variants. With the spring
-upgrade enabled, every drawn size uses the nearby spring system, including elders. The contact profile is shared by plants of the same seed, formation and shape
-variant. Its cap samples come from the lightest drawn mesh. Changing draw detail leaves
-that profile in place. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
+upgrade enabled, every drawn size uses the nearby spring system, including elders. The contact
+profile is shared by plants of the same seed, formation and shape variant. Cap pieces use samples
+from the finest drawn mesh (#625). Their convex faces are prepared with the world, and a sphere
+check skips individual cap contact queries when the chassis is out of reach. Changing draw detail
+leaves the contact profile in place. See `Grottos.ts` and `mushroomContact.ts` (#388, #625).
+
+Cavern fill (#602) adds one vertex attribute to the existing cave rock geometry and uses its
+existing draw. With the fill enabled, the game updates the direct-sun share for at most one
+nearby cavern per frame, and measures again only after the sun has moved by a degree
+(`Caverns.setSun`, `sunReach.ts`).
+
+During play, caverns prepare their far meshes with the world and build their near meshes and
+colliders when the camera or a moving body approaches. Calls without a camera build eagerly
+(`#151`, 13 December 2026; `Caverns.ts`).
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
@@ -390,7 +427,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   destination's actual rendering layout. Since 9 December 2026 (`src/vehicles/swap.ts`),
   covered entry warms only default shader-covering config 0 per vehicle kind (plus the
   player's active non-zero config), because
-  alternate in-game builds reuse config 0's exact shaders and materials. Independent player
+  alternate in-game builds reuse config 0's exact shaders and materials. For wheel seating
+  (#592), covered entry also prepares the alternate tyres' contact hulls from the wheel
+  meshes alone. Full-detail seating uses those hulls in place of a whole-tyre vertex scan.
+  Independent player
   vehicles, bot models, gear
   registrations and shield materials share a covered draw. A change of gear or detail on
   the same model gets a separate draw. Each look's own material must submit before its
@@ -420,6 +460,44 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   Cyber selection is gated to authenticated admins, with remote visibility in shared rooms.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
+- **PowerVR Tensor G5 mobile shader and culling rules (13 December 2026, `#445`, `#151`):**
+  - Mobile water uses a unified ~43 KB compile-time `f16` `MeshBasicNodeMaterial` tier
+    (`src/world/water/mobileSea.ts`) across `'sea'`, `'river'`, and `'still'` modes instead of
+    the ~126 KB desktop `MeshStandardNodeMaterial`. Keep existing `If(...)` CFG boundaries in
+    `src/world/water/surface.ts` intact so PowerVR LLVM does not hit a register-chunk occupancy
+    cliff (`tests/water/mobile-sea-tier.test.ts`).
+  - Underwater cameras keep frustum culling enabled, cap underwater draw distance to Beer-Lambert
+    extinction from `water.clarity`, halve mobile kelp full-detail reach, and disable mobile CSM
+    `receiveShadow` on swaying seabed flora, benthic reefs, and hydrothermal chimneys
+    (`SeabedLife.ts`, `BenthicReef.ts`, `thermalVents.ts`; held by `tests/world/seabed-life.test.ts`
+    and `tests/world/benthic.test.ts`).
+  - On 120 Hz Android displays, `FramePacer` uses integer vsync-divider pacing driven by rAF
+    timestamps (`src/core/Game.ts`), `MiraNative.thermalHeadroom` caches finite readings for 11 s
+    to stay clear of Android's 10 s OS rate limit (`src/core/thermal.ts`), and High Auto recovers
+    render sharpness once frame headroom returns (`src/core/quality.ts`).
+- **Zero-stall Auto downgrade latches (13 December 2026, `#408`):** WebGPU base post stays in
+  `LinearSRGBColorSpace` and single-sample (`samples: 0`), headlights stay attached once enabled
+  in a session (zeroing intensity when muted), and uncovered Auto drops preserve compiled CSM
+  cascade counts and already-warmed `gfx.vehicleShading` tiers (`PostChain.ts`, `Environment.ts`,
+  `quality.ts`, `vehicles/effects/index.ts`; WebGL 2 covered builds down to 25; held by
+  `tests/core/auto-drop-zero-stall.test.ts`).
+- **Cold-entry pipeline hygiene (13 December 2026, `#151`):** the playable fleet keeps zero
+  opaque `DoubleSide` showroom materials (closed `FrontSide` shells on `GeckoDriver` cape and
+  `NextJet` petals), unifies `tyre4`, pools additive
+  and unfogged `ParticleBatch` `SpriteNodeMaterial`s (`ParticleBatch.ts`, `sprites.ts`), gates
+  non-admin entry warming on `isVehicleSelectable`, warms the `preTarget` post graph on an empty
+  scene, and dispatches primary visible world then near fleet ahead of hidden secondary FX so Dawn
+  compiles the tail in parallel (`0` late Ride or swap pipelines, `< 5 s` cool `entryPrecompileMs`
+  on Pixel 11 Pro).
+  Wave 14 binds the showroom environment before its first draw and opts selected effects,
+  underwater meshes and vehicle materials into a lighter
+  air path. Horizon terrain, caves, monuments and Space Bases retain the full fog evaluation.
+  Cave rock rebuilds for the active biome, while persistent ground helpers retain all biome paths
+  (#151, 13 December 2026).
+- **Ride hull fade (#653, 13 December 2026):** At full opacity the hull stays in the world pass.
+  During a fade, the local hull uses its existing opaque materials in a separate colour and depth
+  target. `rideHullOverlay.ts` composites that layer once and reads the hull mask to trace its outer
+  contour. This replaces the mesh wireframe draw. The reference phone cost has not been measured.
 
 ## 7. Bytes shipped and the first frame
 
@@ -451,6 +529,12 @@ on the Fold8 at High the synchronous build of 165 draws' pipelines held the GPU 
 (startup phase "frame 1 render end to GPU work done"), during which it presented nothing and the
 lobby stood frozen for about 16 s after it appeared (4 December 2026, `window.miraStartup`).
 The WebGL 2 path has no asynchronous request and draws as before.
+
+Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
+
+The next cold entry update defers helper passes through covered pipeline discovery and skips shader branches and vehicle warm paths the selected level does not use (#151, 13 December 2026).
+
+Room connection can overlap the descent after Play, including the return to the same planet. The lobby leaves the room socket closed until Play (#151, 13 December 2026).
 
 ## 8. Measuring
 

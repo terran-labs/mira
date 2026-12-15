@@ -3,29 +3,123 @@ import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraWeaponForce,
-  mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, sceneryStemStrength,
+  mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, mushroomWheelGive, sceneryStemStrength,
 } from '../../../shared/previewParams'
 import {
-  bendMushroomColliders, mushroomBentPoint, mushroomColliders, mushroomResistance,
-  mushroomRestPoint, smallMushroom, type MushroomContact,
+  MUSHROOM_CAP_COLLIDER, bendMushroomColliders, mushroomBentPoint, mushroomCapColliders, mushroomColliders, mushroomResistance,
+  mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
+import { bendChainColliders, chainColliders, plantChainYield, type PlantChain } from './plantChain'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
+
+/** A wheel or track pod as a vehicle reports it (`Vehicle.getWaterWheels`): hub in the body's frame and radius. */
+export interface FloraWheel { x: number; y: number; z: number; radius: number }
+/** The wheels of the vehicle that owns `body`, or none: how a cap feels the wheels resting on it (issue 625). */
+export type FloraWheels = (body: RAPIER.RigidBody) => readonly FloraWheel[] | undefined
 
 export interface FloraPlant {
   x: number; y: number; z: number; yaw: number; radius: number
   mushroom?: MushroomContact
+  /** A plant cut into jointed bands from its own shape (plantChain.ts, issue 710). */
+  chain?: PlantChain
+  /** Metres from a vehicle, level, inside which it has a body; 65 when not given. A dense stand keeps it near. */
+  wake?: number
   shapes(): RAPIER.ColliderDesc[]
-  draw(tilt: THREE.Quaternion): void
+  /** Pose the drawing: its tilt about the root, and the same as a lean (x, z radians) for a drawing that bends itself. */
+  draw(tilt: THREE.Quaternion, lean?: Readonly<{ x: number; z: number }>): void
   visible(): boolean
 }
 interface Active {
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
+  chain?: PlantChain
+  /** Seconds a solid chain has been held at its bend limit by a body still touching it. */
+  pressed: number
+  /** Its bend at the last press, radians, to see whether it is still going over. */
+  lastBend: number
+  /** Given way: the lean it is held at, away from the body in it (its limit, along the push). */
+  holdX: number; holdZ: number
+  /** A solid chain given way to a vehicle that pushed it as far as it bends: held over at its limit (issue 710). */
+  yielding: boolean
+  /** The curve its bent points follow: the mushroom's, or a chain's over its whole height. */
+  curve?: MushroomContact
+  /** A mushroom's cap: its pieces' bounding sphere and the index after its last piece. */
+  cap?: { bounds: CapBounds; end: number }
 }
 const MAX_LEAN_VEL = 18
+const NO_LEAN = Object.freeze({ x: 0, z: 0 })
+/** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
+const WHEEL_SLACK = 0.08
+const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3(), down = new THREE.Vector3(), capPoint = new THREE.Vector3()
+
+/** The cone, about the vehicle's down axis and about gravity, inside which the cap must lie from a hub (cos 45°). */
+const UNDER_WHEEL_COS = Math.SQRT1_2
+const capWorld = new THREE.Vector3(), capPose = new THREE.Quaternion()
+
+/**
+ * A chassis collider's bounding radius about its origin. Sizes are read live from the collider, as
+ * a Zorb grows its ball in place (`setRadius`); a hull's radius is kept per shape object, which
+ * `setShape` replaces. Infinity, never skipping, for a shape it does not know.
+ */
+const hullRadii = new WeakMap<RAPIER.Shape, number>()
+function chassisRadius(col: RAPIER.Collider): number {
+  switch (col.shapeType()) {
+    case RAPIER.ShapeType.Ball: return col.radius()
+    case RAPIER.ShapeType.Cuboid: case RAPIER.ShapeType.RoundCuboid: {
+      const he = col.halfExtents()
+      return he ? Math.hypot(he.x, he.y, he.z) + (col.shapeType() === RAPIER.ShapeType.RoundCuboid ? col.roundRadius() : 0) : Infinity
+    }
+    case RAPIER.ShapeType.Capsule: return col.halfHeight() + col.radius()
+    case RAPIER.ShapeType.Cylinder: case RAPIER.ShapeType.Cone: return Math.hypot(col.halfHeight(), col.radius())
+    case RAPIER.ShapeType.RoundCylinder: case RAPIER.ShapeType.RoundCone: return Math.hypot(col.halfHeight(), col.radius()) + col.roundRadius()
+    case RAPIER.ShapeType.ConvexPolyhedron: case RAPIER.ShapeType.RoundConvexPolyhedron: {
+      const shape = col.shape
+      let r = hullRadii.get(shape)
+      if (r === undefined) {
+        const v = (shape as RAPIER.ConvexPolyhedron).vertices
+        r = 0
+        if (v) for (let i = 0; i < v.length; i += 3) r = Math.max(r, Math.hypot(v[i], v[i + 1], v[i + 2]))
+        else r = Infinity
+        r += (shape as RAPIER.RoundConvexPolyhedron).borderRadius ?? 0
+        hullRadii.set(shape, r)
+      }
+      return r
+    }
+    default: return Infinity
+  }
+}
+
+/**
+ * Whether one cap piece lies under a wheel the way its suspension ray meets the ground: the
+ * nearest point of the piece is within the wheel's reach and below the hub, within 45°, both along
+ * the vehicle's `down` axis (unit, world frame) and along gravity. A wheel pressed against the
+ * rim's side or caught under the lip is beside or below the cap, carries none of the vehicle's
+ * weight onto it, and must not tip it (issue 625: an Omega nosed against a rim held the cap tilted
+ * toward it). Writes the point to `out`.
+ */
+export function capUnderWheel(col: RAPIER.Collider, hub: THREE.Vector3, down: THREE.Vector3, radius: number, out: THREE.Vector3): boolean {
+  const proj = col.projectPoint(hub, false)
+  if (!proj) return false
+  const p = proj.point
+  const dx = p.x - hub.x, dy = p.y - hub.y, dz = p.z - hub.z
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  const touch = radius + WHEEL_SLACK
+  if (!proj.isInside && dist > touch) return false
+  out.set(p.x, p.y, p.z)
+  if (dist < 1e-3) return true
+  // Outside, the cap's surface is below the hub. Inside, the hub has sunk into the cap from above,
+  // so the nearest way out is up.
+  const sign = proj.isInside ? -1 : 1
+  const along = sign * (dx * down.x + dy * down.y + dz * down.z) / dist
+  // The cap must also be below the hub in the world: a vehicle stood on its tail with its belly to
+  // the cap has the rim "under" its wheels by its own axis, yet puts no weight on it (round 4: an
+  // Omega nose-up against a rim held the cap tipped, and the tipped rim pinned its nose).
+  const fall = -sign * dy / dist
+  return along >= UNDER_WHEEL_COS && fall >= UNDER_WHEEL_COS
+}
 const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion(), invTilt = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
@@ -67,13 +161,14 @@ export class SpringFlora {
   }
 
   private inertiaOf(entry: Active): number {
+    if (entry.chain) return entry.chain.resistance
     if (!entry.mushroom) return 1
     const res = mushroomResistance(entry.mushroom, mushroomSpringResistance.value)
     return Math.pow(res, 0.85)
   }
 
   private heightOf(entry: Active): number {
-    return entry.mushroom ? entry.mushroom.height : Math.max(1.5, entry.plant.radius * 0.65)
+    return entry.mushroom ? entry.mushroom.height : entry.chain ? entry.chain.height : Math.max(1.5, entry.plant.radius * 0.65)
   }
 
   private addLeanVel(lean: Lean, dvx: number, dvz: number): void {
@@ -140,8 +235,8 @@ export class SpringFlora {
     if (size > 0 && (rz > half || rz < -half)) rz = wrapDelta(entry.z, worldPoint.z, size)
     const ry = worldPoint.y - entry.plant.y
     const angle = setTiltQuat(entry.lean, tilt)
-    if (entry.mushroom) {
-      mushroomRestPoint(entry.mushroom, entry.lean.x, entry.lean.z, angle, { x: rx, y: ry, z: rz }, outLocal)
+    if (entry.curve) {
+      mushroomRestPoint(entry.curve, entry.lean.x, entry.lean.z, angle, { x: rx, y: ry, z: rz }, outLocal)
     } else if (angle > 1e-6) {
       invTilt.copy(tilt).invert()
       anchorScratch.set(rx, ry, rz).applyQuaternion(invTilt)
@@ -159,8 +254,8 @@ export class SpringFlora {
     const entry = this.byHandle.get(bodyHandle)
     if (!entry) return false
     const angle = setTiltQuat(entry.lean, tilt)
-    if (entry.mushroom) {
-      mushroomBentPoint(entry.mushroom, entry.lean.x, entry.lean.z, angle, localOffset, outWorld)
+    if (entry.curve) {
+      mushroomBentPoint(entry.curve, entry.lean.x, entry.lean.z, angle, localOffset, outWorld)
     } else if (angle > 1e-6) {
       outWorld.set(localOffset.x, localOffset.y, localOffset.z).applyQuaternion(tilt)
     } else {
@@ -263,7 +358,7 @@ export class SpringFlora {
       const entry = list[k]
       const localY = entry.mushroom ? entry.mushroom.neckHeight + (entry.mushroom.height - entry.mushroom.neckHeight) * 0.45 : this.heightOf(entry) * 0.6
       const angle = setTiltQuat(entry.lean, tilt)
-      if (entry.mushroom) mushroomBentPoint(entry.mushroom, entry.lean.x, entry.lean.z, angle, { x: 0, y: localY, z: 0 }, anchorScratch)
+      if (entry.curve) mushroomBentPoint(entry.curve, entry.lean.x, entry.lean.z, angle, { x: 0, y: localY, z: 0 }, anchorScratch)
       else anchorScratch.set(0, localY, 0).applyQuaternion(tilt)
       const wx = entry.x + anchorScratch.x
       const wy = entry.plant.y + anchorScratch.y
@@ -298,29 +393,69 @@ export class SpringFlora {
     }
   }
 
-  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
-    if (!this.hasPlants && this.activeList.length === 0) return
-    const p = body.translation(pos)
-    const px = p.x, py = p.y, pz = p.z
+  /**
+   * How many of `wheels` (in `body`'s frame) touch the cap of `entry`, writing the mean contact
+   * point to `out`. Each hub is projected onto the cap's pieces; a hub within its radius of one
+   * (plus a little for the suspension ray) stands on it. A cheap distance check from the cap's
+   * centre comes first, so wheels nowhere near the cap cost one subtraction each.
+   */
+  private wheelsOnCap(entry: Active, body: RAPIER.RigidBody, wheels: readonly FloraWheel[], out: THREE.Vector3): number {
+    const m = entry.mushroom!
+    const first = entry.colliders[MUSHROOM_CAP_COLLIDER]
+    if (!first || !first.isValid()) return 0
+    const c = first.translation()
+    capCentre.set(c.x, c.y, c.z)
+    const capReach = m.cap * 1.25 + (m.height - m.neckHeight)
+    const t = body.translation(), r = body.rotation()
+    bodyPose.set(r.x, r.y, r.z, r.w)
+    let count = 0
+    out.set(0, 0, 0)
+    const pieces = mushroomCapColliders(entry.hinge, m)
+    for (let w = 0; w < wheels.length; w++) {
+      const wheel = wheels[w]
+      hub.set(wheel.x, wheel.y, wheel.z).applyQuaternion(bodyPose)
+      hub.x += t.x; hub.y += t.y; hub.z += t.z
+      const reach = capReach + wheel.radius
+      if (hub.distanceToSquared(capCentre) > reach * reach) continue
+      down.set(0, -1, 0).applyQuaternion(bodyPose)
+      for (let j = 0; j < pieces; j++) {
+        if (!capUnderWheel(entry.colliders[MUSHROOM_CAP_COLLIDER + j], hub, down, wheel.radius, capPoint)) continue
+        out.x += capPoint.x; out.y += capPoint.y; out.z += capPoint.z
+        count++
+        break
+      }
+    }
+    if (count) out.multiplyScalar(1 / count)
+    return count
+  }
+
+  /** Give a body to every plant within its wake of (px, py, pz). `own`: the player's body, which wakes every kind. */
+  private wakeNear(px: number, py: number, pz: number, own: boolean): void {
     const size = this.size, half = this.halfSize
     const cands = this.index.candidates(px, pz)
     for (let c = 0; c < cands.length; c++) {
       const plant = cands[c]
+      // Another vehicle wakes only a plant that keeps a near wake (a chain), and only one asleep:
+      // a woken plant stays where the player's own image of it is.
+      if (!own && (plant.wake === undefined || this.active.has(plant))) continue
       if (Math.abs(py - plant.y) > 65) continue
       const rx = plant.x - px, rz = plant.z - pz
       const x = rx >= -half && rx <= half ? plant.x : nearestImage(plant.x, px, size)
       const z = rz >= -half && rz <= half ? plant.z : nearestImage(plant.z, pz, size)
       const dx = px - x, dz = pz - z
-      if (dx * dx + dz * dz > 4225 || !plant.visible()) continue
+      const wake = plant.wake ?? 65
+      if (dx * dx + dz * dz > wake * wake || !plant.visible()) continue
       const existing = this.active.get(plant)
       const mushroom = mushroomSpringUpgrade.value ? plant.mushroom : undefined
-      if (existing && existing.x === x && existing.z === z && existing.mushroom === mushroom) continue
+      const chain = mushroom ? undefined : plant.chain
+      if (existing && existing.x === x && existing.z === z && existing.mushroom === mushroom && existing.chain === chain) continue
       if (existing) this.remove(existing)
-      const halfYaw = mushroom ? 0 : plant.yaw * 0.5
+      // A mushroom's or chain's pieces carry their own yaw; a plain shape turns with its hinge.
+      const halfYaw = mushroom || chain ? 0 : plant.yaw * 0.5
       const yawSin = Math.sin(halfYaw), yawCos = Math.cos(halfYaw)
       const hinge = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
         .setTranslation(x, plant.y, z).setRotation(rotation.set(0, yawSin, 0, yawCos)))
-      const shapes = mushroom ? mushroomColliders(mushroom) : plant.shapes()
+      const shapes = mushroom ? mushroomColliders(mushroom) : chain ? chainColliders(chain) : plant.shapes()
       const colliders: RAPIER.Collider[] = new Array(shapes.length)
       for (let s = 0; s < shapes.length; s++) {
         colliders[s] = this.world.createCollider(shapes[s].setFriction(0.45)
@@ -328,11 +463,29 @@ export class SpringFlora {
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
-        touchingBodies: new Set(), mushroom, popArmed: true,
+        touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, lastBend: 0, holdX: 0, holdZ: 0, yielding: false,
+        curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
+        cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
       this.active.set(plant, entry)
       this.byHandle.set(hinge.handle, entry)
       this.activeList.push(entry)
+    }
+  }
+
+  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels) {
+    if (!this.hasPlants && this.activeList.length === 0) return
+    const p = body.translation(pos)
+    const px = p.x, py = p.y, pz = p.z
+    const size = this.size, half = this.halfSize
+    this.wakeNear(px, py, pz, true)
+    // Bots and other players wake the plants they reach too (issue 710): a coral a bot meets far
+    // from the player is as solid to it as one by the player.
+    if (extraBodies) for (let i = 0; i < extraBodies.length; i++) {
+      const b = extraBodies[i]
+      if (!b.isValid()) continue
+      const t = b.translation(pos)
+      if (Number.isFinite(t.x + t.y + t.z)) this.wakeNear(t.x, t.y, t.z, false)
     }
     const list = this.activeList
     if (list.length === 0) return
@@ -341,9 +494,22 @@ export class SpringFlora {
     for (let k = list.length - 1; k >= 0; k--) {
       const entry = list[k]
       const dx = px - entry.x, dz = pz - entry.z
-      if (dx * dx + dz * dz > 4225 || Math.abs(py - entry.plant.y) > 65 || !entry.plant.visible()) {
-        this.removeAt(k)
+      // A little past where it woke, so a vehicle on the edge does not wake and drop it every step.
+      const keep = (entry.plant.wake ?? 60) + 5
+      let near = dx * dx + dz * dz <= keep * keep && Math.abs(py - entry.plant.y) <= 65
+      if (!near && entry.plant.wake !== undefined && extraBodies) {
+        for (let i = 0; i < extraBodies.length && !near; i++) {
+          const b = extraBodies[i]
+          if (!b.isValid()) continue
+          const t = b.translation(pos)
+          let ex = t.x - entry.x
+          if (size > 0 && (ex > half || ex < -half)) ex = wrapDelta(entry.x, t.x, size)
+          let ez = t.z - entry.z
+          if (size > 0 && (ez > half || ez < -half)) ez = wrapDelta(entry.z, t.z, size)
+          near = ex * ex + ez * ez <= keep * keep && Math.abs(t.y - entry.plant.y) <= 65
+        }
       }
+      if (!near || !entry.plant.visible()) this.removeAt(k)
     }
     if (list.length === 0) return
 
@@ -361,18 +527,22 @@ export class SpringFlora {
       let speed3 = -1
       let chassisReady = false
       let bodyMass = -1
+      const give = wheelsOf ? mushroomWheelGive.value : 0
+      const wheels = give > 0 ? wheelsOf!(b) : undefined
       for (let k = 0; k < list.length; k++) {
         const entry = list[k]
-        const { plant, lean, mushroom } = entry
+        const { plant, lean, mushroom, chain } = entry
         const soft = Boolean(mushroom && smallMushroom(mushroom))
+        // Solid stems take the approach and a brush; a sensor stalk takes the whole push.
+        const firm = Boolean((mushroom && !soft) || (chain && !chain.soft))
         let dx = bpx - entry.x
         if (size > 0 && (dx > half || dx < -half)) dx = wrapDelta(entry.x, bpx, size)
         let dz = bpz - entry.z
         if (size > 0 && (dz > half || dz < -half)) dz = wrapDelta(entry.z, bpz, size)
         const d2 = dx * dx + dz * dz
-        let touching = false
+        let touching = false, chassisTouch = false, wheelCount = 0
         if (speed3 < 0) speed3 = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-        const sweep = mushroom ? speed3 * dt : 0
+        const sweep = mushroom || chain ? speed3 * dt : 0
         const reach = plant.radius + 8 + sweep
         if (d2 < reach * reach) {
           if (!chassisReady) {
@@ -386,9 +556,30 @@ export class SpringFlora {
           }
           const plantColliders = entry.colliders
           const pcLen = plantColliders.length
+          // A cap is many pieces (issue 625). Query them only for a chassis collider whose bounding
+          // sphere reaches the cap's; the stem's capsules are always queried, as before.
+          const cap = entry.cap
+          let capStart = pcLen, capEnd = pcLen, capReachR = 0
+          if (cap) {
+            const first = plantColliders[MUSHROOM_CAP_COLLIDER]
+            if (first && first.isValid()) {
+              capStart = MUSHROOM_CAP_COLLIDER; capEnd = Math.min(pcLen, cap.end)
+              const ct = first.translation(), cr = first.rotation()
+              capWorld.set(cap.bounds.x, cap.bounds.y, cap.bounds.z).applyQuaternion(capPose.set(cr.x, cr.y, cr.z, cr.w))
+              capWorld.x += ct.x; capWorld.y += ct.y; capWorld.z += ct.z
+              capReachR = cap.bounds.r + Math.max(0.12, sweep) + 0.05
+            }
+          }
           for (let i = 0; i < chassisScratch.length && !touching; i++) {
             const chassis = chassisScratch[i]
+            let skipCap = false
+            if (capEnd > capStart) {
+              const t = chassis.translation(), reachR = capReachR + chassisRadius(chassis)
+              const ex = t.x - capWorld.x, ey = t.y - capWorld.y, ez = t.z - capWorld.z
+              skipCap = ex * ex + ey * ey + ez * ez > reachR * reachR
+            }
             for (let j = 0; j < pcLen; j++) {
+              if (skipCap && j >= capStart && j < capEnd) continue
               const col = plantColliders[j]
               if (!chassis.contactCollider(col, Math.max(0.12, sweep), hit)) continue
               if (hit.distance > 0.12) {
@@ -404,8 +595,38 @@ export class SpringFlora {
               break
             }
           }
+          chassisTouch = touching
+          // Wheels on the cap (issue 625): a wheel's suspension ray stands on a solid cap without
+          // the chassis touching it, so ask the vehicle's own wheels. Their contact is the same
+          // contact as the chassis's: whichever comes first starts it, and the other adds nothing.
+          // A young cap is a sensor: wheels pass through it and its pop answers the chassis alone.
+          if (wheels && wheels.length && mushroom && !soft) {
+            wheelCount = this.wheelsOnCap(entry, b, wheels, wheelPoint)
+            if (wheelCount && !touching) {
+              touching = true
+              hit.point1.x = wheelPoint.x; hit.point1.y = wheelPoint.y; hit.point1.z = wheelPoint.z
+            }
+          }
         }
         const wasTouching = entry.touchingBodies.has(handle)
+        if (wheelCount && !soft) {
+          // Weight and landing on the cap's off-centre side tip it that way. The lever is the
+          // contact's reach from the cap's axis as a share of the cap's radius.
+          const ox = wheelPoint.x - capCentre.x, oz = wheelPoint.z - capCentre.z
+          const reach = Math.sqrt(ox * ox + oz * oz)
+          if (reach > 0.05) {
+            if (bodyMass < 0) bodyMass = b.mass()
+            const lever = Math.min(1.2, reach / Math.max(0.5, mushroom!.cap))
+            const massScale = Math.pow(Math.max(10, bodyMass) / 30, 0.3)
+            const k = give * massScale * lever / (this.inertiaOf(entry) * reach)
+            // Each wheel carries its share of the vehicle's weight, every step it rests here.
+            // The world's own gravity (world.gravity, set from the planet's), so a low-gravity cap tips less.
+            let dv = Math.max(0, -this.world.gravity.y) * (wheelCount / wheels!.length) * dt
+            // A landing (the first contact of this body, by wheel or chassis) adds its fall once.
+            if (!wasTouching) dv += Math.min(16, Math.max(0, -v.y))
+            this.addLeanVel(lean, ox * k * dv, oz * k * dv)
+          }
+        }
         if (touching) {
           if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
           if (speed > 0.1) {
@@ -416,7 +637,7 @@ export class SpringFlora {
             const inZ = dist > 0.05 ? -dz / dist : v.z * invSpeed
             const approach = v.x * inX + v.z * inZ
             let pushX = 0, pushZ = 0
-            if (mushroom && !soft) {
+            if (firm) {
               // Solid stems and crowns take inward approach + tangential brush only;
               // a rebounding Zorb (approach < 0) never pulls the bend back.
               const tanX = v.x - approach * inX
@@ -431,8 +652,8 @@ export class SpringFlora {
             if (pushSpeed > 0.1) {
               const effSpeed = pushSpeed <= 16 ? pushSpeed : Math.min(82, 16 + (pushSpeed - 16) * 0.72)
               const massScale = Math.pow(Math.max(10, bodyMass) / 30, 0.3)
-              const lever = mushroom && !soft
-                ? 0.7 + 0.5 * Math.min(1.2, Math.max(0, (hit.point1.y - plant.y) / Math.max(1, mushroom.height)))
+              const lever = firm
+                ? 0.7 + 0.5 * Math.min(1.2, Math.max(0, (hit.point1.y - plant.y) / Math.max(1, this.heightOf(entry))))
                 : 1
               const inertia = this.inertiaOf(entry)
               const invPush = 1 / pushSpeed
@@ -456,7 +677,9 @@ export class SpringFlora {
             const resistance = mushroom ? mushroomResistance(mushroom, mushroomSpringResistance.value) : 1
             const approachPop = soft ? -(v.x * dx + v.z * dz) / Math.max(0.01, dist) : speed
             if (soft && smallPopUsed) entry.popArmed = false
-            if (!wasTouching && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
+            // The rebound lift answers the chassis striking the plant; wheels already stand on it.
+            // A chained plant gives no launch: its bands stand in the way and bend, as a real plant does.
+            if (!chain && !wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
               const desired = soft
                 ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
                 : (impact * floraLaunch.value) / resistance
@@ -466,6 +689,51 @@ export class SpringFlora {
               b.applyImpulseAtPoint(impulse.set(0, lift * bodyMass, 0), point, true)
               if (soft) { entry.popArmed = false; smallPopUsed = true }
             }
+          }
+          // A solid chain a body is in (issue 710). Contact itself presses it over, away from the
+          // body, by the body's mass against the plant's own spring and resistance: a vehicle
+          // stopped dead by a kinematic plant still bends it, as a truck leaning on a coral would.
+          // Held at its bend limit for a quarter second, or as far as a light body can bend it for
+          // 0.4 s, it gives way: it goes over to its limit, away from the body, and stays there while
+          // the body is in it. It stays solid throughout: a body never passes through it. Where
+          // even its limit does not clear the hull (a root under the bodywork), the body rests
+          // against it, as against a mushroom.
+          if (chain && !chain.soft) {
+            const yieldStrength = plantChainYield.value
+            const limit = chain.bend * 0.95
+            // Away from the hull where it touches: from the contact on the body's surface to the
+            // root, so a plant against a flank goes over sideways, out of the way, not ahead of it.
+            const cx = hit.point1.x, cz = hit.point1.z
+            let ox = entry.x - cx, oz = entry.z - cz
+            if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(cx, entry.x, size)
+            if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(cz, entry.z, size)
+            let od = Math.hypot(ox, oz)
+            // The contact right over the root: away from the body's middle, else the way it is going.
+            if (od < 0.05) { ox = entry.x - bpx; oz = entry.z - bpz; od = Math.hypot(ox, oz) }
+            if (od < 0.05) { ox = v.x; oz = v.z; od = Math.hypot(ox, oz) }
+            if (!entry.yielding && yieldStrength > 0) {
+              if (od > 1e-3 && lean.x * ox + lean.z * oz < limit * od) {
+                if (bodyMass < 0) bodyMass = b.mass()
+                // Against the plant's own spring (as the recovery below): at 1, a body of the weight
+                // scale's unit holds a plant of unit resistance just past its limit.
+                const stiffness = (17 * sceneryStemStrength.value + 1) / Math.pow(Math.max(1, chain.height / 4), 0.75)
+                const press = 1.4 * yieldStrength * stiffness * chain.bend
+                  * Math.pow(Math.max(10, bodyMass) / 30, 0.3) / Math.sqrt(this.inertiaOf(entry)) * dt
+                this.addLeanVel(lean, ox / od * press, oz / od * press)
+              }
+              // Held: at its limit, or bent as far as this body can bend it (it has stopped going
+              // over and the body has stopped). It is the bend that is watched: the spring and the
+              // press trade velocity every step.
+              const bend = Math.hypot(lean.x, lean.z)
+              const atLimit = bend >= limit
+              const held = Math.abs(bend - entry.lastBend) < 0.2 * dt && Math.hypot(v.x, v.z) < 1 && bend > 0.3
+              entry.lastBend = bend
+              if (atLimit || held) {
+                entry.pressed += dt
+                if (entry.pressed >= (atLimit ? 0.25 : 0.4)) entry.yielding = true
+              }
+            }
+            if (entry.yielding && od > 1e-3) { entry.holdX = ox / od * limit; entry.holdZ = oz / od * limit }
           }
           entry.touchingBodies.add(handle)
         } else {
@@ -500,27 +768,42 @@ export class SpringFlora {
     const maxBend = floraBend.value
     for (let k = 0; k < list.length; k++) {
       const entry = list[k]
-      const { plant, hinge, lean, mushroom } = entry
+      const { plant, hinge, lean, mushroom, chain } = entry
+      // A yielded chain is solid again once nothing is in it and it has risen past half its bend.
+      if (entry.yielding && entry.touchingBodies.size === 0) entry.yielding = false
+      if (entry.yielding) {
+        // Given way with a body still in it: held over, eased to its hold, its spring not pulling back.
+        const k = Math.min(1, 3 * dt)
+        lean.x += (entry.holdX - lean.x) * k; lean.z += (entry.holdZ - lean.z) * k
+        lean.vx = lean.vz = 0
+        const angle = setTiltQuat(lean, tilt)
+        bendChainColliders(hinge, chain!, lean.x, lean.z, angle)
+        plant.draw(tilt, lean)
+        continue
+      }
+      if (!entry.yielding && entry.touchingBodies.size === 0) entry.pressed = 0
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
-      // Taller mushrooms have lower natural frequency (deep, resonant sway), never stiffer.
-      const heightScale = mushroom ? Math.max(1, mushroom.scale) : 1
-      const stiffness = mushroom ? stemK / Math.pow(heightScale, 0.75) : stemK
-      const damping = mushroom ? 4 / Math.pow(heightScale, 0.45) : 4
-      recover(lean, dt, stiffness, damping, maxBend)
+      // Taller mushrooms have lower natural frequency (deep, resonant sway), never stiffer. A chain
+      // goes the same way by its height against a grown mushroom's few metres.
+      const heightScale = mushroom ? Math.max(1, mushroom.scale) : chain ? Math.max(1, chain.height / 4) : 1
+      const stiffness = mushroom || chain ? stemK / Math.pow(heightScale, 0.75) : stemK
+      const damping = mushroom || chain ? 4 / Math.pow(heightScale, 0.45) : 4
+      recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
+      else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)
       else {
         const yc = entry.yawCos, ys = entry.yawSin
         rotation.set(tilt.x * yc - tilt.z * ys, tilt.w * ys, tilt.z * yc + tilt.x * ys, tilt.w * yc)
         hinge.setNextKinematicRotation(rotation)
       }
-      plant.draw(tilt)
+      plant.draw(tilt, lean)
     }
   }
   private removeAt(idx: number) {
     const list = this.activeList
     const entry = list[idx]
-    entry.plant.draw(tilt.identity())
+    entry.plant.draw(tilt.identity(), NO_LEAN)
     this.byHandle.delete(entry.hinge.handle)
     this.world.removeRigidBody(entry.hinge)
     this.active.delete(entry.plant)
@@ -532,7 +815,7 @@ export class SpringFlora {
     const idx = this.activeList.indexOf(entry)
     if (idx >= 0) this.removeAt(idx)
     else {
-      entry.plant.draw(tilt.identity())
+      entry.plant.draw(tilt.identity(), NO_LEAN)
       this.byHandle.delete(entry.hinge.handle)
       this.world.removeRigidBody(entry.hinge)
       this.active.delete(entry.plant)

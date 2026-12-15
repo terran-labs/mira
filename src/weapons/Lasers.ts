@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { curveAttachment } from '../world/curve'
-import { float, normalView, positionViewDirection } from 'three/tsl'
+import { normalView, positionViewDirection, uniform } from 'three/tsl'
 import type { ShotInfo } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
 import { FIXED_DT, GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, RAPIER, groups } from '../core/physics'
@@ -104,6 +104,7 @@ interface Projectile {
 interface Glow {
   shooter: number
   age: number
+  red: boolean
   mesh: THREE.Mesh
 }
 
@@ -200,8 +201,9 @@ export class Lasers implements System {
    * around the body and never through hills. Sized, not faded: the material is shared.
    */
   private readonly glowGeo = new THREE.SphereGeometry(1, 20, 14)
-  private readonly glowMat = Lasers.glowMaterial('gear beam glow', HALO_RGB)
-  private readonly redGlowMat = Lasers.glowMaterial('gear red glow', RED_HALO_RGB)
+  private readonly glowColor = new THREE.Color(...HALO_RGB)
+  private readonly redGlowColor = new THREE.Color(...RED_HALO_RGB)
+  private readonly glowMat = Lasers.glowMaterial('gear beam glow', this.glowColor)
   private readonly glows: Glow[] = []
   private readonly centre = new THREE.Vector3()
   private readonly front = new THREE.Vector3()
@@ -256,7 +258,7 @@ export class Lasers implements System {
     this.unwarm = warmGear(game, [
       [this.coreGeo, this.coreMat], [this.haloGeo, this.tintMat], [this.haloGeo, this.haloMat],
       [this.coreGeo, this.redCoreMat], [this.haloGeo, this.redTintMat], [this.haloGeo, this.redHaloMat],
-      [this.glowGeo, this.glowMat], [this.glowGeo, this.redGlowMat],
+      [this.glowGeo, this.glowMat],
     ])
   }
 
@@ -264,10 +266,20 @@ export class Lasers implements System {
     return this.shots.length
   }
 
-  private static glowMaterial(name: string, rgb: readonly [number, number, number]): THREE.MeshBasicNodeMaterial {
+  /** Zero-alloc read-only scan of all active laser/tag bolts (player, bot, and Big Red) for non-violent wildlife dodging (#707). */
+  forEachActiveShot(fn: (x: number, y: number, z: number, vx: number, vy: number, vz: number) => void): void {
+    const shots = this.shots
+    for (let i = 0; i < shots.length; i++) {
+      const p = shots[i]
+      fn(p.pos.x, p.pos.y, p.pos.z, p.vel.x, p.vel.y, p.vel.z)
+    }
+  }
+
+  private static glowMaterial(name: string, defaultColor: THREE.Color): THREE.MeshBasicNodeMaterial {
     const m = new THREE.MeshBasicNodeMaterial({
-      name, color: new THREE.Color(...rgb), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+      name, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     })
+    m.colorNode = uniform(defaultColor).onObjectUpdate(({ object }) => (object?.userData?.glowColor as THREE.Color | undefined) ?? defaultColor)
     // Facing the camera at the middle, edge on at the rim: a soft disc in every direction.
     const d = normalView.dot(positionViewDirection).max(0).toVar()
     m.opacityNode = d.mul(d).mul(d).mul(d.sqrt()).mul(0.75)
@@ -428,8 +440,8 @@ export class Lasers implements System {
       this.redCoreMat.color.setRGB(RED_CORE_RGB[0] * dim, RED_CORE_RGB[1] * dim, RED_CORE_RGB[2] * dim)
       this.redHaloMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
       this.redTintMat.color.setRGB(RED_TINT_RGB[0] * dim, RED_TINT_RGB[1] * dim, RED_TINT_RGB[2] * dim)
-      this.glowMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
-      this.redGlowMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
+      this.glowColor.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
+      this.redGlowColor.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
     }
     const shots = this.shots
     for (let i = 0; i < shots.length; i++) this.place(shots[i], dt, alpha)
@@ -437,7 +449,7 @@ export class Lasers implements System {
     for (let i = this.glows.length - 1; i >= 0; i--) {
       const g = this.glows[i]
       g.age += dt
-      const red = g.mesh.material === this.redGlowMat
+      const red = g.red
       const t = g.age / (red ? RED_GLOW_SECONDS : GLOW_SECONDS)
       if (t >= 1 || !this.hooks.centreOf?.(g.shooter, alpha, this.centre)) {
         this.dropGlow(i)
@@ -514,13 +526,14 @@ export class Lasers implements System {
     // One glow per vehicle: a new shot restarts it rather than stacking light.
     const i = this.glows.findIndex((g) => g.shooter === shooter)
     if (i >= 0) this.dropGlow(i)
-    const mesh = new THREE.Mesh(this.glowGeo, red ? this.redGlowMat : this.glowMat)
+    const mesh = new THREE.Mesh(this.glowGeo, this.glowMat)
     mesh.visible = false
     mesh.renderOrder = 1
     mesh.userData.rigidCurveRoot = true
+    mesh.userData.glowColor = red ? this.redGlowColor : this.glowColor
     registerAcrossWater(mesh, 'auto')
     this.game.scene.add(mesh)
-    this.glows.push({ shooter, age: 0, mesh })
+    this.glows.push({ shooter, age: 0, red, mesh })
   }
 
   private dropGlow(i: number): void {
@@ -532,7 +545,7 @@ export class Lasers implements System {
   dispose(): void {
     while (this.shots.length) this.kill(this.shots.length - 1)
     while (this.glows.length) this.dropGlow(this.glows.length - 1)
-    this.glowGeo.dispose(); this.glowMat.dispose(); this.redGlowMat.dispose()
+    this.glowGeo.dispose(); this.glowMat.dispose()
     this.effects?.dispose()
     this.pulses.dispose()
     this.fx.dispose()

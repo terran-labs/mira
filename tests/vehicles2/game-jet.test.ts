@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { DETAIL_HYSTERESIS, detailDistances } from '../../src/vehicles/skins/mergeStatic'
 import * as THREE from 'three/webgpu'
+import { fxLuminousEnergy, jetTailFold } from '../../shared/previewParams'
+import { pickEnergyTint } from '../../src/vehicles/effects/energyTint'
+import { RIDE_HULL_LAYER, RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
 import { GameJet, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
 import { Builder, COLLAR, GROUND_Y, PETAL } from '../../src/vehicles/jetgen/shapes'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
@@ -98,7 +101,7 @@ it('shares fixed jet resources across concurrent actors and retains them when al
   a.update(0, 1, undefined, false)
   expect(a.plume.levels).not.toEqual(idle)
   expect(b.plume.levels).toEqual(idle)
-  expect(plume.userData.plumeColor.getHex()).toBe(0xabcdef)
+  expect(plume.userData.plumeColor.getHex()).toBe(new THREE.Color(pickEnergyTint(0xabcdef, [0x123456])).getHex())
   expect(b.plume.mesh.userData.plumeColor.getHex()).toBe(b.design.accent)
   expect(b.far.material.color.getHex()).toBe(b.design.paint)
 
@@ -199,6 +202,57 @@ describe('Mk2 moving parts and thrusters', () => {
     jet.dispose(); jetArticulation.value = saved
   })
 
+  it('keeps the Jet tail meshes live on RIDE_HULL_LAYER when unfolded after a stowed warmup (#653)', () => {
+    const saved = jetTailFold.value
+    jetTailFold.value = 1
+    const folded = new GameJet(), open = new GameJet()
+    const foldedLook = new RideVehicleLook(), openLook = new RideVehicleLook()
+    const flight = (jet: GameJet) => jet.update(0, .5, undefined, false)
+    const warm = (jet: GameJet, look: RideVehicleLook) => {
+      look.select({ object: jet.object, colors: { body: jet.design.paint, accent: jet.design.accent } })
+      Array.from(look.precompileMeshes())
+    }
+    // MovingBatch collapses stowed triangles at the origin. The nozzle petals stay out.
+    const collapsed = (mesh: THREE.Mesh) => {
+      const p = mesh.geometry.attributes.position
+      let count = 0
+      for (let i = 0; i < p.count; i++) if (p.getX(i) === 0 && p.getY(i) === 0 && p.getZ(i) === 0) count++
+      return count
+    }
+    try {
+      folded.update(0, .5, undefined, true, undefined, false, undefined, 0, 1)
+      flight(open)
+      expect(folded.near.tail?.fold).toBe(1)
+      const reference = open.near.movingParts()
+      const stowed = folded.near.movingParts()
+      expect(stowed.map(m => m.name)).toEqual(reference.map(m => m.name))
+      for (const [i, mesh] of stowed.entries()) {
+        expect(reference.some(m => m.geometry === mesh.geometry)).toBe(false)
+        expect(collapsed(mesh)).toBeGreaterThan(collapsed(reference[i]))
+      }
+
+      warm(folded, foldedLook)
+      warm(open, openLook)
+      flight(folded)
+      foldedLook.apply(25)
+      openLook.apply(25)
+      expect(folded.near.tail?.fold).toBe(0)
+      expect(open.near.tail?.fold).toBe(0)
+      const positions = (jet: GameJet) => jet.near.movingParts().map(m => m.geometry.attributes.position.array)
+      expect(positions(folded)).toEqual(positions(open))
+      // Both unfolded flap & nozzle batches sit directly on RIDE_HULL_LAYER for the isolated contour pass.
+      for (const jet of [folded, open]) {
+        const batches = jet.near.movingParts().filter(m => m.name === 'jet-flap-batch' || m.name === 'jet-nozzle-batch')
+        expect(batches).toHaveLength(2)
+        for (const b of batches) expect(b.layers.mask, b.name).toBe(1 << RIDE_HULL_LAYER)
+      }
+    } finally {
+      jetTailFold.value = saved
+      foldedLook.dispose(); openLook.dispose()
+      folded.dispose(); open.dispose()
+    }
+  })
+
   it('lets the batched moving parts receive shadows as the parts they replace did', () => {
     const jet = new GameJet(), controls = new THREE.Vector3()
     jet.update(1, .5, controls.set(0, 0, 0))
@@ -207,6 +261,17 @@ describe('Mk2 moving parts and thrusters', () => {
     expect(batches.length).toBeGreaterThanOrEqual(3)
     // Every batch holds hull, trim or metal parts (never glow or glass), which receive shadows.
     expect(batches.filter(b => !b.receiveShadow).map(b => b.name)).toEqual([])
+    // Exhaust petals and collars use closed FrontSide shells on shared chrome: zero opaque DoubleSide materials (#151).
+    const opaqueDoubleSided: string[] = []
+    for (const root of [jet.near.object, jet.medium(0).object]) {
+      root.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          if (!m.transparent && m.side === THREE.DoubleSide) opaqueDoubleSided.push(o.name || m.name)
+        }
+      })
+    }
+    expect(opaqueDoubleSided).toEqual([])
     jet.dispose()
   })
 
@@ -330,10 +395,18 @@ describe('Mk2 thrust plume', () => {
     jet.update(0, 1, v, false); const full = jet.plume.levels
     // The last 15 percent of throttle adds a flare beyond the straight line.
     expect(full[1] - cruise[1]).toBeGreaterThan(1.1 * .4 + .5); expect(full[0]).toBeGreaterThan(1.2)
-    // One draw, never culled short, coloured by the player's accent.
+    // One draw, never culled short, coloured by the player's luminous accent (#558).
     expect(jet.plume.mesh.geometry.boundingSphere!.radius).toBeGreaterThan(8)
     jet.setColors('#123456', '#00ff80')
-    expect((jet.plume.mesh.userData.plumeColor as THREE.Color).getHexString()).toBe('00ff80')
+    expect((jet.plume.mesh.userData.plumeColor as THREE.Color).getHexString()).toBe(new THREE.Color(pickEnergyTint('#00ff80', ['#123456'])).getHexString())
+    const prevLuminous = fxLuminousEnergy.value
+    try {
+      fxLuminousEnergy.value = 0
+      jet.setColors('#123456', '#00ff80')
+      expect((jet.plume.mesh.userData.plumeColor as THREE.Color).getHexString()).toBe('00ff80')
+    } finally {
+      fxLuminousEnergy.value = prevLuminous
+    }
     jet.dispose()
   })
 

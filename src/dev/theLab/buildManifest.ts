@@ -179,6 +179,15 @@ export const buildManifest: readonly BuildFeature[] = [
     lookFor: ['Switch between the four Lobby variations and confirm Solar Drift removes the eerie beta hum.', 'Test all ten world biomes across Flight, Laser Battle, Submerged, Lava, and Landmark states.'],
     actions: [study('Audio', { world: 'lobby', variation: '0' }, 'Open Audio Lab')],
   },
+  {
+    id: 'space-bases-lab', title: 'Space Bases Preview & Vehicle Drive Lab', issues: [665, 552], status: 'Void Study', category: 'Architecture', print: 'orb',
+    working: 'Space Bases are turned off in active worlds while they are refined, and all eight designs can now be inspected and driven around inside the Solar Lab.',
+    lookFor: ['Orbit all eight Space Base designs across biomes, seeds, LODs, and day or dusk or night lighting.', 'Switch into Drive Vehicle mode to test Buggy, Omega, Cyber, Hovercraft, Jet, and Rey on live base colliders, or launch a private world with Space Bases opted in.'],
+    actions: [
+      study('Space Bases', { archetype: 'arrival-court', mode: 'preview' }, 'Open Space Bases Lab'),
+      world('alpine', 42, 'buggy', { ...DAY, 'world.spaceBases': 1, 'world.arrivalCourt': 1 }, 'Playtest Space Bases in World'),
+    ],
+  },
 ]
 
 /** A new private room accepts the card's world settings, even if the public planet is occupied. */

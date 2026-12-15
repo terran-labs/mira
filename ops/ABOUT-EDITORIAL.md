@@ -34,7 +34,7 @@ the mouse on a computer. Vehicles change where you stand, so try the same journe
 ground, water and air. Press J for an invitation and QR code, or share your room's link.
 
 Start with the shoreline. Find a route to the summit. Open the buggy's wings at a crest,
-or press X to roll inside a Zorb. Choose Grapple from the gear rack to try a tether:
+or press Z to roll inside a Zorb. Choose Grapple from the gear rack to try a tether:
 click to launch, hold to reel in, and press G to release. The controls panel explains the
 rest of your gear. Give each experiment enough space to become a good story.
 

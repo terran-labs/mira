@@ -199,7 +199,7 @@ describe('Daydream', () => {
       expect(daydream.active).toBe(true)
 
       // Camera controls MUST NOT exit Daydream: mouse look, wheel zoom, camera keys, right/middle/Alt/unlocked drag, raw touch.
-      for (const code of ['KeyC', 'KeyZ', 'Equal', 'Minus']) {
+      for (const code of ['KeyC', 'KeyX', 'Equal', 'Minus']) {
         events.dispatchEvent(Object.assign(new Event('keydown'), { code }))
         expect(daydream.active, `camera key ${code}`).toBe(true)
       }
@@ -224,7 +224,7 @@ describe('Daydream', () => {
       params.set(camMode.def.id, 0)
 
       // Driving/action keys release Daydream immediately without waiting for a frame.
-      for (const code of ['KeyW', 'ArrowUp', 'Space', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyX', 'KeyU', 'KeyL', 'Enter']) {
+      for (const code of ['KeyW', 'ArrowUp', 'Space', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyZ', 'KeyU', 'KeyL', 'Enter']) {
         expect(isDaydreamExitKey(code, false)).toBe(true)
         if (!daydream.active) { daydream.update(0); daydream.update(15) }
         expect(daydream.active).toBe(true)
@@ -371,15 +371,28 @@ describe('mixed fleet', () => {
     params.set('bots.fleet', 1); params.set('bots.count', 4); params.set('bots.tagBeams', false); params.set('bots.freeSpirit', 0.5)
     const manager = game.add(new BotManager(game, terrain, player)); manager.update()
     expect(manager.vehicles.map(v => v.kind)).toEqual(['buggy', 'hovercraft', 'buggy', 'jet'])
-    const start = manager.vehicles.map(v => new Vector3().copy(v.body.translation()))
+    const prev = manager.vehicles.map(v => new Vector3().copy(v.body.translation()))
+    const traveled = manager.vehicles.map(() => 0)
     let jetTop = 0
-    for (let i = 0; i < 2500; i++) { step(); jetTop = Math.max(jetTop, manager.vehicles[3].body.translation().y) }
+    for (let i = 0; i < 2500; i++) {
+      step()
+      manager.vehicles.forEach((v, idx) => {
+        const p = v.body.translation()
+        const stepXZ = Math.hypot(p.x - prev[idx].x, p.z - prev[idx].z)
+        // Exclude rare teleport/rescue hops so only genuine driven motion counts.
+        if (stepXZ < 5) traveled[idx] += stepXZ
+        prev[idx].set(p.x, p.y, p.z)
+      })
+      jetTop = Math.max(jetTop, manager.vehicles[3].body.translation().y)
+    }
     manager.vehicles.forEach((v, i) => {
       const p = v.body.translation()
       expect(Number.isFinite(p.x + p.y + p.z)).toBe(true)
       // The world is 800 m across. A flier may swing a little wide of the edge while turning back.
       expect(Math.abs(p.x)).toBeLessThan(430); expect(Math.abs(p.z)).toBeLessThan(430)
-      expect(start[i].distanceTo(new Vector3().copy(p))).toBeGreaterThan(5)
+      // A duckling bot spawned 8 m from the player shadows it around KEEP_GAP (7 m), so its
+      // endpoint can stay near its start even after actively driving: measure driven path length.
+      expect(traveled[i]).toBeGreaterThan(5)
     })
     expect(jetTop).toBeGreaterThan(6)
     manager.dispose()

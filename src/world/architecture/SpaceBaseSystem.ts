@@ -1,5 +1,5 @@
 /**
- * Live world runtime system for Procedural Sci-Fi Space Bases & Biosphere Domes (#542 Phase 2).
+ * Live world runtime system for Procedural Sci-Fi Space Bases & Biosphere Domes (#542 Phase 2, #552, #567).
  *
  * Each placed station draws in at most 4 draw calls total:
  *  1. Merged opaque architecture, guard railings, Buckminster struts & biosphere gardens (1 draw)
@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import type { System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
+import { retire } from '../../core/retire'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { HeightSampler } from '../terrain/sampler'
@@ -29,25 +30,80 @@ import {
   createGeodesicGlassMaterial,
   createSpaceBaseSolidMaterial,
 } from './biosphereFx'
-import { paletteForLook } from './grammar'
+import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
+  type BuiltSpaceBase,
+  type ColliderMeshData,
+  type SpaceBaseLod,
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 
+/** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
+export const SPACE_BASE_LOD_THRESHOLDS = [
+  { dist: 95, hyst: 6 },   // LOD0 Hero Close-Up <-> LOD1 Standard
+  { dist: 260, hyst: 12 }, // LOD1 Standard      <-> LOD2 Mid
+  { dist: 620, hyst: 20 }, // LOD2 Mid           <-> LOD3 Horizon Silhouette
+] as const
+
+/**
+ * Pick per-structure LOD (`0..3`) from camera distance to the station's outer edge with
+ * hysteresis bands so driving back and forth across a boundary never flickers (#552).
+ */
+export function selectSpaceBaseLod(
+  edgeDist: number,
+  prevLod: SpaceBaseLod,
+  minLod: SpaceBaseLod = 0,
+  lodScale = 1,
+): SpaceBaseLod {
+  const s = Math.max(0.25, Math.min(1.25, Number.isFinite(lodScale) ? lodScale : 1))
+  let lod: number = Math.max(minLod, prevLod)
+  // Step coarser when moving past outer threshold + hysteresis.
+  while (lod < 3) {
+    const t = SPACE_BASE_LOD_THRESHOLDS[lod]
+    if (edgeDist > (t.dist + t.hyst) * s) lod++
+    else break
+  }
+  // Step finer when approaching inside inner threshold - hysteresis.
+  while (lod > minLod) {
+    const t = SPACE_BASE_LOD_THRESHOLDS[lod - 1]
+    if (edgeDist < Math.max(0, (t.dist - t.hyst) * s)) lod--
+    else break
+  }
+  return lod as SpaceBaseLod
+}
+
+/** Streaming collider hysteresis radii & polling cadence (`#151`), matching MonumentSystem. */
+const BASE_SYNC_STEP = 6
+const BASE_ACTIVATE_R = 260
+const BASE_PRUNE_R = 340
+const BASE_MOVER_ACTIVATE_R = 160
+const BASE_MOVER_PRUNE_R = 220
+const BASE_MOVER_POLL_TICKS = 15
+
+interface PendingBaseBuild {
+  readonly plan: SpaceBasePlan
+  readonly acrossMode: 'auto' | 'above'
+  readonly localGroundY?: (lx: number, lz: number) => number
+}
+
 interface BaseEntry {
   readonly placement: SpaceBasePlacement
+  readonly isArrival: boolean
   readonly root: THREE.Group
-  readonly solidMesh: THREE.Mesh
-  readonly glassMesh: THREE.Mesh | null
+  readonly solidMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh]
+  readonly glassMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null]
+  readonly lodTris: [number, number, number, number]
+  buildCtx: PendingBaseBuild | null
   readonly mistMesh: THREE.Mesh | null
   readonly butterflyMesh: THREE.Mesh | null
-  readonly collider: RAPIER.Collider
+  collider: RAPIER.Collider | null
+  colliderData: ColliderMeshData | null
   readonly height: number
-  readonly triangleCount: number
+  currentLod: SpaceBaseLod
   colTileX: number
   colTileZ: number
   topAngle: number
@@ -68,11 +124,18 @@ export class SpaceBaseSystem implements System {
   private readonly entries: BaseEntry[] = []
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
+  private minLod: SpaceBaseLod = 0
+  private lodScale = 1
   private syncX = Infinity
   private syncZ = Infinity
+  private moverCoords = new Float64Array(16)
+  private moverSyncTick = 0
+  private lastMoverCount = 0
   private lastPlaceX = NaN
   private lastPlaceZ = NaN
   private lastPlaceDrawDist = NaN
+  private lastPlaceMinLod = -1
+  private lastPlaceLodScale = NaN
   private lastPlaceInvR = NaN
   private lastPlaceHsX = NaN
   private lastPlaceHsZ = NaN
@@ -84,6 +147,7 @@ export class SpaceBaseSystem implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly streamColliders = false,
   ) {
     this.group.name = 'space-bases'
     this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain)
@@ -99,6 +163,40 @@ export class SpaceBaseSystem implements System {
   }
 
   /**
+   * Scale per-structure LOD distances and close-up ceiling by graphics quality (#552).
+   * High/Cinematic/Ultra (`quality >= 3`) keep full LOD0 Hero Close-Up; Medium/Low cap at LOD1;
+   * Minimal caps at LOD2. Rapier physics colliders are always full accuracy regardless of visual quality.
+   */
+  setRenderQuality(quality: { readonly detail: number; readonly drawDistance: number; readonly level?: number; readonly quality?: number }): void {
+    this.setDrawDistance(Math.min(1800, quality.drawDistance))
+    const detail = Math.max(0.25, Math.min(1, Number.isFinite(quality.detail) ? quality.detail : 1))
+    if (quality.quality !== undefined) {
+      const rung = quality.quality
+      this.minLod = rung >= 3 ? 0 : rung >= 1 ? 1 : 2
+      this.lodScale = rung >= 3 ? 1 : rung === 2 ? 0.8 : rung === 1 ? 0.58 : 0.42
+    } else {
+      this.minLod = quality.level === 0 ? 2 : detail >= 0.8 ? 0 : detail >= 0.38 ? 1 : 2
+      this.lodScale = Math.max(0.4, detail)
+    }
+    this.place()
+  }
+
+  /** Current active visual LOD (`0..3`) for each placed station independently. */
+  entryLods(): readonly SpaceBaseLod[] {
+    return this.entries.map(e => e.currentLod)
+  }
+
+  /** Triangle counts `[LOD0, LOD1, LOD2, LOD3]` for a placed station. */
+  lodTriangleCounts(index = 0): readonly [number, number, number, number] | null {
+    const entry = this.entries[index]
+    if (!entry) return null
+    if (!entry.solidMeshes[0]) this.ensureLod(entry, 0)
+    if (!entry.solidMeshes[1]) this.ensureLod(entry, 1)
+    if (!entry.solidMeshes[2]) this.ensureLod(entry, 2)
+    return entry.lodTris
+  }
+
+  /**
    * Adapt sanctuary lantern, spire, and blossom emissive strength smoothly to world daylight
    * (`0` night/twilight -> rich warm `1.45` glow, `1` bright desert noon -> tasteful `0.62`).
    */
@@ -107,30 +205,34 @@ export class SpaceBaseSystem implements System {
     this.glowGain.value = 1.45 - d * 0.83
   }
 
-  /** Total draw calls emitted by currently active space bases. */
+  /** Total active draw calls emitted by currently active space bases (at most 4 per station). */
   drawCallCount(): number {
     let draws = 0
     for (const e of this.entries) {
       draws += 1
-      if (e.glassMesh) draws += 1
-      if (e.mistMesh) draws += 1
-      if (e.butterflyMesh) draws += 1
+      if (e.glassMeshes[e.currentLod]) draws += 1
+      if (e.mistMesh && e.mistMesh.visible) draws += 1
+      if (e.butterflyMesh && e.butterflyMesh.visible) draws += 1
     }
     return draws
   }
 
-  /** Total visual triangles across active space base solid + glass meshes. */
+  /** Total visual triangles across currently active space base LOD meshes. */
   triangleCount(): number {
     let tris = 0
-    for (const e of this.entries) tris += e.triangleCount
+    for (const e of this.entries) tris += e.lodTris[e.currentLod]
     return tris
   }
 
   private clear(): void {
     for (const entry of this.entries) {
-      if (entry.glassMesh) {
-        unregisterAcrossWater(entry.glassMesh)
-        entry.glassMesh.geometry.dispose()
+      entry.buildCtx = null
+      entry.colliderData = null
+      for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
+      for (const gm of entry.glassMeshes) {
+        if (!gm) continue
+        unregisterAcrossWater(gm)
+        gm.geometry.dispose()
       }
       if (entry.mistMesh) {
         unregisterAcrossWater(entry.mistMesh)
@@ -140,14 +242,97 @@ export class SpaceBaseSystem implements System {
         unregisterAcrossWater(entry.butterflyMesh)
         entry.butterflyMesh.geometry.dispose()
       }
-      entry.solidMesh.geometry.dispose()
       this.group.remove(entry.root)
-      if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+      retire(entry.root)
+      if (entry.collider?.isValid()) this.world.removeCollider(entry.collider, true)
+      entry.collider = null
     }
     this.entries.length = 0
     this.syncX = Infinity
     this.syncZ = Infinity
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     this.lastPlaceX = NaN
+  }
+
+  private maybeReleaseBuildCtx(entry: BaseEntry): void {
+    if (!entry.buildCtx) return
+    if (
+      entry.solidMeshes[0] && entry.solidMeshes[1] && entry.solidMeshes[2]
+      && (!this.streamColliders || entry.isArrival || entry.colliderData !== null)
+    ) {
+      entry.buildCtx = null
+    }
+  }
+
+  /** Lazily build LOD0, LOD1, or LOD2 solid + glass meshes on demand when camera distance needs them (#151). */
+  private ensureLod(entry: BaseEntry, lod: 0 | 1 | 2): void {
+    if (entry.solidMeshes[lod] || !entry.buildCtx) return
+    const ctx = entry.buildCtx
+    // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
+    // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
+    const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
+    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY)
+    if (needCollider) entry.colliderData = built.collider
+
+    const solidGeom = buildMergedSolidBuffer(built)
+    const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+    solidMesh.name = `${entry.root.name}-solid-lod${lod}`
+    solidMesh.castShadow = false
+    solidMesh.receiveShadow = true
+    solidMesh.visible = false
+    freezeMatrix(solidMesh)
+    entry.root.add(solidMesh)
+
+    let glassMesh: THREE.Mesh | null = null
+    const glassGeom = buildGlassBuffer(built)
+    if (glassGeom) {
+      glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+      glassMesh.name = `${entry.root.name}-glass-lod${lod}`
+      glassMesh.castShadow = false
+      glassMesh.receiveShadow = false
+      glassMesh.renderOrder = 3
+      glassMesh.visible = false
+      registerAcrossWater(glassMesh, ctx.acrossMode)
+      freezeMatrix(glassMesh)
+      entry.root.add(glassMesh)
+    }
+
+    markStaticCurveTree(entry.root)
+    markStaticCurveTree(this.group)
+    entry.solidMeshes[lod] = solidMesh
+    entry.glassMeshes[lod] = glassMesh
+    entry.lodTris[lod] = built.triangleCount
+    this.maybeReleaseBuildCtx(entry)
+  }
+
+  /** Ensure cached collider mesh data exists for a streamed station (reuses LOD1 build when deferred). */
+  private ensureColliderData(entry: BaseEntry): ColliderMeshData {
+    if (entry.colliderData) return entry.colliderData
+    if (!entry.solidMeshes[1]) this.ensureLod(entry, 1)
+    if (entry.colliderData) return entry.colliderData
+    const ctx = entry.buildCtx!
+    const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY)
+    entry.colliderData = built.collider
+    this.maybeReleaseBuildCtx(entry)
+    return entry.colliderData
+  }
+
+  private applyEntryLod(entry: BaseEntry, lod: SpaceBaseLod, castShadow: boolean): void {
+    if (lod !== 3 && !entry.solidMeshes[lod]) this.ensureLod(entry, lod)
+    entry.currentLod = lod
+    for (let l = 0; l < 4; l++) {
+      const active = l === lod
+      const sm = entry.solidMeshes[l]
+      if (sm) {
+        sm.visible = active
+        sm.castShadow = active && castShadow
+      }
+      const gm = entry.glassMeshes[l]
+      if (gm) gm.visible = active
+    }
+    if (entry.mistMesh) entry.mistMesh.visible = lod <= 2
+    if (entry.butterflyMesh) entry.butterflyMesh.visible = lod <= 1
   }
 
   rebuild(): void {
@@ -168,54 +353,121 @@ export class SpaceBaseSystem implements System {
       const isArrival = p === arrival
       const plan = isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed)
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
-      const built = buildSpaceBaseGeometry(plan)
-
+      // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
+      // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
+      const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
+      const localGroundY = isArrival ? undefined : (lx: number, lz: number): number => {
+        const wx = p.x + lx * cosY + lz * sinY
+        const wz = p.z - lx * sinY + lz * cosY
+        return this.sampler.heightAt(wx, wz) - p.y
+      }
+      const deferDistant = this.streamColliders && !isArrival
       const root = new THREE.Group()
       root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
       root.position.set(p.x, p.y, p.z)
       root.rotation.y = p.yaw
       root.userData.rigidCurveRoot = true
 
-      // 1. Merged opaque architecture + guard railings + Buckminster struts + biosphere gardens (1 draw call)
-      const solidGeom = buildMergedSolidBuffer(built)
-      const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
-      solidMesh.name = `${root.name}-solid`
-      solidMesh.castShadow = true
-      solidMesh.receiveShadow = true
-      freezeMatrix(solidMesh)
-      root.add(solidMesh)
+      const acrossMode = isArrival ? 'auto' : 'above'
+      const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+      const glassList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+      const lodTris: [number, number, number, number] = [0, 0, 0, 0]
+      let initLod: SpaceBaseLod
+      let refBuilt: BuiltSpaceBase
+      let collider: RAPIER.Collider | null = null
 
-      // 2. Faceted Buckminster Fuller geodesic glass panels (1 transparent draw call)
-      let glassMesh: THREE.Mesh | null = null
-      const glassGeom = buildGlassBuffer(built)
-      if (glassGeom) {
-        glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
-        glassMesh.name = `${root.name}-glass`
-        glassMesh.castShadow = false
-        glassMesh.receiveShadow = false
-        glassMesh.renderOrder = 3
-        registerAcrossWater(glassMesh, isArrival ? 'auto' : 'above')
-        freezeMatrix(glassMesh)
-        root.add(glassMesh)
+      if (deferDistant) {
+        // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
+        // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        refBuilt = built3
+        initLod = 3
+        lodTris[3] = built3.triangleCount
+
+        const solidGeom = buildMergedSolidBuffer(built3)
+        const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+        solidMesh.name = `${root.name}-solid-lod3`
+        solidMesh.castShadow = true
+        solidMesh.receiveShadow = true
+        solidMesh.visible = true
+        freezeMatrix(solidMesh)
+        root.add(solidMesh)
+        solidList[3] = solidMesh
+
+        const glassGeom = buildGlassBuffer(built3)
+        if (glassGeom) {
+          const glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+          glassMesh.name = `${root.name}-glass-lod3`
+          glassMesh.castShadow = false
+          glassMesh.receiveShadow = false
+          glassMesh.renderOrder = 3
+          glassMesh.visible = true
+          registerAcrossWater(glassMesh, acrossMode)
+          freezeMatrix(glassMesh)
+          root.add(glassMesh)
+          glassList[3] = glassMesh
+        }
+      } else {
+        // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
+        // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
+        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY)
+        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY)
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        const builtByLod = [null, built1, built2, built3] as const
+        refBuilt = built1
+        initLod = Math.max(1, this.minLod) as SpaceBaseLod
+        lodTris[1] = built1.triangleCount
+        lodTris[2] = built2.triangleCount
+        lodTris[3] = built3.triangleCount
+
+        for (let lod = 1; lod < 4; lod++) {
+          const b = builtByLod[lod]!
+          const solidGeom = buildMergedSolidBuffer(b)
+          const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+          solidMesh.name = `${root.name}-solid-lod${lod}`
+          solidMesh.castShadow = lod === initLod
+          solidMesh.receiveShadow = true
+          solidMesh.visible = lod === initLod
+          freezeMatrix(solidMesh)
+          root.add(solidMesh)
+          solidList[lod] = solidMesh
+
+          let glassMesh: THREE.Mesh | null = null
+          const glassGeom = buildGlassBuffer(b)
+          if (glassGeom) {
+            glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+            glassMesh.name = `${root.name}-glass-lod${lod}`
+            glassMesh.castShadow = false
+            glassMesh.receiveShadow = false
+            glassMesh.renderOrder = 3
+            glassMesh.visible = lod === initLod
+            registerAcrossWater(glassMesh, acrossMode)
+            freezeMatrix(glassMesh)
+            root.add(glassMesh)
+          }
+          glassList[lod] = glassMesh
+        }
+        collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
       }
 
-      // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call)
+      // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call, LOD0..LOD2)
       let mistMesh: THREE.Mesh | null = null
-      const mistGeom = buildBiosphereMistGeometry(built.biosphereDomes)
+      const mistGeom = buildBiosphereMistGeometry(refBuilt.biosphereDomes)
       if (mistGeom) {
         mistMesh = new THREE.Mesh(mistGeom, this.mistMaterial)
         mistMesh.name = `${root.name}-mist`
         mistMesh.castShadow = false
         mistMesh.receiveShadow = false
         mistMesh.renderOrder = 1
-        registerAcrossWater(mistMesh, isArrival ? 'auto' : 'above')
+        mistMesh.visible = initLod <= 2
+        registerAcrossWater(mistMesh, acrossMode)
         freezeMatrix(mistMesh)
         root.add(mistMesh)
       }
 
-      // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call)
+      // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
       let butterflyMesh: THREE.Mesh | null = null
-      const butterflyGeom = buildBiosphereButterflyGeometry(built.biosphereDomes)
+      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
       if (butterflyGeom) {
         butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
         butterflyMesh.name = `${root.name}-butterflies`
@@ -223,7 +475,8 @@ export class SpaceBaseSystem implements System {
         butterflyMesh.receiveShadow = false
         butterflyMesh.frustumCulled = false
         butterflyMesh.renderOrder = 2
-        registerAcrossWater(butterflyMesh, isArrival ? 'auto' : 'above')
+        butterflyMesh.visible = initLod <= 1
+        registerAcrossWater(butterflyMesh, acrossMode)
         freezeMatrix(butterflyMesh)
         root.add(butterflyMesh)
       }
@@ -231,22 +484,25 @@ export class SpaceBaseSystem implements System {
       root.updateMatrix()
       this.group.add(root)
 
-      const collider = attachSpaceBaseCollider(this.world, built, { x: p.x, y: p.y, z: p.z }, p.yaw)
       const shD = 1040 + p.footprintRadius + 24
-      const maxH = Math.max(24, built.bounds.max[1] + 4)
+      const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
 
       this.entries.push({
         placement: p,
+        isArrival,
         root,
-        solidMesh,
-        glassMesh,
+        solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
+        glassMeshes: glassList,
+        lodTris,
+        buildCtx: { plan, acrossMode, localGroundY },
         mistMesh,
         butterflyMesh,
         collider,
+        colliderData: null,
         height: maxH,
-        triangleCount: built.triangleCount,
-        colTileX: p.x,
-        colTileZ: p.z,
+        currentLod: initLod,
+        colTileX: collider ? p.x : NaN,
+        colTileZ: collider ? p.z : NaN,
         topAngle: 0,
         topAngleInvR: -1,
         horizBase: 0,
@@ -276,28 +532,177 @@ export class SpaceBaseSystem implements System {
     )
   }
 
-  /** Shift Rapier colliders to the toroidal tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
+  /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (this.entries.length === 0) return
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
-    this.syncX = px
-    this.syncZ = pz
+    const moved = !(Math.abs(px - this.syncX) < BASE_SYNC_STEP && Math.abs(pz - this.syncZ) < BASE_SYNC_STEP)
+    if (!this.streamColliders) {
+      if (!moved) return
+      this.syncX = px
+      this.syncZ = pz
+      const size = this.sampler.data.size
+      const halfSize = size * 0.5
+      const invSize = 1 / size
+      const pos = this.colPos
+      for (let i = 0; i < this.entries.length; i++) {
+        const entry = this.entries[i]
+        const p = entry.placement
+        const dx = p.x - px, dz = p.z - pz
+        const wx = dx > halfSize || dx < -halfSize ? p.x - size * Math.round(dx * invSize) : p.x
+        const wz = dz > halfSize || dz < -halfSize ? p.z - size * Math.round(dz * invSize) : p.z
+        if (wx === entry.colTileX && wz === entry.colTileZ) continue
+        entry.colTileX = wx
+        entry.colTileZ = wz
+        if (entry.collider?.isValid()) {
+          pos.x = wx; pos.y = p.y; pos.z = wz
+          entry.collider.setTranslation(pos)
+        }
+      }
+      return
+    }
+
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < BASE_MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    let activeMovers = 0
+    if (movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const body = movers[i]
+        if (!body.isValid()) continue
+        const t = body.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
     const pos = this.colPos
+    const coords = this.moverCoords
+
     for (let i = 0; i < this.entries.length; i++) {
       const entry = this.entries[i]
       const p = entry.placement
       const dx = p.x - px, dz = p.z - pz
       const wx = dx > halfSize || dx < -halfSize ? p.x - size * Math.round(dx * invSize) : p.x
       const wz = dz > halfSize || dz < -halfSize ? p.z - size * Math.round(dz * invSize) : p.z
-      if (wx === entry.colTileX && wz === entry.colTileZ) continue
-      entry.colTileX = wx
-      entry.colTileZ = wz
-      if (entry.collider.isValid()) {
-        pos.x = wx; pos.y = p.y; pos.z = wz
-        entry.collider.setTranslation(pos)
+
+      if (entry.isArrival) {
+        if (wx === entry.colTileX && wz === entry.colTileZ) continue
+        entry.colTileX = wx
+        entry.colTileZ = wz
+        if (entry.collider?.isValid()) {
+          pos.x = wx; pos.y = p.y; pos.z = wz
+          entry.collider.setTranslation(pos)
+        }
+        continue
+      }
+
+      const pdx = wx - px, pdz = wz - pz
+      const pd2 = pdx * pdx + pdz * pdz
+      const r = p.footprintRadius
+
+      if (entry.collider) {
+        let keep = false
+        let tx = wx
+        let tz = wz
+        const pruneR = BASE_PRUNE_R + r
+        if (pd2 <= pruneR * pruneR) {
+          keep = true
+        } else if (activeMovers > 0) {
+          const mPruneR = BASE_MOVER_PRUNE_R + r
+          const mPruneSq = mPruneR * mPruneR
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2]
+            const mz = coords[j * 2 + 1]
+            const dmx = p.x - mx
+            const dmz = p.z - mz
+            const mwx = dmx > halfSize || dmx < -halfSize ? p.x - size * Math.round(dmx * invSize) : p.x
+            const mwz = dmz > halfSize || dmz < -halfSize ? p.z - size * Math.round(dmz * invSize) : p.z
+            const mdx = mwx - mx
+            const mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= mPruneSq) {
+              tx = mwx
+              tz = mwz
+              keep = true
+              break
+            }
+          }
+        }
+        if (!keep) {
+          if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+          entry.collider = null
+          entry.colTileX = NaN
+          entry.colTileZ = NaN
+          continue
+        }
+        if (tx !== entry.colTileX || tz !== entry.colTileZ) {
+          entry.colTileX = tx
+          entry.colTileZ = tz
+          if (entry.collider.isValid()) {
+            pos.x = tx; pos.y = p.y; pos.z = tz
+            entry.collider.setTranslation(pos)
+          }
+        }
+        continue
+      }
+
+      let activate = false
+      let tx = wx
+      let tz = wz
+      const actR = BASE_ACTIVATE_R + r
+      if (pd2 <= actR * actR) {
+        activate = true
+      } else if (activeMovers > 0) {
+        const mActR = BASE_MOVER_ACTIVATE_R + r
+        const mActSq = mActR * mActR
+        for (let j = 0; j < activeMovers; j++) {
+          const mx = coords[j * 2]
+          const mz = coords[j * 2 + 1]
+          const dmx = p.x - mx
+          const dmz = p.z - mz
+          const mwx = dmx > halfSize || dmx < -halfSize ? p.x - size * Math.round(dmx * invSize) : p.x
+          const mwz = dmz > halfSize || dmz < -halfSize ? p.z - size * Math.round(dmz * invSize) : p.z
+          const mdx = mwx - mx
+          const mdz = mwz - mz
+          if (mdx * mdx + mdz * mdz <= mActSq) {
+            tx = mwx
+            tz = mwz
+            activate = true
+            break
+          }
+        }
+      }
+      if (activate) {
+        const colData = this.ensureColliderData(entry)
+        entry.collider = attachSpaceBaseCollider(
+          this.world,
+          { collider: colData } as BuiltSpaceBase,
+          { x: tx, y: p.y, z: tz },
+          p.yaw,
+        )
+        entry.colTileX = tx
+        entry.colTileZ = tz
       }
     }
   }
@@ -310,11 +715,14 @@ export class SpaceBaseSystem implements System {
     if (
       cam.x === this.lastPlaceX && cam.z === this.lastPlaceZ
       && this.drawDistance === this.lastPlaceDrawDist
+      && this.minLod === this.lastPlaceMinLod
+      && this.lodScale === this.lastPlaceLodScale
       && hsInvR === this.lastPlaceInvR
       && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
     ) return
     this.lastPlaceX = cam.x; this.lastPlaceZ = cam.z
     this.lastPlaceDrawDist = this.drawDistance
+    this.lastPlaceMinLod = this.minLod; this.lastPlaceLodScale = this.lodScale
     this.lastPlaceInvR = hsInvR; this.lastPlaceHsX = hs.x; this.lastPlaceHsZ = hs.z
     this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
 
@@ -358,9 +766,10 @@ export class SpaceBaseSystem implements System {
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       entry.root.visible = visible
-      entry.solidMesh.castShadow = distSq <= entry.shDSq
-      // 0.3 m butterflies inside biosphere domes are sub-pixel beyond 260 m: skip their draw at range.
-      if (entry.butterflyMesh) entry.butterflyMesh.visible = distSq <= 260 * 260
+      const edgeDist = Math.max(0, Math.sqrt(distSq) - p.footprintRadius * 0.5)
+      const nextLod = selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale)
+      const castShadow = distSq <= entry.shDSq
+      this.applyEntryLod(entry, nextLod, castShadow)
     }
   }
 
@@ -368,8 +777,9 @@ export class SpaceBaseSystem implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.entries.length === 0) return
     const first = this.entries[0]
-    yield first.solidMesh
-    const glass = this.entries.find(e => e.glassMesh)?.glassMesh
+    yield first.solidMeshes[first.currentLod] ?? first.solidMeshes[3]
+    const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[3])
+    const glass = glassEntry ? (glassEntry.glassMeshes[glassEntry.currentLod] ?? glassEntry.glassMeshes[3]) : null
     if (glass) yield glass
     const mist = this.entries.find(e => e.mistMesh)?.mistMesh
     if (mist) yield mist

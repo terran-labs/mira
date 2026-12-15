@@ -68,24 +68,51 @@ export function bankProfile(a: number, b: number, top: number, soft: number): nu
 export interface BankPlace { coast: number; valley: number; top: number }
 
 /**
+ * Altitude-bounded active span for a rising surface ray through fog banks (#683).
+ * Matches `fog.ts` `bankDepthFor` so distant dry summits sample the foreground fog bank rather
+ * than empty inland air far above the bank ceiling.
+ */
+export function activeBankSpan(
+  camY: number, y: number, length: number, sea: number, bankHeight: number, valleySoft: number,
+  valleyTopRef: number, hasCoast: boolean, hasValley: boolean,
+): { tActive: number; activeLength: number; endY: number } {
+  const dy = y - camY
+  if (!(dy > 1e-4) || !(length > 0)) return { tActive: 1, activeLength: Math.max(0, length), endY: y }
+  const coastCeil = hasCoast ? sea + 3 * bankHeight : -1e9
+  const valleyCeil = hasValley ? sea + valleyTopRef + 3 * valleySoft : -1e9
+  const rawCeil = Math.max(coastCeil, valleyCeil)
+  const ceilSoft = Math.max(hasCoast ? bankHeight : 0, hasValley ? valleySoft : 0, 1)
+  const activeCeil = Math.max(rawCeil, camY + ceilSoft)
+  const tActive = Math.max(0, Math.min(1, (activeCeil - camY) / dy))
+  return { tActive, activeLength: length * tActive, endY: camY + dy * tActive }
+}
+
+/**
  * fog.ts's bank optical depth on the CPU, for the tests: a sight line `length` metres long from
- * height `camY` to `endY` over a sea at `sea`, the map read at the camera, half way and at the
- * end. `summitSpan` is the land's rule (a surface above the banks is faded out of them over that
+ * height `camY` to `endY` over a sea at `sea`, evaluated with piecewise height-weighted quadrature
+ * across the camera, midpoint, and end taps (exact for uniform maps, monotonic on rising rays, #683).
+ * `summitSpan` is the land's rule (a surface above the banks is faded out of them over that
  * many metres past the top); leave it out for an open sight line.
  */
 export function bankDepthCpu(
   camY: number, endY: number, length: number, sea: number, bankHeight: number, valleySoft: number,
-  at: { cam: BankPlace; mid: BankPlace; end: BankPlace }, summitSpan?: number,
+  at: { cam: BankPlace; mid: BankPlace; end: BankPlace }, summitSpan?: number, surfaceY = endY,
 ): number {
-  const coastSum = at.cam.coast + 4 * at.mid.coast + at.end.coast
-  let valleySum = 0
-  for (const [p, w] of [[at.cam, 1], [at.mid, 4], [at.end, 1]] as const) valleySum += w * p.valley * bankProfile(camY, endY, sea + p.top, valleySoft)
-  const total = coastSum / 6 * bankProfile(camY, endY, sea, bankHeight) + valleySum / 6
-  if (!(total > 0.00001) || !Number.isFinite(total)) return 0
+  const yMid = 0.5 * (camY + endY)
+  const c1 = (at.cam.coast + at.mid.coast) * bankProfile(camY, yMid, sea, bankHeight)
+  const c2 = (at.mid.coast + at.end.coast) * bankProfile(yMid, endY, sea, bankHeight)
+  const coast = (c1 + c2) * 0.25
+  const v1 = at.cam.valley * bankProfile(camY, yMid, sea + at.cam.top, valleySoft)
+    + at.mid.valley * bankProfile(camY, yMid, sea + at.mid.top, valleySoft)
+  const v2 = at.mid.valley * bankProfile(yMid, endY, sea + at.mid.top, valleySoft)
+    + at.end.valley * bankProfile(yMid, endY, sea + at.end.top, valleySoft)
+  const valley = (v1 + v2) * 0.25
+  const total = coast + valley
+  if (!(total > 0) || !Number.isFinite(total)) return 0
   let tau = Math.min(length * total, FOG_BANK_TAU_MAX)
   if (summitSpan !== undefined) {
     const bankTop = sea + Math.max(bankHeight, at.end.top, at.cam.top)
-    const st = Math.min(1, Math.max(0, (endY - bankTop) / summitSpan))
+    const st = Math.min(1, Math.max(0, (surfaceY - bankTop) / summitSpan))
     tau *= 1 - st * st * (3 - 2 * st)
   }
   return tau
@@ -110,7 +137,7 @@ export function skyBankFactor(layers: FogLayers | null | undefined, camPos: N, d
       // preventing a curved horizontal Mach-band fog cutoff across misty open sky.
       const smoothUp = dir.y.add(sqrt(dir.y.mul(dir.y).add(0.12 * 0.12))).mul(0.5)
       const tau = bank.depth({ cam: camPos, pXZ: end, y: camPos.y.add(smoothUp.mul(OPEN_BANK_REACH)), L: float(OPEN_BANK_REACH) }).toVar()
-      If(tau.greaterThan(0.0001), () => { out.assign(float(1).sub(exp(tau.negate()))) })
+      out.assign(float(1).sub(exp(tau.negate())))
     })
     return out
   })()

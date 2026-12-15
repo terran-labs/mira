@@ -74,6 +74,18 @@ export function applyFireflyParams(): void {
 export const SCARE_PUSH = 0.3
 /** Height above the grass where a passing vehicle starts and finishes losing its influence. */
 export const GLADE_SCARE_HEIGHT = { full: 1, calm: 2.5 } as const
+/** Near-camera fade band (m) and angular core cap so a close firefly never swells into a moon-sized disc (#615). */
+export const FIREFLY_NEAR_FADE_START = 0.65
+export const FIREFLY_NEAR_FADE_END = 2.2
+export const FIREFLY_MAX_ANGULAR_CORE = 0.022
+
+/** Pure CPU twin of the firefly near-camera fade and angular size cap (#615). */
+export function fireflyNearScale(dist: number, core: number): { nearFade: number; drawn: number } {
+  const t = Math.max(0, Math.min(1, (dist - FIREFLY_NEAR_FADE_START) / (FIREFLY_NEAR_FADE_END - FIREFLY_NEAR_FADE_START)))
+  const nearFade = t * t * (3 - 2 * t)
+  const drawn = Math.min(Math.max(core, dist * 0.0022), dist * FIREFLY_MAX_ANGULAR_CORE)
+  return { nearFade, drawn }
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
@@ -212,7 +224,8 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
         If(dist.greaterThan(fadeStart), () => {
           inReach.assign(invHermite(dist, fadeStart, float(5).div(drawnReachShared.max(1e-4))))
         })
-        const shown = flyPrep.x.mul(flyPrep.y).mul(inReach).toVar()
+        const nearFade = smoothstep(FIREFLY_NEAR_FADE_START, FIREFLY_NEAR_FADE_END, dist)
+        const shown = flyPrep.x.mul(flyPrep.y).mul(inReach).mul(nearFade).toVar()
         If(shown.greaterThan(0.001), () => {
           const light = float(0).toVar()
           // Branch firefly vs ember light so fireflies skip ember sin() and embers skip 4x sync/blink trig.
@@ -245,7 +258,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
             light.assign(fade.mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6))
           })
           const core = param.y.mul(0.3).add(0.7).mul(h2.mul(0.03).add(0.045)).toVar()
-          const drawn: Node = (core as Node).max(dist.mul(0.0022)).toVar()
+          const drawn: Node = (core as Node).max(dist.mul(0.0022)).min(dist.mul(FIREFLY_MAX_ANGULAR_CORE)).toVar()
           const spread = core.div(drawn).toVar()
           out.assign(vec2(drawn.mul(5).mul(shown.mul(50).min(1)), light.mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))))
         })

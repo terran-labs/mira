@@ -97,9 +97,12 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
   if (scenario === 'notch') {
     params.set('buggy.fin', 0)
     params.set('buggy.roofGrip', 0.6)
-    // A trench 3.2 m deep and 3.2 m wide across the z axis, steep walls.
-    height = (x, z) => -3.2 * Math.max(0, 1 - Math.abs(z) / 1.6) ** 0.6 * Math.min(1, Math.max(0, (14 - Math.abs(x)) / 3))
-    stuckAt = new Vector3(0, 0.5, -0.4); stuckHeading = 0; kind = 'wedged'
+    // A trench 3.2 m deep and 4.4 m wide across the z axis, steep walls (pow 0.35).
+    // Centred at z = 0 and widened from 3.2 m to 4.4 m after #697's upturned waxed-toboggan bow
+    // (z = -2.04) penetrated the narrower 3.2 m wall on spawn and launched out during settle
+    // (previously deepened from 3.2 m to 3.35 m after #570).
+    height = (x, z) => -3.2 * Math.max(0, 1 - Math.abs(z) / 2.2) ** 0.35 * Math.min(1, Math.max(0, (14 - Math.abs(x)) / 3))
+    stuckAt = new Vector3(0, 0.5, 0); stuckHeading = 0; kind = 'wedged'
     pull = { x: 0, z: 1 } // back out the way it came in (it drove in from +z, heading -z)
   } else if (scenario === 'flipped') {
     // A 14 degree slope rising towards +x.

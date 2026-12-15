@@ -44,7 +44,7 @@ describe('piloting hints for one ride', () => {
     expect(learned(ride)).toEqual([])
     expect(learned(ride, { flight: true })).toEqual([])
   })
-  it('requires an accepted sub transition and learns trim only while submerged', () => {
+  it('requires an accepted sub transition and learns trim only while submerged (keeping desktop hint visible)', () => {
     const ride = new PilotingHints(), input = emptyInput(), sub = { kind: 'hovercraft', subMode: 'sub' } as const
     ride.observe('hovercraft', input, null, false)
     ride.observe('hovercraft', { ...input, special: true, z: 1 }, null, false)
@@ -52,6 +52,12 @@ describe('piloting hints for one ride', () => {
     ride.observe('hovercraft', input, null, true)
     expect(learned(ride, sub)).toEqual(['hovercraft.mode'])
     ride.observe('hovercraft', { ...input, z: -1 }, null, true)
-    expect(learned(ride, sub)).toEqual(['hovercraft.mode', 'hovercraft.trim'])
+    expect(ride.performed.has('trim')).toBe(true)
+    // Touch hides the redundant key hint once demonstrated (touch shows on-screen arrow buttons);
+    // desktop keeps E Q Surface / dive visible directly above Esc Unlock controls (#676).
+    expect(learned(ride, { ...sub, touch: true })).toEqual(['hovercraft.mode', 'hovercraft.trim'])
+    expect(learned(ride, sub)).toEqual(['hovercraft.mode'])
+    const desktopIds = rows(ride, sub).map(r => r.id)
+    expect(desktopIds.indexOf('hovercraft.trim')).toBe(desktopIds.indexOf('unlock') - 1)
   })
 })

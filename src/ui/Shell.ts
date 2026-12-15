@@ -1,4 +1,5 @@
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
+import { localHourOr } from "../world/sky/localHour"
 import { cameraMediumFor } from "../world/water/underwater"
 import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
@@ -38,7 +39,7 @@ import type { NetClient } from '../net'
 import { botCount, botsKeepCount, botsSpawnNearPlayer } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
-import { MAX_WORLD_BOTS, params, sunPortal, worldNameSeed, worldSeed } from '../../shared/params'
+import { MAX_WORLD_BOTS, params, sunPortal, worldNameSeed, worldSeed, type Param } from '../../shared/params'
 import { GameAudio } from '../audio'
 // Registers the audio settings the lobby's Sound card shows.
 import '../audio/params'
@@ -46,7 +47,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
+import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
@@ -56,7 +57,7 @@ import { wordmarkSvg } from './brand/logo'
 import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
-import { onThermal, thermalStatus } from '../core/thermal'
+import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
 import { CAPTION_INSET, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
@@ -73,6 +74,8 @@ import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
 import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode, mapNorthUp } from './inspector/params'
+import { effectiveMapShow } from '../../shared/mapParams'
+import { hasCreatorAccess } from '../vehicles/available'
 import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
@@ -83,7 +86,8 @@ import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
-import { applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
+import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
+import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
@@ -142,7 +146,8 @@ import { PlayerPanel, type PlayerPanelActions } from './players/PlayerPanel'
 import { BanishedList, type Banish } from './players/BanishedList'
 import './players/shareLocation'
 import { shareLocation } from './players/shareLocation'
-import { DRIVE_KEYS, copyShotPromiseToClipboard, deliverShot, encodeShot, pausedKeyAction, shareShot, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
+import { DRIVE_KEYS, deliverShotFromGesture, encodeShot, pausedKeyAction, shareShot, shotDeliveryMessage, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
+import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
@@ -259,7 +264,7 @@ const SEARCH_ICON = 'M10.5 16.5a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM15 15l4.8 4.8'
 const CLEAR_ICON = 'M7 7l10 10M17 7 7 17'
 /** How long PAUSED and its resume line stay before fading, with nothing moving (ms). */
 const PAUSE_WHISPER_MS = 2500
-/** The pause screen's three buttons, drawn in the rail icons' line (24 px box, stroked). */
+/** Pause actions use the same line icons as the rail. */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
 const DAYDREAM_ICON = 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10ZM17 4.2v3.6M15.2 6h3.6'
 type ShotKind = "shot" | "ultrashot" | "bugshot"
@@ -274,6 +279,11 @@ const SAVED_ICON = 'M6 12.5l4 4 8-9'
  */
 const DESCENT_AUDIO_FIRST = 1.65, DESCENT_AUDIO_QUICK = 1.35
 const pauseIcon = (path: string) => `<svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
+/** The Buggy's side view from the vehicle picker's own glyphs (VehicleChoice.ts), filled as there (#560). */
+const pauseVehicleIcon = () => {
+  const glyph = (VEHICLE_GLYPHS.find(v => v.id === 'buggy-syn3h') ?? VEHICLE_GLYPHS[0])?.glyph ?? ''
+  return `<svg class="pause-icon pause-vehicle-icon" viewBox="0 0 24 14" aria-hidden="true" focusable="false"><path d="${glyph}"/></svg>`
+}
 const railIcon = (path: string) => `<svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
 const switchHtml = (className: string, text: string, inputAttributes = '') => `<label class="s3-switch-field ${className}"><span class="s3-switch-text">${text}</span><input type="checkbox"${inputAttributes}><span class="s3-switch-word" aria-hidden="true">off</span></label>`
 const presentationHtml = switchHtml('presentation-toggle', 'Presentation mode · P')
@@ -289,7 +299,10 @@ export interface CinematicCamera {
 }
 export class Shell implements System {
   readonly element = document.createElement('div')
-  onPlay?: (entry?: { timeOfDay?: number }) => void
+  onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
+  onPreconnect?: (galaxyId: string) => void
+  onCancelPreconnect?: () => void
+  onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
@@ -340,7 +353,7 @@ export class Shell implements System {
    * What the panel does that needs the room's server (main.ts fills these in once joined);
    * until then the moderation controls show as unavailable.
    */
-  private playerHooks: Partial<Pick<PlayerPanelActions, 'muteForAll' | 'moderation' | 'eject' | 'botTraits' | 'setBotTrait' | 'resetBotTraits' | 'setBotKind'>> = {}
+  private playerHooks: Partial<Pick<PlayerPanelActions, 'muteForAll' | 'moderation' | 'eject' | 'botTraits' | 'setBotTrait' | 'resetBotTraits' | 'setBotKind' | 'canReport' | 'report'>> = {}
   private paramPanel?: ParamPanel
   /** Slider groups the advanced panel is limited to, when it was opened from the custom planet. */
   private advancedGroups?: readonly string[]
@@ -400,6 +413,7 @@ export class Shell implements System {
     seed: HTMLInputElement
     skyTime: HTMLInputElement
     skyTimeValue: HTMLElement
+    skyLocalValue: HTMLElement
     planetCurrent: HTMLElement
     worldControlInputs: NodeListOf<HTMLInputElement | HTMLButtonElement>
     worldLockNotes: NodeListOf<HTMLElement>
@@ -444,7 +458,7 @@ export class Shell implements System {
         </section>
         <section data-panel="worlds">${heading('Worlds to Explore')}
           <p class="planet-current"></p><fieldset class="world-controls"><legend>World</legend><label for="world-seed">Seed</label><div class="input-action"><input id="world-seed" type="number" min="1" max="999999" step="1"><button id="new-world" type="button">New world</button></div><label class="bots-control" hidden>Bots <output></output><input id="bots-count" type="range" step="1"></label><label class="bots-keep" hidden><input id="bots-keep" type="checkbox"> Keep this many bots whatever the frame rate<small>Off, bots leave a slow device to keep play smooth.</small></label><label class="bots-near" hidden><input id="bots-near" type="checkbox"> Materialize bots near player<small>Off, bots arrive at the planet’s materialization point and stack vertically.</small></label></fieldset>
-          <fieldset class="world-controls"><legend>Sky</legend><div class="sky-presets">${SKY_PRESET_NAMES.map(name => `<button type="button" data-sky="${name}">${name}</button>`).join('')}</div><label for="sky-time">Time of day <output id="sky-time-value"></output></label><input id="sky-time" type="range" min="0" max="24" step="0.05"></fieldset>
+          <fieldset class="world-controls"><legend>Sky</legend><div class="sky-presets">${SKY_PRESET_NAMES.map(name => `<button type="button" data-sky="${name}">${name}</button>`).join('')}</div><label for="sky-time">Planet time (UTC) <output id="sky-time-value"></output></label><input id="sky-time" type="range" min="0" max="24" step="0.05"><p class="sky-local">Your local time <output id="sky-local-value"></output></p></fieldset>
           <p class="world-lock-note" hidden>Sliders locked by host.</p><button data-goto="explore">Explore this world ›</button>${back}
         </section>
         <section data-panel="advanced">${heading('Advanced Settings')}<p class="world-lock-note" hidden>Sliders locked by host.</p><div class="advanced-host"></div>${back}</section>
@@ -458,8 +472,26 @@ export class Shell implements System {
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
-    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-word pause-long">Daydream</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics (B copies to clipboard)">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
-    <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
+    <div class="pause-actions" role="group" aria-label="Paused" hidden>
+      <div class="pause-captures">
+        <button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics (B copies to clipboard)">${pauseIcon(BUGSHOT_ICON)}<span>Bugshot</span></button>
+        <button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span>Ultrashot</span></button>
+        <button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span>Screenshot <kbd class="keycap">S</kbd></span></button>
+        <div class="pause-capture-status">
+          <span class="pause-shot-hint" role="status" aria-live="polite" hidden></span>
+          <span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span>
+        </div>
+      </div>
+      <div class="pause-utility">
+        <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
+        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
+        <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
+        <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
+        <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
+      </div>
+    </div>
+    <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-hints"><span class="pause-how">Click to resume</span><span class="pause-how pause-drag-hint">Repositioning camera for screenshot</span></span><small hidden>The world carries on without you.</small></button>
+    <div class="resume-status" role="status"></div>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
     // Rewrite only the two guide disclosures, never invite or networking links.
@@ -536,6 +568,7 @@ export class Shell implements System {
     const signal = this.abort.signal
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setNativeGameState(false, 'none')
     this.releaseCursor()
     // The world inspector and the display for when the cursor is captured (inspector/).
     this.inspector = new Inspector(this.element, {
@@ -617,6 +650,8 @@ export class Shell implements System {
       setBotTrait: (id, trait, value) => this.playerHooks.setBotTrait?.(id, trait, value),
       resetBotTraits: (id, traits) => this.playerHooks.resetBotTraits?.(id, traits),
       setBotKind: (id, kind) => this.playerHooks.setBotKind?.(id, kind),
+      canReport: () => this.playerHooks.canReport?.() ?? false,
+      report: (id, reason, note) => this.playerHooks.report?.(id, reason, note) ?? Promise.resolve({ ok: false, status: 'unavailable' }),
       sharesLocation: () => shareLocation.value,
       phone: () => this.mqPhone.matches,
       changed: () => this.hudBoard.syncExpanded(),
@@ -691,12 +726,7 @@ export class Shell implements System {
         if (!this.qualityVeil) void this.applyQualityBehindVeil()
       }
       game.quality.needsPostWarm = (shedOverride?: number) => game.postGraphNeedsBuild(shedOverride)
-      game.quality.preparePostChange = (label, apply) => {
-        if (!this.started || this.transitioning) { apply(); return }
-        const prev = this.queuedPost?.apply
-        this.queuedPost = { label, apply: () => { prev?.(); apply() } }
-        if (!this.qualityVeil) void this.applyQualityBehindVeil()
-      }
+      game.quality.preparePostChange = (label, apply, rollback) => this.queuePostChange(label, apply, rollback)
     }
     // The bottom-centre strip has one owner (bottom-stack.css): a column that lays out everything
     // that wants that place, so two can never overlap. The pause bar, the driving notices (the
@@ -880,8 +910,8 @@ export class Shell implements System {
     foot.append(this.updateNotice.chip)
     this.element.querySelector('.pause-about')!.addEventListener('click', () => this.openAbout(), { signal })
     this.element.querySelector('.pause-daydream')!.addEventListener('click', () => this.startDaydreamFromPause(), { signal })
-    // The pause screen's other two buttons. They sit beside the veil, not on it, so a click on
-    // one never also resumes.
+    this.element.querySelector('.pause-switch')!.addEventListener('click', () => this.openVehicleSwitcher(), { signal })
+    // The pause actions sit beside the veil so their clicks never also resume.
     this.element.querySelector('.pause-exit')!.addEventListener('click', () => this.askExit(), { signal })
     signal.addEventListener("abort", onRescue(() => { this.rescueCount++ }), { once: true })
     this.element.querySelector(".pause-bugshot")!.addEventListener("click", () => { void this.takeShot("bugshot") }, { signal })
@@ -925,6 +955,10 @@ export class Shell implements System {
       onZoom: (deltaY, deltaMode, source) => Boolean(this.cinematic?.zoomWhilePaused?.(deltaY, deltaMode, source)),
       onRedraw: () => this.game.redrawPaused(),
       onFramingChange: framing => this.element.classList.toggle('is-pause-framing', framing),
+      onDragChange: dragging => {
+        this.element.classList.toggle('is-pause-dragging', dragging)
+        if (!dragging && this.userPaused && !signal.aborted) this.whisper(true)
+      },
     })
     attachPauseOrbit(pauseVeil, this.pauseOrbit, signal)
     pauseVeil.addEventListener('click', (event) => {
@@ -995,6 +1029,7 @@ export class Shell implements System {
       seed: this.element.querySelector<HTMLInputElement>('#world-seed')!,
       skyTime: this.element.querySelector<HTMLInputElement>('#sky-time')!,
       skyTimeValue: this.element.querySelector<HTMLElement>('#sky-time-value')!,
+      skyLocalValue: this.element.querySelector<HTMLElement>('#sky-local-value')!,
       planetCurrent: this.element.querySelector<HTMLElement>('.planet-current')!,
       worldControlInputs: this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.world-controls input, .world-controls button'),
       worldLockNotes: this.element.querySelectorAll<HTMLElement>('.world-lock-note'),
@@ -1351,7 +1386,9 @@ export class Shell implements System {
   }
   private skyTooltip?: SkyPlanetTooltip
   private skyTooltipFrame?: SkyPlanetTooltipFrame
+  private skyEnvironment?: () => Environment
   setSkyTooltipSource(terrain: Terrain, environment: () => Environment): void {
+    this.skyEnvironment = environment
     const camera = this.game.camera
     this.skyTooltipFrame = {
       camera,
@@ -1389,6 +1426,13 @@ export class Shell implements System {
     this.padUnsub = terrain.onRegenerate?.(() => { this.padDirty = true })
     this.minimap?.dispose()
     this.minimap = new Minimap(terrain, this.element)
+    this.minimap.setVisible(effectiveMapShow(hasCreatorAccess()))
+  }
+  /** Overlap the deferred minimap terrain bake with entry pipeline compilation (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.minimap?.needsTerrainBake) return
+    this.minimap.warmTerrain()
+    await yieldFrame('Minimap terrain')
   }
   /** The camera the descent from the galaxy drives. */
   setCinematicCamera(camera: CinematicCamera): void { this.cinematic = camera }
@@ -1551,13 +1595,18 @@ export class Shell implements System {
   play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
     if (this.dropping) return
     this.stopAttract()
-    if (this.started) { this.closeMenu(); return }
+    if (this.started) {
+      if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        void this.descent(galaxyId)
+      } else this.closeMenu()
+      return
+    }
     if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
-    const join = () => { this.begin(); this.onPlay?.({ timeOfDay }) }
+    const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
@@ -1633,6 +1682,7 @@ export class Shell implements System {
   }
   /** True from a drop's tap until the player is on the ground. */
   private dropping = false
+  private leftWorld = false
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
   /** A saved world is being entered (enterSavedWorld): it opens in a private room of its own. */
@@ -1644,6 +1694,7 @@ export class Shell implements System {
     this.lobbyAddress?.showLobby()
     if (this.exitAsking) this.setExitAsking(false)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setNativeGameState(false, 'none')
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
     this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing', 'is-daydream'); this.showPanel(panel)
@@ -1662,11 +1713,15 @@ export class Shell implements System {
     for (const selector of ['.shell-hud', '.hud-navigation']) this.element.querySelector<HTMLElement>(selector)!.hidden = true
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
-  private async waitForEntryWorld() {
+  private async waitForEntryWorld(rejoined = false) {
+    // Kick off non-GPU entry fleet fetches (Cyber/Omega GLBs + tread modules) as soon as Play is
+    // clicked so downloads overlap with room join and terrain readiness. Never runs in the lobby.
+    this.game.prefetchEntryFleet?.()
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const joinBy = performance.now() + 8000
-    const net = () => (window as { miraNet?: { connected?: boolean; joinStatus?: string } }).miraNet
-    while (net() && !net()!.connected && !net()!.joinStatus && performance.now() < joinBy) await frame()
+    const net = this.sessionNet()
+    if (this.leftWorld && !rejoined) net?.returnToWorld(true)
+    while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
     await frame()
     while (this.ground?.ready === false) await this.ground.whenReady?.()
   }
@@ -1690,6 +1745,7 @@ export class Shell implements System {
   private async enterWithoutFlight(changeWorld?: () => void) {
     if (this.dropping) return
     const releaseAudio = this.audio.holdLoadingAudio()
+    setNativeGameState(true, 'content')
     this.dropping = true
     this.game.holdDraws = true
     this.overlay.inert = true
@@ -1709,8 +1765,12 @@ export class Shell implements System {
       this.dropping = false
       try {
         this.onPrepareWorldArrival?.()
+        this.leftWorld = false
         this.closeMenu(); startHudReveal(this.element)
-      } finally { releaseAudio() }
+      } finally {
+        if (!this.playing) setNativeGameState(false, 'none')
+        releaseAudio()
+      }
       this.onWorldArrival?.()
       this.showHelp(false)
     }
@@ -1735,9 +1795,26 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
+    setNativeGameState(true, 'content')
+    // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) and off-thread
+    // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
+    // Runs strictly after Play / planet tap, never in the idle lobby (#151).
+    this.game.prefetchEntryFleet?.()
+    this.prepareDescentTerrain(galaxyId)
     const skipping = new AbortController()
     let covered = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
+    // Overlap non-visual room WebSocket handshake (first Play) or rejoin (revisit) with the galaxy
+    // dive so roomWaitMs finishes while flying down; strictly after Play click, zero lobby traffic (#151).
+    let preconnected = false, rejoined = false
+    const targetPlanet = galaxyId.split('~')[0]
+    if (!this.started) {
+      this.onPreconnect?.(galaxyId)
+      preconnected = true
+    } else if (this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
+      this.sessionNet?.()?.returnToWorld(true)
+      rejoined = true
+    }
     try {
       let skip = false
       // Listen from the next frame, so the tap that started the drop does not also end it.
@@ -1757,13 +1834,15 @@ export class Shell implements System {
       const ground = this.ground
       if (ground) ground.staged = true
       underLight?.(); lift()
+      preconnected = false
       const prepareStart = performance.now()
-      await this.waitForEntryWorld()
+      await this.waitForEntryWorld(rejoined)
       await this.warmEntryGraphics()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
       if (ground) ground.staged = false
       this.game.holdDraws = false
+      setNativeGameState(false, 'gameplay')
       lift(); stopFollowingWorld?.(); stopFollowingWorld = undefined
       // Through the air: the lobby fades off the top of the game, which arrives blurred and clears.
       const length = skip ? 0 : seen > 0 ? 1700 : 2400
@@ -1776,12 +1855,8 @@ export class Shell implements System {
       const started = performance.now()
       // The vehicle starts to materialize while the camera is still on its way in (materialize.arrivalLead, issue 423).
       await new Promise<void>((resolve, reject) => { const step = () => { try { const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length); (pose = this.descentPose())(t); if (!revealed && t < 1) { const lead = arrivalLeadDue(t, length, materializeArrivalLead.value); if (lead >= 0) { revealed = true; releaseAudio(); this.onWorldArrival?.(lead) } } if (t < 1) requestAnimationFrame(step); else resolve() } catch (error) { reject(error) } }; step() })
-      // The camera eases along the path a little behind it: let it settle into the follow
-      // camera's place, then hand over with a blend (an instant cut where that is not offered).
-      const end = this.descentEnd
-      const settleBy = performance.now() + 1200
-      while (view && end && !skip && view.position.distanceTo(end) >= 0.15 && performance.now() < settleBy) await frame()
-      if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.8)
+      // Hand over smoothly to the follow camera as soon as the aerial dive finishes (#151).
+      if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.9)
       landed = true
     } catch (error) {
       console.warn('World descent failed', error)
@@ -1790,6 +1865,8 @@ export class Shell implements System {
       // Whatever happened on the way (a world that failed to build, say), never leave the
       // lobby inert, blurred or half faded: put everything back and let the player in.
       stopFollowingWorld?.(); skipping.abort()
+      if (preconnected) this.onCancelPreconnect?.()
+      if (rejoined && !covered && this.leftWorld) this.sessionNet?.()?.leaveWorld()
       if (covered && this.ground) this.ground.staged = false
       this.game.holdDraws = false
       if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
@@ -1797,8 +1874,12 @@ export class Shell implements System {
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter'); game.style.removeProperty('visibility') }
       this.dropping = false; this.enteringByGesture = false
       try {
-        if (this.started && covered) { this.closeMenu(); startHudReveal(this.element); this.showHelp(false) }
-        else if (!this.abort.signal.aborted) { cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
+        if (this.started && covered) {
+          this.leftWorld = false
+          this.closeMenu(); startHudReveal(this.element); this.showHelp(false)
+        }
+        else if (!this.abort.signal.aborted) { setNativeGameState(false, 'none'); cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
+        else { setNativeGameState(false, 'none') }
       } finally { releaseAudio() }
       if (landed && !revealed) this.onWorldArrival?.()
     }
@@ -1831,6 +1912,7 @@ export class Shell implements System {
       this.hidePlayControls()
       this.audio.enabled = false; this.audio.setLobbyVisible(true)
       this.menuVisible = true
+      setNativeGameState(false, 'none')
       root.classList.add('is-descending'); root.classList.remove('is-playing', 'is-daydream')
       // The galaxy wakes behind the game, transparent, in the world's air: its first frames
       // are drawn before anyone can see them.
@@ -1907,7 +1989,6 @@ export class Shell implements System {
   onWorldArrival?: (lead?: number) => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
   private descentTop?: Vector3
-  private descentEnd?: Vector3
   /**
    * The descent's camera path over where the player is now: t from 0 (520 m up, looking down
    * at the spawn point) to 1 (where the follow camera sits: behind the vehicle by its arm,
@@ -1917,11 +1998,11 @@ export class Shell implements System {
   private descentPose(): (t: number) => void {
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
-    if (!self || !camera) { this.descentTop = this.descentEnd = undefined; return () => {} }
+    if (!self || !camera) { this.descentTop = undefined; return () => {} }
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
       arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value })
-    this.descentTop = path.top; this.descentEnd = path.end
+    this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
       // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own.
@@ -1938,11 +2019,13 @@ export class Shell implements System {
     // flipped to playing just before the ascent hid the game and reopened the lobby. Each
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
+    if (this.leftWorld) { void this.enterWithoutFlight(); return }
     this.lobbyAddress?.showPlay(this.room)
     this.sessionNet()?.returnToWorld()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
+    setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
     clearTimeout(this.mobileNudgeTimer); this.mobileNudgeTimer = undefined
     this.mobileNudge.sync()
@@ -1971,7 +2054,25 @@ export class Shell implements System {
     this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
-  private queuedPost?: { label: string; apply: () => void }
+  private queuedPost?: { label: string; apply: () => void; onShadingTimeout?: () => void }
+  private queuePostChange(label: string, apply: () => void, rollbackShading?: () => void): void {
+    if (!this.started || this.transitioning) { apply(); return }
+    const prev = this.queuedPost?.apply
+    // Mixed batches keep the normal level fallback. For successive shading edits
+    // only the first snapshot could be warm. Its revision guard protects newer intent.
+    const onShadingTimeout = !rollbackShading ? undefined : prev ? this.queuedPost?.onShadingTimeout : () => {
+      rollbackShading()
+      // A pending post change already covers the latest materials. Otherwise run
+      // one full preparation under this veil, with no further rollback on timeout.
+      if (!this.queuedPost) this.queuedPost = { label, apply: () => {}, onShadingTimeout: () => {} }
+      else if (this.queuedPost.onShadingTimeout) {
+        // The in-flight edit failed. Never restore that unprepared intermediate look.
+        this.queuedPost.onShadingTimeout = () => {}
+      }
+    }
+    this.queuedPost = { label, apply: () => { prev?.(); apply() }, onShadingTimeout }
+    if (!this.qualityVeil) void this.applyQualityBehindVeil()
+  }
   /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
   private queuedClimb?: { level: QualityLevel; job: Promise<void> }
   private showCoveredClimb(level: QualityLevel, job: Promise<void>): void {
@@ -2019,12 +2120,12 @@ export class Shell implements System {
           continue
         }
         if (this.queuedPost) {
-          const { label, apply } = this.queuedPost
+          const { label, apply, onShadingTimeout } = this.queuedPost
           this.queuedPost = undefined
           title.textContent = label
           status.textContent = 'Preparing post effects'
           await this.game.prepareManualQuality(apply, this.qualityCheckSignal ?? this.abort.signal,
-            phase => { status.textContent = phase })
+            phase => { status.textContent = phase }, false, onShadingTimeout)
           continue
         }
         if (!this.queuedQuality) break
@@ -2142,7 +2243,12 @@ export class Shell implements System {
     // Leaving from the pause screen ends the pause first, without taking the cursor: the
     // ascent needs the world running, and the lobby must not open under the veil.
     if (leave && this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
-    if (leave) { this.sessionNet()?.leaveWorld(); void this.ascent() }
+    if (leave) {
+      this.leftWorld = true
+      this.onLeaveWorld?.()
+      this.sessionNet()?.leaveWorld()
+      void this.ascent()
+    }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
   }
   /**
@@ -2306,12 +2412,16 @@ export class Shell implements System {
   private readonly pauseGestures!: PauseGestureTracker
   private readonly pauseOrbit!: PauseOrbitController
   private userPaused = false
+  private pauseFade?: Animation
   /** True while Welcome, opened in play, is what paused the player (openAbout). */
   private aboutPaused = false
   setPauseControl(control: PauseControl): void {
     this.pauseUnsubscribe?.(); this.pauseControl = control
     this.pauseUnsubscribe = control.subscribe((paused, reason) => this.applyPause(paused, reason))
     if (control.paused) this.applyPause(true, control.reason)
+  }
+  setVisualResuming(active: boolean): void {
+    this.element.querySelector<HTMLElement>('.resume-status')!.textContent = active && this.playing ? 'Resuming' : ''
   }
   /** True when active gameplay can be frozen via 4+ finger tap or quick middle-click (#481). */
   private canPauseByGesture(): boolean {
@@ -2365,7 +2475,22 @@ export class Shell implements System {
     this.syncSessionRoster(true)
     if (!changed) return
     const veil = this.element.querySelector<HTMLButtonElement>('.pause-veil')!
-    veil.hidden = !user; this.element.classList.toggle('is-paused', user)
+    this.pauseFade?.cancel()
+    this.pauseFade = undefined
+    const opacity = !paused && !this.element.matches('.is-whisper, .is-exit-asking') && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? Number(getComputedStyle(veil).opacity) : 0
+    veil.classList.toggle('is-fading', opacity > 0)
+    veil.inert = !user
+    veil.hidden = !user && opacity === 0
+    if (opacity > 0) {
+      const fade = this.pauseFade = veil.animate([{ opacity }, { opacity: 0 }], { duration: 140, easing: 'ease-out' })
+      fade.onfinish = () => {
+        if (this.pauseFade !== fade) return
+        veil.hidden = true
+        this.pauseFade = undefined
+      }
+    }
+    this.element.classList.toggle('is-paused', user)
     if (user) this.element.classList.remove('is-daydream')
     // The sidebar's Pause shows play while paused, and resumes.
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
@@ -2385,7 +2510,7 @@ export class Shell implements System {
   /**
    * The pause screen goes quiet: PAUSED and how to resume show for a moment, then fade to
    * nothing until the pointer moves, a key goes down or the screen is touched, so the view is
-   * clean to look at. The three buttons and the minimap stay.
+   * clean to look at. The pause actions stay visible.
    */
   private whisper(on: boolean): void {
     this.whisperWatch?.abort(); this.whisperWatch = undefined; clearTimeout(this.whisperTimer)
@@ -2432,20 +2557,24 @@ export class Shell implements System {
     try {
       // A picture already made, waiting for the tap Safari asked for: share it now, in this tap.
       const ready = this.shotReadyKind === kind ? this.shotReady : null; this.shotReady = null
-      const result = ready ? { outcome: await shareShot(ready), file: ready } : await (async () => {
+      const result = ready
+        ? { outcome: await shareShot(ready.file), file: ready.file, copied: ready.copied }
+        : await deliverShotFromGesture((async () => {
         // The device's full resolution, whatever Auto resolution chose for play (Game.snapshot).
         if (kind === "ultrashot") {
           say('Preparing Ultrashot…', false)
           await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
           if (!this.userPaused) return null
         }
-        const blob = kind === "bugshot" ? await this.captureBugshot() : await this.captureShot(kind === "ultrashot")
-        return blob ? deliverShot(blob, shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available) : null
-      })()
+        return kind === "bugshot" ? this.captureBugshot() : this.captureShot(kind === "ultrashot")
+      })(), shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
       if (!result) { say('The view could not be captured', false); return }
-      if (result.outcome === 'blocked' && result.file) { this.shotReadyKind = kind; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
-      if (result.outcome === 'failed') { say('The picture could not be saved', false); return }
-      if (result.outcome !== 'cancelled') say(result.outcome === 'shared' ? 'Shared' : 'Saved', true)
+      if (result.outcome === 'blocked' && result.file) {
+        this.shotReadyKind = kind
+        this.shotReady = { file: result.file, copied: result.copied }
+        waiting = true
+      }
+      say(shotDeliveryMessage(result.outcome, result.copied), result.outcome === 'saved')
     } catch { say('The view could not be captured', false) } finally {
       for (const control of buttons) control.disabled = false
       this.shooting = false
@@ -2453,31 +2582,26 @@ export class Shell implements System {
       if (!waiting) this.shotTimer = setTimeout(() => say('', false), 2200)
     }
   }
-  private copyBugshotToClipboard(): void {
+  private deliverBugshot(): void {
     if (this.shooting) return
     this.shooting = true
-    const blobPromise = this.captureBugshot().catch(() => null)
-    // Start clipboard write synchronously in the keydown gesture so Safari/WebKit accepts it.
-    const copiedPromise = copyShotPromiseToClipboard(blobPromise)
+    const ready = this.shotReadyKind === 'bugshot' ? this.shotReady : null
+    if (ready) this.shotReady = null
+    const delivery = ready
+      ? shareShot(ready.file).then(outcome => ({ outcome, copied: ready.copied, file: ready.file }))
+      : deliverShotFromGesture(this.captureBugshot(), shotFileName('bugshot-' + (build ?? 'dev'), currentPlanet().label, new Date()), this.touch.available)
     void (async () => {
       try {
-        const [blob, copied] = await Promise.all([blobPromise, copiedPromise])
-        if (!blob) {
+        const result = await delivery
+        if (!result) {
           this.showShotFeedback('The view could not be captured.')
           return
         }
-        if (copied) {
-          this.showShotFeedback('Bugshot copied to clipboard.')
-          return
+        if (result.outcome === 'blocked' && result.file) {
+          this.shotReadyKind = 'bugshot'
+          this.shotReady = { file: result.file, copied: result.copied }
         }
-        const fallback = await deliverShot(
-          blob,
-          shotFileName('bugshot-' + (build ?? 'dev'), currentPlanet().label, new Date()),
-          this.touch.available,
-        )
-        if (fallback.outcome === 'shared') this.showShotFeedback('Bugshot shared.')
-        else if (fallback.outcome === 'saved') this.showShotFeedback('Bugshot saved.')
-        else if (fallback.outcome === 'failed') this.showShotFeedback('The picture could not be saved.')
+        this.showShotFeedback(shotDeliveryMessage(result.outcome, result.copied))
       } catch {
         this.showShotFeedback('The view could not be captured.')
       } finally {
@@ -2505,12 +2629,13 @@ export class Shell implements System {
     const pos = vehicle?.body.translation()
     const camera = this.game.camera.position
     const lens = cameraMediumFor(this.game.camera)
-    const sky = this.game.scene.children.find(object => "sunDirection" in object) as { sunDirection?: {value: {y: number}} } | undefined
+    const environment = this.skyEnvironment?.()
     const profiler = this.game.profiler
     const sections = bugshotSections(this.performanceSource?.getPerformanceSnapshot() ?? null, [
       currentWorldName() + " · " + currentPlanet().label,
-      "Seed " + worldSeed.value + " · local hour " + currentHour().toFixed(2) + " · sunY " + (sky?.sunDirection?.value.y.toFixed(3) ?? "unavailable"),
-      "Camera " + (["chase", "cockpit", "orbit", "stationary", "roam"][Math.round(camMode.value)] ?? "unknown") + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
+      "Seed " + worldSeed.value + " · local solar hour " + (environment?.hour.toFixed(2) ?? "unavailable") +
+        " · room hour " + currentHour().toFixed(2) + " · sunY " + (environment?.sunDirection.y.toFixed(3) ?? "unavailable"),
+      "Camera " + (["chase", "ride", "orbit", "stationary", "roam"][Math.round(camMode.value)] ?? "unknown") + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
       "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? " · wings" : ""),
       "Yaw / pitch (rad): " + this.game.camera.rotation.y.toFixed(2) + " / " + this.game.camera.rotation.x.toFixed(2),
       "Camera medium: " + (lens ? lens.kind ?? "air" : "unavailable") + (lens?.kind ? " · depth " + lens.depth.toFixed(1) : ""),
@@ -2519,7 +2644,7 @@ export class Shell implements System {
       "Players " + this.playerCount + " · bots " + this.sessionBotCount,
       "Player XYZ " + (pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(", ") : "unavailable"),
       this.telemetry.speed.toFixed(1) + " m/s · altitude " + this.telemetry.altitude.toFixed(1) + " m",
-    ], new Date(), { ...this.game.performance, build })
+    ], new Date(), { ...this.game.performance, build, postTier: this.game.drawnPostTier })
     sections[2].push("Render buffer " + this.game.canvas.width + " × " + this.game.canvas.height,
       "AA selection: " + (["preset", "TAAU velocity", "edge AA", "TAAU depth"][postAAMode.value] ?? "unknown"),
       "Temporal " + postTemporal.value + " · TAAU preset " + postTaauPreset.value)
@@ -2528,10 +2653,10 @@ export class Shell implements System {
     return frame ? encodeShot(composeBugshot(frame, sections)) : null
   }
   /** The pause screen's picture, encoded: Screenshot's and Report a bug's one capture. */
-  private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame) : null }
+  private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame, drawShotWatermark) : null }
   /** A picture made but refused by the share sheet for want of a fresh tap: the next tap shares it. Dropped on resume. */
   private shotReadyKind: ShotKind = "shot"
-  private shotReady: File | null = null
+  private shotReady: { file: File; copied: boolean } | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
     if (this.creationOpen) return
@@ -2620,7 +2745,7 @@ export class Shell implements System {
     })) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.copyBugshotToClipboard()
+      this.deliverBugshot()
       return
     }
     if (shouldTriggerPauseKey({
@@ -3321,8 +3446,9 @@ export class Shell implements System {
       const sun = this.galaxy?.sunScreen
       const candidates = []
       const visible = new Set<string>()
-      const now = performance.now(), still = this.mqReduced.matches
+      const now = performance.now(), still = this.mqReduced.matches || levelNumber(graphicsLevel.value) === 0
       const reserved = this.drawnReservations(now)
+      const byId = new Map(places.map(place => [place.id, place]))
       // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
       // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
       const leapt = new Set<string>()
@@ -3353,14 +3479,15 @@ export class Shell implements System {
         const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
         if (!name?.width || !name.height || !biome?.width || !biome.height) continue
         const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
-        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon }, space, places, sun)
+        const baseId = this.twins && place.id.endsWith(':private') ? place.id.slice(0, -8) : undefined
+        const twinOf = baseId ? byId.get(baseId) : undefined
+        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf }, space, places, sun)
         if (!options.length) continue
-        const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current ? 1 : 0
+        const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current || baseId === current ? 1 : 0
         candidates.push({ id: place.id, options, priority, moon: row.moon })
       }
       // A name keeps its side and lines while they still work (labels.ts preferPrevious).
       const layout = captionLayout(preferPrevious(candidates, this.captionKeys), reserved)
-      const byId = new Map(places.map(place => [place.id, place]))
       const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
       const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
@@ -3727,6 +3854,28 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
+  private prepareDescentTerrain(galaxyId: string): void {
+    const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
+    if (typeof prepare !== 'function') return
+    const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
+    if (!world || world.forming) return
+    const targetSeed = world.seed
+    if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
+    const targetId = galaxyId.split('~')[0]
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value) return
+    const recipe = planetById(targetId)
+    if (!recipe) return
+    const target = { ...currentTerrainSettings() } as Record<keyof TerrainSettings, number>
+    for (const [field, param] of Object.entries(TERRAIN_PARAMS) as [keyof TerrainSettings, Param<number>][]) {
+      const id = param.def.id
+      if (recipeKeys.has(id)) {
+        const value = recipe.values[id]
+        target[field] = typeof value === 'number' ? value : param.def.default
+      }
+    }
+    void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+  }
+
   /**
    * Make a galaxy world the world: its recipe, and the seed and name its sphere and label
    * showed, so what the player saw is where they land.
@@ -4414,7 +4563,11 @@ export class Shell implements System {
       : `You can return in ${seconds >= 3600 ? `${formatInt(Math.round(seconds / 3600))} hours` : `${formatInt(Math.max(1, Math.round(seconds / 60)))} minutes`}.`
     this.playerPanel?.close(false)
     this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
-    if (this.started) void this.ascent()
+    if (this.started) {
+      this.leftWorld = true
+      this.onLeaveWorld?.()
+      void this.ascent()
+    }
   }
   /** Who is in the room, as names are shown (main.ts). */
   setPlayerRoster(roster: PlayerRoster): void {
@@ -4568,6 +4721,7 @@ export class Shell implements System {
   private lastLobbySeed: number | null = null
   private lastLobbyTime = NaN
   private lastLobbyClockMin = -1
+  private lastLobbyLocalMin = -1
 
   /** Lightweight pre-entry lobby tick while world physics/rendering are deferred (#505). */
   lobbyUpdate(): void {
@@ -4596,12 +4750,16 @@ export class Shell implements System {
     this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
     const now = performance.now()
     this.updateSkyTooltip(now)
-    if (!this.menuVisible && this.minimap) {
-      // The camera has moved for this frame already (the chase camera updates before the shell).
-      this.minimap.setNorthUp(mapNorthUp.value)
-      this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
-      this.minimap.setView(this.viewHeading)
-      this.minimap.update(now)
+    if (this.minimap) {
+      const mapVisible = effectiveMapShow(hasCreatorAccess())
+      this.minimap.setVisible(mapVisible)
+      if (!this.menuVisible && mapVisible) {
+        // The camera has moved for this frame already (the chase camera updates before the shell).
+        this.minimap.setNorthUp(mapNorthUp.value)
+        this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
+        this.minimap.setView(this.viewHeading)
+        this.minimap.update(now)
+      }
     }
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
     const focus = this.syncPanels()
@@ -4682,6 +4840,14 @@ export class Shell implements System {
         setLiveText(dom.skyTimeValue, `${hh < 10 ? '0' : ''}${hh}:${mm < 10 ? '0' : ''}${mm}`)
       }
     }
+    // The hour where the camera stands on the round planet (#651), the planet's hour before a
+    // world's sky has run; formatted like the slider's.
+    const local = localHourOr(time)
+    const lh = Math.floor(local) % 24, lm = Math.floor((local % 1) * 60), localMin = lh * 60 + lm
+    if (localMin !== this.lastLobbyLocalMin) {
+      this.lastLobbyLocalMin = localMin
+      setLiveText(dom.skyLocalValue, `${lh < 10 ? '0' : ''}${lh}:${lm < 10 ? '0' : ''}${lm}`)
+    }
     const editable = canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
@@ -4718,6 +4884,7 @@ export class Shell implements System {
   dispose(): void {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
+    this.pauseFade?.cancel()
     this.skyTooltip?.dispose()
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
@@ -4779,14 +4946,17 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
   }
   frameId = requestAnimationFrame(preTick)
 
+  let stackLayoutDirty = false
   const resetStackLayout = () => {
+    if (!stackLayoutDirty) return
+    stackLayoutDirty = false
     for (const prop of ['bottom', 'left', 'max-width']) stack.style.removeProperty(prop)
   }
   // Keep `.bottom-stack` clear of the lobby's corner docks while `.entry-wait` is showing:
   // between them where wide enough (>= 300 px), else above them (upright phones).
   const clearControls = () => {
     resetStackLayout()
-    if (!line.isConnected || shell.playing) return
+    if (!pending || !line.isConnected || shell.playing) return
     const box = stack.getBoundingClientRect()
     let top = innerHeight, from = 0, to = innerWidth, hit = false
     for (const el of shell.element.querySelectorAll<HTMLElement>('.lobby-gear-dock, .lobby-version-dock')) {
@@ -4799,10 +4969,11 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     }
     if (!hit) return
     const room = to - from - 32
+    stackLayoutDirty = true
     if (room >= 300) { stack.style.left = `${Math.round(from + 16 + room / 2)}px`; stack.style.maxWidth = `${Math.round(room)}px` }
     else stack.style.bottom = `${Math.round(innerHeight - top + 12)}px`
   }
-  addEventListener('resize', () => { if (line.isConnected) clearControls() }, { signal: events.signal })
+  addEventListener('resize', () => { if (pending && line.isConnected) clearControls() }, { signal: events.signal })
 
   const show = () => {
     clearInterval(countdown); countdown = undefined

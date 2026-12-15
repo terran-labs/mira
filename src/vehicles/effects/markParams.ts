@@ -49,7 +49,7 @@ export const tyreMarkShoulder = defineParam({
  */
 export const tyreMarkPressedSnow = defineParam({
   id: 'gfx.tyreMarks.pressedSnow', label: 'Pressed snow ruts (preview)', group: 'Graphics', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 /**

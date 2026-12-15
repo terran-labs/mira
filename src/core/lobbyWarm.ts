@@ -29,7 +29,10 @@ function visitLook(root: Object3D | undefined, parts: readonly Object3D[], visit
     const material = (node as Mesh).material
     if (round && material) applyCurveMaterials(material)
     visit(node)
-    for (const child of node.children) walk(child, node.userData.splitAcrossWater && child.userData.splitAcrossWater)
+    // Ride copies inherit the plume's water flags. Only the real half may override visibility.
+    for (const child of node.children) {
+      walk(child, node.userData.splitAcrossWater && child.userData.splitAcrossWater && !child.userData.arrivalGhost)
+    }
   }
   if (root) walk(root)
   for (const part of parts) walk(part)

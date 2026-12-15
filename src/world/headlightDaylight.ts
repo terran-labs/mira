@@ -1,16 +1,43 @@
 import type { Color, Scene } from 'three/webgpu'
 
+/** Baseline production thresholds. */
+const BASE_SUN_FULL = 0.025
+const BASE_SUN_START = 0.125
+const BASE_GROUND_FULL = 0.04
+const BASE_GROUND_START = 0.16
+
+/**
+ * Earlier dusk auto-on thresholds (#549 Option B, calibrated for #659 uniform starlight night):
+ * ramps smoothly from +11.5 deg (0.20) to full output at +3.4 deg (0.06), right as #659's
+ * monotonic twilight handover begins.
+ */
+const TWILIGHT_SUN_FULL = 0.06
+const TWILIGHT_SUN_START = 0.20
+const TWILIGHT_GROUND_FULL = 0.09
+const TWILIGHT_GROUND_START = 0.25
+
 function luminance(color: Color): number {
   return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
 }
 
 /** Exposed irradiance on level ground. The horizon guard makes twilight sky glow
  * unable to hold the lamps off after the sun sets, including on airless worlds. */
-export function daylightToHeadlights(sunY: number, direct: Color, ambient: Color, exposure: number): number {
-  if (sunY <= 0.025) return 1
-  const sunTerm = (sunY - 0.025) / 0.1
+export function daylightToHeadlights(
+  sunY: number,
+  direct: Color,
+  ambient: Color,
+  exposure: number,
+  twilightReadability = 0,
+): number {
+  const t = twilightReadability > 0 ? (twilightReadability < 1 ? twilightReadability : 1) : 0
+  const sunFull = BASE_SUN_FULL + (TWILIGHT_SUN_FULL - BASE_SUN_FULL) * t
+  const sunStart = BASE_SUN_START + (TWILIGHT_SUN_START - BASE_SUN_START) * t
+  const groundFull = BASE_GROUND_FULL + (TWILIGHT_GROUND_FULL - BASE_GROUND_FULL) * t
+  const groundStart = BASE_GROUND_START + (TWILIGHT_GROUND_START - BASE_GROUND_START) * t
+  if (sunY <= sunFull) return 1
+  const sunTerm = (sunY - sunFull) / (sunStart - sunFull)
   const ground = (luminance(direct) * sunY + luminance(ambient)) * exposure
-  const groundTerm = (ground - 0.04) / 0.12
+  const groundTerm = (ground - groundFull) / (groundStart - groundFull)
   if (groundTerm <= 0) return 1
   const minTerm = groundTerm < sunTerm ? groundTerm : sunTerm
   if (minTerm >= 1) return 0

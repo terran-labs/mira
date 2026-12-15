@@ -34,12 +34,14 @@ import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
 import { perlin, rng, smoothstep, subSeed } from './noise'
-import { KIND_VOLCANIC } from './settings'
+import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
+import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
-import { TURN_GENTLE, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
+import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
+import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed } from './hydrology'
 
 export interface LavaLake {
   x: number
@@ -50,6 +52,8 @@ export interface LavaLake {
 }
 
 export interface LavaPool {
+  /** A landing basin that a continuous Archipelago cascade passes through on its way downhill (#571). */
+  cascadeShelf?: true
   hotSpring?: boolean
   x: number
   z: number
@@ -105,8 +109,12 @@ export function findDrops(points: readonly LavaRiverPoint[]): RiverDrop[] {
 }
 
 export interface LavaRiver {
+  /** True for the Archipelago river shaped into broad stepped falls and shelf pools (#571). */
+  cascade?: true
   points: LavaRiverPoint[]
   width: number
+  /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
+  source?: LavaPool
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
@@ -116,6 +124,10 @@ export interface LavaRiver {
   drops: RiverDrop[]
   /** True for a river that overflows directly out of the summit crater lake through a rim breach. */
   overflow?: boolean
+  /** True when this river drains directly into ocean sea water (no terminal inland pool disc, #569). */
+  seaMouth?: boolean
+  /** True when this river joins a primary river as a tributary confluence (#569). */
+  tributary?: boolean
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
 }
 
@@ -171,6 +183,9 @@ interface Planned {
   dirZ: number
   overflow?: boolean
   seaMouth?: boolean
+  tributary?: boolean
+  endSurface?: number
+  lakeRadius?: number
 }
 
 /** Follow the breached flank, choosing a coastal outlet beyond the foot when
@@ -258,7 +273,7 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
     // foot and the approaches). It still stops at the road that climbs the mountain: that
     // road rises along its length, and water cannot lie level across a slope.
     for (const r of data.roads) {
-      if (distanceToPolyline(r.points, r.closed, x, z) >= ROAD_CLEARANCE) continue
+      if (!withinPolyline(r.points, r.closed, x, z, ROAD_CLEARANCE)) continue
       if (fords && fordableAt(r, x, z, minGround)) continue
       return false
     }
@@ -267,7 +282,7 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
   const caldera = L.massif === 1
   const accepted: Planned[] = caldera ? [calderaOutflow(data, s)] : []
   const riverClear = (x: number, z: number) =>
-    accepted.every((r) => distanceToPolyline(r.pts, false, x, z) > CHANNEL_HALF * 4 + 20)
+    accepted.every((r) => distanceToPolylineCapped(r.pts, false, x, z, CHANNEL_HALF * 4 + 20.001) > CHANNEL_HALF * 4 + 20)
   const featureClear = (x: number, z: number) => {
     for (const c of L.cones) if (volcanoT(c, x, z) < 1.05) return false
     for (const m of L.mesas) if (sq(x - m.x) + sq(z - m.z) < sq(m.radius * 1.6)) return false
@@ -468,24 +483,488 @@ function gradeFordBanks(data: TerrainData, sampler: HeightSampler, river: LavaRi
   }
 }
 
+interface CarveScratch {
+  bestD: Float64Array
+  bestD2: Float64Array
+  bestSeg: Int32Array
+  bestT: Float64Array
+  touched: Int32Array
+}
+
+function makeCarveScratch(size: number): CarveScratch {
+  return {
+    bestD: new Float64Array(size).fill(Infinity),
+    bestD2: new Float64Array(size).fill(Infinity),
+    bestSeg: new Int32Array(size),
+    bestT: new Float64Array(size),
+    touched: new Int32Array(size),
+  }
+}
+
 /** Use the closest cross section once per vertex. Taking the lowest of
  * overlapping segments would undercut the bed before each steep drop. */
-function carveCalderaOutflow(data: TerrainData, river: LavaRiver): void {
+function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: CarveScratch): void {
   const floorHalf = river.width * 0.5 + data.cell * 0.75
   const bank = floorHalf + Math.min(26, data.layout.volcano.radius * 0.07)
-  const nearest = new Map<number, { distance: number; surface: number }>()
-  visitNearPolyline(data, river.points, false, bank, (i, distance, seg, t) => {
-    const previous = nearest.get(i)
-    if (previous && previous.distance <= distance) return
-    const a = river.points[seg], b = river.points[seg + 1]
-    nearest.set(i, { distance, surface: a.y + (b.y - a.y) * t })
-  })
-  for (const [i, { distance, surface }] of nearest) {
+  const pts = river.points
+  const n = data.resolution
+  const c = data.cell
+  const half = data.size / 2
+  const nMax = n - 1
+  const r2 = bank * bank
+  const { bestD, bestD2, bestSeg, bestT, touched } = scratch
+  let touchedCount = 0
+
+  for (let s = 0, segs = pts.length - 1; s < segs; s++) {
+    const a = pts[s], b = pts[s + 1]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    const minXRaw = Math.floor(((ax < bx ? ax : bx) - bank + half) / c)
+    const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + bank + half) / c)
+    const minZRaw = Math.floor(((az < bz ? az : bz) - bank + half) / c)
+    const maxZRaw = Math.ceil(((az > bz ? az : bz) + bank + half) / c)
+    const minX = minXRaw > 0 ? minXRaw : 0
+    const maxX = maxXRaw < nMax ? maxXRaw : nMax
+    const minZ = minZRaw > 0 ? minZRaw : 0
+    const maxZ = maxZRaw < nMax ? maxZRaw : nMax
+    const dx = bx - ax, dz = bz - az
+    const len2 = dx * dx + dz * dz
+    const hasLen = len2 > 0
+    for (let iz = minZ; iz <= maxZ; iz++) {
+      const z = -half + iz * c
+      const zDot = (z - az) * dz
+      const izRow = iz * n
+      for (let ix = minX; ix <= maxX; ix++) {
+        const x = -half + ix * c
+        let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
+        const d2 = px * px + pz * pz
+        if (d2 > r2) continue
+        const idx = izRow + ix
+        if (d2 >= bestD2[idx]) continue
+        const d = Math.sqrt(d2)
+        if (d >= bestD[idx]) continue
+        if (bestD2[idx] === Infinity) touched[touchedCount++] = idx
+        bestD2[idx] = d2
+        bestD[idx] = d
+        bestSeg[idx] = s
+        bestT[idx] = t
+      }
+    }
+  }
+
+  for (let ti = 0; ti < touchedCount; ti++) {
+    const i = touched[ti]
+    const distance = bestD[i]
+    const seg = bestSeg[i]
+    const t = bestT[i]
+    bestD[i] = Infinity
+    bestD2[i] = Infinity
+    const a = pts[seg], b = pts[seg + 1]
+    const surface = a.y + (b.y - a.y) * t
     const bed = surface - RIVER_LAVA_DEPTH
     // Keep the portion submerged in the receiving sea at its natural depth.
     const floor = surface <= 0 ? Math.min(bed, data.heights[i]) : bed
     data.heights[i] = floor + smoothstep(floorHalf, bank, distance) * (data.heights[i] - floor)
     scorch(data, i, distance)
+  }
+}
+
+/**
+ * First-principles watershed river planner (#569 Pillar 3): replaces the 1-step greedy gradient
+ * walker with deterministic 128x128 saddle-breaching watershed routing. Every river reaches the
+ * ocean (<= -1.2 m), merges as an acute-angle tributary into a primary river, or feeds a broad
+ * natural terminal lake (radius 26..48 m, zero cramped 9..14 m box canyons).
+ */
+function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Planned[] {
+  const L = data.layout
+  const v = L.volcano
+  const next = rng(subSeed(data.seed, 50))
+  const want = 3 + Math.floor(next() * 2) // 3 or 4 rivers for rich coastal drainage
+  const half = data.size * 0.5
+  const startR = rimRoadRadius(data) + ROAD_CLEARANCE + 4
+  const footR = v.radius * (1 + v.gentleStretch)
+  const ringR = rimRoadRadius(data)
+  const fords = fordsOn(data)
+
+  const ctx = buildWatershedContext(data, s, fords)
+  const accepted: Planned[] = []
+  const bookedPools: { x: number; z: number; radius: number }[] = []
+
+  const registerPlan = (plan: Planned): void => {
+    const idx = accepted.length
+    accepted.push(plan)
+    // Register approximate water elevations so secondary springs can join as tributaries.
+    let y = plan.overflow ? lake.surface : s.heightAt(plan.pts[0].x, plan.pts[0].z) - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
+    const graded: { x: number; y: number; z: number }[] = []
+    for (let i = 0; i < plan.pts.length; i++) {
+      const p = plan.pts[i]
+      const g = s.heightAt(p.x, p.z) - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
+      y = Math.min(y - 0.04, g)
+      graded.push({ x: p.x, y, z: p.z })
+    }
+    registerWatershedRiver(ctx, idx, graded)
+    if (!plan.seaMouth && !plan.tributary && plan.lakeRadius) {
+      const end = plan.pts[plan.pts.length - 1]
+      bookedPools.push({ x: end.x, z: end.z, radius: plan.lakeRadius })
+    }
+  }
+
+  const caldera = L.massif === 1
+  if (caldera) {
+    const out = calderaOutflow(data, s)
+    if (out.seaMouth) {
+      registerPlan(out)
+    } else if (out.pts.length > 0) {
+      const tip = out.pts[Math.min(out.pts.length - 1, 14)]
+      const routed = routeWatershed(ctx, tip.x, tip.z, lake.surface, {
+        allowCalderaStart: true,
+        initDirX: out.dirX,
+        initDirZ: out.dirZ,
+        existingPools: bookedPools,
+      })
+      if (routed) {
+        registerPlan({
+          pts: out.pts.slice(0, Math.min(out.pts.length, 14)).concat(routed.pts.slice(1)),
+          dirX: out.dirX,
+          dirZ: out.dirZ,
+          overflow: true,
+          seaMouth: routed.outcome === 'sea',
+          tributary: routed.outcome === 'tributary',
+          endSurface: routed.endSurface,
+          lakeRadius: routed.lakeRadius,
+        })
+      } else {
+        registerPlan(out)
+      }
+    }
+  } else if (L.spillway) {
+    const sx = L.spillway.dirX
+    const sz = L.spillway.dirZ
+    const breachPts: { x: number; z: number }[] = []
+    const breachEnd = ringR + 28
+    const bendStart = v.calderaRadius + data.cell * 2
+    for (let r = v.calderaRadius * 0.78; r <= breachEnd; r += RIVER_STEP) {
+      const u = Math.max(0, (r - bendStart) / Math.max(1, breachEnd - bendStart))
+      const bend = u * u * (1 - u) * (1 - u) * 16 * (sx < 0 ? -1 : 1) * Math.min(8, (breachEnd - bendStart) * 0.08)
+      breachPts.push({ x: v.x + sx * r - sz * bend, z: v.z + sz * r + sx * bend })
+    }
+    const tail = breachPts[breachPts.length - 1]
+    const routed = routeWatershed(ctx, tail.x, tail.z, lake.surface, {
+      allowCalderaStart: true,
+      initDirX: sx,
+      initDirZ: sz,
+      existingPools: bookedPools,
+    }) ?? routeWatershed(ctx, tail.x, tail.z, lake.surface, {
+      allowCalderaStart: true,
+      existingPools: bookedPools,
+    })
+    if (routed && breachPts.length + routed.pts.length >= 12) {
+      registerPlan({
+        pts: breachPts.concat(routed.pts.slice(1)),
+        dirX: sx,
+        dirZ: sz,
+        overflow: true,
+        seaMouth: routed.outcome === 'sea',
+        tributary: routed.outcome === 'tributary',
+        endSurface: routed.endSurface,
+        lakeRadius: routed.lakeRadius,
+      })
+    }
+  }
+
+  // Surveyed Alpine 373048 cliff spring (#572): start at the surveyed granite lip and route
+  // downhill via Pillar 3 watershed so the carved cliff outlet and waterfall reach the sea.
+  if (
+    data.seed === ALPINE_VALLEY_SEED &&
+    data.settings.kind === KIND_ALPINE &&
+    data.settings.look === LOOK_ALPINE &&
+    data.settings.caves > 0 &&
+    data.size === 2048
+  ) {
+    const lipX = 228.59
+    const lipZ = -191.22
+    const dirX = 0.8737703665895385
+    const dirZ = 0.4863387157835405
+    const step1X = lipX + dirX * RIVER_STEP
+    const step1Z = lipZ + dirZ * RIVER_STEP
+    const dropX = lipX + dirX * RIVER_STEP * 2
+    const dropZ = lipZ + dirZ * RIVER_STEP * 2
+    const lipY = s.heightAt(lipX, lipZ) - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
+    const routed = routeWatershed(ctx, dropX, dropZ, lipY, {
+      allowCalderaStart: true,
+      initDirX: dirX,
+      initDirZ: dirZ,
+      existingPools: bookedPools,
+    })
+    if (routed && routed.pts.length >= 6) {
+      registerPlan({
+        pts: [{ x: lipX, z: lipZ }, { x: step1X, z: step1Z }, ...routed.pts],
+        dirX,
+        dirZ,
+        seaMouth: routed.outcome === 'sea',
+        tributary: routed.outcome === 'tributary',
+        endSurface: routed.endSurface,
+        lakeRadius: routed.lakeRadius,
+      })
+    }
+  }
+
+  // 24 seeded candidate azimuths around the mountain flank.
+  const C15 = 0.9659258262890683
+  const S15 = 0.25881904510252074
+  let [ux, uz] = randomDirection(next)
+  const dirs: [number, number][] = []
+  for (let i = 0; i < 24; i++) {
+    dirs.push([ux, uz])
+    const nx = ux * C15 - uz * S15
+    uz = ux * S15 + uz * C15
+    ux = nx
+  }
+  for (let i = dirs.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1))
+    const t = dirs[i]; dirs[i] = dirs[j]; dirs[j] = t
+  }
+
+  const roadClear = (x: number, z: number) => {
+    for (const r of data.roads) {
+      if (withinPolyline(r.points, r.closed, x, z, ROAD_CLEARANCE + 10)) return false
+    }
+    return L.spawns.every(p => sq(x - p.x) + sq(z - p.z) > sq(SPAWN_BLEND_RADIUS + 34))
+  }
+  const startClearOfRivers = (x: number, z: number) =>
+    accepted.every(r => distanceToPolylineCapped(r.pts, false, x, z, 55.001) > 55)
+
+  // Pass 1: prefer solid-hillside spring sites that support enlarged vaulted caverns;
+  // Pass 2: allow fallback flank sites if fewer than `want` rivers were found.
+  for (let strict = 1; strict >= 0 && accepted.length < want; strict--) {
+    for (const [dx0, dz0] of dirs) {
+      if (accepted.length >= want) break
+      if (accepted.some(r => r.dirX * dx0 + r.dirZ * dz0 > 0.68)) continue
+      let routedThisDir = false
+      for (let r0 = startR; r0 < footR * 0.88 && !routedThisDir; r0 += RIVER_STEP * 2) {
+        const sx = v.x + dx0 * r0
+        const sz = v.z + dz0 * r0
+        if (half - Math.max(Math.abs(sx), Math.abs(sz)) < 75) continue
+        if (!roadClear(sx, sz) || !startClearOfRivers(sx, sz)) continue
+        const groundY = s.heightAt(sx, sz)
+        if (groundY < 8) continue
+        const surfaceY = groundY - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
+        const reqR = data.settings.kind === KIND_VOLCANIC ? 16.5 : 13.5
+        const reqBack = data.settings.kind === KIND_VOLCANIC ? 21.0 : 16.5
+        if (strict === 1 && !hasSpringHeadwaterSupport(s, sx, sz, dx0, dz0, surfaceY, reqR, 12.0, reqBack, 6.8)) continue
+        const routed = routeWatershed(ctx, sx, sz, surfaceY, {
+          allowTributary: accepted.length > 0,
+          initDirX: dx0,
+          initDirZ: dz0,
+          existingPools: bookedPools,
+        })
+        if (!routed) continue
+        if (strict === 1 && routed.pts.length >= 3) {
+          const [rdx, rdz] = normalize2(routed.pts[2].x - routed.pts[0].x, routed.pts[2].z - routed.pts[0].z)
+          if (!hasSpringHeadwaterSupport(s, routed.pts[0].x, routed.pts[0].z, rdx, rdz, surfaceY, reqR, 12.0, reqBack, 6.8)) {
+            continue
+          }
+        }
+        registerPlan({
+          pts: routed.pts,
+          dirX: dx0,
+          dirZ: dz0,
+          seaMouth: routed.outcome === 'sea',
+          tributary: routed.outcome === 'tributary',
+          endSurface: routed.endSurface,
+          lakeRadius: routed.lakeRadius,
+        })
+        routedThisDir = true
+      }
+    }
+  }
+
+  return accepted
+}
+
+/**
+ * First-principles dual-bank river channel carve (#569 Pillar 1).
+ *
+ * Uses one nearest-segment assignment per vertex so bends never undercut upstream drops:
+ * 1. Carves a recessed parabolic/U-shaped channel bed below `surface` with a 2 m flat shoulder.
+ * 2. Carves gentle ~30 deg V-canyon walls whenever breaching a shallow ridge/saddle.
+ * 3. Raises natural terrain containment banks (`surface + 1.25..1.55 m`) on low cross-sloped
+ *    flanks with a ~24 deg outer talus shoulder so water never overhangs open air as a wall.
+ * 4. Masks bank-raising cleanly to 0 at roads (flat fords), waterfall plunges (`slope > 0.55`),
+ *    ocean mouths (`surface <= 0.4 m`), and receiving lakes/pools/tributary mouths.
+ */
+function carveRiverChannelV2(
+  data: TerrainData,
+  r: LavaRiver,
+  lake: LavaLake | null,
+  pools: readonly LavaPool[],
+  rivers: readonly LavaRiver[],
+  fording: boolean,
+  scratch: CarveScratch,
+): void {
+  const pts = r.points
+  if (pts.length < 2) return
+  const h = data.heights
+  const cell = data.cell
+  const n = data.resolution
+  const half = data.size * 0.5
+  const wetHalf = r.width * 0.5
+  const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
+  const maxReach = bankCrestOuter + 28
+  const bankSeed = subSeed(data.seed, 91)
+
+  const estuaryStart = r.seaMouth ? Math.max(0, pts.length - 10) : pts.length
+  const segs = pts.length - 1
+  const segSlope = new Float64Array(segs)
+  for (let s = 0; s < segs; s++) {
+    const a = pts[s], b = pts[s + 1]
+    const run = Math.hypot(b.x - a.x, b.z - a.z)
+    segSlope[s] = run > 1e-4 ? Math.max(0, a.y - b.y) / run : 0
+  }
+
+  const nMax = n - 1
+  const r2 = maxReach * maxReach
+  const { bestD, bestD2, bestSeg, bestT, touched } = scratch
+  let touchedCount = 0
+
+  for (let s = 0; s < segs; s++) {
+    const a = pts[s], b = pts[s + 1]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    const minXRaw = Math.floor(((ax < bx ? ax : bx) - maxReach + half) / cell)
+    const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + maxReach + half) / cell)
+    const minZRaw = Math.floor(((az < bz ? az : bz) - maxReach + half) / cell)
+    const maxZRaw = Math.ceil(((az > bz ? az : bz) + maxReach + half) / cell)
+    const minX = minXRaw > 0 ? minXRaw : 0
+    const maxX = maxXRaw < nMax ? maxXRaw : nMax
+    const minZ = minZRaw > 0 ? minZRaw : 0
+    const maxZ = maxZRaw < nMax ? maxZRaw : nMax
+    const dx = bx - ax, dz = bz - az
+    const len2 = dx * dx + dz * dz
+    const hasLen = len2 > 0
+    for (let iz = minZ; iz <= maxZ; iz++) {
+      const z = -half + iz * cell
+      const zDot = (z - az) * dz
+      const izRow = iz * n
+      for (let ix = minX; ix <= maxX; ix++) {
+        const x = -half + ix * cell
+        let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
+        const d2 = px * px + pz * pz
+        if (d2 > r2) continue
+        const idx = izRow + ix
+        if (d2 >= bestD2[idx]) continue
+        const d = Math.sqrt(d2)
+        if (d >= bestD[idx]) continue
+        if (bestD2[idx] === Infinity) touched[touchedCount++] = idx
+        bestD2[idx] = d2
+        bestD[idx] = d
+        bestSeg[idx] = s
+        bestT[idx] = t
+      }
+    }
+  }
+
+  for (let ti = 0; ti < touchedCount; ti++) {
+    const i = touched[ti]
+    const d = bestD[i]
+    const seg = bestSeg[i]
+    const t = bestT[i]
+    bestD[i] = Infinity
+    bestD2[i] = Infinity
+    const a = pts[seg], b = pts[seg + 1]
+    const slope = segSlope[seg]
+    const surface = a.y + (b.y - a.y) * t
+    const segPos = seg + t
+    const estuary = r.seaMouth && segPos >= estuaryStart ? smoothstep(estuaryStart, pts.length - 1, segPos) : 0
+    if (d <= SCORCH_RADIUS) scorch(data, i, d)
+
+    const ix = i % n
+    const iz = (i - ix) / n
+    const vx = -half + ix * cell
+    const vz = -half + iz * cell
+
+    const onRoad = fording ? smoothstep(FORD_HALF + 6, FORD_HALF, data.roadDist[i]) : 0
+    const roadProtect = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
+    const localWetHalf = wetHalf * (1 + 0.35 * estuary)
+    const localCrestOuter = localWetHalf + Math.max(5.5, cell * 1.45)
+
+    // 1. Recessed channel bed & gentle V-canyon carve through ridges/saddles.
+    const floor = RIVER_LAVA_DEPTH + (FORD_DEPTH - RIVER_LAVA_DEPTH) * onRoad
+    const slopeShoulder = Math.min(4, cell) * smoothstep(0.25, 0.85, slope) * (1 - onRoad)
+    const flatShoulder = Math.max(2.0, localWetHalf * 0.55, slopeShoulder, CHANNEL_HALF * onRoad)
+    const out = d > flatShoulder ? (d - flatShoulder) / Math.max(1, localWetHalf) : 0
+    const headMask = smoothstep(0.5, 3, seg)
+    const steepExtra = Math.min(0.7, slopeShoulder * Math.min(1.2, slope) * 0.24) * (1 - onRoad) * headMask
+    const bedTarget = surface - floor - steepExtra + CHANNEL_DEPTH * out * out
+    if (d <= localWetHalf + 0.65) {
+      let cutTarget = surface <= 0 ? Math.min(bedTarget, h[i]) : bedTarget
+      // A ford on a road carriageway stays shallow (never trenching deeper than FORD_DEPTH).
+      if (onRoad > 0.2) cutTarget = Math.max(cutTarget, h[i] - FORD_DEPTH * onRoad)
+      if (cutTarget < h[i]) {
+        const wBed = fording ? 1 : roadProtect
+        h[i] += (cutTarget - h[i]) * wBed
+      }
+    } else if (h[i] > surface + 1.6) {
+      // Natural ~30 deg V-canyon slope when breaching a hillside saddle.
+      const canyonTarget = surface + 0.25 + (d - localWetHalf) * 0.58
+      if (canyonTarget < h[i]) {
+        const wCut = roadProtect * (1 - smoothstep(localCrestOuter, maxReach, d))
+        h[i] += (canyonTarget - h[i]) * wCut
+      }
+    }
+
+    // 2. Both-side natural bank containment on low cross-sloped flanks.
+    if (d <= localWetHalf - 0.15 || roadProtect <= 0) continue
+
+    // Mask bank-raising cleanly to 0 only at free-falling cliff plunges (waterfalls launch >= 0.8),
+    // ocean mouths, and receiving still basins.
+    const fallMask = 1 - smoothstep(0.72, 0.95, slope)
+    const seaMask = smoothstep(0.35, 1.45, surface)
+    const tribMask = r.tributary && seg >= pts.length - 3 ? 0 : 1
+    let basinMask = 1
+    if (lake && sq(vx - lake.x) + sq(vz - lake.z) < sq(lake.radius + 7)) {
+      basinMask = Math.min(basinMask, smoothstep(lake.radius + 1, lake.radius + 7, Math.hypot(vx - lake.x, vz - lake.z)))
+    }
+    for (let pi = 0; pi < pools.length && basinMask > 0; pi++) {
+      const p = pools[pi]
+      const distP = Math.hypot(vx - p.x, vz - p.z)
+      if (distP < p.radius + 7) basinMask = Math.min(basinMask, smoothstep(p.radius + 1, p.radius + 7, distP))
+    }
+    // Never raise a bank levee across another river's carved channel (e.g. a tributary joining a host river).
+    for (let oi = 0; oi < rivers.length && basinMask > 0; oi++) {
+      const other = rivers[oi]
+      if (other === r || other.points.length < 2) continue
+      const ob = other.bounds
+      const pad = other.width * 0.5 + 8
+      if (vx + pad < ob.minX || vx - pad > ob.maxX || vz + pad < ob.minZ || vz - pad > ob.maxZ) continue
+      const clear = other.width * 0.5 + 2.0
+      const dr = distanceToPolylineCapped(other.points, false, vx, vz, clear + 4)
+      if (dr < clear + 4) basinMask = Math.min(basinMask, smoothstep(clear, clear + 4, dr))
+    }
+    const containMask = roadProtect * fallMask * seaMask * tribMask * basinMask
+    if (containMask <= 0) continue
+
+    const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
+    const bankCrest = surface + 1.2 + 0.35 * bankNoise
+    const deficit = bankCrest - h[i]
+    if (deficit <= 0) continue
+
+    const bankTailOuter = localCrestOuter + Math.min(28, Math.max(12, deficit * 2.2))
+    if (d >= bankTailOuter) continue
+
+    let rw: number
+    if (d < localWetHalf + 0.9) {
+      rw = smoothstep(localWetHalf - 0.15, localWetHalf + 0.9, d)
+    } else if (d <= localCrestOuter) {
+      rw = 1
+    } else {
+      rw = smoothstep(bankTailOuter, localCrestOuter, d)
+    }
+    h[i] += deficit * rw * containMask
   }
 }
 
@@ -504,14 +983,37 @@ export const lavaPass: TerrainPass = {
     const pools: LavaPool[] = []
     const h = data.heights
     let outflow: LavaRiver | undefined
+    const v2 = Boolean(data.settings.waterwaysV2)
 
-    for (const plan of planRivers(data, s)) {
+    const fording = fordsOn(data)
+    const fordableRoadBoxes: { minX: number; maxX: number; minZ: number; maxZ: number; points: Road['points'] }[] = []
+    if (fording) {
+      for (const r of data.roads) {
+        if (r.kind !== 'plain' && r.kind !== 'hill') continue
+        let rMinX = Infinity, rMaxX = -Infinity, rMinZ = Infinity, rMaxZ = -Infinity
+        for (const q of r.points) {
+          if (q.x < rMinX) rMinX = q.x
+          if (q.x > rMaxX) rMaxX = q.x
+          if (q.z < rMinZ) rMinZ = q.z
+          if (q.z > rMaxZ) rMaxZ = q.z
+        }
+        fordableRoadBoxes.push({ minX: rMinX, maxX: rMaxX, minZ: rMinZ, maxZ: rMaxZ, points: r.points })
+      }
+    }
+
+    for (const plan of v2 ? planRiversV2(data, s, lake) : planRivers(data, s)) {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
       const end = pts[pts.length - 1]
-      let pool: LavaPool | null = plan.seaMouth
-        ? { x: end.x, z: end.z, radius: CHANNEL_HALF, surface: 0 }
+      const noPoolDisc = Boolean(plan.seaMouth || plan.tributary)
+      let pool: LavaPool | null = noPoolDisc
+        ? { x: end.x, z: end.z, radius: CHANNEL_HALF, surface: plan.endSurface ?? 0 }
         : null
+      if (v2 && !pool && plan.lakeRadius) {
+        // Broad natural terminal lake inside a truly landlocked basin (#569 Pillar 3).
+        const radius = plan.lakeRadius
+        pool = { x: end.x, z: end.z, radius, surface: ringMin(s, end.x, end.z, radius) - 0.4 }
+      }
       const maxBack = plan.overflow ? 10 : 5
       const basePoolRoll = next()
       for (let back = 0; back < maxBack && pts.length > 9 && !pool; back++) {
@@ -524,8 +1026,9 @@ export const lavaPass: TerrainPass = {
           : 18 + basePoolRoll * 18
         const px = end.x + dx * radius * 0.7
         const pz = end.z + dz * radius * 0.7
+        const roadLimit = radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 4
         const clear = data.roads.every(
-          (r) => distanceToPolyline(r.points, r.closed, px, pz) > radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 4,
+          (r) => distanceToPolylineCapped(r.points, r.closed, px, pz, roadLimit + 0.001) > roadLimit,
         ) && pools.every((p) => sq(p.x - px) + sq(p.z - pz) > sq(p.radius + radius + 20))
         if (clear) pool = { x: px, z: pz, radius, surface: ringMin(s, px, pz, radius) - 0.4 }
         else pts = pts.slice(0, pts.length - 3)
@@ -534,17 +1037,18 @@ export const lavaPass: TerrainPass = {
       // A forded river that ran down to the shore ends in the sea: its mouth pool lies at
       // sea level, under the sea's own surface.
       const mouth = pts[pts.length - 1]
-      if (fordsOn(data) && s.heightAt(mouth.x, mouth.z) < 4) pool.surface = Math.min(pool.surface, 0)
+      if (v2 && plan.seaMouth) pool.surface = Math.min(pool.surface, -1.2)
+      else if (plan.seaMouth) pool.surface = 0
+      else if (fordsOn(data) && s.heightAt(mouth.x, mouth.z) < 4) pool.surface = Math.min(pool.surface, 0)
 
       // Bed follows the ground down, never rising, so the lava always flows downhill.
       const points: LavaRiverPoint[] = []
       const ringR = rimRoadRadius(data)
       let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
-      const fording = fordsOn(data)
       for (let pi = 0; pi < pts.length; pi++) {
         const p = pts[pi]
         let target: number
-        if (plan.seaMouth) {
+        if (plan.seaMouth && !v2) {
           // Keep the submerged inlet at lake level. Downstream, incise any
           // intervening ridges and grade the final reach to the sea surface.
           const radial = Math.hypot(p.x - v.x, p.z - v.z)
@@ -562,14 +1066,19 @@ export const lavaPass: TerrainPass = {
           // crosses it as a ford instead of in a trench.
           target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
           if (fording) {
-            // The nearest point of any road, and the road's height there.
+            // The nearest point of any fordable road, and the road's height there.
+            // Smoothstep saturates at FORD_HALF + 20, so roads farther than FORD_HALF + 20 cannot change target.
             let near = Infinity
+            let pad = FORD_HALF + 20 + 1e-6
             let roadY = 0
-            for (const r of data.roads) {
-              if (r.kind !== 'plain' && r.kind !== 'hill') continue
-              for (const q of r.points) {
+            for (let ri = 0; ri < fordableRoadBoxes.length; ri++) {
+              const rb = fordableRoadBoxes[ri]
+              if (p.x < rb.minX - pad || p.x > rb.maxX + pad || p.z < rb.minZ - pad || p.z > rb.maxZ + pad) continue
+              const rPts = rb.points
+              for (let qi = 0; qi < rPts.length; qi++) {
+                const q = rPts[qi]
                 const d2 = sq(q.x - p.x) + sq(q.z - p.z)
-                if (d2 < near) { near = d2; roadY = q.y }
+                if (d2 < near) { near = d2; roadY = q.y; const d = Math.sqrt(d2); if (d + 1e-6 < pad) pad = d + 1e-6 }
               }
             }
             near = Math.sqrt(near)
@@ -583,8 +1092,8 @@ export const lavaPass: TerrainPass = {
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
       }
       pool.surface = Math.min(pool.surface, points[points.length - 1].y)
-      // Bring the last stretch down to the receiving basin before carving its bed.
-      const runout = Math.max(0, points.length - 4)
+      // Bring the last stretch smoothly down to the receiving basin or sub-sea estuary.
+      const runout = Math.max(0, points.length - (v2 && plan.seaMouth ? 8 : 4))
       for (let i = runout + 1; i < points.length - 1; i++) {
         const t = smoothstep(runout, points.length - 1, i)
         points[i].y += (pool.surface - points[i].y) * t
@@ -602,20 +1111,26 @@ export const lavaPass: TerrainPass = {
         pool,
         drops: findDrops(points),
         overflow: plan.overflow,
+        seaMouth: plan.seaMouth,
+        tributary: plan.tributary,
         bounds: { minX, maxX, minZ, maxZ },
       })
-      if (plan.seaMouth) outflow = rivers[rivers.length - 1]
-      // The sea itself is the receiving surface; an extra pool disc there
-      // would leave a round mark in the shore and emit smoke underwater.
-      if (!plan.seaMouth) pools.push(pool)
+      if (plan.seaMouth && plan.overflow) outflow = rivers[rivers.length - 1]
+      // The sea and tributary confluences already have receiving water; omit terminal pool disc.
+      if (!noPoolDisc) pools.push(pool)
     }
 
     // Carve after planning, so every river was traced on the same ground.
-    const fording = fordsOn(data)
     const rimBreachOuter = rimRoadRadius(data) + 32
+    const carveScratch = rivers.length > 0 && (v2 || outflow) ? makeCarveScratch(data.heights.length) : null
     for (const r of rivers) {
+      if (v2) {
+        if (data.layout.massif && fording) gradeFordBanks(data, s, r)
+        carveRiverChannelV2(data, r, lake, pools, rivers, fording, carveScratch!)
+        continue
+      }
       if (r === outflow) {
-        carveCalderaOutflow(data, r)
+        carveCalderaOutflow(data, r, carveScratch!)
         continue
       }
       if (data.layout.massif && fording) gradeFordBanks(data, s, r)
@@ -669,8 +1184,8 @@ export const lavaPass: TerrainPass = {
         const surface = ringMin(s, x, z, radius) - 0.4
         if (surface < 8 || s.heightAt(x, z) - surface > radius * 0.65) continue
         if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + radius) continue
-        if (data.roads.some(r => distanceToPolyline(r.points, r.closed, x, z) < radius + ROAD_CLEARANCE)) continue
-        if (rivers.some(r => distanceToPolyline(r.points, false, x, z) < radius + CHANNEL_HALF * 2)) continue
+        if (data.roads.some(r => withinPolyline(r.points, r.closed, x, z, radius + ROAD_CLEARANCE))) continue
+        if (rivers.some(r => withinPolyline(r.points, false, x, z, radius + CHANNEL_HALF * 2))) continue
         if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.max(p.radius + radius + 20, p.hotSpring ? 128 : 0))) continue
         if (data.layout.spawns.some(p => Math.hypot(x - p.x, z - p.z) < SPAWN_BLEND_RADIUS + radius)) continue
         pools.push({ x, z, radius, surface, hotSpring: true })
@@ -678,17 +1193,30 @@ export const lavaPass: TerrainPass = {
       }
     }
     for (const p of pools) {
-      const floor = p.surface - 2.5
-      visitNearPolyline(data, [{ x: p.x, z: p.z }, { x: p.x, z: p.z }], false, p.radius + SCORCH_RADIUS, (i, d) => {
+      const broadLake = v2 && !p.hotSpring && p.radius >= 24
+      const floor = p.surface - (broadLake ? 3.2 : 2.5)
+      const reach = p.radius + (broadLake ? 22 : SCORCH_RADIUS)
+      visitNearPolyline(data, [{ x: p.x, z: p.z }, { x: p.x, z: p.z }], false, reach, (i, d) => {
         const dx = (i % data.resolution) * data.cell - data.size / 2 - p.x
         const dz = Math.floor(i / data.resolution) * data.cell - data.size / 2 - p.z
         const angle = Math.atan2(dz, dx)
         // Vary the bank inside the liquid disc so the shore follows the exposed bed.
         const bank = p.radius * (0.91 + 0.12 * Math.sin(2 * angle + p.x) + 0.09 * Math.cos(3 * angle + p.z))
         scorch(data, i, d - bank)
-        const f = d / bank
-        const target = floor + (p.surface + 1.2 - floor) * f * f
-        if (target < h[i]) h[i] = target
+        const roadProtect = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
+        if (broadLake) {
+          // Gentle ~1:6 organic beach slope from deep basin floor up to natural shoreline (+1.1 m),
+          // blending back smoothly to surrounding terrain from bank + 6 out to reach.
+          const beachInner = Math.max(4, bank - 14)
+          const f = d <= beachInner ? 0 : smoothstep(beachInner, bank + 6, d)
+          const target = floor + (p.surface + 1.1 - floor) * f
+          const outerBlend = 1 - smoothstep(bank + 6, reach, d)
+          if (target < h[i]) h[i] += (target - h[i]) * outerBlend * roadProtect
+        } else {
+          const f = d / bank
+          const target = floor + (p.surface + 1.2 - floor) * f * f
+          if (target < h[i]) h[i] += (target - h[i]) * roadProtect
+        }
       })
     }
     data.lava = { lake, rivers, pools }
@@ -738,7 +1266,7 @@ function containBasins(data: TerrainData): void {
     // Pools at or below ocean level sit under the sea; no berm needed on the seabed.
     if (b.surface <= 0.05) continue
 
-    const crestInner = Math.max(b.radius * 0.5, b.radius - Math.max(4.5, cell * 1.15))
+    const crestInner = Math.max(b.radius * 0.5, b.radius - Math.max(5.5, cell * 1.4))
     const innerFade = Math.max(b.radius * 0.32, crestInner - Math.max(8, cell * 2.1))
     const crestOuter = b.radius + Math.max(5.5, cell * 1.5)
     const outerFade = crestOuter + Math.min(26, Math.max(14, b.radius * 0.38))
@@ -776,25 +1304,28 @@ function containBasins(data: TerrainData): void {
         const roadW = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, roadDist[i])
         if (roadW <= 0) continue
 
+        // Skip river distance checks entirely when the rim terrain already meets or exceeds rimTop.
+        const ang = Math.atan2(dz, dx)
+        const rimTop = b.surface + 1.15 + 0.35 * (0.5 + 0.5 * Math.sin(3 * ang + b.x * 0.07) * Math.cos(5 * ang - b.z * 0.07))
+        if (rimTop <= h[i]) continue
+
         // Keep genuine river inflow/outflow channels clear while banking their outer walls right
         // up to the channel edges (within riverCrossing reach `width / 2 + 3`).
         let riverW = 1
         for (let ri = 0; ri < nearRivers.length; ri++) {
           const r = nearRivers[ri]
-          const dr = distanceToPolyline(r.points, false, x, z)
           const channelHalf = Math.max(2.9, r.width * 0.5 - 0.1)
+          const dr = distanceToPolylineCapped(r.points, false, x, z, channelHalf + 1.0)
           if (dr <= channelHalf) { riverW = 0; break }
-          const w = smoothstep(channelHalf, channelHalf + 1.8, dr)
-          if (w < riverW) riverW = w
+          if (dr < channelHalf + 1.0) {
+            const w = smoothstep(channelHalf, channelHalf + 1.0, dr)
+            if (w < riverW) riverW = w
+          }
         }
         if (riverW <= 0) continue
 
         const w = rw * roadW * riverW
-        const ang = Math.atan2(dz, dx)
-        const rimTop = b.surface + 1.15 + 0.35 * (0.5 + 0.5 * Math.sin(3 * ang + b.x * 0.07) * Math.cos(5 * ang - b.z * 0.07))
-        if (rimTop > h[i]) {
-          h[i] += (rimTop - h[i]) * w
-        }
+        h[i] += (rimTop - h[i]) * w
       }
     }
   }
@@ -823,7 +1354,9 @@ export const ventsPass: TerrainPass = {
     const caves = data.caves ?? []
     for (const r of rivers) {
       const src = r.points[0]
-      const cave = caves.find((c) => Math.hypot(c.x - src.x, c.z - src.z) < 1)
+      const cave = caves.find(c => r.source
+        ? Math.hypot(c.poolX - r.source.x, c.poolZ - r.source.z) < 1
+        : Math.hypot(c.x - src.x, c.z - src.z) < 1)
       if (cave) {
         vents.push({
           x: cave.x + cave.dirX * (cave.depthFront * 0.55),
@@ -1121,6 +1654,8 @@ export function lavaSurfaceAt(
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {
     const r = lavaRivers[ri]
+    const source = r.source
+    if (source && source.surface > y && sq(x - source.x) + sq(z - source.z) < sq(source.radius)) y = source.surface
     const b = r.bounds
     const w = r.width * 0.5
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
@@ -1249,6 +1784,10 @@ export function liquidFlowAt(
     for (let i = 0; i < pools.length; i++) {
       const p = pools[i]
       if (p.surface > best && sq(x - p.x) + sq(z - p.z) < sq(p.radius)) { out.x = 0; out.z = 0 }
+    }
+    for (let i = 0; i < lavaRivers.length; i++) {
+      const s = lavaRivers[i].source
+      if (s && s.surface > best && sq(x - s.x) + sq(z - s.z) < sq(s.radius)) { out.x = 0; out.z = 0 }
     }
   }
   return out

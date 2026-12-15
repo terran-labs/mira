@@ -610,6 +610,48 @@ export function buildArcRampPoints(opts: {
   return pts
 }
 
+/**
+ * Build a sweeping curved ramp that climbs strictly outside an upper circular/ring deck (`rClear`)
+ * so the rising ramp never passes underneath or through the upper deck slab (#552), then levels
+ * out at exact `yEnd` and sweeps flush onto the deck rim (`rLand`).
+ */
+export function buildLandingArcRampPoints(opts: {
+  cx: number
+  cz: number
+  rStart: number
+  rClear: number
+  rLand: number
+  yStart: number
+  yEnd: number
+  aStart: number
+  aEnd: number
+  steps: number
+}): [number, number, number][] {
+  const { cx, cz, rStart, rClear, rLand, yStart, yEnd, aStart, aEnd, steps } = opts
+  const climbFrac = 0.84
+  const pts: [number, number, number][] = []
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const a = aStart + (aEnd - aStart) * t
+    let r: number
+    let y: number
+    if (t <= climbFrac) {
+      const u = t / climbFrac
+      const smooth = u * u * (3 - 2 * u)
+      const yBlend = u * 0.72 + smooth * 0.28
+      y = yStart + (yEnd - yStart) * yBlend
+      r = rStart + (rClear - rStart) * smooth
+    } else {
+      const u = (t - climbFrac) / (1 - climbFrac)
+      const smooth = u * u * (3 - 2 * u)
+      y = yEnd
+      r = rClear + (rLand - rClear) * smooth
+    }
+    pts.push([cx + Math.cos(a) * r, y, cz + Math.sin(a) * r])
+  }
+  return pts
+}
+
 /** Build a smooth straight ramp polyline with gentle entry/exit fillet transitions. */
 export function buildStraightRampPoints(opts: {
   x0: number; y0: number; z0: number

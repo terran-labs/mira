@@ -7,11 +7,14 @@
  * an object-group uniform stayed frozen at its first upload in r187. With the gate off
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
-import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
+import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, SUN_PATH_ALT_COMPRESS, SUN_PATH_MS_CAP, SUN_PATH_MS_GAIN, SUN_PATH_MS_START, SUN_PATH_OZONE_G, atmoLive, type AtmoLut } from './planetaryAtmo'
+import { duskLiftU, lightSpreadU, spreadUp } from './terminatorNodes'
+import { CUTOFF_ANGLE } from './skyMath'
 import { terrainShadeCeiling } from '../weather/terrainShade'
+import { limbEasedHeight } from '../curve'
 
 type N = any // TSL node
 
@@ -19,6 +22,7 @@ const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new V
 const derivedValue = new Vector4(), derived2Value = new Vector4(), derived3Value = new Vector4()
 const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3(), floorValue = new Vector4()
 const dustAValue = new Vector4(), dustBValue = new Vector4(), dustCValue = new Vector4(), dustDValue = new Vector4()
+const sunPathValue = new Vector2()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 
 const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
@@ -33,7 +37,7 @@ export const atmoU = {
   /** (planet radius, shell height, camera altitude, gate). */
   shape: liveU(shapeValue, () => shapeValue.set(atmoLive.radius, atmoLive.height, atmoLive.altitude, atmoLive.on)),
   /** (brightness scale, ray steps, sine of the ornaments' dip, air left at the camera). */
-  light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale, atmoLive.steps, atmoLive.limb, atmoLive.air)),
+  light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale * atmoLive.glow, atmoLive.steps, atmoLive.limb, atmoLive.air)),
   /** (cloud shell height, daylight star brightness, the sun disc's intensity, the planet's own air 0 to 1). */
   extra: liveU(extraValue, () => extraValue.set(atmoLive.cloudHeight, atmoLive.starGain, atmoLive.discE, atmoLive.planetAir)),
   /** The upper air's daylight hold for the camera, scale heights of air given back (planetaryAtmo.upperDaylightLift). */
@@ -94,6 +98,8 @@ export const atmoU = {
     const g = atmoLive.on > 0 && atmoLive.groundRadius > 0 ? atmoLive.groundRadius : atmoLive.radius
     return floorValue.set(g, g < atmoLive.radius ? 1 : 0, 1 / Math.max(1e-6, g), 0)
   }),
+  /** (sky.atmoSunPath > 0 gate, sunPathPin for the camera now) (issue 649). */
+  sunPath: liveU(sunPathValue, () => sunPathValue.set(atmoLive.sunPath > 0 ? 1 : 0, atmoLive.sunPathPin)),
 }
 /** 1 while each step of a sky ray takes its own share of the sun (planetaryAtmo's `local`, sky.orbitalTerminator). */
 const localU: N = liveU(0, () => atmoLive.local)
@@ -111,6 +117,15 @@ lutTexture.wrapS = lutTexture.wrapT = ClampToEdgeWrapping
 lutTexture.generateMipmaps = false
 lutTexture.needsUpdate = true
 const lutNode: N = texture(lutTexture)
+// Issue 649 (sky.atmoSunPath): Earth-like sun optical depth table; sampled only when sky.atmoSunPath > 0.
+const sunLutData = new Uint16Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4)
+const sunLutTexture = new DataTexture(sunLutData, ATMO_LUT_SIZE, ATMO_LUT_SIZE, RGBAFormat, HalfFloatType)
+sunLutTexture.name = 'Atmosphere sun optical depth'
+sunLutTexture.magFilter = sunLutTexture.minFilter = LinearFilter
+sunLutTexture.wrapS = sunLutTexture.wrapT = ClampToEdgeWrapping
+sunLutTexture.generateMipmaps = false
+sunLutTexture.needsUpdate = true
+const sunLutNode: N = texture(sunLutTexture)
 
 // Shafts in the planet's air (issue 387, sky.limbShafts). Each step of a sky ray asks whether
 // the sun reaches it: the land's shadow stands over it (the terrain shade, weather/terrainShade.ts)
@@ -124,8 +139,19 @@ const lutNode: N = texture(lutTexture)
 export const SHAFT_SOFT = 18, SHAFT_STEP_SOFT = 0.3
 /** Weather cover between which a cloud goes from letting the sun through to its full shade. */
 export const SHAFT_CLOUD_FROM = 0.5, SHAFT_CLOUD_TO = 0.85
-/** The most a cloud takes of a step's sun: its shade is never black, light comes round it. */
-export const SHAFT_CLOUD_MOST = 0.7
+/**
+ * The most a cloud takes of a step's sun: its shade is never black, light comes round it. The beta value of
+ * sky.shaftCloudShade (#556, ported from d6344b780); production keeps 0.7 until the owner signs off.
+ */
+export const SHAFT_CLOUD_MOST = 0.45
+/**
+ * The sky light scattered more than once that stays inside a shaft's shadow, a share of the step's sun
+ * (#556, ported from pico/sky-fog-556 d6344b780): without it the day's blue sky behind bright cloud was
+ * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556). The beta value of
+ * sky.shaftSkyFloor, which the owner can raise live: at this value the grey is about 40 percent lifted.
+ * Production keeps 0 (no floor, the shafts as shipped) until the owner signs off.
+ */
+export const SHAFT_SKY_FLOOR = 0.38
 /** A cloud's shade is looked for no further than this toward a low sun, metres along the ground. */
 export const SHAFT_CLOUD_REACH = 2600
 
@@ -137,15 +163,18 @@ export function shaftLand(height: number, ceiling: number, soft: number): number
   return ramp(ceiling - s, ceiling + s, height)
 }
 /** Share of the sun a cloud of weather cover `cover` lets through, under a sky whose cloud setting is `amount` (0 to 1). */
-export function shaftCloud(cover: number, amount: number): number {
+export function shaftCloud(cover: number, amount: number, most = SHAFT_CLOUD_MOST): number {
   if (!Number.isFinite(cover + amount)) return 1
-  return 1 - SHAFT_CLOUD_MOST * Math.min(1, Math.max(0, amount)) * ramp(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover)
+  const m = Math.min(1, Math.max(0, Number.isFinite(most) ? most : SHAFT_CLOUD_MOST))
+  return 1 - m * Math.min(1, Math.max(0, amount)) * ramp(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover)
 }
 /** A step's sun after the shade, at `strength` (sky.limbShafts): between the step's own sun and none of it. */
-export function shaftSun(stepSun: number, land: number, cloud: number, strength: number): number {
+export function shaftSun(stepSun: number, land: number, cloud: number, strength: number, skyFloor = SHAFT_SKY_FLOOR): number {
   const k = Math.min(1, Math.max(0, Number.isFinite(strength) ? strength : 0))
-  const lit = Math.min(1, Math.max(0, land)) * Math.min(1, Math.max(0, cloud))
-  const out = stepSun * (1 - k + k * (Number.isFinite(lit) ? lit : 1))
+  const rawLit = Math.min(1, Math.max(0, land)) * Math.min(1, Math.max(0, cloud))
+  const floor = Math.min(1, Math.max(0, Number.isFinite(skyFloor) ? skyFloor : SHAFT_SKY_FLOOR))
+  const lit = floor + (1 - floor) * (Number.isFinite(rawLit) ? rawLit : 1)
+  const out = stepSun * (1 - k + k * lit)
   return Number.isFinite(out) ? Math.min(Math.max(0, stepSun), Math.max(0, out)) : 0
 }
 /**
@@ -161,8 +190,8 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
   return { x: px * k, z: pz * k }
 }
 
-/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). */
-export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0 }
+/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). `skyFloor` is sky.shaftSkyFloor and `cloudMost` sky.shaftCloudShade. */
+export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
 blankHalf.needsUpdate = true
@@ -175,6 +204,8 @@ const shadeValue = new Vector4(), shade2Value = new Vector4()
 const shadeU: N = liveU(shadeValue, () => shadeValue.set(atmoShade.strength, atmoShade.invSize, atmoShade.camX, atmoShade.camZ))
 const shade2U: N = liveU(shade2Value, () => shade2Value.set(atmoShade.top, atmoShade.cloud, atmoShade.cloudHeight, atmoShade.weatherInvSize))
 const shadeLandTopU: N = liveU(260, () => atmoShade.landTop)
+const shadeSkyFloorU: N = liveU(0, () => atmoShade.skyFloor)
+const shadeCloudMostU: N = liveU(0.7, () => atmoShade.cloudMost)
 /**
  * How far the sun has sharpened, 0 to 1 (issue 387, sky.spaceSun): none in the planet's full
  * air, all of it above the air, by the setting. `air` is the air at the camera, 1 at the sea
@@ -209,6 +240,17 @@ export function writeAtmoLut(lut: AtmoLut): void {
     lutData[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v))
   }
   lutTexture.needsUpdate = true
+  atmoLutVersion++
+}
+
+/** Copy the Earth-like sun optical depth table to the GPU's (issue 649). A texture upload, never a shader build. */
+export function writeAtmoSunLut(lut: AtmoLut): void {
+  const src = lut.data, toHalfFloat = DataUtils.toHalfFloat
+  for (let i = 0; i < sunLutData.length; i++) {
+    const v = src[i]
+    sunLutData[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v))
+  }
+  sunLutTexture.needsUpdate = true
   atmoLutVersion++
 }
 
@@ -346,6 +388,12 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const shaftInvSunY = includeLimbShafts ? float(1.0).div(max(sunDir.y, 0.03)).toVar() as N : null
       const shaftDirR = includeLimbShafts ? select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N : null
       const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N : null
+      const sunPathOn = (atmoU.sunPath.x as N).greaterThan(0.5)
+      const sunPathPinU = atmoU.sunPath.y as N
+      const sunPathAltScale = float(1.0).sub(sunPathPinU.mul(SUN_PATH_ALT_COMPRESS)).toVar() as N
+      const avgTauR = tauR.x.add(tauR.y).add(tauR.z).mul(1 / 3).toVar() as N
+      const avgTauM = negTauM.x.add(negTauM.y).add(negTauM.z).mul(-1 / 3).toVar() as N
+      const blueSky = max(float(0.0), tauR.z.sub(tauR.x)).div(max(tauR.z, float(1e-6))).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
@@ -365,13 +413,35 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         const dM = eM.mul(dsOverHm).toVar() as N
         // Uniform guard skips 8-12 LUT fetches + vec3 exp() per sky pixel on deep-night frames (sunScale == 0).
         If(hasSunLight, () => {
-          const sunCos = sunDot.mul(invPr)
-          const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-          const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-          const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
+          const sunCos = sunDot.mul(invPr).toVar() as N
+          const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL).toVar() as N
+          const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL).toVar() as N
+          // Issue 649 (sky.atmoSunPath): Earth-like sun optical path while keeping the small planet's
+          // view geometry, horizon and terminator. Uniform branch: off on production default.
+          const toSun = vec4(0.0).toVar() as N
+          If(sunPathOn, () => {
+            const pathU = clamp(h.mul(hLutScale).mul(sunPathAltScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+            const pathCos = mix(sunCos, sunDir.y, sunPathPinU)
+            const pathV = clamp(pathCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+            toSun.assign(sunLutNode.sample(vec2(pathU, pathV)).level(float(0)))
+            // Keep stepLocal on the small planet's own sunCos when terminator spread is off.
+            If(localU.greaterThan(0.5).and(lightSpreadU.greaterThanEqual(0.9999)).and(sunPathPinU.greaterThan(1e-4)), () => {
+              toSun.z.assign(lutNode.sample(vec2(lutU, lutV)).level(float(0)).z)
+            })
+          }).Else(() => {
+            toSun.assign(lutNode.sample(vec2(lutU, lutV)).level(float(0)))
+          })
           // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
           // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
-          const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
+          // Issue 640: with the light spread (sky.terminatorScale) the step's own
+          // ground light comes from the spread geometry, as the surfaces' and clouds' do.
+          const stepLocal = toSun.z.toVar() as N
+          If(lightSpreadU.lessThan(0.9999), () => {
+            const stepUp = vec3(direction.x.mul(t), rc.add(direction.y.mul(t)), direction.z.mul(t)).mul(invPr)
+            const hStep = clamp(dot(spreadUp(stepUp), sunDir), -1.0, 1.0)
+            stepLocal.assign(max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(hStep)).mul(-LOCAL_SUN.invSteepness)))).mul(LOCAL_SUN.invZenith))
+          })
+          const stepSun = mix(float(1.0), stepLocal, localU).toVar() as N
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
           // Omitted at compile time when sky.limbShafts is off (Minimal/Low/Medium) so 2 texture reads and atan() leave the loop.
           if (includeLimbShafts) If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)), () => {
@@ -380,21 +450,44 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
               const ang = atan(dirFlat.mul(t).div(py)).toVar() as N
               const xz = vec2(shadeU.z.add(shaftDirR.x.mul(ang)), shadeU.w.add(shaftDirR.y.mul(ang))).toVar() as N
               const lit = float(1.0).toVar() as N
-              If(h.lessThan(shaftLandLimit), () => {
-                const ceiling = terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5))
+              // Past the land's edge (E = half the tile over R round the planet) the tile's maps only repeat:
+              // a limb sight line from high up sampled them periodically and drew concentric swirls in the
+              // day halo (#607). The shaft terms let go there, as the thin cloud layers do on the far side.
+              const tileEdge = float(0.5).div(shadeU.y.mul(R).max(1e-6)).toVar() as N
+              const beyondTile = smoothstep(tileEdge, tileEdge.add(0.4), ang).toVar() as N
+              If(beyondTile.lessThan(0.999).and(h.lessThan(shaftLandLimit)), () => {
+                // The shadow's top is the flat land's; this step's height is drawn, so lower the top as the
+                // outline ease draws that land (#607, curve.ts). Unchanged while the ease is off.
+                const ceiling = limbEasedHeight(terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5)), ang)
                 lit.assign(smoothstep(ceiling.sub(shaftSoft), ceiling.add(shaftSoft), h))
               })
-              If(shaftCloudOn.and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
+              If(beyondTile.lessThan(0.999).and(shaftCloudOn).and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
                 const reach = min(shade2U.z.sub(h).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
-                lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
+                lit.mulAssign(float(1.0).sub(shade2U.y.mul(shadeCloudMostU).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
-              stepSun.mulAssign(mix(float(1.0), lit, shadeU.x))
+              lit.assign(mix(lit, float(1.0), beyondTile))
+              // The sky light scattered more than once stays inside the shadow (sky.shaftSkyFloor, #556).
+              const shadedLit = mix(shadeSkyFloorU, float(1.0), lit)
+              stepSun.mulAssign(mix(float(1.0), shadedLit, shadeU.x))
             })
           })
           If(stepSun.greaterThan(1e-4), () => {
             const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-            light.addAssign(atmoScatterStepNode(midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase))
+            If(sunPathOn, () => {
+              const msSun = float(stepSun).toVar() as N
+              const ozScale = float(1.0).toVar() as N
+              If(sunPathPinU.greaterThan(1e-4).and(toSun.x.greaterThan(SUN_PATH_MS_START)), () => {
+                const exR = toSun.x.sub(SUN_PATH_MS_START).toVar() as N
+                const exM = max(float(0.0), toSun.y.sub(SUN_PATH_MS_START))
+                msSun.mulAssign(exp(min(exR.mul(avgTauR).add(exM.mul(avgTauM)).mul(SUN_PATH_MS_GAIN), float(SUN_PATH_MS_CAP)).mul(sunPathPinU)))
+                ozScale.assign(exp(exR.mul(-SUN_PATH_OZONE_G).mul(blueSky).mul(sunPathPinU)))
+              })
+              const stepRgb = atmoScatterStepNode(midR, midM, dR, dM, msSun, negTauR, negTauM, tauRPhase, tauMPhase)
+              light.addAssign(vec3(stepRgb.x, stepRgb.y.mul(ozScale), stepRgb.z))
+            }).Else(() => {
+              light.addAssign(atmoScatterStepNode(midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase))
+            })
           })
           sunDot.addAssign(sunDotStep)
         })
@@ -402,7 +495,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         colM.addAssign(dM)
         t.addAssign(ds)
       })
-      out.light.assign(light)
+      // Issue 654 (sky.duskSkyLift): at dawn and dusk the sky away from the sun takes a lift; terminator.duskLiftAway on the CPU.
+      out.light.assign(light.mul(float(1.0).add(duskLiftU.mul(smoothstep(0.6, -0.2, clamp(cosTheta, -1.0, 1.0))))))
       out.through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))
       out.column.assign(colR)
     })

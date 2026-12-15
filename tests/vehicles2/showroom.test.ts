@@ -7,7 +7,8 @@ import {createLiquidState} from '../../src/vehicles/lava'
 import {graphicsLevel,vehicleShading} from '../../src/core/quality'
 import {DETAIL_HYSTERESIS,detailDistances,detailLevel,mergeStatic,mergedSurfaces,paintFar,vehicleDetailNear} from '../../src/vehicles/skins/mergeStatic'
 import {presetCell,type QualityLevel} from '../../src/core/quality'
-import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintCoatTexture,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeamWidth,paintSeams,roleOf,setRole,showroomFlakesOn,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
+import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintCoatTexture,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeamWidth,paintSeams,roleOf,setRole,showroomFlakesOn,syncShowroomEnvironment,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
+import {shaderScopeErrors} from '../lib/shaderScope'
 
 const box=()=>new T.BoxGeometry(1,1,1)
 const std=(name:string,color=0x336699)=>{const m=new T.MeshStandardMaterial({color});m.name=name;return m}
@@ -85,9 +86,7 @@ describe('showroom vehicle shading',()=>{
   expect(hasDrawnColor(drawnFor(built.colorNode,body),paint.color)).toBe(true)
   dispose()
  })
- it('keeps a reduced detail model plain until its first distance, so a late gear pose builds no close tier in play',()=>{
-  // A jet builds a gear pose's medium model after the frame's detail callbacks: its first
-  // refresh has no distance yet. The model is only shown where plain paint applies anyway.
+ it('keeps a reduced detail model on the already-compiled showroom tier when vehicleShading >= 1 and plain at tier 0 (#151)',()=>{
   params.set(vehicleShading.def.id,3)
   const owner=new T.Group(),root=new T.Group(),paint=setRole(std('Body'),'paint'),body=new T.Mesh(box(),paint)
   root.add(body);owner.add(root)
@@ -95,15 +94,18 @@ describe('showroom vehicle shading',()=>{
   owner.userData.registerVehicleDetail=(fn:typeof detail)=>{detail=fn;return()=>{}}
   markReducedShowroomDetail(root)
   const dispose=applyShowroom(root,()=>{})
-  expect(body.material).toBe(paint)
-  // Placed far away: still plain. Placed close: it follows its distance as before.
-  detail(140,true,3)
-  expect(body.material).toBe(paint)
-  detail(8,true,3)
+  // Never compiles a separate tier-0 plain pipeline while vehicleShading >= 1.
   expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+  const tier2=body.material
+  detail(140,true,3)
+  expect(body.material).toBe(tier2)
+  detail(8,true,3)
+  expect(body.material).toBe(tier2)
+  params.set(vehicleShading.def.id,0)
+  expect(body.material).toBe(paint)
   dispose()
  })
- it('drops remote vehicles to plain materials at distance, with hysteresis, and never gives them flakes',()=>{
+ it('keeps remote vehicles on the compiled showroom tier without flakes when vehicleShading >= 1, and plain at tier 0 (#151)',()=>{
   params.set(vehicleShading.def.id,3)
   const owner=new T.Group(),root=new T.Group();owner.add(root)
   let detail:(distance:number,remote:boolean,level:number)=>void=()=>{}
@@ -112,17 +114,18 @@ describe('showroom vehicle shading',()=>{
   const dispose=applyShowroom(root,()=>{})
   const local=body.material
   expect(showroomFlakesOn(body)).toBe(1)
-  // Near, a remote vehicle wears the tier 2 look: with tier 3 in play that is tier 3's material
-  // with this vehicle's flakes and colour flip switched off (showroom.ts programTier).
+  // Near and far remote vehicles share the compiled tier-2 look with flakes switched off.
   detail(10,true,2);const near=body.material
   expect(near).toBe(local);expect(near).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
   expect(showroomFlakesOn(body)).toBe(0)
-  // Distances from the registry: plain past the paint distance and its slack, back inside it.
   const {paint:at}=detailDistances(),out=at*(1+DETAIL_HYSTERESIS)
-  detail(out*1.01,true,2);expect(body.material).toBe(paint)
-  detail(at*1.01,true,2);expect(body.material).toBe(paint)
+  detail(out*1.01,true,2);expect(body.material).toBe(near);expect(showroomFlakesOn(body)).toBe(0)
+  detail(at*1.01,true,2);expect(body.material).toBe(near)
   detail(at*.99,true,2);expect(body.material).toBe(near)
   detail(200,false,2);expect(body.material).toBe(local);expect(showroomFlakesOn(body)).toBe(1)
+  // Manual plain tier (vehicleShading === 0) still switches cleanly to plain paint.
+  params.set(vehicleShading.def.id,0)
+  expect(body.material).toBe(paint)
   dispose()
  })
  it('warms a far vehicle\'s close-up materials on proxies, in turn, so arriving only swaps references',()=>{
@@ -147,7 +150,7 @@ describe('showroom vehicle shading',()=>{
   try {
    // Both far. The first to ask takes the turn; the other waits and builds nothing.
    a.tick(80);b.tick(80)
-   expect(a.body.material,'still plain while far').toBe(a.paint)
+   expect(a.body.material,'compiled showroom tier while far').toBeInstanceOf(T.MeshPhysicalNodeMaterial)
    expect(a.proxies()?.length).toBe(2);expect(b.proxies()).toBeUndefined()
    const [bodyProxy,wheelProxy]=a.proxies()!,near=bodyProxy.material
    expect(near).toBeInstanceOf(T.MeshPhysicalNodeMaterial);expect(bodyProxy.geometry).toBe(a.body.geometry)
@@ -283,10 +286,12 @@ describe('showroom vehicle shading',()=>{
   const dispose = applyShowroom(root, () => {})
   try {
    tick(80, true, 2)
-   expect(body.material).toBe(paint)
+   expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
    expect(scene.children.some(o => o.name === 'Showroom warm')).toBe(false)
    tick(8, true, 2)
    expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+   params.set(vehicleShading.def.id, 0)
+   expect(body.material).toBe(paint)
   } finally { dispose() }
  })
  it('gives a new set the sky map as it is built, so first use does not ask for a recompile',()=>{
@@ -457,6 +462,33 @@ describe('showroom vehicle shading',()=>{
   dispose()
  })
 
+ it('pools plain force-field canopies at tier 0 across vehicles while preserving each vehicle accent (#408)',()=>{
+  params.set(vehicleShading.def.id,0)
+  params.set(paintCanopy.def.id,true)
+  const make=(accentHex:number)=>{
+   const owner=new T.Group(),root=new T.Group();owner.add(root)
+   const accent=new T.Color(accentHex)
+   owner.userData.vehicleColors={accent}
+   const canopy=new T.Mesh(box(),setRole(std('Cockpit',0x336699),'canopy'));root.add(canopy)
+   return {canopy,accent,dispose:applyShowroom(root,()=>{})}
+  }
+  const beforeAlive=showroomShare.alive,beforeUsers=showroomShare.users
+  const a=make(0xff0044),b=make(0x00ccff)
+  try{
+   expect(b.canopy.material).toBe(a.canopy.material)
+   const mat=a.canopy.material as unknown as T.MeshBasicNodeMaterial
+   expect(mat).toBeInstanceOf(T.MeshBasicNodeMaterial)
+   expect(mat.forceSinglePass).toBe(true)
+   expect(mat.userData.sharedShowroom).toBe(true)
+   expect(drawnFor(mat.colorNode,a.canopy)).toContain(a.accent)
+   expect(drawnFor(mat.colorNode,b.canopy)).toContain(b.accent)
+  }finally{
+   a.dispose();b.dispose()
+  }
+  expect(showroomShare.alive).toBe(beforeAlive)
+  expect(showroomShare.users).toBe(beforeUsers)
+ })
+
  it('guesses tracks from names, ahead of tyres',()=>{
   expect(roleOf(std('Tread'))).toBe('track')
   expect(roleOf(std(''),'Left track')).toBe('track')
@@ -567,6 +599,35 @@ describe('showroom vehicle shading',()=>{
    active.dispose()
    sky.dispose()
    params.set(paintGloss.def.id, gloss)
+  }
+ })
+ it('syncShowroomEnvironment binds scene.environment onto pre-attached canopies before first draw (#151)', () => {
+  const scene = new T.Scene(), sky = new T.Texture()
+  params.set(vehicleShading.def.id, 2)
+  const active = vehicle(0xff0000, 0x00ff00)
+  let second: ReturnType<typeof vehicle> | undefined
+  try {
+   scene.add(active.owner)
+   const canopy = active.canopy.material as unknown as T.MeshBasicMaterial
+   expect(canopy.userData.rideFadeInline).toBe(true)
+   expect(canopy.envMap).toBeNull()
+
+   // Simulates SkyEnvironmentMap.discover() binding scene.environment before the first covered draw.
+   scene.environment = sky
+   syncShowroomEnvironment()
+   expect(canopy.envMap).toBe(sky)
+   const versionAfterSync = canopy.version
+
+   // A second vehicle entering the same scene later reuses the exact canopy version with zero recompile.
+   second = vehicle(0x0000ff, 0xffff00)
+   scene.add(second.owner)
+   expect(second.canopy.material).toBe(canopy)
+   expect(canopy.envMap).toBe(sky)
+   expect(canopy.version).toBe(versionAfterSync)
+  } finally {
+   second?.dispose()
+   active.dispose()
+   sky.dispose()
   }
  })
  it('never disposes a shared material while another vehicle draws it, and frees it after the last',()=>{
@@ -732,5 +793,66 @@ describe('showroom vehicle shading',()=>{
   const a=make(),b=make()
   expect(b.mesh.material).not.toBe(a.mesh.material)
   a.dispose();b.dispose()
+ })
+ it('unifies Buggy merged [tyre, chrome] and Omega single tyre InstancedMesh into one shared tyre4 pipeline (#151)',()=>{
+  params.set(vehicleShading.def.id,2)
+  // Buggy wheel: merged [tyre, chrome] InstancedMesh with surfaceId.
+  const buggyOwner=new T.Group(),buggyRoot=new T.Group()
+  buggyOwner.add(buggyRoot);buggyOwner.userData.vehicleHeat=createLiquidState()
+  const buggyTyre=setRole(std('Tyre',0x181a1f),'tyre')
+  const buggyChrome=setRole(std('Chrome',0xd0d6de),'chrome')
+  const buggySrc=new T.Group()
+  buggySrc.add(new T.Mesh(box(),buggyTyre),new T.Mesh(box(),buggyChrome))
+  mergeStatic(buggySrc,true)
+  const buggyMerged=buggySrc.children[0] as T.Mesh
+  const buggyWheels=new T.InstancedMesh(buggyMerged.geometry,buggyMerged.material,4)
+  buggyRoot.add(buggyWheels)
+  const disposeBuggy=applyShowroom(buggyRoot,lavaOnly)
+
+  // Omega wheel: single-material 'tyre' InstancedMesh without initial surfaceId.
+  const omegaOwner=new T.Group(),omegaRoot=new T.Group()
+  omegaOwner.add(omegaRoot);omegaOwner.userData.vehicleHeat=createLiquidState()
+  const omegaTyre=setRole(std('tyre',0x121212),'tyre')
+  const omegaWheels=new T.InstancedMesh(box(),omegaTyre,4)
+  omegaRoot.add(omegaWheels)
+  const disposeOmega=applyShowroom(omegaRoot,lavaOnly)
+
+  try{
+   expect((buggyWheels.material as T.Material).userData.tyrePalette).toBe(true)
+   expect(omegaWheels.material).toBe(buggyWheels.material)
+   expect(omegaWheels.geometry.hasAttribute('surfaceId')).toBe(true)
+   expect(buggyWheels.geometry.hasAttribute('surfaceId')).toBe(true)
+
+   // Each wheel reads its own per-object slot colours when drawn.
+   const buggyMats=drawnFor((buggyWheels.material as T.MeshStandardNodeMaterial).colorNode,buggyWheels).filter((v):v is T.Matrix4=>v instanceof T.Matrix4)
+   expect(new T.Color(buggyMats[0].elements[0],buggyMats[0].elements[1],buggyMats[0].elements[2]).getHex()).toBe(buggyTyre.color.getHex())
+   expect(new T.Color(buggyMats[0].elements[4],buggyMats[0].elements[5],buggyMats[0].elements[6]).getHex()).toBe(buggyChrome.color.getHex())
+   const omegaMats=drawnFor((omegaWheels.material as unknown as T.MeshStandardNodeMaterial).colorNode,omegaWheels).filter((v):v is T.Matrix4=>v instanceof T.Matrix4)
+   expect(new T.Color(omegaMats[0].elements[0],omegaMats[0].elements[1],omegaMats[0].elements[2]).getHex()).toBe(omegaTyre.color.getHex())
+
+   // Both compile byte-for-byte identical WGSL (f16 & f32) and GLSL with zero scope errors.
+   const build=(mesh:T.Mesh,Builder:typeof T.WGSLNodeBuilder|typeof T.GLSLNodeBuilder,f16:boolean)=>{
+    const renderer=new T.WebGPURenderer({canvas:{} as HTMLCanvasElement})
+    Object.assign(renderer,{_bindings:undefined})
+    renderer.hasFeature=(name:string)=>f16&&name==='shader-f16'
+    const sun=new T.DirectionalLight(),scene=new T.Scene().add(mesh,sun)
+    const b=new Builder(mesh,renderer) as unknown as {camera:T.Camera;scene:T.Scene;lightsNode:T.LightsNode;build():void;vertexShader:string;fragmentShader:string}
+    b.camera=new T.PerspectiveCamera();b.scene=scene;b.lightsNode=new T.LightsNode().setLights([sun])
+    b.build()
+    return {vertex:b.vertexShader,fragment:b.fragmentShader}
+   }
+   for(const [lang,Builder,f16] of [['wgsl',T.WGSLNodeBuilder,true],['wgsl',T.WGSLNodeBuilder,false],['glsl',T.GLSLNodeBuilder,false]] as const){
+    const bStage=build(buggyWheels,Builder,f16)
+    const oStage=build(omegaWheels,Builder,f16)
+    expect(shaderScopeErrors(bStage.vertex,bStage.fragment,lang),`buggy tyre4 (${lang} f16=${f16})`).toEqual([])
+    expect(shaderScopeErrors(oStage.vertex,oStage.fragment,lang),`omega tyre4 (${lang} f16=${f16})`).toEqual([])
+    expect(oStage.vertex).toBe(bStage.vertex)
+    expect(oStage.fragment).toBe(bStage.fragment)
+   }
+  }finally{
+   disposeOmega();disposeBuggy()
+   buggyWheels.geometry.dispose();omegaWheels.geometry.dispose()
+   buggyTyre.dispose();buggyChrome.dispose();omegaTyre.dispose()
+  }
  })
 })

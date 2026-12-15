@@ -1,7 +1,9 @@
 import { beforeAll, expect, it, vi } from 'vitest'
 import { Mesh, Object3D, PerspectiveCamera, Scene, Vector3, type Material } from 'three/webgpu'
+import { params } from '../../shared/params'
 import { BotRenderWarm } from '../../src/bots/BotRenderWarm'
 import type { Game } from '../../src/core/Game'
+import { vehicleShading } from '../../src/core/quality'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { emptyInput } from '../../src/core/Input'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -40,7 +42,7 @@ it('submits the close-up of every playable bot before secondary looks and skips 
     } }
   try {
     await pool.warmEntryFleet(warm)
-    const near = vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleAvailable(kind)).map(({ kind }) => `bot:${kind}:near`)
+    const near = vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleSelectable(kind)).map(({ kind }) => `bot:${kind}:near`)
     expect(submitted.slice(0, near.length)).toEqual(near)
     expect(submitted).toContain('bot:jet:near gear down')
     expect(submitted).not.toContain('bot:jet:medium gear down')
@@ -53,7 +55,7 @@ it('submits the close-up of every playable bot before secondary looks and skips 
       expect(roots.every(root => root.parent === scene)).toBe(true)
       selected.push([...roots])
     })
-    expect(selected[0]).toHaveLength(vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleAvailable(kind)).length)
+    expect(selected[0]).toHaveLength(vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleSelectable(kind)).length)
     expect(selected.some(roots => roots.length === 1 && selected[0].includes(roots[0]))).toBe(true)
   } finally { pool.dispose(); factory.mockRestore(); world.free() }
 })
@@ -168,6 +170,39 @@ it('retains the render graph for a clean actor lifetime without lending live or 
   } finally {
     pool.dispose()
     for (const vehicle of active) vehicle.dispose()
+    world.free()
+  }
+})
+
+it('skips plain-paint bot warm poses when vehicleShading >= 1 and includes them at shading 0 (#151)', async () => {
+  const world = createWorld(9.81), scene = new Scene()
+  const game = { world, scene, camera: new PerspectiveCamera(), tick: 0, time: 0, frames: 1, precompile() {},
+    input: { state: emptyInput(), external: {}, suspended: false } } as unknown as Game
+  const terrain: Terrain = { size: 200, heightAt: () => 0, normalAt: (_x, _z, out) => out.set(0, 1, 0),
+    spawnPoint: () => ({ position: new Vector3(0, 2, 0), heading: 0 }), dispose() {} }
+  const savedShading = vehicleShading.value
+  const pool = new BotRenderWarm(game, terrain)
+  try {
+    const submittedHigh: string[] = []
+    params.set(vehicleShading.def.id, 2)
+    await pool.warm({
+      yieldFrame: async () => {},
+      draw(_kind?: string, _root?: Object3D, key?: string) { submittedHigh.push(key!) },
+    })
+    expect(submittedHigh.some(k => k.includes('near plain paint'))).toBe(false)
+    expect(submittedHigh).toContain('bot:jet:medium gear down')
+
+    const submittedPlain: string[] = []
+    params.set(vehicleShading.def.id, 0)
+    await pool.warm({
+      yieldFrame: async () => {},
+      draw(_kind?: string, _root?: Object3D, key?: string) { submittedPlain.push(key!) },
+    })
+    expect(submittedPlain).toContain('bot:jet:near plain paint')
+    expect(submittedPlain).toContain('bot:jet:near plain paint gear down')
+  } finally {
+    params.set(vehicleShading.def.id, savedShading)
+    pool.dispose()
     world.free()
   }
 })

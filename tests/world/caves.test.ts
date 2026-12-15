@@ -20,6 +20,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
@@ -43,7 +44,7 @@ function world(planet: string, seed: number, caves: number) {
   if (built.has(key)) return built.get(key)!
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
-  const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const out = { data, ground: new HeightSampler(data) }
   built.set(key, out)
   return out
@@ -81,34 +82,46 @@ describe('the setting', () => {
     }
   })
 
-  it('on, grassed worlds keep their ground: the prototype is for bare rock and sand', () => {
-    const off = world('alpine', 1, 0).data, on = world('alpine', 1, 1).data
-    expect(on.caverns).toEqual([])
-    expect(terrainChecksum(on)).toBe(terrainChecksum(off))
+  it('on, Moon gains regolith lava-tube burrows while Alpine gains multi-biome caverns and hillside burrows (#662, #705)', () => {
+    const moonOff = world('moon', 1, 0).data, moonOn = world('moon', 1, 1).data
+    expect(moonOff.caverns).toEqual([])
+    expect(moonOn.caverns!.length).toBeGreaterThanOrEqual(1)
+    expect(moonOn.caverns!.every(c => c.kind === 'burrow')).toBe(true)
+    const alpineOn = world('alpine', 1, 1).data
+    expect(alpineOn.caverns!.length).toBeGreaterThanOrEqual(4)
   })
 })
 
 describe('the portal cut', () => {
-  it('places one cavern, the same on every build of the world', () => {
+  it('places caverns deterministically, the same on every build of the world', () => {
     const { data } = world('volcanic', 3, 1)
-    expect(data.caverns).toHaveLength(1)
+    expect(data.caverns!.length).toBeGreaterThanOrEqual(1)
     const again = generateTerrain(3, data.settings); sealSeam(again)
     expect(terrainChecksum(again)).toBe(terrainChecksum(data))
-    const { ground: _a, ...first } = data.caverns![0], { ground: _b, ...second } = again.caverns![0]
-    expect(second).toEqual(first)
+    expect(again.caverns!.length).toBe(data.caverns!.length)
+    for (let i = 0; i < data.caverns!.length; i++) {
+      const { ground: _a, ...first } = data.caverns![i], { ground: _b, ...second } = again.caverns![i]
+      expect(second).toEqual(first)
+    }
   })
 
-  it('only lowers ground, only near the cavern, and never under a road', () => {
+  it('only lowers ground, only near a cavern, and never under a road', () => {
     const on = world('volcanic', 3, 1).data, off = world('volcanic', 3, 0).data
-    const c = on.caverns![0], local = { s: 0, t: 0 }
+    const caverns = on.caverns!, local = { s: 0, t: 0 }
     const n = on.resolution, half = on.size / 2
     let changed = 0
     for (let i = 0; i < on.heights.length; i++) {
       if (on.heights[i] === off.heights[i]) continue
       changed++
       expect(on.heights[i]).toBeLessThan(off.heights[i])
-      toLocal(c, -half + (i % n) * on.cell, -half + Math.floor(i / n) * on.cell, local)
-      expect(planDistance(c, local.s, local.t)).toBeLessThan(CAVERN_REACH)
+      const wx = -half + (i % n) * on.cell, wz = -half + Math.floor(i / n) * on.cell
+      let minDist = Infinity
+      for (const c of caverns) {
+        toLocal(c, wx, wz, local)
+        const d = planDistance(c, local.s, local.t)
+        if (d < minDist) minDist = d
+      }
+      expect(minDist).toBeLessThan(CAVERN_REACH)
       expect(on.roadDist[i]).toBeGreaterThan(20)
     }
     expect(changed).toBeGreaterThan(200)
@@ -293,14 +306,134 @@ describe('rebuilds', () => {
     const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
     const count = () => ({ colliders: physics.colliders.len(), meshes: scene.children.reduce((sum, group) => sum + group.children.length, 0) })
     const first = count()
-    expect(first.colliders).toBe(before + 1 + (data.caves?.length ?? 0))
-    expect(caverns.stats).toMatchObject({ count: 1 })
-    expect([...caverns.precompileMeshes()]).toHaveLength(4)
+    const cavernCount = data.caverns?.length ?? 0
+    expect(cavernCount).toBeGreaterThanOrEqual(1)
+    expect(first.colliders).toBe(before + cavernCount + (data.caves?.length ?? 0))
+    expect(caverns.stats).toMatchObject({ count: cavernCount })
+    expect([...caverns.precompileMeshes()]).toHaveLength(cavernCount * 4)
     for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
     expect(count()).toEqual(first)
     caverns.dispose(); springs.dispose()
     expect(physics.colliders.len()).toBe(before)
     expect(scene.children).toHaveLength(0)
     rock.dispose(); look.dispose(); physics.free()
+  })
+})
+
+// #602: the cavity fill lights only cavern rock past its portal. Anything without cavern data
+// (arches, spring caves, the hill's skin, open ground in front of the mouth) must read level 0,
+// or the open world would brighten under it.
+describe('the cavity fill', () => {
+  // The fill once shared the mask's vertex value and was unpacked with floor(); blended across
+  // triangles, that drew stepped contour lines on the cave walls even with the fill off.
+  it('reads 0 where no cavern baked one, and leaves the volcanic mask untouched', async () => {
+    const { caveRockGeometry } = await import('../../src/world/terrain/caves/rockMaterial')
+    const mask = new Float32Array([0, 0.25, 0.5, 1])
+    const base = {
+      positions: new Float32Array(12), normals: new Float32Array(12), volcanic: mask,
+      skin: new Float32Array(4), light: new Float32Array(4), glow: new Float32Array(4), indices: new Uint32Array([0, 1, 2, 2, 1, 3]),
+    }
+    const spring = caveRockGeometry('spring', base)
+    expect([...spring.getAttribute('caveFill').array]).toEqual([0, 0, 0, 0])
+    const cavern = caveRockGeometry('cavern', { ...base, fill: new Float32Array([0, 0.5, 1, 2]) })
+    expect([...cavern.getAttribute('caveFill').array]).toEqual([0, 0.5, 1, 1])
+    const w = (g: typeof cavern) => Array.from({ length: 4 }, (_, i) => g.getAttribute('cavernData').getW(i))
+    expect(w(cavern)).toEqual([...mask])
+    expect(w(spring)).toEqual([...mask])
+  })
+  // #644: the mouth's sky reaches the lip of the portal's rock but never the open ground.
+  it('puts the mouth sky on the mouth rock only, never the open ground', () => {
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    const v = buildCavernVolume(data, c)
+    const P = v.rock.positions, local = { s: 0, t: 0 }
+    let lip = 0
+    for (let i = 0; i < v.rock.mouth.length; i++) {
+      const m = v.rock.mouth[i]
+      expect(m >= 0 && m <= 1).toBe(true)
+      if (v.rock.skin[i] >= 1) expect(m).toBe(0)
+      toLocal(c, P[i * 3] + c.centreX, P[i * 3 + 2] + c.centreZ, local)
+      if (local.s < c.portal - 8) expect(m).toBe(0)
+      if (local.s < c.portal - 3 && m > 0.05) lip++
+    }
+    expect(lip).toBeGreaterThan(0)
+  })
+  // What must stay true: no bounce on anything outside the cave (in front of the portal, or the
+  // hill's own skin, which is the open ground), and the floor inside does get it.
+  // Production keeps the fill off: then the sun share must cost nothing, and with it on the
+  // cavern's meshes carry a share the material can read.
+  // #644: production keeps the mouth sky off, and then no cavern mesh carries a mouth colour.
+  it('puts the mouth sky on the meshes only while it is on', async () => {
+    const { caveMouthSky } = await import('../../src/world/terrain/caves/caveBounce')
+    const { horizonSky } = await import('../../src/world/sky/horizonSky')
+    const { ground } = world('volcanic', 3, 1)
+    const scene = new THREE.Scene(), physics = createWorld(9.81)
+    const look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
+    caverns.rebuild()
+    const meshes = [...caverns.precompileMeshes()]
+    const was = caveMouthSky.value
+    try {
+      horizonSky.valid = true; horizonSky.toward = [1, 0.6, 0.3]; horizonSky.away = [0.2, 0.3, 0.6]; horizonSky.side = [0.5, 0.5, 0.5]
+      params.set(caveMouthSky.def.id, 0)
+      for (const m of meshes) expect(m.userData.caveMouthSky).toBeUndefined()
+      params.set(caveMouthSky.def.id, 1)
+      caverns.setMouthSky()
+      for (const m of meshes) expect((m.userData.caveMouthSky as number[]).length).toBe(3)
+    } finally {
+      params.set(caveMouthSky.def.id, was); horizonSky.valid = false
+      caverns.dispose(); rock.dispose(); look.dispose(); physics.free()
+    }
+  })
+  it('works out the sun share only while the fill is on', async () => {
+    const { caveBounce } = await import('../../src/world/terrain/caves/caveBounce')
+    const { ground } = world('volcanic', 3, 1)
+    const scene = new THREE.Scene(), physics = createWorld(9.81)
+    const look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
+    caverns.rebuild()
+    const meshes = [...caverns.precompileMeshes()]
+    const was = caveBounce.value
+    try {
+      params.set(caveBounce.def.id, 0)
+      caverns.setSun({ x: 0, y: 1, z: 0 })
+      for (const m of meshes) expect(m.userData.caveSunShare).toBeUndefined()
+      params.set(caveBounce.def.id, 1.5)
+      caverns.setSun({ x: 0, y: 1, z: 0 })
+      for (const m of meshes) expect(m.userData.caveSunShare).toBeGreaterThanOrEqual(0)
+    } finally {
+      params.set(caveBounce.def.id, was)
+      caverns.dispose(); rock.dispose(); look.dispose(); physics.free()
+    }
+  })
+  // The fill is judged per cavern from how much of its floor the sun reaches (sunReach.ts).
+  it('measures the sun reaching a cavern floor: none at night, some down the mouth', async () => {
+    const { cavernSunShare } = await import('../../src/world/terrain/caves/sunReach')
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    expect(cavernSunShare(data, c, { x: 0, y: -1, z: 0 })).toBe(0)
+    // A low sun straight down the tunnel, behind a viewer standing in the mouth, reaches the floor.
+    const intoMouth = cavernSunShare(data, c, { x: -c.dirX, y: Math.tan(8 * Math.PI / 180), z: -c.dirZ })
+    expect(intoMouth).toBeGreaterThan(0)
+    for (const sun of [{ x: 0, y: 1, z: 0 }, { x: c.dirX, y: 0.3, z: c.dirZ }, { x: 0.6, y: 0.5, z: -0.6 }]) {
+      const share = cavernSunShare(data, c, sun)
+      expect(share >= 0 && share <= 1).toBe(true)
+    }
+  })
+  it('is zero in front of the portal and on the open ground, and lights the floor inside', () => {
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    const v = buildCavernVolume(data, c)
+    const P = v.rock.positions, local = { s: 0, t: 0 }
+    let inside = 0
+    for (let i = 0; i < v.rock.fill.length; i++) {
+      const f = v.rock.fill[i]
+      expect(f >= 0 && f <= 1).toBe(true)
+      toLocal(c, P[i * 3] + c.centreX, P[i * 3 + 2] + c.centreZ, local)
+      if (local.s < c.portal - 3) expect(f).toBe(0)
+      if (v.rock.skin[i] >= 1) expect(f).toBe(0)
+      if (local.s > c.portal + 18 && f > 0.9) inside++
+    }
+    expect(inside).toBeGreaterThan(20)
   })
 })

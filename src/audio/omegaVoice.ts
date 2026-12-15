@@ -25,7 +25,7 @@
  */
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
-import { engineVolume, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from './params'
+import { engineVolume, omegaAirWhine, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from './params'
 
 /** What the truck is doing this frame. */
 export interface OmegaMotion {
@@ -43,11 +43,15 @@ export interface OmegaMotion {
   crab: number
   /** The build's top speed, m/s. Left out: 42. */
   topSpeed?: number
+  /** Peak unloaded wheel rim speed (m/s) while airborne, driving free-rev pitch (#555). */
+  wheelSpeed?: number
+  /** Drivetrain spin-up envelope (0..1) from AirGyroState while airborne (#555). */
+  airSpool?: number
 }
 
 export interface OmegaMix {
-  /** The hum: its gain, its fundamental (Hz) and its lowpass (Hz). */
-  hum: number; pitch: number; humCutoff: number
+  /** The hum: its gain, its fundamental (Hz), its lowpass cutoff (Hz), and its resonance Q. */
+  hum: number; pitch: number; humCutoff: number; humQ: number
   /** The turbine shimmer: its gain and the frequency of its lower tone (Hz). */
   whine: number; whinePitch: number
   /** The roof's whir: its gain and pitch (Hz). */
@@ -84,24 +88,52 @@ const num = (v: number, fallback = 0): number => Number.isFinite(v) ? v : fallba
  *     silent parked, and its pitch follows speed alone, so lifting off keeps a clean electric glide.
  *   - The silky turbine shimmer needs torque: it is silent coasting, and stays well below harsh
  *     1 to 4 kHz frequencies at cruising speed.
- *   - Off the ground the wheels spin free: the hum thins and the shimmer keeps going.
+ *   - Off the ground coasting the hum thins; under throttle or reverse, the unloaded wheels
+ *     spool pitch, inverter shimmer and filter resonance smoothly up toward free-rev RPM (#555),
+ *     dropping cleanly back to loaded ground pitch on touchdown.
  */
-export function omegaMix(m: OmegaMotion, roofRate: number, enabled: boolean, level = 1, out: OmegaMix = { hum: 0, pitch: HUM_BASE_DEFAULT, humCutoff: 135, whine: 0, whinePitch: HUM_BASE_DEFAULT * WHINE_HARMONIC, roof: 0, roofPitch: ROOF_LOW, servo: 0, cutoff: OPEN_HZ }): OmegaMix {
+export function omegaMix(m: OmegaMotion, roofRate: number, enabled: boolean, level = 1, out: OmegaMix = { hum: 0, pitch: HUM_BASE_DEFAULT, humCutoff: 135, humQ: 1.9, whine: 0, whinePitch: HUM_BASE_DEFAULT * WHINE_HARMONIC, roof: 0, roofPitch: ROOF_LOW, servo: 0, cutoff: OPEN_HZ }): OmegaMix {
   const top = Math.max(5, num(m.topSpeed ?? 42, 42))
   const pace = unit(Math.abs(num(m.speed)) / top), torque = unit(Math.abs(num(m.throttle)))
   const wet = unit(num(m.submerged)), volume = enabled ? Math.max(0, num(engineVolume.value)) * Math.max(0, num(level, 1)) : 0
-  const baseHz = Math.max(12, num(omegaBaseHz.value, HUM_BASE_DEFAULT))
-  const spanHz = Math.max(10, num(omegaSpanHz.value, HUM_SPAN_DEFAULT))
-  const shimmer = Math.max(0, num(omegaShimmer.value, 0.055))
+  const baseHz = Math.max(12, Math.min(200, num(omegaBaseHz.value, HUM_BASE_DEFAULT)))
+  const spanHz = Math.max(10, Math.min(400, num(omegaSpanHz.value, HUM_SPAN_DEFAULT)))
+  const shimmer = Math.max(0, Math.min(1, num(omegaShimmer.value, 0.055)))
+  const baseQ = Math.max(0.5, Math.min(6, num(omegaResonance.value, 1.9)))
+  const airWhineScale = Math.max(0, Math.min(2, num(omegaAirWhine.value, 0)))
+  // Airborne unloaded drivetrain spool (#555, re-voiced warmly for #670): strictly 0 when
+  // grounded or coasting, ramps smoothly into a deep electric-spacecraft turbine swell under
+  // throttle/reverse while keeping Q, shimmer pitch, and airborne loudness noticeably gentler
+  // than loaded ground drive.
+  let airRev = 0
+  let effectivePace = pace
+  if (!m.grounded && torque > 0 && airWhineScale > 0) {
+    const rawSpool = m.airSpool !== undefined ? unit(num(m.airSpool)) : 0
+    const spoolSmooth = rawSpool * rawSpool * (3 - 2 * rawSpool)
+    const wheelPace = m.wheelSpeed !== undefined ? unit(Math.abs(num(m.wheelSpeed)) / top) : 0
+    const envelope = m.airSpool !== undefined
+      ? spoolSmooth * (0.45 + 0.55 * Math.max(wheelPace, torque))
+      : wheelPace * torque
+    airRev = unit(envelope * torque)
+    const freeRevPace = Math.max(pace, Math.min(1.05, wheelPace * 0.92), 0.72 + 0.23 * torque)
+    effectivePace = pace + (freeRevPace - pace) * airRev * Math.min(1, airWhineScale)
+  }
   // Heavier electric glide (pace^0.78): cruises around ~70 Hz instead of a 133 Hz insect buzz.
-  const glide = Math.pow(pace, 0.78)
-  out.pitch = baseHz + spanHz * glide
-  out.humCutoff = 135 + 245 * glide + 180 * torque
+  const glide = Math.pow(Math.max(0, effectivePace), 0.78)
+  out.pitch = Math.min(480, baseHz + spanHz * glide)
+  const rawHumCutoff = 135 + 245 * glide + 180 * torque + 95 * airRev * airWhineScale
+  out.humCutoff = !m.grounded && airRev > 0 ? Math.min(720, rawHumCutoff) : Math.min(2400, rawHumCutoff)
+  out.humQ = Math.min(6, baseQ + 0.55 * airRev * airWhineScale)
   // Standing still with the pedal up it is silent, as an electric truck is: the hum comes in over the first metre a second.
   const live = unit(Math.abs(num(m.speed)) / 1.5 + torque * 4)
-  out.hum = volume * HUM * (0.16 * live + 0.34 * pace + 0.5 * torque) * (m.grounded ? 1 : 0.6)
-  out.whinePitch = out.pitch * WHINE_HARMONIC
-  out.whine = volume * shimmer * torque * (0.15 + 0.85 * pace)
+  const airHumScale = m.grounded ? 1 : 0.44 + 0.14 * airRev * Math.min(1, airWhineScale)
+  out.hum = volume * HUM * (0.16 * live + 0.34 * pace + 0.5 * torque) * airHumScale
+  const rawWhinePitch = out.pitch * WHINE_HARMONIC * (1 + 0.06 * airRev * Math.min(1, airWhineScale))
+  out.whinePitch = !m.grounded && airWhineScale > 0
+    ? Math.min(360, rawWhinePitch)
+    : Math.min(2600, rawWhinePitch)
+  const airWhineGainScale = m.grounded ? 1 : 0.32 + 0.18 * airRev * Math.min(1, airWhineScale)
+  out.whine = volume * shimmer * torque * (0.15 + 0.85 * Math.min(1.35, effectivePace)) * airWhineGainScale
   const moving = Math.abs(num(roofRate)) > ROOF_STILL ? 1 : 0, travel = unit(num(m.roofOpen))
   out.roofPitch = ROOF_LOW + (ROOF_HIGH - ROOF_LOW) * (num(roofRate) >= 0 ? travel : 1 - travel)
   out.roof = volume * ROOF * moving
@@ -133,6 +165,7 @@ export class OmegaVoice {
   private readonly whines: OscillatorNode[] = []
   private readonly roofTone: OscillatorNode
   private readonly humFilter: BiquadFilterNode
+  private readonly whineFilter: BiquadFilterNode
   private readonly humGain: GainNode
   private readonly whineGain: GainNode
   private readonly roofGain: GainNode
@@ -157,6 +190,8 @@ export class OmegaVoice {
     const q = Math.max(0.5, num(omegaResonance.value, 1.9))
     this.water = own(context.createBiquadFilter()); this.water.type = 'lowpass'; this.water.Q.value = 0.5; this.water.frequency.value = OPEN_HZ
     this.humFilter = own(context.createBiquadFilter()); this.humFilter.type = 'lowpass'; this.humFilter.Q.value = q; this.humFilter.frequency.value = 135
+    // Warm lowpass on the turbine shimmer tones (~780 Hz) so airborne/high-speed shimmer never turns piercing (#670).
+    this.whineFilter = own(context.createBiquadFilter()); this.whineFilter.type = 'lowpass'; this.whineFilter.Q.value = 0.7; this.whineFilter.frequency.value = 780
     this.humGain = gain(); this.whineGain = gain(); this.roofGain = gain(); this.latchGain = gain(); this.servoGain = gain()
 
     // 4-oscillator consonant resonant core: zero raw sawtooth buzz.
@@ -187,7 +222,7 @@ export class OmegaVoice {
     shimmerLow.connect(this.whineGain)
     shimmerHigh.connect(this.whineGain)
     this.whines.push(shimmerLow, shimmerHigh)
-    this.whineGain.connect(this.water)
+    this.whineGain.connect(this.whineFilter).connect(this.water)
 
     this.roofTone = osc('triangle', ROOF_LOW)
     this.roofTone.connect(this.roofGain).connect(this.water)
@@ -205,6 +240,8 @@ export class OmegaVoice {
       this.roofTone.frequency,
       this.humFilter.frequency,
       this.humFilter.Q,
+      this.whineFilter.frequency,
+      this.whineFilter.Q,
       this.water.frequency,
     )
 
@@ -234,10 +271,9 @@ export class OmegaVoice {
     }
     this.lastRoof = roof
     const aim = (p: AudioParam, value: number, time: number) => p.setTargetAtTime(value, now, time)
-    const q = Math.max(0.5, num(omegaResonance.value, 1.9))
     aim(this.humGain.gain, mix.hum, 0.1)
     aim(this.humFilter.frequency, mix.humCutoff, 0.12)
-    aim(this.humFilter.Q, q, 0.1)
+    aim(this.humFilter.Q, mix.humQ, 0.1)
     aim(this.subOsc.frequency, mix.pitch, 0.09)
     for (const o of this.bodyOscs) aim(o.frequency, mix.pitch, 0.09)
     aim(this.fifthOsc.frequency, mix.pitch * 1.5, 0.09)

@@ -2,15 +2,16 @@ import * as THREE from 'three/webgpu'
 import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
 import { JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
-import { buildJetSilhouette, jetSilhouetteGeometry, jetSilhouettePaint } from './JetSilhouette'
-import { dressSilhouette } from '../skins/sharedPlain'
+import { jetSilhouetteGeometry, jetSilhouettePaint } from './JetSilhouette'
+import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import { jetScale } from './size'
 import { defineParam } from '../../../shared/params'
 import { jetNacelleVector, jetVectorEase } from './JetPlume'
 import { criticalEase, type Eased } from '../damp'
-import { jetTailFold } from '../../../shared/previewParams'
+import { fxLuminousEnergy, jetTailFold } from '../../../shared/previewParams'
+import { pickEnergyTint } from '../effects/energyTint'
 
 /**
  * How far the moving parts swing at full stick, as a multiple of the original's 20 degrees
@@ -44,8 +45,9 @@ export class GameJet {
   readonly plume = new JetPlume(MK2_FITTINGS)
   private nearModel?: NextJet
   private readonly mediumModels: [NextJet | undefined, NextJet | undefined] = [undefined, undefined]
-  private farModel?: ReturnType<typeof buildJetSilhouette>
+  private farModel?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshStandardNodeMaterial>
   private readonly farPaint = jetSilhouettePaint()
+  private detachFar?: () => void
   private level: Level = 0
   private lastShownLevel = -1
   private lastShownPose = -1
@@ -71,7 +73,11 @@ export class GameJet {
   private attached = false
   private portPushZero = false
 
-  constructor() { this.object.scale.setScalar(this.size); this.plume.setColor(this.accent); this.object.add(this.plume.mesh) }
+  constructor(private readonly owner?: { readonly isLocal: boolean }) {
+    this.object.scale.setScalar(this.size)
+    this.plume.setColor(this.accent)
+    this.object.add(this.plume.mesh)
+  }
 
   /** Close model: full cockpit, animated gear and vectoring petals. Built on first use. */
   get near(): NextJet {
@@ -105,13 +111,17 @@ export class GameJet {
   }
 
   /** Far outline: one opaque draw. Built on first use. */
-  get far(): ReturnType<typeof buildJetSilhouette> {
+  get far(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshStandardNodeMaterial> {
     if (!this.farModel) {
       this.farPaint.color.set(this.body)
-      this.farModel = buildJetSilhouette(this.farPaint)
-      this.farModel.visible = false
+      const mesh = new THREE.Mesh(jetSilhouetteGeometry(false), this.farPaint)
+      mesh.name = 'jet-silhouette'
+      mesh.receiveShadow = true
+      mesh.visible = false
+      markReducedShowroomDetail(mesh)
+      this.farModel = mesh
       this.object.add(this.farModel)
-      if (this.attached) dressSilhouette(this.farModel, this.farPaint)
+      if (this.attached) this.detachFar = applySharedPlainShowroom(this.farModel)
     }
     return this.farModel
   }
@@ -135,7 +145,7 @@ export class GameJet {
     this.nearModel?.showroom()
     this.mediumModels[0]?.showroom()
     this.mediumModels[1]?.showroom()
-    if (this.farModel) dressSilhouette(this.farModel, this.farPaint)
+    if (this.farModel && !this.detachFar) this.detachFar = applySharedPlainShowroom(this.farModel)
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => this.setLevel(detailLevel(distance, remote, this.level)))
   }
 
@@ -276,7 +286,7 @@ export class GameJet {
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.body = body; this.accent = accent
     if (trim !== undefined) this.trim = trim
-    this.plume.setColor(accent)
+    this.plume.setColor(fxLuminousEnergy.value > 0 ? pickEnergyTint(accent, [body, this.trim]) : accent)
     this.nearModel?.setColors(body, accent, this.trim)
     this.mediumModels[0]?.setColors(body, accent, this.trim)
     this.mediumModels[1]?.setColors(body, accent, this.trim)
@@ -288,6 +298,7 @@ export class GameJet {
     this.nearModel?.dispose()
     this.mediumModels[0]?.dispose()
     this.mediumModels[1]?.dispose()
-    this.farModel?.material.dispose(); this.farPaint.dispose()
+    this.detachFar?.(); this.detachFar = undefined
+    this.farPaint.dispose()
   }
 }

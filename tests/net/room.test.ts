@@ -8,6 +8,8 @@ import { defineParam, params } from '../../shared/params'
 import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
+import { knownPlayers } from './known-players'
+import { knownParams } from './known-params'
 
 defineParam<number>(previewFixture)
 
@@ -41,7 +43,7 @@ describe.each([['public-archipelago', 'archipelago'], ['public-swamp#2', 'swamp'
     room = new Room(name, { now: () => clock })
     const resume = 's'.repeat(32)
     const a = join('A', { 'terrain.look': 0, 'world.seed': 1, 'world.nameSeed': 0 }, { resume, largeWelcome: true, sparseWorld: true })
-    expect(a.peer.last('welcome')!.params).toMatchObject({ 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) })
+    expect(knownParams(a.peer.json)).toMatchObject({ 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) })
     expect(room.snapshot().params).toMatchObject(canonical)
     send(a.peer, { type: 'reset' })
     expect(a.peer.last('reset')!.params).toMatchObject(canonical)
@@ -118,15 +120,12 @@ describe('Room', () => {
     expect(parseJson(JSON.stringify({ type: 'chat', text: 'x'.repeat(MAX_JSON_BYTES) }), 'hello')).toBeNull()
   })
 
-  it('preserves world overrides for a late join and supplies explicit defaults to older pages', () => {
+  it('preserves world overrides for a late join while keeping sparse welcomes minimal', () => {
     const caps = { largeWelcome: true, sparseWorld: true }
     join('Host', { 'game.mode': 0, 'world.futureSwitch': false }, caps)
     const guest = join('Guest', { 'game.mode': 2 }, caps)
-    const previewValues = Object.fromEntries(params.all()
-      .filter(({ def }) => def.scope === 'world' && def.betaDefault !== undefined)
-      .map(({ def }) => [def.id, room.snapshot().params[def.id]]))
-    expect(guest.peer.last('welcome')?.params).toEqual({ ...previewValues, 'game.mode': 0, 'world.futureSwitch': false })
-    expect(join('Earlier page').peer.last('welcome')?.params).toEqual(room.snapshot().params)
+    expect(knownParams(guest.peer.json)).toEqual({ 'game.mode': 0, 'world.futureSwitch': false })
+    expect(knownParams(join('Earlier page').peer.json)).toEqual(room.snapshot().params)
   })
 
   it('assigns ids and slots and tells everyone about joins', () => {
@@ -135,7 +134,7 @@ describe('Room', () => {
     expect(a.id).not.toBe(b.id)
     expect(a.peer.last('welcome')!.slot).toBe(0)
     expect(b.peer.last('welcome')!.slot).toBe(1)
-    expect(b.peer.last('welcome')!.players.map((p) => p.name)).toEqual(['Ann', 'Bob'])
+    expect(knownPlayers(b.peer.json).map((p) => p.name)).toEqual(['Ann', 'Bob'])
     expect(a.peer.last('join')!.player.name).toBe('Bob')
     // The first player becomes "it" by default.
     expect(b.peer.last('welcome')!.game.it).toBe(a.id)
@@ -184,7 +183,7 @@ describe('Room', () => {
     expect(b.peer.last('param')).toEqual({ type: 'param', id: 'world.gravity', value: 18.81, from: a.id })
     // The sender hears the clamped value too.
     expect(a.peer.last('param')!.value).toBe(18.81)
-    expect(join('Late').peer.last('welcome')!.params['world.gravity']).toBe(18.81)
+    expect(knownParams(join('Late').peer.json)['world.gravity']).toBe(18.81)
   })
 
   it('passes unknown ids with a basic type check and rejects junk', () => {
@@ -193,7 +192,7 @@ describe('Room', () => {
     send(a.peer, { type: 'param', id: 'sky.bad', value: 'x'.repeat(50) })
     send(a.peer, { type: 'param', id: 'bad id with spaces', value: 1 })
     send(a.peer, { type: 'param', id: 'sky.inf', value: 1e300 })
-    const params = join('Late').peer.last('welcome')!.params
+    const params = knownParams(join('Late').peer.json)
     expect(params['sky.turbidity']).toBe(4.5)
     expect(params['sky.bad']).toBeUndefined()
     expect(params['bad id with spaces']).toBeUndefined()
@@ -203,7 +202,7 @@ describe('Room', () => {
   it('adopts the first player world into an empty room only', () => {
     join('Host', { 'world.seed': 42, 'world.gravity': -5 })
     const late = join('Late', { 'world.seed': 7 })
-    const params = late.peer.last('welcome')!.params
+    const params = knownParams(late.peer.json)
     expect(params['world.seed']).toBe(42)
     expect(params['world.gravity']).toBe(0.81)
   })
@@ -330,7 +329,7 @@ describe('Room', () => {
     again.connect(late)
     again.receive(late, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'L', params: {} }))
     const w = late.last('welcome')!
-    expect(w.params['laser.speed']).toBe(300)
+    expect(knownParams(late.json)['laser.speed']).toBe(300)
     expect(w.game.it).toBe(a.id)
     expect(w.id).toBeGreaterThan(a.id)
   })
@@ -351,9 +350,11 @@ describe('Room host lock', () => {
     const a = join('A')
     const b = join('B')
     send(a.peer, { type: 'lock', locked: true })
+    // A may have had its settings as param messages with its welcome: count only what follows.
+    const heardByA = a.peer.all('param').length
     send(b.peer, { type: 'param', id: 'world.gravity', value: 3 })
     expect(b.peer.last('param')).toEqual({ type: 'param', id: 'world.gravity', value: 9.81, from: 0 })
-    expect(a.peer.last('param')).toBeUndefined()
+    expect(a.peer.all('param').length).toBe(heardByA)
     // The host still can.
     send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
     expect(b.peer.last('param')).toEqual({ type: 'param', id: 'world.gravity', value: 3, from: a.id })
@@ -380,7 +381,7 @@ describe('Room identity', () => {
   it('validates vehicle kind and colours at join and on change', () => {
     const a = join('A', {}, { kind: 'buggy-syn3h', colors: ['#FF0000', '#00ff00'] })
     const b = join('B', {}, { kind: 'tank<script>', colors: ['red', 'blue'] })
-    const players = b.peer.last('welcome')!.players
+    const players = knownPlayers(b.peer.json)
     expect(players[0]).toMatchObject({ kind: 'buggy-syn3h', colors: ['#ff0000', '#00ff00'] })
     expect(players[1]).toMatchObject({ kind: 'buggy', colors: DEFAULT_COLORS })
     send(b.peer, { type: 'profile', kind: 'buggy-classic', colors: ['#123456', '#abcdef'] })
@@ -766,7 +767,7 @@ describe('Room idle reset', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
     for (let t = 0; t < 7 * 60; t++) { clock += 1000; live(a.peer) }
-    expect(join('B').peer.last('welcome')!.params['sun.timeOfDay']).toBe(23)
+    expect(knownParams(join('B').peer.json)['sun.timeOfDay']).toBe(23)
   })
 
   it('forgets a world held only by a hidden tab, and the next visitor brings theirs', () => {
@@ -789,7 +790,7 @@ describe('Room idle reset', () => {
     expect(a.peer.all('reset')).toHaveLength(1)
     // The next visitor brings their own world, and the parked player is told.
     const b = join('B', { 'sun.timeOfDay': 12 })
-    expect(b.peer.last('welcome')!.params['sun.timeOfDay']).toBe(12)
+    expect(knownParams(b.peer.json)['sun.timeOfDay']).toBe(12)
     expect(a.peer.last('reset')).toMatchObject({ reason: 'join', params: { 'sun.timeOfDay': 12 } })
   })
 
@@ -805,7 +806,7 @@ describe('Room idle reset', () => {
     clock += 3000
     parked(b.peer)
     const back = join('A2')
-    expect(back.peer.last('welcome')!.params['world.gravity']).toBe(3)
+    expect(knownParams(back.peer.json)['world.gravity']).toBe(3)
     room.disconnect(back.peer)
     for (let t = 0; t < 14; t++) { clock += 1000; parked(b.peer) }
     expect(b.peer.last('reset')).toBeUndefined()
@@ -837,7 +838,7 @@ describe('Room idle reset', () => {
     expect(b.peer.last('reset')).toMatchObject({ reason: 'host', from: a.id })
     expect(b.peer.last('reset')!.params['world.gravity']).toBe(GRAVITY_DEFAULT())
     // A host reset is not an idle one: a newcomer gets the defaults, not their own world.
-    expect(join('C', { 'world.gravity': 9 }).peer.last('welcome')!.params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(knownParams(join('C', { 'world.gravity': 9 }).peer.json)['world.gravity']).toBe(GRAVITY_DEFAULT())
     // Unlocked (the reset unlocks), anyone may.
     send(b.peer, { type: 'reset' })
     expect(a.peer.last('reset')).toMatchObject({ from: b.id })
@@ -889,7 +890,7 @@ describe('Room idle reset', () => {
     const late = new FakePeer()
     again.connect(late)
     again.receive(late, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'L', params: { 'world.gravity': 7 } }))
-    expect(late.last('welcome')!.params['world.gravity']).toBe(7)
+    expect(knownParams(late.json)['world.gravity']).toBe(7)
     expect(hidden.last('reset')).toMatchObject({ reason: 'join' })
     // A snapshot that recent activity keeps fresh still restores.
     const busy = new Room('test', { now: () => clock })
@@ -899,7 +900,7 @@ describe('Room idle reset', () => {
     const late2 = new FakePeer()
     busy.connect(late2)
     busy.receive(late2, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'M', params: { 'world.gravity': 7 } }))
-    expect(late2.last('welcome')!.params['world.gravity']).toBe(3)
+    expect(knownParams(late2.json)['world.gravity']).toBe(3)
   })
 })
 
@@ -918,7 +919,7 @@ describe('Room rebuilt after a deploy', () => {
     clock += 3000
     const b2 = join('B', { 'world.gravity': 15 })
     const welcome = b2.peer.last('welcome')!
-    expect(welcome.params['world.gravity']).toBe(15)
+    expect(knownParams(b2.peer.json)['world.gravity']).toBe(15)
     expect(welcome.game.host).toBe(b2.id)
     expect(welcome.game.locked).toBe(false)
     expect(Object.keys(welcome.game.scores)).toEqual([String(b2.id)])
@@ -966,7 +967,7 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     room = new Room('test', { now: () => clock })
     room.restore(saved)
     const back = join('A', {}, { resume: SECRET_A })
-    expect(back.peer.last('welcome')!.params['game.rejoin']).toBe(false)
+    expect(knownParams(back.peer.json)['game.rejoin']).toBe(false)
     room.disconnect(back.peer)
     expect(room.heldCount).toBe(0)
   })
@@ -994,7 +995,7 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     const welcome = back.peer.last('welcome')!
     expect(back.id).toBe(a.id)
     expect(welcome.slot).toBe(a.peer.last('welcome')!.slot)
-    expect(welcome.players.map((p) => p.name)).toEqual(['A', 'B'])
+    expect(knownPlayers(back.peer.json).map((p) => p.name)).toEqual(['A', 'B'])
     expect(welcome.game.host).toBe(a.id)
     expect(welcome.game.locked).toBe(true)
     expect(welcome.game.scores[a.id]).toBeGreaterThanOrEqual(score)
@@ -1078,10 +1079,10 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     expect(b2.id).toBe(b.id)
     const w = b2.peer.last('welcome')!
     // The room's world stands (B does not bring one), the host is still the host, the lock holds.
-    expect(w.params['world.gravity']).toBe(15)
+    expect(knownParams(b2.peer.json)['world.gravity']).toBe(15)
     expect(w.game.host).toBe(host.id)
     expect(w.game.locked).toBe(true)
-    expect(w.players.map((p) => p.id).sort()).toEqual([host.id, b.id].sort())
+    expect(knownPlayers(b2.peer.json).map((p) => p.id).sort()).toEqual([host.id, b.id].sort())
     const h2 = join('Host', {}, { resume: SECRET_A })
     expect(h2.id).toBe(host.id)
     expect(room.heldCount).toBe(0)
@@ -1117,7 +1118,7 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     expect(room.heldCount).toBe(1)
     const back = join('Host', {}, { resume: SECRET_A })
     expect(back.id).toBe(infoHost.id)
-    expect(back.peer.last('welcome')!.players.map((p) => p.id).sort()).toEqual([infoHost.id, infoB.id].sort())
+    expect(knownPlayers(back.peer.json).map((p) => p.id).sort()).toEqual([infoHost.id, infoB.id].sort())
     expect(back.peer.last('welcome')!.game).toMatchObject({ host: infoHost.id, locked: true })
     expect(bPeer.all('leave')).toEqual([])
     // Thirty seconds later nothing lingers.
@@ -1509,7 +1510,7 @@ describe('Room rejoin when the new hello beats the old close (game.rejoin)', () 
     expect(back.id).toBe(a.id)
     expect(welcome.game.host).toBe(a.id)
     expect(welcome.game.it).toBe(before.it)
-    expect(welcome.players.map((p) => p.id)).toEqual([a.id, b.id])
+    expect(knownPlayers(back.peer.json).map((p) => p.id)).toEqual([a.id, b.id].sort((x, y) => x - y))
     expect(room.playerCount).toBe(2)
     expect(room.heldCount).toBe(0)
     expect(a.peer.closed).toBe(true)

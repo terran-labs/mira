@@ -1,5 +1,8 @@
 import { wrapDelta } from '../../shared/wrap'
+import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier } from '../../shared/mapParams'
 import type { Terrain } from '../world/Terrain'
+
+export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
 
 /** What a marker stands for. People and bots are vehicles; a zone is a place (the hill). */
 /** A flare: where a Plasma Thunder burst went up, in its shooter's colour, fading. */
@@ -12,6 +15,8 @@ export interface MapEntity {
   accent?: string
   /** Absent means a person: the safe default is the more prominent mark. */
   kind?: MapKind
+  /** Landmark subtype for 3-tier vector iconography and rim hierarchy (#557). */
+  landmark?: LandmarkKind
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   /** Whoever is "it" in Tag. */
@@ -36,62 +41,87 @@ type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKin
  * with water and lava where the terrain says they are.
  */
 export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedArray {
-  const heights = new Float32Array(pixels * pixels)
+  const total = pixels * pixels
+  const heights = new Float32Array(total)
+  const hasMapColour = typeof terrain.mapColourAt === 'function'
+  const hasLiquidKind = typeof terrain.liquidKindAt === 'function'
+  // Pre-sample liquid classification in pass 1 so pass 2 can limit 4x mapColourAt supersampling
+  // strictly to shorelines, liquid boundaries, and steep land slopes instead of uniform interiors.
+  const liquids = hasLiquidKind ? new Uint8Array(total) : null
   const invPixels = 1 / pixels, size = terrain.size
   let min = Infinity, max = -Infinity
   for (let z = 0; z < pixels; z++) {
     const wz = ((z + .5) * invPixels - .5) * size
     const row = z * pixels
     for (let x = 0; x < pixels; x++) {
-      const value = terrain.heightAt(((x + .5) * invPixels - .5) * size, wz)
+      const wx = ((x + .5) * invPixels - .5) * size
+      const value = terrain.heightAt(wx, wz)
       const height = Number.isFinite(value) ? value : 0
       heights[row + x] = height
       if (height < min) min = height
       if (height > max) max = height
+      if (liquids) {
+        const lk = terrain.liquidKindAt!(wx, wz)
+        liquids[row + x] = lk === 'water' ? 1 : lk === 'lava' ? 2 : 0
+      }
     }
   }
-  const out = new Uint8ClampedArray(pixels * pixels * 4)
+  const out = new Uint8ClampedArray(total * 4)
   const invSpan = 1 / Math.max(1, max - min), step = size * invPixels
   const invRelief = 1 / (step * 6), q = step * 0.25, inv255 = 1 / 255
   const top = MAP_LUMA[1] / 1.2, lumaLo = MAP_LUMA[0], lumaHi = MAP_LUMA[1]
-  const hasMapColour = typeof terrain.mapColourAt === 'function'
-  const hasLiquidKind = typeof terrain.liquidKindAt === 'function'
   const maxIdx = pixels - 1
+  const gradThresh = step * 0.75
   for (let z = 0; z < pixels; z++) {
     const wz = ((z + .5) * invPixels - .5) * size
     const row = z * pixels
     const prevRow = (z > 0 ? z - 1 : 0) * pixels
     const nextRow = (z < maxIdx ? z + 1 : maxIdx) * pixels
+    const wrapPrevRow = (z > 0 ? z - 1 : maxIdx) * pixels
+    const wrapNextRow = (z < maxIdx ? z + 1 : 0) * pixels
     for (let x = 0; x < pixels; x++) {
       const i = row + x, height = (heights[i] - min) * invSpan
       const dx = heights[row + (x < maxIdx ? x + 1 : maxIdx)] - heights[row + (x > 0 ? x - 1 : 0)]
       const dz = heights[nextRow + x] - heights[prevRow + x]
       const relief = (dx + dz) * invRelief, wx = ((x + .5) * invPixels - .5) * size
-      const liquid = hasLiquidKind ? terrain.liquidKindAt!(wx, wz) : null
+      const liqCode = liquids ? liquids[i] : 0
       let r: number, g: number, b: number
       if (hasMapColour) {
         // Fit the world's colour into MAP_LUMA first (scaling keeps hue; an even grey lifts
         // black rock, which has none), then shade, so relief survives on dark worlds. Shadows
         // may fall below the band; nothing lit rises above it.
-        // Average four samples a quarter pixel either side of the centre: the hook's grid is
-        // finer than the map but not aligned to it, so one sample stair-steps every shoreline.
-        const c0 = terrain.mapColourAt!(wx - q, wz - q), c1 = terrain.mapColourAt!(wx + q, wz - q)
-        const c2 = terrain.mapColourAt!(wx - q, wz + q), c3 = terrain.mapColourAt!(wx + q, wz + q)
-        r = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255)) * 0.25
-        g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255)) * 0.25
-        b = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255)) * 0.25
+        // Supersample 4x on shorelines, inland liquid edges (wrapped across the seam), and steep
+        // land slopes so coastlines stay anti-aliased while uniform land and deep sea take 1 tap.
+        const wxm = x > 0 ? x - 1 : maxIdx, wxp = x < maxIdx ? x + 1 : 0
+        const shoreline = liquids !== null && (
+          liquids[row + wxm] !== liqCode || liquids[row + wxp] !== liqCode
+          || liquids[wrapPrevRow + x] !== liqCode || liquids[wrapNextRow + x] !== liqCode
+        )
+        const steepLand = liqCode === 0 && ((dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz) > gradThresh)
+        if (shoreline || steepLand) {
+          const c0 = terrain.mapColourAt!(wx - q, wz - q), c1 = terrain.mapColourAt!(wx + q, wz - q)
+          const c2 = terrain.mapColourAt!(wx - q, wz + q), c3 = terrain.mapColourAt!(wx + q, wz + q)
+          r = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255)) * 0.25
+          g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255)) * 0.25
+          b = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255)) * 0.25
+        } else {
+          const c = terrain.mapColourAt!(wx, wz)
+          r = (c >> 16) & 255
+          g = (c >> 8) & 255
+          b = c & 255
+        }
         let luma = (.2126 * r + .7152 * g + .0722 * b) * inv255
         // Headroom under the cap, so lit slopes still read brighter on pale worlds.
         if (luma > top) { const fit = top / luma; r *= fit; g *= fit; b *= fit }
         else if (luma < lumaLo) { const lift = (lumaLo - luma) * 255; r += lift; g += lift; b += lift }
         // Ground takes the full hillshade; a liquid surface is flat, so only a hint of the bed.
-        const shade = liquid ? Math.max(.9, Math.min(1.08, 1 + relief * .15)) : Math.max(.45, Math.min(1.3, 1 + relief))
+        const shade = liqCode ? Math.max(.9, Math.min(1.08, 1 + relief * .15)) : Math.max(.45, Math.min(1.3, 1 + relief))
         r *= shade; g *= shade; b *= shade
         luma = (.2126 * r + .7152 * g + .0722 * b) * inv255
         if (luma > lumaHi) { const fit = lumaHi / luma; r *= fit; g *= fit; b *= fit }
       } else {
         const shade = Math.max(.4, Math.min(1.3, .85 + relief))
-        if (liquid) { r = liquid === 'lava' ? 190 : 40; g = liquid === 'lava' ? 70 : 82; b = liquid === 'lava' ? 24 : 112 }
+        if (liqCode) { r = liqCode === 2 ? 190 : 40; g = liqCode === 2 ? 70 : 82; b = liqCode === 2 ? 24 : 112 }
         else { r = (65 + height * 125) * shade; g = (50 + height * 95) * shade; b = (44 + height * 75) * shade }
       }
       const o = i * 4
@@ -118,6 +148,8 @@ const CROWD = 6
  * with the map, too little to see.
  */
 const REDRAW_TURN = .05
+/** Cap turning 2D canvas redraws to 20 Hz while CSS transforms keep tracking at 60/120 Hz. */
+const TURN_REDRAW_MS = 50
 
 /** CIE L* (0..100) to relative luminance (0..1). */
 function luminance(lightness: number): number {
@@ -135,6 +167,33 @@ function luminance(lightness: number): number {
 export function rimFade(distance: number, rimDistance: number, farthest: number): number {
   const u = (distance - rimDistance) / Math.max(1e-6, farthest - rimDistance)
   return 1 - Math.min(1, Math.max(0, u))
+}
+/**
+ * Maximum off-map distance (as a multiple of rimDistance) where Tier 3 minor features still
+ * show a faint local rim tick. Past this distance they fade completely to 0 so minor POIs
+ * never crowd Tier 1 bases or Tier 2 major landmarks across the planet.
+ */
+export const TIER3_RIM_RANGE = 1.32
+
+/** Normalize an optional landmark subtype into its canonical kind, tier, and fallback colour. */
+export function classifyLandmark(kind: LandmarkKind | undefined): { kind: LandmarkKind; tier: LandmarkTier; defaultColor: string } {
+  const resolved: LandmarkKind = kind ?? 'monument'
+  return { kind: resolved, tier: landmarkTier(resolved), defaultColor: LANDMARK_DEFAULT_COLORS[resolved] }
+}
+
+/**
+ * Off-map rim visibility fade (0..1) for a landmark by tier:
+ *   Tier 1 (Bases & Sanctuaries): 1.0 planet-wide.
+ *   Tier 2 (Major Exploration Landmarks): 0.72..1.0 across the planet.
+ *   Tier 3 (Minor Local Features): 0.75 at the rim, fading to 0 at TIER3_RIM_RANGE * rimDistance.
+ */
+export function landmarkRimFade(tier: LandmarkTier, distance: number, rimDistance: number, farthest: number): number {
+  if (tier === 1) return 1
+  if (tier === 2) return 0.72 + 0.28 * rimFade(distance, rimDistance, farthest)
+  const maxDist = rimDistance * TIER3_RIM_RANGE
+  if (distance >= maxDist) return 0
+  const u = (distance - rimDistance) / Math.max(1e-6, maxDist - rimDistance)
+  return (1 - Math.min(1, Math.max(0, u))) * 0.75
 }
 export interface MarkLook { radius: number; alpha: number }
 /**
@@ -308,8 +367,9 @@ export function markColor(hex: string | undefined): string {
 /** Pooled per-entity state; filled at the network rate, read at the draw rate. */
 interface Slot {
   x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
+  landmark: LandmarkKind; tier: LandmarkTier
   color: string; shades: readonly string[]; accent: string
-  rawColor: string; rawAccent: string | undefined; rawKind: MapKind | undefined
+  rawColor: string; rawAccent: string | undefined; rawKind: MapKind | undefined; rawLandmark: LandmarkKind | undefined
   place: MarkPlace; look: MarkLook; priority: number; shown: boolean
   /** Distance fade beyond the rim, 1 at the rim, 0 at the far side. */
   fade: number
@@ -318,7 +378,7 @@ interface Slot {
   /** A flare's remaining life, 1 new to 0 gone. */
   life: number
 }
-const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
+const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
@@ -392,7 +452,7 @@ export class Minimap {
   private readonly shadows = new Map<number, HTMLCanvasElement>()
   private readonly glows = new Map<string, HTMLCanvasElement>()
   private readonly auras = new Map<string, HTMLCanvasElement>()
-  private lastDraw = 0
+  private lastDraw = -Infinity
   private keyChecked = 0
   private baked = 0
   private bakedKey?: string
@@ -469,11 +529,23 @@ export class Minimap {
       query.addEventListener('change', changed); this.unwatchRatio = () => query.removeEventListener('change', changed)
     }
     watchRatio()
-    this.regenerate(); this.unsubscribe = terrain.onRegenerate?.(() => this.regenerate())
+    // Defer the initial terrain bake until warmTerrain() (entry async pipeline wait) or the first
+    // visible draw so cold lobby boot pays zero height/mapColour sampling while the map is hidden.
+    this.terrainDirty = true
+    this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity })
   }
   private lastRx = NaN
   private lastRz = NaN
-  private regenerate(): void {
+  private terrainDirty = true
+  /** True when the offscreen terrain texture still needs baking for the current terrain state. */
+  get needsTerrainBake(): boolean { return this.terrainDirty }
+  /** Bake the offscreen terrain map ahead of first display (e.g. during async shader warm-up). */
+  warmTerrain(): void {
+    if (!this.terrainDirty) return
+    this.bakeTerrain()
+  }
+  private bakeTerrain(): void {
+    this.terrainDirty = false
     this.bakedKey = this.colourKey(); this.baked = performance.now()
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
@@ -481,6 +553,9 @@ export class Minimap {
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
     data.data.set(heightPixels(this.terrain, this.pixels)); ctx.putImageData(data, 0, 0)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)
+  }
+  private regenerate(): void {
+    this.bakeTerrain()
     this.draw()
   }
   /** Copied into pooled slots: the caller's list is free to change afterwards. */
@@ -495,16 +570,24 @@ export class Minimap {
       const zorbed = Boolean(entity.zorbed)
       if (!existed || slot.zorbed !== zorbed) changed = true
       const kind = entity.kind ?? 'person'
+      const landmark: LandmarkKind = entity.landmark ?? 'monument'
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
       slot.kind = kind; slot.it = Boolean(entity.it); slot.self = false
-      if (slot.rawKind !== kind || slot.rawColor !== entity.color || slot.rawAccent !== entity.accent) {
-        slot.rawKind = kind; slot.rawColor = entity.color; slot.rawAccent = entity.accent
+      if (slot.rawKind !== kind || slot.rawColor !== entity.color || slot.rawAccent !== entity.accent || slot.rawLandmark !== entity.landmark) {
+        slot.rawKind = kind; slot.rawColor = entity.color; slot.rawAccent = entity.accent; slot.rawLandmark = entity.landmark
+        slot.landmark = landmark
+        slot.tier = kind === 'landmark' ? landmarkTier(landmark) : 2
         slot.color = kind === 'zone' || kind === 'landmark' || kind === 'surf'
-          ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : kind === 'landmark' ? '#f4d35e' : kind === 'surf' ? '#4ef2e8' : '#ffb814')
+          ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : kind === 'landmark' ? LANDMARK_DEFAULT_COLORS[landmark] : kind === 'surf' ? '#4ef2e8' : '#ffb814')
           : markColor(entity.color)
         slot.shades = markShades(slot.color)
         slot.accent = entity.accent ? markColor(entity.accent) : slot.shades[6]
-        slot.priority = kind === 'person' ? 0 : kind === 'zone' || kind === 'flare' || kind === 'landmark' ? 1 : kind === 'surf' ? 3 : 2
+        slot.priority = kind === 'person' ? 0
+          : kind === 'zone' || kind === 'flare' ? 1
+          : kind === 'landmark' ? (slot.tier === 1 ? 1 : slot.tier === 2 ? 2 : 4)
+          : kind === 'bot' ? 3
+          : 5
+        changed = true
       }
       slot.life = Math.min(1, Math.max(0, entity.fade ?? 1))
     }
@@ -520,12 +603,22 @@ export class Minimap {
   }
   /** The camera's heading (see cameraHeading), once a frame before update. */
   setView(heading: number): void { if (Number.isFinite(heading)) { this.viewHeading = heading; this.hasView = true } }
+  private visible = true
+  /** Show or hide the minimap element cleanly (e.g. per-world host setting). */
+  setVisible(visible: boolean): void {
+    if (visible === this.visible) return
+    this.visible = visible
+    this.element.hidden = !visible
+    if (visible) this.lastDraw = -Infinity
+  }
+  get isVisible(): boolean { return this.visible }
   /** North up (true) or heading up, the default. */
   setNorthUp(northUp: boolean): void {
     if (northUp === this.northUp) return
     this.northUp = northUp; this.describe()
     // Switching snaps; only the camera's own motion is followed.
     this.turn = northUp ? 0 : this.viewHeading
+    this.lastDraw = -Infinity
   }
   private describe(): void {
     this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera, so up is the way you are looking.'} N marks compass north on the ring and the North Pole when it comes into view.`)
@@ -533,10 +626,15 @@ export class Minimap {
   update(knownNow?: number): void {
     const now = knownNow ?? performance.now()
     this.turn = this.northUp || !this.hasView ? 0 : followTurn(this.turn, this.viewHeading)
+    if (this.terrainDirty) {
+      this.lastDraw = now
+      this.draw(now)
+      return
+    }
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
-    // at the new angle only once they have been carried REDRAW_TURN, so a sweeping camera
-    // costs a redraw every few frames, not every frame.
-    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN) { this.lastDraw = now; this.draw(now) }
+    // at the new angle only once they have been carried REDRAW_TURN and at most once per
+    // TURN_REDRAW_MS, so rapid steering turns keep 60/120 Hz CSS rotation without spamming 2D redraws.
+    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS) { this.lastDraw = now; this.draw(now) }
     else this.placeNorth()
     // The map's colours follow the sea: a gliding sea level or a freezing sea changes the
     // hook's key. Checked twice a second, rebaked at most once a second while it moves.
@@ -556,6 +654,7 @@ export class Minimap {
    * Vehicles past the rim become glyphs on it, on the bearing toward them.
    */
   private draw(now = performance.now()): void {
+    if (this.terrainDirty) this.bakeTerrain()
     this.drawnTurn = this.turn
     const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
     const me = this.self
@@ -658,8 +757,17 @@ export class Minimap {
       if (wdx > halfSize || wdx < -halfSize) wdx = wrapDelta(cx, s.x, size)
       if (wdz > halfSize || wdz < -halfSize) wdz = wrapDelta(cz, s.z, size)
       placeMark(wdx * cosT - wdz * sinT, wdx * sinT + wdz * cosT, unitsPerMetre, 0, s.place)
-      s.fade = s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' || s.kind === 'surf' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
+      s.fade = s.kind === 'landmark'
+        ? landmarkRimFade(s.tier, s.place.distance, rimDistance, farthest)
+        : s.kind === 'zone' || s.kind === 'flare' || s.kind === 'surf'
+          ? 1
+          : rimFade(s.place.distance, rimDistance, farthest)
+      s.crowd = false
       markLook(s.kind, s.fade, s.look)
+      if (s.kind === 'landmark') {
+        s.look.alpha = s.fade
+        s.look.radius = s.tier === 1 ? 8 : s.tier === 3 ? 4 : 6
+      }
       s.look.radius *= m; s.shown = s.look.alpha * s.place.blend > .01 || s.place.blend < 1
       if (s.shown && s.place.blend > 0) anyRim = true
       let j = order.length; order.push(i)
@@ -914,45 +1022,351 @@ export class Minimap {
     ctx.globalAlpha = 1
     if (s.it) this.itMark(ctx, midX, midY, length * .75 + 2 * m, alpha)
   }
-  /** Creator-only positional pennant flag anchored at a world monument inside the minimap. */
-  private landmarkFlag(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, alpha: number, m: number): void {
-    ctx.globalAlpha = alpha * .45; ctx.drawImage(this.glow(color), x - 8 * m, y - 8 * m, 16 * m, 16 * m)
+  /**
+   * 3-tier procedural landmark icons inside the minimap (#557), strictly zero allocations:
+   *   Tier 1 (`base`, `sanctuary`): ~1.35x architectural 8-point citadel / girih star beacon.
+   *   Tier 2 (`shipwreck`, `monument`, `grove`, `cavern`): medium subtype-specific exploration glyphs.
+   *   Tier 3 (`spring`, `ramp`, `minor`): ~0.7x compact local pips (ripple ring, directional chevron, diamond).
+   */
+  private drawLandmarkIcon(ctx: CanvasRenderingContext2D, s: Slot, x: number, y: number, alpha: number, m: number): void {
+    const color = s.color
+    const kind = s.landmark
+    if (kind === 'base' || kind === 'sanctuary') {
+      // Tier 1: ~1.35x bright architectural 8-point citadel / diamond-star beacon with dark outline.
+      const R = (kind === 'sanctuary' ? 9.6 : 9.4) * m
+      const D = (kind === 'sanctuary' ? 7.2 : 6.9) * m * Math.SQRT1_2
+      const v = (kind === 'sanctuary' ? 4.4 : 4.2) * m
+      // cos(22.5 deg) and sin(22.5 deg) constants for the 8 inner star valleys (zero trig per frame).
+      const va = v * 0.9238795, vb = v * 0.3826834
+      ctx.globalAlpha = alpha * .52; ctx.drawImage(this.glow(color), x - 14 * m, y - 14 * m, 28 * m, 28 * m)
+      ctx.globalAlpha = alpha; ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.moveTo(x, y - R)
+      ctx.lineTo(x + vb, y - va)
+      ctx.lineTo(x + D, y - D)
+      ctx.lineTo(x + va, y - vb)
+      ctx.lineTo(x + R, y)
+      ctx.lineTo(x + va, y + vb)
+      ctx.lineTo(x + D, y + D)
+      ctx.lineTo(x + vb, y + va)
+      ctx.lineTo(x, y + R)
+      ctx.lineTo(x - vb, y + va)
+      ctx.lineTo(x - D, y + D)
+      ctx.lineTo(x - va, y + vb)
+      ctx.lineTo(x - R, y)
+      ctx.lineTo(x - va, y - vb)
+      ctx.lineTo(x - D, y - D)
+      ctx.lineTo(x - vb, y - va)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.3 * this.px; ctx.stroke()
+      if (kind === 'sanctuary') {
+        // Girih inner diamond rosette ring for Arabian Nights Desert Sanctuaries.
+        const ir = 4.3 * m
+        ctx.globalAlpha = alpha * .92; ctx.strokeStyle = '#fff9de'; ctx.lineWidth = 1.15 * this.px
+        ctx.beginPath()
+        ctx.moveTo(x, y - ir); ctx.lineTo(x + ir, y); ctx.lineTo(x, y + ir); ctx.lineTo(x - ir, y)
+        ctx.closePath(); ctx.stroke()
+      } else {
+        // Architectural square citadel ring for Space Bases.
+        const ir = 3.2 * m
+        ctx.globalAlpha = alpha * .92; ctx.strokeStyle = '#e8ffff'; ctx.lineWidth = 1.15 * this.px
+        ctx.beginPath()
+        ctx.moveTo(x - ir, y - ir); ctx.lineTo(x + ir, y - ir); ctx.lineTo(x + ir, y + ir); ctx.lineTo(x - ir, y + ir)
+        ctx.closePath(); ctx.stroke()
+      }
+      ctx.globalAlpha = alpha; ctx.fillStyle = '#ffffff'
+      ctx.beginPath(); ctx.arc(x, y, 2.1 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'shipwreck') {
+      // Tier 2: Sunken Wreck hull/anchor chevron glyph.
+      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 9 * m, y - 9 * m, 18 * m, 18 * m)
+      ctx.globalAlpha = alpha; ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.moveTo(x, y - 6.4 * m)
+      ctx.lineTo(x + 5.8 * m, y + 1.2 * m)
+      ctx.lineTo(x, y - 1.3 * m)
+      ctx.lineTo(x - 5.8 * m, y + 1.2 * m)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
+      // Anchor shank & lower fluke arc.
+      ctx.globalAlpha = alpha * .8; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 2.2 * this.px
+      ctx.beginPath(); ctx.moveTo(x, y - 1.2 * m); ctx.lineTo(x, y + 5.0 * m); ctx.stroke()
+      ctx.beginPath(); ctx.arc(x, y + 1.8 * m, 3.2 * m, Math.PI * .18, Math.PI * .82); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = '#e6ffff'; ctx.lineWidth = 1.2 * this.px
+      ctx.beginPath(); ctx.moveTo(x, y - 1.2 * m); ctx.lineTo(x, y + 5.0 * m); ctx.stroke()
+      ctx.beginPath(); ctx.arc(x, y + 1.8 * m, 3.2 * m, Math.PI * .18, Math.PI * .82); ctx.stroke()
+      ctx.fillStyle = '#ffffff'
+      ctx.beginPath(); ctx.arc(x, y - 3.0 * m, 1.1 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'grove') {
+      // Tier 2: Elder Grove organic dome-cap canopy glyph.
+      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 9 * m, y - 9 * m, 18 * m, 18 * m)
+      // Stem underneath the dome cap.
+      ctx.globalAlpha = alpha; ctx.fillStyle = '#c8f8dc'
+      ctx.beginPath()
+      ctx.moveTo(x - 1.6 * m, y + .4 * m)
+      ctx.lineTo(x + 1.6 * m, y + .4 * m)
+      ctx.lineTo(x + 2.1 * m, y + 5.4 * m)
+      ctx.lineTo(x - 2.1 * m, y + 5.4 * m)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.05 * this.px; ctx.stroke()
+      // Organic domed canopy cap.
+      ctx.globalAlpha = alpha; ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.arc(x, y + .6 * m, 6.1 * m, Math.PI, Math.PI * 2)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = '#e4ffef'; ctx.lineWidth = 1.1 * this.px
+      ctx.beginPath(); ctx.arc(x, y + .3 * m, 3.8 * m, Math.PI * 1.18, Math.PI * 1.82); ctx.stroke()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'cavern') {
+      // Tier 2: Cavern / Secret Spring Cave dark-core portal-arch glyph.
+      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 9 * m, y - 9 * m, 18 * m, 18 * m)
+      ctx.globalAlpha = alpha; ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.arc(x, y - .5 * m, 5.6 * m, Math.PI, Math.PI * 2)
+      ctx.lineTo(x + 5.6 * m, y + 4.4 * m)
+      ctx.lineTo(x - 5.6 * m, y + 4.4 * m)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
+      // Dark cavern portal mouth cutout + subtle luminous inner glint.
+      ctx.globalAlpha = alpha * .96; ctx.fillStyle = '#0d0a1a'
+      ctx.beginPath()
+      ctx.arc(x, y + .9 * m, 2.7 * m, Math.PI, Math.PI * 2)
+      ctx.lineTo(x + 2.7 * m, y + 4.4 * m)
+      ctx.lineTo(x - 2.7 * m, y + 4.4 * m)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .85; ctx.fillStyle = '#f2e8ff'
+      ctx.beginPath(); ctx.arc(x, y + 1.8 * m, 1.0 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'spring') {
+      // Tier 3 (~0.7x): Hot Spring / Oasis concentric glowing ripple ring.
+      ctx.globalAlpha = alpha * .34; ctx.drawImage(this.glow(color), x - 6.5 * m, y - 6.5 * m, 13 * m, 13 * m)
+      ctx.globalAlpha = alpha * .75; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 2.1 * this.px
+      ctx.beginPath(); ctx.arc(x, y, 4.4 * m, 0, Math.PI * 2); ctx.stroke()
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = color; ctx.lineWidth = 1.15 * this.px
+      ctx.beginPath(); ctx.arc(x, y, 4.4 * m, 0, Math.PI * 2); ctx.stroke()
+      ctx.globalAlpha = alpha * .42; ctx.fillStyle = color
+      ctx.beginPath(); ctx.arc(x, y, 2.2 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = alpha; ctx.fillStyle = '#eaffff'
+      ctx.beginPath(); ctx.arc(x, y, 1.05 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'ramp') {
+      // Tier 3 (~0.7x): Launch Ramp compact directional chevron pip rotated to ramp heading.
+      const k = this.marksK, c = UNITS * 0.5, rot = -(s.heading - this.turn)
+      const cos = Math.cos(rot), sin = Math.sin(rot)
+      ctx.globalAlpha = alpha * .28; ctx.drawImage(this.glow(color), x - 6 * m, y - 6 * m, 12 * m, 12 * m)
+      ctx.setTransform(k * cos, k * sin, -k * sin, k * cos, k * (c + x), k * (c + y))
+      ctx.globalAlpha = alpha * .82; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 2.5 * this.px
+      ctx.beginPath(); ctx.moveTo(-3.6 * m, 2.4 * m); ctx.lineTo(0, -3.6 * m); ctx.lineTo(3.6 * m, 2.4 * m); ctx.stroke()
+      ctx.globalAlpha = alpha * .95; ctx.strokeStyle = color; ctx.lineWidth = 1.4 * this.px
+      ctx.beginPath(); ctx.moveTo(-3.6 * m, 2.4 * m); ctx.lineTo(0, -3.6 * m); ctx.lineTo(3.6 * m, 2.4 * m); ctx.stroke()
+      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = '#ffe6c4'; ctx.lineWidth = 1.0 * this.px
+      ctx.beginPath(); ctx.moveTo(-2.0 * m, 3.6 * m); ctx.lineTo(0, .2 * m); ctx.lineTo(2.0 * m, 3.6 * m); ctx.stroke()
+      ctx.setTransform(k, 0, 0, k, k * c, k * c)
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'minor') {
+      // Tier 3 (~0.7x): Minor local monolith / overlook compact diamond pip.
+      const r = 3.5 * m
+      ctx.globalAlpha = alpha * .88; ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.05 * this.px; ctx.stroke()
+      ctx.globalAlpha = alpha * .9; ctx.fillStyle = '#fff5dc'
+      ctx.beginPath(); ctx.arc(x, y, .95 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    // Tier 2 default (`monument`): tall obelisk / arch glyph anchored on a luminous pedestal.
+    ctx.globalAlpha = alpha * .45; ctx.drawImage(this.glow(color), x - 9 * m, y - 9 * m, 18 * m, 18 * m)
     ctx.globalAlpha = alpha; ctx.fillStyle = color
-    ctx.beginPath(); ctx.arc(x, y, 2.1 * m, 0, Math.PI * 2); ctx.fill()
+    ctx.beginPath(); ctx.arc(x, y + 3.4 * m, 2.1 * m, 0, Math.PI * 2); ctx.fill()
     ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; ctx.stroke()
-    const topY = y - 13 * m
-    ctx.globalAlpha = alpha * .75; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 2.4 * this.px
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, topY); ctx.stroke()
-    ctx.globalAlpha = alpha; ctx.strokeStyle = '#fff4c2'; ctx.lineWidth = 1.4 * this.px
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, topY); ctx.stroke()
     ctx.globalAlpha = alpha; ctx.fillStyle = color
-    ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x + 9.5 * m, y - 9.8 * m); ctx.lineTo(x, y - 6.5 * m); ctx.closePath(); ctx.fill()
-    ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(x - 3.4 * m, y + 3.2 * m)
+    ctx.lineTo(x - 2.0 * m, y - 4.4 * m)
+    ctx.lineTo(x, y - 9.0 * m)
+    ctx.lineTo(x + 2.0 * m, y - 4.4 * m)
+    ctx.lineTo(x + 3.4 * m, y + 3.2 * m)
+    ctx.closePath(); ctx.fill()
+    ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
+    ctx.globalAlpha = alpha * .9; ctx.strokeStyle = '#fff8d6'; ctx.lineWidth = 1.15 * this.px
+    ctx.beginPath(); ctx.moveTo(x, y + 1.8 * m); ctx.lineTo(x, y - 6.6 * m); ctx.stroke()
     ctx.globalAlpha = 1
   }
-  /** Creator-only full stemmed arrow hanging off the outside of the rim toward an off-map monument. */
-  private landmarkRimArrow(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
+  /**
+   * 3-tier off-map rim pointers (#557), strictly zero allocations:
+   *   Tier 1 (`base`, `sanctuary`): bold double-chevron / flared beacon pointer (planet-wide).
+   *   Tier 2 (`shipwreck`, `monument`, `grove`, `cavern`): distinct medium single rim arrows (planet-wide).
+   *   Tier 3 (`spring`, `ramp`, `minor`): subtle compact local rim ticks (clamped by TIER3_RIM_RANGE).
+   */
+  private drawLandmarkRimArrow(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
     const rLen = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
     const dx = rLen > 1e-6 ? s.place.x / rLen : 1, dy = rLen > 1e-6 ? s.place.y / rLen : 0
-    const base = RIM_UNITS + 1.5 * this.px, len = Math.min(15.5 * m, UNITS / 2 - base - 3)
-    const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .8
-    ctx.globalAlpha = alpha * .3; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
-    const s15 = 1.5 * m, s43 = 4.3 * m
-    const r0 = base, r56 = base + len * .56, r48 = base + len * .48, r100 = base + len
+    const base = RIM_UNITS + 1.5 * this.px
+    const maxLen = Math.max(4, UNITS / 2 - base - 2.5)
+    const kind = s.landmark
+    if (kind === 'base' || kind === 'sanctuary') {
+      // Tier 1: Bold double-chevron / flared beacon pointer visible across the entire planet.
+      const len = Math.min(17.5 * m, maxLen)
+      const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .9
+      ctx.globalAlpha = alpha * .36; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
+      const wOuter = 5.4 * m, wMid = 4.2 * m, wNeck = 2.0 * m
+      const r0 = base, r22 = base + len * .22, r36 = base + len * .36, r46 = base + len * .46, r100 = base + len
+      // Trailing chevron collar.
+      ctx.globalAlpha = alpha * .92; ctx.fillStyle = s.color
+      ctx.beginPath()
+      ctx.moveTo(dx * r0 + dy * wMid, dy * r0 - dx * wMid)
+      ctx.lineTo(dx * r22 + dy * wMid, dy * r22 - dx * wMid)
+      ctx.lineTo(dx * r36, dy * r36)
+      ctx.lineTo(dx * r22 - dy * wMid, dy * r22 + dx * wMid)
+      ctx.lineTo(dx * r0 - dy * wMid, dy * r0 + dx * wMid)
+      ctx.lineTo(dx * (r0 + len * .12), dy * (r0 + len * .12))
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
+      // Primary flared beacon arrowhead.
+      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
+      ctx.beginPath()
+      ctx.moveTo(dx * r36 + dy * wNeck, dy * r36 - dx * wNeck)
+      ctx.lineTo(dx * r46 + dy * wOuter, dy * r46 - dx * wOuter)
+      ctx.lineTo(dx * r100, dy * r100)
+      ctx.lineTo(dx * r46 - dy * wOuter, dy * r46 + dx * wOuter)
+      ctx.lineTo(dx * r36 - dy * wNeck, dy * r36 + dx * wNeck)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.25 * this.px; ctx.stroke()
+      // Luminous white beacon spine.
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.45 * this.px
+      ctx.beginPath(); ctx.moveTo(dx * (base + len * .18), dy * (base + len * .18)); ctx.lineTo(dx * (base + len * .82), dy * (base + len * .82)); ctx.stroke()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'shipwreck') {
+      // Tier 2: Sunken Wreck notched single pointer arrow.
+      const len = Math.min(13.5 * m, maxLen)
+      const midX = dx * (base + len * .52), midY = dy * (base + len * .52), ah = len * .72
+      ctx.globalAlpha = alpha * .26; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
+      const w = 4.2 * m, r0 = base, r28 = base + len * .28, r100 = base + len
+      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
+      ctx.beginPath()
+      ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
+      ctx.lineTo(dx * r100, dy * r100)
+      ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
+      ctx.lineTo(dx * r28, dy * r28)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .86; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
+      ctx.globalAlpha = alpha * .75; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2 * this.px
+      ctx.beginPath(); ctx.moveTo(dx * (base + len * .34), dy * (base + len * .34)); ctx.lineTo(dx * (base + len * .78), dy * (base + len * .78)); ctx.stroke()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'grove') {
+      // Tier 2: Elder Grove curved / leaf pointer.
+      const len = Math.min(13.0 * m, maxLen)
+      const midX = dx * (base + len * .5), midY = dy * (base + len * .5), ah = len * .7
+      ctx.globalAlpha = alpha * .26; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
+      const w1 = 2.6 * m, w2 = 4.1 * m, w3 = 2.5 * m
+      const r0 = base, r22 = base + len * .22, r48 = base + len * .48, r76 = base + len * .76, r100 = base + len
+      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
+      ctx.beginPath()
+      ctx.moveTo(dx * r0, dy * r0)
+      ctx.lineTo(dx * r22 + dy * w1, dy * r22 - dx * w1)
+      ctx.lineTo(dx * r48 + dy * w2, dy * r48 - dx * w2)
+      ctx.lineTo(dx * r76 + dy * w3, dy * r76 - dx * w3)
+      ctx.lineTo(dx * r100, dy * r100)
+      ctx.lineTo(dx * r76 - dy * w3, dy * r76 + dx * w3)
+      ctx.lineTo(dx * r48 - dy * w2, dy * r48 + dx * w2)
+      ctx.lineTo(dx * r22 - dy * w1, dy * r22 + dx * w1)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .86; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
+      ctx.globalAlpha = alpha * .82; ctx.strokeStyle = '#e4ffef'; ctx.lineWidth = 1.1 * this.px
+      ctx.beginPath(); ctx.moveTo(dx * (base + len * .16), dy * (base + len * .16)); ctx.lineTo(dx * (base + len * .8), dy * (base + len * .8)); ctx.stroke()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'cavern') {
+      // Tier 2: Cavern / Spring Cave hollow-center pointer.
+      const len = Math.min(13.2 * m, maxLen)
+      const midX = dx * (base + len * .5), midY = dy * (base + len * .5), ah = len * .72
+      ctx.globalAlpha = alpha * .26; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
+      const w = 4.3 * m, r0 = base, r100 = base + len
+      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
+      ctx.beginPath()
+      ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
+      ctx.lineTo(dx * r100, dy * r100)
+      ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
+      // Dark hollow portal center cutout.
+      const wi = 1.9 * m, ri0 = base + len * .18, ri1 = base + len * .68
+      ctx.globalAlpha = alpha * .95; ctx.fillStyle = '#0d0a1a'
+      ctx.beginPath()
+      ctx.moveTo(dx * ri0 + dy * wi, dy * ri0 - dx * wi)
+      ctx.lineTo(dx * ri1, dy * ri1)
+      ctx.lineTo(dx * ri0 - dy * wi, dy * ri0 + dx * wi)
+      ctx.closePath(); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'spring' || kind === 'ramp' || kind === 'minor') {
+      // Tier 3: Subtle compact local rim tick (never competes with Tier 1 or Tier 2 across the planet).
+      const len = Math.min((kind === 'spring' ? 5.8 : kind === 'ramp' ? 5.6 : 5.0) * m, maxLen)
+      const w = (kind === 'ramp' ? 2.1 : 1.9) * m
+      const r0 = base, r100 = base + len
+      if (kind === 'ramp') {
+        ctx.globalAlpha = alpha * .7; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 2.2 * this.px
+        ctx.beginPath()
+        ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
+        ctx.lineTo(dx * r100, dy * r100)
+        ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
+        ctx.stroke()
+        ctx.globalAlpha = alpha * .9; ctx.strokeStyle = s.color; ctx.lineWidth = 1.25 * this.px
+        ctx.stroke()
+      } else {
+        ctx.globalAlpha = alpha * .82; ctx.fillStyle = s.color
+        ctx.beginPath()
+        ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
+        ctx.lineTo(dx * r100, dy * r100)
+        ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
+        ctx.closePath(); ctx.fill()
+        ctx.globalAlpha = alpha * .75; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; ctx.stroke()
+      }
+      ctx.globalAlpha = 1
+      return
+    }
+    // Tier 2 default (`monument`): medium tapered obelisk arrow.
+    const len = Math.min(14.0 * m, maxLen)
+    const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .75
+    ctx.globalAlpha = alpha * .28; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
+    const s14 = 1.4 * m, s40 = 4.0 * m
+    const r0 = base, r54 = base + len * .54, r46 = base + len * .46, r100 = base + len
     ctx.globalAlpha = alpha; ctx.fillStyle = s.color
     ctx.beginPath()
-    ctx.moveTo(dx * r0 + dy * s15, dy * r0 - dx * s15)
-    ctx.lineTo(dx * r56 + dy * s15, dy * r56 - dx * s15)
-    ctx.lineTo(dx * r48 + dy * s43, dy * r48 - dx * s43)
+    ctx.moveTo(dx * r0 + dy * s14, dy * r0 - dx * s14)
+    ctx.lineTo(dx * r54 + dy * s14, dy * r54 - dx * s14)
+    ctx.lineTo(dx * r46 + dy * s40, dy * r46 - dx * s40)
     ctx.lineTo(dx * r100, dy * r100)
-    ctx.lineTo(dx * r48 - dy * s43, dy * r48 + dx * s43)
-    ctx.lineTo(dx * r56 - dy * s15, dy * r56 + dx * s15)
-    ctx.lineTo(dx * r0 - dy * s15, dy * r0 + dx * s15)
+    ctx.lineTo(dx * r46 - dy * s40, dy * r46 + dx * s40)
+    ctx.lineTo(dx * r54 - dy * s14, dy * r54 + dx * s14)
+    ctx.lineTo(dx * r0 - dy * s14, dy * r0 + dx * s14)
     ctx.closePath(); ctx.fill()
-    ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
-    ctx.globalAlpha = alpha * .7; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3 * this.px
-    const r10 = base + len * .1, r78 = base + len * .78
-    ctx.beginPath(); ctx.moveTo(dx * r10, dy * r10); ctx.lineTo(dx * r78, dy * r78); ctx.stroke()
+    ctx.globalAlpha = alpha * .86; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
+    ctx.globalAlpha = alpha * .72; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.25 * this.px
+    const r12 = base + len * .12, r78 = base + len * .78
+    ctx.beginPath(); ctx.moveTo(dx * r12, dy * r12); ctx.lineTo(dx * r78, dy * r78); ctx.stroke()
     ctx.globalAlpha = 1
   }
   /** Surf break curl mark rotated to swell heading inside the minimap. */
@@ -1005,8 +1419,8 @@ export class Minimap {
       return
     }
     if (s.kind === 'landmark') {
-      if (inside > .01) this.landmarkFlag(ctx, x, y, s.color, inside, m)
-      if (outside > .01) this.landmarkRimArrow(ctx, s, outside, m)
+      if (inside > .01) this.drawLandmarkIcon(ctx, s, x, y, inside, m)
+      if (outside > .01) this.drawLandmarkRimArrow(ctx, s, outside, m)
       return
     }
     if (s.kind === 'zone') {

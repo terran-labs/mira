@@ -29,7 +29,7 @@ try {
   await page.goto(`${base}?world=volcanic.1&room=veil-${Date.now()}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
   await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400); window.mira.params.set('gfx.level', 2) })
-  await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.length, null, { timeout: 60000 })
+  await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 60000 })
   // Map completion is asynchronous. Hold both the camera and the orbital clock before reading
   // the displayed disc. Choose the viewing angle from the actual orbit so respacing it does
   // not change which time, terrain or world we measure.

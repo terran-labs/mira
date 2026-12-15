@@ -47,6 +47,7 @@ export type IslandSize = keyof typeof ISLAND_SIZES
 
 const MARS: Record<string, ParamValue> = {
   ...SKY_PRESETS['Mars day'],
+  'weather.fogDensity': 0.00012,
   'sky.aurora': 0.6, 'sky.meteors': 1.0,
   'terrain.kind': 0, 'terrain.look': 0, 'world.seaKind': 0, 'world.lavaAltitude': 0,
   'terrain.islandRadius': 800, 'terrain.coastWobble': 0.2,
@@ -59,7 +60,7 @@ const MARS: Record<string, ParamValue> = {
 export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'volcanic', label: BIOME_NAMES[0], centre: 'A volcano with a lava lake in its crater',
-    blurb: 'Rust plains and black spires round a live volcano, in a sea of glowing lava.',
+    blurb: 'Martian rust plains and black obsidian spirefields round a live volcano, in a sea of glowing lava.',
     swatch: [0xc24a22, 0xff7a1a], body: { size: 0.9, heat: 1.0, density: 3.1 }, values: MARS,
   },
   {
@@ -132,7 +133,14 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x262130, 0xff5a1a], body: { size: 0.8, heat: 0.9, density: 2.4 },
     values: {
       ...planetWeather('obsidian'),
-      ...SKY_PRESETS['Violet dusk'], 'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
+      ...SKY_PRESETS['Violet dusk'],
+      // Lava-aligned volcanic atmosphere (#677): rayleighR < rayleighG < rayleighB eliminates
+      // long-path green/teal transmission while balanced Rayleigh (1.0) and warm volcanic
+      // aerosol (turbidity 3.4, mie 0.0085) sweep from deep smoked indigo-plum at noon through
+      // burgundy mid-sky to molten copper-amber and crimson at dusk without noon Mie washout.
+      'sky.rayleighR': 13, 'sky.rayleighG': 14.5, 'sky.rayleighB': 28, 'sky.rayleigh': 1.0,
+      'sky.turbidity': 3.4, 'sky.mieCoefficient': 0.0085, 'sky.mieDirectionalG': 0.78, 'sky.nightBrightness': 1.15,
+      'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00010, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.12,
       // The black glass reflects much less skylight than the other ground palettes.
       'sun.nightSkyFill': 1.8,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
@@ -145,7 +153,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'badlands', label: BIOME_NAMES[6], centre: 'The tallest butte, with a road spiralling up it',
-    blurb: 'Almost all land: a maze of banded red buttes and canyons, with rivers at the bottom.',
+    blurb: 'Painted red buttes, pale alkali salt flats, dark basalt caprock and sandstone hoodoo canyons.',
     swatch: [0xd27a4a, 0x3fb0a0], body: { size: 1.05, heat: 0.65, density: 2.7 },
     values: {
       ...planetWeather('badlands'),
@@ -200,10 +208,11 @@ export const PLANETS: readonly PlanetRecipe[] = [
     },
   },
   {
-    // Mars (issue 449, #485; recipe id stays 'ares' for backward-compatible links): a small cold barren
-    // rust desert under thin dusty air. A broad shield volcano with a wide caldera, rift canyons between
-    // mesas, old craters softened by dust, frost on the heights, no open liquid, no flora or mushrooms,
-    // and zero puffy cumulus clouds. Gravity is 0.38 of the usual; the sunsets are blue.
+    // Mars (issue 449, #485, graduated to first-class orbiting planet in #698; recipe id stays 'ares'
+    // for backward-compatible links): a small cold barren rust desert under thin dusty air. A broad
+    // shield volcano with a wide caldera, rift canyons between mesas, old craters softened by dust,
+    // frost on the heights, no open liquid, no flora or mushrooms, and zero puffy cumulus clouds.
+    // Gravity is 0.38 of the usual; the sunsets are blue.
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
     blurb: 'Barren rust dust, rift canyons and old craters under thin butterscotch air, in 0.38 of the gravity. The sunsets are blue.',
     // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
@@ -237,13 +246,19 @@ for (let i = 0; i < PLANETS.length; i++) {
 }
 
 export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
-  return id ? PLANETS_BY_ID.get(id) : undefined
+  if (!id) return undefined
+  return PLANETS_BY_ID.get(id) ?? (id.toLowerCase() === 'kalraith' ? PLANETS_BY_ID.get('volcanic') : undefined)
 }
 
-/** Worlds featured inside the Central Sun portal instead of orbiting in the primary lobby ring (#485). */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['ares'])
+/**
+ * Worlds excluded from the primary orbiting lobby ring:
+ * - `obsidian`: Karaith merged with Volfana into Kalraith (`volcanic`, #690); legacy `obsidian`
+ *   saves, URLs, and recipes still resolve cleanly via `PLANETS` / `RECIPE_IDS`.
+ * Mars (`ares`) graduated from the Solar Laboratory into the primary lobby galaxy (#698).
+ */
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian'])
 
-/** The worlds that orbit in the primary lobby galaxy (Mars lives in the Central Sun portal, #485). */
+/** The worlds that orbit in the primary lobby galaxy (9 worlds: 8 planets including Mars + Alpine's Moon, #698; Kalraith merged, #690). */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
   return PLANETS.filter(planet => !LOBBY_ORBIT_HIDDEN.has(planet.id))
 }

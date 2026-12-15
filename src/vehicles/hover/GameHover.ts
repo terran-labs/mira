@@ -7,7 +7,8 @@ import { LOWWING, LOWWING_EYE } from './lowwing'
 import { JetPlume, createPlumeGeometry, shareable } from '../jetgen/JetPlume'
 import { resolvedQualityProfile } from '../../core/quality'
 import { defineParam } from '../../../shared/params'
-import { hoverSubMode, hoverSubMorphTime } from '../../../shared/previewParams'
+import { fxLuminousEnergy, hoverSubMode, hoverSubMorphTime } from '../../../shared/previewParams'
+import { pickEnergyTint } from '../effects/energyTint'
 import { criticalEase as ease } from '../damp'
 import { stage } from './Torpedo'
 
@@ -192,13 +193,14 @@ export class GameHover {
   }
 
   /** The simulation supplies the target mode and normalized dive trim. */
-  setSubMode(active: boolean, trim: number, dt: number): void {
+  /** `planes`: the flight computer's stern plane deflection, radians (#716); the bow planes turn against it. */
+  setSubMode(active: boolean, planes: number, dt: number): void {
     if (!this.subLevels) return
     const target = active && hoverSubMode.value > 0 ? 1 : 0
     const elapsed = Number.isFinite(dt) ? Math.max(0, dt) : 0
     const step = elapsed / Math.max(.001, hoverSubMorphTime.value)
     const fold = target === 1 ? Math.min(1, this.subFold + step) : Math.max(0, this.subFold - step)
-    const pitch = Number.isFinite(trim) ? Math.max(-1, Math.min(1, trim)) : 0
+    const pitch = Number.isFinite(planes) ? Math.max(-1, Math.min(1, planes)) : 0
     const switched = this.showsSub(this.subFold) !== this.showsSub(fold)
     this.subFold = fold
     this.airDrive = 1 - stage(fold, .06, .42)
@@ -347,7 +349,7 @@ export class GameHover {
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     for (const h of this.levels) h.setColors(body, accent, trim)
     this.subLevels?.forEach(h => h.setColors(body, accent, trim))
-    this.plume.setColor(accent)
+    this.plume.setColor(fxLuminousEnergy.value > 0 ? pickEnergyTint(accent, [body, trim]) : accent)
   }
 
   dispose(): void {

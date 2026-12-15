@@ -15,6 +15,121 @@ function fixture() {
 }
 
 describe('materialize hold in networking', () => {
+  it('requests a new arrival spot only for a deliberate return from the lobby', () => {
+    const { net } = fixture()
+    const open = vi.fn()
+    Object.assign(net, { conn: { open }, outsideWorld: true, arrivalSpawnNeeded: false, pendingPadStack: null })
+    net.returnToWorld()
+    expect(open).toHaveBeenCalledOnce()
+    expect(net.arrivalPlacementPending).toBe(false)
+    net.outsideWorld = true
+    net.returnToWorld(true)
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(net.arrivalPlacementPending).toBe(true)
+  })
+
+  it('uses a valid reload pose before trying the multiplayer pad and skips fresh-vehicle reset', () => {
+    const { net } = fixture()
+    Object.assign(net, { arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map() })
+    net.ctx.restoreArrivalPose = vi.fn(() => true)
+    net.ctx.onFreshArrival = vi.fn()
+    net.placePlayerAtMaterialization = vi.fn()
+    net.placeArrivalAfterWelcome()
+    expect(net.ctx.restoreArrivalPose).toHaveBeenCalledWith(false)
+    expect(net.ctx.onFreshArrival).not.toHaveBeenCalled()
+    expect(net.placePlayerAtMaterialization).not.toHaveBeenCalled()
+    expect(net.arrivalPlacementPending).toBe(false)
+  })
+
+  it('resets transient vehicle modes before pad placement on a deliberate revisit', () => {
+    const { net } = fixture()
+    const order: string[] = []
+    Object.assign(net, {
+      arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map(),
+      ctx: {
+        ...net.ctx,
+        terrain: { materializationPoint: () => ({ position: { x: 1, y: 2, z: 3, clone: () => ({ x: 1, y: 2, z: 3 }) }, heading: 0.5 }) },
+        restoreArrivalPose: vi.fn(() => false),
+        onFreshArrival: vi.fn(() => order.push('fresh')),
+      },
+      placePlayerAtMaterialization: vi.fn(() => { order.push('place'); return { x: 1, y: 2, z: 3 } }),
+    })
+    net.placeArrivalAfterWelcome()
+    expect(order).toEqual(['fresh', 'place'])
+    expect(net.arrivalPlacementPending).toBe(false)
+  })
+
+  it('honors offline reload pose in finishArrivalPlacement and falls back to fresh spawn otherwise', () => {
+    const { net, player } = fixture()
+    const teleport = vi.fn()
+    Object.assign(player, { teleport, restHeight: () => 1.2 })
+    Object.assign(net, {
+      conn: { state: 'closed' }, welcomed: false, slot: 0,
+      arrivalSpawnNeeded: true, pendingPadStack: null,
+      ctx: {
+        ...net.ctx,
+        terrain: {
+          heightAt: () => 4,
+          materializationPoint: () => ({ position: { x: 12, y: 4, z: -8 }, heading: 1.1 }),
+          spawnPoint: () => ({ position: { x: 12, y: 4, z: -8 }, heading: 1.1 }),
+        },
+        restoreArrivalPose: vi.fn(() => true),
+        onFreshArrival: vi.fn(),
+      },
+    })
+    net.finishArrivalPlacement()
+    expect(net.ctx.restoreArrivalPose).toHaveBeenCalledWith(true)
+    expect(net.ctx.onFreshArrival).not.toHaveBeenCalled()
+    expect(teleport).not.toHaveBeenCalled()
+
+    net.arrivalSpawnNeeded = true
+    net.ctx.restoreArrivalPose = vi.fn(() => false)
+    net.finishArrivalPlacement()
+    expect(net.ctx.onFreshArrival).toHaveBeenCalledOnce()
+    expect(teleport).toHaveBeenCalledOnce()
+    expect(teleport.mock.calls[0][0].x).toBe(12)
+    expect(teleport.mock.calls[0][0].z).toBe(-8)
+  })
+
+  it('re-opens the socket from localAfterFull only on a deliberate lobby revisit', () => {
+    const { net } = fixture()
+    const open = vi.fn()
+    Object.assign(net, {
+      conn: { open }, outsideWorld: false, localAfterFull: true,
+      joinStatus: 'You were ejected from this world. You may rejoin when you like.',
+      arrivalSpawnNeeded: false, pendingPadStack: null,
+      refusedRoom: 'public-alpine', overflowRetries: 2, busyRetries: 1, uiDirty: false,
+    })
+    net.returnToWorld(false)
+    expect(open).not.toHaveBeenCalled()
+    expect(net.localAfterFull).toBe(true)
+    expect(net.arrivalPlacementPending).toBe(false)
+
+    net.returnToWorld(true)
+    expect(open).toHaveBeenCalledOnce()
+    expect(net.localAfterFull).toBe(false)
+    expect(net.joinStatus).toBe('')
+    expect(net.refusedRoom).toBeNull()
+    expect(net.overflowRetries).toBe(0)
+    expect(net.busyRetries).toBe(0)
+    expect(net.arrivalPlacementPending).toBe(true)
+  })
+
+  it('keeps existing pose across a transient disconnect without requesting a fresh spawn', () => {
+    const { net } = fixture()
+    Object.assign(net, {
+      welcomed: true, wasHost: false, sessionDrops: 0, hostThroughDrop: false,
+      arrivalSpawnNeeded: false, pendingPadStack: null,
+      botKinds: new Map(), helloSent: true,
+      leaveVoiceRoom: vi.fn(), noteDrop: vi.fn(), resetGear: vi.fn(),
+      raceBridge: { disconnect: vi.fn() }, finishRemoteDepartures: vi.fn(), event: vi.fn(),
+      clock: { reset: vi.fn() },
+    })
+    net.onDisconnect(true)
+    expect(net.welcomed).toBe(false)
+    expect(net.arrivalPlacementPending).toBe(false)
+  })
+
   it('blocks outgoing beams while held and resumes firing when the flag is deleted', () => {
     const { net, player } = fixture()
     player.object.userData.materializing = true

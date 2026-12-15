@@ -186,6 +186,8 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 .touch-controls .touch-actions [data-action="throttleDown"] { grid-area: throttleDown; }
 /* Labels stay in one type style and wrap inside the circle rather than resize it. */
 .touch-controls .touch-actions button { min-height: 0; padding: 0 4px; line-height: 1.1; white-space: normal; overflow-wrap: anywhere; }
+/* Submerged hovercraft surface/dive arrow buttons (#676): crisp, immediately legible directional glyphs. */
+.touch-controls .touch-actions button.is-sub-arrow { font-size: 18px; font-weight: 700; }
 
 /* Press: every thumb button, the gear's thumb buttons and the Panels control swell under the
    finger (the owner, 22 November 2026: "make this a consistent behavior everywhere"). At Liquid

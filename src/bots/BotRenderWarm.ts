@@ -2,12 +2,14 @@ import { Mesh, type Object3D, Vector3 } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
 import { recordEntryWarmIssue } from '../core/diagnostics'
+import { vehicleShading } from '../core/quality'
 import { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
-import { canonicalVehicleKind, createVehicle, isVehicleAvailable, VEHICLE_KINDS, type VehicleKind } from '../vehicles'
+import { canonicalVehicleKind, createVehicle, isVehicleSelectable, VEHICLE_KINDS, type VehicleKind } from '../vehicles'
 import { Jet } from '../vehicles/Jet'
 import { Hovercraft } from '../vehicles/Hovercraft'
 import { MiraBuggy } from '../vehicles/MiraBuggy'
+import { Cyber } from '../vehicles/cyber/Cyber'
 import { Omega } from '../vehicles/omega/Omega'
 import { Vehicle, vehicleDetail } from '../vehicles/Vehicle'
 import { DETAIL_HYSTERESIS, detailDistances } from '../vehicles/skins/mergeStatic'
@@ -190,15 +192,15 @@ export class BotRenderWarm {
     const current = () => !this.disposed && generation === this.generation
     try {
       for (const { kind, poses } of fleet) {
-        // A kind in preview (the Cyber truck) is warmed only where it is offered, asked now:
-        // the fleets above are listed at load, before the channel's defaults.
-        if (!isVehicleAvailable(kind)) continue
+        // Warm only kinds selectable in this session so non-admin cold entry skips dead admin-only
+        // Cyber and Rey bot poses while authenticated creators still warm them (#151).
+        if (!isVehicleSelectable(kind)) continue
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
         if (!current()) break
         let vehicle = this.reserve.get(kind)
         if (!vehicle) {
-          await warm.yieldFrame(`Bot ${kind} setup`)
+          if (!warm.stage) await warm.yieldFrame(`Bot ${kind} setup`)
           if (!current()) break
           vehicle = this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
           vehicle.isLocal = false
@@ -206,13 +208,17 @@ export class BotRenderWarm {
           this.reserve.set(kind, vehicle)
         }
         try {
-          if (vehicle instanceof MiraBuggy && !vehicle.bodyReady) {
+          if ((vehicle instanceof MiraBuggy || vehicle instanceof Cyber) && !vehicle.bodyReady) {
             const body = vehicle.waitForCoveredBody()
             const ready = await (warm.wait ? warm.wait(body) : body)
             if (!current()) break
             if (!ready) continue
           }
+          // When vehicleShading >= 1, distant bots stay on their already-compiled showroom tier,
+          // so the plain-paint pose duplicates the near pose and is skipped (#151).
+          const skipPlain = vehicleShading.value >= 1
           for (const look of poses) {
+            if (skipPlain && (look === plain || look.name === 'near plain paint gear down')) continue
             const lookKey = key(look)
             if (warm.prepared?.(lookKey)) continue
             // Staging only records a pose callback into a map; sweep() yields per draw group.
@@ -300,6 +306,7 @@ export class BotRenderWarm {
         else if (vehicle instanceof Omega) vehicle.drawCoveredGear(record)
         else drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
           if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(draw))
+          else if (look === near && vehicle instanceof Cyber) vehicle.drawCoveredParts(draw)
           else draw()
         })
       } else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
@@ -333,8 +340,10 @@ export class BotRenderWarm {
       drawPose(0, near, false)
       if (actors.some(v => v instanceof Jet)) drawPose(0, jetLooks[1], true)
       if (allLooks) {
-        drawPose(0, plain, false)
-        drawPose(0, jetLooks[3], true)
+        if (vehicleShading.value < 1) {
+          drawPose(0, plain, false)
+          drawPose(0, jetLooks[3], true)
+        }
         drawPose(0, medium, false)
         drawPose(0, jetLooks[4], true)
         drawPose(0, far, false)

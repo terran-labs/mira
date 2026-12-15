@@ -13,10 +13,12 @@ import { structuralOccupancy } from './sceneryOccupancy'
  */
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
+import { VentFauna } from './ventFauna'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
-import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterShaftContact } from '../../../shared/previewParams'
+import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterRootedContact, waterShaftContact } from '../../../shared/previewParams'
+import { KELP_FOOT_BOTTOM, KELP_FOOT_INDICES, KELP_FOOT_ROWS, KELP_FOOT_SIDES, KELP_FOOT_SPAN, KELP_FOOT_TOP, kelpFootRadius, kelpFootVertices } from './kelpFoot'
 import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, hullOf } from './seaShaft'
-import { seaWake, wakeNode, type WakeMover } from './seaWake'
+import { seaWake, wakeCoverNode, wakeNode, type WakeMover } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import * as THREE from 'three/webgpu'
 import {
@@ -42,7 +44,17 @@ import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
 import { worldSeaKind } from './settings'
+import { lavaSurfaceAt } from './lava'
+import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
+import { nearCavern } from './caves/cavernLayout'
+
+/** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
+function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
+  if (data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) return true
+  if (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea) return true
+  return false
+}
 
 /** How far a vehicle close by leans kelp, seaweed, plumes and seagrass away from itself: 0 not at all, 1 as tuned. */
 export const waterFrondBend = defineParam({
@@ -108,6 +120,9 @@ const MAX_SEAWEED = 2400
 const MAX_LANTERNS = 1600
 const MAX_SHOALS = 22
 const MAX_FISH_PER_SHOAL = 18
+
+/** Top of the tallest kelp crown pod as a multiple of plant `height` (see buildKelpBase). */
+export const KELP_CROWN_TOP = 1.036
 
 export interface SeabedCobbleItem {
   x: number
@@ -402,6 +417,8 @@ export function buildSeabedLifeLayout(
       const y = s.heightAt(x, z)
       const depth = sea - y
       if (depth < 0.8 || depth > 34) continue
+      if (isInlandWaterAt(data, x, z, sea)) continue
+      if (nearCavern(data, x, z, 10)) continue
       const ny = s.normalAt(x, z, n).y
       const slopeDiff = 1 - ny
       if (slopeDiff >= 0.5) continue
@@ -488,10 +505,14 @@ export function buildSeabedLifeLayout(
             const kz = wrapCoord(z + (unit(hash2(cx, cz, seed + 257)) - 0.5) * spacing * 0.45, data.size)
             const ky = s.heightAt(kx, kz)
             const kDepth = sea - ky
-            if (kDepth >= 3.2 && kDepth <= 34 && clearOfStructures(kx, kz, 1)) {
+            if (kDepth >= 3.2 && kDepth <= 34 && !nearCavern(data, kx, kz, 10) && clearOfStructures(kx, kz, 1)) {
               const groveWeight = smoothstepNum(-0.18, 0.32, grove)
               const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * unit(hash2(cx, cz, seed + 269))
-              const height = Math.min(kDepth - 1.35, rawH)
+              // Keep open-water kelp crown pods (KELP_CROWN_TOP * height) cleanly below default 2.4 m
+              // swell troughs (~1.2 m below mean sea) so upper orbs stay submerged and refracted, while
+              // preserving shallow shoaled coastal kelp (height >= 2.1, y + height <= sea - 1.3; #700).
+              const topClearance = 1.35 + 0.55 * smoothstepNum(4.0, 6.5, kDepth)
+              const height = Math.min((kDepth - topClearance) / KELP_CROWN_TOP, kDepth - 1.35, rawH)
               const girth = 0.78 + 0.78 * unit(hash2(cx, cz, seed + 313))
               if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
                 const pal = kelpPalette(look, unit(hash2(cx, cz, seed + 277)), unit(hash2(cx, cz, seed + 283)))
@@ -552,13 +573,15 @@ export function buildSeabedLifeLayout(
       const bedY = s.heightAt(x, z)
       const depth = sea - bedY
       if (depth < dMin || depth > dMax) continue
+      if (isInlandWaterAt(data, x, z, sea)) continue
+      if (nearCavern(data, x, z, 10)) continue
       if (!clearOfStructures(x, z, 6)) continue
       const orbitR = 1.9 + 2.4 * r01(2)
       let safe = true
       let worstBed = bedY
       for (const [ox, oz] of [[orbitR, 0], [-orbitR, 0], [0, orbitR], [0, -orbitR]] as const) {
         const h = s.heightAt(x + ox, z + oz)
-        if (sea - h < 2.0) { safe = false; break }
+        if (sea - h < 2.0 || isInlandWaterAt(data, x + ox, z + oz, sea)) { safe = false; break }
         if (h > worstBed) worstBed = h
       }
       if (!safe) continue
@@ -916,12 +939,32 @@ function kelpMorph(full: KelpBuild, plain: KelpBuild): KelpMorph {
       continue
     }
     // No arrays are made in here: this runs once at world start, on the main thread, for
-    // nine thousand vertices.
+    // nine thousand vertices. Precompute per-triangle AABBs to skip distant triangles before
+    // nearestWeights(); boxD2 >= best is exact because a triangle lies inside its AABB.
     const P = plain.pos, C = plain.col, N = plain.nor
+    const r0 = range[0], r1 = range[1]
+    const triCount = (r1 - r0) / 3
+    const boxes = new Float32Array(triCount * 6)
+    for (let ti = 0, t = r0; t < r1; ti += 6, t += 3) {
+      const o = t * 3
+      const ax = P[o], ay = P[o + 1], az = P[o + 2]
+      const bx = P[o + 3], by = P[o + 4], bz = P[o + 5]
+      const cx = P[o + 6], cy = P[o + 7], cz = P[o + 8]
+      boxes[ti] = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx)
+      boxes[ti + 1] = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)
+      boxes[ti + 2] = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy)
+      boxes[ti + 3] = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy)
+      boxes[ti + 4] = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz)
+      boxes[ti + 5] = az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz)
+    }
     for (let i = from; i < end; i++) {
       const px = to[i * 3], py = to[i * 3 + 1], pz = to[i * 3 + 2]
-      let best = Infinity, w0 = 1, w1 = 0, w2 = 0, bt = range[0]
-      for (let t = range[0]; t < range[1]; t += 3) {
+      let best = Infinity, w0 = 1, w1 = 0, w2 = 0, bt = r0
+      for (let ti = 0, t = r0; t < r1; ti += 6, t += 3) {
+        const bx = px < boxes[ti] ? boxes[ti] - px : px > boxes[ti + 1] ? px - boxes[ti + 1] : 0
+        const by = py < boxes[ti + 2] ? boxes[ti + 2] - py : py > boxes[ti + 3] ? py - boxes[ti + 3] : 0
+        const bz = pz < boxes[ti + 4] ? boxes[ti + 4] - pz : pz > boxes[ti + 5] ? pz - boxes[ti + 5] : 0
+        if (bx * bx + by * by + bz * bz >= best) continue
         nearestWeights(px, py, pz, P, t, weights)
         const o = t * 3
         const dx = P[o] * weights[0] + P[o + 3] * weights[1] + P[o + 6] * weights[2] - px
@@ -1041,14 +1084,18 @@ function floraIndexed(shape: IndexedBase): FloraPacked {
   return packed
 }
 
-/** Kelp in its two forms, each with its way to the plain one. */
+let cachedKelpForms: { plain: KelpForm; full: KelpForm } | null = null
+
+/** Kelp in its two forms, each with its way to the plain one (immutable, cached once per session). */
 export function buildKelpForms(): { plain: KelpForm; full: KelpForm } {
+  if (cachedKelpForms) return cachedKelpForms
   const plain = buildKelpBase(false), full = buildKelpBase(true)
   const none = (): Float32Array => new Float32Array(plain.pos.length)
-  return {
+  cachedKelpForms = {
     plain: { pos: plain.pos, nor: plain.nor, col: plain.col, surf: plain.surf, morph: { pos: none(), nor: none(), col: none() } },
     full: { pos: full.pos, nor: full.nor, col: full.col, surf: full.surf, morph: kelpMorph(full, plain) },
   }
+  return cachedKelpForms
 }
 
 /** Eight radiating curved seagrass blades (~24 triangles total) rooted at -0.08 m. */
@@ -1115,16 +1162,17 @@ function buildKelpBase(detail: boolean): KelpBuild {
 
   // A rounded common foot flares into six low roots. Only the solid foot resists
   // a vehicle. All its vertices have zero sway weight, including the buried skirt.
-  const sides = 16
+  const sides = KELP_FOOT_SIDES
   const footVertex = (t: number, side: number) => {
     const angle = side * Math.PI * 2 / sides
     const root = (1 - t) ** 3
     const lobe = 0.5 + 0.5 * Math.cos(angle * 6)
-    const radius = 0.06 + 0.28 * (1 - t * t) + (0.2 + 0.38 * lobe) * root
+    const radius = kelpFootRadius(t, lobe)
+    const y = KELP_FOOT_BOTTOM + KELP_FOOT_SPAN * t
     const dx = Math.cos(angle), dz = Math.sin(angle)
-    pos.push(radius * dx, -0.05 + 0.26 * t, radius * dz)
+    pos.push(radius * dx, y, radius * dz)
     // The foot is the same in both forms.
-    if (detail) onPlain.push(radius * dx, -0.05 + 0.26 * t, radius * dz)
+    if (detail) onPlain.push(radius * dx, y, radius * dz)
     const dr = -0.56 * t - 3 * (0.2 + 0.38 * lobe) * (1 - t) ** 2
     const da = -1.14 * Math.sin(6 * angle) * root / radius
     const nx = dx + da * dz, ny = -dr / 2.6, nz = dz - da * dx
@@ -1133,8 +1181,8 @@ function buildKelpBase(detail: boolean): KelpBuild {
     col.push(0.19 + 0.25 * t, 0.18 + 0.38 * t, 0.14 + 0.32 * t)
     surf.push(0, 0, 0, 0)
   }
-  for (let row = 0; row < 5; row++) {
-    const lo = row / 5, hi = (row + 1) / 5
+  for (let row = 0; row < KELP_FOOT_ROWS; row++) {
+    const lo = row / KELP_FOOT_ROWS, hi = (row + 1) / KELP_FOOT_ROWS
     for (let side = 0; side < sides; side++) {
       footVertex(lo, side); footVertex(hi, side); footVertex(hi, side + 1)
       footVertex(lo, side); footVertex(hi, side + 1); footVertex(lo, side + 1)
@@ -1747,9 +1795,44 @@ const FLORA_SPECIES = {
   },
 } as const satisfies Record<string, FloraSpeciesParams>
 
+/**
+ * Deterministic per-patch Fisher-Yates shuffle (#600).
+ *
+ * `buildSeabedLifeLayout` emits seabed props in row-major north-to-south (`cz`, then `cx`) order.
+ * Because `SeabedLife.update` applies `water.seabedLife` density (< 1 on Medium/High/Phone) by
+ * taking the first `round(fullCount * density)` instances per 8x8 patch, an unshuffled bucket
+ * wipes the southern `(1 - density)` strip of every 256 m patch completely bare and creates a
+ * straight-line wall at the next patch's northern border. Shuffling each bucket once with a
+ * deterministic seed thins every grove uniformly while preserving 1:1 collider/shaft/draw parity.
+ */
+function bucketizePatch<T extends { x: number; z: number }>(
+  items: readonly T[],
+  patchIdx: (x: number, z: number) => number,
+  seed: number,
+): T[][] {
+  const buckets: T[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    buckets[patchIdx(item.x, item.z)].push(item)
+  }
+  for (let b = 0; b < buckets.length; b++) {
+    const list = buckets[b]
+    let s = (seed ^ Math.imul(b + 1, 0x9e3779b1)) >>> 0
+    for (let i = list.length - 1; i > 0; i--) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+      const j = s % (i + 1)
+      const tmp = list[i]
+      list[i] = list[j]
+      list[j] = tmp
+    }
+  }
+  return buckets
+}
+
 export class SeabedLife implements System {
   sites: ThermalVent[] = []
   private readonly chimneys: Chimneys
+  private readonly ventFauna: VentFauna
   private fishSpeed = 0
   private swimClock = 0
   private readonly schoolBeam = new THREE.Vector4()
@@ -1781,6 +1864,7 @@ export class SeabedLife implements System {
   private readonly visibleFrom = new Map<SeabedKelpItem, number>()
   private lastDensity = -1
   private lastFlexible = false
+  private lastRooted = false
   private anchorX = Infinity
   private anchorZ = Infinity
   private readonly colPos = { x: 0, y: 0, z: 0 }
@@ -1874,12 +1958,13 @@ export class SeabedLife implements System {
     this.addMover(body)
     // Flexible shafts (issue 417, seaShaft.ts): kelp, seaweed and plumes at any height. With the
     // setting at 0 the sea is as shipped: kelp's own resistance below.
+    const rooted = waterRootedContact.value > 0
     const flexible = waterShaftContact.value
     if (flexible > 0 && this.shafts) {
-      if (body.translation().y <= this.builtSea + 1.5) this.shafts.step(body, dt, flexible, Math.max(0, Math.min(1, waterSeabedLife.value)))
+      if (body.translation().y <= this.builtSea + 1.5) this.shafts.step(body, dt, flexible, Math.max(0, Math.min(1, waterSeabedLife.value)), rooted, this.pressShaft)
       return
     }
-    if (this.holdfasts.size === 0) return
+    if (rooted || this.holdfasts.size === 0) return
     const p = body.translation()
     // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
     if (p.y > this.builtSea + 1.5) return
@@ -1901,14 +1986,26 @@ export class SeabedLife implements System {
     }
   }
 
+  private readonly pressShaft = (x: number, y: number, z: number, dx: number, dz: number, load: number, keel: number): void => {
+    seaWake.contact(x, y, z, dx, dz, load, keel)
+  }
+
   syncColliders(px: number, pz: number): void {
+    this.lastSyncX = px
+    this.lastSyncZ = pz
+    if (!this.built) return
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
     const dpx = px - this.anchorX, dpz = pz - this.anchorZ
-    // With flexible shafts (water.shaftContact, issue 417) a kelp is soft from root to tip: no rigid
-    // post stands inside it for a low hull to strike (issue 465). The posts are for the setting at 0.
     const flexible = waterShaftContact.value > 0
+    const rooted = waterRootedContact.value > 0
+    if (rooted !== this.lastRooted) {
+      this.lastRooted = rooted
+      this.lastDensity = -1
+      if (this.world) for (const collider of this.holdfasts.values()) this.world.removeCollider(collider, true)
+      this.holdfasts.clear()
+    }
     if (flexible !== this.lastFlexible) { this.lastFlexible = flexible; this.lastDensity = -1 }
-    if (flexible) {
+    if (flexible && !rooted) {
       if (this.world) for (const collider of this.holdfasts.values()) this.world.removeCollider(collider, true)
       this.holdfasts.clear()
       return
@@ -1957,7 +2054,7 @@ export class SeabedLife implements System {
           const existing = this.holdfasts.get(plant)
           const radius = 0.25 * plant.girth
           const halfH = Math.max(0, 0.08 * plant.height - radius / 2)
-          const y = plant.y + halfH
+          const y = rooted ? plant.y : plant.y + halfH
           if (existing) {
             const old = existing.translation()
             if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) {
@@ -1965,7 +2062,10 @@ export class SeabedLife implements System {
               existing.setTranslation(colPos)
             }
           } else {
-            const desc = RAPIER.ColliderDesc.capsule(halfH, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            const desc = rooted
+              ? RAPIER.ColliderDesc.trimesh(kelpFootVertices(plant.height, plant.girth, plant.yaw), KELP_FOOT_INDICES, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+              : RAPIER.ColliderDesc.capsule(halfH, radius)
+            desc.setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             this.holdfasts.set(plant, this.world.createCollider(desc))
           }
         }
@@ -1977,9 +2077,9 @@ export class SeabedLife implements System {
   private shafts: SeaShafts | null = null
 
   private readonly group = new THREE.Group()
-  private readonly cobbleGeo = buildCobbleGeometry()
-  private readonly grassBase = buildSeagrassBase()
-  private readonly kelpForms = buildKelpForms()
+  private cobbleGeo: THREE.BufferGeometry | null = null
+  private grassBase: IndexedBase | null = null
+  private kelpForms: ReturnType<typeof buildKelpForms> | null = null
   /**
    * One vertex buffer a kelp form, shared by every patch that draws it: under 1 MB for the
    * whole sea, where a copy a patch was 0.5 MB each (0.9 MB with the morph) for up to 64
@@ -2003,11 +2103,24 @@ export class SeabedLife implements System {
     }
     return entry
   }
-  private readonly kelpBase = this.kelpForms.plain
-  private readonly kelpDetailBase = this.kelpForms.full
-  private readonly seaweedBase = buildSeaweedBase()
-  private readonly lanternBase = buildLanternPlumeBase()
-  private readonly fishBase = buildFishBase()
+  private kelpBase: IndexedBase | null = null
+  private kelpDetailBase: IndexedBase | null = null
+  private seaweedBase: IndexedBase | null = null
+  private lanternBase: IndexedBase | null = null
+  private fishBase: IndexedBase | null = null
+
+  /** Lazily build seabed base geometries only on worlds that actually plant seabed items (#151). */
+  private ensureBaseShapes(): void {
+    if (this.cobbleGeo) return
+    this.cobbleGeo = buildCobbleGeometry()
+    this.grassBase = buildSeagrassBase()
+    this.kelpForms = buildKelpForms()
+    this.kelpBase = this.kelpForms.plain
+    this.kelpDetailBase = this.kelpForms.full
+    this.seaweedBase = buildSeaweedBase()
+    this.lanternBase = buildLanternPlumeBase()
+    this.fishBase = buildFishBase()
+  }
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   /** Single shared material across grass, kelp, seaweed, and lantern plumes (species params read per mesh). */
   private readonly floraMat: THREE.MeshStandardNodeMaterial
@@ -2051,6 +2164,9 @@ export class SeabedLife implements System {
   private builtSea = NaN
   private builtSeaKind = -1
   private builtFrozen = false
+  private lastSyncX = NaN
+  private lastSyncZ = NaN
+  private warmMeshes: THREE.Mesh[] = []
   private drawDistance = 240
   cobbleCount = 0
   grassCount = 0
@@ -2066,6 +2182,7 @@ export class SeabedLife implements System {
     private readonly world?: RAPIER.World,
     /** The terrain's material: rooted plants take the bed's colour from it at their feet (terrain.vegBlend). */
     look: TerrainMaterial | null = null,
+    deferInitialRebuild = false,
   ) {
     this.group.name = 'seabed-life'
     // The group never moves; its meshes keep their own matrices (matrixAutoUpdate false and
@@ -2102,6 +2219,7 @@ export class SeabedLife implements System {
     const shaftBendU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterShaftContact.value > 0 ? 1 : 0))
     /** 1 with the wake preview on (water.plantWake, issue 465): the arc a pushed shaft comes down on. Behind a uniform: no shader is built when it changes. */
     const plantWakeU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterPlantWake.value > 0 ? 1 : 0))
+    const rootedU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterRootedContact.value > 0 ? KELP_FOOT_TOP : 0))
     /**
      * How the wake leans a plant rooted at `foot` (world) and `height` metres tall (issue 465,
      * seaWake.ts): a level vector, out from the side of whatever hull is beside it and forward
@@ -2111,21 +2229,24 @@ export class SeabedLife implements System {
      * have gone the plant swings back past upright and settles. One for kelp, seaweed, plumes
      * and seagrass; the caller scales it by how far up the plant the vertex is.
      */
-    const leanAway = (foot: N, height: N, mask?: N): N => Fn(() => {
+    const leanAway = (foot: N, height: N, mask: N, rooted: N): N => Fn(() => {
       // x, y: the lean. z: the world height the plant was pushed at, for the shaft's curve.
       // w: half the pusher's height, for the keel a tall plant bows under (keelBend.ts).
       const out = vec4(0, 0, foot.y, 0).toVar()
       const read = () => {
-        const wake: N = wakeNode(vec2(foot.x, foot.z)).toVar()
+        const wake: N = wakeNode(vec2(foot.x, foot.z), true).toVar()
         If(wake.xy.dot(wake.xy).greaterThan(1e-6), () => {
           // A push well above or below the plant does not reach it: a hull's own height counts.
           const dy = wake.z.sub(foot.y.add(height.mul(0.5))).abs().toVar()
-          const maxVert = height.mul(0.65).add(4.0).add(wake.w).toVar()
+          const span = wake.w.abs().toVar()
+          const maxVert = height.mul(0.65).add(4.0).add(span).toVar()
           const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
-          out.assign(vec4(wake.xy.mul(vT.mul(vT).mul(float(3).sub(vT.mul(2)))), wake.z, wake.w))
+          // Passing water still stirs a kelp, but a full bend comes from a real shaft load.
+          const load = rooted.and(wake.w.greaterThanEqual(0)).select(0.28, 1)
+          out.assign(vec4(wake.xy.mul(vT.mul(vT).mul(float(3).sub(vT.mul(2)))).mul(load), wake.z, span))
         })
       }
-      if (mask) If(mask.greaterThan(0.001), read); else read()
+      If(mask.greaterThan(0.001), read)
       return out
     })()
 
@@ -2147,7 +2268,9 @@ export class SeabedLife implements System {
       const out = vec4(ownColour, outHeight).toVar()
       If(blendU.x.greaterThan(0.5).and(height.lessThan(band + 0.9)), () => {
         const at = modelWorldMatrix.mul(vec4(footLocal, 1)).xyz.toVar()
-        const bed: N = look ? look.groundColour(at, float(1), float(0)) : vec3(0.3, 0.28, 0.22)
+        const bed: N = look
+          ? (look.groundBedColour ? look.groundBedColour(at) : look.groundColour(at, float(1), float(0)))
+          : vec3(0.3, 0.28, 0.22)
         out.assign(vec4(bed, outHeight))
       })
       return out
@@ -2161,6 +2284,7 @@ export class SeabedLife implements System {
     })
     this.cobbleMat = cobbleMat
     this.chimneys = new Chimneys(scene, cobbleMat)
+    this.ventFauna = new VentFauna(scene)
 
     const FLORA_BAND = 0.3
     // Shared fragment emissive builder for all 4 seabed flora materials (grass, kelp, seaweed,
@@ -2213,6 +2337,7 @@ export class SeabedLife implements System {
       const mat = new THREE.MeshStandardNodeMaterial({
         vertexColors: false, roughness: 0.62, metalness: 0.04, side: THREE.DoubleSide,
       })
+      mat.userData.leanFog = 'underwater'
       // Share ONE material instance across all 4 seabed flora species (grass, kelp, seaweed, plume)
       // with per-object species uniforms so Three.js runs NodeBuilder.build() and compiles ONE
       // GPURenderPipeline instead of four separate ~63 KB shaders.
@@ -2256,7 +2381,8 @@ export class SeabedLife implements System {
       const rxF = sx.mul(cyF).sub(sz.mul(syF))
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
-      const u = fSurf.x.clamp(0.0, 1.0).toVar()
+      const fixedShare = speciesGlowU.w.mul(rootedU).toVar()
+      const u = fSurf.x.sub(fixedShare).div(float(1).sub(fixedShare)).clamp(0.0, 1.0).toVar()
       // Use algebraic mix on binary speciesGlowU.z (0 or 1) instead of `select(isGrass, ...)` so
       // Three.js r187 does not emit 6 duplicate if/else copies of `phase` across floraSway and vFloraBio.
       const grassF = speciesGlowU.z
@@ -2287,7 +2413,7 @@ export class SeabedLife implements System {
       // A vehicle close by parts the plant or lays seagrass over away from itself.
       // Evaluate leanAway and floraSway once at top-level before branching on isGrass so
       // Three.js r187 does not duplicate the vehicle-lean and sway blocks in both arms.
-      const floraLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), fOrig.w.mul(mix(float(1), float(1.1), grassF)), u).toVar()
+      const floraLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), fOrig.w.mul(mix(float(1), float(1.1), grassF)), u, fixedShare.greaterThan(0)).toVar()
       const disp = Fn(() => {
         const out = vec3(0).toVar()
         const sway = floraSway.toVar()
@@ -2300,20 +2426,22 @@ export class SeabedLife implements System {
           If(sq.greaterThan(1e-6), () => { gDrop.assign(sq.sqrt().mul(0.42)) })
           out.assign(vec3(sway.x.add(gLean.x), gDrop, sway.y.add(gLean.y)))
         }).Else(() => {
-          const shape = u.mul(fOrig.w.mul(0.16).add(1.4)).toVar()
+          const flexibleHeight = fOrig.w.mul(float(1).sub(fixedShare)).toVar()
+          const flexRoot = fOrig.y.add(fOrig.w.mul(fixedShare)).toVar()
+          const shape = u.mul(flexibleHeight.mul(0.16).add(1.4)).toVar()
           If(shaftBendU.greaterThan(0.5), () => {
-            const touch = clamp(pushed.z.sub(fOrig.y).div(max(fOrig.w, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
+            const touch = clamp(pushed.z.sub(flexRoot).div(max(flexibleHeight, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
             const below = clamp(u.div(touch), 0, 1).toVar()
             const above = clamp(u.sub(touch).div(max(float(1).sub(touch), 1e-4)), 0, 1).toVar()
             const curve = below.mul(below).mul(float(3).sub(below.mul(2))).mul(float(1).sub(above.mul(above).mul(float(3).sub(above.mul(2))).mul(1 - SHAFT_TIP_KEEPS)))
-            shape.assign(curve.mul(fOrig.w.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
+            shape.assign(curve.mul(flexibleHeight.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
           })
           const lean = pushed.xy.mul(shape).toVar()
           // A point of a shaft swings about the plant's root: it keeps its distance from the root, so
           // what it moves aside it comes down, on a circle (issue 465). Held to a bow of about 45 degrees.
           const rawX = sway.x.add(lean.x).toVar()
           const rawZ = sway.y.add(lean.y).toVar()
-          const arm = max(u.mul(fOrig.w), 0.05).toVar()
+          const arm = max(u.mul(flexibleHeight), 0.05).toVar()
           const most = arm.mul(0.72).toVar()
           const asideSq = rawX.mul(rawX).add(rawZ.mul(rawZ)).toVar()
           const asideRaw = float(0).toVar()
@@ -2326,10 +2454,11 @@ export class SeabedLife implements System {
           const dropY = mix(dropShipped, arm.sub(max(arm.mul(arm).sub(aside.mul(aside)), 0).sqrt()), plantWakeU)
           out.assign(vec3(totX, dropY, totZ))
           // Under a hull a tall plant bows to its keel instead of standing through it (issue 533, keelBend.ts).
-          If(keelUniform.x.greaterThan(0.001).and(pushed.xy.dot(pushed.xy).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
+          const keelAboveBase = fixedShare.lessThan(0.001).or(pushed.z.sub(pushed.w).greaterThan(flexRoot))
+          If(keelAboveBase.and(keelUniform.x.greaterThan(0.001)).and(pushed.xy.dot(pushed.xy).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
             const asideNow = vec2(totX, totZ).length().toVar()
             const standing = arm.sub(dropY).toVar()
-            const bow = keelBowNode(pushed, fOrig.y, arm, asideNow, standing).toVar()
+            const bow = keelBowNode(pushed, flexRoot, arm, asideNow, standing, wakeCoverNode(vec2(fOrig.x, fOrig.z))).toVar()
             If(bow.y.lessThan(standing.sub(1e-4)), () => {
               const dir: N = vec2(pushed.xy.normalize()).toVar()
               If(asideNow.greaterThan(1e-4), () => { dir.assign(vec2(totX, totZ).div(asideNow)) })
@@ -2412,6 +2541,7 @@ export class SeabedLife implements System {
       vertexColors: false, roughness: 0.28, metalness: 0.16, side: THREE.DoubleSide,
     })
     fishMat.name = 'seabed-fish'
+    fishMat.userData.leanFog = 'underwater'
     const fCenter = attribute('shoalCenter', 'vec3')
     const fOrbit = attribute('fishOrbit', 'vec4') // radius, speed, phase, bobAmp
     const fTint = attribute('fishTint', 'vec4') // r, g, b, scale
@@ -2498,7 +2628,82 @@ export class SeabedLife implements System {
     this.fishMat = fishMat
 
     scene.add(this.group)
+    if (deferInitialRebuild) {
+      this.worldSizeVal = sampler.data.size
+      this.group.visible = false
+    } else {
+      this.rebuild()
+    }
+  }
+
+  /** Overlap the deferred seabed layout, base geometry, and patch builds with entry shader compilation (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (this.built) return
     this.rebuild()
+    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
+      this.syncColliders(this.lastSyncX, this.lastSyncZ)
+    }
+    await yieldFrame('Seabed life')
+  }
+
+  private clearWarmMeshes(): void {
+    for (const mesh of this.warmMeshes) {
+      this.group.remove(mesh)
+      mesh.geometry.dispose()
+      retire(mesh)
+    }
+    this.warmMeshes = []
+  }
+
+  /** Build 1-triangle placeholder meshes matching flora and fish vertex layouts for async precompile while deferred. */
+  private ensureWarmMeshes(): readonly THREE.Mesh[] {
+    if (this.warmMeshes.length > 0) return this.warmMeshes
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
+
+    const floraGeom = new THREE.InstancedBufferGeometry()
+    const floraBuf = new THREE.InterleavedBuffer(new Float32Array(3 * FLORA_STRIDE), FLORA_STRIDE)
+    const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(floraBuf, size, offset)
+    floraGeom.setAttribute('position', part(3, 0))
+    floraGeom.setAttribute('normal', part(3, 3))
+    floraGeom.setAttribute('color', part(3, 6))
+    floraGeom.setAttribute('floraSurf', part(FLORA_SURF, 9))
+    floraGeom.setAttribute('floraMorphPos', part(3, 13))
+    floraGeom.setAttribute('floraMorphNor', part(3, 16))
+    floraGeom.setAttribute('floraMorphCol', part(3, 19))
+    floraGeom.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+    floraGeom.instanceCount = 1
+    floraGeom.setAttribute('floraOrigin', new THREE.InstancedBufferAttribute(new Float32Array(4), 4))
+    floraGeom.setAttribute('floraSpin', new THREE.InstancedBufferAttribute(new Float32Array(4), 4))
+    floraGeom.setAttribute('floraTint', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1]), 3))
+    floraGeom.setAttribute('floraGlow', new THREE.InstancedBufferAttribute(new Float32Array(3), 3))
+    const floraMesh = new THREE.Mesh(floraGeom, this.floraMat)
+    floraMesh.userData.floraSpecies = FLORA_SPECIES.grass
+    floraMesh.castShadow = false
+    floraMesh.receiveShadow = receiveShadow
+    floraMesh.visible = false
+    floraMesh.name = 'seabed-grass'
+    this.group.add(floraMesh)
+
+    const fishGeom = new THREE.InstancedBufferGeometry()
+    fishGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
+    fishGeom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
+    fishGeom.setAttribute('color', new THREE.BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3))
+    fishGeom.setAttribute('fishSurf', new THREE.BufferAttribute(new Float32Array(3 * FISH_SURF), FISH_SURF))
+    fishGeom.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+    fishGeom.instanceCount = 1
+    fishGeom.setAttribute('shoalCenter', new THREE.InstancedBufferAttribute(new Float32Array(3), 3))
+    fishGeom.setAttribute('fishOrbit', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 0, 0]), 4))
+    fishGeom.setAttribute('fishTint', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 4))
+    fishGeom.setAttribute('fishSeparation', new THREE.InstancedBufferAttribute(new Float32Array(2), 2))
+    const fishMesh = new THREE.Mesh(fishGeom, this.fishMat)
+    fishMesh.castShadow = false
+    fishMesh.receiveShadow = receiveShadow
+    fishMesh.visible = false
+    fishMesh.name = 'seabed-fish'
+    this.group.add(fishMesh)
+
+    this.warmMeshes = [floraMesh, fishMesh]
+    return this.warmMeshes
   }
 
   /** Update the canonical tile coordinates of the active player vehicle for interactive parting swish. */
@@ -2519,6 +2724,7 @@ export class SeabedLife implements System {
   }
 
   private clear(): void {
+    this.clearWarmMeshes()
     for (const collider of this.holdfasts.values()) this.world?.removeCollider(collider, true)
     this.holdfasts.clear()
     this.visibleFrom.clear()
@@ -2552,18 +2758,14 @@ export class SeabedLife implements System {
     x: number; y: number; z: number; yaw: number; phase: number; height: number;
     r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
   }>(
-    items: readonly T[],
+    buckets: readonly (readonly T[])[],
     base: IndexedBase,
     species: FloraSpeciesParams,
     name: string,
     xzScaleOf: (item: T) => number,
-    patchIdx: (x: number, z: number) => number,
     padBox: number,
     detailBase?: IndexedBase,
   ): void {
-    if (!items.length) return
-    const buckets: T[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const item of items) buckets[patchIdx(item.x, item.z)].push(item)
     const p = new THREE.Vector3()
     for (const list of buckets) {
       if (!list.length) continue
@@ -2630,7 +2832,7 @@ export class SeabedLife implements System {
         mesh.userData.floraSpecies = species
         mesh.frustumCulled = true
         mesh.castShadow = false
-        mesh.receiveShadow = true
+        mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
         mesh.matrixAutoUpdate = false
         mesh.name = meshName
         this.group.add(mesh)
@@ -2696,6 +2898,7 @@ export class SeabedLife implements System {
       this.group.visible = false
       return
     }
+    this.ensureBaseShapes()
 
     const half = data.size / 2
     const cell = data.size / PATCHES
@@ -2704,15 +2907,11 @@ export class SeabedLife implements System {
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) / cell)))
       return pz * PATCHES + px
     }
-    this.kelpBuckets = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (let i = 0; i < layout.kelp.length; i++) {
-      const k = layout.kelp[i]
-      this.kelpBuckets[patchIdx(k.x, k.z)].push(k)
-    }
+    const kelpBuckets = bucketizePatch(layout.kelp, patchIdx, subSeed(data.seed, 913))
+    this.kelpBuckets = kelpBuckets
 
     // 1. Cobbles (InstancedMesh)
-    const cobbleBuckets: SeabedCobbleItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const c of layout.cobbles) cobbleBuckets[patchIdx(c.x, c.z)].push(c)
+    const cobbleBuckets = bucketizePatch(layout.cobbles, patchIdx, subSeed(data.seed, 911))
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
@@ -2721,7 +2920,7 @@ export class SeabedLife implements System {
     const tint = new THREE.Color()
     for (const list of cobbleBuckets) {
       if (!list.length) continue
-      const mesh = new THREE.InstancedMesh(this.cobbleGeo, this.cobbleMat, list.length)
+      const mesh = new THREE.InstancedMesh(this.cobbleGeo!, this.cobbleMat, list.length)
       const box = new THREE.Box3()
       let maxY = -Infinity
       list.forEach((c, idx) => {
@@ -2739,7 +2938,7 @@ export class SeabedLife implements System {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       mesh.boundingSphere = sphere
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-cobbles'
       this.patches.push({ mesh, sphere, fullCount: list.length, shown: -1, isCobble: true, maxY })
@@ -2747,9 +2946,8 @@ export class SeabedLife implements System {
     }
 
     // 2. Seagrass meadows (InstancedBufferGeometry sharing the unified flora interleaved layout)
-    const grassBuckets: SeabedGrassItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const g of layout.grass) grassBuckets[patchIdx(g.x, g.z)].push(g)
-    const { buffer: grassBuf, index: grassIdx } = this.floraBuffer(this.grassBase)
+    const grassBuckets = bucketizePatch(layout.grass, patchIdx, subSeed(data.seed, 912))
+    const { buffer: grassBuf, index: grassIdx } = this.floraBuffer(this.grassBase!)
     for (const list of grassBuckets) {
       if (!list.length) continue
       const geom = new THREE.InstancedBufferGeometry()
@@ -2801,7 +2999,7 @@ export class SeabedLife implements System {
       mesh.userData.floraSpecies = FLORA_SPECIES.grass
       mesh.frustumCulled = true
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-grass'
       this.patches.push({ mesh, sphere, fullCount: list.length, shown: -1, isCobble: false, maxY })
@@ -2809,10 +3007,9 @@ export class SeabedLife implements System {
     }
 
     // 3. Alien kelp forests, exotic seaweeds, and lantern plumes (InstancedBufferGeometry per patch)
-    // Draw density selects a prefix of each instance patch. Use the same order
-    // for collision so reducing underwater detail never leaves invisible stems.
-    const kelpBuckets: SeabedKelpItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const plant of layout.kelp) kelpBuckets[patchIdx(plant.x, plant.z)].push(plant)
+    // Draw density selects a prefix of each deterministically shuffled patch bucket (#600).
+    // Reuse the exact same bucket order for collision and shaft contact so reducing underwater
+    // detail thins every grove uniformly and never leaves invisible stems.
     for (const bucket of kelpBuckets) {
       bucket.forEach((plant, index) => this.visibleFrom.set(plant, (index + 0.5) / bucket.length))
     }
@@ -2821,14 +3018,14 @@ export class SeabedLife implements System {
     for (const bucket of kelpBuckets) for (const plant of bucket) shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.girth, kind: 'kelp', from: this.visibleFrom.get(plant)! })
     // Seagrass is felt as a meadow: a soft drag on a hull down in it (issue 465).
     for (const tuft of layout.grass) shafts.addMeadow(tuft.x, tuft.y, tuft.z, 0.9 * tuft.scale)
-    for (const [list, kind] of [[layout.seaweed, 'seaweed'], [layout.lanterns, 'lantern']] as const) {
-      const buckets: (typeof list)[] = Array.from({ length: PATCHES * PATCHES }, () => [])
-      for (const plant of list) buckets[patchIdx(plant.x, plant.z)].push(plant)
+    const seaweedBuckets = bucketizePatch(layout.seaweed, patchIdx, subSeed(data.seed, 914))
+    const lanternBuckets = bucketizePatch(layout.lanterns, patchIdx, subSeed(data.seed, 915))
+    for (const [buckets, kind] of [[seaweedBuckets, 'seaweed'], [lanternBuckets, 'lantern']] as const) {
       for (const bucket of buckets) bucket.forEach((plant, index) => shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.scaleXZ, kind, from: (index + 0.5) / bucket.length }))
     }
-    this.buildFloraPatches(layout.kelp, this.kelpBase, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase)
-    this.buildFloraPatches(layout.seaweed, this.seaweedBase, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
-    this.buildFloraPatches(layout.lanterns, this.lanternBase, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
+    this.buildFloraPatches(kelpBuckets, this.kelpBase!, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, 14, this.kelpDetailBase!)
+    this.buildFloraPatches(seaweedBuckets, this.seaweedBase!, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, 10)
+    this.buildFloraPatches(lanternBuckets, this.lanternBase!, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, 9)
 
     // 4. Fish shoals (InstancedBufferGeometry per patch)
     const fishBuckets: SeabedFishItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
@@ -2836,11 +3033,12 @@ export class SeabedLife implements System {
     for (const list of fishBuckets) {
       if (!list.length) continue
       const geom = new THREE.InstancedBufferGeometry()
-      geom.setAttribute('position', new THREE.BufferAttribute(this.fishBase.pos, 3))
-      geom.setAttribute('normal', new THREE.BufferAttribute(this.fishBase.nor, 3))
-      geom.setAttribute('color', new THREE.BufferAttribute(this.fishBase.col, 3))
-      geom.setAttribute('fishSurf', new THREE.BufferAttribute(this.fishBase.surf, FISH_SURF))
-      geom.setIndex(new THREE.BufferAttribute(this.fishBase.index!, 1))
+      const fishBase = this.fishBase!
+      geom.setAttribute('position', new THREE.BufferAttribute(fishBase.pos, 3))
+      geom.setAttribute('normal', new THREE.BufferAttribute(fishBase.nor, 3))
+      geom.setAttribute('color', new THREE.BufferAttribute(fishBase.col, 3))
+      geom.setAttribute('fishSurf', new THREE.BufferAttribute(fishBase.surf, FISH_SURF))
+      geom.setIndex(new THREE.BufferAttribute(fishBase.index!, 1))
       geom.instanceCount = list.length
 
       const centers = new Float32Array(list.length * 3)
@@ -2874,7 +3072,7 @@ export class SeabedLife implements System {
       const mesh = new THREE.Mesh(geom, this.fishMat)
       mesh.frustumCulled = true
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-fish'
       const offsets = new THREE.InstancedBufferAttribute(new Float32Array(list.length*2),2).setUsage(THREE.StreamDrawUsage)
@@ -2890,6 +3088,14 @@ export class SeabedLife implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (!this.built) {
+      const data = this.sampler.data
+      if (data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || seaFrozen()) return
+      // Chimneys share cobbleMat and exact stone vertex attributes with seabed-cobbles.
+      yield this.chimneys.mesh
+      for (const mesh of this.ensureWarmMeshes()) yield mesh
+      return
+    }
     if (this.sites.length > 0) yield this.chimneys.mesh
     const seen = new Set<string>()
     for (const entry of this.patches) {
@@ -2997,13 +3203,19 @@ export class SeabedLife implements System {
     const frozen = seaFrozen()
     // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
     if (!this.rebuilding && (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (!Object.is(sea, this.builtSea) && seaSettled()))) {
+      const hadSync = Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)
       this.rebuild()
+      if (hadSync) this.syncColliders(this.lastSyncX, this.lastSyncZ)
       return
     }
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
     // The wake swings whether or not the seabed's own plants are drawn: the reef's soft ones read it too.
     this.stirWake(dt)
-    if (this.camera) this.chimneys.update(this.sites, this.camera.position, this.sampler, thermalVents.value > 0)
+    if (this.camera) {
+      const ventsOn = thermalVents.value > 0
+      this.chimneys.update(this.sites, this.camera.position, this.sampler, ventsOn)
+      this.ventFauna.update(this.sites, this.camera.position, this.sampler, sea, ventsOn)
+    }
     if (!(density > 0) || !this.patches.length) {
       this.group.visible = false
       return
@@ -3022,11 +3234,13 @@ export class SeabedLife implements System {
     const deepCutoffY = isMobile && aboveSea
       ? sea - Math.min(12, Math.max(8, clarity * 1.1))
       : sea - Math.max(18, clarity * 1.8)
-    const maxDist = aboveSea ? Math.min(this.drawDistance, isMobile ? 75 : 140) : this.drawDistance
+    const maxDist = aboveSea
+      ? Math.min(this.drawDistance, isMobile ? 75 : 140)
+      : Math.min(this.drawDistance, isMobile ? Math.max(65, clarity * 3.2) : Math.max(110, clarity * 4.5))
     const proj0 = cam ? cam.projectionMatrix.elements[0] : 0
-    const hasFrustum = aboveSea && !!cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
+    const hasFrustum = !!cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
     const morphOn = waterKelpMorph.value > 0
-    const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
+    const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1) * (isMobile ? 0.5 : 1)
     const kelpHold = morphOn && kelpReach > 0 ? KELP_LOD_HOLD : 0
     const kelpBand = kelpHold > 0 ? kelpHold : kelpReach > 0 ? Math.max(0, waterKelpFade.value) : 0
     const kelpLimit = kelpReach + kelpBand
@@ -3379,7 +3593,8 @@ export class SeabedLife implements System {
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     this.chimneys.dispose()
-    this.cobbleGeo.dispose()
+    this.ventFauna.dispose()
+    this.cobbleGeo?.dispose()
     this.cobbleMat.dispose()
     this.floraMat.dispose()
     this.fishMat.dispose()

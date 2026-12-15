@@ -23,10 +23,11 @@ describe('Sherpa tank with six shape casts',()=>{
    const geometry=hull.geometry
    for(const [body,trim] of [['#b42632','#49e6ff'],['#1768b4','#e9f4ff']]) {
     v.setColors(body,trim)
+    const energyHex=new THREE.Color(v.energyTint()).getHexString()
     expect(paint.color.getHexString()).toBe(body.slice(1))
     expect(accent.color.getHexString()).toBe(trim.slice(1))
-    expect(accent.emissive.getHexString()).toBe(trim.slice(1))
-    expect(canopy.color.getHexString()).toBe(trim.slice(1))
+    expect(accent.emissive.getHexString()).toBe(energyHex)
+    expect(canopy.color.getHexString()).toBe(energyHex)
     expect(hull.geometry).toBe(geometry);expect(hull.material).toBe(packed)
     expect(v.object.userData.ownLamps).toBe(true)
    }

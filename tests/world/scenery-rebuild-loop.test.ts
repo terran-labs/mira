@@ -8,11 +8,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { RAPIER, initPhysics } from '../../src/core/physics'
+import { qualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { GLIDE_SECONDS, seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { Grottos, worldGrottos } from '../../src/world/terrain/Grottos'
+import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { Volcanics } from '../../src/world/terrain/volcanics'
+import { buildBedTexture } from '../../src/world/water/bed'
 import { sharedTerrain } from './sharedTerrain'
 
 let now = 100
@@ -33,6 +37,46 @@ function world() {
 }
 
 describe('scenery made while the sea is moving', () => {
+  it('keeps water depth and buried-ring culling current when quality changes over edited ground or a rising sea', () => {
+    const previous = qualityLevel.value
+    setSeaClock(() => now)
+    params.set(worldLavaAltitude.def.id, 0)
+    snapSeaLevel()
+    const sampler = new HeightSampler(generateTerrain(4, currentTerrainSettings(), { resolution: 9, passes: [] }))
+    const water = new Volcanics(new THREE.Scene(), sampler)
+    const center = (sampler.data.heights.length - 1) / 2
+    const checkGround = () => {
+      const fresh = buildBedTexture(sampler.data, seaLevel())
+      try {
+        const bed = water['bed']!
+        expect(bed.reference).toBe(fresh.reference)
+        expect(bed.texture.image.data).toEqual(fresh.texture.image.data)
+        expect(water['minGroundInSquare'](0, 0, 1)).toBe(sampler.data.heights[center])
+      } finally { fresh.texture.dispose() }
+    }
+    const changeQuality = () => {
+      params.set(qualityLevel.def.id, qualityLevel.value === 1 ? 2 : 1)
+      water.update()
+      checkGround()
+    }
+    try {
+      changeQuality()
+      sampler.data.heights[center] = -12
+      water.rebuild()
+      checkGround()
+      // The sampler changes before the scenery in a staged world swap.
+      sampler.data = { ...sampler.data, heights: new Float32Array(sampler.data.heights.length) }
+      changeQuality()
+      params.set(worldLavaAltitude.def.id, 10)
+      now += GLIDE_SECONDS / 2
+      expect(seaSettled()).toBe(false)
+      changeQuality()
+    } finally {
+      water.dispose()
+      params.set(qualityLevel.def.id, previous)
+    }
+  })
+
   it('plants the grottos once, waits for the sea, and plants once more when it rests', async () => {
     await initPhysics()
     const w = world()

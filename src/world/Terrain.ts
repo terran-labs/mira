@@ -12,6 +12,22 @@ import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
+import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
+import type { LiquidBody } from './water/liquidWaves'
+
+export type { LandmarkKind, LandmarkTier, LiquidBody }
+
+/** One world landmark or local feature shown on the minimap (#557). */
+export interface TerrainLandmark {
+  x: number
+  z: number
+  /** Optional '#rrggbb' tint override; defaults to the subtype's palette colour. */
+  color?: string
+  /** Landmark subtype for 3-tier iconography and layer filtering. Defaults to 'monument' (Tier 2). */
+  kind?: LandmarkKind
+  /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
+  heading?: number
+}
 
 export interface SpawnPoint {
   position: THREE.Vector3
@@ -81,6 +97,8 @@ export interface TerrainStaticObstacle {
 export interface TerrainRenderQuality {
   /** 0 weakest phone, 1 mobile, 2 desktop. */
   level: number
+  /** Full graphics quality rung (0 Minimal .. 5 Ultra) when provided by QualityGovernor. */
+  quality?: number
   /** Metres the level wants drawn at all. */
   drawDistance: number
   /** 0..1 share of full detail. */
@@ -152,6 +170,11 @@ export interface Terrain {
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
   /**
+   * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
+   * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
+   */
+  liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /**
    * What the ground is made of at a world position (see terrain/surface.ts): mud, sand, snow,
    * rock, a road and so on. Tyre marks choose their look from it. Cheap enough to call per
    * wheel per mark; a stand-in terrain may leave it undefined.
@@ -192,10 +215,10 @@ export interface Terrain {
   /** The main volcano's summit, identical on every client. Null if the world has none. */
   summit?(): TerrainSummit | null
   /**
-   * Canonical (x, z) positions of world monuments, landmarks and sunken structures, if any.
-   * `color` is a #rrggbb for the creator's map marker; the map's own gold when absent.
+   * Canonical (x, z) positions of world bases, exploration landmarks, and local features.
+   * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
-  landmarks?(): readonly { x: number; z: number; color?: string }[]
+  landmarks?(): readonly TerrainLandmark[]
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
   staticObstacles?(): readonly TerrainStaticObstacle[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */

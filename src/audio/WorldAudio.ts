@@ -1,8 +1,16 @@
 import type { Terrain } from '../world/Terrain'
+import type { CavernPlacement } from '../world/terrain/caves/cavernShape'
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
 export type AudioTerrain = Terrain & {
+  readonly size?: number
+  readonly data?: {
+    readonly size: number
+    readonly cell: number
+    readonly caverns?: readonly CavernPlacement[]
+  }
   vents?(): readonly { x: number; y: number; z: number }[]
+  thermalVentSites?(): readonly { x: number; y: number; z: number; height: number }[]
   waterfallProximity?(p: { x: number; y: number; z: number }): number
   monumentProximity?(p: { x: number; y: number; z: number }): number
   archDraftIntensity?(p: { x: number; y: number; z: number }, v: { x: number; z: number }): number

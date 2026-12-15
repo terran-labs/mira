@@ -28,8 +28,6 @@ export interface ParamDef<T extends ParamValue = ParamValue> {
   /** This setting controls the lobby scene and appears in this advanced Settings group. */
   lobbyGroup?: LobbySettingsGroup
   default: T
-  /** Starting value on beta until the owner signs off. */
-  betaDefault?: T
   /** Numbers only. */
   min?: number
   max?: number
@@ -60,29 +58,16 @@ export type ParamListener = (id: string, value: ParamValue, source: ParamSource)
 
 const registry = new Map<string, Param<ParamValue>>()
 const registryList: Param<ParamValue>[] = []
-const betaParams: Param<ParamValue>[] = []
-const shippedDefaults = new WeakMap<ParamDef, ParamValue>()
-const explicitValues = new WeakSet<ParamDef>()
-let activeChannel: Channel = 'production'
 let worldParamCount = 0
 const listeners = new Set<ParamListener>()
 
-/** Rooms in the same process can serve different channels. */
-export function defaultForChannel<T extends ParamValue>(def: ParamDef<T>, channel: Channel): T {
-  if (channel === 'beta' && def.betaDefault !== undefined) return def.betaDefault
-  return (shippedDefaults.get(def) ?? def.default) as T
+/** Beta and production share identical parameter defaults (#680). */
+export function defaultForChannel<T extends ParamValue>(def: ParamDef<T>, _channel: Channel): T {
+  return def.default
 }
 
-/** Set the client registry's defaults, including definitions loaded later. */
-export function applyChannelDefaults(channel: Channel): void {
-  activeChannel = channel
-  for (let i = 0; i < betaParams.length; i++) {
-    const p = betaParams[i]
-    const value = defaultForChannel(p.def, channel)
-    if (!explicitValues.has(p.def) && p.value === p.def.default) p.value = value
-    p.def.default = value
-  }
-}
+/** Retained for channel bootstrap callers; beta and production share identical defaults (#680). */
+export function applyChannelDefaults(_channel: Channel): void {}
 
 /** Clamp and coerce a raw value to what the definition allows. */
 export function sanitize(def: ParamDef, raw: unknown): ParamValue {
@@ -102,20 +87,16 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
 }
 
 /** Declare a parameter. Safe to call again with the same id (hot reload): returns the existing one. */
+export function defineParam(def: ParamDef<number>): Param<number>
+export function defineParam(def: ParamDef<boolean>): Param<boolean>
+export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T>
 export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   const existing = registry.get(def.id)
   if (existing) return existing as unknown as Param<T>
-  const hasBeta = def.betaDefault !== undefined
-  if (hasBeta) {
-    const declaration = def
-    def = { ...declaration, default: defaultForChannel(declaration, activeChannel) }
-    shippedDefaults.set(def, declaration.default)
-  }
   const param = { def, value: def.default } as Param<T>
   const entry = param as unknown as Param<ParamValue>
   registry.set(def.id, entry)
   registryList.push(entry)
-  if (hasBeta) betaParams.push(entry)
   if (def.scope === 'world') worldParamCount++
   return param
 }
@@ -169,7 +150,6 @@ export const params = {
   set(id: string, raw: unknown, source: ParamSource = 'local'): boolean {
     const p = registry.get(id)
     if (!p) return false
-    if (p.def.betaDefault !== undefined) explicitValues.add(p.def)
     const v = sanitize(p.def, raw)
     if (v === p.value) return false
     p.value = v
@@ -267,6 +247,14 @@ export const sunNightSkyFill = defineParam({ id: 'sun.nightSkyFill', label: 'Atm
 export const sunSpatialScale = defineParam({ id: 'sun.spatialScale', label: 'Solar turns per tile', group: 'Sun', scope: 'world', default: 1, min: 0, max: 4, step: 1 })
 
 export const botCount = defineParam({ id: 'bots.count', label: 'Bot count', group: 'Bots', scope: 'world', default: 4, min: 0, max: MAX_WORLD_BOTS, step: 1 })
+/**
+ * How much of its landing margin a bot Buggy may spend on a deliberate flip (#596). 0 keeps the
+ * full margin, so bots flip only where low gravity gives them room; 1 lets long standard-gravity
+ * flights fit a full turn. On in beta for the owner's sign-off.
+ */
+export const botFlipBoldness = defineParam({
+  id: 'bots.flipBoldness', label: 'Flip boldness', group: 'Bots', scope: 'world', default: 1, min: 0, max: 1, step: 0.05,
+})
 
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
 export const GLASS_LIQUID = 0, GLASS_FLAT = 2
@@ -277,20 +265,65 @@ export const surfaceCoverage = defineParam<number>({
   id: 'hud.surfaceCoverage', label: 'Tint', group: 'Interface', scope: 'client', default: 65, min: 0, max: 100, step: 1,
 })
 
-/** Airborne wheel-inertia pitch authority (rad/s²) under throttle or braking (#513). */
+/** Airborne wheel-inertia pitch authority (rad/s²) under throttle or braking (#513, #692). */
 export const buggyAirGyroPitch = defineParam({
   id: 'buggy.airGyroPitch', label: 'Airborne pitch authority', group: 'Buggy', scope: 'world',
   default: 4.8, min: 0, max: 15, step: 0.1,
+})
+/**
+ * Air attitude arming (#712), shared by every wheeled vehicle with throttle attitude control.
+ * Throttle, reverse or brake already held at takeoff gives no air pitch; the driver arms an input
+ * by releasing it in the air and pressing it again. `airArmFlight` is how long every wheel must
+ * be off the ground before a release counts (longer than a bump hop), and `airArmLanding` how
+ * long a wheel must stay down before the flight is over and every input disarms (so a single
+ * scrape in the middle of a jump does not end it).
+ */
+export const vehicleAirArmFlight = defineParam({
+  id: 'vehicle.airArmFlight', label: 'Air control: flight confirm (s)', group: 'Vehicle', scope: 'world',
+  default: 0.25, min: 0.1, max: 1, step: 0.01,
+})
+export const vehicleAirArmLanding = defineParam({
+  id: 'vehicle.airArmLanding', label: 'Air control: landing hold (s)', group: 'Vehicle', scope: 'world',
+  default: 0.1, min: 0, max: 0.5, step: 0.01,
 })
 /** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
 export const buggyAirGyroRoll = defineParam({
   id: 'buggy.airGyroRoll', label: 'Airborne roll authority', group: 'Buggy', scope: 'world',
   default: 5.2, min: 0, max: 15, step: 0.1,
 })
+/** Cooperative held midair air-roll authority (rad/s²) with asymmetric horizon recovery (#555). */
+export const buggyAirRoll = defineParam({
+  id: 'buggy.airRoll', label: 'Airborne held roll', group: 'Buggy', scope: 'world',
+  default: 3.2, min: 0, max: 10, step: 0.2,
+})
+/**
+ * Rough-ground mid-turn bump stability (#4): holds counter-steer continuity briefly across
+ * 1-2 wheel bump unloads, delays airborne 4WS unlock on low bump hops, and gently damps
+ * mid-air yaw spin on crests without pitch/roll auto-levelling.
+ */
+export const buggyRoughGroundAssist = defineParam({
+  id: 'buggy.roughGroundAssist', label: 'Rough-ground assist', group: 'Buggy', scope: 'world',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
 /** Airborne four-wheel steering max reach (degrees) unlocked at all speeds (#513). */
 export const buggyAirMaxSteer = defineParam({
   id: 'buggy.airMaxSteer', label: 'Airborne 4WS reach (deg)', group: 'Buggy', scope: 'world',
   default: 45, min: 15, max: 55, step: 1,
+})
+/** Baja shock main spring stiffness multiplier (1.0 default; #688). */
+export const buggySpringRate = defineParam({
+  id: 'buggy.springRate', label: 'Spring stiffness', group: 'Buggy', scope: 'world',
+  default: 1, min: 0.5, max: 1.8, step: 0.05,
+})
+/** Baja progressive hydraulic bump-stop velocity dissipation factor (#688). */
+export const buggyBumpDamp = defineParam({
+  id: 'buggy.bumpDamp', label: 'Hydraulic bump-stop damping', group: 'Buggy', scope: 'world',
+  default: 3.5, min: 0, max: 8, step: 0.25,
+})
+/** Baja suspension wheel travel at rest/low speed in metres (0.40 default; #688). */
+export const buggyTravel = defineParam({
+  id: 'buggy.travel', label: 'Suspension travel (m)', group: 'Buggy', scope: 'world',
+  default: 0.4, min: 0.25, max: 0.7, step: 0.02,
 })
 
 /** Maglev leveling stiffness (rad/s²) while Zorbed and grappled in the air (#515). */

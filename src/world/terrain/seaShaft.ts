@@ -24,8 +24,10 @@
  */
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { chassisGap } from './sceneryContact'
+import { KELP_FOOT_TOP } from './kelpFoot'
 
 export type ShaftKind = 'kelp' | 'seaweed' | 'lantern' | 'softReef'
+type OnShaftTouch = (x: number, y: number, z: number, alongX: number, alongZ: number, load: number, keel: number) => void
 
 /** A plant's shaft: its root on the bed, how tall it stands, how wide it is at unit scale. */
 export interface SeaShaft {
@@ -203,6 +205,8 @@ export class SeaShafts {
   private readonly probe = { x: 0, y: 0, z: 0 }
   private readonly force: ShaftForce = { x: 0, y: 0, z: 0 }
   private readonly impulse = { x: 0, y: 0, z: 0 }
+  private readonly closest = { x: 0, y: 0, z: 0 }
+  private readonly contactPoint = { x: 0, y: 0, z: 0 }
   /** Seagrass by cell: how many tufts, and the sum of their tops' heights. */
   private readonly meadows = new Map<number, { tufts: number; tops: number }>()
   count = 0
@@ -262,7 +266,7 @@ export class SeaShafts {
    * bot's, a Zorb. `density` is the seabed life setting: plants it does not draw do not touch.
    * Returns how many things touched it.
    */
-  step(body: RAPIER.RigidBody, dt: number, strength: number, density: number): number {
+  step(body: RAPIER.RigidBody, dt: number, strength: number, density: number, rooted = false, onTouch?: OnShaftTouch): number {
     if (!(strength > 0) || (!this.count && !this.meadows.size) || !body.isDynamic()) return 0
     const p = body.translation(), v = body.linvel(), size = this.size, mass = body.mass()
     if (!Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + mass)) return 0
@@ -270,8 +274,10 @@ export class SeaShafts {
     let touched = 0
     if (this.count) this.near(p.x, p.z, shaft => {
       if (density < shaft.from) return
+      const fixedBase = rooted && shaft.kind === 'kelp'
+      const base = fixedBase ? shaft.y + shaft.height * KELP_FOOT_TOP : shaft.y
       const top = shaft.y + shaft.height
-      if (p.y + tall < shaft.y - 0.5 || p.y - tall > top + SHAFT_OVER_TOP + 0.5) return
+      if (p.y + tall < base - (fixedBase ? 0 : 0.5) || p.y - tall > top + SHAFT_OVER_TOP + 0.5) return
       let dx = p.x - shaft.x, dz = p.z - shaft.z
       dx -= Math.round(dx / size) * size; dz -= Math.round(dz / size) * size
       if (dx * dx + dz * dz > far * far) return
@@ -279,19 +285,30 @@ export class SeaShafts {
       // The points of the shaft level with the hull's middle, its upper part and its lower, held to the shaft's own length.
       let depth = 0, u = 0, reach = 0, last = NaN
       for (let k = 0; k < 3; k++) {
-        const y = Math.min(top, Math.max(shaft.y, p.y + (k === 0 ? 0 : k === 1 ? tall * 0.8 : -tall * 0.8)))
+        const y = Math.min(top, Math.max(base, p.y + (k === 0 ? 0 : k === 1 ? tall * 0.8 : -tall * 0.8)))
         if (k > 0 && (Math.abs(y - last) < 0.3 || tall < 0.5)) continue
         if (k === 0) last = y
         const at = (y - shaft.y) / shaft.height, r = shaftReach(shaft, at)
         this.probe.y = y
-        const gap = chassisGap(body, this.probe)
-        if (gap < r && r - gap > depth) { depth = r - gap; u = at; reach = r }
+        const gap = chassisGap(body, this.probe, fixedBase ? this.closest : undefined)
+        if (gap < r && r - gap > depth) {
+          depth = r - gap; u = at; reach = r
+          if (fixedBase) {
+            this.contactPoint.x = this.closest.x
+            this.contactPoint.y = this.closest.y
+            this.contactPoint.z = this.closest.z
+          }
+        }
       }
       if (!(depth > 0)) return
       const force = shaftContact(shaft.kind, u, depth, reach, dx, dz, v.x, v.y, v.z, dt, strength, this.force)
       if (force.x === 0 && force.y === 0 && force.z === 0) return
       this.impulse.x = force.x * mass; this.impulse.y = force.y * mass; this.impulse.z = force.z * mass
-      body.applyImpulse(this.impulse, true)
+      if (fixedBase) {
+        body.applyImpulseAtPoint(this.impulse, this.contactPoint, true)
+        // The same load and height that met the hull now bend the visible shaft.
+        onTouch?.(shaft.x, shaft.y + u * shaft.height, shaft.z, -force.x, -force.z, Math.min(1, depth / reach), p.y - tall)
+      } else body.applyImpulse(this.impulse, true)
       touched++
     })
     const drag = this.meadowDrag(p.x, p.y - tall, p.z, dt, strength, density)

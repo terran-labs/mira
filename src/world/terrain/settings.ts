@@ -4,8 +4,8 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineGranite, alpineIceLine, planetRouteStyles, macroShapes, massifStyle,
-  riverSeating, terrainCaves, worldArrivalCourt, worldSpaceBases,
+  alpineGranite, alpineIceLine, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
@@ -72,6 +72,18 @@ export const terrainPlanetSize = defineParam({
  */
 export const terrainFords = defineParam({
   ...P, id: 'terrain.fords', label: 'Rivers ford the roads (0 off, 1 on)', default: 1, min: 0, max: 1, step: 1,
+})
+/**
+ * Archipelago stepped cascades and giant fern groves (#571). Unified across channels.
+ */
+export const terrainArchipelagoCascades = defineParam({
+  ...P, id: 'terrain.archipelagoCascades', label: 'Archipelago cascade shelves and fern groves',
+  default: 1, min: 0, max: 1, step: 1,
+})
+/** Unified toggle for terrain-excavated underwater sea caves and coastal tide-grottos (#705). */
+export const worldSeaCaves = defineParam<number>({
+  ...P, id: 'world.seaCaves', label: 'Underwater sea caves and coastal grottos', group: 'World',
+  default: 1, min: 0, max: 1, step: 1,
 })
 export const terrainHillRoads = defineParam({
   ...P, id: 'terrain.hillRoads', label: 'Highland and canyon roads', default: 1, min: 0, max: 2, step: 0.25,
@@ -166,11 +178,19 @@ export interface TerrainSettings {
   massifStyle: number
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
   alpineGranite?: number
+  /** 1: Treeless Alpine valley and raised bedrock lookout on seed 373048 (#572). */
+  alpineValleyPilot?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
+  /** 1: Archipelago broad stepped cascade shelves and giant fern groves (#571). */
+  archipelagoCascades?: number
+  /** 1: bank-contained waterways, vaulted spring caverns, and watershed river routing (#569). */
+  waterwaysV2?: number
   /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
   caves: number
+  /** 1: terrain-excavated underwater sea caves and coastal tide-grottos on ocean worlds (#705). */
+  seaCaves?: number
   volcanoHeight: number
   volcanoRadius: number
   calderaSize: number
@@ -218,9 +238,13 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetRouteStyles,
   massifStyle,
   alpineGranite,
+  alpineValleyPilot,
   macroShapes,
   riverSeating,
+  archipelagoCascades: terrainArchipelagoCascades,
+  waterwaysV2: terrainWaterwaysV2,
   caves: terrainCaves,
+  seaCaves: worldSeaCaves,
   volcanoHeight: terrainVolcanoHeight,
   volcanoRadius: terrainVolcanoRadius,
   calderaSize: terrainCalderaSize,
@@ -269,9 +293,13 @@ export function defaultTerrainSettings(): TerrainSettings {
     planetRouteStyles: planetRouteStyles.def.default,
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
+    alpineValleyPilot: alpineValleyPilot.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
+    archipelagoCascades: terrainArchipelagoCascades.def.default,
+    waterwaysV2: terrainWaterwaysV2.def.default,
     caves: terrainCaves.def.default,
+    seaCaves: worldSeaCaves.def.default,
     volcanoHeight: terrainVolcanoHeight.def.default,
     volcanoRadius: terrainVolcanoRadius.def.default,
     calderaSize: terrainCalderaSize.def.default,
@@ -305,9 +333,13 @@ export function currentTerrainSettings(): TerrainSettings {
     planetRouteStyles: planetRouteStyles.value,
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
+    alpineValleyPilot: alpineValleyPilot.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
+    archipelagoCascades: terrainArchipelagoCascades.value,
+    waterwaysV2: terrainWaterwaysV2.value,
     caves: terrainCaves.value,
+    seaCaves: worldSeaCaves.value,
     volcanoHeight: terrainVolcanoHeight.value,
     volcanoRadius: terrainVolcanoRadius.value,
     calderaSize: terrainCalderaSize.value,

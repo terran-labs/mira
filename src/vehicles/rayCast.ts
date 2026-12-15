@@ -19,7 +19,15 @@ import { RAPIER } from '../core/physics'
 
 type Raw = RAPIER.World['broadPhase']['raw']
 type RawVector = ReturnType<typeof RAPIER.VectorOps.intoRaw>
+type RawShape = ReturnType<RAPIER.Shape['intoRaw']>
 type Hit = RAPIER.RayColliderIntersection
+type ShapeHit = RAPIER.ColliderShapeCastHit
+
+/** Result of `ShapeCaster.castCylinder`: distinguishes unsupported mock worlds from an airborne miss. */
+export interface ShapeCastOutcome {
+  readonly supported: boolean
+  readonly hit: ShapeHit | null
+}
 
 export class RayCaster {
   // Made at the first cast, not with the caster: a vehicle part may be built before Rapier's
@@ -59,4 +67,137 @@ export class RayCaster {
 
   /** Release the two wasm vectors (the finalization registry would, later). */
   dispose(): void { this.origin?.free(); this.dir?.free(); this.origin = this.dir = null }
+}
+
+/**
+ * Zero-garbage swept-cylinder shape caster matching `RayCaster` (#691).
+ *
+ * Rapier's `World.castShape` allocates and frees 4 wasm objects (pos, rot, vel, shape) plus a
+ * JS filter closure and a fresh `ColliderShapeCastHit` on every call. `ShapeCaster` caches the
+ * raw vectors, quaternion, `RoundCylinder` raw shape (rebuilt only when wheel dimensions change),
+ * 13-float unpack buffer, and reusable `ColliderShapeCastHit` across fixed steps.
+ */
+export class ShapeCaster {
+  private pos: RawVector | null = null
+  private vel: RawVector | null = null
+  private rawShape: RawShape | null = null
+  private shapeObj: RAPIER.RoundCylinder | null = null
+  private cachedHalfHeight = Number.NaN
+  private cachedRadius = Number.NaN
+  private cachedBevel = Number.NaN
+  private readonly buf = new Float32Array(13)
+  private readonly hit = new RAPIER.ColliderShapeCastHit(
+    null as unknown as RAPIER.Collider,
+    0,
+    { x: 0, y: 0, z: 0 },
+    { x: 0, y: 0, z: 0 },
+    { x: 0, y: 0, z: 0 },
+    { x: 0, y: 0, z: 0 },
+  )
+  private readonly outcome: { supported: boolean; hit: ShapeHit | null } = { supported: false, hit: null }
+
+  private ensureCylinder(coreHalfHeight: number, coreRadius: number, bevel: number): RAPIER.RoundCylinder {
+    if (
+      this.shapeObj &&
+      Math.abs(coreHalfHeight - this.cachedHalfHeight) <= 1e-4 &&
+      Math.abs(coreRadius - this.cachedRadius) <= 1e-4 &&
+      Math.abs(bevel - this.cachedBevel) <= 1e-4
+    ) {
+      return this.shapeObj
+    }
+    this.rawShape?.free()
+    this.rawShape = null
+    this.shapeObj = new RAPIER.RoundCylinder(coreHalfHeight, coreRadius, bevel)
+    this.cachedHalfHeight = coreHalfHeight
+    this.cachedRadius = coreRadius
+    this.cachedBevel = bevel
+    return this.shapeObj
+  }
+
+  /**
+   * Sweep a rounded cylinder along unit vector `vel` over `maxToi` metres.
+   * Returns `{ supported: true, hit }` on real Rapier worlds (so `hit === null` proves airborne)
+   * and `{ supported: false, hit: null }` on ray-only mock worlds so callers fall back to rays.
+   */
+  castCylinder(
+    world: RAPIER.World,
+    pos: RAPIER.Vector,
+    rot: RAPIER.Rotation,
+    vel: RAPIER.Vector,
+    coreHalfHeight: number,
+    coreRadius: number,
+    bevel: number,
+    maxToi: number,
+    flags: RAPIER.QueryFilterFlags,
+    groups: number | undefined,
+    exclude: RAPIER.RigidBody | undefined,
+  ): ShapeCastOutcome {
+    const broad = (world as Partial<RAPIER.World>).broadPhase as { raw?: Raw } | undefined
+    if (!broad?.raw) {
+      if (typeof (world as Partial<RAPIER.World>).castShape !== 'function') {
+        this.outcome.supported = false
+        this.outcome.hit = null
+        return this.outcome
+      }
+      const shape = this.ensureCylinder(coreHalfHeight, coreRadius, bevel)
+      this.outcome.supported = true
+      this.outcome.hit = world.castShape(pos, rot, vel, shape, 0, maxToi, true, flags, groups, undefined, exclude)
+      return this.outcome
+    }
+    const shape = this.ensureCylinder(coreHalfHeight, coreRadius, bevel)
+    const rawShape = this.rawShape ??= shape.intoRaw()
+    const p = this.pos ??= RAPIER.VectorOps.intoRaw(pos)
+    const v = this.vel ??= RAPIER.VectorOps.intoRaw(vel)
+    p.x = pos.x; p.y = pos.y; p.z = pos.z
+    v.x = vel.x; v.y = vel.y; v.z = vel.z
+    // Rapier's RawRotation has read-only x/y/z/w, so construct per cast and free immediately.
+    const r = RAPIER.RotationOps.intoRaw(rot)
+    let raw: ReturnType<Raw['castShape']>
+    try {
+      raw = broad.raw.castShape(
+        world.narrowPhase.raw,
+        world.bodies.raw,
+        world.colliders.raw,
+        p,
+        r,
+        v,
+        rawShape,
+        0,
+        maxToi,
+        true,
+        flags,
+        groups,
+        null,
+        exclude ? exclude.handle : null,
+        undefined as unknown as () => boolean,
+      )
+    } finally {
+      r.free()
+    }
+    this.outcome.supported = true
+    if (!raw) {
+      this.outcome.hit = null
+      return this.outcome
+    }
+    const handle = raw.colliderHandle()
+    const collider = world.colliders.get(handle)
+    if (!collider) {
+      raw.free()
+      this.outcome.hit = null
+      return this.outcome
+    }
+    raw.getComponents(this.buf)
+    this.outcome.hit = RAPIER.ColliderShapeCastHit.fromBuffer(collider, this.buf, this.hit)
+    raw.free()
+    return this.outcome
+  }
+
+  /** Release cached wasm vectors and shape. */
+  dispose(): void {
+    this.pos?.free(); this.pos = null
+    this.vel?.free(); this.vel = null
+    this.rawShape?.free(); this.rawShape = null
+    this.shapeObj = null
+    this.cachedHalfHeight = this.cachedRadius = this.cachedBevel = Number.NaN
+  }
 }

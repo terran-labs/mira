@@ -10,7 +10,10 @@ export function registerCoveredComposite(pipeline: object) {
   if (mesh) composites.add(mesh)
 }
 
-const DEFERRED_MAT_KEYS = ['_material', '_highPassFilterMaterial', '_compositeMaterial', '_resolveMaterial', '_denoiseMaterial'] as const
+const DEFERRED_MAT_KEYS = [
+  '_material', '_highPassFilterMaterial', '_compositeMaterial', '_resolveMaterial', '_denoiseMaterial',
+  'material', 'injectMaterial', 'gatherMaterial',
+] as const
 
 /**
  * Register a post-processing pass node (RenderPipeline, RTTNode, BloomNode, GTAONode, TRAANode,
@@ -34,14 +37,14 @@ export function registerCoveredPassNode(node: object | null | undefined) {
   }
 }
 
-interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string } & object; pipeline: object; geometry: object; scene: object }
+interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string } & object; pipeline: object; geometry: object; scene: object }
 interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
   createRenderPipeline(object: RenderObject, promises: Promise<unknown>[] | null): void
   draw(object: RenderObject, ...args: unknown[]): void
 }
-const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise)/
+const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise|Cloud temporal|Froxel)/
 
 function isPostQuad(object: RenderObject): boolean {
   if (!object.object?.isQuadMesh) return false
@@ -94,10 +97,11 @@ export class CoveredPipelines {
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
         batch.needsConfirmation = true
-        // Changing targets can retire these post pipelines before Three polls their
-        // links on the next frame. Finish the WebGL link while it still owns the program.
+        // A target change or replacement of a Ride wire render object can retire
+        // the WebGL program before Three polls its link on the next frame.
         const name = object.material?.name
-        if (backend.parallel && !backend.device && (name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
+        if (backend.parallel && !backend.device && (object.material?.type === 'Line2NodeMaterial' ||
+          name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
           return create.call(this, object, null)
         return create.call(this, object, promises ?? requests)
       }
@@ -157,6 +161,36 @@ export class CoveredPipelines {
       }))
     }
     return matched && !missing
+  }
+
+  /**
+   * Discover off-screen helper pass pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
+   * WaterRipples) asynchronously inside this batch during covered entry discovery, suppressing their
+   * dummy draws so real full helper passes run once batch.ready() resolves (#151).
+   */
+  runHelpers(draw: () => void): void {
+    const { backend } = this
+    const create = backend.createRenderPipeline, submit = backend.draw
+    const requests: Promise<unknown>[] = []
+    this.clock.frameId++
+    const batch = this
+    backend.createRenderPipeline = function (object, promises) {
+      batch.needsConfirmation = true
+      return create.call(this, object, promises ?? requests)
+    }
+    backend.draw = function () {
+      batch.needsConfirmation = true
+    }
+    try { draw() }
+    finally {
+      backend.createRenderPipeline = create
+      backend.draw = submit
+      for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
+        this.failed = true
+        this.onProgress?.()
+        console.warn('Covered helper pipeline failed', error)
+      }))
+    }
   }
 
   private failed = false

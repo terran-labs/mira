@@ -83,12 +83,70 @@ export function reliefExclusions(data: TerrainData) {
   for (const p of data.lava?.pools ?? []) disk(p.x, p.z, p.radius)
   for (const river of data.lava?.rivers ?? []) {
     const rRad = river.width * 0.5 + cell
+    const r = rRad * invCell + 2
+    const r2 = r * r
     for (let i = 1; i < river.points.length; i++) {
       const a = river.points[i - 1], b = river.points[i]
       const rdx = b.x - a.x, rdz = b.z - a.z
-      const steps = Math.max(1, Math.ceil(Math.sqrt(rdx * rdx + rdz * rdz) * invCell))
+      const len = Math.sqrt(rdx * rdx + rdz * rdz)
+      const steps = Math.max(1, Math.ceil(len * invCell))
+      if (steps <= 2) {
+        const invSteps = 1 / steps
+        for (let j = i === 1 ? 0 : 1; j <= steps; j++) disk(a.x + rdx * (j * invSteps), a.z + rdz * (j * invSteps), rRad)
+        continue
+      }
+      const ax = a.x * invCell + halfN, az = a.z * invCell + halfN
+      const bx = b.x * invCell + halfN, bz = b.z * invCell + halfN
+      const gdx = bx - ax, gdz = bz - az
+      const len2 = gdx * gdx + gdz * gdz
+      // Single-pass segment AABB stamping: projects each unmarked cell to its exact nearest
+      // discrete sample along the segment (strictly convex quadratic in k), avoiding overlapping
+      // per-step disks and per-row Math.sqrt while staying bit-exact with the discrete union.
+      const invLen2 = 1 / len2
       const invSteps = 1 / steps
-      for (let j = 0; j <= steps; j++) disk(a.x + rdx * (j * invSteps), a.z + rdz * (j * invSteps), rRad)
+      const minX = ax < bx ? ax : bx, maxX = ax < bx ? bx : ax
+      const minZ = az < bz ? az : bz, maxZ = az < bz ? bz : az
+      const j0 = Math.ceil(minZ - r), j1 = Math.floor(maxZ + r)
+      const i0 = Math.ceil(minX - r), i1 = Math.floor(maxX + r)
+      if (isPow2) {
+        for (let j = j0; j <= j1; j++) {
+          const row = (j & mask) * n
+          const pz = j - az
+          const pzTerm = pz * gdz
+          for (let ix = i0; ix <= i1; ix++) {
+            const idx = row + (ix & mask)
+            if (excluded[idx]) continue
+            const tRaw = ((ix - ax) * gdx + pzTerm) * invLen2
+            const k = tRaw <= 0 ? 0 : tRaw >= 1 ? steps : ((tRaw * steps + 0.5) | 0)
+            const frac = k * invSteps
+            const cx = (a.x + rdx * frac) * invCell + halfN
+            const cz = (a.z + rdz * frac) * invCell + halfN
+            const dx = ix - cx, dz = j - cz
+            if (dx * dx + dz * dz <= r2) excluded[idx] = 1
+          }
+        }
+      } else {
+        for (let j = j0; j <= j1; j++) {
+          let bj = j % n; if (bj < 0) bj += n
+          const row = bj * n
+          const pz = j - az
+          const pzTerm = pz * gdz
+          let bi = i0 % n; if (bi < 0) bi += n
+          for (let ix = i0; ix <= i1; ix++) {
+            const idx = row + bi
+            if (!excluded[idx]) {
+              const tRaw = ((ix - ax) * gdx + pzTerm) * invLen2
+              const k = tRaw <= 0 ? 0 : tRaw >= 1 ? steps : ((tRaw * steps + 0.5) | 0)
+              const frac = k * invSteps
+              const cx = (a.x + rdx * frac) * invCell + halfN
+              const cz = (a.z + rdz * frac) * invCell + halfN
+              const dx = ix - cx, dz = j - cz
+              if (dx * dx + dz * dz <= r2) excluded[idx] = 1
+            }
+            if (++bi === n) bi = 0
+          }
+        }
+      }
     }
   }
   return excluded

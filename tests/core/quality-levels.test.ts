@@ -114,7 +114,9 @@ describe('level presets', () => {
     for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.shafts')).toBeGreaterThan(0)
     expect(at(3, 'post.bloom')).toBeGreaterThan(0); expect(at(2, 'post.bloom')).toBe(0)
     for (const id of ['post.clouds', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBeGreaterThan(0); expect(at(2, id), id).toBe(0) }
-    for (const id of ['post.ao', 'post.contact']) { expect(at(3, id), id).toBe(0); expect(at(4, id), id).toBeGreaterThan(0) }
+    expect(at(3, 'post.ao'), 'post.ao').toBe(0); expect(at(4, 'post.ao'), 'post.ao').toBeGreaterThan(0)
+    // Screen-space contact shadows stay off by default on every tier (#672).
+    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.contact'), `post.contact at ${level}`).toBe(0)
     expect(at(4, 'post.temporal')).toBe(true); expect(at(3, 'post.temporal')).toBe(false)
     // Indirect light is the heaviest by structure: Ultra only.
     expect(at(4, 'post.gi')).toBe(0); expect(at(5, 'post.gi')).toBeGreaterThan(0)
@@ -315,6 +317,87 @@ describe('levels, fine-tuning and the governor', () => {
     expect(c.getQualityState().overrides).toEqual({})
     expect(params.get('post.motionBlur')!.value).toBe(presetFor(4)['post.motionBlur'])
     c.dispose()
+  })
+  it('covers a new vehicle look before the next draw, including a reset during a pending edit (#151)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    try {
+      const id = 'gfx.vehicleShading', shade = params.get(id)!
+      const pending: (() => void)[] = []
+      c.preparePostChange = (_label, apply) => pending.push(apply)
+      const finishChange = () => {
+        expect(pending).toHaveLength(1)
+        pending.shift()!()
+      }
+      c.setLevel(2)
+      const initial = Number(shade.value)
+      const other = initial === shade.def.min ? shade.def.max! : shade.def.min!
+      const post = !params.get('post.on')!.value
+      params.set('post.on', post)
+      expect(pending).toHaveLength(0)
+
+      params.set(id, other)
+      finishChange()
+      expect(c.getQualityState().overrides[id]).toBe(other)
+      c.clearOverride(id)
+      finishChange()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState().overrides).toEqual({ 'post.on': post })
+
+      params.set(id, other)
+      finishChange()
+      c.clearOverrides()
+      finishChange()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState().overrides).toEqual({})
+
+      // A reset before the veil paints must win even as earlier callbacks run.
+      params.set(id, other)
+      c.clearOverride(id)
+      for (const apply of pending.splice(0)) {
+        apply()
+        expect(shade.value).toBe(initial)
+      }
+      // The registry accepts fractions, but the showroom draws the nearest tier.
+      params.set(id, initial + Math.sign(other - initial) * 0.1)
+      c.clearOverride(id)
+      c.clearOverrides()
+      expect(pending).toHaveLength(0)
+    } finally { c.dispose() }
+  })
+  it('undoes only the timed-out shading choice, including a reset, without pinning the level (#151)', async () => {
+    const { c, local } = await boot({ adapter: 'available' })
+    try {
+      const id = 'gfx.vehicleShading', shade = params.get(id)!
+      const initial = shade.value, other = initial === shade.def.min ? shade.def.max! : shade.def.min!
+      const pending: (() => void)[] = []
+      c.preparePostChange = (_label, apply, rollback) => { apply(); if (rollback) pending.push(rollback) }
+      params.set('post.on', !params.get('post.on')!.value)
+      const before = c.getQualityState()
+      params.set(id, other)
+      pending.shift()!()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState()).toEqual(before)
+      expect(loadSavedQuality([local])?.overrides).toEqual(before.overrides)
+
+      params.set(id, other)
+      const superseded = pending.shift()!
+      const tuned = c.getQualityState()
+      c.clearOverride(id)
+      pending.shift()!()
+      expect(shade.value).toBe(other)
+      expect(c.getQualityState()).toEqual(tuned)
+      superseded() // Same value as the first request, but a different operation.
+      expect(shade.value).toBe(other)
+      expect(loadSavedQuality([local])?.overrides).toEqual(tuned.overrides)
+
+      c.clearOverrides() // A mixed reset must keep the general fallback.
+      expect(pending).toHaveLength(0)
+      params.set(id, other)
+      pending.shift()
+      c.clearOverrides()
+      pending.shift()!()
+      expect(c.getQualityState().overrides).toEqual({ [id]: other })
+    } finally { c.dispose() }
   })
   it('returns the same state object until something changes, and announces each change once', async () => {
     const { c } = await boot({ adapter: 'available' })

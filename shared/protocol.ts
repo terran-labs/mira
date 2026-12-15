@@ -11,6 +11,7 @@
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
 import { MAX_WORLD_VEHICLES, params } from './params'
+import type { ReportReasonId, ReportStatus } from './report'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 
@@ -429,7 +430,9 @@ export interface ShotInfo {
  */
 export type CordWire =
   | { s: 'hook'; o: [number, number, number]; d: [number, number, number]; t: number }
-  | { s: 'on'; to?: number; at?: [number, number, number]; n?: [number, number, number]; r: number }
+  // e: 'nose' when tied to the target vehicle's front grapple point (#579); absent, its rear tow receiver.
+  // oe: 'nose' when leaving the puller's front grapple point (#657); absent, its rear tow receiver.
+  | { s: 'on'; to?: number; e?: 'nose'; oe?: 'nose'; at?: [number, number, number]; n?: [number, number, number]; r: number }
   | { s: 'off' }
 
 /**
@@ -518,6 +521,8 @@ export type ClientMessage =
   | { type: 'mute'; id: number; muted: boolean }
   /** Moderators only: eject a player, kept out of this world for the chosen time, or remove a bot. */
   | { type: 'eject'; id: number; banish?: BanishChoice }
+  /** Report another person in this room (#249). Accepted only when welcome announced `canReport`. */
+  | { type: 'report'; id: number; reason: ReportReasonId; note?: string }
   /** Moderators only: this world's active banishes, and lifting one. */
   | { type: 'banishes' }
   | { type: 'unbanish'; ref: string }
@@ -652,6 +657,8 @@ export type ServerMessage =
       chargeAim?: true
       /** Voice is available in this room (configured and not switched off on the server). */
       voice?: true
+      /** Player reporting is available in this room (optional email binding configured on the server). */
+      canReport?: true
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
@@ -707,6 +714,8 @@ export type ServerMessage =
   | { type: 'chat'; from: number; text: string; t: number }
   /** Your line was not relayed: `rate` (try again in `wait` seconds) or `off` (the host turned chat off). */
   | { type: 'chat-refused'; reason: 'rate' | 'off' | 'muted'; wait?: number }
+  /** Result of a player report (#249): sent only back to the reporter. */
+  | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
 
 export const MAX_JSON_BYTES = 8192
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation

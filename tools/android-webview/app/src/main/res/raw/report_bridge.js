@@ -18,9 +18,15 @@
       pending.get(id)?.(ok === true)
       pending.delete(id)
     }
-    window.MiraNative.openExternal = url => request('openExternal', [url])
-    window.MiraNative.saveImage = (png, name) =>
-      png.length <= 36_000_000 ? request('saveImage', [png, name]) : Promise.resolve(false)
+    const capture = {
+      openExternal: url => request('openExternal', [url]),
+      saveImage: (png, name) => png.length <= 36_000_000 ? request('saveImage', [png, name]) : Promise.resolve(false),
+      copyImage: png => png.length <= 36_000_000 ? request('copyImage', [png]) : Promise.resolve(false),
+    }
+    window.MiraNativeCapture = capture
+    // Older web builds still look on the injected telemetry object.
+    try { Object.assign(window.MiraNative, capture) } catch { /* Capture uses the port object above. */ }
+    window.dispatchEvent(new Event('mira-native-images-ready'))
     window.addEventListener('pagehide', () => {
       port.close()
       for (const resolve of pending.values()) resolve(false)

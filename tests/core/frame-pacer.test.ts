@@ -56,4 +56,49 @@ describe('FramePacer', () => {
     // 2 vsyncs later (16.67 ms) draws normally
     expect(pacer.due(126.67, 60)).toBe(true)
   })
+
+  it('uses integer vsync-divider pacing at 60 fps on 120 Hz with zero 1/2/3-vsync beating under +/- 4 ms jitter', () => {
+    const pacer = new FramePacer()
+    const vsync = 1000 / 120
+    const drawnTicks: number[] = []
+    let seed = 1337
+    const jitter = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return ((seed / 4294967296) * 2 - 1) * 4.0
+    }
+    for (let i = 0; i < 480; i++) {
+      const now = 10 + i * vsync + jitter()
+      if (pacer.due(now, 60, vsync)) {
+        pacer.drawn(now, 60, vsync)
+        drawnTicks.push(i)
+      }
+    }
+    expect(drawnTicks).toHaveLength(240)
+    const intervals = drawnTicks.slice(1).map((tick, idx) => (tick - drawnTicks[idx]) * vsync)
+    const sorted = [...intervals].sort((a, b) => a - b)
+    const p90 = sorted[Math.floor(sorted.length * 0.9)]
+    expect(p90).toBeLessThanOrEqual(17)
+    for (let i = 1; i < drawnTicks.length; i++) {
+      expect(drawnTicks[i] - drawnTicks[i - 1]).toBe(2)
+    }
+  })
+
+  it('recovers immediately from a real stall in integer divider mode without double-skipping, and adapts when display drops to 60 Hz', () => {
+    const pacer = new FramePacer()
+    const vsync120 = 1000 / 120
+    const vsync60 = 1000 / 60
+    expect(pacer.due(10, 60, vsync120)).toBe(true); pacer.drawn(10, 60, vsync120)
+    // Real 100 ms stall arrives on tick 1 -> draws immediately instead of waiting another tick
+    expect(pacer.due(110, 60, vsync120)).toBe(true); pacer.drawn(110, 60, vsync120)
+    // Next 120 Hz tick (8.33 ms later) skips once, then 16.67 ms later draws normally
+    expect(pacer.due(118.33, 60, vsync120)).toBe(false)
+    expect(pacer.due(126.67, 60, vsync120)).toBe(true); pacer.drawn(126.67, 60, vsync120)
+    // SurfaceFlinger switches panel to 60 Hz: every 16.67 ms tick must draw (no drop to 30 fps)
+    let drawsAt60 = 0
+    for (let i = 1; i <= 60; i++) {
+      const t = 126.67 + i * vsync60
+      if (pacer.due(t, 60, vsync60)) { pacer.drawn(t, 60, vsync60); drawsAt60++ }
+    }
+    expect(drawsAt60).toBe(60)
+  })
 })

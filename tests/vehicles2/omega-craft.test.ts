@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { GECKO, GeckoDriver } from '../../src/vehicles/drivers/GeckoDriver'
+import { Batch, craftMaterial } from '../../src/vehicles/omega/craftKit'
 import { OMEGA, OMEGA_EYE, OMEGA_LETTERS, OMEGA_SEAT, OMEGA_WORD, OmegaBody, omegaAxles } from '../../src/vehicles/omega/omegaBody'
 import { ROOF_PANELS, roofPanelPose, type RoofOpening } from '../../src/vehicles/omega/omegaRoof'
 import { roleOf } from '../../src/vehicles/skins/showroom'
@@ -154,8 +155,9 @@ describe('the Omega', () => {
     expect(paint.color.b).toBeGreaterThan(paint.color.r * 2); expect(paint.roughness).toBeGreaterThan(0.6)
     const custom = new OmegaBody({ paint: 0x882211 })
     expect(surfaces(custom.object).get('paint')!.color.getHex()).toBe(0x882211)
-    // Dark trim, steel skid plates, tyres, lamps front and rear: all there.
-    for (const name of ['trim', 'steel', 'tyre', 'lamp', 'tail', 'seat', 'glass', 'hook']) expect(surfaces(omega.object).has(name), name).toBe(true)
+    // Dark trim, steel skid plates, tailgate spare (lod-tyre on merged body), lamps front and rear: all there.
+    for (const name of ['trim', 'steel', 'lod-tyre', 'lamp', 'tail', 'seat', 'glass', 'hook']) expect(surfaces(omega.object).has(name), name).toBe(true)
+    expect(roleOf(omega.glbMaterial('tyre')!)).toBe('tyre')
     omega.dispose(); custom.dispose()
   })
 
@@ -310,5 +312,28 @@ describe('the sky roof', () => {
     for (const p of omega.roof.panels) expect(p.visible).toBe(false)
     expect(omega.roof.open).toBe(1); expect(omega.driver.object.visible).toBe(false)
     omega.dispose()
+  })
+
+  it('sets receiveShadow on opaque lit craftKit batches and leaves unlit/transparent roles unshadowed (#151)', () => {
+    const batch = new Batch()
+    const parent = new T.Group()
+    const paint = craftMaterial('paint', 0x336699)
+    const trim = craftMaterial('trim', 0x222222)
+    const lamp = craftMaterial('lamp', 0xffffff, { glow: 0xffffff })
+    const glow = craftMaterial('glow', 0x00ffff, { glow: 0x00ffff })
+    const canopy = craftMaterial('canopy', 0x88ccff, { opacity: 0.4 })
+    const glass = craftMaterial('glass', 0x99bbdd)
+    const transPaint = craftMaterial('paint', 0x336699, { opacity: 0.5 })
+    for (const m of [paint, trim, lamp, glow, canopy, glass, transPaint]) batch.box(m, [1, 1, 1], [0, 0, 0])
+    const built = batch.build(parent, 'test')
+    const byMat = new Map(built.map(m => [m.material, m]))
+    expect(byMat.get(paint)!.receiveShadow).toBe(true)
+    expect(byMat.get(trim)!.receiveShadow).toBe(true)
+    expect(byMat.get(lamp)!.receiveShadow).toBe(true)
+    expect(byMat.get(glow)!.receiveShadow).toBe(false)
+    expect(byMat.get(canopy)!.receiveShadow).toBe(false)
+    expect(byMat.get(glass)!.receiveShadow).toBe(false)
+    expect(byMat.get(transPaint)!.receiveShadow).toBe(false)
+    for (const m of built) { m.geometry.dispose(); (m.material as T.Material).dispose() }
   })
 })

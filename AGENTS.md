@@ -154,8 +154,10 @@ they drove.** Lava, deep water, a fall, being stuck or lying upside down are pla
 and to get out of, not failures the game repairs. In practice:
 
 - Lava and water slow, float, sink and heat a vehicle by physics. Nothing teleports a
-  player out, and every vehicle can leave a pool under its own power (a jet's lift climbs
-  through lava; a capsized buggy floats back onto its wheels). King of the Hill counts a player in lava as off the hill until they drive
+  player out, and every vehicle can leave a pool under its own power (a jet's engines are
+  dead under water and lava: it floats up, the player turns it to surface nose first, and it
+  flies off from the surface, `jet.liquidFloat`, on beta until the owner signs it off, #632;
+  a capsized buggy floats back onto its wheels). King of the Hill counts a player in lava as off the hill until they drive
   out; it never sends them to their pad.
 - Automatic uprighting (`Vehicle.uprightRescue`) never fires in or over lava or water. On
   dry ground it stays, pending the owner's decision.
@@ -289,6 +291,7 @@ How that is kept true:
 **Releases** follow `ops/RELEASE.md`: every release is a beta first, and production needs
 the owner's approval of that exact version in their own words. There is no standing
 approval.
+- **Beta and production share identical feature defaults (13 December 2026, `#680`).** Set by the owner on 13 December 2026: "Do we have any difference in features enabled on beta versus production? We shouldn't. If I approve something for promotion to production after previewing on beta, I should see the same thing in production." Never gate features behind `betaDefault` or channel-specific defaults; `beta.mira.cc` itself is the staging gate before production promotion. Every registered parameter must resolve to the exact same default on `'beta'` and `'production'` (enforced by `tests/core/channel-parity-680.test.ts`). Only host, SEO, and build-channel identification may differ by hostname.
 - Player digests (`release-notes/player/v*.md`) must start with a single-line summary strictly under 70 characters, followed by 2 to 5 `- ` bullets and no banned words (`tools/lib/public-words.mjs`). Always run `node tools/release-notes.mjs check <version>` before committing.
 - **What players read is edited, not logged.** Set by the owner on 8 December 2026, after a day's heading on the Updates page listed dozens of technical changes: "Focus on how it impacts the player's experience, not just a boring list of technical changes. Make it engaging, snarky, and worth reading." The standard is `release-notes/README.md`, "Writing for players". In short:
   - Every day with a release has `release-notes/days/YYYY-MM-DD.md`, written or updated in the same change as that day's release. Plain paragraphs, no headings or bullets. "Keep it to 3 paragraphs tops, ideally one paragraph for most release days."

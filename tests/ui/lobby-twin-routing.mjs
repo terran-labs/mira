@@ -189,7 +189,7 @@ async function capture(page, name) {
 async function checkLobbyFetches(page, url, secret, countBefore) {
   const requests = []
   const responses = []
-  const isFetch = request => ['xhr', 'fetch'].includes(request.resourceType())
+  const isFetch = request => ['xhr', 'fetch', 'beacon'].includes(request.resourceType())
   const requestListener = request => { if (isFetch(request)) requests.push(request) }
   const responseListener = response => { if (isFetch(response.request())) responses.push(response) }
   page.on('request', requestListener)
@@ -220,7 +220,13 @@ async function checkLobbyFetches(page, url, secret, countBefore) {
         leaks.push({ endpoint: endpoint(response.url()), field: 'response' })
       }
     }
-    return { requests: requests.length, responses: responses.length, presenceStatus: presence.status(), leaks }
+    return {
+      requests: requests.length,
+      responses: responses.length,
+      presenceStatus: presence.status(),
+      observedAnalytics: requests.some(request => new URL(request.url()).pathname === '/e'),
+      leaks,
+    }
   } finally {
     page.off('request', requestListener)
     page.off('response', responseListener)
@@ -326,8 +332,13 @@ try {
   await capture(guest, 'phone-invite-joined')
 
   step = 'phone lobby privacy and Minimal rest after visiting the invite'
-  // Keep the inbound room and world in the entry URL, but remove autoplay to visit only the lobby.
-  const lobbyFetches = await checkLobbyFetches(guest, lobbyURL(0, invite), reused.room, () => guestWelcomes.length)
+  // Keep the inbound room and world in the entry URL, add a campaign tag so /e arrive fires
+  // before LobbyAddress cleans the bar, and remove autoplay to visit only the lobby.
+  await guest.evaluate(() => { sessionStorage.removeItem('mira.ref'); sessionStorage.removeItem('mira.ref.arrived') })
+  const privacyURL = new URL(lobbyURL(0, invite))
+  privacyURL.searchParams.set('ref', 'twinpriv')
+  const lobbyFetches = await checkLobbyFetches(guest, privacyURL.href, reused.room, () => guestWelcomes.length)
+  assert.ok(lobbyFetches.observedAnalytics, 'lobby privacy: observed tagged arrival /e request')
   if (lobbyFetches.leaks.length) {
     console.error('Lobby fetches exposed the private room:', JSON.stringify(lobbyFetches.leaks))
   }

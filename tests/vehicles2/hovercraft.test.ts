@@ -52,7 +52,7 @@ describe('hovercraft lateral thrust', () => {
     }
     const key = (code: string, pressed: boolean) => target.dispatchEvent(Object.assign(new Event(pressed ? 'keydown' : 'keyup'), { code }))
     try {
-      hoverStrafeThrust.value = hoverStrafeThrust.def.betaDefault!
+      hoverStrafeThrust.value = hoverStrafeThrust.def.default
       input.hoverStrafeEnabled = true
       step(60)
       for (const code of keys) key(code, true)
@@ -83,7 +83,7 @@ describe('hovercraft lateral thrust', () => {
       Object.assign(h.game, { input, camera })
       const vehicle = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
       try {
-        hoverStrafeThrust.value = hoverStrafeThrust.def.betaDefault!
+        hoverStrafeThrust.value = hoverStrafeThrust.def.default
         input.hoverStrafeEnabled = true
         h.step(vehicle, 60)
         vehicle.body.setLinvel({ x: 0, y: 0, z: -4 }, true)
@@ -267,6 +267,9 @@ describe('hovercraft repulsor pads', () => {
 
   it('surfacing from deep water climbs cleanly without launching metres into the air', () => {
     params.set('hover.stunts', 1)
+    // The pads' own climb. With sub mode on, a craft this deep turns into the sub instead (#716,
+    // tests/vehicles2/hover-sub-grace-716.test.ts).
+    params.set('hover.subMode', 0)
     const h = harness(9.81, false)
     h.terrain.heightAt = () => -20; h.terrain.liquidHeightAt = () => 5; h.terrain.liquidKindAt = () => 'water'
     const v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, -7, 0)); v.isLocal = false

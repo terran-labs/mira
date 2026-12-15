@@ -25,43 +25,45 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
-  max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  renderGroup, select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
+  Fn, If, abs, atan, attribute, cameraPosition, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
+  max, min, mix, mod, normalGeometry, normalLocal, normalView, normalWorld, normalize, positionGeometry, positionLocal, positionView, positionViewDirection, positionWorld, pow,
+  renderGroup, select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
+import { lightTwilightReadability } from '../../../shared/previewParams'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
+import { luminousEnergyNode } from '../effects/energyTint'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { applyInlineRideFade } from '../effects/rideVisibility'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
+import { showroomLights } from './showroomLights'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
  * frame with no recompile. Defaults are the tuned look; 0 on depth, seams and flakes gives
  * smooth lacquer with no pattern at all.
  *
- * The look (owner, 9 December 2026, #503): a finely etched metal under smooth lacquer, not
- * hexagonal scales. Flat cells, a thin shallow seam, and a clear coat that barely follows the
- * etch, so the panel carries one broad highlight. The v26.12.915 values were depth 0.45, seams
- * 0.35, flakes 0.6, seam width 0.13 and coat texture 0.2; each slider reaches them again
- * (cells were also leaned like overlapping scales then, which is gone).
+ * The look (owner, 9 December 2026 #503; dialed back up 13 December 2026 #678): etched hexagonal
+ * cells under smooth lacquer, flat-topped (zero cell lean so no tilted space-slug glare), crisp
+ * close up and subtly readable at chase distance with live Inspector sliders.
  */
 export const paintScaleSize = defineParam({ id: 'paint.scaleSize', label: 'Scale size', group: 'Vehicle paint', scope: 'client', default: 1, min: .4, max: 4, step: .05 })
-export const paintScaleDepth = defineParam({ id: 'paint.scaleDepth', label: 'Scale depth', group: 'Vehicle paint', scope: 'client', default: .18, min: 0, max: 2, step: .02 })
-export const paintSeams = defineParam({ id: 'paint.seams', label: 'Seam darkness', group: 'Vehicle paint', scope: 'client', default: .22, min: 0, max: 1, step: .02 })
-export const paintFlakes = defineParam({ id: 'paint.flakes', label: 'Metal flakes', group: 'Vehicle paint', scope: 'client', default: .35, min: 0, max: 2, step: .05 })
+export const paintScaleDepth = defineParam({ id: 'paint.scaleDepth', label: 'Scale depth', group: 'Vehicle paint', scope: 'client', default: .42, min: 0, max: 2, step: .02 })
+export const paintSeams = defineParam({ id: 'paint.seams', label: 'Seam darkness', group: 'Vehicle paint', scope: 'client', default: .34, min: 0, max: 1, step: .02 })
+export const paintFlakes = defineParam({ id: 'paint.flakes', label: 'Metal flakes', group: 'Vehicle paint', scope: 'client', default: .58, min: 0, max: 2, step: .05 })
 /** Seam width as a share of the cell spacing (the seam's bevel; the rest of a cell is flat). */
-export const paintSeamWidth = defineParam({ id: 'paint.seamWidth', label: 'Seam width', group: 'Vehicle paint', scope: 'client', default: .055, min: .02, max: .2, step: .005 })
+export const paintSeamWidth = defineParam({ id: 'paint.seamWidth', label: 'Seam width', group: 'Vehicle paint', scope: 'client', default: .105, min: .02, max: .2, step: .005 })
 /** How much of the etch's tilt shows through the clear coat: 0 is a perfectly level lacquer. */
-export const paintCoatTexture = defineParam({ id: 'paint.coatTexture', label: 'Pattern through lacquer', group: 'Vehicle paint', scope: 'client', default: .03, min: 0, max: .3, step: .01 })
+export const paintCoatTexture = defineParam({ id: 'paint.coatTexture', label: 'Pattern through lacquer', group: 'Vehicle paint', scope: 'client', default: .07, min: 0, max: .3, step: .01 })
 /**
  * Draw canopies still tagged `glass` as the shared force field by default. Players may
  * restore reflective glass; shading tier 0 uses a simple transparent tint.
@@ -76,14 +78,21 @@ export const paintCanopy = defineParam({ id: 'paint.forceFieldCanopy', label: 'F
  */
 export const paintMetallic = defineParam({
   id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
-/** The metallic base's own roughness and metalness, under the coat: a broad, soft sheen. */
-const METALLIC_BASE = { roughness: .42, metalness: .82 }
+/** The metallic base's own roughness and metalness, under the coat (#549/#551 Option B, dialed up #678). */
+const METALLIC_BASE = { roughness: .26, metalness: .68 }
 /** The coat over it: near a mirror. */
-const METALLIC_COAT_ROUGHNESS = .025
-/** How far the colour deepens at grazing angles (0 none). */
-const METALLIC_FLOP = .5
+const METALLIC_COAT_ROUGHNESS = .022
+/** How far the colour deepens at grazing angles (0 none; calibrated for vivid metallic flop + dusk readability, #678). */
+const METALLIC_FLOP = .44
+/** Sky-reflection envMap multiplier for metallic-clearcoat paint (#549/#551 Option B, restored per-slot on merged16|p #678). */
+const METALLIC_ENV_GAIN = 1.65
+/** Procedural metallic flake sparkle, subtle iridescent pearl shift, and twilight sky-rim defaults (#551 Option B, #678). */
+const METALLIC_SPARKLE_GAIN = 2.0
+const METALLIC_PEARL_SHIFT = 0.28
+const TWILIGHT_RIM_GAIN = 0.16
+const twilightRimWeight = uniform(0).setGroup(renderGroup).onRenderUpdate(() => lightTwilightReadability.value)
 /** A paint source drawn as multi-layer metallic: tagged by its vehicle (applySharedPlainShowroom's `metallicPaint`) and switched on. */
 function isMetallicPaint(s: Standard, role: SurfaceRole): boolean {
   return role === 'paint' && s.userData.metallicPaint === true && paintMetallic.value >= 1
@@ -328,6 +337,15 @@ function programTier(tier: 1 | 2 | 3): 1 | 2 | 3 {
 }
 /** For tests: whether `mesh` draws its flakes and colour flip (1) or not (0), as its vehicle wears its tier now. */
 export function showroomFlakesOn(mesh: T.Object3D): number { return paintFor(mesh)?.look?.flakes ?? 1 }
+/** Read-only lookup of source standard materials bound to `mesh` by applyShowroom (used by RideVehicleLook lightweight fade). */
+export function showroomSourcesOf(object: T.Object3D): readonly Standard[] | undefined {
+  let paint = paintOf.get(object)
+  if (!paint) {
+    const geometry = (object as Partial<T.Mesh>).geometry
+    paint = geometry ? paintOfGeometry.get(geometry) : undefined
+  }
+  return paint?.sources
+}
 /** By mesh, not userData: Object3D.clone copies userData through JSON. */
 const paintOf = new WeakMap<T.Object3D, Paint>()
 /**
@@ -394,6 +412,14 @@ function leanInNormalsPrePass(material: T.Material): void {
   }
 }
 
+/** Active showroom refresh callbacks so covered entry can bind scene.environment before the first draw (#151). */
+const activeShowroomRefreshes = new Set<() => void>()
+
+/** Sync every attached showroom's sky envMap after scene.environment is bound under cover (#151). */
+export function syncShowroomEnvironment(): void {
+  for (const refresh of activeShowroomRefreshes) refresh()
+}
+
 /** Shared materials by signature, with how many vehicle tier sets hold each. */
 const pool = new Map<string, { material: T.Material; users: number }>()
 const pooled = new Map<T.Material, string>()
@@ -422,10 +448,10 @@ interface Look {
  * jet, hovercraft and tank prefab values) keeps its own roughness, metalness and coat.
  */
 const LOOK: Record<SurfaceRole, Look> = {
-  // Fine etched cells under lacquer (owner, 9 December 2026, #503): small, flat, shallow.
-  paint: { roughness: .34, metalness: .72, coat: .85, cell: .022, relief: .028 },
-  accent: { roughness: .3, metalness: .78, coat: .85, cell: .034, relief: .024 },
-  chrome: { roughness: .14, metalness: 1, coat: 0, cell: .01, relief: .022 },
+  // Etched hexagonal cells under smooth lacquer (#503 flat cells, dialed back up #678 so chase + close-up read cleanly).
+  paint: { roughness: .34, metalness: .72, coat: .85, cell: .038, relief: .046 },
+  accent: { roughness: .3, metalness: .78, coat: .85, cell: .052, relief: .038 },
+  chrome: { roughness: .14, metalness: 1, coat: 0, cell: .012, relief: .028 },
   // Dark structural metal: suspension arms, struts, sockets. The vehicle gives the colour only.
   frame: { roughness: .38, metalness: .85, coat: 0, cell: 0, relief: 0 },
   glow: { roughness: 1, metalness: 0, coat: 0, cell: 0, relief: 0 },
@@ -492,8 +518,8 @@ const scaleFn = Fn(([p, invW]: [N, N]) => {
 
 const scaleFadeFn = Fn(([fpSq]: [N]) => {
   const f = float(0).toVar()
-  If(fpSq.lessThan(.49), () => {
-    If(fpSq.greaterThan(.09), () => { f.assign(invHermite(fpSq.sqrt(), .3, 2.5)) }).Else(() => { f.assign(1) })
+  If(fpSq.lessThan(.64), () => {
+    If(fpSq.greaterThan(.1156), () => { f.assign(invHermite(fpSq.sqrt(), .34, 1 / .46)) }).Else(() => { f.assign(1) })
   })
   return f
 }, { fpSq: 'float', return: 'float' })
@@ -1019,11 +1045,10 @@ const trackFadeFn = Fn(([fwPhase]: [N]) => {
  * crown, 0 in the deep valley), `sidewall` (1 on Kevlar belt sidewalls, 0 on tread face),
  * `kevlar` (sidewall woven contrast), and `fade` (1 close up, 0 at distance).
  */
-function trackHeight(scroll: N, width: number): { height: N; raised: N; sidewall: N; kevlar: N; fade: N } {
-  const { pitch, depth, chevron } = TRACK_LUGS
+function trackHeight(scroll: N, sweep: N): { height: N; raised: N; sidewall: N; kevlar: N; fade: N } {
+  const { pitch, depth } = TRACK_LUGS
   const across = clamp(uv().x, 0, 1).toVar(), along = uv().y.sub(scroll).toVar()
   // Lug phase: the arms sweep back from the centre line by the chevron angle.
-  const sweep = width * Math.tan(chevron * Math.PI / 180)
   const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch).toVar()
   // The relief lives in the beveled lug walls, so it fades smoothly before aliasing.
   const fwPhase = fwidth(phase).toVar()
@@ -1075,6 +1100,13 @@ const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), 
  * it built a showroom graph of its own (per-surface uniforms and varyings, about 59 KB of WGSL).
  */
 const MERGED_PALETTE_SLOTS = PALETTE_SLOTS
+
+/** Pure safe 3D normalizer shared across metallicSparkle vector normalizations (#151, #445). */
+const safeNorm3 = Fn(([v]: [N]) => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))))).setLayout({
+  name: 'showroomSafeNorm3',
+  type: 'vec3',
+  inputs: [{ name: 'v', type: 'vec3' }],
+})
 /** Materials with `userData.noScales === true` (e.g. Cyber & Omega) skip the hexagonal scale pattern while sharing the flat showroom shader pool. */
 function scaleCellOf(s: Standard, role: SurfaceRole): number {
   return s.userData.noScales === true ? 0 : LOOK[role].cell
@@ -1127,6 +1159,29 @@ function canUseMergedPalette(sources: readonly Standard[], roles: readonly Surfa
   return true
 }
 
+const TYRE_PALETTE_SLOTS = 4
+/**
+ * Compact 4-slot tyre+rim palette: slot 0 is always 'tyre' (full procedural tyre bump shader),
+ * slots 1..3 hold optional non-tyre rim/chrome/frame surfaces. Unifies Buggy's merged [tyre, chrome]
+ * wheel and Omega's single-material 'tyre' wheel into ONE shared material and GPU pipeline (#151).
+ */
+function canUseTyrePalette(sources: readonly Standard[], roles: readonly SurfaceRole[], accent: T.Color | null): boolean {
+  if (sources.length === 0 || sources.length > TYRE_PALETTE_SLOTS) return false
+  if (roles[0] !== 'tyre') return false
+  for (let i = 0; i < sources.length; i++) {
+    const r = roles[i]
+    if (r === 'track' || r === 'canopy' || r === 'glass' || r === 'glow') return false
+    if (i > 0 && r === 'tyre') return false
+    if (r === 'paint' && sources[i].userData.accentMask === true && accent) return false
+    const m = sources[i]
+    if (m.transparent || m.flatShading) return false
+    const own = m instanceof T.MeshPhysicalMaterial || r === 'trim' || r === 'lamp'
+    const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[r].coat
+    if (effCoat > 0 || isMetallicPaint(m, r)) return false
+  }
+  return true
+}
+
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
  * authored with: one, or several packed into a single draw by `mergeStatic`, selected per
@@ -1144,6 +1199,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   if (!merged && roles[0] === 'glow') return buildGlow(sources[0], accent)
   const hasCoat = sources.some((source, i) => {
     const role = roles[i]
+    if (tier >= 2 && isMetallicPaint(source, role)) return true
     const own = source instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
     const coatVal = own ? (source instanceof T.MeshPhysicalMaterial ? source.clearcoat : 0) : LOOK[role].coat
     return coatVal > 0
@@ -1153,6 +1209,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
+  material.forceSinglePass = first.forceSinglePass
+  material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
   const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
@@ -1172,13 +1230,15 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })
   }
   const useMergedPalette = merged && canUseMergedPalette(sources, roles, accent)
-  const hasScale = useMergedPalette || sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
+  const useTyrePalette = !useMergedPalette && merged && canUseTyrePalette(sources, roles, accent)
+  const hasScale = useMergedPalette || useTyrePalette || sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
   // Flakes and the colour flip are drawn on paint and accent only. A surface with neither (glass,
   // tyres, chrome) builds at tier 3 exactly the shader it builds at tier 2, without the flake code
   // it could never run: the same shader, so the same pixels to the bit, where code that is never
   // run still moved a near-mirror's highlights by the last bits the GPU's compiler chose.
   const flaky = tier === 3 && roles.some(role => role === 'paint' || role === 'accent')
-  const posFw: N | null = (hasScale || flaky) ? fwidth(positionLocal) : null
+  const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
+  const posFw: N | null = (hasScale || flaky || hasMetallic) ? fwidth(positionLocal) : null
   const posFwSq: N | null = posFw ? dot(posFw, posFw).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
@@ -1189,19 +1249,24 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
   let paletteMetalMask: N | null = null
-  const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
   if (useMergedPalette) {
     // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
-    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasMetallic, flaky).
-    // Hex scales (sc.x == 0) are zero-cost runtime-guarded per slot, so flat noScales parts
-    // (Wheel_Caliper, Cyber/Omega bodies, wheel rotors) and scaled parts share one pipeline.
+    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, flaky).
+    // Hex scales (sc.x == 0) and metallic flop (ct.w == 0) are zero-cost runtime-guarded per slot, so flat
+    // noScales parts, metallic paint (Omega), and non-metallic bodies share one pipeline.
     material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
+    const needsCt = physical || flaky || hasMetallic
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
     const emMats = Array.from({ length: MATS }, () => new T.Matrix4())
-    const ctMats = Array.from({ length: MATS }, () => new T.Matrix4())
+    const ctMats = needsCt ? Array.from({ length: MATS }, () => new T.Matrix4()) : null
     const scMats = Array.from({ length: MATS }, () => new T.Matrix4())
-    const fill = (object: T.Object3D | null | undefined) => {
+    let lastFillObject: T.Object3D | null | undefined = undefined
+    let lastFillRenderId = -1
+    const fill = (object: T.Object3D | null | undefined, renderId?: number) => {
+      if (object !== undefined && object === lastFillObject && renderId !== undefined && renderId === lastFillRenderId) return
+      lastFillObject = object
+      lastFillRenderId = renderId ?? -1
       const list = (object ? paintFor(object)?.sources : undefined) ?? sources
       const meta = surfaceMetaFor(list, object?.name || meshName)
       const count = Math.min(list.length, MERGED_PALETTE_SLOTS)
@@ -1209,42 +1274,53 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const s = list[i], md = meta[i], lk = md.look
         const metal = tier >= 2 && isMetallicPaint(s, md.role)
         const m = i >> 2, o = (i & 3) << 2
-        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        const cre = crMats[m].elements, eme = emMats[m].elements, sce = scMats[m].elements
         cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
         cre[o + 3] = metal ? METALLIC_BASE.roughness : (md.own ? s.roughness : lk.roughness)
         const ei = s.emissiveIntensity
         eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
         eme[o + 3] = metal ? METALLIC_BASE.metalness : (md.own ? s.metalness : lk.metalness)
-        cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
-        cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
-        cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
+        if (ctMats) {
+          const cte = ctMats[m].elements
+          cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
+          cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
+          cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
+        }
         sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
         const m = i >> 2, o = (i & 3) << 2
-        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        const cre = crMats[m].elements, eme = emMats[m].elements, sce = scMats[m].elements
         cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = .5
         eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
-        cte[o] = 0; cte[o + 1] = LACQUER_ROUGHNESS; cte[o + 2] = 0; cte[o + 3] = 0
+        if (ctMats) {
+          const cte = ctMats[m].elements
+          cte[o] = 0; cte[o + 1] = LACQUER_ROUGHNESS; cte[o + 2] = 0; cte[o + 3] = 0
+        }
         sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
       }
     }
-    // The first colour and the first emission matrix fill every set for the object being drawn.
-    const crU = crMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object }) => { fill(object); return mat } : () => mat))
-    const emU = emMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object }) => { fill(object); return mat } : () => mat))
-    const ctU = ctMats.map(mat => uniform(mat).onObjectUpdate(() => mat))
+    // The first colour, emission, coat, and scale matrices fill every set once per (object, renderId).
+    // Binding fill to scU[0] keeps scMats current during leanInNormalsPrePass (where crU/emU/ctU are pruned, #678).
+    const crU = crMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
+    const emU = emMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const w = paletteWeights(id!)
-    const cr = paletteSum(crU, w), em = paletteSum(emU, w), ct = paletteSum(ctU, w)
+    const cr = paletteSum(crU, w), em = paletteSum(emU, w)
     color = cr.xyz
-    flake = ct.z
-    flip = flake
     hasEmission = true
     emission = em.xyz
     metalness = em.w
-    coat = ct.x
-    coatRoughness = ct.y
-    if (hasMetallic) paletteMetalMask = ct.w
-    const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
+    if (ctMats) {
+      const ctU = ctMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
+      const ct = paletteSum(ctU, w)
+      flake = ct.z
+      flip = flake
+      coat = ct.x
+      coatRoughness = ct.y
+      if (physical) paletteMetalMask = ct.w
+    }
+    const scU = scMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
+    const sc: N = paletteSum(scU, w)
     // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
     const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
     height = field.height
@@ -1252,6 +1328,63 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     roughness = cr.w.add(field.rough)
     heights.set('palette', height)
     scales.set('palette', { height, lit, fade: float(1), rough: field.rough })
+  } else if (useTyrePalette) {
+    // Fixed 4-slot mat4 tyre+rim palette: slot 0 runs the unified procedural tyre tread bump shader
+    // (tyreBumpScale = 1.0, Option A Hybrid #451), while slots 1..3 hold optional rim/chrome/frame
+    // materials with zero-cost scaleField gating so Buggy [tyre, chrome] and Omega [tyre] share ONE pipeline (#151).
+    material.userData.tyrePalette = true
+    const crMat = new T.Matrix4()
+    const emMat = new T.Matrix4()
+    const scMat = new T.Matrix4()
+    let lastFillObject: T.Object3D | null | undefined = undefined
+    let lastFillRenderId = -1
+    const fill = (object: T.Object3D | null | undefined, renderId?: number) => {
+      if (object !== undefined && object === lastFillObject && renderId !== undefined && renderId === lastFillRenderId) return
+      lastFillObject = object
+      lastFillRenderId = renderId ?? -1
+      const list = (object ? paintFor(object)?.sources : undefined) ?? sources
+      const meta = surfaceMetaFor(list, object?.name || meshName)
+      const count = Math.min(list.length, TYRE_PALETTE_SLOTS)
+      const cre = crMat.elements, eme = emMat.elements, sce = scMat.elements
+      for (let i = 0; i < count; i++) {
+        const s = list[i], md = meta[i], lk = md.look
+        const o = i << 2
+        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
+        cre[o + 3] = md.own ? s.roughness : lk.roughness
+        const ei = s.emissiveIntensity
+        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
+        eme[o + 3] = md.own ? s.metalness : lk.metalness
+        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
+      }
+      for (let i = count; i < TYRE_PALETTE_SLOTS; i++) {
+        const o = i << 2
+        cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = .5
+        eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
+        sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
+      }
+    }
+    const crU = uniform(crMat).onObjectUpdate(({ object, renderId }) => { fill(object, renderId); return crMat })
+    const emU = uniform(emMat).onObjectUpdate(({ object, renderId }) => { fill(object, renderId); return emMat })
+    const scU = uniform(scMat).onObjectUpdate(({ object, renderId }) => { fill(object, renderId); return scMat })
+    const w = vec4(
+      id!.equal(0).select(1, 0),
+      id!.equal(1).select(1, 0),
+      id!.equal(2).select(1, 0),
+      id!.equal(3).select(1, 0),
+    ).toVar()
+    const cr = crU.mul(w).toVar(), em = emU.mul(w).toVar(), sc = scU.mul(w).toVar()
+    color = cr.xyz
+    hasEmission = true
+    emission = em.xyz
+    metalness = em.w
+    const tyreH = tyreHeight(w.x)
+    const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
+    height = tyreH.mul(w.x).add(field.height)
+    lit = field.lit
+    roughness = cr.w.add(field.rough)
+    heights.set('tyre', tyreH)
+    heights.set('palette', field.height)
+    scales.set('palette', { height: field.height, lit, fade: float(1), rough: field.rough })
   } else {
   sources.forEach((source, i) => {
     const role = roles[i], look = LOOK[role]
@@ -1310,9 +1443,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const scroll: N = instancedScroll
           ? mod(attribute<'float'>('trackScroll', 'float'), TRACK_LUGS.pitch)
           : uniform(0).onObjectUpdate(({ object }) => wrapTrackScroll(Number(object?.userData.trackScroll ?? 0)))
+        const tanChevron = Math.tan(TRACK_LUGS.chevron * Math.PI / 180)
+        const trackSweepFor = (s: Standard | undefined) => Number(s?.userData.trackWidth ?? TRACK_LUGS.width) * tanChevron
+        const sweep: N = perObjectFloat(trackSweepFor(source), paint => trackSweepFor(paint.sources[i]))
         material.userData.trackScrollNode = scroll
+        material.userData.trackSweepNode = sweep
         material.userData.instancedScroll = instancedScroll
-        track = trackHeight(scroll, Number(source.userData.trackWidth ?? TRACK_LUGS.width))
+        track = trackHeight(scroll, sweep)
         heights.set('track', track.height)
       }
       height = height.add(track.height.mul(mask))
@@ -1381,8 +1518,31 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
   // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
   // which darkens and saturates whatever hue it is.
-  const metalMask: N | null = paletteMetalMask ?? (tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null)
+  const metalMask: N | null = paletteMetalMask ?? (!useMergedPalette && tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null)
   if (metalMask) {
+    // Only boost material-wide envMapIntensity when the entire material is metallic paint;
+    // merged multi-surface palettes apply the METALLIC_ENV_GAIN sky-reflection boost per slot via
+    // paletteMetalMask inside setupEnvironment so matte trim, dark alloy, and rubber stay at 1.0x (#549/#551/#678).
+    if (!paletteMetalMask && sources.every((s, i) => isMetallicPaint(s, roles[i]))) {
+      material.userData.hasMetallicPaint = true
+    } else if (paletteMetalMask) {
+      const slotMetalMask = paletteMetalMask
+      const baseSetupEnv = material.setupEnvironment.bind(material)
+      material.setupEnvironment = (builder: N) => {
+        const envLighting = baseSetupEnv(builder)
+        if (!envLighting) return null
+        const baseSetup = envLighting.setup.bind(envLighting)
+        envLighting.setup = (b: N) => {
+          baseSetup(b)
+          const envGain = float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4)))
+          b.context.radiance.mulAssign(envGain)
+          b.context.iblIrradiance.mulAssign(envGain)
+          const cc = b.context.lightingModel?.clearcoatRadiance
+          if (cc) cc.mulAssign(envGain)
+        }
+        return envLighting
+      }
+    }
     const m = metalMask.toVar()
     if (!paletteMetalMask) {
       roughness = mix(roughness, METALLIC_BASE.roughness, m)
@@ -1399,8 +1559,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       If(k.greaterThan(0.001), () => {
         const g = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
         const flop = g.mul(g.sqrt()).mul(METALLIC_FLOP).mul(k)
-        // Face: a touch brighter head on; flop: the colour squared (deeper, more saturated).
-        const face = base.mul(float(1.06))
+        // Face: slightly brighter head on; flop: the colour squared (deeper, more saturated).
+        const face = base.mul(float(1.08))
         out.assign(mix(face, base.mul(base).mul(1.35).min(base), flop))
       })
       return out
@@ -1440,6 +1600,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
+    // Skip redundant tier-3 colour-flip darkening on metallic-clearcoat paint (#549/#551 Option B).
+    const flipAmt = metalMask
+      ? flip.mul(flakesOn).mul(float(1).sub(metalMask))
+      : flip.mul(flakesOn)
     color = Fn(([baseColor, f]: [N, N], builder: N) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
@@ -1452,7 +1616,95 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         out.assign(mix(baseColor, baseColor.zxy.mul(.35).add(baseColor.mul(.45)), grazing.mul(.6).mul(f)))
       })
       return out
-    })(color, flip.mul(flakesOn))
+    })(color, flipAmt)
+  }
+  // Procedural aluminum and mica micro-flake specular glints plus subtle twilight sky-rim catch
+  // on metallic-clearcoat paint from tier >= 2 (High+). Zero extra textures or draw calls (#549/#551 Option B).
+  let metallicSparkle: N | null = null
+  if (metalMask) {
+    const mMask = metalMask.toVar()
+    const safeNorm = (v: N): N => safeNorm3(v)
+    metallicSparkle = Fn(([baseCol, m]: [N, N]) => {
+      const res = vec3(0).toVar()
+      If(m.greaterThan(0.001), () => {
+        const nW = safeNorm(normalWorld).toVar()
+        const vW = safeNorm(cameraPosition.sub(positionWorld)).toVar()
+        const ndotv = abs(dot(nW, vW)).toVar()
+        const sunD = safeNorm(showroomLights.sunDir).toVar()
+        const ndotl = dot(nW, sunD).toVar()
+        const sunlit = smoothstep(float(-0.04), float(0.24), ndotl).toVar()
+        const hSun = safeNorm(sunD.add(vW)).toVar()
+        const hSky = safeNorm(vec3(0, 1, 0).add(vW)).toVar()
+        // Primary aluminum platelets (~2.2 mm lattice in vehicle local space), MIP-safe across close-up to near-chase range (#678).
+        const fp1 = posFwSq!.mul(460 * 460).toVar()
+        const f1Fade = float(1).toVar()
+        If(fp1.greaterThan(1.0), () => {
+          If(fp1.lessThan(11.56), () => {
+            f1Fade.assign(invHermite(fp1.sqrt(), 1.0, 1 / 2.4))
+          }).Else(() => {
+            f1Fade.assign(0)
+          })
+        })
+        // Fine micro-mica layer (~1.1 mm lattice) for jewel-like close-up metallic sparkle depth.
+        const fp2 = posFwSq!.mul(920 * 920).toVar()
+        const f2Fade = float(1).toVar()
+        If(fp2.greaterThan(0.7225), () => {
+          If(fp2.lessThan(7.84), () => {
+            f2Fade.assign(invHermite(fp2.sqrt(), 0.85, 1 / 1.95))
+          }).Else(() => {
+            f2Fade.assign(0)
+          })
+        })
+        const glintSun = float(0).toVar()
+        const glintSky = float(0).toVar()
+        const pearlMix = float(0.5).toVar()
+        If(f1Fade.greaterThan(0.001), () => {
+          const c1 = floor(positionLocal.mul(460))
+          const r1 = hash3(c1).toVar()
+          const tilt1 = r1.sub(0.5).mul(0.62)
+          const n1 = safeNorm(nW.add(tilt1)).toVar()
+          const var1 = float(0.24).add(fract(r1.x.mul(17.3).add(r1.y.mul(31.7)).add(r1.z.mul(13.1))).mul(0.76))
+          const d1Sun = max(dot(n1, hSun), float(1e-5))
+          const d1Sky = max(dot(n1, hSky), float(1e-5))
+          glintSun.addAssign(pow(d1Sun, float(110)).mul(var1).mul(f1Fade).mul(1.85))
+          glintSky.addAssign(pow(d1Sky, float(34)).mul(var1).mul(f1Fade).mul(0.36))
+          pearlMix.assign(r1.z)
+        })
+        If(f2Fade.greaterThan(0.001), () => {
+          const c2 = floor(positionLocal.mul(920).add(vec3(19.7, 43.1, 7.3)))
+          const r2 = hash3(c2).toVar()
+          const tilt2 = r2.sub(0.5).mul(0.50)
+          const n2 = safeNorm(nW.add(tilt2)).toVar()
+          const var2 = float(0.20).add(fract(r2.x.mul(23.1).add(r2.y.mul(11.9)).add(r2.z.mul(29.3))).mul(0.80))
+          const d2Sun = max(dot(n2, hSun), float(1e-5))
+          const d2Sky = max(dot(n2, hSky), float(1e-5))
+          glintSun.addAssign(pow(d2Sun, float(72)).mul(var2).mul(f2Fade).mul(1.15))
+          glintSky.addAssign(pow(d2Sky, float(26)).mul(var2).mul(f2Fade).mul(0.24))
+          pearlMix.assign(mix(pearlMix, r2.y, 0.45))
+        })
+        // Coherent dual-lobe metallic basecoat + clearcoat highlight sheen across chase distance (flicker-free under TAA, #678).
+        const ndhSun = max(dot(nW, hSun), float(1e-5)).toVar()
+        const ndhSky = max(dot(nW, hSky), float(1e-5)).toVar()
+        const sheenMix = mix(float(0.28), float(1.0), float(1).sub(f1Fade)).toVar()
+        const broadSun = pow(ndhSun, float(22)).mul(0.28).add(pow(ndhSun, float(96)).mul(0.42)).mul(sheenMix)
+        const broadSky = pow(ndhSky, float(14)).mul(0.14).mul(sheenMix)
+        const lumBase = max(max(baseCol.x, baseCol.y), max(baseCol.z, float(0.05)))
+        const brightHue = baseCol.div(lumBase).mul(0.38).add(0.62)
+        const pearlHue = mix(vec3(0.64, 0.98, 1.22), vec3(1.18, 0.80, 1.24), pearlMix)
+        const flakeTint = mix(brightHue, pearlHue, float(METALLIC_PEARL_SHIFT))
+        // Cap peak glint energy so midday sunlight sparkles crisply without over-blooming.
+        const directSparkle = glintSun.add(broadSun).mul(sunlit).mul(showroomLights.sunColor)
+        const skySparkle = glintSky.add(broadSky).mul(showroomLights.skyRimColor.mul(1.6))
+        const sparkle = min(flakeTint.mul(directSparkle.add(skySparkle)).mul(METALLIC_SPARKLE_GAIN), vec3(2.1))
+        res.addAssign(sparkle.mul(m))
+        // Twilight sky-rim catch gated independently on light.twilightReadability (#549).
+        const fres = pow(max(clamp(float(1).sub(ndotv), 0, 1), float(1e-5)), float(2.8))
+        const upper = smoothstep(float(-0.22), float(0.45), nW.y)
+        const rimTint = baseCol.mul(0.62).add(0.38)
+        res.addAssign(rimTint.mul(showroomLights.skyRimColor).mul(fres).mul(upper).mul(TWILIGHT_RIM_GAIN * 1.6).mul(twilightRimWeight).mul(m))
+      })
+      return res
+    })(color, mMask)
   }
   // A little colour sinks into the grooves so the scales read in flat light as well.
   let seamDark: N | null = null
@@ -1471,7 +1723,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     material.aoNode = material.aoNode ? (material.aoNode as N).mul(trackAo) : trackAo
   }
   material.colorNode = color
-  material.emissiveNode = stator ? emission.add(stator.glow) : authoredEmission ?? emission
+  const baseEmissive = stator ? emission.add(stator.glow) : authoredEmission ?? emission
+  material.emissiveNode = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
   material.roughnessNode = clamp(roughness, .04, 1)
   material.metalnessNode = metalness
   if (heights.size || flaky) material.normalNode = normal
@@ -1572,7 +1825,7 @@ fn metallicFlopF16(baseIn: vec3<f32>, kIn: f32, ndotvIn: f32) -> vec3<f32> {
   let base = vec3<f16>(baseIn);
   let g = max(1.0h - abs(f16(ndotvIn)), 0.0h);
   let flop = g * sqrt(g) * ${METALLIC_FLOP.toFixed(5)}h * f16(kIn);
-  let face = base * 1.06h;
+  let face = base * 1.08h;
   let deep = min(base * base * 1.35h, base);
   return vec3<f32>(mix(face, deep, flop));
 }
@@ -1721,7 +1974,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           If(fpSq.lessThan(.49), () => {
             const latticeFade = float(1).toVar()
             If(fpSq.greaterThan(.09), () => { latticeFade.assign(invHermite(fpSq.sqrt(), .3, 2.5)) })
-            const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+            const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(max(w4.x.add(w4.y).add(w4.z), float(1e-5)))).toVar()
             const p = positionLocal.mul(invCanopyCell).toVar()
             const edge = float(0).toVar()
             If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
@@ -1747,10 +2000,12 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.blendSrcAlpha = T.OneFactor; material.blendDstAlpha = T.OneMinusSrcAlphaFactor
   // Not dimmed with the night exposure as the wings and thrusters are: the canopy is faint to
   // begin with, and that dimming (measured at 0.15 at 23:00) removed it altogether.
-  material.colorNode = canopyTint.mul(strength)
+  // Exterior rim gets a subtle HDR bloom boost when fx.luminousEnergy is enabled (#558); cockpit inside stays unchanged.
+  const exteriorBloom = select(isOutside, float(1).add(luminousEnergyNode().mul(0.3)), float(1))
+  material.colorNode = canopyTint.mul(strength).mul(exteriorBloom)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
   // Unfogged (premultiplied): light and cover dim with the water as the hull does (issue 501).
-  return fadeGlowWithWater(material, 'premultiplied')
+  return applyInlineRideFade(fadeGlowWithWater(material, 'premultiplied'), 'premultiplied')
 }
 /** Size of one cell of the canopy lattice, in metres. */
 const CANOPY_CELL = .11
@@ -1766,6 +2021,7 @@ function buildGlass(source: Standard): T.Material {
   material.transparent = true
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   const fresnel = float(.9).sub(facing.mul(.5))
   // The 2011 canopy reads as pale lavender over the tint, so lift the tint toward white.
@@ -1797,6 +2053,7 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
   // The plain batch reads the owning mesh’s surfaces even when another actor warmed it.
   if (!(source instanceof T.MeshStandardNodeMaterial)) throw new TypeError('Expected packed surface material')
   const material = source.clone()
+  material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   const id = attribute<'float'>('surfaceId', 'float').round()
   if (surfaces.length <= PLAIN_PALETTE_SLOTS) {
     const crMats = Array.from({ length: PLAIN_PALETTE_SLOTS / 4 }, () => new T.Matrix4())
@@ -1867,20 +2124,29 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
   }
   const roles = sources.map(m => roleOf(m, meshName))
   if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
-    let hasCoat = false, hasMetallic = false
+    let hasCoat = false
     for (let i = 0; i < sources.length; i++) {
       const m = sources[i], role = roles[i]
       const own = m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
       // Touch roughness/metalness so broken getters fail before sharing, matching unmerged path.
       void m.roughness; void m.metalness
       const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
-      if (effCoat > 0) hasCoat = true
-      if (tier >= 2 && isMetallicPaint(m, role)) hasMetallic = true
+      if (effCoat > 0 || (tier >= 2 && isMetallicPaint(m, role))) hasCoat = true
     }
     const m = sources[0]
     return [
-      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasMetallic ? 'mp' : '',
+      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's',
       tier === 3 && roles.some(role => role === 'paint' || role === 'accent') ? 'fl' : '',
+      instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
+      decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
+      m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+    ].join('|')
+  }
+  if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
+    for (let i = 0; i < sources.length; i++) { void sources[i].roughness; void sources[i].metalness }
+    const m = sources[0]
+    return [
+      tier, `tyre${TYRE_PALETTE_SLOTS}`, 's',
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
@@ -1903,12 +2169,12 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
         lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
-        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
       ].join(':')
     }
     return [
       role, m.userData.noScales === true ? 'nosc' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
-      m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+      m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
     ].join(':')
   })
   return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')
@@ -1983,6 +2249,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const tiers: (Map<T.Mesh, T.Material> | undefined)[] = []
   const built = new Set<T.Material>()
   const plainCanopies = new Map<T.Mesh, T.Material>()
+  const plainCanopyTaken = new Set<T.Material>()
   let current = -1, far = false, remote = false, distance = 0
   /** Whether a detail callback has given this model its distance yet, and whether it has a vehicle to give one. */
   let placed = false
@@ -2029,7 +2296,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         // across both merged bodies (<= PALETTE_SLOTS) and unmerged plain parts so they share one
         // NodeBuilder build across the entire fleet.
         const packedSource = mergedSurfaces.get(e.source)
-        const singlePalette = !packedSource && tier > 0 && !stator && canUseSinglePalette(e.source, roleOf(e.source, e.mesh.name), e.mesh, own, accent, instanced)
+        const singleRole = !packedSource ? roleOf(e.source, e.mesh.name) : null
+        const singleTyre = Boolean(
+          !packedSource && tier > 0 && !stator && singleRole === 'tyre' && !instanced
+          && !(e.mesh as Partial<T.InstancedMesh>).instanceColor
+          && (!own || standardEmission.has(own))
+          && canUseTyrePalette([e.source], ['tyre'], accent)
+          && e.mesh.geometry?.getAttribute('position'),
+        )
+        const singlePalette = !packedSource && tier > 0 && !stator && (
+          canUseSinglePalette(e.source, singleRole!, e.mesh, own, accent, instanced) || singleTyre
+        )
         if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)
         const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
         const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
@@ -2061,7 +2338,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (owner) for (const { mesh, source } of entries) {
         const surfaces = mergedSurfaces.get(source) ?? [source]
         const drawn = mesh.material as T.Material
-        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true || drawn.userData.mergedPalette === true, mesh)
+        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true || drawn.userData.mergedPalette === true || drawn.userData.tyrePalette === true, mesh)
       }
       // Last, over the decorated and wet graphs: each new showroom material, once (leanInNormalsPrePass).
       if (tier > 0) for (const { mesh } of entries) leanInNormalsPrePass(mesh.material as T.Material)
@@ -2184,7 +2461,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         std.needsUpdate = true
       }
       // The live sky map is captured for a subdued scene fill (0.15); paint reflects it at its own strength.
-      std.envMapIntensity = paintGloss.value * (std.userData.glass ? 1.3 : 1)
+      std.envMapIntensity = paintGloss.value * (std.userData.glass ? 1.3 : std.userData.hasMetallicPaint ? METALLIC_ENV_GAIN : 1)
     }
   }
   const bindLook = (tier: ShadingTier, scene: T.Scene | null): void => {
@@ -2198,13 +2475,36 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         if (role === 'glass' && !paintCanopy.value) { e.mesh.material = tiers[0]!.get(e.mesh)!; continue }
         let canopy = plainCanopies.get(e.mesh)
         if (!canopy) {
-          const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
-          tint.name = `${e.source.name || 'canopy'} plain force field`
-          tint.color = accent ?? e.source.color
-          tint.forceSinglePass = true
-          // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
-          if (splitParts.has(e.mesh)) weighWaterHalf(tint)
-          canopy = tint; plainCanopies.set(e.mesh, canopy); built.add(canopy)
+          // Pool plain force-field canopies across vehicles and read accent/source color per object
+          // so tier 0 never compiles a fresh canopy material per vehicle (#408).
+          const split = splitParts.has(e.mesh)
+          const key = `plain-canopy|${split ? 'split' : 'plain'}`
+          const found = pool.get(key)
+          if (found) {
+            canopy = found.material
+            if (!plainCanopyTaken.has(canopy)) {
+              plainCanopyTaken.add(canopy)
+              found.users++
+              showroomShare.users++
+              showroomShare.reused++
+            }
+          } else {
+            const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
+            tint.name = 'plain force field'
+            tint.colorNode = accentOf(e.source, accent)
+            tint.forceSinglePass = true
+            // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
+            if (split) weighWaterHalf(tint)
+            applyInlineRideFade(tint, 'alpha')
+            tint.userData.sharedShowroom = true
+            pool.set(key, { material: tint, users: 1 })
+            pooled.set(tint, key)
+            plainCanopyTaken.add(tint)
+            showroomShare.alive++
+            showroomShare.users++
+            canopy = tint
+          }
+          plainCanopies.set(e.mesh, canopy); built.add(canopy)
         }
         e.mesh.material = canopy
       }
@@ -2236,7 +2536,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     const scene = sceneOf()
     if (!scene || !remote || reducedDetail.has(root)) return []
     const shade = Math.max(0, Math.min(2, Math.round(vehicleShading.value))) as 0 | 1 | 2
-    const wanted = [...new Set<0 | 1 | 2>([0, shade])].filter(tier => tier !== current)
+    const wanted = shade === current ? [] : [shade]
     if (!wanted.length) return []
     const displayed = entries.map(({ mesh }) => mesh.material), displayedTier = current
     const made: T.Mesh[] = [], seen = new Set<string>()
@@ -2318,15 +2618,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     // under load. A value the player set by hand is honoured as it is.
     let tier = Math.max(0, Math.min(3, Math.round(vehicleShading.value))) as ShadingTier
     far = paintFar(distance, remote, far)
-    if (remote) tier = far ? 0 : Math.min(tier, 2) as ShadingTier
-    // A reduced model (markReducedShowroomDetail) waits for its first distance in plain paint. A jet
-    // builds a gear pose's medium model from Jet.update, after the frame's detail callbacks, so its
-    // first refresh had no distance (0, not yet known remote) and dressed it in the closest tier:
-    // that frame built the tier's shader in play for a model 140 m away that then went straight
-    // back to plain (the 'Merged static surfaces showroom 2' stall on a Galaxy Z Fold8). A reduced
-    // model is only shown beyond the near distance, where plain paint applies anyway. Once placed
-    // it follows its distance as before; a model with no vehicle (a viewer) is never held.
-    if (!placed && owned && reducedDetail.has(root)) tier = 0
+    // Keep distant remote and reduced-detail models on the already-compiled showroom tier (<= 2,
+    // flakes off) when vehicleShading >= 1: scaleFadeFn already fades micro-patterns past ~15 m,
+    // avoiding compiling separate tier-0 plain palette/canopy/glass tail pipelines (#151).
+    if (remote) tier = Math.min(tier, 2) as ShadingTier
+    if (!placed && owned && reducedDetail.has(root)) tier = Math.min(tier, 2) as ShadingTier
     use(tier)
     if (tier === 0) faceForward(remote && far)
     const scene = sceneOf()
@@ -2355,9 +2651,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // A first build that fails leaves nothing behind: no detail callback or settings listener for a
   // vehicle whose caller never got the disposer (use() has already given back what it took).
   try { refresh() } catch (error) { for (const detachHalf of detachHalves) detachHalf(); detach(); unsubscribe(); throw error }
+  activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
   climbSets.set(root, climbStandIns)
   return () => {
+    activeShowroomRefreshes.delete(refresh)
     for (const detachHalf of detachHalves) detachHalf()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
@@ -2373,6 +2671,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     for (let tier = 1; tier < tiers.length; tier++) { drop(tiers[tier]); tiers[tier] = undefined }
     // Release this tier’s pooled packed materials before the owner releases its meshes.
     for (const m of new Set(tiers[0]?.values() ?? [])) if (releaseShared(m) || m.userData?.persistentPalette) built.delete(m)
+    for (const m of plainCanopyTaken) { built.delete(m); releaseShared(m) }
+    plainCanopyTaken.clear(); plainCanopies.clear()
     const live = new Set<T.Material>()
     root.traverse(o => { if (o instanceof T.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) live.add(m) })
     // The owner releases whatever is still attached; drop the tiers that are not.

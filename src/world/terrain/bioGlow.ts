@@ -30,6 +30,7 @@ import {
   Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, refract, renderGroup, sin, smoothstep, time, uniform, vec3, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
+import { resolvedQualityProfile } from '../../core/quality'
 import { crystalClarity, crystalDrift, crystalLight } from '../../../shared/previewParams'
 import { liquidDaylight } from '../water/daylight'
 import { waterBioPulse, waterBioWake, waterNightGlow } from '../water/params'
@@ -107,31 +108,56 @@ const REST = 0.3
  * swells of one organism are alike. `lag` (seconds) is how late this part of it hears the
  * swell, so light arrives at the root first and the tips after.
  */
-export function bioSwell(seed: N, lag: N | number = 0): N {
-  return Fn(() => {
-    const out = float(0.35).toVar()
-    // When water.bioPulse == 0, still(..., 0.35) returns 0.35: skip both hash1 and swell sin() calls.
-    If(bioPulseNode.greaterThan(0.001), () => {
-      const a = hash1(seed).toVar(), b = hash1(seed.add(0.371)).toVar()
-      const t = time.sub(lag).toVar()
-      const fast = sin(t.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
-      const slow = sin(t.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
-      const sw = fast.mul(0.6).add(slow.mul(0.4)).toVar()
-      const swH = float(0).toVar()
-      If(sw.greaterThan(0.2), () => {
-        If(sw.lessThan(0.92), () => { swH.assign(hermite(sw, 0.2, 1 / 0.72)) })
-          .Else(() => { swH.assign(1) })
-      })
-      out.assign(still(swH, 0.35))
+// Pure typed TSL helpers (zero closed-over uniforms) deduplicate bioSwell and swellTint across
+// polypGlow, mineralGlow, crystalGlow, and veinGlow (#151).
+const bioSwellEvalFn = Fn(([seed, lag, t, pulse]: [N, N, N, N]) => {
+  const out = float(0.35).toVar()
+  // When water.bioPulse == 0, still(..., 0.35) returns 0.35: skip both hash1 and swell sin() calls.
+  If(pulse.greaterThan(0.001), () => {
+    const a = hash1(seed).toVar()
+    const b = hash1(seed.add(0.371)).toVar()
+    const t0 = t.sub(lag).toVar()
+    const fast = sin(t0.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
+    const slow = sin(t0.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
+    const sw = fast.mul(0.6).add(slow.mul(0.4)).toVar()
+    const swH = float(0).toVar()
+    If(sw.greaterThan(0.2), () => {
+      If(sw.lessThan(0.92), () => { swH.assign(hermite(sw, 0.2, 1 / 0.72)) })
+        .Else(() => { swH.assign(1) })
     })
-    return out
-  })()
+    out.assign(mix(float(0.35), swH, min(pulse, float(1.5))))
+  })
+  return out
+}).setLayout({
+  name: 'bioSwellEval',
+  type: 'float',
+  inputs: [
+    { name: 'seed', type: 'float' },
+    { name: 'lag', type: 'float' },
+    { name: 't', type: 'float' },
+    { name: 'pulse', type: 'float' },
+  ],
+})
+
+const bioSwellTintFn = Fn(([color, swell]: [N, N]) =>
+  mix(color.mul(vec3(0.88, 0.97, 1.08)), color.mul(vec3(1.14, 1.0, 0.84)).add(vec3(0.05, 0.04, 0.02)), swell.mul(0.7)),
+).setLayout({
+  name: 'bioSwellTint',
+  type: 'vec3',
+  inputs: [
+    { name: 'color', type: 'vec3' },
+    { name: 'swell', type: 'float' },
+  ],
+})
+
+export function bioSwell(seed: N, lag: N | number = 0): N {
+  return bioSwellEvalFn(seed, float(lag), time, bioPulseNode)
 }
 /** Brightness for a swell: `REST` between swells, 1 at the peak. */
 const swellLevel = (swell: N): N => swell.mul(1 - REST).add(REST)
 /** Cool and deep at rest, warmer and paler at the peak of a swell. */
 export function swellTint(color: N, swell: N): N {
-  return mix(color.mul(vec3(0.88, 0.97, 1.08)), color.mul(vec3(1.14, 1.0, 0.84)).add(vec3(0.05, 0.04, 0.02)), swell.mul(0.7))
+  return bioSwellTintFn(color, swell)
 }
 /**
  * Stirred light inside one organism: a quick ripple running the way `along` (0..1) runs, each
@@ -532,61 +558,41 @@ export interface MineralInputs {
  * that stays hot; it surges on its own periods too.
  */
 export function mineralGlow(o: MineralInputs): N {
+  const mobile = resolvedQualityProfile() === 'mobile'
   return Fn(() => {
     const out = vec3(0).toVar()
     const m = o.mask.toVar()
     If(m.greaterThan(0.001), () => {
-      // Share hash1(o.organ) across primary and lagged crystal swells; skip all 4 sin() when bioPulseNode == 0.
       const organ = o.organ.toVar()
-      const a = float(0).toVar(), b = float(0).toVar()
-      const fa = float(0).toVar(), pa = float(0).toVar()
-      const fb = float(0).toVar(), pb = float(0).toVar()
-      const t0 = time.sub(o.along.mul(3)).toVar()
-      const rise = float(0.35).toVar()
-      If(bioPulseNode.greaterThan(0.001), () => {
-        a.assign(hash1(organ))
-        b.assign(hash1(organ.add(0.371)))
-        fa.assign(a.mul(0.09).add(0.09))
-        pa.assign(a.mul(TAU * 7))
-        fb.assign(b.mul(0.04).add(0.04))
-        pb.assign(b.mul(TAU * 11))
-        const sw = sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)).toVar()
-        const swH = float(0).toVar()
-        If(sw.greaterThan(0.2), () => {
-          If(sw.lessThan(0.92), () => { swH.assign(hermite(sw, 0.2, 1 / 0.72)) }).Else(() => { swH.assign(1) })
-        })
-        rise.assign(still(swH, 0.35))
-      })
+      const lag0 = o.along.mul(3).toVar()
+      const rise = bioSwellEvalFn(organ, lag0, time, bioPulseNode).toVar()
       const glowLevel = float(0).toVar()
       If(o.vent.lessThan(0.5), () => {
-        // Thin sheets where the noise crosses zero, a quarter of a metre in, plus a deeper sheet.
+        // Thin sheets where the noise crosses zero, a quarter of a metre in, plus a deeper sheet on desktop.
         const near = o.world.add(o.sight.mul(0.26))
         const nearN = abs(mx_noise_float(near.mul(vec3(1.7, 0.42, 1.7)))).toVar()
         const seam = float(0).toVar()
         If(nearN.lessThan(0.13), () => { seam.assign(fall(0.0, 0.13, nearN)) })
-        const deepAt = o.world.add(o.sight.mul(0.8)).mul(vec3(1.1, 0.34, 1.1))
-        const deepN = abs(mx_noise_float(deepAt)).toVar()
-        const deep = float(0).toVar()
-        If(deepN.lessThan(0.22), () => { deep.assign(fall(0.0, 0.22, deepN)) })
         const into = o.facing.clamp(0, 1).toVar()
         const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
         const charge = swellLevel(rise).toVar()
-        const deepTerm = float(0).toVar()
-        // Skip both lagged crystal swell sin() calls on the ~75% of crystal pixels outside the deep fracture sheet.
-        If(deep.greaterThan(0.001), () => {
-          const riseDeep = float(0.35).toVar()
-          If(bioPulseNode.greaterThan(0.001), () => {
-            const t1 = t0.sub(1.1).toVar()
-            const sw1 = sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)).toVar()
-            const swH1 = float(0).toVar()
-            If(sw1.greaterThan(0.2), () => {
-              If(sw1.lessThan(0.92), () => { swH1.assign(hermite(sw1, 0.2, 1 / 0.72)) }).Else(() => { swH1.assign(1) })
-            })
-            riseDeep.assign(still(swH1, 0.35))
+        if (mobile) {
+          // Mobile skips secondary deeper 3D Simplex noise + lagged swell branch while keeping
+          // primary glowing fracture seams and interior core brightness vivid (#151).
+          glowLevel.assign(seam.mul(0.85).add(core.mul(0.28)).mul(charge).add(0.03))
+        } else {
+          const deepAt = o.world.add(o.sight.mul(0.8)).mul(vec3(1.1, 0.34, 1.1))
+          const deepN = abs(mx_noise_float(deepAt)).toVar()
+          const deep = float(0).toVar()
+          If(deepN.lessThan(0.22), () => { deep.assign(fall(0.0, 0.22, deepN)) })
+          const deepTerm = float(0).toVar()
+          // Skip lagged crystal swell on the ~75% of crystal pixels outside the deep fracture sheet.
+          If(deep.greaterThan(0.001), () => {
+            const riseDeep = bioSwellEvalFn(organ, lag0.add(1.1), time, bioPulseNode)
+            deepTerm.assign(deep.mul(0.45).mul(swellLevel(riseDeep)))
           })
-          deepTerm.assign(deep.mul(0.45).mul(swellLevel(riseDeep)))
-        })
-        glowLevel.assign(seam.mul(0.75).add(core.mul(0.2)).mul(charge).add(deepTerm).add(0.03))
+          glowLevel.assign(seam.mul(0.75).add(core.mul(0.2)).mul(charge).add(deepTerm).add(0.03))
+        }
       }).Else(() => {
         const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
         const heat = unit(mx_noise_float(heatAt)).toVar()
@@ -827,6 +833,7 @@ export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N 
 }
 
 export function crystalGlow(o: CrystalInputs): N {
+  const mobile = resolvedQualityProfile() === 'mobile'
   return Fn(() => {
     const out = vec3(0).toVar()
     const m = o.mask.toVar()
@@ -838,50 +845,25 @@ export function crystalGlow(o: CrystalInputs): N {
       const seamN = abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7)))).toVar()
       const seam = float(0).toVar()
       If(seamN.lessThan(0.13), () => { seam.assign(fall(0.0, 0.13, seamN)) })
-      // The spire's own charge, as `mineralGlow` works it out; skip all 4 sin() when bioPulseNode == 0.
       const organ = o.organ.toVar()
-      const a = float(0).toVar(), b = float(0).toVar()
-      const fa = float(0).toVar(), pa = float(0).toVar()
-      const fb = float(0).toVar(), pb = float(0).toVar()
-      const t0 = time.sub(o.along.mul(3)).toVar()
-      const rise = float(0.35).toVar()
-      If(bioPulseNode.greaterThan(0.001), () => {
-        a.assign(hash1(organ))
-        b.assign(hash1(organ.add(0.371)))
-        fa.assign(a.mul(0.09).add(0.09))
-        pa.assign(a.mul(TAU * 7))
-        fb.assign(b.mul(0.04).add(0.04))
-        pb.assign(b.mul(TAU * 11))
-        const sw = sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)).toVar()
-        const swH = float(0).toVar()
-        If(sw.greaterThan(0.2), () => {
-          If(sw.lessThan(0.92), () => { swH.assign(hermite(sw, 0.2, 1 / 0.72)) }).Else(() => { swH.assign(1) })
-        })
-        rise.assign(still(swH, 0.35))
-      })
+      const lag0 = o.along.mul(3).toVar()
+      const rise = bioSwellEvalFn(organ, lag0, time, bioPulseNode).toVar()
       const charge = swellLevel(rise).toVar()
-      // The deeper sheet and the waves behind the veins: near the eye only.
+      // The deeper sheet (desktop) and the waves behind the veins: near the eye only.
       const deepLight = float(0).toVar()
       const surge = float(0.5).toVar()
       const near = o.near.toVar()
       If(near.greaterThan(0.001), () => {
         const deepAt = o.world.add(ray.mul(CRYSTAL.waveDepth)).toVar()
-        const deepN = abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1)))).toVar()
-        const deep = float(0).toVar()
-        If(deepN.lessThan(0.22), () => { deep.assign(fall(0.0, 0.22, deepN)) })
-        If(deep.greaterThan(0.001), () => {
-          const riseDeep = float(0.35).toVar()
-          If(bioPulseNode.greaterThan(0.001), () => {
-            const t1 = t0.sub(1.1).toVar()
-            const sw1 = sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)).toVar()
-            const swH1 = float(0).toVar()
-            If(sw1.greaterThan(0.2), () => {
-              If(sw1.lessThan(0.92), () => { swH1.assign(hermite(sw1, 0.2, 1 / 0.72)) }).Else(() => { swH1.assign(1) })
-            })
-            riseDeep.assign(still(swH1, 0.35))
+        if (!mobile) {
+          const deepN = abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1)))).toVar()
+          const deep = float(0).toVar()
+          If(deepN.lessThan(0.22), () => { deep.assign(fall(0.0, 0.22, deepN)) })
+          If(deep.greaterThan(0.001), () => {
+            const riseDeep = bioSwellEvalFn(organ, lag0.add(1.1), time, bioPulseNode)
+            deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
           })
-          deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
-        })
+        }
         // surge only multiplies seam: skip wave sin() on the ~75% of near crystal pixels outside the vein sheet.
         If(seam.greaterThan(0.001), () => {
           const wave = unit(sin(deepAt.y.mul(1.15).add(deepAt.x.add(deepAt.z).mul(0.5)).sub(climbed.mul(2.1)).add(organ.mul(TAU)))).toVar()
@@ -891,7 +873,9 @@ export function crystalGlow(o: CrystalInputs): N {
       const into = o.facing.clamp(0, 1).toVar()
       const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
       const g = float(1).sub(into).toVar()
-      const level = seam.mul(0.75).mul(surge.mul(0.9).add(0.55)).add(core.mul(0.2)).add(g.mul(g).mul(0.1)).mul(charge).add(deepLight).add(0.03)
+      const level = mobile
+        ? seam.mul(0.85).mul(surge.mul(0.9).add(0.55)).add(core.mul(0.28)).add(g.mul(g).mul(0.1)).mul(charge).add(0.03)
+        : seam.mul(0.75).mul(surge.mul(0.9).add(0.55)).add(core.mul(0.2)).add(g.mul(g).mul(0.1)).mul(charge).add(deepLight).add(0.03)
       const bloom = nightBloomNode.add(float(1).sub(nightVisNode).mul(CRYSTAL.dayLift))
       out.assign(swellTint(o.color, rise).mul(m).mul(level).mul(crystalLightNode).mul(bloom))
     })

@@ -19,14 +19,14 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, normalView, normalWorld, normalWorldGeometry, positionGeometry,
+  Fn, If, Loop, abs, attribute, cameraPosition, cos, float, instanceIndex, max, min, mix, modelPosition, renderGroup, uniformArray, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionGeometry,
   positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { qualityLevel } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { applyCurve, batchCurvePivot, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -37,17 +37,35 @@ import { CRYSTAL, crystalGlow, crystalOpacityNode, mineralGlow, polypGlow, wakeF
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
-import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
+import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicCollider, type BenthicLayout } from './benthic'
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
 import { shaftContact, type ShaftForce } from './seaShaft'
-import { seaWake, wakeNode } from './seaWake'
+import { seaWake, wakeCoverNode, wakeNode } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
-import { crystalTranslucency, scenerySpringPhysics, waterPlantWake } from '../../../shared/previewParams'
+import { crystalTranslucency, scenerySpringPhysics, waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { SpringFlora, type FloraWheels } from './springFlora'
+import { chainShape, plantChain, plantChainContact, type ChainShape } from './plantChain'
+import { curveOntoSpring } from './mushroomBendNode'
 import { defineParam } from '../../../shared/params'
 
 const PATCHES = 8
+/** Spatial-bucket collider streaming radii around player (px, pz), matching Trees/SeabedLife (#151, #445). */
+const STREAM_ACTIVATE_R = 120
+const STREAM_ACTIVATE_R_SQ = STREAM_ACTIVATE_R * STREAM_ACTIVATE_R
+const STREAM_PRUNE_R = 145
+const STREAM_PRUNE_R_SQ = STREAM_PRUNE_R * STREAM_PRUNE_R
+const STREAM_SYNC_STEP = 12
+
+interface HeldCollider {
+  collider: RAPIER.Collider
+  x: number
+  y: number
+  z: number
+  wx: number
+  wz: number
+}
 /** The families the reef draws. */
 type DrawnFamily = Exclude<ReefFamily, 'fungal'>
 /** What a patch is drawn in: a family's material, or the translucent crystal's (#314). */
@@ -62,6 +80,7 @@ type DrawnIn = DrawnFamily | 'crystal'
 export const CRYSTAL_RENDER_ORDER = -1
 /** Share of the non-solid growth drawn at each graphics level. Solid formations always draw. */
 const QUALITY_DENSITY = [0, 0.35, 0.65, 0.85, 1.0, 1.0] as const
+const MOBILE_QUALITY_DENSITY = [0, 0.25, 0.45, 0.60, 0.80, 0.85] as const
 
 /** Polyps to a metre of coral. */
 const POLYP_DENSITY = 7.5
@@ -80,7 +99,7 @@ export const reefStaghornSupple = defineParam({ id: 'water.reefStaghornSupple', 
  * the form, and slows it (seaShaft.ts `shaftContact`, which never lifts, holds or speeds one up).
  * 0 is the reef as shipped: a drag alone (water.reefBrushDrag).
  */
-export const reefSpring = defineParam({ id: 'water.reefSpring', label: 'Soft reef: springs back against a vehicle (preview)', group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05 })
+export const reefSpring = defineParam({ id: 'water.reefSpring', label: 'Soft reef: springs back against a vehicle (preview)', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const reefBrushDrag = defineParam({ id: 'water.reefBrushDrag', label: 'Soft reef: drag on a vehicle brushing through', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
 /** How supple a soft kind is: 1 bends like an anemone's arms, 0 not at all. */
@@ -102,21 +121,65 @@ const reefFirmness = (kind: number): number =>
   kind === REEF_KIND.staghornCoral ? 1 : kind === REEF_KIND.fanCoral ? 0.75 : 0.55
 
 /** What one draw of the polyp material is told about its kind (`onObjectUpdate`). */
-interface ReefFlex { kind: number; invTop: number; v: THREE.Vector4 }
+interface ReefFlex {
+  kind: number; invTop: number; v: THREE.Vector4; chained: boolean
+  /** The patch's number, for its forms' keys in the chain slots. */
+  patch?: number
+  /** A chained form's neck at unit size (plantChain.ts): it bends below it, the rest rides its tangent. */
+  neck?: number
+}
 const NO_FLEX = new THREE.Vector4(0, 0, 0, 0)
-/** (bend, 1 / the shape's top, sway, 0) for a soft patch; all zero for anything stony. */
+/**
+ * (bend, 1 / the shape's top, sway, neck) for a soft patch; all zero for anything stony. The neck,
+ * a chained form's at unit size, is 0 for a form that is not chained.
+ * A chained patch (issue 710) is bent by its springs through its instances, not by the wake.
+ */
 function reefFlexOf(object: THREE.Object3D | undefined): THREE.Vector4 {
   const f = object?.userData.reefFlex as ReefFlex | undefined
   if (!f) return NO_FLEX
   // The preview off (water.plantWake): the soft reef stands still.
   const supple = waterPlantWake.value > 0 ? Math.max(0, Math.min(1.5, suppleOf(f.kind))) : 0
-  const bend = Math.max(0, Math.min(2, reefBend.value)) * supple
+  const bend = f.chained ? 0 : Math.max(0, Math.min(2, reefBend.value)) * supple
   const sway = Math.max(0, Math.min(3, reefSway.value)) * supple
-  return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, 0)
+  return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, f.chained ? Math.max(0.05, f.neck ?? 1) : 0)
+}
+
+/**
+ * The soft reef forms bent on their springs right now (issue 710), for the shader: (lean x, lean z,
+ * neck in metres, key), the key a patch's number times 4096 plus the instance's slot, -1 when free.
+ * A handful are bent at once (a body only near a vehicle); a form past the sixteenth bent at the
+ * same moment is drawn upright while its colliders bend. Uniforms, not the instance matrix: a
+ * further read of that pushed the reef's shared stone shader past WebGPU's 16 vertex inputs.
+ */
+const CHAIN_SLOTS = 16
+const chainSlots = Array.from({ length: CHAIN_SLOTS }, () => new THREE.Vector4(0, 0, 0, -1))
+const chainSlotOf = new Map<number, number>()
+const chainSlotsU = (uniformArray(chainSlots, 'vec4') as N).setGroup(renderGroup)
+/** Publish a form's lean for its key, or free its slot when it stands upright. */
+function setChainLean(key: number, x: number, z: number, neck: number): void {
+  let slot = chainSlotOf.get(key)
+  if (!(x * x + z * z > 1e-10) || !Number.isFinite(x + z + neck)) {
+    if (slot !== undefined) { chainSlots[slot].set(0, 0, 0, -1); chainSlotOf.delete(key) }
+    return
+  }
+  if (slot === undefined) {
+    slot = chainSlots.findIndex(v => v.w < 0)
+    if (slot < 0) return
+    chainSlotOf.set(key, slot)
+  }
+  chainSlots[slot].set(x, z, neck, key)
+}
+function clearChainLeans(): void {
+  for (const v of chainSlots) v.set(0, 0, 0, -1)
+  chainSlotOf.clear()
 }
 
 /** A soft form a vehicle can brush, for the drag. */
-interface SoftForm { mesh: THREE.InstancedMesh; slot: number; x: number; y: number; z: number; height: number; reach: number; firm: number }
+interface SoftForm {
+  mesh: THREE.InstancedMesh; slot: number; x: number; y: number; z: number; height: number; reach: number; firm: number
+  /** Its chain is solid (issue 710): the vehicle meets its colliders and needs no drag here. */
+  solid: boolean
+}
 
 /**
  * The flex for the polyp material's vertices (issue 465). Three has placed the vertex by its
@@ -126,12 +189,36 @@ interface SoftForm { mesh: THREE.InstancedMesh; slot: number; x: number; y: numb
  * it moves: the root stays planted, the tips go furthest. A push far above or below the form
  * leaves it alone. Stony kinds get zero from their object uniform and skip all of it.
  */
-function reefFlexNode(flex: N): N {
+function reefFlexNode(flex: N, patch: N): N {
   const foot = batchCurvePivot('instance') as N
   return Fn((_: unknown[], builder: N) => {
     const p = positionLocal.toVar()
-    If(flex.x.add(flex.z).greaterThan(0), () => {
+    If(flex.x.add(flex.z).add(flex.w).greaterThan(0), () => {
       const share = positionGeometry.y.mul(flex.y).clamp(0, 1).toVar()
+      // A chained form (issue 710): its spring's tilt is in the instance. Swing each section onto
+      // the spring's curve, as the colliders are posed, before the current's sway goes on top.
+      // Below the neck it is on the curve; above it, rigid on the neck's tangent (t held at 1).
+      // The stone shader builds its own normal from normalLocal, so it is left alone here.
+      // A chained form bent on its spring (issue 710): its lean is in the slots, under its key.
+      // Below the neck it is on the curve; above it, rigid on the neck's tangent (t held at 1).
+      If(flex.w.greaterThan(0.001), () => {
+        const key = patch.mul(4096).add(float(instanceIndex)).toVar()
+        const found = vec4(0, 0, 0, -1).toVar()
+        Loop(CHAIN_SLOTS, ({ i }: { i: N }) => {
+          const slot = chainSlotsU.element(i)
+          If(slot.w.equal(key), () => { found.assign(slot) })
+        })
+        If(found.z.greaterThan(0), () => {
+          const angle = found.xy.length().toVar()
+          const dir = found.xy.div(max(angle, 1e-6)).toVar()
+          // The neck's tip direction, at the instance's height scale (neck metres over unit neck).
+          const column = vec3(dir.x.mul(sin(angle)), cos(angle), dir.y.mul(sin(angle))).mul(found.z.div(flex.w))
+          // The root is `foot`, the node this stage already reads, less the patch's own wrap shift (a
+          // uniform): any further read of the instance matrix set up vertex inputs of its own, and in
+          // this crowded shader that drew black and white blocks on every coral.
+          curveOntoSpring(p, positionGeometry.y.div(flex.w).clamp(0, 1), flex.w, true, { column, root: foot.sub(modelPosition), tilted: false })
+        })
+      })
       If(share.greaterThan(0.001), () => {
         const above = max(p.y.sub(foot.y), 0).toVar()
         // Height above the foot over share of the height is the drawn form's whole height.
@@ -159,10 +246,11 @@ function reefFlexNode(flex: N): N {
         const drop = off.dot(off).div(max(above, 0.3).mul(2)).min(above.mul(0.5)).toVar()
         // Under a hull the form bows to its keel instead of standing through it (issue 533,
         // keelBend.ts): an anemone's arms or a fan lie down beneath a truck and rise behind it.
-        If(keelUniform.x.greaterThan(0.001).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
+        // A chained form never: it stands in the hull's way and bends on its own joints instead.
+        If(flex.w.lessThan(0.001).and(keelUniform.x.greaterThan(0.001)).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
           const asideNow = off.length().toVar()
           const standing = above.sub(drop).toVar()
-          const bow = keelBowNode(vec4(wake.xy.mul(reach), wake.z, wake.w), foot.y, above, asideNow, standing).toVar()
+          const bow = keelBowNode(vec4(wake.xy.mul(reach), wake.z, wake.w), foot.y, above, asideNow, standing, wakeCoverNode(foot.xz)).toVar()
           If(bow.y.lessThan(standing.sub(1e-4)), () => {
             const dir = vec2(wake.xy.normalize()).toVar()
             If(asideNow.greaterThan(1e-4), () => { dir.assign(off.div(asideNow)) })
@@ -262,19 +350,20 @@ fn stoneBodyRoughF16(
 const stonePaintSiltF16 = wgslFn(`
 fn stonePaintSiltF16(baseIn: vec3<f32>, bodyIn: vec3<f32>, siltIn: f32, gritIn: f32) -> vec3<f32> {
   let bCol = vec3<f16>(baseIn);
-  var out = bCol * vec3<f16>(bodyIn);
+  var result = bCol * vec3<f16>(bodyIn);
   let s = f16(siltIn);
   if (s > 0.001h) {
     let lum = dot(bCol, vec3<f16>(0.3h, 0.55h, 0.15h));
     let pale = vec3<f16>(1.5h, 1.46h, 1.3h);
-    out = mix(out, mix(bCol, vec3<f16>(lum), 0.6h) * pale * (f16(gritIn) * 0.1h + 1.0h), s);
+    result = mix(result, mix(bCol, vec3<f16>(lum), 0.6h) * pale * (f16(gritIn) * 0.1h + 1.0h), s);
   }
-  return vec3<f32>(out);
+  return vec3<f32>(result);
 }
 `)
 
 export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const scale = opt.scale ?? 1, relief = opt.relief ?? 1, bedding = opt.bedding ?? 1, siltShare = opt.silt ?? 1
+  const mobileStone = resolvedQualityProfile() === 'mobile'
   const q: N = at.mul(scale).toVar()
   const aDx: N = at.dFdx().toVar(), aDy: N = at.dFdy().toVar()
   const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale).toVar()
@@ -316,10 +405,12 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
         const wGrit = resolved(6.5).toVar()
         If(wGrit.greaterThan(0.001), () => {
           out.z.assign(mx_noise_float(q.mul(6.5)).mul(wGrit))
-          const wSand = resolved(21).toVar()
-          If(wSand.greaterThan(0.001), () => {
-            out.w.assign(mx_noise_float(q.mul(21)).mul(wSand))
-          })
+          if (!mobileStone) {
+            const wSand = resolved(21).toVar()
+            If(wSand.greaterThan(0.001), () => {
+              out.w.assign(mx_noise_float(q.mul(21)).mul(wSand))
+            })
+          }
         })
       })
     })
@@ -328,7 +419,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const lump: N = fineNoise.x
   const pit: N = fineNoise.y
   const grit: N = fineNoise.z
-  const sand: N = fineNoise.w
+  const sand: N = mobileStone ? float(0) : fineNoise.w
   // Guard all 5 bedding sin() calls and parting smoothsteps behind bedSeen > 0.001 so distant
   // reef, cobble, arch, and cave pixels skip them (derivatives above run unconditionally).
   const bedData: N = hasBedding ? Fn(() => {
@@ -375,8 +466,10 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.
   // Some beds are finely laminated and some are massive; each fades out toward its partings.
-  // Skip both sin() evaluations once beds or laminae fall below a pixel (~10 m away).
-  const laminae: N = hasBedding ? Fn(() => {
+  // Skip both sin() evaluations once beds or laminae fall below a pixel (~10 m away);
+  // omit sub-pixel laminae on mobile to shrink fragment WGSL and register pressure.
+  const hasLaminae = hasBedding && !mobileStone
+  const laminae: N = hasLaminae ? Fn(() => {
     const out = float(0).toVar()
     If(bedSeen.greaterThan(0.001), () => {
       const w = bedSeen.mul(resolved(9)).toVar()
@@ -406,8 +499,8 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     const upAO: N = smoothstep(-1.0, 0.1, up).mul(0.24).add(0.76)
     const shade: N = float(1)
       .add(hasBedding ? tone.sub(0.5).mul(0.42).mul(bedSeen) : float(0))
-      .add(hasBedding ? laminae.mul(0.04) : float(0))
-      .add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
+      .add(hasLaminae ? laminae.mul(0.04) : float(0))
+      .add(lump.mul(0.12)).add(grit.mul(0.08)).add(mobileStone ? float(0) : sand.mul(0.05))
       // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
       .mul(hasBedding ? float(1).sub(parting.mul(0.6)) : float(1)).mul(float(1).sub(pit.mul(0.17)))
       .mul(bedFootAO)
@@ -448,9 +541,12 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   // Metres of relief: proud beds, lumps and grain, pressed-in pits, and silt filling the
   // finest grain.
   const reliefScale = typeof relief === 'number' && typeof scale === 'number' ? relief / scale : float(relief).div(scale)
-  const height: N = nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004))
-    .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
-    .sub(pit.mul(0.022)).mul(reliefScale).toVar()
+  const rawHeight: N = hasLaminae
+    ? nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004)).add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
+    : mobileStone
+      ? nose.mul(0.06).mul(bedSeen).add(lump.mul(0.03)).add(grit.mul(0.012))
+      : nose.mul(0.06).mul(bedSeen).add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
+  const height: N = rawHeight.sub(pit.mul(0.022)).mul(reliefScale).toVar()
   const normal = (weight: N = 1): N => Fn(() => {
     // The relief's shared values (the noise octaves, the beds, the laminae) are first written at
     // the top of the shader by the colour's `anchor`. In PostChain's normals pre-pass the colour is
@@ -458,7 +554,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     // laminae's branches and wrote the four noise octaves there, twice, and once more at the top.
     // There the height reads them at the top first: zero times them, plus the height, is the
     // height. Every other pass builds the height as before.
-    const relief: N = fineNoise.x.add(bedData.x).add(laminae).mul(0).add(height)
+    const relief: N = (hasLaminae ? fineNoise.x.add(bedData.x).add(laminae) : fineNoise.x.add(bedData.x)).mul(0).add(height)
     const dH = skipInNormalsPrePass(vec2(height.dFdx(), height.dFdy()), vec2(relief.dFdx(), relief.dFdy())).mul(weight).toVar()
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
@@ -474,7 +570,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     })
     return out
   })()
-  const anchor: N = fineNoise.x.add(bedData.x).add(laminae).add(patina).add(silt).add(height).mul(0)
+  const anchor: N = (hasLaminae ? fineNoise.x.add(bedData.x).add(laminae) : fineNoise.x.add(bedData.x)).add(patina).add(silt).add(height).add(bodyRough.w).mul(0)
   return { gain, paint, roughness, normal, anchor }
 }
 
@@ -553,6 +649,7 @@ export function createOpaqueStoneMaterial(opts: {
 } = {}): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   mat.name = opts.name ?? 'benthic-stone'
+  mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.84)
   const stoneU = uniform(new THREE.Vector4(opts.scale ?? 1, opts.relief ?? 1, opts.bedding ?? 1, opts.silt ?? 1))
   const modeU = uniform(new THREE.Vector4(opts.isPolyp ?? 0, opts.roughBias ?? 0, opts.cobbleVariety ?? 0, 0))
@@ -562,8 +659,9 @@ export function createOpaqueStoneMaterial(opts: {
   // Soft growth flexes (issue 465): one object uniform, so rock, stony coral, cobbles and soft
   // coral patches all share one material pipeline (stony/rock/cobble get NO_FLEX = 0 and skip it).
   const flex = (uniform(new THREE.Vector4()) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => reefFlexOf(object))
-  mat.positionNode = reefFlexNode(flex)
-  Object.assign(mat, { stationaryPositionHistory: flex.x.add(flex.z).greaterThan(0) })
+  const patch = (uniform(-1) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.reefFlex as ReefFlex | undefined)?.patch ?? -1)
+  mat.positionNode = reefFlexNode(flex, patch)
+  Object.assign(mat, { stationaryPositionHistory: flex.x.add(flex.z).add(flex.w).greaterThan(0) })
   const viewDist = positionView.length().toVar()
   const vReefVert = vec3(
     float(1).sub(smoothstep(35, 75, viewDist)),
@@ -573,12 +671,19 @@ export function createOpaqueStoneMaterial(opts: {
   const fineMottleW = vReefVert.x
   const colony = vReefVert.y
   const flare = vReefVert.z
-  const mottleFn = Fn(([pos, w]: [N, N]) => {
-    const fine = float(0).toVar()
-    If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(pos.mul(6.5)).mul(0.07).mul(w)) })
-    return mx_noise_float(pos.mul(1.7)).mul(0.16).add(fine).add(1)
-  }, { pos: 'vec3', w: 'float', return: 'float' })
-  const makeMottle = () => mottleFn(positionLocal, fineMottleW)
+  const mobileStone = resolvedQualityProfile() === 'mobile'
+  const makeMottle = (() => {
+    if (mobileStone) {
+      const fn = Fn(([pos]: [N]) => mx_noise_float(pos.mul(1.7)).mul(0.16).add(1), { pos: 'vec3', return: 'float' })
+      return () => fn(positionLocal)
+    }
+    const fn = Fn(([pos, w]: [N, N]) => {
+      const fine = float(0).toVar()
+      If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(pos.mul(6.5)).mul(0.07).mul(w)) })
+      return mx_noise_float(pos.mul(1.7)).mul(0.16).add(fine).add(1)
+    }, { pos: 'vec3', w: 'float', return: 'float' })
+    return () => fn(positionLocal, fineMottleW)
+  })()
   const tint = attribute('color', 'vec3')
   const surf = attribute('surf', 'vec2')
   const bio = attribute('bio', 'vec4')
@@ -615,7 +720,9 @@ export function createOpaqueStoneMaterial(opts: {
   mat.normalNode = stone.normal(bare)
   const glow = surf.x
   const sight = positionWorld.sub(cameraPosition).normalize().toVar()
-  const facing = normalView.dot(positionViewDirection).toVar()
+  // Use geometric view normal here so emissive mineral core glow does not force Three.js to
+  // re-emit the entire stone.normal() dFdx/dFdy Mikkelsen block inside the emissive branch (#151).
+  const facing = normalViewGeometry.dot(positionViewDirection).toVar()
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     If(glow.greaterThan(0.001), () => {
@@ -643,6 +750,10 @@ export class BenthicReef implements System {
   private soft: SoftForm[][] = []
   private softCount = 0
   private readonly softReach = new Map<number, number>()
+  /** The soft reef on jointed springs (issue 710), when `world.plantChain` and spring physics are on. */
+  private springs?: SpringFlora
+  /** Each soft kind's chain, cut once from its drawn shape. */
+  private readonly chains = new Map<number, ChainShape>()
   private readonly probe = { x: 0, y: 0, z: 0 }
   private readonly dragImpulse = { x: 0, y: 0, z: 0 }
   private readonly springForce: ShaftForce = { x: 0, y: 0, z: 0 }
@@ -701,15 +812,24 @@ export class BenthicReef implements System {
   private lastCullMargin = NaN
   private cullDirty = true
   private readonly unregisterPrePassSkip: () => void
-  private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
+  private colliders: HeldCollider[] = []
+  private colliderSpecs: readonly BenthicCollider[] = []
+  private colliderBuckets: (number[] | undefined)[] = []
+  private activeStreamed = new Map<number, HeldCollider[]>()
+  private scaledBuf = new Float32Array(256)
   private syncX = NaN
   private syncZ = NaN
+  private lastSyncX = NaN
+  private lastSyncZ = NaN
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
+  private chimneyContact = false
   private activeQuality = -1
+  private activeMobile = false
   private drawDistance = 260
   private requestedDrawDistance = 260
+  private warmMeshes: THREE.InstancedMesh[] = []
   count = 0
 
   constructor(
@@ -717,6 +837,8 @@ export class BenthicReef implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly streamColliders = false,
+    deferInitialRebuild = false,
   ) {
     this.group.name = 'benthic-reef'
     this.group.matrixAutoUpdate = false
@@ -725,20 +847,26 @@ export class BenthicReef implements System {
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     // Pack fine-mottle fade, colony phase, and wake flare into one vec3 varying to stay well under WebGPU's 16-varying limit.
+    const mobileCrystal = resolvedQualityProfile() === 'mobile'
     const viewDist = positionView.length().toVar()
-    const vReefVert = vec3(
-      float(1).sub(smoothstep(35, 75, viewDist)),
-      float(instanceIndex).mul(0.6180339887).fract(),
-      wakeFlare(positionWorld),
-    ).toVarying('vReefVert')
-    const fineMottleW = vReefVert.x
-    const colony = vReefVert.y
-    const makeMottle = () => Fn(() => {
-      const fine = float(0).toVar()
-      const w = fineMottleW.toVar()
-      If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
-      return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
-    })()
+    // Crystals do not react to wakeFlare; pack only the fields crystalMaterial actually reads
+    // (colony + crystalNear on mobile; plus fineMottleW on desktop) to drop dead wakeFlare VS WGSL (#151).
+    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist))
+    const colonyExpr = float(instanceIndex).mul(0.6180339887).fract()
+    const vCrystalVert: N = mobileCrystal
+      ? vec2(colonyExpr, crystalNear).toVarying('vCrystalVert')
+      : vec3(float(1).sub(smoothstep(35, 75, viewDist)), colonyExpr, crystalNear).toVarying('vCrystalVert')
+    const fineMottleW = mobileCrystal ? float(0) : vCrystalVert.x
+    const colony = mobileCrystal ? vCrystalVert.x : vCrystalVert.y
+    const crystalNearV = mobileCrystal ? vCrystalVert.y : vCrystalVert.z
+    const makeMottle = mobileCrystal
+      ? () => mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(1)
+      : () => Fn(() => {
+        const fine = float(0).toVar()
+        const w = fineMottleW.toVar()
+        If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
+        return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
+      })()
 
 
     // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
@@ -750,17 +878,77 @@ export class BenthicReef implements System {
     const glow = surf.x
     const sight = positionWorld.sub(cameraPosition).normalize().toVar()
     const facing = normalView.dot(positionViewDirection).toVar()
-    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
     this.crystalMaterial.name = 'benthic-crystal'
+    this.crystalMaterial.userData.leanFog = 'underwater'
     this.crystalMaterial.colorNode = vec3(makeMottle())
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,
-      along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
+      along: bio.x, organ: bio.z.add(colony), facing, near: crystalNearV,
     })
-    this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
+    this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNearV })
     applyCurve(this.crystalMaterial, 'instance')
     scene.add(this.group)
+    if (deferInitialRebuild) {
+      this.group.visible = false
+    } else {
+      this.rebuild()
+    }
+  }
+
+  /** Overlap the deferred reef layout & patch population with entry shader compilation (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (this.built) return
     this.rebuild()
+    if (this.streamColliders && Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
+      this.syncColliders(this.lastSyncX, this.lastSyncZ)
+    }
+    await yieldFrame('Benthic reef')
+  }
+
+  private clearWarmMeshes(): void {
+    for (const mesh of this.warmMeshes) {
+      this.group.remove(mesh)
+      mesh.geometry.dispose()
+      mesh.dispose()
+      retire(mesh)
+    }
+    this.warmMeshes = []
+  }
+
+  /** Build 1-triangle placeholder InstancedMeshes with exact reef vertex layouts for async precompile while deferred. */
+  private ensureWarmMeshes(): readonly THREE.InstancedMesh[] {
+    if (this.warmMeshes.length > 0) return this.warmMeshes
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
+    const makeWarm = (material: THREE.MeshStandardNodeMaterial, name: string, flexKind?: number, renderOrder?: number): THREE.InstancedMesh => {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3))
+      g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 1, 0, 1]), 2))
+      g.setAttribute('bio', new THREE.BufferAttribute(new Float32Array(12), 4))
+      g.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+      const mesh = new THREE.InstancedMesh(g, material, 1)
+      mesh.setMatrixAt(0, new THREE.Matrix4())
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1))
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      mesh.castShadow = false
+      mesh.receiveShadow = receiveShadow
+      mesh.visible = false
+      mesh.name = name
+      if (flexKind !== undefined) mesh.userData.reefFlex = { kind: flexKind, invTop: 1, v: new THREE.Vector4(), chained: false }
+      if (renderOrder !== undefined) mesh.renderOrder = renderOrder
+      this.group.add(mesh)
+      return mesh
+    }
+    this.warmMeshes = [
+      makeWarm(this.rockMaterial, 'benthic-rock'),
+      makeWarm(this.polypMaterial, 'benthic-coral', 0),
+    ]
+    if (crystalTranslucency.value > 0) {
+      this.warmMeshes.push(makeWarm(this.crystalMaterial, 'benthic-crystal', undefined, CRYSTAL_RENDER_ORDER))
+    }
+    return this.warmMeshes
   }
 
   setDrawDistance(metres: number): void {
@@ -815,6 +1003,15 @@ export class BenthicReef implements System {
   }
 
   /** How far out from its axis a soft kind's growth reaches at unit girth, from its drawn shape. */
+  private chainFor(kind: number): ChainShape {
+    let c = this.chains.get(kind)
+    if (!c) {
+      const shape = this.shapeFor(kind)
+      this.chains.set(kind, (c = chainShape(shape.position, shape.top)))
+    }
+    return c
+  }
+
   private reachOf(kind: number): number {
     let r = this.softReach.get(kind)
     if (r === undefined) {
@@ -829,6 +1026,10 @@ export class BenthicReef implements System {
   }
 
   private clear(): void {
+    this.clearWarmMeshes()
+    this.springs?.dispose()
+    this.springs = undefined
+    clearChainLeans()
     this.soft = []
     this.softCount = 0
     for (const p of this.patches) {
@@ -844,11 +1045,42 @@ export class BenthicReef implements System {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.colliders = []
+    this.activeStreamed.clear()
+    this.colliderSpecs = []
+    this.colliderBuckets = []
     this.layout = null
-    this.syncX = NaN
-    this.syncZ = NaN
+    this.syncX = this.streamColliders ? Infinity : NaN
+    this.syncZ = this.streamColliders ? Infinity : NaN
     this.cullDirty = true
     this.count = 0
+  }
+
+  /** Instantiate Rapier convex hull or chimney shell collider(s) for one BenthicCollider spec at (wx, wz). */
+  private createSpecColliders(c: BenthicCollider, wx: number, wz: number, out: HeldCollider[]): void {
+    const half = c.yaw / 2
+    const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
+    const shape = this.shapeFor(c.kind)
+    const shell = this.chimneyContact ? shape.chimneyContact : undefined
+    const hulls = shell ? [shell.vertices] : shape.hulls
+    for (const hull of hulls) {
+      const len = hull.length
+      if (len > this.scaledBuf.length) this.scaledBuf = new Float32Array(len)
+      for (let k = 0; k < len; k += 3) {
+        this.scaledBuf[k] = hull[k] * c.girth
+        this.scaledBuf[k + 1] = hull[k + 1] * c.scale
+        this.scaledBuf[k + 2] = hull[k + 2] * c.girth
+      }
+      const vertices = this.scaledBuf.subarray(0, len)
+      const desc = shell
+        ? RAPIER.ColliderDesc.trimesh(vertices, shell.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        : RAPIER.ColliderDesc.convexHull(vertices)
+      if (!desc) continue
+      desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        .setFriction(0.6)
+        .setRotation(rotation)
+        .setTranslation(wx, c.y, wz)
+      out.push({ collider: this.world.createCollider(desc), x: c.x, y: c.y, z: c.z, wx, wz })
+    }
   }
 
   /**
@@ -867,7 +1099,9 @@ export class BenthicReef implements System {
     this.clear()
     this.brushEnabled = scenerySpringPhysics.value > 0
     this.translucent = crystalTranslucency.value > 0
+    this.chimneyContact = waterChimneyContact.value > 0
     this.softReach.clear()
+    this.chains.clear()
     const data = this.sampler.data
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
@@ -894,6 +1128,7 @@ export class BenthicReef implements System {
 
     const half = data.size / 2
     const cell = data.size / PATCHES
+    if (this.brushEnabled && plantChainContact.value > 0) this.springs = new SpringFlora(this.world, data.size)
     this.soft = Array.from({ length: PATCHES * PATCHES }, () => [])
     const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * BENTHIC_KIND_COUNT }, () => [])
     for (let i = 0; i < fullTotal; i++) {
@@ -928,7 +1163,10 @@ export class BenthicReef implements System {
       const mesh = new THREE.InstancedMesh(split ? this.halfFor(kindIdx, ROCK_HALF) : this.geometryFor(kindIdx), this.materials[family], list.length)
       const softKind = benthicSoft(kindIdx)
       if (softKind) {
-        const flex: ReefFlex = { kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4() }
+        const flex: ReefFlex = {
+          kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4(),
+          chained: !!this.springs, neck: this.springs ? this.chainFor(kindIdx).neck : undefined, patch: this.patches.length,
+        }
         mesh.userData.reefFlex = flex
       }
       const softList = this.soft[Math.floor(b / BENTHIC_KIND_COUNT)]
@@ -946,7 +1184,22 @@ export class BenthicReef implements System {
         m.compose(p.set(x, y, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(slot, m)
         if (softKind && this.brushEnabled) {
-          softList.push({ mesh, slot, x, y, z, height: this.shapeFor(kindIdx).top * s, reach: this.reachOf(kindIdx) * girth, firm: reefFirmness(kindIdx) })
+          const reach = this.reachOf(kindIdx) * girth
+          let solid = false
+          if (this.springs) {
+            // Issue 710: the form on jointed springs, cut from its own drawn shape. It has a body
+            // only while a vehicle is within its reach and a hull's length or so.
+            const chain = plantChain(this.chainFor(kindIdx), girth, s, yaw)
+            const key = this.patches.length * 4096 + slot
+            solid = !chain.soft
+            this.springs.register({
+              x, y, z, yaw, radius: reach + chain.height * 0.25, chain, wake: reach + 16,
+              visible: () => slot < mesh.count, shapes: () => [],
+              // The instance stays as placed; the shader bends it from its lean (setChainLean).
+              draw: (_tilt, lean) => setChainLean(key, lean?.x ?? 0, lean?.z ?? 0, chain.neck),
+            })
+          }
+          softList.push({ mesh, slot, x, y, z, height: this.shapeFor(kindIdx).top * s, reach, firm: reefFirmness(kindIdx), solid })
           this.softCount++
         }
         const shade = 0.78 + 0.38 * (((h >>> 8) & 255) / 255)
@@ -963,8 +1216,9 @@ export class BenthicReef implements System {
       mesh.boundingBox = box
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       mesh.boundingSphere = sphere
+      const receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = receiveShadow
       mesh.matrixAutoUpdate = false
       mesh.matrixWorldAutoUpdate = false
       mesh.updateMatrix()
@@ -985,7 +1239,7 @@ export class BenthicReef implements System {
         spires.boundingBox = box.clone()
         spires.boundingSphere = sphere.clone()
         spires.castShadow = false
-        spires.receiveShadow = true
+        spires.receiveShadow = receiveShadow
         spires.matrixAutoUpdate = false
         spires.matrixWorldAutoUpdate = false
         spires.updateMatrix()
@@ -998,29 +1252,30 @@ export class BenthicReef implements System {
       }
     })
 
-    // Solid formations: each of the shape's convex wraps, scaled and turned as the instance is
-    // drawn. An arch gets one wrap per stretch of its curve, so the way through stays open.
-    let scaledBuf = new Float32Array(256)
-    for (const c of layout.colliders) {
-      const half = c.yaw / 2
-      const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
-      const hulls = this.shapeFor(c.kind).hulls
-      for (const hull of hulls) {
-        const len = hull.length
-        if (len > scaledBuf.length) scaledBuf = new Float32Array(len)
-        for (let k = 0; k < len; k += 3) {
-          scaledBuf[k] = hull[k] * c.girth
-          scaledBuf[k + 1] = hull[k + 1] * c.scale
-          scaledBuf[k + 2] = hull[k + 2] * c.girth
-        }
-        const desc = RAPIER.ColliderDesc.convexHull(len === scaledBuf.length ? scaledBuf : scaledBuf.subarray(0, len))
-        if (!desc) continue
-        desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-          .setFriction(0.6)
-          .setRotation(rotation)
-          .setTranslation(c.x, c.y, c.z)
-        this.colliders.push({ collider: this.world.createCollider(desc), x: c.x, y: c.y, z: c.z, wx: c.x, wz: c.z })
-      }
+    // Solid formations share the draw transform. Chimney walls use a shell so their
+    // mouths and gaps remain open. Other formations keep their separate convex wraps.
+    // Index specs into PATCHES x PATCHES toroidal buckets; when streamColliders is enabled,
+    // colliders are materialized strictly within STREAM_ACTIVATE_R of the player instead of
+    // bloating boot CPU and the 60 Hz broadphase BVH with 4,000+ distant seabed hulls (#151, #445).
+    this.colliderSpecs = layout.colliders
+    const colBuckets: (number[] | undefined)[] = new Array(PATCHES * PATCHES)
+    for (let i = 0; i < layout.colliders.length; i++) {
+      const c = layout.colliders[i]
+      const bx = ((Math.floor((c.x + half) / cell) % PATCHES) + PATCHES) % PATCHES
+      const bz = ((Math.floor((c.z + half) / cell) % PATCHES) + PATCHES) % PATCHES
+      const bi = bz * PATCHES + bx
+      let bucket = colBuckets[bi]
+      if (!bucket) colBuckets[bi] = bucket = []
+      bucket.push(i)
+    }
+    this.colliderBuckets = colBuckets
+    if (!this.streamColliders) {
+      for (const c of layout.colliders) this.createSpecColliders(c, c.x, c.z, this.colliders)
+    } else {
+      this.activeStreamed.clear()
+      this.colliders.length = 0
+      this.syncX = Infinity
+      this.syncZ = Infinity
     }
     this.applyQuality(qLevel)
     markStaticCurveTree(this.group)
@@ -1030,14 +1285,16 @@ export class BenthicReef implements System {
   private applyQuality(qLevel: number): void {
     const data = this.sampler.data
     const kind = worldSeaKind.value as number
+    const isMobile = resolvedQualityProfile() === 'mobile'
     this.activeQuality = qLevel
+    this.activeMobile = isMobile
     this.setDrawDistance(this.requestedDrawDistance)
     if (data.settings.dry > 0 || kind !== 1 || !this.patches.length) {
       this.group.visible = false
       this.count = 0
       return
     }
-    const density = QUALITY_DENSITY[qLevel]
+    const density = (isMobile ? MOBILE_QUALITY_DENSITY : QUALITY_DENSITY)[qLevel]
     this.group.visible = true
     let total = 0
     for (const p of this.patches) {
@@ -1051,6 +1308,12 @@ export class BenthicReef implements System {
 
   /** One mesh of each material this world drew. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (!this.built) {
+      const data = this.sampler.data
+      if (data.settings.dry > 0 || (worldSeaKind.value as number) !== 1) return
+      for (const mesh of this.ensureWarmMeshes()) yield mesh
+      return
+    }
     const warmed = new Set<THREE.Material>()
     for (const p of this.patches) {
       const mat = p.mesh.material as THREE.Material
@@ -1064,25 +1327,105 @@ export class BenthicReef implements System {
     return this.precompileMeshes()
   }
 
-  /** Keep each collider on the tile image nearest the player (`keepSeam()`). */
+  /** Keep each collider on the tile image nearest the player (`keepSeam()`), streaming nearby specs when enabled. */
   syncColliders(px: number, pz: number): void {
-    // An image changes only for a formation half a world away, so a few metres of travel
-    // between checks leaves nothing near the player stale.
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+    if (!this.built) {
+      this.lastSyncX = px
+      this.lastSyncZ = pz
+      return
+    }
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    if (!this.streamColliders) {
+      // An image changes only for a formation half a world away, so a few metres of travel
+      // between checks leaves nothing near the player stale.
+      if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+      this.syncX = px
+      this.syncZ = pz
+      for (let i = 0; i < this.colliders.length; i++) {
+        const c = this.colliders[i]
+        const relX = c.x - px, relZ = c.z - pz
+        const wx = relX >= -half && relX < half ? c.x : c.x - size * Math.floor(relX * invSize + 0.5)
+        const wz = relZ >= -half && relZ < half ? c.z : c.z - size * Math.floor(relZ * invSize + 0.5)
+        if (wx === c.wx && wz === c.wz) continue
+        c.wx = wx
+        c.wz = wz
+        if (c.collider.isValid()) {
+          this.colliderPos.x = wx; this.colliderPos.y = c.y; this.colliderPos.z = wz
+          c.collider.setTranslation(this.colliderPos)
+        }
+      }
+      return
+    }
+    this.lastSyncX = px
+    this.lastSyncZ = pz
+    if (Math.abs(px - this.syncX) < STREAM_SYNC_STEP && Math.abs(pz - this.syncZ) < STREAM_SYNC_STEP) return
     this.syncX = px
     this.syncZ = pz
-    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
-    for (let i = 0; i < this.colliders.length; i++) {
-      const c = this.colliders[i]
-      const relX = c.x - px, relZ = c.z - pz
-      const wx = relX >= -half && relX < half ? c.x : c.x - size * Math.floor(relX * invSize + 0.5)
-      const wz = relZ >= -half && relZ < half ? c.z : c.z - size * Math.floor(relZ * invSize + 0.5)
-      if (wx === c.wx && wz === c.wz) continue
-      c.wx = wx
-      c.wz = wz
-      if (c.collider.isValid()) {
-        this.colliderPos.x = wx; this.colliderPos.y = c.y; this.colliderPos.z = wz
-        c.collider.setTranslation(this.colliderPos)
+
+    let dirty = false
+    // 1. Prune active colliders outside STREAM_PRUNE_R and toroidal-wrap active colliders that stay in range.
+    for (const [idx, list] of this.activeStreamed) {
+      const spec = this.colliderSpecs[idx]
+      const relX = spec.x - px, relZ = spec.z - pz
+      const wx = relX >= -half && relX < half ? spec.x : spec.x - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? spec.z : spec.z - size * Math.floor(relZ * invSize + 0.5)
+      const dx = wx - px, dz = wz - pz
+      if (dx * dx + dz * dz > STREAM_PRUNE_R_SQ) {
+        for (let k = 0; k < list.length; k++) {
+          if (list[k].collider.isValid()) this.world.removeCollider(list[k].collider, true)
+        }
+        this.activeStreamed.delete(idx)
+        dirty = true
+      } else {
+        for (let k = 0; k < list.length; k++) {
+          const h = list[k]
+          if (wx === h.wx && wz === h.wz) continue
+          h.wx = wx
+          h.wz = wz
+          if (h.collider.isValid()) {
+            this.colliderPos.x = wx; this.colliderPos.y = h.y; this.colliderPos.z = wz
+            h.collider.setTranslation(this.colliderPos)
+          }
+        }
+      }
+    }
+
+    // 2. Activate specs inside overlapping toroidal buckets within STREAM_ACTIVATE_R.
+    if (this.colliderSpecs.length > 0 && this.colliderBuckets.length > 0) {
+      const cell = size / PATCHES
+      const ix0 = Math.floor((px - STREAM_ACTIVATE_R + half) / cell)
+      const ix1 = Math.min(Math.floor((px + STREAM_ACTIVATE_R + half) / cell), ix0 + PATCHES - 1)
+      const iz0 = Math.floor((pz - STREAM_ACTIVATE_R + half) / cell)
+      const iz1 = Math.min(Math.floor((pz + STREAM_ACTIVATE_R + half) / cell), iz0 + PATCHES - 1)
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (((iz % PATCHES) + PATCHES) % PATCHES) * PATCHES
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const bucket = this.colliderBuckets[row + (((ix % PATCHES) + PATCHES) % PATCHES)]
+          if (!bucket) continue
+          for (let j = 0; j < bucket.length; j++) {
+            const idx = bucket[j]
+            if (this.activeStreamed.has(idx)) continue
+            const spec = this.colliderSpecs[idx]
+            const relX = spec.x - px, relZ = spec.z - pz
+            const wx = relX >= -half && relX < half ? spec.x : spec.x - size * Math.floor(relX * invSize + 0.5)
+            const wz = relZ >= -half && relZ < half ? spec.z : spec.z - size * Math.floor(relZ * invSize + 0.5)
+            const dx = wx - px, dz = wz - pz
+            if (dx * dx + dz * dz > STREAM_ACTIVATE_R_SQ) continue
+            const list: HeldCollider[] = []
+            this.createSpecColliders(spec, wx, wz, list)
+            if (list.length > 0) {
+              this.activeStreamed.set(idx, list)
+              dirty = true
+            }
+          }
+        }
+      }
+    }
+
+    if (dirty) {
+      this.colliders.length = 0
+      for (const list of this.activeStreamed.values()) {
+        for (let k = 0; k < list.length; k++) this.colliders.push(list[k])
       }
     }
   }
@@ -1115,7 +1458,8 @@ export class BenthicReef implements System {
         if (!list) continue
         for (let i = 0; i < list.length; i++) {
           const f = list[i]
-          if (p.y < f.y - 2 || p.y > f.y + f.height + 2 || f.slot >= f.mesh.count) continue
+          // A solid chained form (issue 710) answers with its colliders, not a drag.
+          if (f.solid || p.y < f.y - 2 || p.y > f.y + f.height + 2 || f.slot >= f.mesh.count) continue
           let dx = p.x - f.x, dz = p.z - f.z
           if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
@@ -1151,6 +1495,17 @@ export class BenthicReef implements System {
     imp.x = -v.x * take * m; imp.y = 0; imp.z = -v.z * take * m
     body.applyImpulse(imp, true)
   }
+
+  /**
+   * The soft reef's springs for one physics step (issue 710): the player's body and every other
+   * vehicle in the water push the chained forms, as `Grottos.interact` does for mushrooms.
+   */
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    this.springs?.step(body, dt, extraBodies, wheelsOf)
+  }
+
+  /** The chained soft reef, for the weapon, grapple and blast hooks the land's springs answer. */
+  get floraSprings(): SpringFlora | undefined { return this.springs }
 
   /**
    * A point in the sea for the hooks below, or nothing: a reef must be built, the point finite
@@ -1200,13 +1555,17 @@ export class BenthicReef implements System {
     if (!this.rebuilding && (
       !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
       this.translucent !== (crystalTranslucency.value > 0) ||
+      this.chimneyContact !== (waterChimneyContact.value > 0) ||
       kind !== this.builtSeaKind ||
       (!Object.is(sea, this.builtSea) && seaSettled())
     )) {
+      const hadSync = this.streamColliders && Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)
       this.rebuild()
+      if (hadSync) this.syncColliders(this.lastSyncX, this.lastSyncZ)
       return
     }
-    if (qLevel !== this.activeQuality) this.applyQuality(qLevel)
+    const isMobile = resolvedQualityProfile() === 'mobile'
+    if (qLevel !== this.activeQuality || isMobile !== this.activeMobile) this.applyQuality(qLevel)
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
     const q = this.camera.quaternion
@@ -1219,9 +1578,11 @@ export class BenthicReef implements System {
     const aboveSea = c.y > sea + 1.5
     const clarity = waterClarity.value
     const deepCutoffY = sea - Math.max(18, clarity * 1.8)
-    const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
+    const maxDist = aboveSea
+      ? Math.min(this.drawDistance, 140)
+      : Math.min(this.drawDistance, isMobile ? Math.max(70, clarity * 3.4) : Math.max(120, clarity * 4.5))
     const proj0 = this.camera.projectionMatrix.elements[0]
-    const hasFrustum = aboveSea && Math.abs(proj0) > 1e-6
+    const hasFrustum = Math.abs(proj0) > 1e-6
     const camPoseMoved = c.x !== this.lastCamPosX || c.y !== this.lastCamPosY || c.z !== this.lastCamPosZ
       || q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw
     if (hasFrustum && (camPoseMoved || this.cullDirty)) {
@@ -1307,6 +1668,8 @@ export class BenthicReef implements System {
 
   dispose(): void {
     this.clear()
+    this.lastSyncX = NaN
+    this.lastSyncZ = NaN
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()

@@ -17,7 +17,13 @@
  *             it down, and steering spinning front wheels rolls the body a little, so a driver
  *             can square up for a landing (#513). An angular acceleration, rad/s^2, which the
  *             caller turns into torque with its own inertia; nothing on the ground.
+ *   Arming    The traction computer never spins the motors up for attitude unless the driver
+ *             asks in the air (#712). Throttle, reverse or brake already held at takeoff gives
+ *             no pitch; each input arms once it is seen released during a confirmed flight and
+ *             is then pressed again, and landing disarms them all (`stepAirArming`).
  */
+import { vehicleAirArmFlight, vehicleAirArmLanding } from '../../../shared/params'
+
 
 export interface BrushTune {
   /** Brush stiffness, 1/s^2: how hard a metre of wind pushes back per unit of mass. */
@@ -44,6 +50,66 @@ export function frictionCircle(side: number, along: number, cap: number): number
   const asked = Math.hypot(side, along)
   if (!(asked > cap)) return 1
   return asked > 0 && cap > 0 ? cap / asked : 0
+}
+
+export interface BrakeSteerOut {
+  /** Allowed lateral (steering) tyre force, force units. */
+  side: number
+  /** Allowed longitudinal (braking) tyre force, force units. */
+  along: number
+  /** Scale factor applied to lateral brush wind (0..1). */
+  sideKeep: number
+  /** Scale factor applied to longitudinal brush wind (0..1). */
+  alongKeep: number
+}
+
+/**
+ * ABS-bounded tyre friction circle with lateral priority (#550).
+ *
+ * Under locked four-wheel braking, longitudinal slip swamps lateral cornering slip so an isotropic
+ * `frictionCircle` devotes nearly 100% of grip to braking: locked fronts plow straight ahead, while
+ * locked rears with zero lateral reserve can snap into a spin.
+ *
+ * Here lateral force claims up to `maxSideShare * cap` first, and longitudinal braking uses at
+ * most `brakeShare` of the remaining friction circle (`sqrt(cap^2 - side^2)`). Pairing a higher
+ * `brakeShare` (1.0) on the rear axle with a lower `brakeShare` and higher `maxSideShare` on the
+ * front axle produces rear-first brake bias with preserved front steering control and calm
+ * anti-spin rear stability.
+ */
+export function lateralPriorityBrake(
+  side: number,
+  along: number,
+  cap: number,
+  brakeShare: number,
+  maxSideShare = 1,
+  out: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 },
+): BrakeSteerOut {
+  if (!(cap > 0)) {
+    out.side = 0; out.along = 0; out.sideKeep = 0; out.alongKeep = 0
+    return out
+  }
+  side = Number.isFinite(side) ? side : 0
+  along = Number.isFinite(along) ? along : 0
+  const sideLim = cap * Math.max(0, Math.min(1, Number.isFinite(maxSideShare) ? maxSideShare : 1))
+  const absSide = Math.abs(side)
+  let sideKeep = 1
+  if (absSide > sideLim) {
+    sideKeep = absSide > 0 ? sideLim / absSide : 0
+    side *= sideKeep
+  }
+  const share = Math.max(0, Math.min(1, Number.isFinite(brakeShare) ? brakeShare : 0))
+  const alongCap = Math.sqrt(Math.max(0, cap * cap - side * side)) * share
+  const absAlong = Math.abs(along)
+  let alongKeep = 1
+  if (absAlong > alongCap) {
+    alongKeep = absAlong > 0 ? alongCap / absAlong : 0
+    along *= alongKeep
+  }
+  out.side = side
+  out.along = along
+  out.sideKeep = sideKeep
+  out.alongKeep = alongKeep
+  return out
 }
 
 export interface MotorTune {
@@ -91,6 +157,156 @@ export function torqueSplit(total: number, front: readonly boolean[], bias: numb
   return out
 }
 
+/** Continuous seconds with zero wheels grounded (ECU contact confirmation) before airborne gyro spools (#570). */
+export const AIR_GYRO_GRACE = 0.18
+/** Seconds over which the unloaded drivetrain spools from 0 to full gyro torque after grace (#570). */
+export const AIR_GYRO_SPOOL = 0.3
+/** Seconds over which the unloaded drivetrain spool decays when throttle/brake are released in midair (#570). */
+export const AIR_GYRO_DECAY = 0.25
+/** Alias retained for callers referencing the spin-up ramp duration (#570). */
+export const AIR_GYRO_RAMP = AIR_GYRO_SPOOL
+
+export interface AirGyroState {
+  /** Continuous seconds with zero wheels grounded (resets immediately on any wheel contact). */
+  airTime: number
+  /** Normalized unloaded drivetrain spin-up state, 0 to 1 (resets immediately on any wheel contact). */
+  spool: number
+  /** Arming (#712): seconds of the current flight, held through wheel scrapes shorter than the landing hold. */
+  flightTime: number
+  /** Arming (#712): continuous seconds with a wheel down since the last flight. */
+  groundTime: number
+  /** Arming (#712): forward throttle seen released during this confirmed flight, so a press now acts. */
+  forwardArmed: boolean
+  /** Arming (#712): reverse throttle seen released during this confirmed flight. */
+  reverseArmed: boolean
+  /** Arming (#712): brake seen released during this confirmed flight. */
+  brakeArmed: boolean
+  /** The gyro's pitch output this step, rad/s^2 (0 when it did not act), for tests and the lab. */
+  pitch: number
+}
+
+export function createAirGyroState(): AirGyroState {
+  return { airTime: 0, spool: 0, flightTime: 0, groundTime: 0, forwardArmed: false, reverseArmed: false, brakeArmed: false, pitch: 0 }
+}
+
+export function resetAirGyroState(state: AirGyroState): void {
+  state.airTime = 0
+  state.spool = 0
+  state.flightTime = 0
+  state.groundTime = 0
+  state.forwardArmed = state.reverseArmed = state.brakeArmed = false
+  state.pitch = 0
+}
+
+/** What the driver is holding this step, as the arming latch reads it (#712). */
+export interface AirArmInput {
+  /** Throttle, -1 to 1, past the caller's deadzone (0 inside it). */
+  throttle: number
+  /** True while the brake (or handbrake) is held. */
+  brakes: boolean
+}
+
+/**
+ * Advance the air attitude arming latch one step (#712). `airborne` is the caller's own gyro
+ * gate (no wheel down, not in liquid, not on the roof). A flight is confirmed once it has lasted
+ * `vehicle.airArmFlight`; from then on any input seen released arms, so pressing it again turns
+ * the body. A wheel down for `vehicle.airArmLanding` ends the flight and disarms everything. Input
+ * held from takeoff therefore never arms, and a bump hop shorter than the confirm time never
+ * arms anything.
+ */
+export function stepAirArming(state: AirGyroState, airborne: boolean, dt: number, input: AirArmInput,
+  flightConfirm = vehicleAirArmFlight.value, landingHold = vehicleAirArmLanding.value): void {
+  state.pitch = 0
+  if (!(dt > 0) || !Number.isFinite(dt)) return
+  if (!airborne) {
+    state.groundTime += dt
+    if (state.groundTime >= landingHold) {
+      state.flightTime = 0
+      state.forwardArmed = state.reverseArmed = state.brakeArmed = false
+    }
+    return
+  }
+  state.groundTime = 0
+  state.flightTime += dt
+  if (state.flightTime < flightConfirm) return
+  const t = Number.isFinite(input.throttle) ? input.throttle : 0
+  if (!(t > 0)) state.forwardArmed = true
+  if (!(t < 0)) state.reverseArmed = true
+  if (!input.brakes) state.brakeArmed = true
+}
+
+/**
+ * The part of the driver's input the gyro may act on (#712): an input not yet armed this flight
+ * reads as released, so the drivetrain coasts as if the driver had let go. Writes into `out`.
+ */
+export function armedAirInput(state: AirGyroState, input: AirArmInput, out: AirArmInput): AirArmInput {
+  const t = Number.isFinite(input.throttle) ? input.throttle : 0
+  out.throttle = (t > 0 && state.forwardArmed) || (t < 0 && state.reverseArmed) ? t : 0
+  out.brakes = input.brakes && state.brakeArmed
+  return out
+}
+
+/** True when pressing throttle in direction `throttle` (sign) would act on the gyro now (#712). */
+export function airThrottleArmed(state: AirGyroState, throttle: number): boolean {
+  return throttle > 0 ? state.forwardArmed : throttle < 0 ? state.reverseArmed : true
+}
+
+/**
+ * Smooth 0..1 engagement envelope for airborne wheel gyro from continuous `airTime` (seconds with
+ * zero wheels grounded). Stays strictly 0 across transient bump and crest unloading so full-throttle
+ * bumps never pop nose-up wheelies, then ramps smoothly over `AIR_GYRO_SPOOL` on real jumps (#570).
+ */
+export function airGyroWeight(airTime: number, grace = AIR_GYRO_GRACE, ramp = AIR_GYRO_SPOOL): number {
+  if (!Number.isFinite(airTime) || airTime <= grace) return 0
+  if (!(ramp > 0)) return 1
+  const t = Math.min(1, (airTime - grace) / ramp)
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Advance the shared traction-control ECU and unloaded drivetrain spin-up envelope for one step (#570).
+ * Strict `grounded === 0` contract: if `airborne` is false (even one wheel touching ground), both
+ * `airTime` and `spool` reset to 0 immediately. Once continuous airtime clears `AIR_GYRO_GRACE`,
+ * active pitch demand spools the unloaded drivetrain smoothly over `AIR_GYRO_SPOOL` (and coasts
+ * down over `AIR_GYRO_DECAY` when released). Returns the smooth 0..1 drivetrain spool weight.
+ */
+export function stepAirGyroState(
+  state: AirGyroState,
+  airborne: boolean,
+  dt: number,
+  commanding: boolean,
+  grace = AIR_GYRO_GRACE,
+  spoolTime = AIR_GYRO_SPOOL,
+  decayTime = AIR_GYRO_DECAY,
+): number {
+  if (!airborne || !(dt > 0) || !Number.isFinite(dt)) {
+    state.airTime = 0
+    state.spool = 0
+    return 0
+  }
+  state.airTime += dt
+  if (state.airTime <= grace) {
+    state.spool = 0
+    return 0
+  }
+  if (commanding) {
+    state.spool = spoolTime > 0 ? Math.min(1, state.spool + dt / spoolTime) : 1
+  } else {
+    state.spool = decayTime > 0 ? Math.max(0, state.spool - dt / decayTime) : 0
+  }
+  const s = state.spool
+  return s * s * (3 - 2 * s)
+}
+
+/** Default asymmetric recovery leverage multiplier when actively steering back toward horizon-up (#555). */
+export const AIR_ROLL_RECOVERY_BOOST = 1.65
+/** Default cooperative roll-rate damping (1/s) applied ONLY while actively steering toward horizon-up (#555). */
+export const AIR_ROLL_RECOVERY_DAMP = 1.6
+/** Vertical clearance above rest ride height (m) where continuous held airRoll starts ramping in (#4, #555). */
+export const AIR_ROLL_CLEARANCE_LO = 0.85
+/** Vertical clearance above rest ride height (m) where continuous held airRoll reaches full authority (#4, #555). */
+export const AIR_ROLL_CLEARANCE_HI = 1.55
+
 export interface AirGyroInput {
   /** Throttle, -1 to 1 (reverse counts as the brake). */
   throttle: number
@@ -100,6 +316,36 @@ export interface AirGyroInput {
   steerRate: number
   /** The front wheels' spin rate, rad/s (forward positive). */
   wheelSpin: number
+  /** Optional wheel angular acceleration this step, rad/s^2 (forward positive), for physical reaction torque (#692). */
+  wheelAccel?: number
+  /** Optional front steer angle, rad (positive left), for sustained mid-air 4WS roll control. */
+  steerAngle?: number
+  /** Optional continuous airborne time, seconds (0 on ground). Gates output via airGyroWeight. */
+  airTime?: number
+  /** Optional drivetrain spin-up charge, 0 to 1, from stepAirGyroState (progressive torque envelope). */
+  spool?: number
+  /** Optional current body pitch and roll angular rates (rad/s) for soft rate ceiling (`maxRate`). */
+  pitchRate?: number
+  rollRate?: number
+  /** Optional held steering input (-1 left to +1 right) for cooperative held midair air-roll (#555). */
+  steer?: number
+  /** Optional body right-axis world Y (`r10`: >0 rolled left, <0 rolled right) for horizon-recovery leverage (#555). */
+  rightY?: number
+  /** Optional body up-axis world Y (`r11`: >0 upright, <0 inverted) for horizon-recovery leverage (#555). */
+  upY?: number
+  /** Optional cooperative held midair air-roll strength (rad/s^2; 0 off preserves legacy behavior; #555). */
+  airRollStrength?: number
+  /** Optional asymmetric recovery leverage multiplier when steering toward horizon-up (default 1.65; #555). */
+  recoveryBoost?: number
+  /** Optional cooperative roll-rate damping when steering toward horizon-up (1/s, default 1.6; #555). */
+  recoveryDamping?: number
+  /**
+   * Optional vertical clearance above ground/deck minus rest ride height (m; #4, #555).
+   * When provided, low bump hops at or below AIR_ROLL_CLEARANCE_LO suppress continuous held
+   * airRoll so rough-ground cornering never tips the vehicle onto its side, ramping smoothly
+   * to 100% authority by AIR_ROLL_CLEARANCE_HI on real jumps. Undefined preserves 100% weight.
+   */
+  groundClearance?: number
 }
 export interface AirGyroOut {
   /** Angular accelerations in the body's frame, rad/s^2: about +X (nose up), +Y (left) and +Z (roll left). */
@@ -109,21 +355,128 @@ export interface AirGyroOut {
 }
 
 /**
- * The body's angular acceleration from its wheels while airborne (#513). `strength` is the pitch
- * a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard. Steering
- * spinning wheels precesses the body into a roll, up to half `strength`, in the direction that
- * leans it into the turn being steered. Everything is smooth in its inputs, so a tap is a nudge.
+ * The body's angular acceleration from its wheels while airborne (#513, #570, #555). `strength` is
+ * the pitch a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard.
+ *
+ * When `airRollStrength > 0`, holding steer + throttle (or reverse) produces continuous cooperative
+ * air-roll scaled by the drivetrain spin-up spool, with asymmetric recovery leverage and subtle
+ * roll-rate damping ONLY while actively steering back toward horizon-up (strictly zero hands-off
+ * auto-leveling, and 1.0x uninhibited leverage when holding steer past upright for barrel rolls).
  */
-export function airborneGyro(input: AirGyroInput, strength: number, out: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }): AirGyroOut {
+export function airborneGyro(
+  input: AirGyroInput,
+  strength: number,
+  out: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 },
+  rollStrength?: number,
+  maxRate?: number,
+): AirGyroOut {
   out.pitch = 0; out.yaw = 0; out.roll = 0
-  if (!(strength > 0)) return out
+  const airWeight = input.airTime !== undefined ? airGyroWeight(input.airTime) : 1
+  const pitchGain = Number.isFinite(strength) && strength > 0 ? strength : 0
+  const rollGain = rollStrength !== undefined ? (Number.isFinite(rollStrength) && rollStrength > 0 ? rollStrength : 0) : 0
+  const coopRoll = input.airRollStrength !== undefined && Number.isFinite(input.airRollStrength) && input.airRollStrength > 0 ? input.airRollStrength : 0
+  if (airWeight <= 0 || (pitchGain <= 0 && rollGain <= 0 && coopRoll <= 0)) return out
+  const hasSpool = input.spool !== undefined
+  const spoolRaw = hasSpool && Number.isFinite(input.spool) ? Math.max(0, Math.min(1, input.spool!)) : 0
+  const spoolSmooth = spoolRaw * spoolRaw * (3 - 2 * spoolRaw)
+  // Once ECU confirms genuine airtime (airWeight > 0), electric hub motors deliver pitch reaction
+  // torque without forcing a fresh 300 ms spool-from-zero delay after coasting or reversing (#692).
+  const pitchWeight = hasSpool ? Math.max(spoolSmooth, airWeight) : airWeight
+  const cap = maxRate !== undefined && Number.isFinite(maxRate) && maxRate > 0 ? maxRate : Infinity
   const t = Math.max(-1, Math.min(1, Number.isFinite(input.throttle) ? input.throttle : 0))
+  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
   // Spinning the wheels up turns the body the other way: forward throttle lifts the nose. The
   // brake stops wheels that were spinning forward, which drops the nose; reverse does the same.
-  out.pitch = input.brakes ? -strength : t * strength
-  // Precession: steering a spinning wheel tips the body. Saturates smoothly with tanh.
-  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0, rate = Number.isFinite(input.steerRate) ? input.steerRate : 0
-  out.roll = 0.5 * strength * Math.tanh(rate * Math.tanh(spin / 20) / 2)
+  if (pitchGain > 0 && pitchWeight > 0) {
+    const activePitch = input.brakes || Math.abs(t) > 1e-3
+    const baseCmd = input.brakes ? -pitchGain : t * pitchGain
+    // Wheel angular acceleration reaction impulse (I_wheel * dOmega/dt), strictly gated on active
+    // pitch demand: full bite when braking/reversing spinning wheels or accelerating from low spin,
+    // tapering cleanly to zero once forward free-spin exceeds driving speed (so steady full-throttle
+    // crests do not get an artificial perpetual boost; #692).
+    let spinKick = 0
+    if (activePitch && input.wheelAccel !== undefined && Number.isFinite(input.wheelAccel)) {
+      const kickLim = pitchGain * 0.65
+      const opposingSpin = input.wheelAccel * spin < 0
+      const spinHeadroom = opposingSpin ? 1 : Math.max(0, 1 - Math.abs(spin) / 55)
+      const rawKick = input.wheelAccel * 0.015 * (pitchGain / 4.8) * spinHeadroom
+      if (rawKick * baseCmd > 0) {
+        spinKick = Math.max(-kickLim, Math.min(kickLim, rawKick))
+      }
+    }
+    const rawPitch = (baseCmd + spinKick) * pitchWeight
+    if (Math.abs(rawPitch) > 1e-6) {
+      const pr = Number.isFinite(input.pitchRate) ? input.pitchRate! : 0
+      const taper = Number.isFinite(cap) && pr * rawPitch > 0 ? Math.max(0, 1 - Math.abs(pr) / cap) : 1
+      out.pitch = rawPitch * taper
+    }
+  }
+  if (coopRoll > 0) {
+    // Cooperative held midair air-roll (#555): strictly zero when hands-off (|steer| <= 0.02),
+    // requires active unloaded drivetrain spin-up (not braked), adds asymmetric recovery leverage
+    // and gentle damping ONLY when steering back toward horizon-up.
+    const steer = input.steer !== undefined && Number.isFinite(input.steer) ? Math.max(-1, Math.min(1, input.steer)) : 0
+    const absSteer = Math.abs(steer)
+    let clearanceWeight = 1
+    if (input.groundClearance !== undefined) {
+      const gc = Number.isFinite(input.groundClearance) ? input.groundClearance : 0
+      if (gc <= AIR_ROLL_CLEARANCE_LO) clearanceWeight = 0
+      else if (gc < AIR_ROLL_CLEARANCE_HI) {
+        const u = (gc - AIR_ROLL_CLEARANCE_LO) / (AIR_ROLL_CLEARANCE_HI - AIR_ROLL_CLEARANCE_LO)
+        clearanceWeight = u * u * (3 - 2 * u)
+      }
+    }
+    // Under throttle, drive follows the ECU drivetrain spool ramp; while coasting off-throttle with
+    // wheels already spinning from a jump, angular momentum still couples smoothly after AIR_GYRO_GRACE.
+    const coastSpinDrive = !input.brakes && Math.abs(t) <= 0.05 && Math.abs(spin) > 4
+      ? airWeight * Math.min(1, Math.abs(spin) / 35)
+      : 0
+    const driveEnvelope = (hasSpool ? Math.max(spoolSmooth, coastSpinDrive) : airWeight) * clearanceWeight
+    const wheelsDriven = !input.brakes && (Math.abs(t) > 0.05 || Math.abs(spin) > 4)
+    if (absSteer > 0.02 && driveEnvelope > 1e-4 && wheelsDriven) {
+      const rollCmd = -steer // +steer (right) -> -Z roll right; -steer (left) -> +Z roll left.
+      const rightY = input.rightY !== undefined && Number.isFinite(input.rightY) ? Math.max(-1, Math.min(1, input.rightY)) : 0
+      const upY = input.upY !== undefined && Number.isFinite(input.upY) ? Math.max(-1, Math.min(1, input.upY)) : 1
+      const steerSign = Math.sign(steer)
+      // steer * rightY > 0 means steering back toward horizon-up (e.g. rolled left rightY>0 & steering right>0).
+      const bankAlign = Math.max(0, steerSign * rightY)
+      const invertedHelp = upY < 0 ? Math.max(0, -upY) * 0.55 : 0
+      const recoveryShare = Math.min(1, bankAlign + invertedHelp)
+      const boost = input.recoveryBoost !== undefined && Number.isFinite(input.recoveryBoost) ? Math.max(1, input.recoveryBoost) : AIR_ROLL_RECOVERY_BOOST
+      const leverage = 1 + (boost - 1) * recoveryShare
+      let rawRoll = rollCmd * coopRoll * leverage * driveEnvelope
+      const rr = input.rollRate !== undefined && Number.isFinite(input.rollRate) ? input.rollRate : 0
+      if (Number.isFinite(cap) && rr * rawRoll > 0) {
+        rawRoll *= Math.max(0, 1 - Math.abs(rr) / cap)
+      }
+      if (recoveryShare > 0.05 && rr !== 0) {
+        const dampGain = input.recoveryDamping !== undefined && Number.isFinite(input.recoveryDamping) ? Math.max(0, input.recoveryDamping) : AIR_ROLL_RECOVERY_DAMP
+        const opposingTumble = rr * rollCmd < 0
+        const nearHorizon = upY > 0.45 && Math.abs(rightY) < 0.55
+        if (opposingTumble || nearHorizon) {
+          rawRoll -= rr * dampGain * recoveryShare * driveEnvelope * absSteer
+        }
+      }
+      out.roll = rawRoll
+    }
+  } else if (input.steerAngle !== undefined && rollGain > 0) {
+    const angle = Number.isFinite(input.steerAngle) ? input.steerAngle : 0
+    // Roll precession couples smoothly to wheel spin and drivetrain spool across the airborne ramp.
+    const spinLevel = Math.min(1.5, Math.abs(spin) / 35 + 0.5 * spoolSmooth)
+    if (Math.abs(angle) > 1e-4 && spinLevel > 1e-4) {
+      const spinFactor = Math.min(1.25, 0.35 + 0.65 * spinLevel)
+      const rawRoll = Math.sin(angle) * Math.SQRT2 * rollGain * spinFactor * airWeight
+      const rr = Number.isFinite(input.rollRate) ? input.rollRate! : 0
+      const taper = Number.isFinite(cap) && rr * rawRoll > 0 ? Math.max(0, 1 - Math.abs(rr) / cap) : 1
+      out.roll = rawRoll * taper
+    }
+  } else if (pitchGain > 0) {
+    // Precession: steering a spinning wheel tips the body, coupled smoothly to wheel spin and spool.
+    const rate = Number.isFinite(input.steerRate) ? input.steerRate : 0
+    const spinSign = spin !== 0 ? Math.sign(spin) : (t !== 0 ? Math.sign(t) : 1)
+    const effectiveSpin = spin + spinSign * spoolSmooth * 15
+    out.roll = 0.5 * pitchGain * Math.tanh(rate * Math.tanh(effectiveSpin / 20) / 2) * airWeight
+  }
   return out
 }
 
@@ -249,4 +602,72 @@ export function rollAssist(state: RollAssistState, input: RollAssistInput, dt: n
   const rate = Number.isFinite(input.rate) ? input.rate : 0
   const room = Math.max(0, 1 - rate / Math.max(1e-3, tune.maxRate))
   return tune.strength * c * pulse * fade * into * rev * room
+}
+
+export interface PitchRockTune {
+  /** Angular acceleration toward level at full charge, rad/s^2 (0 off). */
+  strength: number
+  /** Seconds of revving while steeply propped before reaching full charge. */
+  chargeTime: number
+  /** Seconds a charge takes to drain once the driver lets go or clears the prop. */
+  drainTime: number
+  /** Rocking pulse frequency (Hz) and modulation depth (0 steady, 1 to nothing between pushes). */
+  pulseHz: number
+  pulseDepth: number
+  /** Magnitude of sin(pitch) above which full assist acts (`fadeFrom`) down to `fadeTo` where it fades out. */
+  fadeFrom: number
+  fadeTo: number
+  /** Pitch rate toward level past which the assist stops pushing, rad/s. */
+  maxRate: number
+}
+export const DEFAULT_PITCH_ROCK: Readonly<PitchRockTune> = {
+  strength: 0,
+  chargeTime: 0.75,
+  drainTime: 0.4,
+  pulseHz: 1.8,
+  pulseDepth: 0.35,
+  fadeFrom: 0.50,
+  fadeTo: 0.25,
+  maxRate: 1.6,
+}
+
+export interface PitchRockInput {
+  /** True while propped steeply on tail/nose on dry ground with that end's axle off the ground. */
+  engaged: boolean
+  /** Driver throttle, -1 to 1. */
+  throttle: number
+  /** Magnitude of body nose world-Y (|sin(pitch)|, 0 level to 1 vertical). */
+  pitchSin: number
+  /** Angular velocity already pitching toward level, rad/s (positive toward level). */
+  rate: number
+}
+
+/**
+ * Pitch rock-back counterpart to `rollAssist` (#642): when a truck sits propped steeply on its rear
+ * tail or front nose past its departure angle with that axle hanging in the air, revving throttle
+ * builds a pulsing rock-back charge that pitches the chassis back onto all wheels. Strictly driven
+ * by player throttle (drains immediately on release), never active in liquids or midair, and fades
+ * out past the departure angle so gravity and tyres finish the recovery naturally.
+ * Returns the angular acceleration toward level, rad/s^2, never negative. Updates `state`.
+ */
+export function pitchRockAssist(state: RollAssistState, input: PitchRockInput, dt: number, tune: PitchRockTune = DEFAULT_PITCH_ROCK): number {
+  if (!(dt > 0)) return 0
+  const rev = Math.max(0, Math.min(1, Math.abs(Number.isFinite(input.throttle) ? input.throttle : 0)))
+  const pitchSin = Number.isFinite(input.pitchSin) ? Math.max(0, Math.min(1, input.pitchSin)) : 0
+  const asking = input.engaged && rev > 0 && pitchSin > tune.fadeTo
+  if (asking) {
+    state.charge = Math.min(1, state.charge + dt / Math.max(1e-3, tune.chargeTime) * rev)
+    state.t += dt
+  } else {
+    state.charge = Math.max(0, state.charge - dt / Math.max(1e-3, tune.drainTime))
+    if (state.charge === 0) state.t = 0
+  }
+  if (!(tune.strength > 0) || state.charge <= 0 || !asking) return 0
+  const c = state.charge * state.charge * (3 - 2 * state.charge)
+  const pulse = 1 - tune.pulseDepth * (0.5 - 0.5 * Math.cos(2 * Math.PI * tune.pulseHz * state.t))
+  const u = Math.max(0, Math.min(1, (pitchSin - tune.fadeTo) / Math.max(1e-3, tune.fadeFrom - tune.fadeTo)))
+  const fade = u * u * (3 - 2 * u)
+  const rate = Number.isFinite(input.rate) ? input.rate : 0
+  const room = Math.max(0, 1 - rate / Math.max(1e-3, tune.maxRate))
+  return tune.strength * c * pulse * fade * rev * room
 }

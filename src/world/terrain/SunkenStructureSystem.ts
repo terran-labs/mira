@@ -38,6 +38,9 @@ interface Placed {
   tunnel: { center: readonly [number, number, number]; along: readonly [number, number, number] } | null
   height: number
   colliders: { collider: RAPIER.Collider }[]
+  /** Unscaled hull vertex arrays kept when streaming colliders on demand (empty in eager mode). */
+  hulls: readonly Float32Array[]
+  rotation: { x: number; y: number; z: number; w: number }
   tileX: number
   tileZ: number
   topAngle: number
@@ -46,6 +49,11 @@ interface Placed {
   deepMaxSq: number
   beamMaxSq: number
 }
+
+/** Distance radii (metres) for on-demand sunken wreck collider streaming (#151, #445). */
+const STREAM_ACTIVATE_R = 240
+const STREAM_PRUNE_R = 285
+const STREAM_SYNC_STEP = 16
 
 /** A ring gate's centre above its site, metres before scale (`ringGate` in sunkenStructures.ts). */
 const GATE_CENTRE_Y = 4.6
@@ -235,6 +243,9 @@ export class SunkenStructures implements System {
   private readonly growthTintVec = new THREE.Vector3(0.27, 0.72, 0.60)
   private readonly growthTint = uniform(this.growthTintVec)
   private placed: Placed[] = []
+  private colliders: { collider: RAPIER.Collider }[] = []
+  private collidersDirty = false
+  private scaledBuf = new Float32Array(0)
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
@@ -245,6 +256,7 @@ export class SunkenStructures implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly streamColliders = false,
   ) {
     this.group.name = 'sunken-structures'
     // Share MonumentSystem's single scene-wide architectural PBR material instance so Monument,
@@ -362,9 +374,11 @@ export class SunkenStructures implements System {
     this.drawDistance = Math.max(200, metres)
   }
 
-  /** Where the wrecks are, for the creator's map arrows. Empty unless this world has a sea of water. */
-  sites(): readonly { x: number; z: number; color: string }[] {
-    return this.placed.map(p => ({ x: p.site.x, z: p.site.z, color: SUNKEN_MARKER_COLOR }))
+  private cachedSites: readonly { x: number; z: number; color: string; kind: 'shipwreck' }[] = []
+
+  /** Where the sunken wrecks are, for Tier 2 minimap exploration markers. Empty unless this world has a sea of water. */
+  sites(): readonly { x: number; z: number; color: string; kind: 'shipwreck' }[] {
+    return this.cachedSites
   }
 
   private clear(): void {
@@ -381,6 +395,45 @@ export class SunkenStructures implements System {
       for (const c of p.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.placed = []
+    this.colliders = []
+    this.collidersDirty = false
+    this.cachedSites = []
+  }
+
+  private materializeColliders(
+    hulls: readonly Float32Array[],
+    scale: number,
+    rotation: { x: number; y: number; z: number; w: number },
+    wx: number,
+    y: number,
+    wz: number,
+    out: Placed['colliders'],
+  ): void {
+    for (let hi = 0; hi < hulls.length; hi++) {
+      const hull = hulls[hi]
+      const len = hull.length
+      if (this.scaledBuf.length < len) this.scaledBuf = new Float32Array(len)
+      const buf = this.scaledBuf
+      for (let k = 0; k < len; k++) buf[k] = hull[k] * scale
+      const desc = RAPIER.ColliderDesc.convexHull(buf.subarray(0, len))
+      if (!desc) continue
+      desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        .setFriction(0.7)
+        .setRotation(rotation)
+        .setTranslation(wx, y, wz)
+      out.push({ collider: this.world.createCollider(desc) })
+    }
+  }
+
+  private flushCollidersList(): void {
+    if (!this.collidersDirty) return
+    this.collidersDirty = false
+    const all: { collider: RAPIER.Collider }[] = []
+    for (let i = 0; i < this.placed.length; i++) {
+      const list = this.placed[i].colliders
+      for (let j = 0; j < list.length; j++) all.push(list[j])
+    }
+    this.colliders = all
   }
 
   private syncX = NaN
@@ -404,7 +457,6 @@ export class SunkenStructures implements System {
     this.growthTintVec.set(c.r, c.g, c.b)
     if (data.settings.dry > 0 || kind !== 1) return
 
-    const scaled: number[] = []
     for (const site of buildSunkenLayout(data, sea)) {
       const shape = buildSunkenShape(site)
       const geometry = solidGeometry(shape)
@@ -450,51 +502,84 @@ export class SunkenStructures implements System {
 
       const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
       const colliders: Placed['colliders'] = []
-      for (const hull of shape.hulls) {
-        scaled.length = 0
-        for (let k = 0; k < hull.length; k++) scaled.push(hull[k] * site.scale)
-        const desc = RAPIER.ColliderDesc.convexHull(new Float32Array(scaled))
-        if (!desc) continue
-        desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-          .setFriction(0.7)
-          .setRotation(rotation)
-          .setTranslation(site.x, site.y, site.z)
-        colliders.push({ collider: this.world.createCollider(desc) })
+      if (!this.streamColliders) {
+        this.materializeColliders(shape.hulls, site.scale, rotation, site.x, site.y, site.z, colliders)
+        for (let ci = 0; ci < colliders.length; ci++) this.colliders.push(colliders[ci])
       }
       const tunnel = site.kind === SUNKEN_KIND.starship ? starshipRearTunnel(site) : null
       const deepMax = 320 + site.radius
       const beamMax = 520 + site.radius
       this.placed.push({
         site, mesh, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders,
+        hulls: this.streamColliders ? shape.hulls : [],
+        rotation,
         tileX: site.x, tileZ: site.z, topAngle: 0, topAngleInvR: -1, horizBase: 0,
         deepMaxSq: deepMax * deepMax, beamMaxSq: beamMax * beamMax,
       })
     }
+    this.cachedSites = this.placed.map(p => ({ x: p.site.x, z: p.site.z, color: SUNKEN_MARKER_COLOR, kind: 'shipwreck' as const }))
     markStaticCurveTree(this.group)
     this.place()
   }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
-  /** Shift each wreck's colliders to the tile image nearest the player (`keepSeam()`). */
+  /** Shift or stream each wreck's colliders around the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     if (!this.placed.length) return
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+    const step = this.streamColliders ? STREAM_SYNC_STEP : 6
+    if (Math.abs(px - this.syncX) < step && Math.abs(pz - this.syncZ) < step) return
     this.syncX = px
     this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
     const pos = this.colPos
-    for (const p of this.placed) {
+    if (!this.streamColliders) {
+      for (const p of this.placed) {
+        const dpx = p.site.x - px, dpz = p.site.z - pz
+        const wx = dpx > halfSize || dpx < -halfSize ? p.site.x - size * Math.round(dpx * invSize) : p.site.x
+        const wz = dpz > halfSize || dpz < -halfSize ? p.site.z - size * Math.round(dpz * invSize) : p.site.z
+        if (wx === p.tileX && wz === p.tileZ) continue
+        p.tileX = wx
+        p.tileZ = wz
+        for (const c of p.colliders) if (c.collider.isValid()) { pos.x = wx; pos.y = p.site.y; pos.z = wz; c.collider.setTranslation(pos) }
+      }
+      return
+    }
+    const actSq = STREAM_ACTIVATE_R * STREAM_ACTIVATE_R
+    const pruneSq = STREAM_PRUNE_R * STREAM_PRUNE_R
+    for (let i = 0; i < this.placed.length; i++) {
+      const p = this.placed[i]
       const dpx = p.site.x - px, dpz = p.site.z - pz
       const wx = dpx > halfSize || dpx < -halfSize ? p.site.x - size * Math.round(dpx * invSize) : p.site.x
       const wz = dpz > halfSize || dpz < -halfSize ? p.site.z - size * Math.round(dpz * invSize) : p.site.z
-      if (wx === p.tileX && wz === p.tileZ) continue
-      p.tileX = wx
-      p.tileZ = wz
-      for (const c of p.colliders) if (c.collider.isValid()) { pos.x = wx; pos.y = p.site.y; pos.z = wz; c.collider.setTranslation(pos) }
+      const dx = wx - px, dz = wz - pz
+      const d2 = dx * dx + dz * dz
+      if (p.colliders.length > 0) {
+        if (d2 > pruneSq) {
+          for (let j = 0; j < p.colliders.length; j++) {
+            const col = p.colliders[j].collider
+            if (col.isValid()) this.world.removeCollider(col, true)
+          }
+          p.colliders.length = 0
+          this.collidersDirty = true
+        } else if (wx !== p.tileX || wz !== p.tileZ) {
+          p.tileX = wx
+          p.tileZ = wz
+          for (let j = 0; j < p.colliders.length; j++) {
+            const col = p.colliders[j].collider
+            if (col.isValid()) { pos.x = wx; pos.y = p.site.y; pos.z = wz; col.setTranslation(pos) }
+          }
+        }
+      } else if (d2 <= actSq) {
+        p.tileX = wx
+        p.tileZ = wz
+        this.materializeColliders(p.hulls, p.site.scale, p.rotation, wx, p.site.y, wz, p.colliders)
+        this.collidersDirty = true
+      }
     }
+    this.flushCollidersList()
   }
 
   private lastPlaceX = NaN

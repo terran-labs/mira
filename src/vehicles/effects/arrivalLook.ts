@@ -29,6 +29,8 @@ import type {Terrain} from '../../world/Terrain'
 import {Fn,If,abs,clamp,dot,exp,float,fract,mix,normalView,normalViewGeometry,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
+import {luminousEnergyNode, pickEnergyTint} from './energyTint'
+import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
 import { materializeBeamDown, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
@@ -101,6 +103,8 @@ interface Uniforms {
   /** 0 close up to 1 from about 60 m: how much the beam uses its long-range daytime look. */
   far: N
   flashStrength: N
+  /** 1 octave on Medium/Mobile/Low/Minimal, 2 octaves + churn layer on Desktop High+. */
+  octaves: N
 }
 
 export interface ArrivalState {
@@ -112,6 +116,7 @@ export interface ArrivalState {
   xrayFront: T.Vector2
   far: number
   flashStrength: number
+  octaves: number
   accent: T.Color
   body: T.Color
 }
@@ -121,9 +126,9 @@ const DEFAULT_BODY = new T.Color(.2, .4, .8)
 const DEFAULT_XRAY_FRONT = new T.Vector2(0, 0)
 
 function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-flash', transparent: true, blending: T.AdditiveBlending, depthWrite: false})
   m.fog = false
-  m.colorNode = u.accent.mul(hotExposureNode())
+  m.colorNode = u.accent.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25)))
   const flashP = uv().mul(2).sub(1)
   const flashOp: N = Fn(() => {
     const out = float(0).toVar()
@@ -145,7 +150,7 @@ function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
  */
 export class ArrivalMaterials {
   private readonly u: Uniforms
-  private readonly volumes = new Map<number, T.MeshBasicNodeMaterial>()
+  readonly volume: T.MeshBasicNodeMaterial
   readonly ground: T.MeshBasicNodeMaterial
   readonly flash: T.MeshBasicNodeMaterial
   readonly beam: T.MeshBasicNodeMaterial
@@ -161,25 +166,21 @@ export class ArrivalMaterials {
       xrayFront: uniform(DEFAULT_XRAY_FRONT).onObjectUpdate(({ object }) => read(object)?.xrayFront ?? DEFAULT_XRAY_FRONT),
       far: uniform(0).onObjectUpdate(({ object }) => read(object)?.far ?? 0),
       flashStrength: uniform(0).onObjectUpdate(({ object }) => read(object)?.flashStrength ?? 0),
+      octaves: uniform(1).onObjectUpdate(({ object }) => read(object)?.octaves ?? 1),
       accent: uniform(DEFAULT_ACCENT).onObjectUpdate(({ object }) => read(object)?.accent ?? DEFAULT_ACCENT),
       body: uniform(DEFAULT_BODY).onObjectUpdate(({ object }) => read(object)?.body ?? DEFAULT_BODY),
     }
+    this.volume = volumeMaterial(this.u)
     this.ground = groundMaterial(this.u)
     this.flash = flashMaterial(this.u)
     this.beam = beamMaterial(this.u)
     this.ghost = ghostMaterial(this.u)
   }
-  volumeFor(octaves: number): T.MeshBasicNodeMaterial {
-    let material = this.volumes.get(octaves)
-    if (!material) {
-      material = volumeMaterial(this.u, octaves)
-      this.volumes.set(octaves, material)
-    }
-    return material
+  volumeFor(_octaves: number): T.MeshBasicNodeMaterial {
+    return this.volume
   }
   dispose(): void {
-    for (const material of this.volumes.values()) material.dispose()
-    this.volumes.clear()
+    this.volume.dispose()
     this.ground.dispose()
     this.flash.dispose()
     this.beam.dispose()
@@ -200,8 +201,8 @@ export function arrivalSilhouette(mesh: T.Mesh, material: T.Material): T.Mesh {
 /** The local ride look can swap the draw material; scans still use the authored surface. */
 export const rideAuthoredMaterials = new WeakMap<T.Mesh, T.Material | T.Material[]>()
 
-function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false})
+function volumeMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-volume', transparent: true, depthWrite: false})
   m.fog = false
   const dir = positionLocal.normalize().toVar()
   const t: N = time.mul(u.motion).toVar()
@@ -221,7 +222,7 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
     u.release.greaterThan(0).select(live2, 0),
     day,
   ).toVarying('vArrVolA')
-  const vVolGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrVolGain')
+  const vVolGain: N = u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))).toVarying('vArrVolGain')
   // Merge cloud/churn, core, shell, and tint into one strength-guarded Fn so faded arrival volumes skip all noise and pow work.
   const volOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -232,15 +233,17 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
       const needChurn = needCloud.or(vVolA.z.greaterThan(0.001)).or(vVolA.y.greaterThan(0.001).and(facing.greaterThan(0.25)))
       If(needChurn, () => {
         const inflow = float(0).toVar()
-        if (octaves > 1) {
+        const sampleAt = positionLocal.mul(.95).add(dir.mul(t.mul(.7))).toVar()
+        // One octave + derived churn below Desktop High; full 2-octave inflow + churn at level 2.
+        If(u.octaves.greaterThan(1.5), () => {
           If(needCloud, () => {
-            inflow.assign(fastFractal3(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+            inflow.assign(fastFractal3(sampleAt, 2, 2, .5))
           })
-        } else {
-          inflow.assign(fastFractal3(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
-        }
-        // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
-        churn.assign(octaves > 1 ? fastFractal3(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5) : inflow.mul(.6))
+          churn.assign(fastFractal3(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5))
+        }).Else(() => {
+          inflow.assign(fastFractal3(sampleAt, 1, 2, .5))
+          churn.assign(inflow.mul(.6))
+        })
         If(needCloud, () => {
           // Soft all the way to the rim, so it reads as a cloud and not a ball.
           // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
@@ -285,7 +288,7 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
 }
 
 function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-ground', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2})
   m.fog = false
   const p = uv().mul(2).sub(1).toVar()
   const rSq = p.lengthSq()
@@ -299,14 +302,14 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     mix(float(.5), u.release.mul(1.05), u.motion.sub(.25).mul(1 / .75).clamp(0, 1)),
     day,
   ).toVarying('vArrGndA')
-  const vGndGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrGndGain')
+  const vGndGain: N = u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))).toVarying('vArrGndGain')
   // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1), during gather, and when faded out.
   const gndOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const r2 = rSq.toVar()
     If(r2.lessThan(1.0).and(u.strength.greaterThan(0.001)), () => {
       const r = r2.sqrt().toVar()
-      const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x).toVar()
+      const pool = float(1).sub(r).clamp(1e-5, 1).pow(1.6).mul(vGndA.x).toVar()
       const ring = float(0).toVar()
       If(vGndA.y.greaterThan(0.001), () => {
         const dr = r.sub(vGndA.z).mul(20).toVar()
@@ -328,7 +331,7 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-beam', transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   const v = uv().y
   const liveRel = float(1).sub(u.release).toVar()
@@ -337,7 +340,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const vBeam: N = vec4(
     u.progress.mul(.6).add(.15).add(flash),
     daylight().mul(u.far),
-    u.strength.mul(hotExposureNode()),
+    u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))),
     clamp(u.strength, 0, 1),
   ).toVarying('vArrBeam')
   const level = vBeam.x, day = vBeam.y
@@ -347,13 +350,13 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     If(v.lessThan(0.999).and(vBeam.w.greaterThan(0.001)).and(level.greaterThan(0.001)), () => {
       const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
       const f2 = facing.mul(facing).toVar()
-      const fade = float(1).sub(v).pow(1.2)
+      const fade = float(1).sub(v).clamp(1e-5, 1).pow(1.2)
       const col = vec3(0).toVar()
       const op = float(0).toVar()
       const fadeLevel = fade.mul(level).toVar()
       const lit = f2.mul(fadeLevel).toVar()
       If(day.greaterThan(0.001), () => {
-        lit.assign(mix(f2, facing.pow(.6), day).mul(fadeLevel))
+        lit.assign(mix(f2, facing.max(1e-5).pow(.6), day).mul(fadeLevel))
         // Rim rises [0.15, 0.45] and falls [0.45, 0.8] without overlapping; skip outside (0.15, 0.8).
         const rim = float(0).toVar()
         If(facing.greaterThan(0.15).and(facing.lessThan(0.8)), () => {
@@ -389,7 +392,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-ghost', transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   m.lights = false
   const y = positionWorld.y
@@ -439,7 +442,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         })
         resolveMask.assign(mix(still, sweep, vGhost.x))
         unresolved.assign(resolveMask.mul(rel).mul(xrayMask))
-        // Use normalViewGeometry with abs(dot(...)) so DoubleSide back and front passes compile one shared shader.
+        // Use normalViewGeometry with abs(dot(...)) so front and back faces shade identically in one pass.
         const rBase = float(1).sub(abs(dot(normalViewGeometry, positionViewDirection))).clamp(0.0001, 1).toVar()
         edge.assign(rBase.pow(1.55).mul(xrayMask))
       })
@@ -520,12 +523,11 @@ export class ArrivalLook {
   constructor(private level: number, private readonly terrain: Terrain, shared?: ArrivalMaterials) {
     this.materials = shared ?? new ArrivalMaterials()
     this.ownsMaterials = !shared
+    const octaves = level < 2 ? 1 : 2
     this.state = {
-      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, flashStrength: 0,
+      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, flashStrength: 0, octaves,
       accent: new T.Color(.5, .85, 1), body: new T.Color(.2, .4, .8),
     }
-    // One octave and one noise layer below the full level (Medium and below, and every touch device).
-    const octaves = level < 2 ? 1 : 2
     this.volume = new T.Mesh(new T.IcosahedronGeometry(1, level === 0 ? 2 : 4), this.materials.volumeFor(octaves))
     this.volume.renderOrder = 5
     const quad = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
@@ -548,11 +550,11 @@ export class ArrivalLook {
   }
 
   drawCoveredVolume(level: number, draw: () => void): void {
-    const previous = this.volume.material
+    const previous = this.state.octaves
     try {
-      this.volume.material = this.materials.volumeFor(level < 2 ? 1 : 2)
+      this.state.octaves = level < 2 ? 1 : 2
       draw()
-    } finally { this.volume.material = previous }
+    } finally { this.state.octaves = previous }
   }
 
   setLevel(level: number): void {
@@ -561,9 +563,7 @@ export class ArrivalLook {
       this.volume.geometry.dispose()
       this.volume.geometry = new T.IcosahedronGeometry(1, level === 0 ? 2 : 4)
     }
-    if ((this.level === 2) !== (level === 2)) {
-      this.volume.material = this.materials.volumeFor(level === 2 ? 2 : 1)
-    }
+    this.state.octaves = level === 2 ? 2 : 1
     this.level = level
     this.flash.visible = level === 2
     this.sampledReach = 0
@@ -615,7 +615,7 @@ export class ArrivalLook {
     yield* this.silhouetteWarmMeshes
   }
 
-  start(vehicle: {object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation}}, reducedMotion: boolean, departing = false, concealed = false): void {
+  start(vehicle: {object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation; trim?: T.ColorRepresentation}; energyTint?: () => string}, reducedMotion: boolean, departing = false, concealed = false): void {
     this.detachGhosts()
     this.sampledReach = 0
     this.active = true
@@ -625,7 +625,10 @@ export class ArrivalLook {
     this.state.progress = 0
     this.state.xrayFront.set(0, 0)
     this.state.motion = reducedMotion ? .25 : 1
-    this.state.accent.set(vehicle.colors.accent)
+    const arrivalAccent = fxLuminousEnergy.value > 0
+      ? (vehicle.energyTint ? vehicle.energyTint() : pickEnergyTint(vehicle.colors.accent, [vehicle.colors.body, vehicle.colors.trim]))
+      : vehicle.colors.accent
+    this.state.accent.set(arrivalAccent)
     this.state.body.set(vehicle.colors.body)
     this.object.visible = true
     this.gatheringBeforeScan = concealed

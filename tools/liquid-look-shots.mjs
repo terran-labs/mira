@@ -223,7 +223,7 @@ try {
     }
     if (sc.mode === 'zorb') {
       // Ball on (the Zorb key), then launch it at the water.
-      await page.keyboard.press('KeyX')
+      await page.keyboard.press('KeyZ')
       await wait(page, 1800)
       await page.evaluate(() => {
         const s = window.mira, a = window.zorbSpot, back = 30
