@@ -8,7 +8,8 @@ import { RAPIER } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { hoverLowGravityDrive, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
-  planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate } from '../../shared/hoverSubParams'
+  planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate,
+  planePull as hoverSubPlanePull, climbAngle as hoverSubClimbAngle } from '../../shared/hoverSubParams'
 import { attackAngle, planeCommand } from './hover/hullFluid'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type LiquidTransitionFx } from './Vehicle'
@@ -312,6 +313,7 @@ export class Hovercraft extends Vehicle {
   private readonly planeViewVel = new THREE.Vector3()
   private readonly planeViewFwd = new THREE.Vector3()
   private readonly planeViewUp = new THREE.Vector3()
+  private readonly planeViewScratch = new THREE.Vector3()
   private subDiveElapsed = -1
   private subDiveDuration = 0
   private subDiveSeq = 0
@@ -1277,20 +1279,38 @@ export class Hovercraft extends Vehicle {
   private subPlaneView(simulated: boolean, dt: number): number {
     if (simulated) return this.subPhysics.planeDeflection
     const at = this.object.position
-    if (!this.planeViewSet || !(dt > 0) || dt > .5) {
+    if (!this.planeViewSet || !(dt > 0)) {
       this.planeViewSet = true
       this.planeViewAt.copy(at)
+      this.planeViewVel.set(0, 0, 0)
+      this.planeViewFwd.set(0, 0, -1).applyQuaternion(this.object.quaternion)
+      this.planeViewUp.set(0, 1, 0).applyQuaternion(this.object.quaternion)
       return this.planeViewDeflection
     }
-    const vel = this.planeViewVel.copy(at).sub(this.planeViewAt).multiplyScalar(1 / dt)
+    // A remote craft's drawn pose is interpolated and jittery frame to frame, so its velocity is
+    // smoothed over about 0.3 s before the planes' law reads it.
+    const step = Math.min(dt, .5)
+    const k = 1 - Math.exp(-step / .3)
+    const vx = (at.x - this.planeViewAt.x) / dt, vy = (at.y - this.planeViewAt.y) / dt, vz = (at.z - this.planeViewAt.z) / dt
     this.planeViewAt.copy(at)
+    const vel = this.planeViewVel
+    vel.x += (vx - vel.x) * k; vel.y += (vy - vel.y) * k; vel.z += (vz - vel.z) * k
+    // The hull's axes get the same smoothing, so the lag cancels in the angle between them.
     const q = this.object.quaternion
-    const fwd = this.planeViewFwd.set(0, 0, -1).applyQuaternion(q)
-    const upAxis = this.planeViewUp.set(0, 1, 0).applyQuaternion(q)
+    const fwdNow = this.planeViewScratch.set(0, 0, -1).applyQuaternion(q)
+    const fwd = this.planeViewFwd.lerp(fwdNow, k).normalize()
+    const upNow = this.planeViewScratch.set(0, 1, 0).applyQuaternion(q)
+    const upAxis = this.planeViewUp.lerp(upNow, k).normalize()
     const along = vel.dot(fwd)
-    const alpha = along >= 0 ? attackAngle(along, vel.dot(upAxis)) : Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1))
+    let alpha = along >= 0 ? attackAngle(along, vel.dot(upAxis)) : Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1))
+    // The same climb or dive its pilot's E/Q asks for under water (HoverSubPhysics).
+    const trim = THREE.MathUtils.clamp(this.input.z, -1, 1)
+    if (along >= 0 && trim !== 0 && waterSurface(this.terrain, at.x, at.z) - at.y > .3) {
+      const path = Math.atan2(vel.y, Math.hypot(vel.x, vel.z)), maxPull = hoverSubPlanePull.value * THREE.MathUtils.DEG2RAD
+      alpha -= THREE.MathUtils.clamp(trim * hoverSubClimbAngle.value * THREE.MathUtils.DEG2RAD - path, -maxPull, maxPull)
+    }
     this.planeViewDeflection = planeCommand(this.planeViewDeflection, alpha, 0, along, hoverSubPlaneGearing.value, 0,
-      hoverSubPlaneLimit.value * THREE.MathUtils.DEG2RAD, hoverSubPlaneRate.value * THREE.MathUtils.DEG2RAD, dt)
+      hoverSubPlaneLimit.value * THREE.MathUtils.DEG2RAD, hoverSubPlaneRate.value * THREE.MathUtils.DEG2RAD, step)
     return this.planeViewDeflection
   }
 
