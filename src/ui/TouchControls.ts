@@ -238,7 +238,7 @@ export class TouchControls {
         if (!this.active || input.suspended) return
         event.preventDefault(); button.setPointerCapture(event.pointerId); pointers.add(event.pointerId)
         if (action === 'special') input.pressSpecial()
-        // Zorb mode, the X key: ride inside a ball. A toggle, like the wings.
+        // Zorb mode, the Z key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
         // Bungee: LET GO drops the cord; LET OUT pays it out for as long as it is held (the V key).
         else if (action === 'letGo') this.gear?.letGo()

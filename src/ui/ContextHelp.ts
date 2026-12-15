@@ -82,7 +82,7 @@ const CAPS_SPACE = ['Space'] as const
 const CAPS_MODE = ['MODE'] as const
 const CAPS_UP = [UP] as const
 const CAPS_THR_PLUS = ['THR +'] as const
-const CAPS_X = ['X'] as const
+const CAPS_Z = ['Z'] as const
 const CAPS_ZORB = ['ZORB'] as const
 const CAPS_WINGS = ['WINGS'] as const
 const CAPS_U = ['U'] as const
@@ -139,7 +139,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     hasFly = true
     out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: 'Switch to fly', action: 'flight' })
   }
-  if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_X, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
+  if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {

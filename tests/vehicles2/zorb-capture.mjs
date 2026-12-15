@@ -1,5 +1,5 @@
 // Zorb mode browser evidence: noon and night, grown, rolling, and just after an impact, plus the
-// graphics level 0 fresnel-only shield. Toggles through the real KeyX path.
+// graphics level 0 fresnel-only shield. Toggles through the real KeyZ path.
 //   npx vite --port 5206 --strictPort --config tests/vehicles2/zorb-vite.config.ts
 //   node tests/vehicles2/zorb-capture.mjs [/tmp/syn3h-vehicles2/zorb] [url]
 import {chromium} from 'playwright-core'
@@ -32,7 +32,7 @@ try{
   // Draw calls and frame time without the ball, then with it (CPU side; no GPU timer here).
   const sample=()=>page.evaluate(()=>new Promise(r=>{const g=window.mira.game,calls=[],ms=[];const f=()=>{calls.push(g.performance.drawCalls);ms.push(g.performance.frameMs);calls.length<30?requestAnimationFrame(f):r({drawCalls:Math.round(calls.reduce((a,b)=>a+b)/calls.length*10)/10,frameMs:Math.round(ms.reduce((a,b)=>a+b)/ms.length*10)/10})};f()}))
   const without=await sample()
-  await page.keyboard.press('KeyX')
+  await page.keyboard.press('KeyZ')
   await ticks(page,250)
   const grown=await page.evaluate(()=>{const v=window.mira.player,c=window.mira.game.camera.position,p=v.object.position
    return {zorb:v.input.zorb,radius:v.zorb.radius,y:v.body.translation().y,ground:window.mira.terrain.heightAt(p.x,p.z),cameraDistance:c.distanceTo(p),shield:window.mira.game.scene.getObjectByName('zorb-shield')?.material.name}})
@@ -50,7 +50,7 @@ try{
   const impact=await page.evaluate(()=>{const s=window.mira.game.scene.getObjectByName('zorb-shield');return {alpha:s?.userData.zorbShield.alpha,impacts:window.mira.player.zorb.impacts}})
   await page.screenshot({path:`${out}/${kind}-${label}-impact.png`});images.push(`${kind}-${label}-impact.png`)
   // Let the ball settle, as a player would, before switching off.
-  await ticks(page,150);await page.keyboard.press('KeyX');await ticks(page,150)
+  await ticks(page,150);await page.keyboard.press('KeyZ');await ticks(page,150)
   const off=await page.evaluate(()=>{const v=window.mira.player,p=v.body.translation(),q=v.body.rotation(),l=v.body.linvel()
    return {zorb:v.input.zorb,active:v.zorb.active,shield:!!window.mira.game.scene.getObjectByName('zorb-shield'),wheels:v.wheelsGrounded,height:p.y-window.mira.terrain.heightAt(p.x,p.z),upY:1-2*(q.x*q.x+q.z*q.z),speed:Math.hypot(l.x,l.y,l.z)}})
   await page.screenshot({path:`${out}/${kind}-${label}-off.png`});images.push(`${kind}-${label}-off.png`)

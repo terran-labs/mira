@@ -17,7 +17,13 @@
  *             it down, and steering spinning front wheels rolls the body a little, so a driver
  *             can square up for a landing (#513). An angular acceleration, rad/s^2, which the
  *             caller turns into torque with its own inertia; nothing on the ground.
+ *   Arming    The traction computer never spins the motors up for attitude unless the driver
+ *             asks in the air (#712). Throttle, reverse or brake already held at takeoff gives
+ *             no pitch; each input arms once it is seen released during a confirmed flight and
+ *             is then pressed again, and landing disarms them all (`stepAirArming`).
  */
+import { vehicleAirArmFlight, vehicleAirArmLanding } from '../../../shared/params'
+
 
 export interface BrushTune {
   /** Brush stiffness, 1/s^2: how hard a metre of wind pushes back per unit of mass. */
@@ -165,15 +171,84 @@ export interface AirGyroState {
   airTime: number
   /** Normalized unloaded drivetrain spin-up state, 0 to 1 (resets immediately on any wheel contact). */
   spool: number
+  /** Arming (#712): seconds of the current flight, held through wheel scrapes shorter than the landing hold. */
+  flightTime: number
+  /** Arming (#712): continuous seconds with a wheel down since the last flight. */
+  groundTime: number
+  /** Arming (#712): forward throttle seen released during this confirmed flight, so a press now acts. */
+  forwardArmed: boolean
+  /** Arming (#712): reverse throttle seen released during this confirmed flight. */
+  reverseArmed: boolean
+  /** Arming (#712): brake seen released during this confirmed flight. */
+  brakeArmed: boolean
+  /** The gyro's pitch output this step, rad/s^2 (0 when it did not act), for tests and the lab. */
+  pitch: number
 }
 
 export function createAirGyroState(): AirGyroState {
-  return { airTime: 0, spool: 0 }
+  return { airTime: 0, spool: 0, flightTime: 0, groundTime: 0, forwardArmed: false, reverseArmed: false, brakeArmed: false, pitch: 0 }
 }
 
 export function resetAirGyroState(state: AirGyroState): void {
   state.airTime = 0
   state.spool = 0
+  state.flightTime = 0
+  state.groundTime = 0
+  state.forwardArmed = state.reverseArmed = state.brakeArmed = false
+  state.pitch = 0
+}
+
+/** What the driver is holding this step, as the arming latch reads it (#712). */
+export interface AirArmInput {
+  /** Throttle, -1 to 1, past the caller's deadzone (0 inside it). */
+  throttle: number
+  /** True while the brake (or handbrake) is held. */
+  brakes: boolean
+}
+
+/**
+ * Advance the air attitude arming latch one step (#712). `airborne` is the caller's own gyro
+ * gate (no wheel down, not in liquid, not on the roof). A flight is confirmed once it has lasted
+ * `vehicle.airArmFlight`; from then on any input seen released arms, so pressing it again turns
+ * the body. A wheel down for `vehicle.airArmLanding` ends the flight and disarms everything. Input
+ * held from takeoff therefore never arms, and a bump hop shorter than the confirm time never
+ * arms anything.
+ */
+export function stepAirArming(state: AirGyroState, airborne: boolean, dt: number, input: AirArmInput,
+  flightConfirm = vehicleAirArmFlight.value, landingHold = vehicleAirArmLanding.value): void {
+  state.pitch = 0
+  if (!(dt > 0) || !Number.isFinite(dt)) return
+  if (!airborne) {
+    state.groundTime += dt
+    if (state.groundTime >= landingHold) {
+      state.flightTime = 0
+      state.forwardArmed = state.reverseArmed = state.brakeArmed = false
+    }
+    return
+  }
+  state.groundTime = 0
+  state.flightTime += dt
+  if (state.flightTime < flightConfirm) return
+  const t = Number.isFinite(input.throttle) ? input.throttle : 0
+  if (!(t > 0)) state.forwardArmed = true
+  if (!(t < 0)) state.reverseArmed = true
+  if (!input.brakes) state.brakeArmed = true
+}
+
+/**
+ * The part of the driver's input the gyro may act on (#712): an input not yet armed this flight
+ * reads as released, so the drivetrain coasts as if the driver had let go. Writes into `out`.
+ */
+export function armedAirInput(state: AirGyroState, input: AirArmInput, out: AirArmInput): AirArmInput {
+  const t = Number.isFinite(input.throttle) ? input.throttle : 0
+  out.throttle = (t > 0 && state.forwardArmed) || (t < 0 && state.reverseArmed) ? t : 0
+  out.brakes = input.brakes && state.brakeArmed
+  return out
+}
+
+/** True when pressing throttle in direction `throttle` (sign) would act on the gyro now (#712). */
+export function airThrottleArmed(state: AirGyroState, throttle: number): boolean {
+  return throttle > 0 ? state.forwardArmed : throttle < 0 ? state.reverseArmed : true
 }
 
 /**

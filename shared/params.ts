@@ -270,6 +270,22 @@ export const buggyAirGyroPitch = defineParam({
   id: 'buggy.airGyroPitch', label: 'Airborne pitch authority', group: 'Buggy', scope: 'world',
   default: 4.8, min: 0, max: 15, step: 0.1,
 })
+/**
+ * Air attitude arming (#712), shared by every wheeled vehicle with throttle attitude control.
+ * Throttle, reverse or brake already held at takeoff gives no air pitch; the driver arms an input
+ * by releasing it in the air and pressing it again. `airArmFlight` is how long every wheel must
+ * be off the ground before a release counts (longer than a bump hop), and `airArmLanding` how
+ * long a wheel must stay down before the flight is over and every input disarms (so a single
+ * scrape in the middle of a jump does not end it).
+ */
+export const vehicleAirArmFlight = defineParam({
+  id: 'vehicle.airArmFlight', label: 'Air control: flight confirm (s)', group: 'Vehicle', scope: 'world',
+  default: 0.25, min: 0.1, max: 1, step: 0.01,
+})
+export const vehicleAirArmLanding = defineParam({
+  id: 'vehicle.airArmLanding', label: 'Air control: landing hold (s)', group: 'Vehicle', scope: 'world',
+  default: 0.1, min: 0, max: 0.5, step: 0.01,
+})
 /** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
 export const buggyAirGyroRoll = defineParam({
   id: 'buggy.airGyroRoll', label: 'Airborne roll authority', group: 'Buggy', scope: 'world',

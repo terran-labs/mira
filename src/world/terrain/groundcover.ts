@@ -358,7 +358,11 @@ interface VehicleTouch {
   kind: string; zorbRadius: number; grounded: number
   /** Every wheel or track pod, in the body's frame (Vehicle.getWaterWheels), where the vehicle reports them (issue 533). */
   wheels?: readonly PrintWheel[]
+  /** A circle as big as the hull from above, metres (Vehicle.hullPlanRadius): the wash of a vehicle with no wheels (issue 708). */
+  hullRadius?: number
 }
+/** The least radius a hovercraft's or jet's wash flattens grass over, metres: what every such vehicle had before issue 708. */
+const WASH_MIN_RADIUS = 1.7
 
 /** A rotation of linear RGB about the grey axis by `degrees`: hue changes, brightness and greys do not. */
 export function hueMatrix(degrees: number, out = new THREE.Matrix3()): THREE.Matrix3 {
@@ -3172,7 +3176,7 @@ export class GroundCover implements System {
         slots[i] = spare
         const load = o.userData.repulsorLoad ?? 0
         spare.x = x; spare.z = z; spare.d2 = d2; spare.o = o
-        spare.r = 1.7 + 0.7 * clearance + load + hoverJumpGrassRadius.value * jump
+        spare.r = Math.max(WASH_MIN_RADIUS, touch?.hullRadius ?? 0) + 0.7 * clearance + load + hoverJumpGrassRadius.value * jump
         const strength = w * (1 + 0.35 * (load + jump))
         spare.w = jump > 0 ? Math.min(1.35, strength) : strength
       }

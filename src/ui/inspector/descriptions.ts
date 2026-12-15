@@ -123,7 +123,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'audio.omegaAirWhine': 'How strongly the Omega electric motor pitch and inverter harmonic resonance spool up when free-revving wheels in midair.',
   'world.seaCaves': 'Carves explorable underwater sea caves and coastal tide-grottos directly into submarine cliffs, seamounts, and sea cliffs on ocean worlds.',
   'water.seaCaveGlow': 'Strength of the bioluminescent mineral crystal glow inside excavated underwater sea caves and coastal grottos.',
-  'world.spaceCrabs': 'Populates sandy ocean beaches with cute procedural space crabs that scuttle sideways, raise their claws defensively, and burrow safely into the sand ahead of vehicles or lasers.',
+  'world.spaceCrabs': 'Adds space crabs to sandy beaches. They scuttle sideways and burrow before a vehicle or beam reaches them.',
   'terrain.alpineValleyPilot': 'Opens the treeless Alpine foothill-to-summit valley, mica-lit granite faces, and raised bedrock lookout turnout on Alpine seed 373048.',
   'capture.farObjects': 'Offline capture override for far-object draw reach in metres (landmarks, trees, arches, grottos, caves, rocks). 0 keeps ordinary tier limits.',
   'capture.shadowFar': 'Offline capture override for sun-shadow cascade reach in metres. 0 keeps the ordinary 1,000 m cap.',
