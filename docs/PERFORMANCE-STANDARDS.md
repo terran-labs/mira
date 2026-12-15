@@ -313,6 +313,14 @@ depth compatible neighborhood to YCoCg for the variance calculation. Opacity kee
 its own bounds. Both graphs reuse the same taps and attachments. The extra color
 math adds no passes or storage on any preset. Frame cost is unmeasured.
 
+`post.cloudAdaptive` (#709) defaults off. Both cloud paths already exclude air
+outside the deck and the gap under a curved deck. The trial uses the remaining
+ray length to shorten the loop when the eye or terrain clips the deck. It puts
+more samples at entry and weights each by its actual interval. The preset cap
+still applies, including twelve steps on the reduced path with or without history.
+It adds arithmetic and an early exit, with no new pass or storage. Frame cost is
+unmeasured.
+
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
 Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).

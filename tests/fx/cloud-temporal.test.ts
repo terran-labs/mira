@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
 import { Matrix4, Vector2, Vector3 } from 'three/webgpu'
 import { CloudCheckerboard } from '../../src/fx/post/cloudCheckerboard'
+import { cloudMarchFraction, cloudMarchStride } from '../../src/fx/post/cloudStrata'
 import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudHistoryWeight, cloudLatticeCells, cloudPreviousDisplacement, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
@@ -33,6 +34,23 @@ function scalar(n: any): number {
     default: throw Error('Unexpected shader expression ' + (n.method ?? n.op))
   }
 }
+
+it('covers the visible deck once within the step budget even for a clipped final interval', () => {
+  for (const budget of [8, 12, 17, 32]) for (const length of [0.01, 30, 77, 101, 5000]) {
+    const stride = scalar(cloudMarchStride(float(length), float(100), float(1 / budget)))
+    for (const gather of [0, 0.3, 0.6]) {
+      const at = (t: number) => scalar(cloudMarchFraction(float(t), float(gather)))
+      let covered = 0
+      for (let i = 0; i < budget && i * stride < 1; i++) {
+        const a = at(i * stride), b = at(Math.min(1, (i + 1) * stride))
+        expect(a).toBeCloseTo(covered)
+        expect(b).toBeGreaterThan(a)
+        covered = b
+      }
+      expect(covered).toBeCloseTo(1)
+    }
+  }
+})
 
 it('finds the same cloud noise coordinate through a turn without applying camera translation twice', () => {
   const old = new Vector2(0.0012, -0.0003)

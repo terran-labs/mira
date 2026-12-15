@@ -51,16 +51,20 @@ const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, heigh
 if (canyon) VIEW.desktop = { width: 1835, height: 1059 }
 const CANYON = [
   { tag: 'shed', budget: 0 },
+  { tag: 'shed-adaptive', budget: 0, params: { 'post.cloudAdaptive': true } },
   { tag: 'shed-history', budget: 0, params: { 'post.cloudReducedHistory': true } },
   { tag: 'shed-counted', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudSampleCount': true } },
   { tag: 'shed-packed', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true } },
   { tag: 'shed-motion', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true, 'post.cloudMotion': true } },
   { tag: 'shed-chroma', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true, 'post.cloudMotion': true, 'post.cloudChromaClamp': true } },
+  { tag: 'shed-chroma-adaptive', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true, 'post.cloudMotion': true, 'post.cloudChromaClamp': true, 'post.cloudAdaptive': true } },
   { tag: 'full', budget: 1 },
+  { tag: 'full-adaptive', budget: 1, params: { 'post.cloudAdaptive': true } },
   { tag: 'full-counted', budget: 1, params: { 'post.cloudSampleCount': true } },
   { tag: 'full-packed', budget: 1, params: { 'post.cloudCheckerboard': true } },
   { tag: 'full-motion', budget: 1, params: { 'post.cloudCheckerboard': true, 'post.cloudMotion': true } },
   { tag: 'full-chroma', budget: 1, params: { 'post.cloudCheckerboard': true, 'post.cloudMotion': true, 'post.cloudChromaClamp': true } },
+  { tag: 'full-chroma-adaptive', budget: 1, params: { 'post.cloudCheckerboard': true, 'post.cloudMotion': true, 'post.cloudChromaClamp': true, 'post.cloudAdaptive': true } },
   { tag: 'long-history', budget: 1, params: { 'post.cloudTemporalBlend': 0.95 } },
 ].map(take => ({
   size: flag('size') ?? 'desktop', backend: flag('backend') ?? 'webgpu', level: Number(flag('level') ?? 4), pose: 'canyon',
