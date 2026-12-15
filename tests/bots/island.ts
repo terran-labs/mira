@@ -7,7 +7,7 @@ import { Vector3 } from 'three/webgpu'
 import type { RAPIER } from '../../src/core/physics'
 import type { BotTerrain } from '../../src/bots/BotBrain'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, defaultTerrainSettings, type TerrainSettings } from '../../src/world/terrain/settings'
@@ -16,7 +16,7 @@ import { worldGravity, worldLavaAltitude } from '../../shared/params'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
 
 export function island(world: RAPIER.World, seed = 1, settings: Partial<TerrainSettings> = {}, seaLevel = 0, wrap = false): BotTerrain {
-  const data = generateTerrain(seed, { ...defaultTerrainSettings(), ...settings })
+  const data = sharedTerrain(seed, { ...defaultTerrainSettings(), ...settings })
   const sampler = new HeightSampler(data)
   createTerrainCollider(world, data)
   const rim = data.roads.find(r => r.kind === 'rim'), v = data.layout.volcano

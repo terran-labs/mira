@@ -27,6 +27,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } fr
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
@@ -54,11 +55,15 @@ afterEach(() => {
   params.set(qualityProfile.def.id, qualityProfile.def.default)
 })
 
-function buildWorld(planet: string, seed: number, caves = 1) {
+function buildWorld(planet: string, seed: number, caves = 1, fresh = false) {
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
-  const data = generateTerrain(seed, currentTerrainSettings())
-  sealSeam(data)
+  if (fresh) {
+    const data = generateTerrain(seed, currentTerrainSettings())
+    sealSeam(data)
+    return { data, ground: new HeightSampler(data) }
+  }
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   return { data, ground: new HeightSampler(data) }
 }
 
@@ -111,7 +116,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
 
     // Deterministic across rebuilds on the same seed.
     const a = buildWorld('volcanic', 3, 1).data
-    const b = buildWorld('volcanic', 3, 1).data
+    const b = buildWorld('volcanic', 3, 1, true).data
     expect(terrainChecksum(a)).toBe(terrainChecksum(b))
     expect(a.caverns!.length).toBe(b.caverns!.length)
   })
@@ -376,15 +381,16 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       }
 
       // Deterministic across rebuilds.
-      const again = buildWorld(planet, seed, 1).data
+      const again = buildWorld(planet, seed, 1, true).data
       expect(terrainChecksum(again)).toBe(terrainChecksum(data))
       expect(again.caverns!.length).toBe(caverns.length)
     }
 
-    // Alpine 373048 preserves #572 carved cliff spring outlet untouched.
+    // Alpine 373048 preserves #572 carved cliff spring outlet untouched alongside excavated sea caves.
     const a373 = buildWorld('alpine', 373048, 1).data
-    expect(a373.caverns).toHaveLength(1)
+    expect((a373.caverns ?? []).length).toBeGreaterThanOrEqual(1)
     expect(a373.caverns![0].outletPilot).toBe(true)
+    expect((a373.caverns ?? []).filter(c => c.outletPilot)).toHaveLength(1)
 
     // Verify unobstructed Rapier drive-through bore + solid exterior mountain roof + zero hanging
     // portal ground triangles on Archipelago 7, Alpine 7, and steep-cliff Ice 7.

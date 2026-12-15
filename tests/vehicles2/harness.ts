@@ -14,3 +14,16 @@ export function harness(gravity = 9.81, floor = true) {
  world.step()
  return {world,game,terrain,step(vehicle:Vehicle,n=1){for(let i=0;i<n;i++){vehicle.fixedUpdate(FIXED_DT);world.step();vehicle.postPhysics(FIXED_DT)}}}
 }
+
+/**
+ * Put a vehicle that is already in the air in the state a driver reaches by releasing and pressing
+ * again (#712): every input armed for this flight, so held throttle, reverse or brake turns the
+ * body. For tests of the gyro's physics; the arming rule itself is held by
+ * air-control-arming-712.test.ts. Landing disarms it as usual.
+ */
+export function armAirControl(vehicle: Vehicle): void {
+  const a = vehicle.airAttitude
+  if (!a) return
+  a.forwardArmed = a.reverseArmed = a.brakeArmed = true
+  a.flightTime = Math.max(a.flightTime, 10)
+}

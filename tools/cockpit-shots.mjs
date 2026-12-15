@@ -201,9 +201,9 @@ try {
         await hour(page, 23); await ticks(page, 60); await snap('night-lamps')
         console.log(`checks ${size} night-lamps ${JSON.stringify(await state())}`)
         await hour(page, 13)
-        await page.keyboard.press('KeyX'); await ticks(page, 150); await snap('zorb')
+        await page.keyboard.press('KeyZ'); await ticks(page, 150); await snap('zorb')
         console.log(`checks ${size} zorb ${JSON.stringify(await state())}`)
-        await page.keyboard.press('KeyX'); await ticks(page, 150)
+        await page.keyboard.press('KeyZ'); await ticks(page, 150)
         // The Grapple, fired from the seat: its hook and cord in flight and held.
         // Aimed a little down, so the hook lands on the ground ahead and the cord stays.
         await page.evaluate(() => window.lookAside(0, -0.3))
@@ -266,10 +266,10 @@ try {
             // Through the scope, and with Plasma Thunder charged.
             await hour(page, 13)
             await page.evaluate(() => window.lookAside(0))
-            await page.keyboard.down('KeyZ'); await ticks(page, 60)
+            await page.keyboard.down('KeyF'); await ticks(page, 60)
             let path = `${out}/${vehicle}-${size}-day-scope.png`
             await page.screenshot({ path }); shots.push(path)
-            await page.keyboard.up('KeyZ'); await ticks(page, 40)
+            await page.keyboard.up('KeyF'); await ticks(page, 40)
             await hour(page, 23)
             await page.evaluate(() => window.holdCharge(1)); await ticks(page, 60)
             path = `${out}/${vehicle}-${size}-night-charge.png`

@@ -39,6 +39,8 @@ export const TANK_PRESETS = definePresets('Tank', [defaultPreset(['tank.power', 
 // TankTrack.prefab: the Detailed mesh sits at (0.5,-0.75,-1.05) with X scale 0.82, so a pod is 1.0 wide
 // and 2.1 long, centred on the track body. The tread mesh's own proportions make it 1.37 tall.
 const POD_HEIGHT=1.37
+/** A pod's belt on the ground, metres: the prefab's 2.1 m (above). */
+const POD_LENGTH=2.1
 // The source hangs each track on a soft joint at hull height (Tank.js 20, joint limit 0), and the hull
 // weighs 1 kg, so the pods ride level with the hull origin. The cast starts at CAST_Y and the support
 // spring is SPRING_LENGTH long, which rests the pod centre at hull-local 0 under the tank's weight.
@@ -90,7 +92,7 @@ export class Tank extends Vehicle {
     for(let i=0;i<6;i++){
       const w=this.waterWheels[i]
       w.x=(i&1)?2:-2;w.z=((i>>1)-1)*2.5;w.y=this.podLift[i]
-      w.radius=POD_HEIGHT/2;w.width=1;w.rimSpeed=this.podBelt[i]
+      w.radius=POD_HEIGHT/2;w.width=1;w.length=POD_LENGTH;w.rimSpeed=this.podBelt[i]
     }
     return this.waterWheels
   }

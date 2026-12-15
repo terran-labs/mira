@@ -1,6 +1,6 @@
 // The gear drum and the Zorb row, wired into the real shell. Bugs it catches: gear missing
 // from the drum, a click not picking gear, hints not following the gear in hand, the arrow
-// keys stepping through gear while driving, the Zorb row not following X or a click, and on
+// keys stepping through gear while driving, the Zorb row not following Z or a click, and on
 // touch the equipped gear showing the wrong action or the Grapple duplicating buttons. Hidden in the lobby.
 //
 //   node tests/ui/gear-wired.mjs      (game on MIRA_URL)
@@ -38,13 +38,13 @@ const apart = (a, b) => !a || !b || a.r <= b.x || b.r <= a.x || a.b <= b.y || b.
     assert.equal(await page.locator('.touch-actions [data-action=fire]').isVisible(), false, 'desktop has no touch gear control')
     assert.equal(await page.locator('.hud-accessories [data-id=zorb]').getAttribute('aria-pressed'), 'false')
     await page.screenshot({ path: `${out}/desktop-driving.png` })
-    // The arrow keys drive, never step through gear, and X switches Zorb.
+    // The arrow keys drive, never step through gear, and Z switches Zorb.
     const before = await page.evaluate(() => miraNet.gear.current)
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowUp')
     assert.equal(await page.evaluate(() => miraNet.gear.current), before, 'arrow keys leave the gear alone while driving')
-    await page.keyboard.press('KeyX')
+    await page.keyboard.press('KeyZ')
     await page.waitForFunction(() => document.querySelector('.hud-accessories [data-id=zorb]').getAttribute('aria-pressed') === 'true')
-    await page.keyboard.press('KeyX')
+    await page.keyboard.press('KeyZ')
     await page.waitForFunction(() => document.querySelector('.hud-accessories [data-id=zorb]').getAttribute('aria-pressed') === 'false')
     // Cursor free: names, a click picks, hints follow.
     await page.keyboard.press('Escape')
