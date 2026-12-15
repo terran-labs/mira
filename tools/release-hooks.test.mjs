@@ -60,7 +60,7 @@ for (const status of [0, 1]) {
 }
 
 // The section calls settle(), defined earlier in release.sh: run the real function with it.
-const settleFn = release.slice(release.indexOf('settle() {'), release.indexOf('\n}\n', release.indexOf('settle() {')) + 3)
+const settleFn = release.slice(release.indexOf('settle() {'), release.indexOf('\n', release.indexOf('settle() {')) + 1)
 const primaryCheck = settleFn + release.slice(release.indexOf('# --- Primary public acceptance'), release.indexOf('# --- Record'))
 for (const failure of ['none', 'assets', 'gameplay']) {
   test(`primary acceptance ${failure} failure cannot record a release`, () => {

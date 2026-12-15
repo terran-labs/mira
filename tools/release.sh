@@ -108,6 +108,8 @@ if [ -z "$MODE" ] || [ "$MODE" = "--immediate" ]; then
   [ -n "${MIRA_DIRECT_RELEASE:-}" ] || { echo "release.sh: production releases go through --beta, then --promote with the owner's approval (ops/RELEASE.md). Set MIRA_DIRECT_RELEASE=<reason> only on the Foreman's explicit word." >&2; exit 2; }
 fi
 STUB="${MIRA_RELEASE_STUB:-}"; [ -z "$DRY" ] || STUB=""
+# Served locally (a dry run or a stub) there is no R2, so the frozen checks look at this release alone.
+FROZEN_SCOPE=""; { [ -n "$DRY" ] || [ -n "$STUB" ]; } && FROZEN_SCOPE="--new-only"
 # Extra deploy arguments: empty for a normal release.
 UPDATE_MODE=""; [ "$MODE" = "--immediate" ] && UPDATE_MODE="--durable-objects-code-update-mode immediate"
 
@@ -360,16 +362,13 @@ cleanup() { for p in $PIDS; do killtree "$p"; done; }
 
 # Wait until an address serves a frozen build everywhere we can see: Cloudflare's edges switch
 # versions over minutes, and a page can get one build's HTML and the other's missing files.
-# settle <url> <frozen dir> <log> [--feed]: five passes in a row about 6 s apart (any failure
-# starts the count again), giving up after three minutes.
-settle() {
-  _ok=0; _start=$(date +%s)
-  while [ "$_ok" -lt 5 ]; do
-    if node tools/check-public-build.mjs "$1" "$2" ${4:-} >>"$3" 2>&1; then _ok=$((_ok + 1)); else _ok=0; fi
-    [ $(( $(date +%s) - _start )) -lt 180 ] || return 1
-    [ "$_ok" -ge 5 ] || sleep 6
-  done
-}
+# settle <url> <frozen dir> <log> [--feed] [--frozen [--new-only]]: five entry passes in a row
+# about 6 s apart (any failure starts the count again), giving up after three minutes. With
+# --frozen, the full frozen check must then pass too; an edge still answering the new release's
+# routes from the previous deployment starts the count again inside the same three minutes
+# (tools/settle-gate.mjs, #723: release 3452 failed on such an edge after its entry check settled).
+# The log exists from the start, so a failure path can always tail it.
+settle() { : >>"$3"; node tools/settle-gate.mjs "$@"; }
 
 # Set from the moment the deploy starts until the release is accepted. Leaving the script
 # while it is set, for any reason, rolls back.
@@ -517,7 +516,7 @@ else
     [ "$STAGING_URL" != "/" ] || fail "no staging address in the deploy output (production untouched)"
     fi
     echo "Staging address: $STAGING_URL"
-    settle "$STAGING_URL" "$STAGING_CHECK" "$LOG-staging-assets.log" --feed || { tail -20 "$LOG-staging-assets.log"; fail "staging did not settle on the frozen build (production untouched)"; }
+    settle "$STAGING_URL" "$STAGING_CHECK" "$LOG-staging-assets.log" --feed --frozen || { tail -20 "$LOG-staging-assets.log"; fail "staging did not settle on the frozen build (production untouched)"; }
     tail -1 "$LOG-staging-assets.log"
     node tools/frozen-versions.mjs check "$STAGING_URL" "$STAGING_CHECK" >"$LOG-staging-frozen.log" 2>&1 \
       || { cat "$LOG-staging-frozen.log"; fail "frozen version links are broken on staging (production untouched)"; }
@@ -602,15 +601,15 @@ else
   wait_http "$URL" 120 || fail "$URL did not answer within two minutes"
   # An HTTP 200 can still be an older edge deployment. Wait until this exact entry bundle is
   # served five times in a row before gameplay acceptance, retaining every mismatch.
-  settle "$URL" "$DEST" "$LOG-assets.log" --feed || { tail -20 "$LOG-assets.log"; fail "public entry bundle did not settle on the frozen build within three minutes"; }
+  settle "$URL" "$DEST" "$LOG-assets.log" --feed --frozen $FROZEN_SCOPE || { tail -20 "$LOG-assets.log"; fail "public entry bundle and frozen versions did not settle on the frozen build within three minutes"; }
   tail -1 "$LOG-assets.log"
 fi
 
 # --- Frozen versions ------------------------------------------------------------------------
 # This release's page and every one of its files, as its page asks for them, and the page of
 # every earlier version (served from R2), fetched and hashed 16 at a time. Served locally (a dry
-# run or a stub) there is no R2, so only this release is checked; staging checks them all.
-FROZEN_SCOPE=""; { [ -n "$DRY" ] || [ -n "$STUB" ]; } && FROZEN_SCOPE="--new-only"
+# run or a stub) there is no R2, so only this release is checked (FROZEN_SCOPE); staging checks them
+# all. The settle above already waited for this check to pass once; this run has no tolerance.
 node tools/frozen-versions.mjs check "$URL" "$DEST" $FROZEN_SCOPE >"$LOG-frozen.log" 2>&1 \
   || { cat "$LOG-frozen.log"; fail "frozen version links are broken at $URL (see $LOG-frozen.log)"; }
 tail -2 "$LOG-frozen.log"
@@ -648,7 +647,7 @@ fi
 # --- Primary public acceptance ---------------------------------------------------------------
 # A workers.dev pass does not establish that the owner-facing domain serves the same assets.
 PRIMARY_URL="https://mira.cc/"
-settle "$PRIMARY_URL" "$DEST" "$LOG-primary-assets.log" --feed || { tail -20 "$LOG-primary-assets.log"; fail "primary entry bundle did not settle on the frozen build within three minutes"; }
+settle "$PRIMARY_URL" "$DEST" "$LOG-primary-assets.log" --feed --frozen || { tail -20 "$LOG-primary-assets.log"; fail "primary entry bundle and frozen versions did not settle on the frozen build within three minutes"; }
 tail -1 "$LOG-primary-assets.log"
 if ! MIRA_SHORT_CHECK=1 tools/domain.sh check mira.cc >"$LOG-primary.log" 2>&1; then
   cat "$LOG-primary.log"
