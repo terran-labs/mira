@@ -3,7 +3,7 @@ import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type Landmark
 import type { Terrain } from '../world/Terrain'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
 import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
-import { mapWhaleSharks } from './inspector/params'
+import { mapSurfBreaks, mapWhaleSharks } from './inspector/params'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
@@ -430,9 +430,9 @@ export const FORMS: Record<'dart' | 'kite' | 'bot', Form> = {
 export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
   private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
-  // Broad head, swept fins and forked tail. Construct once with the map, before play.
+  // Build the side profile once with the map, before play.
   private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M-10 -2 Q-10 -5 -4 -4 L2 -8 L1 -4 Q4 -3 7 -1 L11 -5 L10 0 L11 5 L7 1 Q4 3 1 4 L2 8 L-4 4 Q-10 5 -10 2 Z')
+    'M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -758,16 +758,10 @@ export class Minimap {
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
     const order = this.order; order.length = 0
     const cosT = Math.cos(this.turn), sinT = Math.sin(this.turn)
-    this.sharkMarks.update(activeWhaleSharks, mapWhaleSharks.value && whaleSharkDrawn.value > 0)
-    for (let i = 0; i < this.sharkMarks.count; i++) {
-      const p = this.sharkMarks.points[i]
-      const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
-      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, -6 * m, this.sharkPlace)
-      this.drawShark(ctx, at, m)
-    }
     let anyRim = false
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
+      if (s.kind === 'surf' && !mapSurfBreaks.value) { s.shown = false; continue }
       // Wrap first (the nearest image round the planet), then turn: turning keeps distances.
       let wdx = s.x - cx, wdz = s.z - cz
       if (wdx > halfSize || wdx < -halfSize) wdx = wrapDelta(cx, s.x, size)
@@ -806,6 +800,14 @@ export class Minimap {
         }
         if (!free) { s.place.x = x0; s.place.y = y0 }
       }
+    }
+    this.sharkMarks.update(activeWhaleSharks, mapWhaleSharks.value && whaleSharkDrawn.value > 0)
+    for (let i = 0; i < this.sharkMarks.count; i++) {
+      const p = this.sharkMarks.points[i]
+      const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
+      // Use the landmark projection and its interior fade only. No shark rim glyph.
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
+      if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
     }
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
     const me = this.self
@@ -1388,20 +1390,17 @@ export class Minimap {
   /** Keep the silhouette upright as the map turns. */
   private drawShark(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number): void {
     if (!this.shark) return
+    const scale = .85 * m
     ctx.save()
     ctx.translate(at.x, at.y)
-    ctx.scale(m, m)
-    ctx.globalAlpha = 1 - .2 * at.blend
+    ctx.scale(scale, scale)
+    ctx.globalAlpha = 1 - at.blend
     ctx.lineJoin = 'round'
-    ctx.strokeStyle = '#06253b'
-    ctx.lineWidth = 3
+    ctx.strokeStyle = 'rgba(10, 49, 67, .78)'
+    ctx.lineWidth = 2
     ctx.stroke(this.shark)
     ctx.fillStyle = '#87fff3'
     ctx.fill(this.shark)
-    ctx.fillStyle = '#075470'
-    ctx.fillRect(-7, -1, 2, 2)
-    ctx.fillRect(-3, -2.5, 2, 2)
-    ctx.fillRect(-3, .5, 2, 2)
     ctx.restore()
   }
 

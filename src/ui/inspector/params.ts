@@ -28,5 +28,6 @@ export const interfaceMode = defineParam<number>({ id: 'hud.mode', label: 'Inter
  */
 export const mapNorthUp = defineParam({ id: 'hud.mapNorthUp', label: 'Minimap north up', group: 'Interface', scope: 'client', default: false })
 export const mapWhaleSharks = defineParam({ id: 'hud.mapWhaleSharks', label: 'Whale sharks on minimap', group: 'Interface', scope: 'client', default: true })
+export const mapSurfBreaks = defineParam({ id: 'hud.mapSurfBreaks', label: 'Surf breaks on minimap', group: 'Interface', scope: 'client', default: false })
 
 export const diagnostics = defineParam({ id: 'hud.diagnostics', label: 'Connection diagnostics', group: 'Interface', scope: 'client', default: false })
