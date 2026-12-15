@@ -2,7 +2,8 @@ import { expect, it } from 'vitest'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
-import { generateTerrain, SPAWN_FLAT_RADIUS } from '../../src/world/terrain/generate'
+import { SPAWN_FLAT_RADIUS } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
@@ -20,7 +21,7 @@ const cases = [
 
 it.each(cases)('$recipe.id.$seed has a continuous climb from the deck to an open summit overlook', async ({ recipe, seed, size }) => {
   const settings = { ...settingsForRecipe(recipe), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1, alpineGranite: recipe === alpine ? 1 : 0 }
-  const terrain = generateTerrain(seed, settings, { size })
+  const terrain = sharedTerrain(seed, settings, { size })
   console.log(recipe.id, 'generation ms', Math.round(Object.values(terrain.timings).reduce((a, b) => a + b, 0)))
   const sampler = new HeightSampler(terrain)
   expect(terrain.heights.every(Number.isFinite)).toBe(true)

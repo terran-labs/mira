@@ -20,6 +20,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
@@ -43,7 +44,7 @@ function world(planet: string, seed: number, caves: number) {
   if (built.has(key)) return built.get(key)!
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
-  const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const out = { data, ground: new HeightSampler(data) }
   built.set(key, out)
   return out

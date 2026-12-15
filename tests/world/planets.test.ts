@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params, worldSeed } from '../../shared/params'
 import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -35,7 +35,7 @@ describe('planet recipes', () => {
     for (const seed of [1, 7, 4242]) {
       applyPlanet(p.id, seed)
       expect(currentPlanet().id).toBe(p.id)
-      const d = generateTerrain(seed, currentTerrainSettings())
+      const d = sharedTerrain(seed, currentTerrainSettings())
       const s = new HeightSampler(d)
       // Flat spawn pads above the sea.
       for (let i = 0; i < 8; i++) {
@@ -67,7 +67,7 @@ describe('planet recipes', () => {
     const desert = PLANETS.find(p => p.id === 'desert')!
     applyPlanet('desert', 1)
     for (const seed of [1, 7, 4242, 90210]) {
-      const data = generateTerrain(seed, currentTerrainSettings(), { resolution: 129 })
+      const data = sharedTerrain(seed, currentTerrainSettings(), { resolution: 129 })
       const land = data.heights.filter(h => h > 0).length / data.heights.length
       expect(land, `seed ${seed}`).toBeGreaterThanOrEqual(0.8)
       expect(data.roads.length, `seed ${seed}: roads`).toBeGreaterThan(0)

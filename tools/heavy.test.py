@@ -588,5 +588,59 @@ class PhaseTests(unittest.TestCase):
         self.assertFalse((self.slots / 'hold').exists(), 'nothing was held')
 
 
+def _run_parallel():
+    """Run all isolated test methods concurrently when invoked without CLI filters (#706)."""
+    from concurrent.futures import ThreadPoolExecutor
+    import io
+    loader = unittest.defaultTestLoader
+    suite = unittest.TestSuite([loader.loadTestsFromTestCase(HeavyTests), loader.loadTestsFromTestCase(PhaseTests)])
+    cases = [t for group in suite for t in group]
+    started = time.monotonic()
+
+    def run_one(case):
+        buf = io.StringIO()
+        res = unittest.TextTestRunner(stream=buf, verbosity=0).run(case)
+        return case, res, buf.getvalue()
+
+    failures = []
+    errors = []
+    dots = []
+    with ThreadPoolExecutor(max_workers=min(8, len(cases) or 1)) as pool:
+        for case, res, _ in pool.map(run_one, cases):
+            if res.errors:
+                dots.append('E')
+                errors.extend(res.errors)
+            elif res.failures:
+                dots.append('F')
+                failures.extend(res.failures)
+            else:
+                dots.append('.')
+
+    elapsed = time.monotonic() - started
+    out = _sys.stderr
+    out.write(''.join(dots) + '\n')
+    for label, items in (('ERROR', errors), ('FAIL', failures)):
+        for case, tb in items:
+            out.write('=' * 70 + '\n')
+            out.write(f'{label}: {case}\n')
+            out.write('-' * 70 + '\n')
+            out.write(tb + '\n')
+    out.write('-' * 70 + '\n')
+    out.write(f'Ran {len(cases)} tests in {elapsed:.3f}s\n\n')
+    if failures or errors:
+        parts = []
+        if failures: parts.append(f'failures={len(failures)}')
+        if errors: parts.append(f'errors={len(errors)}')
+        out.write(f'FAILED ({", ".join(parts)})\n')
+        out.flush()
+        _sys.exit(1)
+    out.write('OK\n')
+    out.flush()
+    _sys.exit(0)
+
+
 if __name__ == '__main__':
-    unittest.main()
+    if len(_sys.argv) == 1 and os.environ.get('MIRA_HEAVY_TEST_SERIAL') != '1':
+        _run_parallel()
+    else:
+        unittest.main()

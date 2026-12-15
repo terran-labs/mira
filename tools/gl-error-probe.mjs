@@ -13,13 +13,15 @@ const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 const phone = process.argv[4] === 'phone'
 const graphics = process.argv[4] ? `&gfx=${phone ? 2 : 4}` : ''
 const fromLobby = process.argv[5] === 'from-lobby'
-// The world probed: Alpine unless MIRA_PROBE_PLANET names another (volcanic for lava and its banks).
-const planet = process.env.MIRA_PROBE_PLANET || 'alpine'
+// The world(s) probed: Alpine unless MIRA_PROBE_PLANET names one or a comma-separated list
+// (e.g. archipelago,volcanic shares one serveStable + Chromium launch, #706).
+const planets = (process.env.MIRA_PROBE_PLANET || 'alpine').split(',').map((s) => s.trim()).filter(Boolean)
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+for (const planet of planets) {
 for (const backend of ['webgl', 'webgpu']) {
-const label = backend
+const label = planets.length > 1 ? `${planet}/${backend}` : backend
 const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
 await page.addInitScript(() => {
   const log = window.__glErrors = []
@@ -58,7 +60,7 @@ await page.addInitScript(() => {
 const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
-await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${label}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
 await page.waitForFunction(() => window.mira?.game.renderer.backend, null, { timeout: 90000 })
 await page.evaluate(() => {
   const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
@@ -122,13 +124,18 @@ const drawn = await page.evaluate(async (names) => {
 }, NAMES)
 const quality = await page.evaluate(() => window.mira.game.quality.governor.level)
 // Repeats.
-const phase = async (name, run) => { await page.evaluate((n) => { window.__phase = n }, name); await page.evaluate(run); await page.waitForTimeout(6000) }
+const phase = async (name, run, settleMs = 6000) => { await page.evaluate((n) => { window.__phase = n }, name); await page.evaluate(run); await page.waitForTimeout(settleMs) }
 // A player cannot start the next interaction until graphics preparation releases input.
 const waitForQuality = () => page.waitForFunction(() => !window.mira.shell.qualityVeil, null, { timeout: 120000 })
-await phase('quality change', () => window.mira.game.quality.setLevel(Math.max(0, window.mira.game.quality.governor.level - 1)))
-await waitForQuality()
-await phase('quality back', () => window.mira.game.quality.setLevel(window.mira.game.quality.governor.level + 1))
-await waitForQuality()
+const qualityPhase = async (name, run) => {
+  await page.evaluate((n) => { window.__phase = n }, name)
+  await page.evaluate(run)
+  await page.waitForTimeout(150)
+  await waitForQuality()
+  await page.waitForTimeout(2500)
+}
+await qualityPhase('quality change', () => window.mira.game.quality.setLevel(Math.max(0, window.mira.game.quality.governor.level - 1)))
+await qualityPhase('quality back', () => window.mira.game.quality.setLevel(window.mira.game.quality.governor.level + 1))
 await phase('bots arrive', () => { window.mira.params.set('bots.fleet', 1); window.mira.params.set('bots.count', 4) })
 await phase('switch to hovercraft', () => window.mira.swapVehicle('hovercraft'))
 await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
@@ -151,6 +158,7 @@ console.log(`${label}: built in play ${built.length} ${JSON.stringify(builtByPha
 console.log(`${label}: page errors ${errors.length} ${JSON.stringify(errors.slice(0, 3))}`)
 if (veilStillUp || log.length || built.length || errors.length || Object.values(drawn).some((d) => d.draws !== d.linked)) failed = true
 await page.close()
+}
 }
 await browser.close()
 await app.close?.()
