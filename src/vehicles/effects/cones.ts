@@ -422,9 +422,9 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)
-    // The underwater boost brightens what the lamp lights (its spot light), not its shaft: a wet
-    // lamp's cone takes none of it (#732); the shaft has its own control in the shader.
-    tmpColour.copy(colour).multiplyScalar(brightness * fade * (1 + (boost.gain - 1) * (1 - wet)))
+    // The underwater boost brightens what the lamp lights (its spot light), never its shaft (#732):
+    // the cone takes the boost's spread and reach only; the shaft has its own control in the shader.
+    tmpColour.copy(colour).multiplyScalar(brightness * fade)
     coneColour?.setXYZW(index, tmpColour.r, tmpColour.g, tmpColour.b, length)
     // The same lamp for the dry-air froxel volume: submerged lamps never receive the underwater
     // scatter boost in air and taper cleanly to zero once beneath the water surface (#508).
