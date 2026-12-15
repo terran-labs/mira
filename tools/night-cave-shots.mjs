@@ -15,10 +15,14 @@
  * The page is opened on beta.localhost (the beta channel). Each frame waits for the camera to
  * arrive and then 90 ticks; driving frames run the buggy for four seconds first, so it is under way.
  * Per run: the frames, the node graphs and pipelines built after entry (none is right), the page's
- * errors and the vehicle trace, in report.json beside the PNGs.
+ * errors and the vehicle trace, in report-<time>.json beside the PNGs.
+ *
+ * Resumable: a take whose frame is already in the out dir is skipped, so a run stopped by a release
+ * hold or a deadline is started again with the same arguments and loses nothing it finished.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { serveStable } from './serve-stable.mjs'
 
 const [dir = '.', out = '/tmp/mira715/frames', ...flags] = process.argv.slice(2)
@@ -27,6 +31,8 @@ const only = flag('only', 'night,dark,strips,special').split(',')
 const sizes = flag('sizes', 'desktop,phone').split(',')
 const backend = flags.includes('--webgl') ? 'webgl' : 'webgpu'
 await mkdir(out, { recursive: true })
+const have = (path) => existsSync(path)
+const reportPath = `${out}/report-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
 setTimeout(() => { console.log('night-cave-shots: deadline reached, giving up'); process.exit(2) }, 80 * 60 * 1000).unref()
 
 const OWNER = { world: 'archipelago.8526', buggy: [-44.9, 30.3, -873.0], camera: [-37.7, 35.2, -881.0], hour: 23.71 }
@@ -180,19 +186,20 @@ try {
           row.ground = await page.evaluate((b) => +window.mira.terrain.heightAt(b[0], b[2]).toFixed(2), buggy)
         }
         for (const level of LEVELS) {
-          await look(page, { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
-          await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
           const tag = level === 1 ? 'shipped' : `level-${level}`
           const still = `${out}/${job}-${size}-${tag}.png`
-          await page.screenshot({ path: still }); row.shots.push(still)
           const moving = `${out}/${job}-${size}-${tag}-headlights.png`
-          row.traces.push({ level, ...(await drive(page, moving)) }); row.shots.push(moving)
+          if (have(still) && have(moving)) continue
+          await look(page, { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
+          await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
+          if (!have(still)) { await page.screenshot({ path: still }); row.shots.push(still) }
+          if (!have(moving)) { row.traces.push({ level, ...(await drive(page, moving)) }); row.shots.push(moving) }
         }
         row.builtInPlay = await page.evaluate(() => window.__built)
       } catch (e) { errors.push(`capture: ${e.message}`) }
       report.push(row)
       await page.close()
-      await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+      await writeFile(reportPath, JSON.stringify(report, null, 1))
     }
     const walks = []
     if (only.includes('strips')) walks.push({ job: 'strips', world: OWNER.world, pick: 'near', near: [OWNER.buggy[0], OWNER.buggy[2]], curves: [null, ...CURVES], fillQuestion: true })
@@ -212,9 +219,11 @@ try {
           for (const hour of [NOON, OWNER.hour]) for (const curve of w.curves) runs.push({ hour, curve, fill: 1 })
           if (w.fillQuestion) runs.push({ hour: NOON, curve: 12, fill: 0 })
           for (const r of runs) {
-            await look(page, { hour: r.hour, level: 1, curve: r.curve, fill: r.fill })
             const tag = `${r.hour === NOON ? 'noon' : 'midnight'}-${r.curve === null ? 'shipped' : `falloff-${r.curve}`}${r.fill ? '' : '-fill-kept'}`
+            if ([1, 2, 3, 4, 5].every((n) => have(`${out}/${w.job}-${size}-${tag}-stop${n}.png`))) continue
+            await look(page, { hour: r.hour, level: 1, curve: r.curve, fill: r.fill })
             for (let i = 0; i < 5; i++) {
+              if (have(`${out}/${w.job}-${size}-${tag}-stop${i + 1}.png`)) continue
               // Camera a little behind and above the stop, looking down the passage; the buggy parked ahead of it, nose in.
               const a = path.pts[i], b = path.pts[i + 1]
               const dx = b[0] - a[0], dz = b[2] - a[2], len = Math.hypot(dx, dz) || 1
@@ -231,7 +240,7 @@ try {
       } catch (e) { errors.push(`capture: ${e.message}`) }
       report.push(row)
       await page.close()
-      await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+      await writeFile(reportPath, JSON.stringify(report, null, 1))
     }
   }
 } finally {
