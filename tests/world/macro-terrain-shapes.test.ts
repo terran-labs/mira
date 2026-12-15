@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
-import { generateTerrain, rimRadius } from '../../src/world/terrain/generate'
+import { rimRadius } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_VOLCANIC } from '../../src/world/terrain/settings'
 
@@ -11,7 +12,7 @@ it.each(PLANETS)('$id has finite terrain and a drivable route out of its summit 
   for (const settings of [{ ...classic, macroShapes: 0 }, { ...classic, macroShapes: 1 }, defaults]) {
     const { macroShapes } = settings
     const start = performance.now()
-    const data = generateTerrain(1, settings)
+    const data = sharedTerrain(1, settings)
     const elapsed = Math.round(performance.now() - start)
     const sampler = new HeightSampler(data)
     const v = data.layout.volcano

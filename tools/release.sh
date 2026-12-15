@@ -363,11 +363,11 @@ cleanup() { for p in $PIDS; do killtree "$p"; done; }
 # settle <url> <frozen dir> <log> [--feed]: five passes in a row about 6 s apart (any failure
 # starts the count again), giving up after three minutes.
 settle() {
-  _ok=0; _start=$(date +%s)
+  _ok=0; _start=$(date +%s); _sleep="${MIRA_SETTLE_SLEEP_S:-3}"
   while [ "$_ok" -lt 5 ]; do
     if node tools/check-public-build.mjs "$1" "$2" ${4:-} >>"$3" 2>&1; then _ok=$((_ok + 1)); else _ok=0; fi
     [ $(( $(date +%s) - _start )) -lt 180 ] || return 1
-    [ "$_ok" -ge 5 ] || sleep 6
+    [ "$_ok" -ge 5 ] || sleep "$_sleep"
   done
 }
 

@@ -13,8 +13,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { float } from 'three/tsl'
 import { applyPlanet } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
@@ -50,8 +50,7 @@ describe('issue #615: Alpine hillside bright disc invariants', () => {
     let totalCaves = 0
     for (const [planet, seed] of checks) {
       applyPlanet(planet, seed, { nameSeed: 1 })
-      const data = generateTerrain(seed, currentTerrainSettings())
-      sealSeam(data)
+      const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
       const s = new HeightSampler(data)
       const caves = data.caves ?? []
       totalCaves += caves.length

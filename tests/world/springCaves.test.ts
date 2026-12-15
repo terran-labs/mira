@@ -118,7 +118,7 @@ describe('mountain spring caves (#132)', () => {
   it('clears trees and shrubs outside each cave clearing radius', () => {
     for (const biome of ['volcanic', 'alpine', 'archipelago', 'desert'] as const) {
       applyPlanet(biome, 1)
-      const d = generateTerrain(1, { ...currentTerrainSettings(), treeCover: 1 })
+      const d = sharedTerrain(1, { ...currentTerrainSettings(), treeCover: 1 })
       const caves = d.caves ?? []
       if (!caves.length) continue
       for (let i = 0; i < d.trees.length; i += TREE_STRIDE) {
@@ -212,7 +212,7 @@ describe('mountain spring caves (#132)', () => {
   it('emits zero emissive glow on cold water spring caves while keeping warm magma glow on hot lava springs (#660)', () => {
     params.set(terrainCaves.def.id, 1)
     applyPlanet('alpine', 373048)
-    const alpineData = generateTerrain(373048, currentTerrainSettings())
+    const alpineData = sharedTerrain(373048, currentTerrainSettings())
     const alpineCaves = alpineData.caves ?? []
     expect(alpineCaves.length).toBeGreaterThan(0)
     const alpineSampler = new HeightSampler(alpineData)

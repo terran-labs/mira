@@ -10,7 +10,7 @@ import { terrainCavityAO } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { AO_LEAST, CAVITY_LEVELS, CAVITY_UNPACK, bakeCavity, packCavity, unpackCavity } from '../../src/world/terrain/cavity'
 import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }) })
@@ -83,7 +83,7 @@ describe('baked cavity light', () => {
     expect(() => bakeCavity(ground(4, () => 1))).not.toThrow()
 
     applyPlanet('desert', 4, { source: 'preset' })
-    const data = generateTerrain(4, currentTerrainSettings())
+    const data = sharedTerrain(4, currentTerrainSettings())
     let best = Infinity
     for (let i = 0; i < 5; i++) { const t = performance.now(); bakeCavity(data); best = Math.min(best, performance.now() - t) }
     console.log(`cavity bake, ${data.resolution - 1} cells a side: best of five ${best.toFixed(2)} ms`)
@@ -110,7 +110,7 @@ describe('baked cavity light', () => {
 
     for (const planet of ['volcanic', 'alpine', 'moon']) {
       applyPlanet(planet, 4, { source: 'preset' })
-      const data = generateTerrain(4, currentTerrainSettings())
+      const data = sharedTerrain(4, currentTerrainSettings())
       const plain = packClipmap(data), packed = packClipmap(data, true)
       const baked = bakeCavity(data)
       expect(packed.length).toBe(plain.length)
@@ -135,7 +135,7 @@ describe('baked cavity light', () => {
 
   it('switched off, hands the shader the shipped atlas exactly', () => {
     applyPlanet('alpine', 4, { source: 'preset' })
-    const data = generateTerrain(4, currentTerrainSettings())
+    const data = sharedTerrain(4, currentTerrainSettings())
     const shipped = packClipmap(data)
     const field = new ClipmapField()
     field.update(data)

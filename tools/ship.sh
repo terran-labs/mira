@@ -58,6 +58,12 @@ if [ "$MODE" = "--promote" ]; then
   MIRA_SHIP_DRY=0
 else
   VERSION="$(node tools/release-notes.mjs next)" || finish "could not compute the version"
+  # A beta deploys to the staging Worker with automatic rollback, then runs frozen-versions + full
+  # 10-step net-smoke + beta.mira.cc acceptance; skipping the redundant throwaway local dry-run
+  # build/smoke saves ~2.5 min per beta while staying opt-in via MIRA_SHIP_DRY=1 (#706).
+  if [ "$MODE" = "--beta" ]; then
+    MIRA_SHIP_DRY="${MIRA_SHIP_DRY:-0}"
+  fi
 fi
 echo "Version: $VERSION${MODE:+ ($MODE)}"
 node tools/release-notes.mjs check "$VERSION" || finish "the release notes are not for $VERSION; nothing released (see the fix above)"

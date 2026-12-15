@@ -633,7 +633,14 @@ async function runBetaTier(opts) {
   }
 
   const keepGoing = opts.keepGoing
-  const cleanTierEnv = { env: { MIRA_RELEASE_VERSION: undefined, SYN3H_RELEASE_VERSION: undefined } } // rename-keep
+  const releaseWorkers = process.env.MIRA_RELEASE_VITEST_WORKERS || (process.env.MIRA_HEAVY_RELEASE ? '6' : undefined)
+  const cleanTierEnv = {
+    env: {
+      MIRA_RELEASE_VERSION: undefined,
+      SYN3H_RELEASE_VERSION: undefined, // rename-keep
+      ...(releaseWorkers ? { VITEST_MAX_WORKERS: releaseWorkers, VITEST_MAX_THREADS: releaseWorkers, VITEST_MAX_FORKS: releaseWorkers } : {}),
+    },
+  }
   let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
   if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
   if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok

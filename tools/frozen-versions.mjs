@@ -242,8 +242,9 @@ export async function r2Upload(versions, { store, archive = archiveDir(), concur
  * @param {{ store: Store }} options
  */
 export async function r2WriteIndex(versions, { store }) {
-  const listed = []
-  for (const v of [...versions].sort(compare)) if (await store.get(`v/${v}/index.html`)) listed.push(v)
+  const sorted = [...versions].sort(compare)
+  const present = await mapPool(sorted, 16, async (v) => (await store.get(`v/${v}/index.html`)) ? v : null)
+  const listed = present.filter((v) => v !== null)
   const dir = mkdtempSync(join(tmpdir(), 'mira-r2-index-'))
   const file = join(dir, 'versions.json')
   writeFileSync(file, JSON.stringify({ versions: listed, note: 'Open https://mira.cc/?v=<version> to play a frozen build.' }) + '\n')
@@ -305,8 +306,8 @@ export function changedInPlace(dist, versions, archive = archiveDir()) {
 export const RETRY_DELAYS = [1000, 3000, 6000, 10000]
 /** Longest a 429's Retry-After may hold the whole check. */
 const MAX_HOLD_MS = 60_000
-/** Requests in flight at once. Enough to hide the round trip, few enough not to saturate constrained uplinks. */
-export const CONCURRENCY = 8
+/** Requests in flight at once. High enough to saturate keep-alive pools while the shared 429 backoff pool protects constrained uplinks (#706). */
+export const CONCURRENCY = 20
 
 const realSleep = (ms) => new Promise((done) => setTimeout(done, ms))
 

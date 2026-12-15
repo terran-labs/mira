@@ -48,20 +48,24 @@ export async function checkPublicBuild(base, dir, fetcher = fetch, { feed = fals
   if (robots) throw new Error(robots)
   const assets = [...new Set([...html.toString().matchAll(/(?:src|href)=["']([^"']+\.(?:js|css))["']/g)].map((m) => m[1]))]
   if (!assets.length) throw new Error('Frozen HTML contains no script or stylesheet assets')
-  for (const asset of assets) {
+  const checks = assets.map(async (asset) => {
     const url = new URL(asset, base)
     if (url.origin !== new URL(base).origin) throw new Error(`Unexpected external entry asset ${url}`)
     const local = resolve(dist, '.' + url.pathname)
     if (!local.startsWith(resolve(dist) + '/')) throw new Error(`Asset outside frozen build: ${asset}`)
-    if (hash(await get(asset)) !== hash(await readFile(local))) throw new Error(`Public asset differs from frozen file: ${asset}`)
-  }
+    const [remoteBody, localBody] = await Promise.all([get(asset), readFile(local)])
+    if (hash(remoteBody) !== hash(localBody)) throw new Error(`Public asset differs from frozen file: ${asset}`)
+  })
   if (feed) {
     const want = String(expected.version ?? '').replace(/^v/, '')
     if (!want) throw new Error('Frozen build.json names no version, so the Updates feed cannot be checked')
-    const first = JSON.parse((await get('/releases.json')).toString()).releases?.[0]
-    if (!first || String(first.version).replace(/^v/, '') !== want) throw new Error(`Public Updates feed lists v${first?.version ?? 'nothing'} first, not the deployed v${want}`)
-    if (!String(first.summary ?? '').trim()) throw new Error(`Public Updates feed has no summary for v${want}`)
+    checks.push((async () => {
+      const first = JSON.parse((await get('/releases.json')).toString()).releases?.[0]
+      if (!first || String(first.version).replace(/^v/, '') !== want) throw new Error(`Public Updates feed lists v${first?.version ?? 'nothing'} first, not the deployed v${want}`)
+      if (!String(first.summary ?? '').trim()) throw new Error(`Public Updates feed has no summary for v${want}`)
+    })())
   }
+  await Promise.all(checks)
   return { id: actual.id, commit: actual.commit, entryAssets: assets.length }
 }
 
