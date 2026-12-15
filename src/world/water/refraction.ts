@@ -126,7 +126,14 @@ export const waterSceneCopy = uniform(0).setGroup(renderGroup).onRenderUpdate(fr
 interface SurfaceOptics {
   opacity: (distance: N) => N
   absorb: (distance: N) => N
+  /** The water's own share where nothing behind it is known (sky, far plane). */
   coverage: N
+  /**
+   * The water's own share given the measured metres of water to the object seen behind it (#731):
+   * the shore fade on that path, never on the depth below, so a grazing view near a beach is not
+   * a window onto the seabed tens of metres away.
+   */
+  coverageAt?: (distance: N) => N
 }
 
 /** Composite over the existing scene copy, after the material's lighting and fog. */
@@ -242,8 +249,10 @@ export function refractThrough(
             If(fromAbove, () => {
               // Depth reconstructs an object position, regardless of how much deeper the bed is.
               // The beam through the water runs from the drawn interface to that receiver.
+              const cover = optics.coverage.toVar()
               If(hasReceiver.greaterThan(0.5), () => {
                 const distance = sampleView.sub(positionView).length().toVar()
+                if (optics.coverageAt) cover.assign(optics.coverageAt(distance))
                 const opacity = optics.opacity(distance).toVar()
                 If(opacity.lessThan(0.998), () => {
                   const seen = colour.sample(sampleUv).level(float(0)).rgb
@@ -255,7 +264,7 @@ export function refractThrough(
                   res.rgb.assign(mix(incoming, res.rgb, opacity))
                 })
               })
-              res.assign(vec4(applyAir(res.rgb, airTo(fogNode)), optics.coverage))
+              res.assign(vec4(applyAir(res.rgb, airTo(fogNode)), cover))
             }).Else(() => {
               const seen = colour.sample(sampleUv).level(float(0)).rgb
               res.assign(vec4(mix(seen, res.rgb, res.a), 1))

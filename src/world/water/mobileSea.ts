@@ -136,6 +136,8 @@ export interface MobileSeaHelpers {
   hermite: (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>) => THREE.Node<'float'>
   invHermite: (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>) => THREE.Node<'float'>
   waterPath: (depth: THREE.Node<'float'>, grazing?: THREE.Node<'float'>) => THREE.Node<'float'>
+  /** Metres of water along the straight sight line to the bed (surface.ts sightPath, #731). */
+  sightPath: (depth: THREE.Node<'float'>, grazing: THREE.Node<'float'>) => THREE.Node<'float'>
   callWaterOpacity: (vy: N, floorOp: N, pathVal: N, negInvClarity: N, grz: N) => N
   waterNoise3DFn: (v: N) => THREE.Node<'float'>
   callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => N
@@ -150,7 +152,7 @@ export interface MobileSeaHelpers {
 
 export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers): WaterSurface {
   const {
-    hermite, invHermite, waterPath, callWaterOpacity, waterNoise3DFn,
+    hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
     chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt,
   } = helpers
@@ -595,10 +597,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Shoreline foam, shallow lapping waves, wind whitecaps, and river rapids foam.
         const breakup = sharedNoise.mul(0.5).add(0.5).toVar()
       const lap = sin(seaFoamPhase.x.add(breakup.mul(8))).toVar()
-      const distantShore = hermite(dist, 20, 1 / 30)
-      const shoreProjection = mix(float(1), abs(grazingHere).max(0.025), distantShore)
+      // The shore fade on metres of water along the sight line, as on desktop (surface.ts, #731).
       const shoreDepth = depth.add(lap.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
-      const rawShoreClear = hermite(shoreDepth, 0, invShoreFade.div(shoreProjection))
+      const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
       const shoreClear = mix(rawShoreClear, mix(float(1), rawShoreClear, settle), waterModeU.y).toVar()
 
       const foam = float(0).toVar()
@@ -645,14 +646,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
         })
         riverFade.assign(
-          mix(hermite(depth, 0.02, 1 / 0.33), float(1), settle)
+          mix(hermite(sightPath(depth, grazingHere), 0.02, 1 / 0.33), float(1), settle)
             .mul(hermite(edge, 0, 1 / riverSkirt))
             .mul(thin),
         )
       })
 
       // Water body lagoon-to-deep palette.
-      const path = waterPath(depth, grazingHere).toVar()
+      const path = sightPath(depth, grazingHere).toVar()
       let aboveCol: N
       if (f16) {
         aboveCol = (waterBodyLiftedF16({
@@ -731,7 +732,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
         const rgb = diffuse.add(envSpec.mul(fresnel)).add(sunSpec)
         const foamOp = foam.mul(0.9).toVar()
-        const bedDist = max(depth, 0).div(abs(grazingHere).max(0.04))
+        const bedDist = sightPath(depth, grazingHere)
         const waterOp = callWaterOpacity(float(0), foamOp, bedDist, negInvClarity1, grazingHere)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface)
         out.assign(vec4(rgb, alpha))
