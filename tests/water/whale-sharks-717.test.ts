@@ -289,3 +289,34 @@ describe('no two whale sharks move in step', () => {
     }
   })
 })
+
+describe('a whale shark never jumps', () => {
+  it('ends every route on the stop it goes to, so arriving is seamless', () => {
+    const plan = planFor('archipelago', 7)
+    for (const fam of plan.families) {
+      fam.legs.forEach((leg, k) => {
+        if (leg.kind !== 'travel') return
+        const next = fam.legs[(k + 1) % fam.legs.length]
+        const ex = leg.path[leg.path.length - 2], ez = leg.path[leg.path.length - 1]
+        const dx = ex - next.x - plan.size * Math.round((ex - next.x) / plan.size)
+        const dz = ez - next.z - plan.size * Math.round((ez - next.z) / plan.size)
+        expect(Math.hypot(dx, dz)).toBeLessThan(1e-6)
+      })
+    }
+  })
+
+  // A dash is a jump the eye reads as a teleport: cruising is 5 m/s, circling about 2, a solo or
+  // curious excursion under 10. 18 m/s held over a tenth of a second is under two metres.
+  it('never dashes: every shark under 18 m/s outside a breach, every moment of a cycle', () => {
+    const plan = planFor('archipelago', 7)
+    const pose = newPose()
+    let worst = 0
+    for (let fi = 0; fi < plan.families.length; fi++) {
+      for (let t = 0; t < plan.cycle; t += 0.5) for (let mi = 0; mi < plan.families[fi].members.length; mi++) {
+        whaleSharkPose(plan, fi, mi, t, pose)
+        if (pose.mood !== 'breach') worst = Math.max(worst, pose.speed)
+      }
+    }
+    expect(worst).toBeLessThan(18)
+  }, 120_000)
+})

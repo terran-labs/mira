@@ -430,8 +430,10 @@ export function routeBetween(
   }
   // End on b's image reached by this path.
   const last = keep[keep.length - 1]
-  const endCx = -half + (ui[last] + 0.5) * cell - ox + ax
-  const endCz = -half + (uj[last] + 0.5) * cell - oz + az
+  // The end is the destination itself, in the path's unwrapped frame: its cell's unwrapped
+  // centre plus its own offset in that cell (not the start's offset in its cell).
+  const endCx = -half + (ui[last] + 0.5) * cell
+  const endCz = -half + (uj[last] + 0.5) * cell
   const [bcx, bcz] = cellCentre(grid, size, to)
   pts.push(endCx + (bx - bcx), endCz + (bz - bcz))
   const rough = new Float64Array(pts)

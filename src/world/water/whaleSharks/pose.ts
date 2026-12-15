@@ -90,6 +90,38 @@ interface Frame {
   fz: number
 }
 
+/** Point at arc length `s` along a travel leg's path (clamped to the path). */
+function pathPoint(leg: WhaleSharkLeg, s: number, out: { x: number; z: number }): void {
+  const cum = leg.cum, p = leg.path, nv = cum.length
+  const t = Math.min(leg.length, Math.max(0, s))
+  let lo = 0, hi = nv - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (cum[mid] <= t) lo = mid
+    else hi = mid
+  }
+  const seg = cum[hi] - cum[lo]
+  const a = seg > 1e-9 ? (t - cum[lo]) / seg : 0
+  out.x = p[2 * lo] + (p[2 * hi] - p[2 * lo]) * a
+  out.z = p[2 * lo + 1] + (p[2 * hi + 1] - p[2 * lo + 1]) * a
+}
+
+/** Metres either side along the route over which the formation's heading is taken. */
+const HEADING_SPAN = 15
+const hA = { x: 0, z: 0 }, hB = { x: 0, z: 0 }
+
+/**
+ * The formation's heading at arc length `s`: the route from `HEADING_SPAN` behind to as far
+ * ahead. A route turns at its vertices; this turns smoothly through them, so the formation
+ * swings round a corner rather than snapping.
+ */
+function headingAt(leg: WhaleSharkLeg, s: number, out: { fx: number; fz: number }): void {
+  pathPoint(leg, s - HEADING_SPAN, hA)
+  pathPoint(leg, s + HEADING_SPAN, hB)
+  const dx = hB.x - hA.x, dz = hB.z - hA.z, n = Math.sqrt(dx * dx + dz * dz)
+  if (n > 1e-9) { out.fx = dx / n; out.fz = dz / n } else { out.fx = 0; out.fz = 1 }
+}
+
 /** Family centre on a travel leg at time u into it. */
 function travelAt(leg: WhaleSharkLeg, u: number, out: Frame): void {
   const D = leg.duration, Tr = Math.min(leg.ramp, D / 3), L = leg.length
@@ -114,18 +146,15 @@ function travelAt(leg: WhaleSharkLeg, u: number, out: Frame): void {
   out.cx = p[2 * lo] + dx * a
   out.cz = p[2 * lo + 1] + dz * a
   out.cy = py[lo] + (py[hi] - py[lo]) * a
-  const n = Math.sqrt(dx * dx + dz * dz)
-  if (n > 1e-9) { out.fx = dx / n; out.fz = dz / n } else { out.fx = 0; out.fz = 1 }
+  void dx; void dz
+  headingAt(leg, s, out)
 }
 
-/** Direction a travel leg leaves its first stop or reaches its last, unit. */
+/** Direction a travel leg leaves its first stop or reaches its last, by the same rule as `headingAt`. */
 function travelEnd(leg: WhaleSharkLeg, end: boolean): [number, number] {
-  const p = leg.path
-  const k = end ? p.length / 2 - 2 : 0
-  if (k < 0) return [0, 1]
-  const dx = p[2 * k + 2] - p[2 * k], dz = p[2 * k + 3] - p[2 * k + 1]
-  const n = Math.sqrt(dx * dx + dz * dz)
-  return n > 1e-9 ? [dx / n, dz / n] : [0, 1]
+  const h = { fx: 0, fz: 1 }
+  headingAt(leg, end ? leg.length : 0, h)
+  return [h.fx, h.fz]
 }
 
 /** How much of the ring a linger leg's window gives at cycle time tau (wrapping). */
@@ -157,7 +186,7 @@ const frame: Frame = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
 const ringC = { x: 0, z: 0 }
 
 /** Member position at cycle time tau (unwrapped near the leg's frame), without the derivative terms. */
-interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number }
+interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number; gfx: number; gfz: number }
 
 function placeAt(
   plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number,
@@ -171,12 +200,26 @@ function placeAt(
   // Formation frame.
   if (leg.kind === 'travel') {
     travelAt(leg, tau - leg.start, frame)
+    // Depth is continuous across the stops: leave at the depth of the stop behind and arrive at
+    // the depth of the stop ahead, easing to and from the route's cruising depth on the ramps.
+    const prev = legs[(k - 1 + L) % L], next = legs[(k + 1) % L]
+    const u = tau - leg.start, ramp = Math.max(10, 2 * leg.ramp)
+    const pv = leg.pathY, last = pv.length - 1
+    if (prev.kind === 'linger') frame.cy += (prev.y - pv[0]) * (1 - smooth(0, ramp, u))
+    if (next.kind === 'linger') frame.cy += (next.y - pv[last]) * smooth(leg.duration - ramp, leg.duration, u)
   } else {
     frame.cx = leg.x; frame.cz = leg.z; frame.cy = leg.y
-    const before = tau - leg.start < leg.duration / 2
-    const nb = before ? legs[(k - 1 + L) % L] : legs[(k + 1) % L]
-    const [fx, fz] = nb.kind === 'travel' ? travelEnd(nb, before) : [0, 1]
-    frame.fx = fx; frame.fz = fz
+    // Turning by angle through the stop, from the way it arrived to the way it will leave, so the
+    // family's heading never snaps.
+    const prevLeg = legs[(k - 1 + L) % L], nextLeg = legs[(k + 1) % L]
+    const [ax, az] = prevLeg.kind === 'travel' ? travelEnd(prevLeg, true) : [0, 1]
+    const [bx, bz] = nextLeg.kind === 'travel' ? travelEnd(nextLeg, false) : [ax, az]
+    const a0 = Math.atan2(ax, az)
+    let da = Math.atan2(bx, bz) - a0
+    if (da > Math.PI) da -= TAU
+    else if (da < -Math.PI) da += TAU
+    const turnAng = a0 + da * smooth(0.25, 0.75, (tau - leg.start) / Math.max(1, leg.duration))
+    frame.fx = Math.sin(turnAng); frame.fz = Math.cos(turnAng)
   }
   // Formation slot: right is (fz, -fx) in a right-handed y-up world looking along forward.
   const rx = frame.fz, rz = -frame.fx
@@ -199,6 +242,8 @@ function placeAt(
   }
   out.mood = leg.mood
   out.fx = frame.fx; out.fz = frame.fz
+  // The family's own heading, the same for every member at this moment.
+  out.gfx = frame.fx; out.gfz = frame.fz
   if (ringLeg && ring > 0) {
     ringCentre(plan, fam, ringLeg, tau, ringC)
     // Bring the ring centre into the formation's unwrapped frame.
@@ -316,7 +361,7 @@ function curious(
   out.y += (Math.max(out.y - 10, ty) - out.y) * w
 }
 
-const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1 })
+const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1, gfx: 0, gfz: 1 })
 const p0 = newPlaced(), qm = newPlaced(), qp = newPlaced(), pm = newPlaced(), pp = newPlaced()
 
 /**
@@ -329,43 +374,55 @@ const p0 = newPlaced(), qm = newPlaced(), qp = newPlaced(), pm = newPlaced(), pp
  * how much they overlap along it so no one jumps. Three passes over the family settle a crowd
  * of three or more. A pure function of the pose's own inputs: every client separates alike.
  */
-const familyCache = new Map<string, Placed[]>()
+const familyCaches = new WeakMap<WhaleSharkFamily, Map<string, Placed[]>>()
 const SEPARATION_PASSES = 3
 function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number, interest: WhaleSharkInterest | null): Placed[] {
-  const key = `${plan.seed}|${fam.index}|${t}|${interest ? `${interest.x},${interest.y},${interest.z}` : '-'}`
+  // Keyed by the family object itself, so two plans (two worlds, the same seed) never share.
+  let familyCache = familyCaches.get(fam)
+  if (!familyCache) familyCaches.set(fam, (familyCache = new Map()))
+  const key = `${t}|${interest ? `${interest.x},${interest.y},${interest.z}` : '-'}`
   let all = familyCache.get(key)
   if (all) return all
-  if (familyCache.size > 512) familyCache.clear()
+  if (familyCache.size > 128) familyCache.clear()
   all = fam.members.map(() => newPlaced())
   for (let mi = 0; mi < fam.members.length; mi++) placeAt(plan, fam, mi, tau, t, interest, all[mi])
   const n = all.length
   const shift = new Float64Array(n * 3)
+  const size = plan.size
   for (let pass = 0; pass < SEPARATION_PASSES; pass++) {
     shift.fill(0)
     for (let i = 0; i < n; i++) {
       const me = all[i], Li = fam.members[i].length
       for (let j = i + 1; j < n; j++) {
         const o = all[j], Lj = fam.members[j].length
-        const dx = wrapDelta(o.x, me.x, plan.size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, plan.size)
-        let hx = me.fx + o.fx, hz = me.fz + o.fz
-        const hl = Math.sqrt(hx * hx + hz * hz)
-        if (hl < 1e-6) { hx = me.fx; hz = me.fz } else { hx /= hl; hz /= hl }
-        const dot = dx * hx + dz * hz
+        // Measured against the family's own heading (shared and smooth), so a push never flips.
+        const hx = me.gfx, hz = me.gfz
+        const dx = wrapDelta(o.x, me.x, size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, size)
+        const along = dx * hx + dz * hz
         const reach = 0.5 * (Li + Lj)
-        const w = smooth(reach * 1.1, reach * 0.7, Math.abs(dot))
+        const w = smooth(reach * 1.1, reach * 0.7, Math.abs(along))
         if (w <= 0) continue
-        const sx = dx - dot * hx, sz = dz - dot * hz
+        const sx = dx - along * hx, sz = dz - along * hz
         const across = Math.sqrt(sx * sx + dy * dy + sz * sz)
         const need = 0.13 * (Li + Lj) + 1.5
         if (across >= need) continue
         const push = 0.5 * (need - across) * w
+        // Apart along their whole separation: it turns smoothly as a ring turns, where its
+        // sideways part alone would flip each time two members line up along the heading.
+        const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
         let ux: number, uy: number, uz: number
-        if (across > 1e-6) { ux = sx / across; uy = dy / across; uz = sz / across } else { ux = 0; uy = 1; uz = 0 }
+        if (dl > 1e-6) { ux = dx / dl; uy = dy / dl; uz = dz / dl } else { ux = 0; uy = 1; uz = 0 }
         shift[i * 3] += ux * push; shift[i * 3 + 1] += uy * push; shift[i * 3 + 2] += uz * push
         shift[j * 3] -= ux * push; shift[j * 3 + 1] -= uy * push; shift[j * 3 + 2] -= uz * push
       }
     }
     for (let i = 0; i < n; i++) { all[i].x += shift[i * 3]; all[i].y += shift[i * 3 + 1]; all[i].z += shift[i * 3 + 2] }
+  }
+  // A push never lifts a shark out of the water: only a breach leaves it.
+  for (let i = 0; i < n; i++) {
+    if (all[i].mood === 'breach') continue
+    const top = plan.sea - 1 - 0.12 * fam.members[i].length
+    if (all[i].y > top) all[i].y = top
   }
   familyCache.set(key, all)
   return all
