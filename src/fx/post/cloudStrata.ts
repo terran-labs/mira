@@ -46,14 +46,14 @@ import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import { enableF16, fastPeriodicNoise3, useShaderF16 } from '../../core/shaderF16'
 import {
-  BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
+  BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, OROGRAPHIC_DIP, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
 } from './cloudColumns'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudStarlightViewShare, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
-  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
+  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
 type N = any
@@ -128,18 +128,22 @@ fn cloudAtlasColumnF16(
     + tower * f16(${KIND_TOP.tower - KIND_TOP.cumulus})
     + wv.b * f16(moistScale));
   let sp = f16(spread);
-  let shift = sp * ((cumulusShare - tower) * (1.0h - wv.b) * f16(${BASE_LIFT}) - sheet * (wv.b * 0.6h + 0.4h) * f16(${BASE_DIP}));
+  let liftAmt = wv.a * f16(weatherAmount);
+  let rawShift = sp * ((cumulusShare - tower) * (1.0h - wv.b) * f16(${BASE_LIFT}) - sheet * (wv.b * 0.6h + 0.4h) * f16(${BASE_DIP}) - liftAmt * (wv.b * 0.65h + 0.35h) * f16(${OROGRAPHIC_DIP}));
+  let shift = clamp(rawShift, -sp * f16(${BASE_DIP}), sp * f16(${BASE_LIFT}));
   let rise = sp * tower * f16(${TOWER_RISE});
   let hb = h - shift;
   let top = top0 + rise;
   if (hb <= 0.0h || hb >= top) { return vec4<f32>(-1.0, hIn, 0.0, f32(kind)); }
+  let baseLocal = f16(coverBase) + wv.r * f16(coverScale) + wv.a * f16(liftScale);
+  if (baseLocal + kind * f16(anvilScale) <= 0.004h) { return vec4<f32>(-1.0, hIn, 0.0, f32(kind)); }
   let w = hb / top;
   let t0 = clamp(hb * 12.5h, 0.0h, 1.0h);
   let t1 = clamp((w - 0.35h) * ${(1 / 0.65).toFixed(6)}h, 0.0h, 1.0h);
   let profile = (t0 * t0 * (3.0h - t0 * 2.0h)) * (1.0h - t1 * t1 * (3.0h - t1 * 2.0h));
   let ts = clamp((hb - rise - f16(${SHELF_FROM})) * ${(1 / SHELF_SPAN).toFixed(6)}h, 0.0h, 1.0h);
   let shelf = ts * ts * (3.0h - ts * 2.0h);
-  let local = clamp(f16(coverBase) + wv.r * f16(coverScale) + wv.a * f16(liftScale) + shelf * kind * f16(anvilScale), 0.0h, f16(${COVER_MOST}));
+  let local = clamp(baseLocal + shelf * kind * f16(anvilScale), 0.0h, f16(${COVER_MOST}));
   if (profile * local <= 0.004h) { return vec4<f32>(-1.0, f32(w), f32(hb), f32(kind)); }
   let need = 1.0h - local * f16(${COVER_FILL}) + (1.0h - profile) * f16(${PROFILE_CUT}) - f16(blurHalf);
   if (need >= f16(${1 + CREASE_CUT * 0.5})) { return vec4<f32>(-1.0, f32(w), f32(hb), f32(kind)); }
@@ -544,9 +548,12 @@ export function cloudVolumeStrata(
     s.horizonShade.set(s.horizon.x * sr0, s.horizon.y * sr1, s.horizon.z * sr2)
     s.under.set(s.under.x * sr0, s.under.y * sr1, s.under.z * sr2)
     if (atlasLook) s.under2.set(s.under2.x * sr0, s.under2.y * sr1, s.under2.z * sr2)
-    // Indirect starlight on dark-side clouds (#614): unit placeNight=1 fill, gated per-ray by each cloud's
-    // local night share so sunlit clouds and #649 sunrise warmth stay bit-for-bit untouched.
-    cloudStarlightFill(1, nightClouds.value * atmoCap, 1 - s.night, rgb)
+    // Indirect starlight on dark-side clouds (#614, #438): unit placeNight=1 fill, scaled by orbital
+    // view share (active from daylight terminator OR high orbit over the dark hemisphere) and gated
+    // per-ray by each cloud's local night share so sunlit clouds and #649 sunrise warmth stay untouched.
+    const camY = (camera.camPos as { value?: { y?: number } })?.value?.y ?? 0
+    const starView = cloudStarlightViewShare(s.night, camY)
+    cloudStarlightFill(1, nightClouds.value * postCloudStarlight.value * atmoCap, starView, rgb)
     s.starlight.set(rgb[0], rgb[1], rgb[2])
     return s
   }
@@ -891,21 +898,27 @@ export function cloudVolumeStrata(
         const top0 = min(1, mix(float(KIND_TOP.sheet), float(KIND_TOP.cumulus), cumulusShare)
           .add(tower.mul(KIND_TOP.tower - KIND_TOP.cumulus))
           .add(weather.b.mul(atlasMoistScale))).toVar()
-        // This column's own base and top (cloudColumns.ts columnSpan): a sheet dips into moist air, cumulus
-        // floats higher where it is dry, a tower rises over the deck. All 0 with post.cloudBaseSpread at 0.
-        const shift = spread.mul(cumulusShare.sub(tower).mul(float(1).sub(weather.b)).mul(BASE_LIFT).sub(sheet.mul(weather.b.mul(0.6).add(0.4)).mul(BASE_DIP))).toVar()
+        // This column's own base and top (cloudColumns.ts columnSpan): moist sheets and windward ridges dip
+        // lower, dry cumulus floats higher, a tower rises over the deck. All 0 with post.cloudBaseSpread at 0.
+        const liftAmt = weather.a.mul(weatherAmount)
+        const rawShift = spread.mul(
+          cumulusShare.sub(tower).mul(float(1).sub(weather.b)).mul(BASE_LIFT)
+            .sub(sheet.mul(weather.b.mul(0.6).add(0.4)).mul(BASE_DIP))
+            .sub(liftAmt.mul(weather.b.mul(0.65).add(0.35)).mul(OROGRAPHIC_DIP)),
+        )
+        const shift = clamp(rawShift, spread.mul(-BASE_DIP), spread.mul(BASE_LIFT)).toVar()
         const rise = spread.mul(tower).mul(TOWER_RISE).toVar()
         const hb = h.sub(shift).toVar()
         const top = top0.add(rise).toVar()
-        // Steps under this column's base or above its top have no cloud: skip the profile, cover and 3D shape sample.
-        If(hb.greaterThan(0).and(hb.lessThan(top)), () => {
+        // Steps under this column's base, above its top, or in clear rain-shadow/high-pressure air skip 3D sampling.
+        const baseLocal = atlasCoverBase.add(weather.r.mul(atlasCoverScale)).add(weather.a.mul(atlasLiftScale)).toVar()
+        If(hb.greaterThan(0).and(hb.lessThan(top)).and(baseLocal.add(kind.mul(atlasAnvilScale)).greaterThan(0.004)), () => {
           const w = hb.div(top).toVar()
           within.assign(w)
           // Heaped cloud rounds off toward its top; a flat sheet keeps its body: roundness is the planet's.
           const profile = hermite(hb, 0, 12.5).mul(invHermite(w, 0.35, 1 / 0.65)).toVar()
           const local = clamp(
-            atlasCoverBase.add(weather.r.mul(atlasCoverScale))
-              .add(weather.a.mul(atlasLiftScale))
+            baseLocal
               // A tower's shelf spreads near its own top, which rides up with the tower.
               .add(hermite(hb.sub(rise), SHELF_FROM, 1 / SHELF_SPAN).mul(kind).mul(atlasAnvilScale)),
             0, COVER_MOST).toVar()
@@ -1105,9 +1118,10 @@ export function cloudVolumeStrata(
           direct.assign(lightHere.mul(shade).mul(directScale(cos)).mul(sunriseGlow))
         })
         const shellNight = select(terminatorOn, here.night, night)
-        const ambient = zenith.mul(0.17).add(horizonShade.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient).add(starlight.mul(shellNight).mul(0.75))
+        const ambient = zenith.mul(0.17).add(horizonShade.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
+        const starShell = starlight.mul(shellNight).mul(0.75).mul(albedo.mul(0.45).add(0.55))
         // The horizon's haze lies under the layer: none of it is in the way from above.
-        const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)))
+        const colour: N = mix(direct.add(ambient).mul(albedo).add(starShell), hazeColour, hazeMix.mul(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)))
         out.assign(vec4(colour.mul(alpha), alpha))
       })
     })
@@ -1452,11 +1466,12 @@ export function cloudVolumeStrata(
               const lower = float(1).sub(h).toVar()
               // Look 2: a base under thin cloud is open to the ground's light and the horizon's;
               // under a thick body it takes less, so undersides are shaded but never flat.
-              // Indirect starlight (#614) lifts dark-side cloud tops gently over bases (zero when sunlit).
-              const starAdd = starTerm.mul(h.mul(0.55).add(0.45))
+              // Indirect starlight (#614, #438) lifts dark-side cloud tops gently over bases (zero when sunlit),
+              // retaining cool silver-blue readability even on warm or dark-albedo worlds.
+              const starAdd = starTerm.mul(h.mul(0.55).add(0.45)).mul(albedo.mul(0.45).add(0.55))
               const ambient = atlasLook
-                ? zenithTerm.mul(h.mul(0.75).add(0.25)).add(horizonTerm.mul(h.mul(0.3).add(0.7))).add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3)))).add(starAdd).toVar()
-                : zenithTerm.mul(h.mul(0.7).add(0.3)).add(horizonTerm).add(underTerm.mul(lower.mul(lower))).add(starAdd)
+                ? zenithTerm.mul(h.mul(0.75).add(0.25)).add(horizonTerm.mul(h.mul(0.3).add(0.7))).add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3)))).toVar()
+                : zenithTerm.mul(h.mul(0.7).add(0.3)).add(horizonTerm).add(underTerm.mul(lower.mul(lower)))
               const directLight = vec3(0).toVar()
               // Skip shadow-march taps and beer/powder exp() when deck light is zero (dusk handover / dark night).
               If(hasLowSun, () => {
@@ -1524,7 +1539,7 @@ export function cloudVolumeStrata(
                   directLight.assign(lowSunForward.mul(expNegTau).add(lowSunDiffuse.mul(energy)))
                 }
               })
-              const illumination = ambient.add(directLight).mul(albedo).toVar()
+              const illumination = ambient.add(directLight).mul(albedo).add(starAdd).toVar()
               const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()
               if (air) {

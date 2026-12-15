@@ -85,12 +85,27 @@ export function nightAmbientShare(glow: number): number {
  */
 export const FLAT_CLOUD_MOON = 2, FLAT_CLOUD_FILL = 0.6
 
-/** Cool blue-silver tint of indirect starlight illuminating clouds on the dark side of a planet (#614). */
+/** Cool blue-silver tint of indirect starlight illuminating clouds on the dark side of a planet (#614, #438). */
 export const STARLIGHT_CLOUD_COLOR: readonly [number, number, number] = [0.66, 0.8, 1.0]
 /** Gentle indirect starlight radiance on night clouds at ground night exposure (camDayShare = 0). */
-export const STARLIGHT_GROUND_LEVEL = 0.016
-/** Calibrated indirect starlight radiance on dark-side clouds seen across the terminator from daylight/orbit (camDayShare = 1). */
-export const STARLIGHT_ORBIT_LEVEL = 0.078
+export const STARLIGHT_GROUND_LEVEL = 0.024
+/** Calibrated indirect starlight radiance on dark-side clouds seen from daylight terminator or high orbit (camDayShare = 1). */
+export const STARLIGHT_ORBIT_LEVEL = 0.145
+/** Camera altitudes (m) over which indirect starlight ramps from ground-night exposure to orbital dark-hemisphere visibility (#438). */
+export const STARLIGHT_ORBIT_START_M = 450
+export const STARLIGHT_ORBIT_FULL_M = 1400
+
+/**
+ * Effective starlight view share (0 at ground night, 1 when viewing the dark side from daylight
+ * across the terminator OR from high orbit directly over the night hemisphere, #438).
+ */
+export function cloudStarlightViewShare(camNight: number, camAltitude: number): number {
+  const n = Number.isFinite(camNight) ? Math.max(0, Math.min(1, camNight)) : 0
+  const alt = Number.isFinite(camAltitude) ? camAltitude : 0
+  const t = Math.max(0, Math.min(1, (alt - STARLIGHT_ORBIT_START_M) / (STARLIGHT_ORBIT_FULL_M - STARLIGHT_ORBIT_START_M)))
+  const orbitShare = t * t * (3 - 2 * t)
+  return Math.max(1 - n, orbitShare)
+}
 
 /**
  * Indirect starlight illumination on clouds on a planet's dark side (#614).

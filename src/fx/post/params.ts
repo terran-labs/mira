@@ -202,7 +202,8 @@ export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'C
  * cloudOutflow: the mid layer gathers in the lee of high ground and storms, the cirrus streams
  * off storm tops. 0 spreads both evenly round the planet.
  */
-export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0.85, min: 0, max: 1, step: 0.05 })
+export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0.95, min: 0, max: 1, step: 0.05 })
+export const postCloudStarlight = defineParam<number>({ id: 'post.cloudStarlight', label: 'Night-side cloud indirect starlight (0 off, 1 default, 2 bright)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', label: 'Cloud pattern breakup from orbit (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /** Issue 438, stage 3 (world-scoped: it lays out the weather everyone in a room shares). */
 export { postCloudFogBridge } from '../../../shared/previewParams'
