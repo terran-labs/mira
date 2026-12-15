@@ -11,9 +11,10 @@
  * (src/world/sky/terminatorNodes.ts). Direct sun keeps its own shadowing and nothing emissive is
  * touched, so crystals, magma, glowing life and headlights become the light inside.
  *
- * How `d` is known everywhere: at world build each cavern placement (hillside caverns, through
- * tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes: everything in
- * `data.caverns`) gets a small plan grid in its own frame. Cells under open sky are the openings
+ * How `d` is known everywhere: at world build every enclosed space (each cavern placement in
+ * `data.caverns`: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos,
+ * volcano chambers, lava tubes; and each welded spring hood in `data.caves`) gets a small plan grid
+ * in its own frame, through one `Enclosure` interface. Cells under open sky are the openings
  * (d = 0); `d` floods from them through the passage's covered cells by shortest path, so it is
  * measured along the passage, never through rock. Rock cells take the value of the nearest open
  * cell, so walls, roofs and the floor agree. Each cell also keeps the hill's height there (the
@@ -23,46 +24,66 @@
  * shaders; tests read the same grids on the CPU through `skyAccessAt`.
  */
 import type { TerrainData } from '../generate'
-import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, toLocal, toWorld, tunnelEndS } from './cavernShape'
+import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, toLocal, tunnelEndS } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
+import { springCaveArchLean, springCaveMouthStyle, springCaveVaultSdf, springHoodBrowReach } from './hoodVolume'
+import type { SpringCavePlacement } from '../springCaveLayout'
+import { sampleGrid as sampleSurface } from '../surface'
 import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, ROOF_SKIN, skyAccess, type AccessGrid } from './skyAccessParams'
 export * from './skyAccessParams'
 
-/** Build one cavern's grid. Runs once a world build, during covered preparation. */
-export function buildAccessGrid(data: TerrainData, c: CavernPlacement): AccessGrid {
-  const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
-  const sMin = -c.apron - 2, sMax = endS + 4
-  let tHalf = c.tunnelHalf * 1.25 + Math.abs(c.bend)
-  if (hasChamber(c)) tHalf = Math.max(tHalf, Math.abs(centreline(c, chamberCentreS(c))) + c.chamberWide)
-  tHalf += ROCK_MARGIN
-  const ns = Math.min(MAX_SIDE, Math.ceil((sMax - sMin) / ACCESS_CELL) + 1)
-  const nt = Math.min(MAX_SIDE, Math.ceil((2 * tHalf) / ACCESS_CELL) + 1)
-  const s0 = sMin, t0 = -tHalf
+/**
+ * Any enclosed space, as the grid builder needs it: a plan frame, an extent, and a query per plan
+ * column. Every cave family is one of these (cavern placements and welded spring hoods today;
+ * phase 4 burrows and branches add an adapter, never a special case in the builder).
+ *
+ * The frame: local `s` runs along (dirX, dirZ), `t` across it, world = origin + s * dir + t * (-dirZ, dirX).
+ */
+export interface Enclosure {
+  x: number
+  z: number
+  dirX: number
+  dirZ: number
+  sMin: number
+  sMax: number
+  tMin: number
+  tMax: number
+  /** Height the roof values are kept relative to (half floats are finer near 0). */
+  baseY: number
+  /**
+   * One plan column at local (s, t), world (wx, wz): whether it is open to the sky (an opening),
+   * a passage under cover (air a vehicle or the camera can be in), or rock under cover; and the
+   * roof's top there in world metres (a point above `roof - ROOF_SKIN` is outside, on the hill or the hood).
+   */
+  column(s: number, t: number, wx: number, wz: number, out: ColumnSample): void
+}
+export interface ColumnSample { kind: ColumnKind; roof: number }
+export const enum ColumnKind { Open = 0, Passage = 1, Rock = 2 }
+
+/** Build one enclosure's grid. Runs once a world build, during covered preparation. */
+export function buildEnclosureGrid(e: Enclosure): AccessGrid {
+  const ns = Math.min(MAX_SIDE, Math.ceil((e.sMax - e.sMin) / ACCESS_CELL) + 1)
+  const nt = Math.min(MAX_SIDE, Math.ceil((e.tMax - e.tMin) / ACCESS_CELL) + 1)
+  const s0 = e.sMin, t0 = e.tMin
   const n = ns * nt
   const d = new Float32Array(n), roof = new Float32Array(n)
-  // 0 open (under sky), 1 passage (carved and covered), 2 rock (covered, outside the carve)
   const kind = new Uint8Array(n)
-  const w = { x: 0, z: 0 }
+  const col: ColumnSample = { kind: ColumnKind.Open, roof: 0 }
   for (let j = 0; j < nt; j++) {
     const t = t0 + j * ACCESS_CELL
     for (let i = 0; i < ns; i++) {
       const s = s0 + i * ACCESS_CELL
-      toWorld(c, s, t, w)
-      const top = cavernRoofAt(data, c, w.x, w.z)
+      const wx = e.x + s * e.dirX - t * e.dirZ, wz = e.z + s * e.dirZ + t * e.dirX
+      e.column(s, t, wx, wz, col)
       const k = j * ns + i
-      roof[k] = top - c.y
-      const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
-      // The hill covers a cell when it stands a crown's height over the floor there: the same rule
-      // that places the portal ("where the hill first covers the tunnel's crown").
-      const covered = top - floorAt(c, sc) > c.tunnelHeight * 0.85
-      const carved = planDistance(c, s, t) < 0.5
-      kind[k] = !covered ? 0 : carved ? 1 : 2
+      kind[k] = col.kind
+      roof[k] = col.roof - e.baseY
     }
   }
   // Shortest path from the openings through the passage (8-neighbour, Dijkstra on a binary heap).
   d.fill(Infinity)
-  const heap = new MinHeap(n)
-  for (let k = 0; k < n; k++) if (kind[k] === 0) { d[k] = 0; heap.push(k, 0) }
+  const heap = new MinHeap()
+  for (let k = 0; k < n; k++) if (kind[k] === ColumnKind.Open) { d[k] = 0; heap.push(k, 0) }
   const DIAG = Math.SQRT2 * ACCESS_CELL
   while (heap.size > 0) {
     const k = heap.pop()
@@ -76,19 +97,18 @@ export function buildAccessGrid(data: TerrainData, c: CavernPlacement): AccessGr
         const ii = i + di
         if (ii < 0 || ii >= ns) continue
         const q = jj * ns + ii
-        if (kind[q] !== 1) continue
+        if (kind[q] !== ColumnKind.Passage) continue
         const nd = dk + (di !== 0 && dj !== 0 ? DIAG : ACCESS_CELL)
         if (nd < d[q]) { d[q] = nd; heap.push(q, nd) }
       }
     }
   }
-  for (let k = 0; k < n; k++) if (kind[k] === 1 && !Number.isFinite(d[k])) d[k] = ACCESS_SEALED
+  for (let k = 0; k < n; k++) if (kind[k] === ColumnKind.Passage && !Number.isFinite(d[k])) d[k] = ACCESS_SEALED
   // Rock takes the value of the nearest open or passage cell (breadth-first, copying, never adding),
   // so a wall reads the passage beside it and no light travels through rock.
   let frontier: number[] = []
-  for (let k = 0; k < n; k++) if (kind[k] !== 2) frontier.push(k)
   const done = new Uint8Array(n)
-  for (const k of frontier) done[k] = 1
+  for (let k = 0; k < n; k++) if (kind[k] !== ColumnKind.Rock) { frontier.push(k); done[k] = 1 }
   while (frontier.length > 0) {
     const next: number[] = []
     for (const k of frontier) {
@@ -109,16 +129,87 @@ export function buildAccessGrid(data: TerrainData, c: CavernPlacement): AccessGr
     }
     frontier = next
   }
-  // A grid with no open cell at all (should not happen): leave it fully lit rather than black.
+  // A grid with no open or passage cell at all: leave it fully lit rather than black.
   for (let k = 0; k < n; k++) if (!Number.isFinite(d[k])) d[k] = 0
-  toWorld(c, (sMin + sMax) / 2, 0, w)
-  const radius = Math.hypot((sMax - sMin) / 2, tHalf) + ACCESS_CELL
-  return { x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, s0, t0, ns, nt, baseY: c.y, centreX: w.x, centreZ: w.z, radius, d, roof }
+  const sMid = (e.sMin + e.sMax) / 2, tMid = (e.tMin + e.tMax) / 2
+  const radius = Math.hypot((e.sMax - e.sMin) / 2, (e.tMax - e.tMin) / 2) + ACCESS_CELL
+  return {
+    x: e.x, z: e.z, dirX: e.dirX, dirZ: e.dirZ, s0, t0, ns, nt, baseY: e.baseY,
+    centreX: e.x + sMid * e.dirX - tMid * e.dirZ, centreZ: e.z + sMid * e.dirZ + tMid * e.dirX, radius, d, roof,
+  }
 }
 
-/** Every cavern's grid for a world; none without caves. */
+/** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
+export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
+  const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
+  let tHalf = c.tunnelHalf * 1.25 + Math.abs(c.bend)
+  if (hasChamber(c)) tHalf = Math.max(tHalf, Math.abs(centreline(c, chamberCentreS(c))) + c.chamberWide)
+  tHalf += ROCK_MARGIN
+  return {
+    x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin: -c.apron - 2, sMax: endS + 4, tMin: -tHalf, tMax: tHalf, baseY: c.y,
+    column(s, t, wx, wz, out) {
+      // The hill as it was before the carve: the cavity lies under it.
+      const top = cavernRoofAt(data, c, wx, wz)
+      const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
+      // The hill covers a column when it stands a crown's height over the floor there: the same rule
+      // that places the portal ("where the hill first covers the tunnel's crown").
+      const covered = top - floorAt(c, sc) > c.tunnelHeight * 0.85
+      out.kind = !covered ? ColumnKind.Open : planDistance(c, s, t) < 0.5 ? ColumnKind.Passage : ColumnKind.Rock
+      out.roof = top
+    },
+  }
+}
+
+/** Metres above the vault's ceiling the hood's own roof counts as rock: under its thinnest crown (hoodVolume.ts roofBase >= 2.2 m). */
+const HOOD_ROOF = 1.5
+/**
+ * A welded spring cave hood (data.caves, hoodVolume.ts). Its frame runs into the hill (against the
+ * stream's downhill direction). A column is passage where the vault is open a metre over its floor,
+ * covered behind the brow's reach, and its roof is the vault's ceiling plus the hood's least crown,
+ * or the hill where that stands higher.
+ */
+export function springHoodEnclosure(data: TerrainData, c: SpringCavePlacement): Enclosure {
+  const lean = springCaveArchLean(c), style = springCaveMouthStyle(c)
+  const maxHalf = Math.max(c.halfWidth, c.chamberRadius) + c.wallThick + ROCK_MARGIN
+  const domeH = Math.max(c.archHeight * (1 + Math.abs(lean)), c.chamberHeight)
+  return {
+    // s = -lz (into the hill), t = lx: the hood's world = c + lx * (dirZ, -dirX) + lz * (dirX, dirZ).
+    x: c.x, z: c.z, dirX: -c.dirX, dirZ: -c.dirZ,
+    sMin: -(c.depthFront + 8), sMax: c.depthBack + c.wallThick + 4, tMin: -maxHalf, tMax: maxHalf, baseY: c.y,
+    column(s, t, wx, wz, out) {
+      const lx = t, lz = -s
+      const hill = sampleSurface(data, data.heights, wx, wz)
+      const open = springCaveVaultSdf(c, lx, lz, 1) < 0
+      const covered = lz < springHoodBrowReach(c, lx, lean, style) - 0.3
+      if (!covered) { out.kind = ColumnKind.Open; out.roof = hill; return }
+      if (!open) { out.kind = ColumnKind.Rock; out.roof = hill; return }
+      // The ceiling over this column: the first height above the floor where the vault closes.
+      let ceiling = domeH
+      for (let y = 1.25; y <= domeH + 1; y += 0.25) {
+        if (springCaveVaultSdf(c, lx, lz, y) >= 0) { ceiling = y; break }
+      }
+      out.kind = ColumnKind.Passage
+      out.roof = Math.max(c.y + ceiling + HOOD_ROOF, Math.min(hill, c.y + ceiling + HOOD_ROOF + 40))
+    },
+  }
+}
+
+/** Every enclosed space of a world: its cavern placements and its welded spring hoods. */
+export function worldEnclosures(data: TerrainData): Enclosure[] {
+  const out: Enclosure[] = []
+  for (const c of data.caverns ?? []) out.push(cavernEnclosure(data, c))
+  for (const c of data.caves ?? []) out.push(springHoodEnclosure(data, c))
+  return out
+}
+
+/** Build one cavern's grid (kept for callers that have a placement in hand). */
+export function buildAccessGrid(data: TerrainData, c: CavernPlacement): AccessGrid {
+  return buildEnclosureGrid(cavernEnclosure(data, c))
+}
+
+/** Every enclosed space's grid for a world; none without caves. */
 export function buildAccessGrids(data: TerrainData): AccessGrid[] {
-  return (data.caverns ?? []).map(c => buildAccessGrid(data, c))
+  return worldEnclosures(data).map(buildEnclosureGrid)
 }
 
 /** Bilinear read of a grid layer at fractional cell (fi, fj), clamped to the grid. */
@@ -162,7 +253,6 @@ export function skyAccessAt(grids: readonly AccessGrid[], x: number, y: number, 
 class MinHeap {
   private readonly keys: number[] = []
   private readonly vals: number[] = []
-  constructor(_hint: number) {}
   get size(): number { return this.keys.length }
   push(k: number, v: number): void {
     const keys = this.keys, vals = this.vals

@@ -8,9 +8,10 @@
  *    never rises (a through tunnel is brightest at both ends and darkest between them).
  *  - Deep inside a cave really is darker than the mouth (the feature does something).
  *  - Emissive output is untouched: sky access reaches the shaders only through the sky light's
- *    occlusion, the night's starlight key and the fog (terminatorNodes.ts), plus the cave rock's
- *    sunlight bounced in through the mouth (rockMaterial.ts). Anything that glows (crystals, magma,
- *    glowing life, headlights, lamps) never reads it, so it stays the light inside a dark cave.
+ *    occlusion, the night's starlight key and the fog (terminatorNodes.ts), the cave rock's
+ *    sunlight bounced in through the mouth (rockMaterial.ts), and hand-lit reflected or scattered
+ *    light (water glint, spray, mist, smoke and dust). Anything that glows (crystals, magma, glowing
+ *    life, headlights, lamps) never reads it, so it stays the light inside a dark cave.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -60,9 +61,10 @@ describe('sky access in real caves', () => {
     it(`on ${planet} ${seed}: 1 in open air, never brighter deeper in, dark at the back`, () => {
       const data = world(planet, seed)
       const caverns = data.caverns ?? []
-      if (caverns.length === 0) return
+      if (caverns.length === 0 && (data.caves?.length ?? 0) === 0) return
       const grids = buildAccessGrids(data)
-      expect(grids.length).toBe(caverns.length)
+      // Every enclosed space has a grid: each cavern placement, then each welded spring hood.
+      expect(grids.length).toBe(caverns.length + (data.caves?.length ?? 0))
       const w = { x: 0, z: 0 }
       let deepest = 1
       caverns.forEach((c, k) => {
@@ -93,6 +95,23 @@ describe('sky access in real caves', () => {
           walk(-c.apron, mid)
         }
       })
+      // Spring hoods: 1 well out in front of the mouth and above the hill, never brighter walking in.
+      ;(data.caves ?? []).forEach((c, k) => {
+        const g = grids[caverns.length + k]
+        const at = (lz: number) => ({ x: c.x + lz * c.dirX, z: c.z + lz * c.dirZ })
+        const out = at(c.depthFront + 12)
+        expect(skyAccessAt([g], out.x, c.y + 1, out.z, L, FLOOR)).toBe(1)
+        let last = 1
+        for (let lz = c.depthFront + 6; lz >= -c.poolCenterBack; lz -= 0.5) {
+          const p = at(lz)
+          const a = skyAccessAt([g], p.x, c.y + 1.5, p.z, L, FLOOR)
+          expect(a).toBeLessThanOrEqual(last + 0.02)
+          last = Math.min(last, a)
+          deepest = Math.min(deepest, a)
+        }
+        const over = at(-c.poolCenterBack)
+        expect(skyAccessAt([g], over.x, c.y + c.chamberHeight + 30, over.z, L, FLOOR)).toBe(1)
+      })
       // At least one cave on the world is genuinely dark inside.
       expect(deepest).toBeLessThan(0.5)
     }, 60_000)
@@ -112,10 +131,16 @@ describe('emissive output keeps its light', () => {
     }
     walk(root)
     // Adding a reader means checking it multiplies sky light only, never an emissive or a headlight.
+    // Water's glint and crest light, spray, mist and smoke/dust are reflected or scattered sky and sun
+    // light drawn by hand; each multiplies only those light terms.
     expect(users.sort()).toEqual([
+      'fx/softDepth.ts',
       'world/sky/terminatorNodes.ts',
       'world/terrain/caves/rockMaterial.ts',
       'world/terrain/caves/skyAccessNodes.ts',
+      'world/water/mist.ts',
+      'world/water/spray.ts',
+      'world/water/surface.ts',
     ])
     // In the rock material it scales only the sunlight bounced in through the mouth, never the magma glow.
     const rock = readFileSync(join(root, 'world/terrain/caves/rockMaterial.ts'), 'utf8')
