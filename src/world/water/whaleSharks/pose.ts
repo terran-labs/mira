@@ -232,7 +232,7 @@ function placeAt(
     if (d < 0 || d > e.duration) continue
     const u = d / e.duration
     if (e.mood === 'solo') solo(plan, fam, e, u, out)
-    else if (e.mood === 'breach') breach(plan, m.length, e, u, out)
+    else if (e.mood === 'breach') breach(plan, m.length, e, u, out, frame.fx, frame.fz)
     else curious(plan, e, u, interest, out)
   }
 }
@@ -268,8 +268,14 @@ function solo(plan: WhaleSharkPlan, fam: WhaleSharkFamily, e: WhaleSharkEvent, u
  * the whole body clear, the centre a third of a length above the surface, nose high, and a fall
  * back rolling onto its side. Anyone holding a cord to it goes up with it.
  */
-function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: number, out: { y: number; mood: WhaleSharkMood; pitch: number; bank: number }): void {
+function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: number,
+  out: { x: number; y: number; z: number; mood: WhaleSharkMood; pitch: number; bank: number }, fx: number, fz: number): void {
   const top = plan.sea + BREACH_TOP * length
+  // A surge ahead through the climb, as a real breach is a burst of speed, eased back into the
+  // formation after it lands. It is what draws a towed cord taut over the top: the launch.
+  const surge = BREACH_SURGE * length * (smooth(0.15, 0.42, u) - smooth(0.6, 1.0, u))
+  out.x += fx * surge
+  out.z += fz * surge
   const y0 = out.y
   const rise = smooth(0.28, 0.4, u), fall = smooth(0.4, 0.72, u)
   const dip = 2 * bell(Math.min(1, u / 0.3))
@@ -281,7 +287,9 @@ function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: num
 }
 
 /** How high a breach lifts the body's centre above the surface, as a share of its length. */
-export const BREACH_TOP = 0.35
+export const BREACH_TOP = 0.45
+/** How far ahead of its place a breach carries the body, as a share of its length. */
+export const BREACH_SURGE = 0.7
 
 function curious(
   plan: WhaleSharkPlan, e: WhaleSharkEvent, u: number, interest: WhaleSharkInterest | null,

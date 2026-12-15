@@ -120,6 +120,7 @@ try {
         // Tow: an adult migrating, 25 s before the end of its leg at a vent or cave mouth.
         // Breach: an adult 6 s before its breach.
         found = await page.evaluate(({ scene }) => {
+          // (breach: the climb begins about 6 s into the recording)
           const ws = window.mira.whaleSharks, plan = ws.currentPlan()
           if (scene === 'breach') {
             for (let fi = 0; fi < plan.families.length; fi++) for (const e of plan.families[fi].events) {
@@ -162,6 +163,9 @@ try {
           return b.mine ? 'launched' : 'refused'
         }, found)
         await ticks(90)
+        // Breach: reeled in short, as a player holding the reel would be, for the vertical yank.
+        if (scene === 'breach') await page.evaluate(() => { const c = window.miraNet?.bungee?.mine; if (c?.mover) c.rest = 6 })
+        await ticks(scene === 'breach' ? 60 : 0)
         const tied = await page.evaluate(() => Boolean(window.miraNet?.bungee?.mine?.mover))
         console.log(`${scene} ${size}: hook ${ok}, tied ${tied}`)
         // Underwater, off the shark's flank and tracking it: the shark, the cord and the craft on

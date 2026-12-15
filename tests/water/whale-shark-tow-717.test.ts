@@ -15,7 +15,7 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from '../../src/core/physi
 import { Bungee, type BungeeMovers, type BungeeVehicle } from '../../src/weapons/bungee/Bungee'
 import { Lasers } from '../../src/weapons/Lasers'
 import { WhaleSharkBodies, grappleMayHook, rotationOf, whaleSharkOf } from '../../src/world/water/whaleSharks/bodies'
-import { BREACH_TOP, anchorOf, bodyPointOf, newPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
+import { BREACH_SURGE, BREACH_TOP, anchorOf, bodyPointOf, newPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
 
 beforeAll(initPhysics)
 afterEach(() => vi.unstubAllGlobals())
@@ -44,8 +44,10 @@ const breaching = (x0: number, z0: number, vz: number, length = 14): Script => (
       const u = Math.min(1, Math.max(0, s / 10))
       return -6 + (BREACH_TOP * length + 6) * (smooth(0.28, 0.4, u) - smooth(0.4, 0.72, u)) - 2 * bell(Math.min(1, u / 0.3))
     }
-    out.x = x0; out.z = z0 + vz * t; out.y = yAt(t)
-    out.vx = 0; out.vz = vz; out.vy = (yAt(t + 0.01) - yAt(t - 0.01)) / 0.02
+    // The surge ahead through the climb (BREACH_SURGE), eased back after it lands.
+    const zAt = (s: number) => { const u = Math.min(1, Math.max(0, s / 10)); return z0 + vz * s + BREACH_SURGE * length * (smooth(0.15, 0.42, u) - smooth(0.6, 1.0, u)) }
+    out.x = x0; out.z = zAt(t); out.y = yAt(t)
+    out.vx = 0; out.vz = (zAt(t + 0.01) - zAt(t - 0.01)) / 0.02; out.vy = (yAt(t + 0.01) - yAt(t - 0.01)) / 0.02
     out.yaw = 0; out.pitch = Math.atan2(out.vy, vz); out.bank = 0
     out.speed = Math.hypot(vz, out.vy); out.turn = 0; out.tail = t; out.mood = 'breach'
     return out

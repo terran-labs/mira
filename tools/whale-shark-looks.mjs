@@ -29,7 +29,9 @@ const want = new Set(what.split(','))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('whale-shark-looks: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
 
-const url = `${base}?autoplay=1&vehicle=hovercraft&world=archipelago.7&gfx=4&daydream=0`
+const world = flags.find(f => f.startsWith('--world='))?.split('=')[1] ?? 'archipelago.7'
+const tag = world === 'archipelago.7' ? '' : `${world.split('.')[0]}-`
+const url = `${base}?autoplay=1&vehicle=hovercraft&world=${world}&gfx=4&daydream=0`
 const DAY = 13.9, NIGHT = 22.6, DUSK = 19.7
 const summary = { url, scenes: {}, files: [], errors: {} }
 
@@ -155,7 +157,7 @@ try {
     const shoot = async (name) => {
       await page.evaluate(() => { window.frameShark(); window.mira.game.pause?.() })
       await page.waitForTimeout(250)
-      const path = `${out}/${name}-${size}.png`
+      const path = `${out}/${tag}${name}-${size}.png`
       await page.screenshot({ path })
       summary.files.push(path)
       await page.evaluate(() => window.mira.game.resume?.())
@@ -168,6 +170,11 @@ try {
         s.params.set('water.whaleSharkBuild', o.build); s.params.set('water.whaleSharkSpots', o.spots); s.params.set('water.whaleSharkHue', o.hue)
       }, o)
       await ticks(90)
+    }
+    if (want.has('tint')) {
+      // The owner's defaults (heavy, spots 1, sea tint) by day and by night, for comparing seas.
+      await look({ hour: DAY, build: 2, spots: 1, hue: 2 }); await shoot('tint-day')
+      await look({ hour: NIGHT, build: 2, spots: 1, hue: 2 }); await shoot('tint-night')
     }
     if (want.has('stills')) {
       for (const build of [0, 1, 2]) { await look({ hour: DAY, build, spots: 1, hue: 0 }); await shoot(`build-${build}`) }
