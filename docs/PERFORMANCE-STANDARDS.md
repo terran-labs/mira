@@ -259,6 +259,19 @@ drawing buffer dimension down after scaling. The listed phone size comes from em
 
 Zeroes in the trial rows indicate presets without a cloud volume. Frame cost is unmeasured.
 
+`post.cloudSampleCount` (#709) starts off on all presets. When enabled it adds one R8
+attachment to each alternating history, two bytes per cloud pixel in total. The resolve
+writes the count alongside color and reads the nearest old count after depth rejection.
+The spatial fallback allocates neither attachment. Estimated extra MiB at the same drawing
+buffer sizes, excluding padding and any other parked graphs, follow. Frame cost is unmeasured.
+
+| Count attachments when enabled | Minimal | Low | Medium | High | Cinematic | Ultra |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop full | 0 | 0 | 0 | 1.16 | 2.37 | 2.37 |
+| Desktop reduced with history | 0 | 0 | 0 | 0.59 | 0.59 | 0.59 |
+| Phone full | 0 | 0 | 0 | 0 | 0.06 | 0.12 |
+| Phone reduced with history | 0 | 0 | 0 | 0 | 0.06 | 0.06 |
+
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
 Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).

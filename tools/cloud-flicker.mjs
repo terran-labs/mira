@@ -50,7 +50,9 @@ if (canyon) VIEW.desktop = { width: 1835, height: 1059 }
 const CANYON = [
   { tag: 'shed', budget: 0 },
   { tag: 'shed-history', budget: 0, params: { 'post.cloudReducedHistory': true } },
+  { tag: 'shed-counted', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudSampleCount': true } },
   { tag: 'full', budget: 1 },
+  { tag: 'full-counted', budget: 1, params: { 'post.cloudSampleCount': true } },
   { tag: 'long-history', budget: 1, params: { 'post.cloudTemporalBlend': 0.95 } },
 ].map(take => ({
   size: flag('size') ?? 'desktop', backend: flag('backend') ?? 'webgpu', level: Number(flag('level') ?? 4), pose: 'canyon',
@@ -511,10 +513,13 @@ try {
       if (canyon) {
         const drawn = await page.evaluate(() => {
           const { game } = window.mira, g = game.postChain.built
-          return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
+          const counts = g.cloudHistory?.targets.map(t => t.textures[1] ? [t.width, t.height] : null) ?? []
+          return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, counts, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
         })
         console.log(name, drawn)
         const expectHistory = info.temporal && (!!take.budget || !!take.params?.['post.cloudReducedHistory'])
+        const expectCounts = expectHistory && !!take.params?.['post.cloudSampleCount']
+        if (drawn.counts.some(size => !!size !== expectCounts)) throw Error('Unexpected count attachments')
         if (!drawn.active || drawn.history !== expectHistory || (drawn.tier === 'base') !== !take.budget ||
             actual !== backend || size === 'desktop' && drawn.buffer.join() !== '2936,1694') throw Error('Unexpected canyon graph or buffer')
         info.drawn = drawn

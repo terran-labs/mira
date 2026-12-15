@@ -1,10 +1,10 @@
 import {
-  AlwaysDepth, DepthTexture, HalfFloatType, Node, NodeMaterial, NodeUpdateType,
-  QuadMesh, RendererUtils, RenderTarget, Vector2, Vector3, Vector4, WebGPUCoordinateSystem,
+  AlwaysDepth, DepthTexture, HalfFloatType, NearestFilter, Node, NodeMaterial, NodeUpdateType,
+  QuadMesh, RedFormat, RendererUtils, RenderTarget, UnsignedByteType, Vector2, Vector3, Vector4, WebGPUCoordinateSystem,
 } from 'three/webgpu'
 import {
   Fn, If, Loop, abs, clamp, dot, float, floor, fract, frameId, getScreenPositionFromClip, getViewPosition,
-  inverseSqrt, max, min, mix, passTexture, screenCoordinate,
+  inverseSqrt, max, min, mix, outputStruct, passTexture, property, screenCoordinate,
   select, smoothstep, texture, uniform, uv, vec2, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -16,7 +16,13 @@ import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postClo
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
-type HistoryOptions = { reduced?: boolean }
+type HistoryOptions = { reduced?: boolean; countSamples?: boolean }
+
+// One observation cannot carry more weight than the next one. Once enough
+// samples have accumulated, the player's existing blend limit takes over.
+export function cloudHistoryWeight(samples: N, limit: N): N {
+  return min(limit, samples.div(samples.add(1)))
+}
 
 // A quarter resolution texel can land exactly between two scene pixels.
 // Interpolated UVs and reconstructed taps then round in opposite directions,
@@ -155,7 +161,7 @@ export class CloudTemporal extends Node {
   static get type(): string { return 'CloudTemporal' }
   readonly updateBeforeType = NodeUpdateType.FRAME
   readonly outputTexture: N
-  private readonly targets = [new RenderTarget(), new RenderTarget()]
+  private readonly targets: RenderTarget[]
   private readonly material = new NodeMaterial()
   private readonly quad = new QuadMesh(this.material)
   private readonly size = new Vector2()
@@ -173,6 +179,7 @@ export class CloudTemporal extends Node {
   private readonly depthProj = uniform(new Vector4(0, 0, -1, 1))
   private readonly history: N
   private readonly historyDepth: N
+  private readonly historyCount: N
   private state = {}
   enabled = true
   private read = 0
@@ -180,12 +187,24 @@ export class CloudTemporal extends Node {
 
   constructor(private readonly current: N, private readonly depth: N, private readonly camera: CameraNodes, private readonly scale: number, private readonly clouds: CloudInputs, private readonly options: HistoryOptions = {}) {
     super('vec4')
+    const target = () => new RenderTarget(1, 1, { count: options.countSamples ? 2 : 1 })
+    this.targets = [target(), target()]
     for (const rt of this.targets) {
       rt.texture.type = HalfFloatType
       rt.texture.generateMipmaps = false
       rt.depthTexture = new DepthTexture(1, 1)
+      if (options.countSamples) {
+        // Sample the count at the same texel as the depth rejection test.
+        // Filtering it would import confidence across a newly exposed edge.
+        const count = rt.textures[1]
+        count.format = RedFormat
+        count.type = UnsignedByteType
+        count.minFilter = count.magFilter = NearestFilter
+        count.generateMipmaps = false
+      }
     }
     this.history = texture(this.targets[0].texture)
+    this.historyCount = options.countSamples ? texture(this.targets[0].textures[1]) : null
     this.historyDepth = texture(this.targets[0].depthTexture!)
     this.outputTexture = passTexture(this as never, this.targets[1].texture)
     this.material.name = 'Cloud temporal resolve'
@@ -222,6 +241,7 @@ export class CloudTemporal extends Node {
     ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
     this.history.value = previous.texture
     this.historyDepth.value = previous.depthTexture
+    if (this.historyCount) this.historyCount.value = previous.textures[1]
     this.state = RendererUtils.resetRendererState(renderer, this.state as never)
     try {
       renderer.setRenderTarget(next)
@@ -250,12 +270,15 @@ export class CloudTemporal extends Node {
     // outer .toVar() statements attach to the caller's RenderPipeline flow and leak dead full-res
     // depth textureLoad + linearDepth work onto every screen pixel of the composite pass.
     this.material.depthNode = linearDepth(sampleDepthFn(uv())).mul(invDepthRange)
-    this.material.fragmentNode = Fn((_: unknown[], fragBuilder: N) => {
+    const samples = this.historyCount ? property('float') : null
+    const resolve = Fn((_: unknown[], fragBuilder: N) => {
       const useF16 = useShaderF16(fragBuilder)
       if (useF16) enableF16(fragBuilder)
       const p = uv().toVar()
       const now = this.current.sample(p).level(0).toVar()
       const result = now.toVar()
+      // Clear air cannot lend weight to a cloud that moves into it.
+      if (samples) samples.assign(0)
       // 4 half-texel bilinear taps cover all 9 texels of the 3x3 neighborhood with weight >= 0.25 each.
       // Because premultiplied cloud RGBA is strictly non-negative, a zero peak guarantees all 9 texels
       // are empty (~75-85% of screen: foreground terrain and clear sky), skipping depth reads,
@@ -332,6 +355,8 @@ export class CloudTemporal extends Node {
           // stipple, which the tent mean cancels exactly: sky newly in view, at the edge of the screen or
           // behind something that moved, shows the mean instead (issue 709).
           result.assign(mix(spatial, mean, this.freshSmooth))
+          // Reset, offscreen and rejected rays all start with this observation.
+          if (samples) samples.assign(1)
           If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
           const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
           const prevUv = getScreenPositionFromClip(clip).toVar()
@@ -355,15 +380,23 @@ export class CloudTemporal extends Node {
             const keep = skyKept.and(sameSkyHistory(previous, farPlane))
               .or(skyKept.not().and(compatibleCloudDepth(previous, expected)))
             If(keep, () => {
+              let weight: N = this.weight
+              let current = spatial
+              if (samples) {
+                const prior = floor(this.historyCount.sample(prevUv).level(0).r.mul(255).add(0.5)).toVar()
+                samples.assign(min(prior.add(1), 255))
+                weight = cloudHistoryWeight(prior, this.weight)
+                current = select(prior.greaterThan(0), spatial, result)
+              }
               const histSample = this.history.sample(prevUv).level(0)
               if (useF16) {
                 result.assign(cloudTemporalResolveF16({
-                  spatialIn: spatial, sumIn: sum, sqIn: squares, countIn: count,
-                  histIn: histSample, nearIn: near, weightIn: this.weight, gammaIn: this.gamma,
+                  spatialIn: current, sumIn: sum, sqIn: squares, countIn: count,
+                  histIn: histSample, nearIn: near, weightIn: weight, gammaIn: this.gamma,
                 }))
               } else {
                 const history = clipCloudHistory(histSample, mean, squares.mul(invCount), this.gamma)
-                result.assign(mix(spatial, history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+                result.assign(mix(current, history, weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
               }
             })
           })
@@ -372,6 +405,7 @@ export class CloudTemporal extends Node {
       })
       return result
     })()
+    this.material.fragmentNode = samples ? outputStruct(resolve, samples.div(255)) : resolve
     return this.outputTexture
   }
 

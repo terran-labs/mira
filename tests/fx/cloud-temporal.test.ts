@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
-import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
+import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudHistoryWeight, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
 
@@ -17,6 +17,7 @@ function scalar(n: any): number {
     case '+': return a + b
     case '-': return a - b
     case '*': return a * b
+    case '/': return a / b
     case '<': return Number(a < b)
     case '>': return Number(a > b)
     case 'max': return Math.max(a, b)
@@ -30,6 +31,20 @@ function scalar(n: any): number {
     default: throw Error('Unexpected shader expression ' + (n.method ?? n.op))
   }
 }
+
+it('gives no weight to empty history and never lets a single old observation dominate a turn', () => {
+  for (const limit of [0, 0.2, 0.8, 1]) {
+    const weight = (prior: number) => scalar(cloudHistoryWeight(float(prior), float(limit)))
+    expect(weight(0)).toBe(0)
+    expect(weight(1)).toBeLessThanOrEqual(1 / 2)
+    for (const n of [1, 2, 7, 254, 255]) {
+      expect(weight(n)).toBeGreaterThanOrEqual(weight(n - 1))
+      expect(weight(n)).toBeLessThanOrEqual(limit)
+      expect(weight(n)).toBeLessThan(1)
+      if (limit > 0) expect(weight(n)).toBeGreaterThan(0)
+    }
+  }
+})
 
 it('rejects history when a ridge uncovers the sky or a vehicle enters the view', () => {
   const accepts = (previous: number, expected: number) => scalar(compatibleCloudDepth(float(previous), float(expected)))
