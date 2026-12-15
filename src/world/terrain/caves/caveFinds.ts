@@ -98,6 +98,12 @@ export interface CaveFind {
   /** Which of the family's three forms (0, 1 or 2). */
   variant: number
   /**
+   * The light the rock beside it lets in (CavernRockMesh.occlusion, 1 in the open, lower deep in),
+   * sampled at plan time. A find's colours take it as the rock's do, so it never reads brighter than
+   * the rock it is set in (#724 frames: undarkened finds glared white against darkened rock).
+   */
+  light?: number
+  /**
    * The rock's own surface round a slab, sampled at plan time: heights along the normal over a
    * SURFACE_N x SURFACE_N grid spanning +-ext on the slab's bedding axes, so a seam lies flush on
    * the rock and its edges dip under it rather than standing off a curving wall.
@@ -340,8 +346,8 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const ang = (j: number) => (j / seg) * Math.PI * 2
   const ring = (j: number, k: number, h: number) => { const a = ang(j); return at(fr, Math.cos(a) * k * ax, h, Math.sin(a) * k * az) }
   const stone = scaleRGB(STONE, 0.95)
-  const bandA = lerpRGB(STONE, lerpRGB(f.colour, WHITE, 0.7), 0.55)
-  const bandB = lerpRGB(f.colour, WHITE, 0.55)
+  const bandA = lerpRGB(STONE, lerpRGB(f.colour, WHITE, 0.45), 0.55)
+  const bandB = lerpRGB(f.colour, WHITE, 0.3)
   const deep = lerpRGB(f.colour, scaleRGB(f.colour, 0.45), 0.55)
   // 1. Rind: a rounded weathered shell from where it meets the wall up to the rim's outer edge.
   const rindRows = lod === 0 ? 6 : 4
@@ -367,21 +373,24 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
     return ring(j, k * wobble, rimH(a) - 0.02 * R - Math.min(form.depth, 0.62) * R * Math.sin(t * Math.PI * 0.5))
   }
   gridSurface(bd, holRows, seg, true, holAt,
-    (i, j) => lerpRGB(lerpRGB(lerpRGB(f.colour, WHITE, 0.3), deep, i / (holRows - 1)), scaleRGB(deep, 0.7), 0.25 + 0.25 * ringNoise(f.seed ^ (i * 31), ang(j) * 3, 4)),
+    (i, j) => lerpRGB(lerpRGB(lerpRGB(f.colour, WHITE, 0.12), deep, i / (holRows - 1)), scaleRGB(deep, 0.7), 0.25 + 0.25 * ringNoise(f.seed ^ (i * 31), ang(j) * 3, 4)),
     i => [1, 0.3 + 0.7 * (i / (holRows - 1)), 0.6, 0.37], true)
   if (lod === 1) return
-  // 4. Crystals growing inward from the hollow's wall toward its open centre, larger and more
-  //    crowded the further back they stand.
+  // 4. A lining of stubby crystals packed shoulder to shoulder, growing inward from the hollow's
+  //    wall, larger and more crowded the further back they stand (#724 frames: sparse thin needles
+  //    radiating from one point read as a starburst in a bowl, not a druse).
   const centre = at(fr, 0, rimH(0) - 0.3 * form.depth * R, 0)
+  const jitter = new THREE.Vector3()
   for (let i = 1; i < holRows - 1; i++) {
     const t = i / (holRows - 1)
     for (let j = 0; j < seg; j++) {
-      if (rand() > Math.min(1, 0.25 + 0.75 * t) * form.density * 0.5) continue
-      const p = holAt(i + (rand() - 0.5) * 0.6, j + rand() - 0.5)
-      const inward = centre.clone().sub(p).normalize()
-      const len = R * (form.pMin + (form.pMax - form.pMin) * Math.pow(t, 1.4)) * (0.6 + 0.6 * rand())
-      const col = lerpRGB(lerpRGB(f.colour, WHITE, 0.35 * (1 - t)), deep, t * 0.6 + rand() * 0.15)
-      prism(bd, p.clone().addScaledVector(inward, -0.01), inward, len, len * (0.16 + rand() * 0.08), 6, col, rand(), rand() * Math.PI)
+      if (rand() > Math.min(1, (0.5 + 0.5 * t) * form.density)) continue
+      const p = holAt(i + (rand() - 0.5) * 0.8, j + rand() - 0.5)
+      jitter.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.9)
+      const inward = centre.clone().sub(p).normalize().add(jitter).normalize()
+      const len = R * (form.pMin + (form.pMax - form.pMin) * Math.pow(t, 1.2)) * (0.55 + 0.7 * rand())
+      const col = lerpRGB(lerpRGB(f.colour, WHITE, 0.2 * (1 - t)), deep, t * 0.5 + rand() * 0.2)
+      prism(bd, p.clone().addScaledVector(inward, -0.015), inward, len, len * (0.3 + rand() * 0.14), len < 0.12 * R ? 4 : 6, col, rand(), rand() * Math.PI)
     }
   }
 }
@@ -466,9 +475,12 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
 export function buildFindGeometry(finds: readonly CaveFind[], lod: 0 | 1): FindGeometryData {
   const bd = new Builder()
   for (const f of finds) {
+    const from = bd.col.length
     if (f.family === 'cluster') buildCluster(bd, f, lod)
     else if (f.family === 'geode') buildGeode(bd, f, lod)
     else buildSlab(bd, f, lod)
+    const k = f.light ?? 1
+    if (k !== 1) for (let i = from; i < bd.col.length; i++) bd.col[i] *= k
   }
   return bd.data()
 }
@@ -557,6 +569,18 @@ function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; 
   return { ext, h }
 }
 
+/** The mean light let in (occlusion) of the rock within `r` of a point. */
+function rockLightNear(rock: CavernVolume['rock'], x: number, y: number, z: number, r: number): number {
+  const P = rock.positions
+  let sum = 0, count = 0
+  for (let i = 0, v = 0; i < P.length; i += 3, v++) {
+    const dx = P[i] - x, dy = P[i + 1] - y, dz = P[i + 2] - z
+    if (dx * dx + dy * dy + dz * dz > r * r) continue
+    sum += rock.occlusion[v]; count++
+  }
+  return count ? sum / count : 1
+}
+
 /** How many finds a cave holds (FINDS_PER_CAVE). */
 export function findCount(c: CavernPlacement): number {
   if (isSeaCavern(c)) return FINDS_PER_CAVE.sea
@@ -614,6 +638,7 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
         variant: Math.floor(rand() * 3),
       }
       if (family === 'slab') find.surface = sampleSurface(rock, find)
+      find.light = rockLightNear(rock, x, y, z, Math.max(1.5, size))
       // Every drawn vertex, at full detail, out of the lanes and turning rooms.
       if (reachesLane(c, buildFindGeometry([find], 0))) continue
       finds.push(find)
