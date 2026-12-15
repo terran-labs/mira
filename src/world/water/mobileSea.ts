@@ -25,12 +25,13 @@ import {
 } from './seaDetail'
 import {
   waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
-  waterShoreFade, waterShoreFoam, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
+  waterShoreFade, waterShoreFoam, waterShoreFoamWidth, waterSunPath, waterUnderWindowOpacity,
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
+import { snellUnderside, snellUniforms } from './snellWindow'
 import { waterSurfaceMaterials } from './underwater'
 import { mediumHere, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -142,7 +143,6 @@ export interface MobileSeaHelpers {
   waterNoise3DFn: (v: N) => THREE.Node<'float'>
   callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => N
   swellSlotF16: N
-  waterUndersideF16: N
   waterBodyLiftedF16: N
   chopLostBase: N
   configureWaterBlending: (material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial) => void
@@ -153,7 +153,7 @@ export interface MobileSeaHelpers {
 export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
-    callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
+    callChopSlot, swellSlotF16, waterBodyLiftedF16,
     chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt,
   } = helpers
 
@@ -391,10 +391,6 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const shoreFoam = uniform(waterShoreFoam.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoam.value)
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
-  const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
-  const innerCos = () => Math.cos((waterUnderTirAngle.value - waterUnderWindowSoftness.value) * Math.PI / 180)
-  const invUnderWindowSpan = () => 1 / Math.max(1e-4, innerCos() - Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
-  const invUnderWindow = uniform(invUnderWindowSpan()).setGroup(renderGroup).onRenderUpdate(invUnderWindowSpan)
   const capParamsVec = new THREE.Vector4(0.68, 1 / 0.26, 0.55, 1 / 0.29)
   const capParams = uniform(capParamsVec).setGroup(renderGroup).onRenderUpdate(() => {
     const w = currentSeaDetailSnapshot().windStrength
@@ -402,6 +398,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   })
   const underWindowOpacity = uniform(waterUnderWindowOpacity.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderWindowOpacity.value)
   const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7).normalize()).setGroup(renderGroup)
+  const snell = snellUniforms()
   const sunLightCol = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
   const computeSunPathParams = (dirY: number, col: THREE.Color, out: THREE.Vector4) => {
     const lt = Math.max(0, Math.min(1, (0.55 - dirY) / (0.55 - 0.06)))
@@ -753,24 +750,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const usz = sz.add(c1.mul(0.26).add(c2.mul(0.95)).sub(c3.mul(0.81)).mul(underFade)).toVar()
         underNormal.assign(vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1))))
       })
-      if (f16) {
-        const under = (waterUndersideF16({
-          toCam, invDist, upNormal: underNormal, underTirCos, invUnderWindow,
-          shallowCol: shallowColour, deepCol: deepColour, dayLight: liquidDaylightNode,
-        }) as N).toVar()
-        const alpha = mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)
-        out.assign(vec4(under.rgb, alpha))
-      } else {
-        const lookUp = viewDir.negate().toVar()
-        const cosUp = lookUp.dot(underNormal).toVar()
-        const win = hermite(cosUp, underTirCos, invUnderWindow).toVar()
-        const edgeGlow = hermite(cosUp, underTirCos.sub(0.2), 1 / 0.22).mul(float(1).sub(win))
-        const skyBelow = mix(color(0x9fdcf2), color(0xffffff), hermite(cosUp, 0.68, 1 / 0.32)).mul(1.15)
-        const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), hermite(lookUp.y.negate(), -0.2, 1.25))
-        const belowCol = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, win).mul(liquidDaylightNode) as N
-        const alpha = mix(float(1), underWindowOpacity, win).mul(inWaterSurface) as N
-        out.assign(vec4(belowCol, alpha))
-      }
+      // Snell's window from the local wave normal, exact Fresnel, filtered by slope variance: the
+      // same function as the desktop sea (snellWindow.ts, #734).
+      const under = snellUnderside(viewDir.negate(), underNormal, lost, snell.ior, snell.minWidth,
+        shallowColour, deepColour, liquidDaylightNode, sunDir, snell.sunGlint).toVar()
+      out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
     })
     return out
   })().toVar('mobileSeaResult')

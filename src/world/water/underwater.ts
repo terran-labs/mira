@@ -757,17 +757,10 @@ export class Underwater {
       })
       const finalRes = vec4(airRes).toVar()
       If(here.greaterThan(0.001), () => {
-        // Beyond the surface, the sky and the peaks share the same overhead window.
-        let kept: N
-        if (includeWater) {
-          const window = float(1).toVar()
-          If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
-            window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
-          })
-          kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
-        } else {
-          kept = exp(waterDist.mul(extinction).negate()).toVar()
-        }
+        // What lies beyond the surface is already windowed by the surface itself, from each point's
+        // own wave normal (snellWindow.ts, #734). A second window here on the camera ray's elevation
+        // drew a perfect soft circle overhead whatever the waves did, and hid the ragged edge.
+        const kept: N = exp(waterDist.mul(extinction).negate()).toVar()
         const water = vec3(0).toVar()
         // Skip shafts and water scatter when fully submerged in lava (lava >= 0.999) or on lava-only worlds.
         if (includeWater) If(lava.lessThan(0.999), () => {
@@ -872,11 +865,8 @@ export class Underwater {
       If(inWater.greaterThan(0.001), () => {
         const whole = vec4(airRgb, plain.a).toVar()
         If(here.greaterThan(0.001), () => {
-          const window = float(1).toVar()
-          If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
-            window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
-          })
-          const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
+          // The surface windows what lies beyond it (snellWindow.ts, #734); no second flat window here.
+          const kept = exp(waterDist.mul(extinction).negate()).toVar()
           const water = vec3(0).toVar()
           If(lava.lessThan(0.999), () => {
             const emerges = emergesFlag.greaterThan(0.5).toVar()

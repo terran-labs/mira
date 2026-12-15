@@ -38,7 +38,7 @@ import {
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
 import {
   waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
-  waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
+  waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderWindowOpacity,
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius } from '../curve'
@@ -50,6 +50,7 @@ import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from 
 import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
+import { snellUnderside, snellUniforms } from './snellWindow'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
@@ -616,24 +617,6 @@ fn swellSlotF16(
 }
 `)
 
-const waterUndersideF16 = wgslFn(`
-fn waterUndersideF16(
-  toCam : vec3<f32>, invDist : f32, upNormal : vec3<f32>,
-  underTirCos : f32, invUnderWindow : f32,
-  shallowCol : vec3<f32>, deepCol : vec3<f32>, dayLight : f32
-) -> vec4<f32> {
-  let lookUp = vec3<f16>(-toCam * invDist);
-  let cosUp = dot(lookUp, vec3<f16>(upNormal));
-  let win = smoothstep(0.0h, 1.0h, (cosUp - f16(underTirCos)) * f16(invUnderWindow));
-  let edgeGlow = smoothstep(0.0h, 1.0h, (cosUp - (f16(underTirCos) - 0.2h)) * ${ (1 / 0.22).toFixed(5) }h) * (1.0h - win);
-  let skyBelow = mix(vec3<f16>(0.3467h, 0.7157h, 0.8879h), vec3<f16>(1.0h), smoothstep(0.68h, 1.0h, cosUp)) * 1.15h;
-  let sh = vec3<f16>(shallowCol);
-  let dp = vec3<f16>(deepCol);
-  let mirror = mix(sh * 0.55h, dp * 0.9h, smoothstep(-0.2h, 0.6h, -lookUp.y));
-  let belowCol = mix(mirror + sh * (edgeGlow * 0.75h), skyBelow, win) * f16(dayLight);
-  return vec4<f32>(vec3<f32>(belowCol), f32(win));
-}
-`)
 
 const waterSunPathCoreF16 = wgslFn(`
 fn waterSunPathCoreF16(
@@ -739,7 +722,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
-      callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
+      callChopSlot, swellSlotF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt: RIVER_SKIRT,
     })
   }
@@ -907,10 +890,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
   const altBreakup = uniform(waterAltitudeBreakup.value).setGroup(renderGroup).onRenderUpdate(() => waterAltitudeBreakup.value)
-  const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
-  const innerCos = () => Math.cos((waterUnderTirAngle.value - waterUnderWindowSoftness.value) * Math.PI / 180)
-  const invUnderWindowSpan = () => 1 / Math.max(1e-4, innerCos() - Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
-  const invUnderWindow = uniform(invUnderWindowSpan()).setGroup(renderGroup).onRenderUpdate(invUnderWindowSpan)
   const capParamsVec = new THREE.Vector4(0.68, 1 / 0.26, 0.55, 1 / 0.29)
   const capParams = uniform(capParamsVec).setGroup(renderGroup).onRenderUpdate(() => {
     const w = currentSeaDetailSnapshot().windStrength
@@ -1633,25 +1612,15 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
   // above-water HDR effects bleed through. Guard behind faceDirection < 0 so above-water pixels skip it.
-  const underside = Fn((_: unknown[], builder: N) => {
+  const snell = snellUniforms()
+  const underside = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
-      if (useShaderF16(builder)) {
-        enableF16(builder)
-        out.assign(waterUndersideF16({
-          toCam, invDist, upNormal, underTirCos, invUnderWindow,
-          shallowCol: shallowColour, deepCol: deepColour, dayLight: liquidDaylightNode,
-        }))
-      } else {
-        const lookUp = toCam.negate().mul(invDist).toVar()
-        const cosUp = lookUp.dot(upNormal).toVar()
-        const win = hermite(cosUp, underTirCos, invUnderWindow).toVar()
-        const edgeGlow = hermite(cosUp, underTirCos.sub(0.2), 1 / 0.22).mul(float(1).sub(win))
-        const skyBelow = mix(color(0x9fdcf2), color(0xffffff), hermite(cosUp, 0.68, 1 / 0.32)).mul(1.15)
-        const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), hermite(lookUp.y.negate(), -0.2, 1.25))
-        const belowCol = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, win).mul(liquidDaylightNode)
-        out.assign(vec4(belowCol, win))
-      }
+      // Snell's window from each point's own wave normal, exact Fresnel, filtered by the slope
+      // variance under the pixel (snellWindow.ts, #734). The same function draws the phone's sea.
+      const lookUp = toCam.negate().mul(invDist).toVar()
+      out.assign(snellUnderside(lookUp, upNormal, lost, snell.ior, snell.minWidth,
+        shallowColour, deepColour, liquidDaylightNode, sunDir, snell.sunGlint))
     })
     return out
   })().toVar()
