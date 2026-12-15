@@ -18,7 +18,7 @@ import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
 import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterRootedContact, waterShaftContact } from '../../../shared/previewParams'
 import { KELP_FOOT_BOTTOM, KELP_FOOT_INDICES, KELP_FOOT_ROWS, KELP_FOOT_SIDES, KELP_FOOT_SPAN, KELP_FOOT_TOP, kelpFootRadius, kelpFootVertices } from './kelpFoot'
 import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, hullOf } from './seaShaft'
-import { seaWake, wakeNode, type WakeMover } from './seaWake'
+import { seaWake, wakeCoverNode, wakeNode, type WakeMover } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import * as THREE from 'three/webgpu'
 import {
@@ -2458,7 +2458,7 @@ export class SeabedLife implements System {
           If(keelAboveBase.and(keelUniform.x.greaterThan(0.001)).and(pushed.xy.dot(pushed.xy).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
             const asideNow = vec2(totX, totZ).length().toVar()
             const standing = arm.sub(dropY).toVar()
-            const bow = keelBowNode(pushed, flexRoot, arm, asideNow, standing).toVar()
+            const bow = keelBowNode(pushed, flexRoot, arm, asideNow, standing, wakeCoverNode(vec2(fOrig.x, fOrig.z))).toVar()
             If(bow.y.lessThan(standing.sub(1e-4)), () => {
               const dir: N = vec2(pushed.xy.normalize()).toVar()
               If(asideNow.greaterThan(1e-4), () => { dir.assign(vec2(totX, totZ).div(asideNow)) })

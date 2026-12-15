@@ -30,7 +30,10 @@ await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('reef-chain-shots: deadline reached, giving up'); process.exit(2) }, 20 * 60 * 1000).unref()
 
 const kind = flags.find(f => f.startsWith('--kind='))?.split('=')[1] ?? 'staghorn'
-const KIND_ID = { staghorn: 3, fan: 6, anemone: 9 }[kind]
+/** Metres west of the root the Omega's line runs: 0 a straight hit, larger a side swipe, upper stalks only or a near miss. */
+const OFFSET = Number(flags.find(f => f.startsWith('--offset='))?.split('=')[1] ?? 1)
+const tag = flags.some(f => f.startsWith('--offset=')) ? `${kind}${OFFSET}` : kind
+const KIND_ID = { staghorn: 3, fan: 6, anemone: 9, kelp: -1, seaweed: -1, lantern: -1 }[kind]
 if (KIND_ID === undefined) throw new Error(`unknown --kind=${kind}`)
 const chain = mode === 'before' ? '~world.plantChain=0' : ''
 const url = `${base}?autoplay=1&vehicle=omega&world=archipelago.8526${chain}&gfx=4&daydream=0${webgl ? '&webgl=1' : ''}`
@@ -63,7 +66,25 @@ try {
     }
     await ticks(480)
     // The owner's staghorn, or the drawn form of the kind nearest his pose on level bed.
-    const ROOT = kind === 'staghorn' ? { x: 208.0, y: -60.0, z: 651.7 } : await page.evaluate((id) => {
+    // Kelp: the tall stalk (6 to 14 m) nearest the owner's pose with level bed round it.
+    const KELP = !['kelp', 'seaweed', 'lantern'].includes(kind) ? null : await page.evaluate((kind) => {
+      const s = window.mira, t = s.terrain
+      let best = null
+      // Kelp from its own buckets; seaweed and lantern plumes from the seabed's shafts (seaShaft.ts).
+      const list = kind === 'kelp' ? (t.seabed?.kelpBuckets ?? []).flat()
+        : [...(t.seabed?.shafts?.cells?.values() ?? [])].flat().filter(sh => sh.kind === kind)
+      for (const k of list) {
+        if (kind === 'kelp' ? (k.height < 6 || k.height > 14) : k.height < 2.2) continue
+        let rough = 0
+        // Level enough to drive (14 m south to 8 m north of it).
+        for (let a = -14; a <= 8; a += 2) rough = Math.max(rough, Math.abs(t.heightAt(k.x - 1, k.z + a) - k.y))
+        if (rough > 1.5) continue
+        const d = Math.hypot(k.x - 207.6, k.z - 650.8)
+        if (!best || d < best.d) best = { d, x: k.x, y: k.y, z: k.z, height: k.height }
+      }
+      return best
+    }, kind)
+    const ROOT = KELP ?? (kind === 'staghorn' ? { x: 208.0, y: -60.0, z: 651.7 } : await page.evaluate((id) => {
       const s = window.mira, t = s.terrain
       let best = null
       for (const f of (t.benthic?.soft ?? []).flat()) {
@@ -75,7 +96,7 @@ try {
         if (!best || d < best.d) best = { d, x: f.x, y: f.y, z: f.z, height: f.height }
       }
       return best
-    }, KIND_ID)
+    }, KIND_ID))
     if (!ROOT) throw new Error(`no ${kind} on level bed`)
     console.log(`${kind} at ${JSON.stringify(ROOT)}`)
     // Start 16 m east of the root, nose west, and let it settle on the bed before rolling.
@@ -83,7 +104,7 @@ try {
       const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
       window.V3 = V
       // His Omega stood at 207.6, 650.8 with the coral by its right front wheel: the same line, 14 m back.
-      const x = root.x - 1, z = root.z - 14
+      const x = root.x - root.offset, z = root.z - 14
       s.player.teleport(new V(x, t.heightAt(x, z) + 1.2, z), Math.PI)
       window.trace = []
       window.springLean = () => {
@@ -102,6 +123,12 @@ try {
       }
       window.frame = () => {
         if (root.kind === 'staghorn') s.camera.setCinematicPose(new V(217.6, -57.6, 651.2), new V(207.6, -58.9, 650.8), 55)
+        else if (['kelp', 'seaweed', 'lantern'].includes(root.kind)) {
+          // Above the highest bed between it and the kelp, so a rise does not hide the Omega.
+          let top = root.y
+          for (let a = 0; a <= 12; a += 1) top = Math.max(top, t.heightAt(root.x + a, root.z - 1))
+          s.camera.setCinematicPose(new V(root.x + 12, top + 2.2, root.z - 1), new V(root.x - 1, root.y + root.height * 0.3, root.z - 1), 62)
+        }
         else s.camera.setCinematicPose(new V(root.x + 9.6, root.y + 1.3, root.z - 0.5), new V(root.x - 0.4, root.y + 0.1, root.z - 0.9), 55)
       }
       /** Throttle toward `speed` m/s; negative backs up. */
@@ -114,10 +141,10 @@ try {
           input.y = speed >= 0 ? Math.max(0, Math.min(1, (speed - now) * 0.6)) : -Math.max(0, Math.min(1, (-speed - now) * 0.6))
         }, 30)
       }
-    }, { ...ROOT, kind })
+    }, { ...ROOT, kind, offset: OFFSET })
     await ticks(120)
     const at = await page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
-    if (Math.hypot(at[0] - (ROOT.x - 1), at[2] - (ROOT.z - 14)) > 3) throw new Error(`not at the start: ${at}`)
+    if (Math.hypot(at[0] - (ROOT.x - OFFSET), at[2] - (ROOT.z - 14)) > 3) throw new Error(`not at the start: ${at}`)
     // Rolling before anything is recorded.
     await page.evaluate(() => window.drive(2))
     await ticks(150)
@@ -126,7 +153,7 @@ try {
     const shoot = async (label, keep) => {
       await page.evaluate(() => { window.frame(); window.mira.game.pause?.() })
       await page.evaluate(label => window.sample(label), label)
-      const path = `${out}/${kind}-${mode}-${size}-${String(n++).padStart(3, '0')}${keep ? `-${label}` : ''}.png`
+      const path = `${out}/${tag}-${mode}-${size}-${String(n++).padStart(3, '0')}${keep ? `-${label}` : ''}.png`
       await page.screenshot({ path })
       frames.push({ path, label, keep })
       await page.evaluate(() => window.mira.game.resume?.())
@@ -155,11 +182,11 @@ try {
       }
     }
     const trace = await page.evaluate(() => window.trace)
-    await writeFile(`${out}/trace-${kind}-${mode}-${size}.json`, JSON.stringify({ url, mode, size, errors, trace }, null, 1))
+    await writeFile(`${out}/trace-${tag}-${mode}-${size}.json`, JSON.stringify({ url, mode, size, errors, trace }, null, 1))
     // The clip from every frame, the stills kept by name.
-    const list = `${out}/list-${kind}-${mode}-${size}.txt`
+    const list = `${out}/list-${tag}-${mode}-${size}.txt`
     await writeFile(list, frames.map(f => `file '${f.path}'\nduration 0.0667`).join('\n'))
-    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-r', '15', `${out}/clip-${kind}-${mode}-${size}.mp4`])
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-r', '15', `${out}/clip-${tag}-${mode}-${size}.mp4`])
     for (const f of frames) if (!f.keep) await rm(f.path)
     await rm(list)
     const leans = trace.map(t => t.lean ?? 0)
