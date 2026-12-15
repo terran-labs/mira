@@ -838,7 +838,7 @@ export class SpraySim {
    * Leaving the water is planned as an entry at the same speed, which throws the same white mass.
    */
   bodyEntry(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, halfBeam: number, mass: number): void {
-    this.splash(x, y, z, vx, -Math.abs(vy), vz, scale, 0, halfBeam, true, mass)
+    this.splash(x, y, z, vx, -Math.abs(vy), vz, scale, 0, halfBeam, true, mass, true)
   }
 
   /**
@@ -858,7 +858,7 @@ export class SpraySim {
    * (issue 498). `priority`: a vehicle's entry takes the oldest droplets when the pool is full, so
    * a big entry is whole however much spray is in the air.
    */
-  private splash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball = 0, reach = REF_BEAM, priority = false, mass = REF_MASS) {
+  private splash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball = 0, reach = REF_BEAM, priority = false, mass = REF_MASS, bloom = false) {
     this.entries++
     const wide = ball ? 1 : Math.max(1, Math.min(3, (Number.isFinite(reach) && reach > 0 ? reach : REF_BEAM) / REF_BEAM))
     this.lastSplashScale = scale * wide
@@ -884,15 +884,16 @@ export class SpraySim {
     const column = Math.round(k.column * share), jet = Math.sqrt(2 * GRAVITY * k.columnHeight)
     for (let i = 0; i < column; i++) {
       const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
-      if (!priority) {
+      if (!bloom) {
         const r = this.random() * .35 * wide, lift = jet * (.55 + this.random() * .45)
         this.drop(x + ca * r, y + .1, z + sa * r, ca * .5, lift, sa * .5, .1 + this.random() * .2, y, 0, scale, priority)
         continue
       }
-      // A big body's entry (a vehicle, a breaching whale shark): the column rises from the
-      // width of the hole and leans out as it climbs, half of it soft aerated wisps drawn large,
-      // so it reads as a white bloom with no edge, never a narrow spike or a cone (the art
-      // guide's soft-wisp rule, issue 717).
+      // A body that is not a vehicle (a breaching whale shark, any creature that enters through
+      // bodyEntry): the column rises from the width of the hole and leans out as it climbs, half
+      // of it soft aerated wisps drawn large, a white bloom with no spike (the art guide's
+      // soft-wisp rule, issue 717). Vehicle entries keep their own tuned column (#701, #539,
+      // #520) exactly: this branch is never taken for them.
       const r = (.25 + this.random() * .75) * .8 * wide, lift = jet * (.5 + this.random() * .45)
       const lean = (.6 + this.random() * 1.6) * Math.min(2.2, wide)
       const soft = (i & 1) === 1
