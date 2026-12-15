@@ -332,7 +332,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                   // lamp, and is held under SHAFT_CAP of white after exposure, so a midnight exposure
                   // never turns it into a wash (#732).
                   const absorbed = lit.mul(exp(along.mul(coneMetres).mul(absorbPerMetre).negate()))
-                  const capped = min(absorbed, vec3(float(SHAFT_CAP).div(max(toneMappingExposure, float(0.001)))))
+                  const capped = min(absorbed, vec3(float(SHAFT_CAP).div(max(toneMappingExposure as N, float(0.001)))))
                   out.assign(mix(lit, capped, water.x))
                 })
               })
