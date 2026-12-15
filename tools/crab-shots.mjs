@@ -1,0 +1,153 @@
+/**
+ * Beach crab captures (#707): a crab on Archipelago filmed from close by while a vehicle drives
+ * at it, so its burrow (and later its walks and dances) can be seen frame by frame. A capture,
+ * not a check.
+ *
+ *   tools/heavy.sh node tools/crab-shots.mjs /tmp/out [--takes='[...]'] [--frames=150] [--every=3]
+ *
+ * A take is { size: desktop|phone, backend: webgpu|webgl, level, hour, tag, act: 'burrow'|'watch',
+ * params, dist, height }. `burrow` sends the player's vehicle at the crab from 40 m at 12 m/s;
+ * `watch` leaves the crab alone. The camera holds `dist` metres from the crab's start (default 5),
+ * `height` up (default 1.6), looking at it. The page's clock advances 1/60 s per drawn frame, so
+ * the crab and the vehicle move as in 60 fps play whatever the headless frame rate. Every
+ * `every`th frame is written as a PNG with a line in report.json: the crab's state, burrow
+ * progress and position. The first recorded frame is taken after a two second preroll, so the
+ * crab is already about its business.
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+
+const [out = '/tmp/mira707-crabs', ...flags] = process.argv.slice(2)
+const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
+const FRAMES = Number(flag('frames') ?? 150)
+const EVERY = Number(flag('every') ?? 3)
+const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
+const takes = JSON.parse(flag('takes') ?? 'null') ?? [
+  { size: 'desktop', backend: 'webgpu', level: 4, hour: 12, tag: 'day', act: 'burrow' },
+  { size: 'desktop', backend: 'webgpu', level: 4, hour: 23, tag: 'night', act: 'burrow' },
+  { size: 'phone', backend: 'webgpu', level: 4, hour: 12, tag: 'day', act: 'burrow' },
+  { size: 'phone', backend: 'webgpu', level: 4, hour: 23, tag: 'night', act: 'burrow' },
+]
+setTimeout(() => { console.log('crab-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
+await mkdir(out, { recursive: true })
+
+const { createServer } = await import('vite')
+const server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false, allowedHosts: ['beta.localhost'] }, logLevel: 'warn' })
+await server.listen()
+const base = `http://beta.localhost:${server.httpServer.address().port}/`
+
+/** Before the page's scripts: a 60 fps virtual clock and a hook after each drawn frame. */
+const initHook = () => {
+  const realNow = performance.now.bind(performance)
+  let virtual = realNow(), lastReal = -1
+  performance.now = () => virtual
+  const raf = window.requestAnimationFrame.bind(window)
+  window.__frames = 0
+  window.requestAnimationFrame = cb => raf(t => {
+    if (t !== lastReal) { lastReal = t; virtual += 1000 / 60; window.__frames++ }
+    cb(virtual)
+    window.__afterFrame?.()
+  })
+}
+
+const install = () => {
+  const s = window.mira, game = s.game, V = game.camera.position.constructor
+  window.crabSystem = () => game.systems.find(x => x && 'crabs' in x && x.mesh?.name === 'space-crabs')
+  window.hideUi = () => {
+    const canvas = game.renderer.domElement
+    for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
+  }
+  /** The crab nearest the spawn pad that sits on open beach, and the camera set on it. */
+  window.pickCrab = (dist, height) => {
+    const sys = window.crabSystem(), pad = s.terrain.spawnPoint(0).position
+    const crabs = sys.crabs
+    let best = -1, bestD = Infinity
+    for (let i = 0; i < crabs.length; i++) {
+      const c = crabs[i], d = Math.hypot(c.x - pad.x, c.z - pad.z)
+      if (d < bestD) { bestD = d; best = i }
+    }
+    const c = crabs[best]
+    // Camera on the landward side, looking down the beach at the crab.
+    const toSea = Math.atan2(c.z - pad.z, c.x - pad.x)
+    const eye = new V(c.x - Math.cos(toSea + 0.6) * dist, c.y + height, c.z - Math.sin(toSea + 0.6) * dist)
+    eye.y = Math.max(eye.y, s.terrain.heightAt(eye.x, eye.z) + 1.2)
+    window.__crab = { index: best, eye, at: new V(c.x, c.y + 0.25, c.z) }
+    s.camera.setCinematicPose(eye, window.__crab.at, 50)
+    return { index: best, count: crabs.length, x: c.x, y: c.y, z: c.z, scale: c.scale, distFromPad: bestD }
+  }
+  /** The player's vehicle 40 m from the crab, driving straight at it at 12 m/s. */
+  window.charge = () => {
+    const c = window.crabSystem().crabs[window.__crab.index], p = s.player
+    const ang = Math.atan2(c.z - window.__crab.eye.z, c.x - window.__crab.eye.x) + 1.4
+    const from = new V(c.x - Math.cos(ang) * 40, 0, c.z - Math.sin(ang) * 40)
+    from.y = s.terrain.heightAt(from.x, from.z) + 1.5
+    p.teleport(from, -ang + Math.PI / 2)
+    p.body.setLinvel({ x: Math.cos(ang) * 12, y: 0, z: Math.sin(ang) * 12 }, true)
+    game.input.external.y = 1; game.input.external.brakes = false
+    return { from: [from.x, from.y, from.z] }
+  }
+  window.crabNow = () => {
+    const c = window.crabSystem().crabs[window.__crab.index], p = s.player.body.translation()
+    return { state: c.state, burrow: +c.burrowProgress.toFixed(3), peek: +c.peekAmount.toFixed(3), x: +c.x.toFixed(2), z: +c.z.toFixed(2), vehicleDist: +Math.hypot(p.x - c.x, p.z - c.z).toFixed(2) }
+  }
+}
+
+const ticks = async (page, n) => {
+  const from = await page.evaluate(() => window.__frames)
+  await page.waitForFunction(({ from, n }) => window.__frames >= from + n, { from, n }, { timeout: 180000 })
+}
+const veil = (page) => page.waitForFunction(() => !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })
+
+const report = []
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+try {
+  for (const take of takes) {
+    const name = `${take.size}-${take.backend}-L${take.level}-${take.tag}`
+    const page = await browser.newPage({ viewport: VIEW[take.size], deviceScaleFactor: take.size === 'phone' ? 2 : 1, isMobile: take.size === 'phone', hasTouch: take.size === 'phone' })
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
+    await page.addInitScript(initHook)
+    await page.goto(`${base}?planet=archipelago&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=crab-${Date.now().toString(36)}${take.backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+    await page.evaluate(install)
+    await page.evaluate(({ level, phone }) => {
+      const { game, params } = window.mira
+      if (phone) params.set('gfx.profile', 1)
+      game.quality.setAuto(false); game.quality.setLevel(level === 0 ? 1 : 0); game.quality.setLevel(level)
+    }, { level: take.level, phone: take.size === 'phone' })
+    await page.waitForFunction(l => window.mira.game.quality.governor.level === l, take.level, { timeout: 120000 })
+    await veil(page)
+    await page.evaluate(take => {
+      const { params } = window.mira
+      params.set('sun.dayLength', 0); params.set('sun.spatialScale', 0); params.set('sun.timeOfDay', take.hour)
+      params.set('bots.keepCount', true); params.set('bots.count', 0)
+      for (const [id, v] of Object.entries(take.params ?? {})) params.set(id, v)
+      window.hideUi()
+    }, take)
+    await ticks(page, 30); await veil(page)
+    const crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
+    await ticks(page, 120)
+    const charge = take.act === 'burrow' ? await page.evaluate(() => window.charge()) : null
+    const dir = `${out}/${name}`
+    await mkdir(dir, { recursive: true })
+    const frames = []
+    for (let f = 0; f < FRAMES; f++) {
+      await ticks(page, 1)
+      if (f % EVERY !== 0) continue
+      const st = await page.evaluate(() => window.crabNow())
+      const file = `${dir}/f${String(f).padStart(3, '0')}.png`
+      await page.screenshot({ path: file })
+      frames.push({ f, ...st })
+    }
+    report.push({ name, take, crab, charge, frames, errors })
+    console.log(JSON.stringify({ name, crab, charge, burrowFrames: frames.filter(x => x.burrow > 0).length, maxBurrow: Math.max(...frames.map(x => x.burrow)), errors: errors.length }))
+    await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+    await page.close()
+  }
+} finally {
+  await browser.close()
+  await server.close()
+}
+console.log(`crab-shots: ${report.length} takes in ${out}`)
+process.exit(0)
