@@ -24,7 +24,7 @@ import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
 import { smoothstep } from '../noise'
 import {
   CAVERN_REACH, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, chamberCentreS, floorAt, hasChamber, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
+  centreline, chamberCentreS, floorAt, hasChamber, isBurrow, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
 import { fieldGradient, surfaceNets } from './surfaceNets'
@@ -204,14 +204,30 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
 
   // --- The meshed volume's box, in the cavern's own frame ------------------------------------
   const endS = tunnelEndS(c)
-  const s0 = -c.apron - VOLUME_MARGIN
-  const s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN
+  let s0 = -c.apron - VOLUME_MARGIN
+  let s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN
   const reachT = Math.max(hasChamber(c) ? c.chamberWide : 0, c.tunnelHalf * 1.25) + VOLUME_MARGIN
-  const t0 = Math.min(0, c.bend) - reachT, t1 = Math.max(0, c.bend) + reachT
+  let t0 = Math.min(0, c.bend) - reachT, t1 = Math.max(0, c.bend) + reachT
+  let maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
+  for (const b of c.branches ?? []) {
+    const eS = b.startS + b.dirS * b.length
+    const eT = b.startT + b.dirT * b.length
+    const padS = b.pocketRadius + VOLUME_MARGIN
+    const padT = b.pocketRadius + VOLUME_MARGIN
+    if (b.startS - b.halfWidth - VOLUME_MARGIN < s0) s0 = b.startS - b.halfWidth - VOLUME_MARGIN
+    if (eS - padS < s0) s0 = eS - padS
+    if (b.startS + b.halfWidth + VOLUME_MARGIN > s1) s1 = b.startS + b.halfWidth + VOLUME_MARGIN
+    if (eS + padS > s1) s1 = eS + padS
+    if (b.startT - b.halfWidth - VOLUME_MARGIN < t0) t0 = b.startT - b.halfWidth - VOLUME_MARGIN
+    if (eT - padT < t0) t0 = eT - padT
+    if (b.startT + b.halfWidth + VOLUME_MARGIN > t1) t1 = b.startT + b.halfWidth + VOLUME_MARGIN
+    if (eT + padT > t1) t1 = eT + padT
+    if (b.height > maxCavityH) maxCavityH = b.height
+    if (b.pocketHeight > maxCavityH) maxCavityH = b.pocketHeight
+  }
   const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
-  const maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
   // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling
   // either valley portal mouth sit cleanly inside the meshed volume (no hanging grid triangles).
   const headroom = c.through ? VOLUME_HEADROOM + 10 : VOLUME_HEADROOM
@@ -243,6 +259,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const cellsX = gNx - 1, cellsZ = gNz - 1
   const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
   let yTop = baseYTop
+  const isBurrowCave = isBurrow(c)
   {
     // On sheer mountain/volcano cliffs, a single 4 m cell straddling the portal lip can jump
     // steeply; ensure yTop clears the upper corner of any cell dipping into the mouth. Every cave,
@@ -331,13 +348,13 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const floorVertex = new Uint8Array(count)
   const isOutlet = isSpringOutlet(c)
   const isVolcano = isVolcanoChamber(c)
-  const volcanicGlow = isVolcano ? (c.volcanicGlow ?? 0.85) : 0
+  const volcanicGlow = c.volcanicGlow ?? (isVolcano ? 0.85 : 0)
   const withCh = hasChamber(c)
   const chS = chamberCentreS(c)
   const chT = withCh ? centreline(c, chS) : 0
   const invChLong = withCh ? 1 / Math.max(1, c.chamberLong) : 0
   const invChWide = withCh ? 1 / Math.max(1, c.chamberWide) : 0
-  const maxVaultH = Math.max(c.tunnelHeight, withCh ? c.chamberHeight : 0) + 2.5
+  const maxVaultH = maxCavityH + 2.5
   const grad = { x: 0, y: 0, z: 0 }, nb = { x: 0, y: 0, z: 0 }
   for (let v = 0; v < count; v++) {
     const v3 = v * 3
@@ -368,7 +385,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
           underFloor = true
         }
       }
-    } else if ((c.through || isVolcano) && distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
+    } else if ((c.through || isVolcano || isBurrowCave) && distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
       // Outside a steep through-tunnel portal, drop the sunk openGroundSink vertical skirt below the floor
       // so vehicles driving off a convex valley lip never clip a buried skin triangle (#662).
       underFloor = true
@@ -418,9 +435,15 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     if (volcanicGlow > 0 && skin < 0.5) {
       const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
       if (depthFactor > 0.001) {
-        const chProx = withCh
+        let chProx = withCh
           ? 1 - smoothstep(0.65, 1.38, Math.hypot((s - chS) * invChLong, (t - chT) * invChWide))
           : smoothstep(c.portal + 12, c.length, s)
+        for (const b of c.branches ?? []) {
+          const eS = b.startS + b.dirS * b.length
+          const eT = b.startT + b.dirT * b.length
+          const bp = 1 - smoothstep(0.65, 1.45, Math.hypot(s - eS, t - eT) / Math.max(1, b.pocketRadius))
+          if (bp > chProx) chProx = bp
+        }
         if (onFloor) {
           const n1 = 1 - Math.abs(noise3(s * 0.21, 0.4, t * 0.21, c.seed + 7051))
           const n2 = 1 - Math.abs(noise3(s * 0.48 + 7, 1.3, t * 0.48 - 5, c.seed + 7059))
