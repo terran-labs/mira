@@ -12,10 +12,22 @@ import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import { cloudDeckRayLimit } from './cloudOrbit'
-import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
+import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend, postCloudUpsample } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
+type HistoryOptions = { reduced?: boolean }
+
+// A quarter resolution texel can land exactly between two scene pixels.
+// Interpolated UVs and reconstructed taps then round in opposite directions,
+// letting a sky sample through on rock. Start from the same integer cloud
+// texel in all three passes and read the center of its chosen depth pixel.
+export function cloudDepthUV(at: N, size: N, depth: N, smoothing: N): N {
+  if (!smoothing) return at
+  const full = vec2(depth.size())
+  const pixel = floor(floor(at.mul(size)).add(0.5).mul(full).div(size))
+  return select(smoothing.greaterThan(0), pixel.add(0.5).div(full), at)
+}
 
 /** The march's sub-step phase for pixel (x, y) on frame 0: a 2x2 Bayer cell, {0, 0.25, 0.5, 0.75} (cloudMarchJitter's CPU twin). */
 export function cloudJitterPhase(x: number, y: number): number {
@@ -166,7 +178,7 @@ export class CloudTemporal extends Node {
   private read = 0
   private initialized = false
 
-  constructor(private readonly current: N, private readonly depth: N, private readonly camera: CameraNodes, private readonly scale: number, private readonly clouds: CloudInputs) {
+  constructor(private readonly current: N, private readonly depth: N, private readonly camera: CameraNodes, private readonly scale: number, private readonly clouds: CloudInputs, private readonly options: HistoryOptions = {}) {
     super('vec4')
     for (const rt of this.targets) {
       rt.texture.type = HalfFloatType
@@ -229,7 +241,11 @@ export class CloudTemporal extends Node {
       const dp = this.depthProj
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
-    const sampleDepthFn = (at: N) => this.depth.sample(at).level(0).r
+    const smoothing = this.options.reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
+    const sampleDepthFn = (at: N) => {
+      const tap = smoothing ? cloudDepthUV(at, vec2(this.current.size()), this.depth, smoothing) : at
+      return this.depth.sample(tap).level(0).r
+    }
     // Keep depthNode and fragmentNode self-contained (never call .toVar() in outer Node.setup()):
     // outer .toVar() statements attach to the caller's RenderPipeline flow and leak dead full-res
     // depth textureLoad + linearDepth work onto every screen pixel of the composite pass.

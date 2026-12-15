@@ -1314,7 +1314,7 @@ export class PostChain {
     // take the cloud volume with it: the sky's flat layer came back in one frame, and since flying into a
     // cloud is what costs the frames, punching through one turned it from a volume into a shell (the
     // owner, v26.12.800, issue 433). The volume is kept through a shed, at its cheapest: a quarter
-    // resolution and twelve steps, with no temporal pass and no full resolution high layers.
+    // resolution and twelve steps, with spatial filtering by default and no full resolution high layers.
     // The same answer for the live frame and for the shed graph prepared under cover (a preset marked shed),
     // or the kept volume would be a graph nobody prepared, built in view at the first shed.
     const shedOfEffects = !effects && tier === 'base' && (preset
@@ -1328,7 +1328,8 @@ export class PostChain {
     const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
-    const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
+    const cloudTemporal = !!cloudLook && postValue(P.postCloudTemporal, preset)
+      && (!cloudsKept || postValue(P.postCloudReducedHistory, preset))
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
@@ -2197,7 +2198,7 @@ export class PostChain {
       cloudPasses.push(marched)
       let volume: N = marched
       if (cloudTemporal) {
-        cloudHistory = new CloudTemporal(marched, depth, u, cloudScale, this.sun.clouds!)
+        cloudHistory = new CloudTemporal(marched, depth, u, cloudScale, this.sun.clouds!, { reduced: tier === 'base' })
         volume = cloudHistory.outputTexture
         disposables.push(marched, cloudHistory)
       } else if (cloudLook) {

@@ -47,10 +47,14 @@ const FRAMES = Number(flag('frames') ?? (canyon ? 12 : 72))
 const clips = new Set((flag('clips') ?? '').split(',').filter(Boolean))
 const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
 if (canyon) VIEW.desktop = { width: 1835, height: 1059 }
-const CANYON = ['shed', 'full', 'long-history'].map(tag => ({
-  size: flag('size') ?? 'desktop', backend: 'webgpu', level: 4, pose: 'canyon', tag,
-  kinds: [flag('path') ?? 'still'], turnRate: 90, budget: tag === 'shed' ? 0 : 1,
-  params: tag === 'long-history' ? { 'post.cloudTemporalBlend': 0.95 } : {},
+const CANYON = [
+  { tag: 'shed', budget: 0 },
+  { tag: 'shed-history', budget: 0, params: { 'post.cloudReducedHistory': true } },
+  { tag: 'full', budget: 1 },
+  { tag: 'long-history', budget: 1, params: { 'post.cloudTemporalBlend': 0.95 } },
+].map(take => ({
+  size: flag('size') ?? 'desktop', backend: flag('backend') ?? 'webgpu', level: Number(flag('level') ?? 4), pose: 'canyon',
+  kinds: [flag('path') ?? 'still'], turnRate: 90, ...take,
 }))
 // The owner's scene on #709 (beta v26.12.1409): the weather and sky he had, Archipelago seed 8526.
 const OWNER_PARAMS = {
@@ -226,7 +230,7 @@ const install = () => {
   window.__afterFrame = () => { grab?.() }
 
   /** Draw `frames` frames on a path and keep them. Returns when done. */
-  window.runPath = ({ start, kind, frames, preroll }) => new Promise(done => {
+  window.runPath = ({ start, kind, frames, preroll }) => new Promise((done, fail) => {
     const canvas = game.renderer.domElement
     // Keep long clips within browser memory. This only resizes the readback,
     // after the renderer drew the full buffer. The stills stay native.
@@ -252,8 +256,15 @@ const install = () => {
       n++
       if (n <= preroll) return
       if (n === preroll + 1 && window.__solar) {
+        const { x, y } = pc.sun.clouds.offset
+        if (s.params.get('weather.cloudSpeed').value === 0 && (x !== 0 || y !== 0)) {
+          grab = null
+          window.__path = null
+          fail(Error('Canyon cloud drift was not reset'))
+          return
+        }
         scene = { eye: cam.position.toArray(), rotation: cam.rotation.toArray(), fov: cam.fov,
-          hour: window.__solar.value, sunY: window.sunBearing()[2], graph: pc.built.key }
+          hour: window.__solar.value, sunY: window.sunBearing()[2], graph: pc.built.key, offset: [x, y] }
       }
       ctx.drawImage(canvas, 0, 0, w, h)
       const img = ctx.getImageData(0, 0, w, h).data
@@ -375,10 +386,11 @@ async function canyonGrid(path) {
   const sharp = (await import('sharp')).default
   const { data, info: { width, height } } = await sharp(path).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   if (width !== 2936 || height !== 1694) return null
-  const n = 88, rows = 140
+  // The right wall entered the old 352 px patch. Keep only the central 272 px.
+  const n = 68, rows = 140
   const grid = new Float32Array(n * rows)
   for (let y = 0; y < rows * 4; y++) for (let x = 0; x < n * 4; x++) {
-    const i = ((480 + y) * width + 1220 + x) * 4
+    const i = ((480 + y) * width + 1260 + x) * 4
     grid[(y >> 2) * n + (x >> 2)] += (0.2126 * data[i] + 0.7152 * data[i+1] + 0.0722 * data[i+2]) / 16
   }
   let sum = 0, count = 0, gradient = 0
@@ -451,6 +463,12 @@ try {
         params.set('bots.keepCount', true); params.set('bots.count', 0)
         window.mira.game.input.external.brakes = true
         for (const [id, value] of Object.entries(settings)) params.set(id, value)
+        // Zero speed stops future drift but preserves the offset accumulated during entry.
+        if (canyon) {
+          const sky = window.mira.game.scene.children.find(o => o.cloudOffset)
+          if (!sky) throw Error('Missing canyon sky')
+          sky.cloudOffset.value.set(0, 0)
+        }
         window.hideUi()
       }, { settings, budget: take.budget, canyon })
       await ticks(page, 10); await veil(page)
@@ -496,7 +514,8 @@ try {
           return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
         })
         console.log(name, drawn)
-        if (!drawn.active || drawn.history !== !!take.budget || (drawn.tier === 'base') !== !take.budget ||
+        const expectHistory = info.temporal && (!!take.budget || !!take.params?.['post.cloudReducedHistory'])
+        if (!drawn.active || drawn.history !== expectHistory || (drawn.tier === 'base') !== !take.budget ||
             actual !== backend || size === 'desktop' && drawn.buffer.join() !== '2936,1694') throw Error('Unexpected canyon graph or buffer')
         info.drawn = drawn
       }

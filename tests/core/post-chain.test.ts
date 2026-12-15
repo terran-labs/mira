@@ -513,6 +513,42 @@ describe('covered post graphs', () => {
     }
   })
 
+  it('warms the same cloud history the player will see when Auto sheds effects', () => {
+    const renderer = { outputColorSpace: THREE.SRGBColorSpace } as THREE.WebGPURenderer
+    const scene = new THREE.Scene()
+    const chain = new LivePostChain({ quality: { postTier: 'full' } }, {
+      sunDirection: new THREE.Vector3(0, 1, 0),
+      clouds: { coverage: 0.5, density: 1, atmosphere: 1, scale: 1, elevation: 0, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048 },
+    })
+    const settings: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postClouds, 1], [P.postCloudLook, 1],
+      [P.postCloudTemporal, true], [P.postCloudReducedHistory, false],
+    ]
+    const saved = settings.map(([p]) => p.value)
+    const preset = (reduced: boolean): PostGraphPreset => ({
+      level: 4, tier: 'full', shed: true,
+      value: id => id === 'post.cloudReducedHistory' ? reduced : undefined,
+    })
+    try {
+      settings.forEach(([p, v]) => { p.value = v })
+      const describe = (covered?: PostGraphPreset) => chain['describeGraph'](renderer, scene, 'base', covered)
+      for (const reduced of [false, true]) {
+        P.postCloudReducedHistory.value = !reduced
+        const warm = describe(preset(reduced))
+        expect(warm.cloudTemporal).toBe(reduced)
+        expect(warm.key).not.toBe(describe().key)
+        P.postCloudReducedHistory.value = reduced
+        expect(describe().key).toBe(warm.key)
+        expect(chain['describeGraph'](renderer, scene, 'full').cloudTemporal).toBe(true)
+      }
+      P.postCloudTemporal.value = false
+      expect(describe().cloudTemporal).toBe(false)
+    } finally {
+      settings.forEach(([p], i) => { p.value = saved[i] })
+      chain.dispose()
+    }
+  })
+
   it.each([false, true])('retains the lit scene pass across Alpine, Volcanic and Moon (cloud history: %s)', (temporal) => {
     const renderer = {
       toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace, toneMappingExposure: 1,

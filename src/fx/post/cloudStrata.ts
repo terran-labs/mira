@@ -34,7 +34,7 @@ import {
   screenCoordinate, screenSize, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
-import { cloudMarchJitter } from './cloudTemporal'
+import { cloudDepthUV, cloudMarchJitter } from './cloudTemporal'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudOpacityNode, cloudVisibilityNode, thinLayerAboveNode, thinLayerNearNode } from './cloudOrbit'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -258,17 +258,6 @@ function cloudAtlasDirectNode(
     const direct = lowSunSingle.mul(e0Fwd).add(many).add(bleed.mul(lower).mul(float(1).sub(e2)))
     return vec4(direct, ambScale)
   })()
-}
-
-// A quarter resolution texel can land exactly between two scene pixels.
-// Interpolated UVs and reconstructed taps then round in opposite directions,
-// letting a sky sample through on rock. Start from the same integer cloud
-// texel in all three passes and read the center of its chosen depth pixel.
-export function cloudDepthUV(at: N, size: N, depth: N, smoothing: N): N {
-  if (!smoothing) return at
-  const full = vec2(depth.size())
-  const pixel = floor(floor(at.mul(size)).add(0.5).mul(full).div(size))
-  return select(smoothing.greaterThan(0), pixel.add(0.5).div(full), at)
 }
 
 /**
