@@ -89,8 +89,8 @@ export class HullMist {
     plane.dispose()
     this.a = new Float32Array(POOL * 4)
     this.s = new Float32Array(POOL * 4)
-    this.geometry.setAttribute('aMist', new THREE.InstancedBufferAttribute(this.a, 4).setUsage(THREE.DynamicDrawUsage))
-    this.geometry.setAttribute('aMistLife', new THREE.InstancedBufferAttribute(this.s, 4).setUsage(THREE.DynamicDrawUsage))
+    this.geometry.setAttribute('aMist', new THREE.InstancedBufferAttribute(this.a, 4).setUsage(THREE.StreamDrawUsage))
+    this.geometry.setAttribute('aMistLife', new THREE.InstancedBufferAttribute(this.s, 4).setUsage(THREE.StreamDrawUsage))
     this.geometry.instanceCount = 0
     for (let i = 0; i < POOL; i++) this.puffs.push({ x: 0, y: 0, z: 0, dx: 1, dz: 0, vy: 0, spin: 0, age: 0, life: 1, sx: 1, sy: 1, alpha: 1, alive: false, seed: this.rng() })
     this.mesh = new THREE.Mesh(this.geometry, mistMaterial())

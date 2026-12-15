@@ -125,7 +125,7 @@ function geometryOf(m: MeshData, inv: number, colour?: V3): THREE.BufferGeometry
     for (let i = 0; i < c.length; i += 3) { c[i] = colour[0]; c[i + 1] = colour[1]; c[i + 2] = colour[2] }
     g.setAttribute('color', new THREE.BufferAttribute(c, 3))
     // Glow bodies carry a level per vertex so a light's own body dims with its halo.
-    g.setAttribute('aLevel', new THREE.BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1).setUsage(THREE.DynamicDrawUsage))
+    g.setAttribute('aLevel', new THREE.BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1).setUsage(THREE.StreamDrawUsage))
   }
   const vertexCount = pos.length / 3
   g.setIndex(vertexCount > 65535 ? new THREE.BufferAttribute(new Uint32Array(m.indices), 1) : new THREE.BufferAttribute(new Uint16Array(m.indices), 1))
@@ -147,8 +147,8 @@ function haloMesh(lights: readonly CraftLight[], inv: number): THREE.Mesh | unde
   })
   g.setAttribute('aLight', new THREE.InstancedBufferAttribute(a, 4))
   g.setAttribute('aTint', new THREE.InstancedBufferAttribute(t, 4))
-  g.setAttribute('aLevel', new THREE.InstancedBufferAttribute(new Float32Array(lights.length).fill(1), 1).setUsage(THREE.DynamicDrawUsage))
-  ;(g.getAttribute('aLight') as THREE.InstancedBufferAttribute).setUsage(THREE.DynamicDrawUsage)
+  g.setAttribute('aLevel', new THREE.InstancedBufferAttribute(new Float32Array(lights.length).fill(1), 1).setUsage(THREE.StreamDrawUsage))
+  ;(g.getAttribute('aLight') as THREE.InstancedBufferAttribute).setUsage(THREE.StreamDrawUsage)
   g.instanceCount = lights.length
   const mesh = new THREE.Mesh(g, sharedMaterials().halo)
   mesh.frustumCulled = false
