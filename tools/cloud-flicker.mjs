@@ -13,7 +13,8 @@
  * headless frame rate), and pose `drive`: the Omega in a Zorb driven across the sea under the chase
  * camera, recorded once per page, then replayed tilted up to the owner's 17.7 degrees; pose `zorb`:
  * the same in the Zorb over open sea west of the owner's spot, steering a steady turn. Path `turn`
- * (a take's `kinds`): sideways at 9.4 m/s and turning at 45 degrees a second. A drive take's `look`
+ * (a take's `kinds`): sideways at 9.4 m/s and turning at 45 degrees a second; `spin`: the same turn
+ * standing still, where the rotation is the whole motion and land is compensated exactly. A drive take's `look`
  * adds a steady turn of the view (degrees a second) to the replay, as a player looking round.
  *
  * The page's clock advances 1/60 s per drawn frame (`maxDt` in the report is the real time).
@@ -217,7 +218,7 @@ const install = () => {
     const right = { x: -Math.sin(start.heading), z: Math.cos(start.heading) }
     const path = kind === 'drive'
       ? { index: 0, track: window.__track, tilt: start.tilt, look: start.look, mats: [] }
-      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'still' ? 0 : 9.4 / 60, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : kind === 'turn' ? (45 * Math.PI / 180) / 60 : 0, mats: [] }
+      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'still' || kind === 'spin' ? 0 : 9.4 / 60, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : kind === 'turn' || kind === 'spin' ? (45 * Math.PI / 180) / 60 : 0, mats: [] }
     window.__path = path
     const kept = [], mats = [], dts = []
     const resets0 = pc.historyResets
