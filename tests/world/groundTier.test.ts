@@ -23,20 +23,44 @@ describe('ground shading by performance level', () => {
     expect(groundTier(1)).toBe(2)
   })
 
-  it('rebuilds the shader only when the rich surface goes on or off, and leaves the sliders alone', () => {
+  it('one-way latches rich upward without mid-drive downward rebuilds, and leaves the sliders alone', () => {
     const look = createTerrainMaterial()
     const version = () => look.material.version
     const start = version()
-    look.setDetail(1)
-    expect(version()).toBe(start) // already full
-    look.setDetail(0.75)
-    expect(version()).toBe(start) // colour only: uniforms, no compile
-    look.setDetail(0.5)
-    expect(version()).toBeGreaterThan(start) // plain: the small shader
-    const plain = version()
-    look.setDetail(1)
-    expect(version()).toBeGreaterThan(plain)
-    // The player's own slider was never written.
-    expect(terrainDetailNormal.value).toBe(params.get('terrain.detailNormal')?.def.default)
+    try {
+      look.setDetail(1)
+      expect(version()).toBe(start) // already full
+      look.setDetail(0.75)
+      expect(version()).toBe(start) // colour only: uniforms, no compile
+      look.setDetail(0.5)
+      expect(version()).toBe(start) // Minimal drop: uniforms zeroed in place, zero mid-drive recompile (#408)
+      look.setDetail(1)
+      expect(version()).toBe(start) // already latched rich, no compile
+      // The player's own slider was never written.
+      expect(terrainDetailNormal.value).toBe(params.get('terrain.detailNormal')?.def.default)
+    } finally {
+      look.dispose()
+    }
+
+    // Booting plain (rich sliders at 0) starts on the lean shader and latches upward once when enabled.
+    const saved = params.snapshot('all')
+    try {
+      for (const id of ['terrain.detailNormal', 'terrain.surfaceResponse', 'terrain.macroColour', 'terrain.accent']) {
+        params.set(id, 0)
+      }
+      const plainLook = createTerrainMaterial()
+      try {
+        const plainStart = plainLook.material.version
+        plainLook.setDetail(0.5)
+        expect(plainLook.material.version).toBe(plainStart)
+        params.set('terrain.detailNormal', 1)
+        plainLook.setDetail(1)
+        expect(plainLook.material.version).toBeGreaterThan(plainStart)
+      } finally {
+        plainLook.dispose()
+      }
+    } finally {
+      params.applySnapshot(saved)
+    }
   })
 })

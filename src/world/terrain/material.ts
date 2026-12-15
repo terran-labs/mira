@@ -3128,7 +3128,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const stopMaterialSettings = params.onChange((id) => {
     if (id === qualityLevel.def.id || id === qualityProfile.def.id) {
       const nextLean = wantLeanMobile()
-      if (nextLean !== leanMobile) { leanMobile = nextLean; rebuild() }
+      // One-way latch on qualityLevel drops (#408): Mobile Cinematic (4) -> High (3) keeps
+      // the compiled shader instead of stalling mid-drive; stepping up (<= 3 -> 4/5) or
+      // switching qualityProfile updates cleanly.
+      if (id === qualityProfile.def.id ? nextLean !== leanMobile : (!nextLean && leanMobile)) {
+        leanMobile = nextLean
+        rebuild()
+      }
       return
     }
     if (id === volcanicAccentBands.def.id) {
@@ -3151,9 +3157,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       uGeology.value = next
       const wantGeo = next > 0
       const wantGeoTier2 = next > 1.5
-      if (wantGeo !== geologyOn || wantGeoTier2 !== geoTier2) {
-        geologyOn = wantGeo
-        geoTier2 = wantGeoTier2
+      // One-way session latch (#408): uGeology already gates both geology tiers at runtime,
+      // so Auto drops (2 -> 1 -> 0) skip the ALU immediately with zero mid-drive terrain recompile.
+      // Stepping upward (0 -> 1 -> 2) latches and rebuilds cleanly.
+      if ((wantGeo && !geologyOn) || (wantGeoTier2 && !geoTier2)) {
+        if (wantGeo) geologyOn = true
+        if (wantGeoTier2) geoTier2 = true
         rebuild()
       }
       return
@@ -3171,7 +3180,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     uMacro.value = m
     uAccent.value = a
     const on = d > 0 || r > 0 || m > 0 || a > 0
-    if (on !== rich) { rich = on; rebuild() }
+    // One-way session latch (#408): rich branches are uniform-gated by uDetail/uResponse/
+    // uMacro/uAccent, so Low -> Minimal drops zero them at runtime without recompiling terrain.
+    if (on && !rich) { rich = true; rebuild() }
   }
   if (clipmap) material.positionNode = clipmap.position
   material.name = 'terrain'
