@@ -298,21 +298,30 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const face = (k: number) => at(fr, outline[k][0] * 0.93, T, outline[k][1] * 0.93)
   const rim = (k: number) => at(fr, outline[k][0], T - 0.025, outline[k][1])
   const foot = (k: number) => at(fr, outline[k][0] * 1.02, -0.06, outline[k][1] * 1.02)
-  // Top face: one crystal plane, with the light held deepest at its middle.
-  const mid = at(fr, 0, T + 0.004, 0)
+  // The top is a low faceted crown, not one plane: an inner ring raised and each vertex a little
+  // uneven, so each facet catches a lamp at its own angle; milky at the heart, coloured at the rim
+  // (#724 frames: a single plane read as a flat plate).
+  const edge = lerpRGB(f.colour, WHITE, 0.2)
+  const innerK = 0.55
+  const lift = (k: number) => T + 0.02 + 0.025 * (0.5 + 0.5 * Math.sin(k * 2.3 + ph * 6.28))
+  const inner = outline.map((o, k) => at(fr, o[0] * innerK, lift(k), o[1] * innerK))
+  const mid = at(fr, (rand() - 0.5) * L * 0.08, T + 0.06, (rand() - 0.5) * W * 0.08)
+  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, ca: RGB, cb: RGB, cc: RGB, ia: number, ib: number, ic: number, sp: number) => {
+    const nn = _n.subVectors(b, a).cross(_m.subVectors(c, a))
+    if (nn.lengthSq() < 1e-12) return
+    nn.normalize()
+    bd.idx.push(bd.vertex(a, nn, ca, [1, ia, sp, ph]), bd.vertex(b, nn, cb, [1, ib, sp, ph]), bd.vertex(c, nn, cc, [1, ic, sp, ph]))
+  }
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n
-    {
-      // The top face with a whiter centre vertex: its own vertices, so the colour can blend.
-      const n = _n.subVectors(face(j), mid).cross(_m.subVectors(face(i), mid)).normalize()
-      const a0 = bd.vertex(mid, n, core, [1, 0.9, 0.5, ph]), a1 = bd.vertex(face(j), n, quartz, [1, 0.35, 0.5, ph])
-      const a2 = bd.vertex(face(i), n, quartz, [1, 0.35, 0.5, ph])
-      bd.idx.push(a0, a1, a2)
-    }
-    bd.facet(face(i), face(j), rim(j), quartz, [1, 0.3, 0.8, ph])
-    bd.facet(face(i), rim(j), rim(i), quartz, [1, 0.3, 0.8, ph])
-    bd.facet(rim(i), rim(j), foot(j), lerpRGB(quartz, STONE, 0.35), [0.6, 0.1, 0.3, ph])
-    bd.facet(rim(i), foot(j), foot(i), lerpRGB(quartz, STONE, 0.35), [0.6, 0.1, 0.3, ph])
+    const sp = ((i * 5 + 1) % 4) / 3
+    tri(mid, inner[j], inner[i], core, core, core, 0.95, 0.75, 0.75, sp)
+    tri(inner[i], inner[j], face(j), core, core, quartz, 0.75, 0.75, 0.35, sp)
+    tri(inner[i], face(j), face(i), core, quartz, quartz, 0.75, 0.35, 0.35, sp)
+    tri(face(i), face(j), rim(j), quartz, quartz, edge, 0.35, 0.35, 0.2, 0.8)
+    tri(face(i), rim(j), rim(i), quartz, edge, edge, 0.35, 0.2, 0.2, 0.8)
+    bd.facet(rim(i), rim(j), foot(j), lerpRGB(edge, STONE, 0.4), [0.6, 0.1, 0.3, ph])
+    bd.facet(rim(i), foot(j), foot(i), lerpRGB(edge, STONE, 0.4), [0.6, 0.1, 0.3, ph])
   }
   if (lod === 1) return
   // Veins: thin quartz threads running out from the plate across the rock, tapering away.
