@@ -12,11 +12,12 @@ import { type TerrainData, rimRadius } from '../generate'
 import { subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
+import { reachableMouthFloor } from './mouthApproach'
 import { KIND_VOLCANIC } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
-  CAVERN_REACH, CLEAR_LANE_HALF, type CavernKind, type CavernPlacement,
-  centreline, deriveOpeningParams, floorAt, planDistance, toLocal, toWorld,
+  CAVERN_REACH, type CavernKind, type CavernPlacement,
+  besideTurnRoom, centreline, deriveOpeningParams, floorAt, planDistance, toLocal, toWorld,
 } from './cavernShape'
 
 /** Minimum clearance from the caldera lava lake rim to any carved cavity or heightfield cell (m). */
@@ -354,7 +355,10 @@ function findSingleVolcanoChamber(
         // Confirm inward direction actually climbs into the volcano flank.
         if (dirX * gx + dirZ * gz < 0.14) continue
 
-        cand.x = ex; cand.z = ez; cand.y = g - 0.35; cand.dirX = dirX; cand.dirZ = dirZ
+        // A mouth every vehicle can drive up to from the open ground in front (#720).
+        const floor = reachableMouthFloor(s, ex, ez, dirX, dirZ, g - 0.35)
+        if (floor === null) continue
+        cand.x = ex; cand.z = ez; cand.y = floor; cand.dirX = dirX; cand.dirZ = dirZ
 
         // Drivable entrance approach apron: open, dry, and <= 24 deg grade for every vehicle.
         const ap8 = s.heightAt(ex - dirX * 8, ez - dirZ * 8)
@@ -425,8 +429,6 @@ function findSingleVolcanoChamber(
           cand.portal = portal
           cand.centreX = candCX
           cand.centreZ = candCZ
-          if (!verifyCarveSafety(data, cand, lakeX, lakeZ, minLakeClearR)) continue
-
           // Favor dramatic lower/mid flanks with gentle approaches, deep overburden, and good visibility from spawn.
           const entryGrade = Math.max(Math.abs(cand.y - ap8) / 8, Math.abs(cand.y - ap16) / 16)
           let score = 140 * entryGrade + 35 * Math.abs(slope - 0.65) - Math.min(48, peakCover) * 0.9 + dirPenalty * 35
@@ -435,6 +437,9 @@ function findSingleVolcanoChamber(
             const dist = Math.hypot(dx, dz)
             score += dist * 0.25
           }
+          // The costly grid audit only for a site that would win: the same site is chosen either way.
+          if (score >= bestScore) continue
+          if (!verifyCarveSafety(data, cand, lakeX, lakeZ, minLakeClearR)) continue
           if (score < bestScore) {
             bestScore = score
             const copy: CavernPlacement = {
@@ -444,20 +449,16 @@ function findSingleVolcanoChamber(
             // Attach a recessed shallow magma pool inside the spacious back chamber on active volcanic
             // worlds, offset opposite the standing basalt pillar so a wide solid drivable apron remains.
             if (spec.withMagmaPool && isHotVolcano && copy.chamberWide >= 14) {
+              // The pool stands outside the chamber's turnaround room, on the flank or toward the back,
+              // its sloped dish inside the wall; as large as the chamber allows, or none (#705).
               const sideSign = Math.sign(copy.bend || 1)
-              const mpS = copy.length + copy.chamberLong * 0.14
-              const mpRadius = Math.min(4.8, copy.chamberWide * 0.25)
-              // The pool's edge stays out of the clear drive lane down the chamber's centre (#705).
-              const mpT = copy.bend + sideSign * Math.max(copy.chamberWide * 0.28, CLEAR_LANE_HALF + mpRadius + 0.6)
-              const mpWorld = { x: 0, z: 0 }
-              toWorld(copy, mpS, mpT, mpWorld)
-              if (planDistance(copy, mpS, mpT) < -(mpRadius + 2.6)) {
-                copy.magmaPool = {
-                  x: mpWorld.x,
-                  z: mpWorld.z,
-                  radius: mpRadius,
-                  surface: floorAt(copy, mpS) - 0.16,
-                }
+              for (let mpRadius = Math.min(4.8, copy.chamberWide * 0.25); mpRadius >= 2.5; mpRadius -= 0.25) {
+                const at = besideTurnRoom(copy, mpRadius, 2.6, sideSign, 0.6)
+                if (!at) continue
+                const mpWorld = { x: 0, z: 0 }
+                toWorld(copy, at.s, at.t, mpWorld)
+                copy.magmaPool = { x: mpWorld.x, z: mpWorld.z, radius: mpRadius, surface: floorAt(copy, at.s) - 0.16 }
+                break
               }
             }
             best = copy

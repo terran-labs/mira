@@ -55,6 +55,8 @@ afterEach(() => {
   params.set(qualityProfile.def.id, qualityProfile.def.default)
 })
 
+// Volcanic 6: a world with all three, a single-mouth cavern and both tunnel archetypes. (Volcanic 3
+// lost its grand cathedral to #720: no site there gives a drivable approach to both mouths.)
 function buildWorld(planet: string, seed: number, caves = 1, fresh = false) {
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
@@ -69,7 +71,7 @@ function buildWorld(planet: string, seed: number, caves = 1, fresh = false) {
 
 describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)', () => {
   it('places both grand cathedral and tight exploratory through-tunnels alongside single-mouth caverns across qualifying worlds', () => {
-    for (const [planet, seed] of [['volcanic', 3], ['desert', 1], ['obsidian', 3]] as const) {
+    for (const [planet, seed] of [['volcanic', 6], ['desert', 1], ['obsidian', 3]] as const) {
       const { data, ground } = buildWorld(planet, seed, 1)
       const caverns = data.caverns ?? []
       expect(caverns.length, `${planet} ${seed} places >= 3 caverns`).toBeGreaterThanOrEqual(3)
@@ -115,14 +117,14 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     }
 
     // Deterministic across rebuilds on the same seed.
-    const a = buildWorld('volcanic', 3, 1).data
-    const b = buildWorld('volcanic', 3, 1, true).data
+    const a = buildWorld('volcanic', 6, 1).data
+    const b = buildWorld('volcanic', 6, 1, true).data
     expect(terrainChecksum(a)).toBe(terrainChecksum(b))
     expect(a.caverns!.length).toBe(b.caverns!.length)
   })
 
   it('builds unobstructed drive-through Rapier bores, solid over-mountain roof colliders, and dual-portal shelter/lighting', () => {
-    const { data, ground } = buildWorld('volcanic', 3, 1)
+    const { data, ground } = buildWorld('volcanic', 6, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const tight = data.caverns!.find(c => c.archetype === 'tight-tunnel')!
     expect(grand).toBeDefined()
@@ -206,7 +208,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
   })
 
   it('anchors procedural instanced crystal formations strictly inside caverns and compiles cleanly across WGSL f16/f32 and GLSL ES 3.00', () => {
-    const { data } = buildWorld('volcanic', 3, 1)
+    const { data } = buildWorld('volcanic', 6, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const vol = buildCavernVolume(data, grand, 1)
     const cryData = buildCavernCrystalData(data, grand, vol)
@@ -281,7 +283,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
   })
 
   it('streams near meshes + crystals lazily, updates frozen matrixWorld across toroidal seams, and gates mobile shadows (#151)', () => {
-    const { data, ground } = buildWorld('volcanic', 3, 1)
+    const { data, ground } = buildWorld('volcanic', 6, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const singleSlice = { ...data, caverns: [grand] }
     const sliceSampler = new HeightSampler(singleSlice)

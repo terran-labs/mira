@@ -587,7 +587,7 @@ export class Caverns implements System {
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
     this.stats = stats
     const caverns = data.caverns ?? []
-    this.hasVolcanoChamber = caverns.some(isVolcanoChamber)
+    this.hasVolcanoChamber = caverns.some(c => isVolcanoChamber(c) || (c.volcanicGlow ?? 0) > 0)
     if (this.deferFar && caverns.length > 1) {
       // Build ONLY the spawn-nearest cavern's 2 m far volume synchronously so precompileMeshes()
       // immediately has real cavern-ground-2m + cavern-rock-2m; defer remaining caverns into

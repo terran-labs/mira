@@ -21,6 +21,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { freezeMatrix } from '../../staticMatrix'
 import { rng } from '../noise'
 import {
+  besideTurnRoom,
   type CavernPlacement,
   centreline,
   chamberCentreS,
@@ -29,6 +30,9 @@ import {
   toWorld,
 } from './cavernShape'
 import { isCoastalGrotto, isSeaCavern } from './seaCaveLayout'
+
+/** Plan radius (m) of a sanctum's footprint, its plinth and glow fins, with a margin. */
+const EGG_FOOTPRINT = 3.4
 
 export type GrottoEggMotif = 'tide-ring' | 'prismatic-geode' | 'pearl-basin' | 'ancient-cairn'
 
@@ -85,11 +89,13 @@ export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPla
   const cs = chamberCentreS(c)
   const ct = centreline(c, cs)
   const sideSign = Math.sign(c.bend || 1)
-  // The pillar stands on the -sideSign flank (chamberPillarLocal).
   // Place the secret sanctum cleanly on the OPPOSITE open flank of the chamber with wide swim/hover space.
-  const eggS = cs + c.chamberLong * 0.26
-  const lateralOffset = Math.min(c.chamberWide * 0.34, Math.max(4.4, c.chamberWide - 7.0))
-  const eggT = ct + sideSign * lateralOffset
+  // The sanctum stands outside the chamber's turnaround room, on the open flank or toward the back,
+  // or the chamber has none (#705: every dead end is a room a vehicle can turn round in).
+  const spot = besideTurnRoom(c, EGG_FOOTPRINT, 0.8, sideSign)
+  if (!spot) return null
+  const eggS = spot.s
+  const eggT = spot.t
   const worldPos = toWorld(c, eggS, eggT, { x: 0, z: 0 })
   const floorY = floorAt(c, Math.min(c.length, eggS))
 

@@ -26,7 +26,7 @@ import type { TerrainData } from '../generate'
 import { rng } from '../noise'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
-  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, centreline, chamberCentreS, clearLaneDistance, floorAt, hasChamber, isVolcanoChamber, toLocal,
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, centreline, chamberCentreS, clearLaneDistance, floorAt, hasChamber, isBurrow, isVolcanoChamber, toLocal,
 } from './cavernShape'
 import { isSeaCavern, waterSeaCaveGlow } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
@@ -53,6 +53,8 @@ const CAVERN_MINERAL_PALETTES: Record<number, readonly PaletteRGB[]> = {
   5: [rgbHex(0xa368f2), rgbHex(0x6d8ef7), rgbHex(0xd49eff), rgbHex(0x5ec7e6)],
   // Badlands: carnelian amber, desert turquoise-chrysocolla, warm rose calcite
   6: [rgbHex(0xed8b4a), rgbHex(0x4bc2b4), rgbHex(0xe37698), rgbHex(0xf5c869)],
+  // Moon: cool silver moonstone, pale lunar quartz, smoky basalt-indigo, subtle celadon-grey (#705 Phase 4)
+  7: [rgbHex(0xd6e0f0), rgbHex(0xa8bad8), rgbHex(0xedf4ff), rgbHex(0x90a0c8)],
   // Mire: bioluminescent jade-emerald, mossy chartreuse-peridot, bog-amethyst, warm amber-resin
   8: [rgbHex(0x52e082), rgbHex(0xb4e856), rgbHex(0xb672f0), rgbHex(0xe8b84a)],
   // Mars: rust-garnet, pale ice-quartz, warm champagne citrine
@@ -300,7 +302,7 @@ const _mat4 = new THREE.Matrix4()
  */
 let clusterVerts: Float32Array | null = null
 const laneLocal = { s: 0, t: 0 }
-/** True where any vertex of a cluster placed by `e` (cavern-local) lies in the clear lane, under its top. */
+/** True where any vertex of a cluster placed by `e` (cavern-local) lies in a clear lane, under its top. */
 function reachesLane(c: CavernPlacement, e: ArrayLike<number>): boolean {
   if (!clusterVerts) {
     const g = createCrystalClusterGeometry()
@@ -315,7 +317,8 @@ function reachesLane(c: CavernPlacement, e: ArrayLike<number>): boolean {
     const wz = e[2] * x + e[6] * y + e[10] * z + e[14] + c.centreZ
     toLocal(c, wx, wz, laneLocal)
     if (clearLaneDistance(c, laneLocal.s, laneLocal.t) >= CLEAR_LANE_HALF) continue
-    if (wy - floorAt(c, laneLocal.s) < CLEAR_LANE_TOP) return true
+    const h = wy - floorAt(c, laneLocal.s)
+    if (h < CLEAR_LANE_TOP) return true
   }
   return false
 }
@@ -337,13 +340,20 @@ export function buildCavernCrystalData(
   const vCount = rock.skin.length
   const isGrand = c.archetype === 'grand-cathedral'
   const isTight = c.archetype === 'tight-tunnel'
+  const isBurrowCave = isBurrow(c)
   const withChamber = hasChamber(c)
   const cs = chamberCentreS(c)
   const ct = withChamber ? centreline(c, cs) : 0
-  const maxInstances = isGrand ? 132 : isSea ? 88 : isTight ? 36 : 64
+  const branches = c.branches ?? []
+  const maxInstances = isGrand ? 132 : isSea ? 88 : isTight ? 36 : isBurrowCave ? 28 : 64 + branches.length * 24
   const endPortal = c.through && c.exitPortal !== undefined ? c.exitPortal : c.length + c.chamberLong
-  const sMin = c.portal + 7
-  const sMax = c.through ? endPortal - 7 : c.length + c.chamberLong - 2
+  const sMin = c.portal + (isBurrowCave ? 4 : 7)
+  let sMax = c.through ? endPortal - (isBurrowCave ? 4 : 7) : c.length + c.chamberLong - 2
+  for (let bi = 0; bi < branches.length; bi++) {
+    const b = branches[bi]
+    const bFarS = b.startS + b.dirS * b.length + b.pocketRadius
+    if (bFarS > sMax) sMax = bFarS
+  }
 
   // Spatial grid dedup so crystal clusters space out cleanly across cavern walls and vaults.
   const cellSize = isGrand ? 3.8 : isTight ? 6.0 : 4.4
@@ -391,21 +401,45 @@ export function buildCavernCrystalData(
     // Never place on the drivable floor (keep > 1.25 m above floor and avoid upward-facing flat floors).
     if (hAboveFloor < 1.25 || uny > 0.72) continue
 
-    // Keep the low drivable tunnel corridor completely clear of protruding crystal clusters.
+    // Keep the low drivable tunnel corridor and every side-branch gallery completely clear of protruding clusters.
     const latDist = Math.abs(local.t - centreline(c, Math.max(0, Math.min(c.length, local.s))))
     const safeClear = Math.max(3.6, c.tunnelHalf - 0.85)
     if (hAboveFloor < 5.0 && latDist < safeClear) continue
 
-    // Determine whether this vertex sits inside the grand cathedral chamber or along a tunnel wall.
-    let inChamber = false
-    if (withChamber) {
+    let inBranchPocket = false
+    let blocksBranchLane = false
+    for (let bi = 0; bi < branches.length; bi++) {
+      const b = branches[bi]
+      const bds = local.s - b.startS, bdt = local.t - b.startT
+      const u = bds * b.dirS + bdt * b.dirT
+      const vOff = Math.abs(-bds * b.dirT + bdt * b.dirS)
+      if (u >= -1 && u <= b.length && vOff < Math.max(3.2, b.halfWidth - 0.85) && hAboveFloor < 4.6) {
+        blocksBranchLane = true
+        break
+      }
+      const pd = Math.hypot(u - b.length, vOff)
+      if (pd <= b.pocketRadius + 2.5) {
+        // Nothing low enough to touch a turning vehicle anywhere in the turnaround pocket.
+        if (hAboveFloor < 4.4) { blocksBranchLane = true; break }
+        inBranchPocket = true
+      }
+    }
+    if (blocksBranchLane) continue
+
+    // Determine whether this vertex sits inside the grand cathedral chamber, a branch back pocket, or a tunnel wall.
+    let inChamber = inBranchPocket
+    if (!inChamber && withChamber) {
       const es = (local.s - cs) / (c.chamberLong + 3)
       const et = (local.t - ct) / (c.chamberWide + 3)
       inChamber = es * es + et * et <= 1.15
     }
 
-    // Concentrate dense heroic formations in cathedral halls; sparser glinting veins in tunnel bores.
-    const keepChance = inChamber ? (isGrand ? 0.62 : 0.45) : (isTight ? 0.24 : 0.22)
+    // Concentrate dense heroic formations in cathedral halls & branch pockets; cozy accents in hillside burrows.
+    const keepChance = inBranchPocket
+      ? 0.56
+      : inChamber
+        ? (isGrand ? 0.62 : isBurrowCave ? 0.36 : 0.45)
+        : 0.22
     if (rand() > keepChance) continue
 
     const k = cellKey(lx, ly, lz)
@@ -413,8 +447,8 @@ export function buildCavernCrystalData(
     occupied.add(k)
 
     const scaleBase = inChamber
-      ? (isGrand ? 0.95 + rand() * 1.15 : 0.75 + rand() * 0.85)
-      : (isTight ? 0.48 + rand() * 0.45 : 0.65 + rand() * 0.65)
+      ? (isGrand ? 0.95 + rand() * 1.15 : isBurrowCave ? 0.52 + rand() * 0.48 : 0.75 + rand() * 0.85)
+      : (isTight || isBurrowCave ? 0.44 + rand() * 0.38 : 0.65 + rand() * 0.65)
     const sx = scaleBase * (0.88 + rand() * 0.24)
     const sy = scaleBase * (0.92 + rand() * 0.34)
     const sz = scaleBase * (0.88 + rand() * 0.24)
@@ -428,8 +462,8 @@ export function buildCavernCrystalData(
     _scale.set(sx, sy, sz)
     _mat4.compose(_pos, _quat, _scale)
     const e = _mat4.elements
-    // No tip of the drawn cluster may lean into the clear lane (#705: crystals reached into
-    // through-tunnel lanes on Mars and Badlands though their base stood clear).
+    // No tip of the drawn cluster may lean into a clear lane (#705: crystals reached 1.6 m into
+    // through-tunnel lanes on Mars and Badlands).
     if (reachesLane(c, e)) continue
     for (let m = 0; m < 16; m++) matrices.push(e[m])
 
