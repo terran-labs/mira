@@ -4,7 +4,7 @@
  *
  * 100% procedural Web Audio (zero baked recordings, zero binary files):
  *  - Geometric enclosure sensors for mountain caverns and through-tunnels (`data.caverns`),
- *    open-ocean hydrothermal vents (`thermalVentSites`), and underwater sea caves (`seaCaves`).
+ *    open-ocean hydrothermal vents (`thermalVentSites`), and excavated underwater sea caves (`data.caverns`).
  *  - Lightweight stereo early-reflection + cross-coupled damped feedback delay reverb using
  *    two fixed-delay stereo pairs (tight bore slapback vs lush cathedral vault) crossfaded by
  *    gain so driving from a tight bore into a grand cathedral never pitch-warbles or clicks.
@@ -23,7 +23,7 @@ import {
   planDistance,
   toLocal,
 } from '../world/terrain/caves/cavernShape'
-import type { SeaCaveSite } from '../world/terrain/SeaCaves'
+import { isSeaCavern, isSubmergedCavern } from '../world/terrain/caves/seaCaveLayout'
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
 import type { AudioTerrain } from './WorldAudio'
@@ -83,6 +83,7 @@ export function cavernAcousticsAt(
 
   for (let i = 0; i < caverns.length; i++) {
     const c: CavernPlacement = caverns[i]
+    if (isSubmergedCavern(c)) continue
     const cx = size > 0 ? nearestImage(pos.x, c.centreX, size) : pos.x
     const cz = size > 0 ? nearestImage(pos.z, c.centreZ, size) : pos.z
     const dx = cx - c.centreX
@@ -209,7 +210,8 @@ export function thermalVentProximityAt(
 }
 
 /**
- * Enclosure [0..1] inside an underwater coral/crystal sea cave (#694).
+ * Enclosure [0..1] inside an excavated underwater sea cave or flooded coastal tide-grotto (#705).
+ * Reads submerged/coastal placements directly from `terrain.data.caverns`.
  * Strictly 0 above water (`submerged <= 0`).
  */
 export function seaCaveEnclosureAt(
@@ -227,65 +229,76 @@ export function seaCaveEnclosureAt(
   ) {
     return 0
   }
-  const sites: readonly SeaCaveSite[] | undefined = terrain.seaCaves?.sites?.()
-  if (!sites || sites.length === 0) return 0
+  const caverns = terrain.data?.caverns
+  if (!caverns || caverns.length === 0) return 0
 
   const size = terrain.data?.size ?? terrain.size ?? 0
+  const cell = terrain.data?.cell ?? 0
+  const half = size * 0.5
   let best = 0
 
-  for (let i = 0; i < sites.length; i++) {
-    const site = sites[i]
-    const sx = size > 0 ? nearestImage(site.x, pos.x, size) : site.x
-    const sz = size > 0 ? nearestImage(site.z, pos.z, size) : site.z
-    const lx = pos.x - sx
-    const lz = pos.z - sz
-    const reach = site.radius + 16
-    if (lx * lx + lz * lz > reach * reach) continue
+  for (let i = 0; i < caverns.length; i++) {
+    const c = caverns[i]
+    if (!isSeaCavern(c)) continue
+    const cx = size > 0 ? nearestImage(pos.x, c.centreX, size) : pos.x
+    const cz = size > 0 ? nearestImage(pos.z, c.centreZ, size) : pos.z
+    const dx = cx - c.centreX
+    const dz = cz - c.centreZ
+    const reach = c.clearRadius + 16
+    if (dx * dx + dz * dz > reach * reach) continue
 
-    for (let b = 0; b < site.branches.length; b++) {
-      const branch = site.branches[b]
-      const nodes = branch.nodes
-      if (nodes.length < 2) continue
-      // Find the closest point along this branch's spine so interior segments never override an open portal.
-      let minRadSq = Infinity
-      let bestHalfW = 0
-      let bestFloorY = 0
-      let bestInnerH = 0
-      let bestT = 0
-      for (let k = 0; k < nodes.length - 1; k++) {
-        const a = nodes[k]
-        const n = nodes[k + 1]
-        const abx = n.x - a.x
-        const abz = n.z - a.z
-        const lenSq = abx * abx + abz * abz
-        const u = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((lx - a.x) * abx + (lz - a.z) * abz) / lenSq)) : 0
-        const px = a.x + abx * u
-        const pz = a.z + abz * u
-        const dx = lx - px
-        const dz = lz - pz
-        const rSq = dx * dx + dz * dz
-        if (rSq < minRadSq) {
-          minRadSq = rSq
-          bestHalfW = a.halfWidth + (n.halfWidth - a.halfWidth) * u
-          bestFloorY = a.floorY + (n.floorY - a.floorY) * u
-          bestInnerH = a.innerHeight + (n.innerHeight - a.innerHeight) * u
-          bestT = a.t + (n.t - a.t) * u
-        }
+    toLocal(c, cx, cz, localScratch)
+    const s = localScratch.s
+    const t = localScratch.t
+    const planDist = planDistance(c, s, t)
+    const planFactor = smoothstep(3.0, -1.5, planDist)
+    if (planFactor <= best) continue
+
+    const floor = floorAt(c, s)
+    let crown = floor + c.tunnelHeight
+    const withChamber = hasChamber(c)
+    if (withChamber) {
+      const cs = chamberCentreS(c)
+      const ct = centreline(c, cs)
+      const es = (s - cs) / Math.max(1, c.chamberLong)
+      const et = (t - ct) / Math.max(1, c.chamberWide)
+      const r2 = es * es + et * et
+      if (r2 < 1) {
+        const chamberCrown = floor + c.chamberHeight * Math.sqrt(1 - r2)
+        if (chamberCrown > crown) crown = chamberCrown
       }
-      const radial = Math.sqrt(minRadSq)
-      const hFit = smoothstep(bestHalfW + 2.5, Math.max(0.5, bestHalfW - 1.2), radial)
-      if (hFit <= best) continue
-
-      const vFit =
-        smoothstep(bestFloorY - 2.5, bestFloorY + 0.3, pos.y) *
-        smoothstep(bestFloorY + bestInnerH + 2.5, bestFloorY + Math.max(1, bestInnerH - 1.2), pos.y)
-      if (hFit * vFit <= best) continue
-
-      const entryFit = branch.isSideBranch ? 1 : smoothstep(0, 0.18, bestT)
-      const exitFit = smoothstep(1, 0.82, bestT)
-      const enc = hFit * vFit * (entryFit < exitFit ? entryFit : exitFit)
-      if (enc > best) best = enc
     }
+
+    let roofLimit = crown + 2.5
+    if (c.ground && c.ground.heights.length > 0 && cell > 0 && size > 0) {
+      const hillRoof = groundBefore(c, cell, half, cx, cz)
+      if (Number.isFinite(hillRoof)) {
+        const capped = crown + 4
+        roofLimit = hillRoof < capped ? hillRoof : capped
+      }
+    }
+
+    const roofFactor =
+      smoothstep(roofLimit + 0.6, roofLimit - 2.0, pos.y) *
+      smoothstep(floor - 3.5, floor - 0.5, pos.y)
+    if (planFactor * roofFactor <= best) continue
+
+    let axialFactor: number
+    if (c.through && c.exitPortal !== undefined) {
+      const span = Math.max(12, c.exitPortal - c.portal)
+      const rampIn = Math.min(18, Math.max(8, span * 0.35))
+      const entryRamp = smoothstep(c.portal - 3, c.portal + rampIn, s)
+      const exitRamp = smoothstep(c.exitPortal + 3, c.exitPortal - rampIn, s)
+      axialFactor = entryRamp < exitRamp ? entryRamp : exitRamp
+    } else {
+      const entryRamp = smoothstep(c.portal - 3, c.portal + 16, s)
+      const backEnd = withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4
+      const backClamp = smoothstep(backEnd + 4, backEnd - 2, s)
+      axialFactor = entryRamp * backClamp
+    }
+
+    const enc = clampUnit(planFactor * roofFactor * axialFactor)
+    if (enc > best) best = enc
   }
 
   return clampUnit(best)

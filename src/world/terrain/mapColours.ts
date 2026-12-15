@@ -16,6 +16,10 @@ import { ROAD_WIDTH } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
 import { sampleGrid } from './surface'
+import { nearCavern } from './caves/cavernLayout'
+import { CAVERN_REACH, planDistance, toLocal } from './caves/cavernShape'
+import { cavernRoofAt } from './caves/cavernVolume'
+import { wrapDelta } from '../../../shared/wrap'
 
 /** Cells across the baked grid: 8 m each on a 2 km world, finer than any minimap draws. */
 export const MAP_GRID = 256
@@ -55,12 +59,38 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   const isKalraith = data.settings.look === LOOK_KALRAITH
   const isBadlands = data.settings.look === LOOK_BADLANDS
   const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
+  const caverns = data.caverns
+  const hasCaverns = Boolean(caverns && caverns.length > 0)
+  const cavLocal = { s: 0, t: 0 }
   for (let iz = 0; iz < n; iz++) {
     const z = ((iz + 0.5) * invN - 0.5) * size
     const rowOffset = iz * n
     for (let ix = 0; ix < n; ix++) {
       const x = ((ix + 0.5) * invN - 0.5) * size
-      const h = sampler.heightAt(x, z)
+      let h = sampler.heightAt(x, z)
+      let roofSlope = -1
+      // Dry coastal tide-grotto roofs stand above sea level over a flooded floor: read the
+      // pre-carve roof of the covering cavern so the minimap paints cliff land instead of ocean blue (#705).
+      if (!dry && h <= seaLevel && hasCaverns && nearCavern(data, x, z, CAVERN_REACH)) {
+        for (let ci = 0; ci < caverns!.length; ci++) {
+          const cav = caverns![ci]
+          const rMax = cav.clearRadius + CAVERN_REACH
+          const dx = wrapDelta(x, cav.centreX, size), dz = wrapDelta(z, cav.centreZ, size)
+          if (dx * dx + dz * dz > rMax * rMax) continue
+          const cx = cav.centreX - dx, cz = cav.centreZ - dz
+          toLocal(cav, cx, cz, cavLocal)
+          if (cavLocal.s < cav.portal - 2 || planDistance(cav, cavLocal.s, cavLocal.t) >= CAVERN_REACH) continue
+          const roof = cavernRoofAt(data, cav, cx, cz)
+          if (roof > h && roof > seaLevel) {
+            h = roof
+            const dxR = cavernRoofAt(data, cav, cx + data.cell, cz) - cavernRoofAt(data, cav, cx - data.cell, cz)
+            const dzR = cavernRoofAt(data, cav, cx, cz + data.cell) - cavernRoofAt(data, cav, cx, cz - data.cell)
+            const inv2c = 0.5 / data.cell
+            const gx = dxR * inv2c, gz = dzR * inv2c
+            roofSlope = 1 - 1 / Math.sqrt(1 + gx * gx + gz * gz)
+          }
+        }
+      }
       let c: number
       if (!dry && h <= seaLevel) {
         if (seaLava) {
@@ -72,7 +102,7 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
           c = mixHex(seaDeep, seaShallow, 1 + (h - seaLevel) / 40)
         }
       } else {
-        const slope = 1 - sampler.normalAt(x, z, normal).y
+        const slope = roofSlope >= 0 ? roofSlope : 1 - sampler.normalAt(x, z, normal).y
         c = mixHex(groundDark, groundLight, 0.3 + 0.6 * (h > 0 ? h : 0) * invSummit)
         if (slope > 0.12) c = mixHex(c, rockDark, (slope - 0.12) * 4)
         if (isKalraith) {

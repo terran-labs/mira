@@ -9,6 +9,7 @@
 import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { type CavernPlacement, centreline, toLocal, toWorld } from '../../world/terrain/caves/cavernShape'
+import { isSeaCavern } from '../../world/terrain/caves/seaCaveLayout'
 import type { BotBrain, BotTerrain, BrainDirective } from '../BotBrain'
 import { createGroundPilot } from '../pilot/ground'
 import * as tuning from '../params'
@@ -290,7 +291,9 @@ export class CavernHangout {
     )
     if (free.length < 2) return
 
-    const cavern = caverns[Math.floor(this.random() * caverns.length)]
+    const dryCaverns = caverns.filter(c => !isSeaCavern(c))
+    if (dryCaverns.length === 0) return
+    const cavern = dryCaverns[Math.floor(this.random() * dryCaverns.length)]
     const size = terrain.wrapSize
     const near = (v: number, ref: number) => size ? nearestImage(v, ref, size) : v
     const mouth = toWorld(cavern, -cavern.apron, 0, { x: 0, z: 0 })
