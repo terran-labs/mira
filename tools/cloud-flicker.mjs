@@ -60,7 +60,6 @@ const ISOLATE = [
   iso('clamp-2', { 'post.cloudClamp': 2 }),
   iso('clamp-4', { 'post.cloudClamp': 4 }),
   iso('phase-held', { 'post.cloudJitterTurn': 0 }),
-  iso('subpixel', { 'post.cloudSubpixel': 1 }),
   iso('no-detail', { 'post.cloudDetail': 0 }),
   iso('no-shells', { 'post.cloudMid': 0, 'post.cloudCirrus': 0 }),
   iso('full-res', { 'capture.cloudScale': 1 }),

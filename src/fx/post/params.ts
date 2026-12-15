@@ -139,8 +139,6 @@ export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend
 export const postCloudClamp = defineParam({ id: 'post.cloudClamp', label: 'Cloud history clamp width', group: g, scope: c, default: 1, min: 0.5, max: 4, step: 0.25 })
 /** Issue 709: how far the march's start offset turns each frame (1 the golden ratio, 0 held still). */
 export const postCloudJitterTurn = defineParam({ id: 'post.cloudJitterTurn', label: 'Cloud march offset turn per frame', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
-/** Issue 709: cloud rays move about inside their pixel from frame to frame so the history gathers the whole pixel (0 off, 1 the whole pixel). Only with cloud history. */
-export const postCloudSubpixel = defineParam({ id: 'post.cloudSubpixel', label: 'Cloud rays spread across their pixel', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.25 })
 /** Issue 709: open sky keeps its cloud history while the camera turns (0 as before: a fast turn threw it away and showed the raw march). */
 export const postCloudSkyHistory = defineParam({ id: 'post.cloudSkyHistory', label: 'Cloud history kept over open sky while turning', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
 /** Issue 709: where there is no cloud history yet (sky newly in view), show the neighbourhood's balanced mean instead of the raw march and its 2x2 stipple (0 raw, as before). */
