@@ -12,6 +12,13 @@
  *     should carry the nose up along the path. Likewise for sinking.
  *  4. The rocking water pushes the craft off station, or produces a non-finite value.
  *  5. A crash that leaves the craft deep does not turn it into the sub; or waves at the surface do.
+ *  6. Held throttle under water pushes the nose down and the craft sinks away (the owner: "still
+ *     getting its nose pushed slowly down as I drive forward underwater"), or it shakes: on
+ *     v26.12.1509 the planes and the nose chattered every physics step at speed and the craft
+ *     surged fore and aft with them ("gently but rapidly and disturbingly vibrates backwards and
+ *     forwards"). Under held throttle at three speeds, in still and rocking water, the mean pitch
+ *     stays near level with no trend, the depth holds, and neither the pitch rate nor the forward
+ *     acceleration turns back on itself step after step.
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -224,4 +231,55 @@ describe('Hovercraft turns into the sub after a crash leaves it deep (#716)', ()
       expect(finite(waves.v)).toBe(true)
     } finally { waves.dispose() }
   })
+})
+
+describe('Hovercraft holds level and steady under held throttle (#716)', () => {
+  /**
+   * Share of steps where a series' step-to-step change reverses, counting only changes larger than
+   * `floor` (rounding noise in still water is not a shake): about 1 for a chatter at the step rate.
+   */
+  const reversals = (a: number[], floor: number) => {
+    let n = 0
+    for (let i = 2; i < a.length; i++) {
+      const d0 = a[i - 1] - a[i - 2], d1 = a[i] - a[i - 1]
+      if (d0 * d1 < 0 && Math.abs(d0) > floor && Math.abs(d1) > floor) n++
+    }
+    return n / (a.length - 2)
+  }
+  it.each([0, 1].flatMap(rocking => [.3, .6, 1].map(throttle => [throttle, rocking] as const)))(
+    'at throttle %d (rocking water %d) the nose holds level with no trend, no sinking and no shake', (throttle, rocking) => {
+      if (!rocking) params.set(sub.swell.def.id, 0)
+      const surface = 40
+      const s = sea(surface, surface - 25)
+      try {
+        const v = s.v
+        v.wingsOpen = true
+        v.input.y = throttle
+        // Up to cruise speed first: the spool and the water's drag settle in about ten seconds.
+        s.step(10 / FIXED_DT)
+        const pitch: number[] = [], pitchRate: number[] = [], accel: number[] = []
+        const startDepth = surface - v.body.translation().y
+        const alongOf = () => { const f = axisOf(v, 0, 0, -1), l = v.body.linvel(); return l.x * f.x + l.y * f.y + l.z * f.z }
+        let along = alongOf()
+        for (let i = 0; i < 30 / FIXED_DT; i++) {
+          s.step()
+          expect(finite(v)).toBe(true)
+          const r = axisOf(v, 1, 0, 0), w = v.body.angvel(), now = alongOf()
+          pitch.push(pitchDeg(v))
+          pitchRate.push(w.x * r.x + w.y * r.y + w.z * r.z)
+          accel.push((now - along) / FIXED_DT)
+          along = now
+        }
+        const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length
+        const third = pitch.length / 3
+        // Level: within a degree on average, and the last ten seconds where the first were.
+        expect(Math.abs(mean(pitch)), 'mean pitch, degrees').toBeLessThan(1)
+        expect(Math.abs(mean(pitch.slice(2 * third)) - mean(pitch.slice(0, third))), 'pitch trend over 20 s, degrees').toBeLessThan(1)
+        // No sinking or climbing away: the depth holds within two metres over thirty seconds.
+        expect(Math.abs(surface - v.body.translation().y - startDepth), 'depth change, metres').toBeLessThan(2)
+        // No chatter: the rocking turns over every few seconds, a shake every step.
+        expect(reversals(pitchRate, .1 / DEG), 'pitch rate reversals per step').toBeLessThan(.1)
+        expect(reversals(accel, .01), 'forward acceleration reversals per step').toBeLessThan(.1)
+      } finally { s.dispose() }
+    })
 })
