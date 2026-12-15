@@ -548,6 +548,21 @@ describe('uniform seabed density thinning across patches (#600)', () => {
       const drawnKeys = new Set<string>()
       let southGroveWithin40 = 0
 
+      // Pick the densest southern-patch-edge grove from the full layout (terrain-excavated
+      // submarine sea caves may occupy any one fixed coordinate, #705) and verify proportional
+      // coverage survives uniform 0.35 thinning.
+      let groveX = 444, groveZ = 764, groveFull = 0
+      for (const k of fullLayout.kelp) {
+        const lz = ((k.z + half) % cell + cell) % cell
+        if (lz < cell * 0.72) continue
+        let count = 0
+        for (const o of fullLayout.kelp) {
+          if (Math.hypot(o.x - k.x, o.z - k.z) <= 40) count++
+        }
+        if (count > groveFull) { groveFull = count; groveX = k.x; groveZ = k.z }
+      }
+      expect(groveFull).toBeGreaterThanOrEqual(15)
+
       for (const ch of grp.children) {
         if (!(ch instanceof THREE.Mesh) || ch.name !== 'seabed-kelp') continue
         const geom = ch.geometry as THREE.InstancedBufferGeometry
@@ -561,7 +576,7 @@ describe('uniform seabed density thinning across patches (#600)', () => {
           const localZ = ((z + half) % cell + cell) % cell
           if (localZ < cell * 0.5) northHalf++
           else southHalf++
-          if (Math.hypot(x - 444, z - 764) <= 40) southGroveWithin40++
+          if (Math.hypot(x - groveX, z - groveZ) <= 40) southGroveWithin40++
         }
       }
 
@@ -572,11 +587,11 @@ describe('uniform seabed density thinning across patches (#600)', () => {
       const southShare = southHalf / Math.max(1, northHalf + southHalf)
       expect(southShare).toBeGreaterThan(0.35)
       expect(southShare).toBeLessThan(0.65)
-      // Dense southern-patch-edge grove on Alpine seed 7 retains proportional coverage (~9 of 27).
+      // Dense southern-patch-edge grove on Alpine seed 7 retains proportional coverage.
       expect(southGroveWithin40).toBeGreaterThanOrEqual(5)
 
       // 1:1 collider-to-drawn parity at density 0.35 (zero invisible holdfasts).
-      life.syncColliders(444, 764)
+      life.syncColliders(groveX, groveZ)
       let colliderCount = 0
       world.forEachCollider(col => {
         const p = col.translation()

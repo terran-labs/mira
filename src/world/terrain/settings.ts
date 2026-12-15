@@ -80,6 +80,11 @@ export const terrainArchipelagoCascades = defineParam({
   ...P, id: 'terrain.archipelagoCascades', label: 'Archipelago cascade shelves and fern groves',
   default: 1, min: 0, max: 1, step: 1,
 })
+/** Unified toggle for terrain-excavated underwater sea caves and coastal tide-grottos (#705). */
+export const worldSeaCaves = defineParam<number>({
+  ...P, id: 'world.seaCaves', label: 'Underwater sea caves and coastal grottos', group: 'World',
+  default: 1, min: 0, max: 1, step: 1,
+})
 export const terrainHillRoads = defineParam({
   ...P, id: 'terrain.hillRoads', label: 'Highland and canyon roads', default: 1, min: 0, max: 2, step: 0.25,
 })
@@ -184,6 +189,8 @@ export interface TerrainSettings {
   waterwaysV2?: number
   /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
   caves: number
+  /** 1: terrain-excavated underwater sea caves and coastal tide-grottos on ocean worlds (#705). */
+  seaCaves?: number
   volcanoHeight: number
   volcanoRadius: number
   calderaSize: number
@@ -237,6 +244,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   archipelagoCascades: terrainArchipelagoCascades,
   waterwaysV2: terrainWaterwaysV2,
   caves: terrainCaves,
+  seaCaves: worldSeaCaves,
   volcanoHeight: terrainVolcanoHeight,
   volcanoRadius: terrainVolcanoRadius,
   calderaSize: terrainCalderaSize,
@@ -291,6 +299,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     archipelagoCascades: terrainArchipelagoCascades.def.default,
     waterwaysV2: terrainWaterwaysV2.def.default,
     caves: terrainCaves.def.default,
+    seaCaves: worldSeaCaves.def.default,
     volcanoHeight: terrainVolcanoHeight.def.default,
     volcanoRadius: terrainVolcanoRadius.def.default,
     calderaSize: terrainCalderaSize.def.default,
@@ -330,6 +339,7 @@ export function currentTerrainSettings(): TerrainSettings {
     archipelagoCascades: terrainArchipelagoCascades.value,
     waterwaysV2: terrainWaterwaysV2.value,
     caves: terrainCaves.value,
+    seaCaves: worldSeaCaves.value,
     volcanoHeight: terrainVolcanoHeight.value,
     volcanoRadius: terrainVolcanoRadius.value,
     calderaSize: terrainCalderaSize.value,

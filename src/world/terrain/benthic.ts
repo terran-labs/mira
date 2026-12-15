@@ -13,6 +13,7 @@ import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { reefCatalog } from './sceneryCatalog'
+import { nearCavern } from './caves/cavernLayout'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -214,6 +215,7 @@ export function buildBenthicLayout(
       const depth = sea - y
       if (depth < MIN_BENTHIC_DEPTH) continue
       if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) continue
+      if (nearCavern(data, x, z, 12)) continue
       const flat = s.normalAt(x, z, n).y
       if (flat < 0.72) continue
 

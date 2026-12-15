@@ -47,6 +47,7 @@ import { worldSeaKind } from './settings'
 import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
+import { nearCavern } from './caves/cavernLayout'
 
 /** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
@@ -417,6 +418,7 @@ export function buildSeabedLifeLayout(
       const depth = sea - y
       if (depth < 0.8 || depth > 34) continue
       if (isInlandWaterAt(data, x, z, sea)) continue
+      if (nearCavern(data, x, z, 10)) continue
       const ny = s.normalAt(x, z, n).y
       const slopeDiff = 1 - ny
       if (slopeDiff >= 0.5) continue
@@ -503,7 +505,7 @@ export function buildSeabedLifeLayout(
             const kz = wrapCoord(z + (unit(hash2(cx, cz, seed + 257)) - 0.5) * spacing * 0.45, data.size)
             const ky = s.heightAt(kx, kz)
             const kDepth = sea - ky
-            if (kDepth >= 3.2 && kDepth <= 34 && clearOfStructures(kx, kz, 1)) {
+            if (kDepth >= 3.2 && kDepth <= 34 && !nearCavern(data, kx, kz, 10) && clearOfStructures(kx, kz, 1)) {
               const groveWeight = smoothstepNum(-0.18, 0.32, grove)
               const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * unit(hash2(cx, cz, seed + 269))
               // Keep open-water kelp crown pods (KELP_CROWN_TOP * height) cleanly below default 2.4 m
@@ -572,6 +574,7 @@ export function buildSeabedLifeLayout(
       const depth = sea - bedY
       if (depth < dMin || depth > dMax) continue
       if (isInlandWaterAt(data, x, z, sea)) continue
+      if (nearCavern(data, x, z, 10)) continue
       if (!clearOfStructures(x, z, 6)) continue
       const orbitR = 1.9 + 2.4 * r01(2)
       let safe = true

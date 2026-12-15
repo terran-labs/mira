@@ -14,7 +14,7 @@ import { UnderwaterAmbience } from '../../src/audio/UnderwaterAmbience'
 import { WeatherWind } from '../../src/audio/weatherWind'
 import type { AudioTerrain } from '../../src/audio/WorldAudio'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
-import type { SeaCaveSite } from '../../src/world/terrain/SeaCaves'
+import type { SeaCavernPlacement } from '../../src/world/terrain/caves/seaCaveLayout'
 
 function makeParam(initial = 0) {
   return {
@@ -123,7 +123,6 @@ function makeTerrain(opts: {
   cell?: number
   caverns?: CavernPlacement[]
   thermalVents?: { x: number; y: number; z: number; height: number }[]
-  seaCaves?: SeaCaveSite[]
 } = {}): AudioTerrain {
   const size = opts.size ?? 4096
   const cell = opts.cell ?? 4
@@ -136,47 +135,39 @@ function makeTerrain(opts: {
       caverns: opts.caverns ?? [],
     },
     thermalVentSites: () => opts.thermalVents ?? [],
-    seaCaves: { sites: () => opts.seaCaves ?? [] },
   } as unknown as AudioTerrain
 }
 
-function makeSeaCaveSite(cx: number, cz: number, floorY = -28): SeaCaveSite {
-  const nodes = []
-  const count = 9
-  for (let i = 0; i < count; i++) {
-    const t = i / (count - 1)
-    const x = -40 + t * 80
-    nodes.push({
-      x,
-      floorY,
-      z: 0,
-      tx: 1,
-      tz: 0,
-      rx: 0,
-      rz: 1,
-      halfWidth: 8,
-      innerHeight: 11,
-      wallThick: 3,
-      t,
-    })
-  }
+function makeSubmergedCavern(cx: number, cz: number, floorY = -28): SeaCavernPlacement {
+  const groundHeights = new Float32Array(40 * 40).fill(floorY + 14)
+  const groundVolcanic = new Float32Array(40 * 40).fill(0)
   return {
-    x: cx,
-    y: floorY,
+    x: cx - 40,
     z: cz,
-    radius: 48,
-    topY: floorY + 14,
-    look: 3,
-    seed: 77,
-    mineralTheme: 1,
-    branches: [{
-      entryX: cx - 40,
-      entryZ: cz,
-      exitX: cx + 40,
-      exitZ: cz,
-      nodes,
-      isSideBranch: false,
-    }],
+    y: floorY,
+    dirX: 1,
+    dirZ: 0,
+    length: 80,
+    bend: 0,
+    tunnelHalf: 8,
+    tunnelHeight: 9,
+    chamberLong: 16,
+    chamberWide: 15.5,
+    chamberHeight: 11,
+    chamberS: 40,
+    apron: 12,
+    portal: 10,
+    exitPortal: 70,
+    exitY: floorY,
+    through: true,
+    archetype: 'cavern',
+    submerged: true,
+    centreX: cx,
+    centreZ: cz,
+    clearRadius: 72,
+    seed: 705,
+    hasCrystals: true,
+    ground: { ix0: 480, iz0: 492, nx: 40, nz: 40, heights: groundHeights, volcanic: groundVolcanic },
   }
 }
 
@@ -319,12 +310,15 @@ describe('underwater hydrothermal vent and sea-cave acoustics (#694)', () => {
     expect(thermalVentProximityAt(terrain, { x: 100 + 4096, y: mouthY, z: -200 }, 28)).toBe(1)
   })
 
-  it('detects underwater sea-cave interior strictly underwater with smooth portal transitions', () => {
-    const site = makeSeaCaveSite(240, -160, -28)
-    const terrain = makeTerrain({ seaCaves: [site] })
+  it('detects underwater sea-cave interior strictly underwater with smooth portal transitions and keeps airborne cavern acoustics off', () => {
+    const sub = makeSubmergedCavern(240, -160, -28)
+    const terrain = makeTerrain({ caverns: [sub] })
 
     // Above water: strictly 0.
     expect(seaCaveEnclosureAt(terrain, { x: 240, y: -23, z: -160 }, 0)).toBe(0)
+
+    // Airborne cavern acoustics must ignore submerged sea caves.
+    expect(cavernAcousticsAt(terrain, { x: 240, y: -23, z: -160 }).enclosure).toBe(0)
 
     // Open ocean far away: strictly 0.
     expect(seaCaveEnclosureAt(terrain, { x: 0, y: -23, z: 0 }, 23)).toBe(0)
@@ -332,15 +326,15 @@ describe('underwater hydrothermal vent and sea-cave acoustics (#694)', () => {
     // Above the cave roof: strictly 0.
     expect(seaCaveEnclosureAt(terrain, { x: 240, y: -12, z: -160 }, 12)).toBe(0)
 
-    // Portal entry -> deep central grotto -> exit portal.
-    const atPortal = seaCaveEnclosureAt(terrain, { x: 200, y: -23, z: -160 }, 23)
-    const insideMouth = seaCaveEnclosureAt(terrain, { x: 208, y: -23, z: -160 }, 23)
+    // Outside entry portal -> inside mouth -> deep central chamber -> outside exit portal.
+    const outsideEntry = seaCaveEnclosureAt(terrain, { x: 200, y: -23, z: -160 }, 23)
+    const insideMouth = seaCaveEnclosureAt(terrain, { x: 214, y: -23, z: -160 }, 23)
     const center = seaCaveEnclosureAt(terrain, { x: 240, y: -23, z: -160 }, 23)
-    const atExit = seaCaveEnclosureAt(terrain, { x: 280, y: -23, z: -160 }, 23)
-    expect(atPortal).toBe(0)
+    const outsideExit = seaCaveEnclosureAt(terrain, { x: 280, y: -23, z: -160 }, 23)
+    expect(outsideEntry).toBe(0)
     expect(insideMouth).toBeGreaterThan(0)
     expect(center).toBeCloseTo(1, 3)
-    expect(atExit).toBe(0)
+    expect(outsideExit).toBe(0)
   })
 
   it('synthesizes vent rumble/bubbles and sea-cave stone/crystal voices strictly underwater and disposes cleanly', () => {
@@ -378,9 +372,8 @@ describe('underwater hydrothermal vent and sea-cave acoustics (#694)', () => {
 describe('NaN and non-finite acoustic safety', () => {
   it('returns finite bounded values for every sensor and processor under non-finite inputs', () => {
     const terrain = makeTerrain({
-      caverns: [makeThroughCavern()],
+      caverns: [makeThroughCavern(), makeSubmergedCavern(20, 20, -25)],
       thermalVents: [{ x: 10, y: -20, z: 10, height: 5 }],
-      seaCaves: [makeSeaCaveSite(20, 20, -25)],
     })
     for (const bad of [NaN, Infinity, -Infinity]) {
       const sample = cavernAcousticsAt(terrain, { x: bad, y: 20, z: 0 })
