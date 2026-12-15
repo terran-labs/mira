@@ -58,31 +58,51 @@ try {
       await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 180000 })
     }
     await ticks(240)
-    // The scene, found from the plan by computation.
-    const scene = await page.evaluate(() => {
+    // The scene, found from the plan by computation: a cruising adult and a camera place 10 to
+    // 14 m off it with the most clear water from every other member of its family.
+    const scene = await page.evaluate(({ phone }) => {
       const s = window.mira, ws = s.whaleSharks, plan = ws.currentPlan(), t = s.terrain
       const sea = plan.sea
-      let pick = null, pod = null
-      for (let fi = 0; fi < plan.families.length && !(pick && pod); fi++) {
+      let pick = null, pod = null, bestRoom = -1
+      for (let fi = 0; fi < plan.families.length; fi++) {
         const fam = plan.families[fi]
-        for (let mi = 0; mi < fam.members.length; mi++) {
-          if (!fam.members[mi].adult) continue
-          for (let k = 0; k < plan.cycle; k += 4) {
-            const p = ws.poseAt(fi, mi, k - fam.phase)
-            if (!pick && p.mood === 'migrating' && p.y < sea - 4 && p.y > sea - 8 && p.speed > 3 && sea - t.heightAt(p.x, p.z) > 22) pick = { fi, mi, t: k - fam.phase, p, length: fam.members[mi].length }
-            if (!pod && p.mood === 'pod') {
-              const leg = fam.legs.find(l => l.mood === 'pod' && (k >= l.start + 30) && k < l.start + l.duration - 30)
-              if (leg) pod = { fi, mi, t: k - fam.phase, x: leg.x, z: leg.z, y: leg.y, r: leg.ringR }
+        for (let k = 0; k < plan.cycle; k += 6) {
+          const tt = k - fam.phase
+          const all = fam.members.map((_, mi) => ws.poseAt(fi, mi, tt))
+          if (!pod && all[0].mood === 'pod') {
+            const leg = fam.legs.find(l => l.mood === 'pod' && k >= l.start + 30 && k < l.start + l.duration - 30)
+            if (leg) pod = { fi, t: tt, x: leg.x, z: leg.z, y: leg.y, r: leg.ringR }
+          }
+          for (let mi = 0; mi < fam.members.length; mi++) {
+            const p = all[mi]
+            if (!fam.members[mi].adult || p.mood !== 'migrating' || p.y > sea - 4 || p.y < sea - 8 || p.speed < 3) continue
+            if (sea - t.heightAt(p.x, p.z) < 22) continue
+            const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = fz, rz = -fx
+            for (const side of [1, -1]) for (const dist of [10, 12, 14]) {
+              const c = phone
+                ? { x: p.x + fx * dist * 0.7 + rx * side * dist * 0.75, y: p.y + 1.5, z: p.z + fz * dist * 0.7 + rz * side * dist * 0.75 }
+                : { x: p.x + rx * side * dist, y: p.y + 1.5, z: p.z + rz * side * dist }
+              // Room: from the camera to every other member, and from the line of sight to them.
+              let room = Infinity
+              for (let o = 0; o < all.length; o++) {
+                if (o === mi) continue
+                const q = all[o]
+                room = Math.min(room, Math.hypot(q.x - c.x, q.y - c.y, q.z - c.z))
+                // Distance from q to the segment camera to subject.
+                const sx = p.x - c.x, sy = p.y - c.y, sz = p.z - c.z, L2 = sx * sx + sy * sy + sz * sz
+                const u = Math.max(0, Math.min(1, ((q.x - c.x) * sx + (q.y - c.y) * sy + (q.z - c.z) * sz) / L2))
+                room = Math.min(room, Math.hypot(q.x - c.x - sx * u, q.y - c.y - sy * u, q.z - c.z - sz * u) + 2)
+              }
+              if (room > bestRoom) { bestRoom = room; pick = { fi, mi, t: tt, p, length: fam.members[mi].length, cam: c } }
             }
-            if (pick && pod) break
           }
         }
       }
-      return { pick, pod, sea }
-    })
+      return { pick, pod, sea, room: bestRoom }
+    }, { phone })
     if (!scene.pick) throw new Error('no cruising adult found')
     summary.scenes[size] = scene
-    console.log(`${size}: adult ${scene.pick.fi}/${scene.pick.mi} at t=${scene.pick.t.toFixed(1)} (${scene.pick.p.x.toFixed(1)}, ${scene.pick.p.y.toFixed(1)}, ${scene.pick.p.z.toFixed(1)}) len ${scene.pick.length.toFixed(1)}; pod ${scene.pod ? `${scene.pod.fi} at ${scene.pod.t.toFixed(1)}` : 'none'}`)
+    console.log(`${size}: room ${scene.room.toFixed(1)} m; adult ${scene.pick.fi}/${scene.pick.mi} at t=${scene.pick.t.toFixed(1)} (${scene.pick.p.x.toFixed(1)}, ${scene.pick.p.y.toFixed(1)}, ${scene.pick.p.z.toFixed(1)}) len ${scene.pick.length.toFixed(1)}; pod ${scene.pod ? `${scene.pod.fi} at ${scene.pod.t.toFixed(1)}` : 'none'}`)
     // Hovercraft on the surface beside the shark; the camera framing for this size.
     await page.evaluate(({ pick, sea, phone }) => {
       const s = window.mira, V = s.game.camera.position.constructor
@@ -92,28 +112,16 @@ try {
       const rx = fz, rz = -fx
       s.whaleSharks.holdClock(pick.t)
 
-      // Broadside at desktop; three quarters from ahead at phone. Of the candidate places, the
-      // one with the most room from every family member (a formation puts adults 5 to 15 m to
-      // either side), so the camera is never inside another shark.
-      const fam = s.whaleSharks.currentPlan().families[pick.fi]
-      const others = fam.members.map((_, mi) => s.whaleSharks.poseAt(pick.fi, mi, pick.t)).filter((_, mi) => mi !== pick.mi)
-      const room = c => Math.min(...others.map(o => Math.hypot(o.x - c.x, o.y - c.y, o.z - c.z)), 1e9)
-      const candidates = []
-      for (const sideSign of [1, -1]) for (const dist of [12, 10, 14]) for (const lift of [1.5, 0.5, 2.5]) {
-        candidates.push(phone
-          ? new V(p.x + fx * dist * 0.7 + rx * sideSign * dist * 0.75, p.y + lift, p.z + fz * dist * 0.7 + rz * sideSign * dist * 0.75)
-          : new V(p.x + rx * sideSign * dist, p.y + lift, p.z + rz * sideSign * dist))
-      }
-      let cam = candidates[0]
-      for (const c of candidates) if (room(c) > room(cam)) cam = c
-      window.cameraRoom = room(cam)
-      // The Hovercraft floats on the surface beyond the shark from the camera, for scale.
+      const cam = new V(pick.cam.x, pick.cam.y, pick.cam.z)
+      // The Hovercraft floats on the surface just beyond the shark from the camera, for scale.
       const ax = p.x - cam.x, az = p.z - cam.z, al = Math.hypot(ax, az) || 1
-      s.player.teleport(new V(p.x + ax / al * 6 - fx * 2, sea + 0.6, p.z + az / al * 6 - fz * 2), p.yaw)
+      s.player.teleport(new V(p.x + ax / al * 3, sea + 0.6, p.z + az / al * 3), p.yaw)
       // Tilted up a little so the surface, and the craft on it, sit in the top of the frame.
       const look = new V(p.x, p.y + 3.2, p.z)
       window.frameShark = () => s.camera.setCinematicPose(cam, look, phone ? 62 : 55)
     }, { pick: scene.pick, sea: scene.sea, phone })
+    // Let the camera ease into its pose before anything is shot.
+    await page.evaluate(() => window.frameShark())
     await ticks(300)
     if (flags.includes('--debug')) {
       const d = await page.evaluate(() => {

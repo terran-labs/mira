@@ -194,7 +194,8 @@ export class WhaleSharks {
     // Bars are the body's; fins (part 1 and 2) carry spots only.
     const bar: N = float(1).sub(smoothstep(0.03, 0.07, barU)).mul(smoothstep(0.25, 0.32, along)).mul(float(1).sub(smoothstep(0.82, 0.9, along))).mul(float(1).sub(smoothstep(0.5, 1.0, sv.z)))
     const skin: N = smoothstep(-0.5, -0.1, top).mul(float(1).sub(finTop.mul(0.4)))
-    const mark: N = max(spot, bar.mul(0.55)).mul(skin)
+    // Fins carry fainter spots and no bars.
+    const mark: N = max(spot.mul(mix(float(1), float(0.45), finTop.max(smoothstep(0.5, 1.0, sv.z)))), bar.mul(0.55)).mul(skin)
     mat.colorNode = mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85))
     // Glow: a calm rest, an occasional slow swell travelling nose to tail (each animal its own
     // rhythm, #188), a single ripple outward from a hook. Brighter at night.
