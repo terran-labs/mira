@@ -55,7 +55,9 @@ function sharkBesideManta(id: string, label: string, daylight: number): Exhibit 
       const hue = faunaHues[weights.indexOf(Math.max(...weights))]
       const mg = fauna.mantas.geometry
       mg.instanceCount = 1
-      mg.getAttribute('faunaAt').setXYZW(0, 5.5, 2.6, -2, 3)
+      // In front of the shark's head toward the camera, large enough to read beside it: an
+      // abyssal manta's wingspan against a 14 m whale shark.
+      mg.getAttribute('faunaAt').setXYZW(0, 3.5, 1.8, 4.5, 4.5)
       mg.getAttribute('faunaPose').setXYZW(0, 0.5, 0, 0.64, 0)
       mg.getAttribute('faunaTint').setXYZW(0, ...hue, 1)
       const sharks = new WhaleSharks(object, {
@@ -67,7 +69,7 @@ function sharkBesideManta(id: string, label: string, daylight: number): Exhibit 
         activity: 0.25 + 0.15 * Math.sin(t * 0.4), spotSeed: 717, glowSeed: 4171 }], look)
       pose()
       return {
-        object, radius: 9.5, daylight,
+        object, radius: 8, daylight,
         // A slow stroke (about seven seconds) and a gently varying activity, so the light breathes.
         update(dt) { t += dt; tail += dt * Math.PI * 2 * 0.14; pose() },
         dispose: () => { sharks.dispose(); fauna.dispose() },
