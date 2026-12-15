@@ -420,7 +420,8 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   // A point on the rock: u along the bedding, w across it, lift off (or under) the rock's surface.
   const onRock = (u: number, w: number, lift: number) =>
     o.clone().addScaledVector(t, u).addScaledVector(across, w).addScaledVector(n, surfaceAt(f, u, w) + lift)
-  const milky = lerpRGB(WHITE, f.colour, form.tint)
+  // Milky quartz is a soft grey-white, not paper white; a little of the world's colour in it.
+  const milky = scaleRGB(lerpRGB(WHITE, f.colour, form.tint), 0.78)
   const fracture = scaleRGB(milky, 0.62)
   // Fracture lines across the seam: points within a few centimetres of one are darker.
   const cracks = Array.from({ length: 2 + Math.floor(rand() * 3) }, () => {
@@ -564,8 +565,10 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       const h = y - floorAt(c, Math.max(0, Math.min(c.length, local.s)))
       // Where each family is seen best: geodes and slabs on walls at headlight height, clusters
       // high on a wall or hanging from the roof.
-      if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 1.1 && h < 3.4)) continue
-      if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.9 && h < 4.5)) continue
+      // Geodes and seams sit where a driver's lamps reach them (#724 frames: a seam above the beam
+      // hung white against unlit rock).
+      if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 0.8 && h < 2.6)) continue
+      if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.5 && h < 2.2)) continue
       if (family === 'cluster' && !((Math.abs(ny) < 0.5 && h > 2.4 && h < 7) || (ny < -0.55 && h > 3.2))) continue
       if (finds.some(f => Math.hypot(f.x - x, f.y - y, f.z - z) < FIND_SPACING)) continue
       if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
