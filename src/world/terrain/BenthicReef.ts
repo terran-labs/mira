@@ -166,7 +166,9 @@ function reefFlexNode(flex: N): N {
       // A chained form (issue 710): its spring's tilt is in the instance. Swing each section onto
       // the spring's curve, as the colliders are posed, before the current's sway goes on top.
       // Below the neck it is on the curve; above it, rigid on the neck's tangent (t held at 1).
-      If(flex.w.greaterThan(0.001), () => { curveOntoSpring(p, positionGeometry.y.div(flex.w).clamp(0, 1), flex.w) })
+      // The stone shader builds its own normal from normalLocal; rewriting it here, in a branch an
+      // upright form skips, drew black and white blocks on untouched corals (issue 710 review).
+      If(flex.w.greaterThan(0.001), () => { curveOntoSpring(p, positionGeometry.y.div(flex.w).clamp(0, 1), flex.w, false) })
       If(share.greaterThan(0.001), () => {
         const above = max(p.y.sub(foot.y), 0).toVar()
         // Height above the foot over share of the height is the drawn form's whole height.

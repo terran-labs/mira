@@ -61,10 +61,11 @@ export function mushroomBendNode(bio: N, enabled: N): N {
  * of the plant's height the vertex stands at in its rest shape (0 the root, 1 the top) and
  * `unitHeight` the unscaled shape's height, so `t * unitHeight * scale` is its rest height. The
  * vertex's section is swung, not sheared, onto the curve `sampleMushroomBend` describes and the
- * colliders follow: a plant bent this way keeps its thickness everywhere. The normal turns with it.
- * Upright, it changes nothing.
+ * colliders follow: a plant bent this way keeps its thickness everywhere. The normal turns with it
+ * unless `bendNormal` is false (a material that derives its own normal, issue 710). Upright, it
+ * changes nothing.
  */
-export function curveOntoSpring(p: N, t: N, unitHeight: N): void {
+export function curveOntoSpring(p: N, t: N, unitHeight: N, bendNormal = true): void {
   const column = vec3(upColumn).toVar()
   If(dot(column.xz, column.xz).greaterThan(0.0000000001), () => {
     const height = column.length().mul(unitHeight).toVar()
@@ -77,6 +78,6 @@ export function curveOntoSpring(p: N, t: N, unitHeight: N): void {
     // C(t) = h * (t·up + ½ t²·(tip - up)); see sampleMushroomBend.
     const centre = up.mul(y).add(delta.mul(y.mul(t).mul(.5)))
     p.assign(restRoot.add(centre).add(swing(section, bend, tangent.y)))
-    normalLocal.assign(swing(swing(normalLocal, undo, tip.y), bend, tangent.y))
+    if (bendNormal) normalLocal.assign(swing(swing(normalLocal, undo, tip.y), bend, tangent.y))
   })
 }
