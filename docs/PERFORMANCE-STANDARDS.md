@@ -374,9 +374,9 @@ five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`c
 with the cave materials through `Caverns.precompileMeshes`), built with the cave's near detail.
 Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile
 profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
-Moon 1 (15 December 2026, script count of generated geometry): 2,461 triangles a cave at LOD0
+Moon 1 (15 December 2026, script count of generated geometry): 2,857 triangles a cave at LOD0
 and 425 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode
-1,689 / 224, a cluster 250 / 96 and a quartz seam 496 / 96. Volcano chambers on cold worlds bake no glow, and on hot
+2,095 / 224, a cluster 250 / 96 and a quartz seam 496 / 96. Volcano chambers on cold worlds bake no glow, and on hot
 worlds the wall glow is limited to the ground near a magma pool; neither adds a draw.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80

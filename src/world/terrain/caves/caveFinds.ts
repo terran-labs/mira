@@ -320,9 +320,9 @@ function buildCluster(bd: Builder, f: CaveFind, lod: 0 | 1): void {
  *  2 split: an oval nodule broken along a jagged rim, medium points.
  */
 const GEODE_FORMS = [
-  { depth: 0.62, aspect: 1.0, rimAmp: 0.16, rimFreq: 4, pMin: 0.05, pMax: 0.2, density: 1.0, bands: 2 },
-  { depth: 0.34, aspect: 1.15, rimAmp: 0.07, rimFreq: 3, pMin: 0.025, pMax: 0.07, density: 1.6, bands: 5 },
-  { depth: 0.5, aspect: 1.55, rimAmp: 0.24, rimFreq: 7, pMin: 0.04, pMax: 0.13, density: 1.2, bands: 3 },
+  { depth: 0.62, aspect: 1.0, rimAmp: 0.16, rimFreq: 4, pMin: 0.08, pMax: 0.3, density: 1.0, bands: 2 },
+  { depth: 0.36, aspect: 1.15, rimAmp: 0.07, rimFreq: 3, pMin: 0.04, pMax: 0.12, density: 1.6, bands: 5 },
+  { depth: 0.5, aspect: 1.55, rimAmp: 0.24, rimFreq: 7, pMin: 0.06, pMax: 0.2, density: 1.2, bands: 3 },
 ] as const
 
 function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
@@ -334,7 +334,9 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const ax = Math.sqrt(form.aspect), az = 1 / ax
   // The broken rim: its radius and height wander round the circle.
   const rimR = (a: number) => R * (1 + form.rimAmp * ringNoise(f.seed ^ 0x51, a, form.rimFreq))
-  const rimH = (a: number) => R * (0.48 + 0.1 * ringNoise(f.seed ^ 0x93, a, 3))
+  // The nodule stands well proud of the wall, so the hollow inside it never reaches back to the
+  // wall (#724 frames: the cave rock showed through the bottom of a deep hollow as a black hole).
+  const rimH = (a: number) => R * (0.78 + 0.1 * ringNoise(f.seed ^ 0x93, a, 3))
   const ang = (j: number) => (j / seg) * Math.PI * 2
   const ring = (j: number, k: number, h: number) => { const a = ang(j); return at(fr, Math.cos(a) * k * ax, h, Math.sin(a) * k * az) }
   const stone = scaleRGB(STONE, 0.95)
@@ -362,10 +364,10 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
     const t = i / (holRows - 1), a = ang(j)
     const k = rimR(a) * 0.86 * Math.cos(t * Math.PI * 0.5) + 1e-3
     const wobble = 1 + 0.06 * ringNoise(f.seed ^ (i * 104729), a, 4) * Math.sin(t * Math.PI)
-    return ring(j, k * wobble, rimH(a) - 0.02 * R - form.depth * R * Math.sin(t * Math.PI * 0.5))
+    return ring(j, k * wobble, rimH(a) - 0.02 * R - Math.min(form.depth, 0.62) * R * Math.sin(t * Math.PI * 0.5))
   }
   gridSurface(bd, holRows, seg, true, holAt,
-    i => lerpRGB(lerpRGB(f.colour, WHITE, 0.3), deep, i / (holRows - 1)),
+    (i, j) => lerpRGB(lerpRGB(lerpRGB(f.colour, WHITE, 0.3), deep, i / (holRows - 1)), scaleRGB(deep, 0.7), 0.25 + 0.25 * ringNoise(f.seed ^ (i * 31), ang(j) * 3, 4)),
     i => [1, 0.3 + 0.7 * (i / (holRows - 1)), 0.6, 0.37], true)
   if (lod === 1) return
   // 4. Crystals growing inward from the hollow's wall toward its open centre, larger and more
@@ -374,7 +376,7 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   for (let i = 1; i < holRows - 1; i++) {
     const t = i / (holRows - 1)
     for (let j = 0; j < seg; j++) {
-      if (rand() > Math.min(1, 0.2 + 0.8 * t) * form.density * 0.34) continue
+      if (rand() > Math.min(1, 0.25 + 0.75 * t) * form.density * 0.5) continue
       const p = holAt(i + (rand() - 0.5) * 0.6, j + rand() - 0.5)
       const inward = centre.clone().sub(p).normalize()
       const len = R * (form.pMin + (form.pMax - form.pMin) * Math.pow(t, 1.4)) * (0.6 + 0.6 * rand())
@@ -496,7 +498,10 @@ function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; 
     const dx = P[i] - f.x, dy = P[i + 1] - f.y, dz = P[i + 2] - f.z
     if (dx * dx + dy * dy + dz * dz > (ext + 2) * (ext + 2)) continue
     const along = dx * n.x + dy * n.y + dz * n.z
-    if (Math.abs(along) > 1.5) continue
+    // Only the seam's own wall: rock facing the same way within 0.6 m of its plane (#724 frames:
+    // the floor and an opposite wall in the sample warped seams off the rock).
+    if (Math.abs(along) > 0.6) continue
+    if (rock.normals[i] * n.x + rock.normals[i + 1] * n.y + rock.normals[i + 2] * n.z < 0.6 * Math.hypot(rock.normals[i], rock.normals[i + 1], rock.normals[i + 2])) continue
     near.push([dx * t.x + dy * t.y + dz * t.z, dx * s.x + dy * s.y + dz * s.z, along])
   }
   const h = new Float32Array(SURFACE_N * SURFACE_N)
