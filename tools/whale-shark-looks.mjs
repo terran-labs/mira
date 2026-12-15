@@ -73,7 +73,17 @@ try {
           const all = fam.members.map((_, mi) => ws.poseAt(fi, mi, tt))
           if (!pod && all[0].mood === 'pod') {
             const leg = fam.legs.find(l => l.mood === 'pod' && k >= l.start + 30 && k < l.start + l.duration - 30)
-            if (leg) pod = { fi, t: tt, x: leg.x, z: leg.z, y: leg.y, r: leg.ringR }
+            if (leg) {
+              // The ring as it is: the members' mean place (round the seam) and spread. A meeting's
+              // ring orbits off the stop, so the stop itself is not where to look.
+              const ref = all[0]
+              let mx = 0, my = 0, mz = 0
+              for (const q of all) { mx += near(q.x, ref.x); my += q.y; mz += near(q.z, ref.z) }
+              mx /= all.length; my /= all.length; mz /= all.length
+              let r = 0
+              for (const q of all) r = Math.max(r, Math.hypot(near(q.x, mx) - mx, near(q.z, mz) - mz))
+              pod = { fi, t: tt, x: mx, z: mz, y: my, r }
+            }
           }
           for (let mi = 0; mi < fam.members.length; mi++) {
             const p = all[mi]
