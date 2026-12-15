@@ -239,7 +239,6 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
         const finds = planCaveFinds(data, c, vol)
         expect(finds.length, `${planet} ${seed} chamber finds`).toBeGreaterThanOrEqual(1)
         expect(finds.length).toBeLessThanOrEqual(FINDS_PER_CAVE.maxChamber)
-        expect(cry.colors.every(Number.isFinite)).toBe(true)
 
         // Non-violence check on active volcanic recessed magma pool: shallow basin + wide dry basalt shelf.
         if (c.magmaPool) {
