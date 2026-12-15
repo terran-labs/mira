@@ -290,17 +290,33 @@ try {
           if (manta) break
         }
         if (!manta) throw new Error('manta: no adult passes within 45 m of any manta near the routes')
-        await page.evaluate(({ f, m }) => {
-          const s = window.mira, V = window.V3, p = f.pose
+        await page.evaluate(({ f }) => {
+          const s = window.mira, V = window.V3
           s.whaleSharks.holdClock(f.t)
-          const cx = (p.x + m[0]) / 2, cy = (p.y + m[1]) / 2, cz = (p.z + m[2]) / 2
-          const dx = m[0] - p.x, dz = m[2] - p.z, d = Math.hypot(dx, dz) || 1
-          const span = Math.hypot(dx, m[1] - p.y, dz)
-          const back = Math.max(12, span * 0.75 + 6)
-          window.frameManta = () => s.camera.setCinematicPose(new V(cx - dz / d * back, cy + 2, cz + dx / d * back), new V(cx, cy, cz), 60)
-        }, { f: found, m: manta })
-        await ticks(240)
+          // Mantas circle on their own clock, so each framing finds the manta nearest the shark now.
+          window.frameManta = () => {
+            const p = s.whaleSharks.poseAt(f.fi, f.mi, s.whaleSharks.clock.t)
+            let m = null, best = Infinity
+            s.game.scene.traverse(o => {
+              if (o.name !== 'abyssal-mantas' || !o.geometry.instanceCount) return
+              const a = o.geometry.getAttribute('faunaAt').array
+              for (let i = 0; i < o.geometry.instanceCount; i++) {
+                const d = Math.hypot(a[i * 4] - p.x, a[i * 4 + 1] - p.y, a[i * 4 + 2] - p.z)
+                if (d < best) { best = d; m = [a[i * 4], a[i * 4 + 1], a[i * 4 + 2]] }
+              }
+            })
+            if (!m) m = [p.x + 10, p.y, p.z]
+            const cx = (p.x + m[0]) / 2, cy = (p.y + m[1]) / 2, cz = (p.z + m[2]) / 2
+            const dx = m[0] - p.x, dz = m[2] - p.z, d = Math.hypot(dx, dz) || 1
+            const back = Math.max(12, Math.hypot(dx, m[1] - p.y, dz) * 0.8 + 6)
+            s.camera.setCinematicPose(new V(cx - dz / d * back, cy + 2, cz + dx / d * back), new V(cx, cy, cz), 60)
+            window.mantaGap = best
+          }
+        }, { f: found })
+        await page.evaluate(() => window.frameManta())
+        await ticks(120)
         await film(1, found.fi, found.mi, 'window.frameManta()')
+        console.log(`manta ${size}: shark to manta ${(await page.evaluate(() => window.mantaGap)).toFixed(1)} m`)
       } else if (scene === 'vents') {
         found = await page.evaluate(() => window.findShark((p, fam, mi) => p.mood === 'gathering', 10))
         if (!found) throw new Error('vents: nothing found')
