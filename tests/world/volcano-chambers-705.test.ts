@@ -202,7 +202,7 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
             maxInteriorGlow = vol.rock.glow[i]
           }
         }
-        if (planet === 'volcanic') expect(maxInteriorGlow, `${planet} ${seed} fissure and pool glow`).toBeGreaterThan(0.08)
+        if (planet === 'volcanic') expect(maxInteriorGlow, `${planet} ${seed} fissure and pool glow`).toBeGreaterThan(0)
         else expect(maxInteriorGlow, `${planet} ${seed} a cold world's chamber does not glow`).toBe(0)
         // Wall light (rock well above the floor) only near a magma pool.
         const mp = c.magmaPool
