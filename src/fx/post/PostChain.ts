@@ -96,7 +96,7 @@ import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
 import { motionBlurred } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
-import type { QualityLevel } from '../../core/quality'
+import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { type Grade, type Look, gradeFor, lookForScene } from './looks'
@@ -360,7 +360,7 @@ export interface PostChainHost {
   readonly quality: {
     readonly postTier?: PostTier
     readonly postBudget?: number
-    getQualityState?(): { readonly level: QualityLevel }
+    getQualityState?(): { readonly level: QualityLevel; readonly auto?: boolean; readonly pinned?: boolean }
     setPostActive?(on: boolean): void
   }
 }
@@ -574,6 +574,9 @@ export class PostChain {
   private latchedDropLevel: QualityLevel | -1 = -1
   private latchedDropColorSpace: string | null = null
   private latchedDropFlatGlass = false
+  private latchedDropProfile: QualityProfile | null = null
+  private glassActive = false
+  private glassReleasedReason: string | null = null
   private prePassWanted = true
   private froxelWanted = true
   private coveredDraws = 0
@@ -912,6 +915,9 @@ export class PostChain {
     this.updateBurst(camera, P.postShafts.value * (1 - shaftShare) * dry)
     if (tier === 'off') {
       this.glass?.release(level === 0 ? 'Minimal quality' : !P.postOn.value ? 'post effects off' : 'post budget shed')
+      this.glassActive = false
+      this.glassReleasedReason = null
+      if (!this.isAutoDropEligible()) this.resetLatchedDrop()
       if (qualityTier === 'off' && level !== undefined) {
         this.rememberPreset(level, 'off')
         this.pruneStandby(level)
@@ -926,6 +932,10 @@ export class PostChain {
       if (!this.covered) this.rideOverlay.renderFallback(renderer, scene, camera)
       return
     }
+    const profile = resolvedQualityProfile()
+    if (this.latchedDropProfile !== null && this.latchedDropProfile !== profile) {
+      this.resetLatchedDrop()
+    }
     const spec = this.describeGraph(renderer, scene, tier)
     const { shaftsOn } = spec
     // A shed frame uses base temporarily. Keep the current level's full-budget graph eligible.
@@ -938,6 +948,7 @@ export class PostChain {
         this.latchedDropLevel = level
         this.latchedDropColorSpace = renderer.outputColorSpace
         this.latchedDropFlatGlass = flatShaderSelected(this.isWebGPU(renderer), level)
+        this.latchedDropProfile = profile
       }
     }
     if (this.built) this.syncTaauScale(this.built, spec)
@@ -1180,20 +1191,41 @@ export class PostChain {
     else this.rideOverlay.renderHull(renderer, scene, camera)
     this.drewGraph = true
     try {
-      if (this.cleanFrame || (built.glass && (!glassShaderSelected(this.isWebGPU(renderer), level) || (level ?? 0) < 2))) {
+      const lowQuality = level !== undefined && level < 2
+      const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)
+      if (this.cleanFrame || (built.glass && (!glassSelected || lowQuality))) {
         if (!this.cleanFrame && built.glass) {
           built.glass.blur?.update(1, 1, false)
           if (built.glass.blur) {
             for (const p of built.glass.blur.passes) updateFocusPass(p, 0)
           }
-          this.glass?.release('Low quality')
+          if (lowQuality) {
+            if (this.glassActive || this.glassReleasedReason !== 'Low quality') {
+              this.glass?.release('Low quality')
+              this.glassActive = false
+              this.glassReleasedReason = 'Low quality'
+            }
+          } else if (this.glassActive) {
+            this.glass?.release('glass shader inactive')
+            this.glassActive = false
+            this.glassReleasedReason = 'glass shader inactive'
+          }
         }
         if (built.glass?.flatMode) this.glass!.renderPlain(built.glass)
         else built.pipeline.render()
       } else {
         if ((this.glass?.covered && !built.glass?.flatMode) || !built.glass) built.pipeline.render()
-        if (built.glass) this.glass!.render(built.glass, built.pipeline)
-        else this.glass?.release('glass graph not prepared')
+        if (built.glass) {
+          this.glass!.render(built.glass, built.pipeline)
+          this.glassActive = true
+          this.glassReleasedReason = null
+        } else if (this.glass && (glassSelected || this.glassActive)) {
+          if (this.glassActive || this.glassReleasedReason !== 'glass graph not prepared') {
+            this.glass.release('glass graph not prepared')
+            this.glassActive = false
+            this.glassReleasedReason = 'glass graph not prepared'
+          }
+        }
       }
       if (reusing) {
         let restored = 0
@@ -1358,10 +1390,31 @@ export class PostChain {
     return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
   }
 
+  /**
+   * Whether the downward graph latch may engage: true for Auto governor drops and diagnostic sweeps
+   * (`gfx.auto` on and level not pinned), false for manual Settings quality drops (`gfx.auto` off or
+   * level manually pinned) so explicit Settings drops build the genuine lean graph (#408).
+   */
+  private isAutoDropEligible(): boolean {
+    const qState = this.host.quality.getQualityState?.()
+    return autoQuality.value && qState?.pinned !== true
+  }
+
+  private resetLatchedDrop(): void {
+    this.latchedDropSpec = null
+    this.latchedDropLevel = -1
+    this.latchedDropColorSpace = null
+    this.latchedDropFlatGlass = false
+    this.latchedDropProfile = null
+  }
+
   /** Whether a downward live quality drop can reuse the session's already-compiled high-water graph (#408). */
   private canReuseLatchedDrop(raw: GraphSpec, activeLevel: QualityLevel, flatGlass: boolean, colorSpace: string): boolean {
+    if (!this.isAutoDropEligible()) return false
     const latched = this.latchedDropSpec
     if (!latched || this.latchedDropLevel < 0) return false
+    if (resolvedQualityProfile() !== this.latchedDropProfile) return false
+    if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
     if (activeLevel < 1 || activeLevel >= this.latchedDropLevel) return false
     if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
@@ -1691,10 +1744,9 @@ export class PostChain {
     this.shedKeys.clear()
     this.lastPruneLevel = undefined
     this.lastPruneKeysSize = -1
-    this.latchedDropSpec = null
-    this.latchedDropLevel = -1
-    this.latchedDropColorSpace = null
-    this.latchedDropFlatGlass = false
+    this.glassActive = false
+    this.glassReleasedReason = null
+    this.resetLatchedDrop()
   }
 
   dispose(): void {
@@ -2377,26 +2429,41 @@ export class PostChain {
         If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
           const vis = ctx.vis
           If(vis.greaterThan(0.0005), () => {
-            const p = ctx.p
-            ctx.ensureRay()
-            const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
-            If(openSkyAboveSea.greaterThan(0.005), () => {
+            if (tier !== 'full') {
+              // On lite and base tiers (Mobile Medium and High), only open-sky pixels (d0 >= 0.99995)
+              // take sky banks. Check depth first so terrain and vehicle pixels skip view-ray
+              // normalization and sea-shield evaluation completely (#445).
               ctx.ensureDepth()
-              const far = ctx.d0.toVar()
-              const edge = float(1).toVar()
-              if (tier === 'full') If(far.lessThan(0.99995), () => {
-                edge.assign(0.5)
-                const t = u.invScreenSize
-                far.assign(max(
-                  max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
-                  max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
-                ))
+              If(ctx.d0.greaterThanEqual(0.99995), () => {
+                ctx.ensureRay()
+                const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
+                If(openSkyAboveSea.greaterThan(0.005), () => {
+                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(vis).mul(openSkyAboveSea).toVar()
+                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+                })
               })
-              If(far.greaterThanEqual(0.99995), () => {
-                const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
-                If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+            } else {
+              const p = ctx.p
+              ctx.ensureRay()
+              const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
+              If(openSkyAboveSea.greaterThan(0.005), () => {
+                ctx.ensureDepth()
+                const far = ctx.d0.toVar()
+                const edge = float(1).toVar()
+                If(far.lessThan(0.99995), () => {
+                  edge.assign(0.5)
+                  const t = u.invScreenSize
+                  far.assign(max(
+                    max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
+                    max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
+                  ))
+                })
+                If(far.greaterThanEqual(0.99995), () => {
+                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
+                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+                })
               })
-            })
+            }
           })
         })
         return out
