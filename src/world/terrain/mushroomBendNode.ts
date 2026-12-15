@@ -54,3 +54,29 @@ export function mushroomBendNode(bio: N, enabled: N): N {
     return p
   })()
 }
+
+/**
+ * The same curve for any plant drawn with its spring's tilt in its instance matrix (issue 710,
+ * plantChain.ts): call inside a vertex Fn with `p` a var holding positionLocal. `t` is the share
+ * of the plant's height the vertex stands at in its rest shape (0 the root, 1 the top) and
+ * `unitHeight` the unscaled shape's height, so `t * unitHeight * scale` is its rest height. The
+ * vertex's section is swung, not sheared, onto the curve `sampleMushroomBend` describes and the
+ * colliders follow: a plant bent this way keeps its thickness everywhere. The normal turns with it.
+ * Upright, it changes nothing.
+ */
+export function curveOntoSpring(p: N, t: N, unitHeight: N): void {
+  const column = vec3(upColumn).toVar()
+  If(dot(column.xz, column.xz).greaterThan(0.0000000001), () => {
+    const height = column.length().mul(unitHeight).toVar()
+    const tip = normalize(column).toVar()
+    const delta = tip.sub(up).toVar()
+    const y = height.mul(t).toVar()
+    const tangent = normalize(up.add(delta.mul(t))).toVar()
+    const undo = cross(tip, up).toVar(), bend = cross(up, tangent).toVar()
+    const section = swing(p.sub(restRoot), undo, tip.y).sub(up.mul(y)).toVar()
+    // C(t) = h * (t·up + ½ t²·(tip - up)); see sampleMushroomBend.
+    const centre = up.mul(y).add(delta.mul(y.mul(t).mul(.5)))
+    p.assign(restRoot.add(centre).add(swing(section, bend, tangent.y)))
+    normalLocal.assign(swing(swing(normalLocal, undo, tip.y), bend, tangent.y))
+  })
+}

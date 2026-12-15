@@ -45,6 +45,9 @@ import { seaWake, wakeNode } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import { crystalTranslucency, scenerySpringPhysics, waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { SpringFlora, instanceTilt, type FloraWheels } from './springFlora'
+import { chainShape, plantChain, plantChainContact, type ChainShape } from './plantChain'
+import { curveOntoSpring } from './mushroomBendNode'
 import { defineParam } from '../../../shared/params'
 
 const PATCHES = 8
@@ -118,21 +121,28 @@ const reefFirmness = (kind: number): number =>
   kind === REEF_KIND.staghornCoral ? 1 : kind === REEF_KIND.fanCoral ? 0.75 : 0.55
 
 /** What one draw of the polyp material is told about its kind (`onObjectUpdate`). */
-interface ReefFlex { kind: number; invTop: number; v: THREE.Vector4 }
+interface ReefFlex { kind: number; invTop: number; v: THREE.Vector4; chained: boolean }
 const NO_FLEX = new THREE.Vector4(0, 0, 0, 0)
-/** (bend, 1 / the shape's top, sway, 0) for a soft patch; all zero for anything stony. */
+/**
+ * (bend, 1 / the shape's top, sway, chained) for a soft patch; all zero for anything stony.
+ * A chained patch (issue 710) is bent by its springs through its instances, not by the wake.
+ */
 function reefFlexOf(object: THREE.Object3D | undefined): THREE.Vector4 {
   const f = object?.userData.reefFlex as ReefFlex | undefined
   if (!f) return NO_FLEX
   // The preview off (water.plantWake): the soft reef stands still.
   const supple = waterPlantWake.value > 0 ? Math.max(0, Math.min(1.5, suppleOf(f.kind))) : 0
-  const bend = Math.max(0, Math.min(2, reefBend.value)) * supple
+  const bend = f.chained ? 0 : Math.max(0, Math.min(2, reefBend.value)) * supple
   const sway = Math.max(0, Math.min(3, reefSway.value)) * supple
-  return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, 0)
+  return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, f.chained ? 1 : 0)
 }
 
 /** A soft form a vehicle can brush, for the drag. */
-interface SoftForm { mesh: THREE.InstancedMesh; slot: number; x: number; y: number; z: number; height: number; reach: number; firm: number }
+interface SoftForm {
+  mesh: THREE.InstancedMesh; slot: number; x: number; y: number; z: number; height: number; reach: number; firm: number
+  /** Its chain is solid (issue 710): the vehicle meets its colliders and needs no drag here. */
+  solid: boolean
+}
 
 /**
  * The flex for the polyp material's vertices (issue 465). Three has placed the vertex by its
@@ -146,8 +156,11 @@ function reefFlexNode(flex: N): N {
   const foot = batchCurvePivot('instance') as N
   return Fn((_: unknown[], builder: N) => {
     const p = positionLocal.toVar()
-    If(flex.x.add(flex.z).greaterThan(0), () => {
+    If(flex.x.add(flex.z).add(flex.w).greaterThan(0), () => {
       const share = positionGeometry.y.mul(flex.y).clamp(0, 1).toVar()
+      // A chained form (issue 710): its spring's tilt is in the instance. Swing each section onto
+      // the spring's curve, as the colliders are posed, before the current's sway goes on top.
+      If(flex.w.greaterThan(0.5), () => { curveOntoSpring(p, share, float(1).div(max(flex.y, 1e-3))) })
       If(share.greaterThan(0.001), () => {
         const above = max(p.y.sub(foot.y), 0).toVar()
         // Height above the foot over share of the height is the drawn form's whole height.
@@ -175,7 +188,8 @@ function reefFlexNode(flex: N): N {
         const drop = off.dot(off).div(max(above, 0.3).mul(2)).min(above.mul(0.5)).toVar()
         // Under a hull the form bows to its keel instead of standing through it (issue 533,
         // keelBend.ts): an anemone's arms or a fan lie down beneath a truck and rise behind it.
-        If(keelUniform.x.greaterThan(0.001).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
+        // A chained form never: it stands in the hull's way and bends on its own joints instead.
+        If(flex.w.lessThan(0.5).and(keelUniform.x.greaterThan(0.001)).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
           const asideNow = off.length().toVar()
           const standing = above.sub(drop).toVar()
           const bow = keelBowNode(vec4(wake.xy.mul(reach), wake.z, wake.w), foot.y, above, asideNow, standing).toVar()
@@ -588,7 +602,7 @@ export function createOpaqueStoneMaterial(opts: {
   // coral patches all share one material pipeline (stony/rock/cobble get NO_FLEX = 0 and skip it).
   const flex = (uniform(new THREE.Vector4()) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => reefFlexOf(object))
   mat.positionNode = reefFlexNode(flex)
-  Object.assign(mat, { stationaryPositionHistory: flex.x.add(flex.z).greaterThan(0) })
+  Object.assign(mat, { stationaryPositionHistory: flex.x.add(flex.z).add(flex.w).greaterThan(0) })
   const viewDist = positionView.length().toVar()
   const vReefVert = vec3(
     float(1).sub(smoothstep(35, 75, viewDist)),
@@ -677,6 +691,10 @@ export class BenthicReef implements System {
   private soft: SoftForm[][] = []
   private softCount = 0
   private readonly softReach = new Map<number, number>()
+  /** The soft reef on jointed springs (issue 710), when `world.plantChain` and spring physics are on. */
+  private springs?: SpringFlora
+  /** Each soft kind's chain, cut once from its drawn shape. */
+  private readonly chains = new Map<number, ChainShape>()
   private readonly probe = { x: 0, y: 0, z: 0 }
   private readonly dragImpulse = { x: 0, y: 0, z: 0 }
   private readonly springForce: ShaftForce = { x: 0, y: 0, z: 0 }
@@ -859,7 +877,7 @@ export class BenthicReef implements System {
       mesh.receiveShadow = receiveShadow
       mesh.visible = false
       mesh.name = name
-      if (flexKind !== undefined) mesh.userData.reefFlex = { kind: flexKind, invTop: 1, v: new THREE.Vector4() }
+      if (flexKind !== undefined) mesh.userData.reefFlex = { kind: flexKind, invTop: 1, v: new THREE.Vector4(), chained: false }
       if (renderOrder !== undefined) mesh.renderOrder = renderOrder
       this.group.add(mesh)
       return mesh
@@ -926,6 +944,15 @@ export class BenthicReef implements System {
   }
 
   /** How far out from its axis a soft kind's growth reaches at unit girth, from its drawn shape. */
+  private chainFor(kind: number): ChainShape {
+    let c = this.chains.get(kind)
+    if (!c) {
+      const shape = this.shapeFor(kind)
+      this.chains.set(kind, (c = chainShape(shape.position, shape.top)))
+    }
+    return c
+  }
+
   private reachOf(kind: number): number {
     let r = this.softReach.get(kind)
     if (r === undefined) {
@@ -941,6 +968,8 @@ export class BenthicReef implements System {
 
   private clear(): void {
     this.clearWarmMeshes()
+    this.springs?.dispose()
+    this.springs = undefined
     this.soft = []
     this.softCount = 0
     for (const p of this.patches) {
@@ -1012,6 +1041,7 @@ export class BenthicReef implements System {
     this.translucent = crystalTranslucency.value > 0
     this.chimneyContact = waterChimneyContact.value > 0
     this.softReach.clear()
+    this.chains.clear()
     const data = this.sampler.data
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
@@ -1038,6 +1068,7 @@ export class BenthicReef implements System {
 
     const half = data.size / 2
     const cell = data.size / PATCHES
+    if (this.brushEnabled && plantChainContact.value > 0) this.springs = new SpringFlora(this.world, data.size)
     this.soft = Array.from({ length: PATCHES * PATCHES }, () => [])
     const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * BENTHIC_KIND_COUNT }, () => [])
     for (let i = 0; i < fullTotal; i++) {
@@ -1072,7 +1103,7 @@ export class BenthicReef implements System {
       const mesh = new THREE.InstancedMesh(split ? this.halfFor(kindIdx, ROCK_HALF) : this.geometryFor(kindIdx), this.materials[family], list.length)
       const softKind = benthicSoft(kindIdx)
       if (softKind) {
-        const flex: ReefFlex = { kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4() }
+        const flex: ReefFlex = { kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4(), chained: !!this.springs }
         mesh.userData.reefFlex = flex
       }
       const softList = this.soft[Math.floor(b / BENTHIC_KIND_COUNT)]
@@ -1090,7 +1121,19 @@ export class BenthicReef implements System {
         m.compose(p.set(x, y, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(slot, m)
         if (softKind && this.brushEnabled) {
-          softList.push({ mesh, slot, x, y, z, height: this.shapeFor(kindIdx).top * s, reach: this.reachOf(kindIdx) * girth, firm: reefFirmness(kindIdx) })
+          const reach = this.reachOf(kindIdx) * girth
+          let solid = false
+          if (this.springs) {
+            // Issue 710: the form on jointed springs, cut from its own drawn shape. It has a body
+            // only while a vehicle is within its reach and a hull's length or so.
+            const chain = plantChain(this.chainFor(kindIdx), girth, s, yaw)
+            solid = !chain.soft
+            this.springs.register({
+              x, y, z, yaw, radius: reach + chain.height * 0.25, chain, wake: reach + 16,
+              visible: () => slot < mesh.count, draw: instanceTilt(mesh, slot, m), shapes: () => [],
+            })
+          }
+          softList.push({ mesh, slot, x, y, z, height: this.shapeFor(kindIdx).top * s, reach, firm: reefFirmness(kindIdx), solid })
           this.softCount++
         }
         const shade = 0.78 + 0.38 * (((h >>> 8) & 255) / 255)
@@ -1349,7 +1392,8 @@ export class BenthicReef implements System {
         if (!list) continue
         for (let i = 0; i < list.length; i++) {
           const f = list[i]
-          if (p.y < f.y - 2 || p.y > f.y + f.height + 2 || f.slot >= f.mesh.count) continue
+          // A solid chained form (issue 710) answers with its colliders, not a drag.
+          if (f.solid || p.y < f.y - 2 || p.y > f.y + f.height + 2 || f.slot >= f.mesh.count) continue
           let dx = p.x - f.x, dz = p.z - f.z
           if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
@@ -1385,6 +1429,17 @@ export class BenthicReef implements System {
     imp.x = -v.x * take * m; imp.y = 0; imp.z = -v.z * take * m
     body.applyImpulse(imp, true)
   }
+
+  /**
+   * The soft reef's springs for one physics step (issue 710): the player's body and every other
+   * vehicle in the water push the chained forms, as `Grottos.interact` does for mushrooms.
+   */
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    this.springs?.step(body, dt, extraBodies, wheelsOf)
+  }
+
+  /** The chained soft reef, for the weapon, grapple and blast hooks the land's springs answer. */
+  get floraSprings(): SpringFlora | undefined { return this.springs }
 
   /**
    * A point in the sea for the hooks below, or nothing: a reef must be built, the point finite
