@@ -884,8 +884,20 @@ export class SpraySim {
     const column = Math.round(k.column * share), jet = Math.sqrt(2 * GRAVITY * k.columnHeight)
     for (let i = 0; i < column; i++) {
       const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
-      const r = this.random() * .35 * wide, lift = jet * (.55 + this.random() * .45)
-      this.drop(x + ca * r, y + .1, z + sa * r, ca * .5, lift, sa * .5, .1 + this.random() * .2, y, 0, scale, priority)
+      if (!priority) {
+        const r = this.random() * .35 * wide, lift = jet * (.55 + this.random() * .45)
+        this.drop(x + ca * r, y + .1, z + sa * r, ca * .5, lift, sa * .5, .1 + this.random() * .2, y, 0, scale, priority)
+        continue
+      }
+      // A big body's entry (a vehicle, a breaching whale shark): the column rises from the
+      // width of the hole and leans out as it climbs, half of it soft aerated wisps drawn large,
+      // so it reads as a white bloom with no edge, never a narrow spike or a cone (the art
+      // guide's soft-wisp rule, issue 717).
+      const r = (.25 + this.random() * .75) * .8 * wide, lift = jet * (.5 + this.random() * .45)
+      const lean = (.6 + this.random() * 1.6) * Math.min(2.2, wide)
+      const soft = (i & 1) === 1
+      this.drop(x + ca * r, y + .1, z + sa * r, ca * lean, lift, sa * lean,
+        soft ? (.35 + this.random() * .35) * Math.sqrt(wide) : .1 + this.random() * .2, y, soft ? 2 : 0, scale, priority)
     }
     // Sheets thrown forward in a fan along the direction of travel.
     const h = Math.sqrt(vx * vx + vz * vz)

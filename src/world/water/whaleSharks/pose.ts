@@ -252,7 +252,7 @@ function placeAt(
     let d = tau - ringLeg.start
     if (d < -plan.cycle / 2) d += plan.cycle
     else if (d > plan.cycle / 2) d -= plan.cycle
-    const a = TAU * (m.ringAt + ringLeg.spin * d)
+    const a = TAU * (ringSlots(fam, ringLeg)[mi] + ringLeg.spin * d)
     const R = ringLeg.ringR * m.ringR
     const ry = ringLeg.y + m.ringY + Math.sin(sw * 0.8) * 0.5
     const px = ccx + Math.cos(a) * R, pz = ccz + Math.sin(a) * R
@@ -376,6 +376,58 @@ const p0 = newPlaced(), qm = newPlaced(), qp = newPlaced(), pm = newPlaced(), pp
  */
 const familyCaches = new WeakMap<WhaleSharkFamily, Map<string, Placed[]>>()
 const SEPARATION_PASSES = 3
+/**
+ * Each member's place round a stop's ring, as a fraction of a turn: dealt in the order the
+ * members arrive round the stop in their travelling formation, and turned as a whole to the
+ * least total move, so the family closes into its ring without anyone crossing it. The adults
+ * share the outer ring evenly, the young the inner. Cached per stop.
+ */
+const slotCache = new WeakMap<WhaleSharkLeg, Float64Array>()
+function ringSlots(fam: WhaleSharkFamily, leg: WhaleSharkLeg): Float64Array {
+  let slots = slotCache.get(leg)
+  if (slots) return slots
+  const k = fam.legs.indexOf(leg), L = fam.legs.length
+  const prev = fam.legs[(k - 1 + L) % L]
+  const [fx, fz] = prev.kind === 'travel' ? travelEnd(prev, true) : [0, 1]
+  const rx = fz, rz = -fx
+  const n = fam.members.length
+  slots = new Float64Array(n)
+  for (const adult of [true, false]) {
+    const group: { mi: number; bearing: number }[] = []
+    fam.members.forEach((m, mi) => {
+      if (m.adult !== adult) return
+      const ox = rx * m.slotX - fx * m.slotZ, oz = rz * m.slotX - fz * m.slotZ
+      group.push({ mi, bearing: posMod(Math.atan2(oz, ox) / TAU, 1) })
+    })
+    if (!group.length) continue
+    group.sort((p, q) => p.bearing - q.bearing || p.mi - q.mi)
+    // The common turn: the circular mean of each member's bearing less its even slot.
+    let sx = 0, sz = 0
+    group.forEach((g, i) => { const off = TAU * (g.bearing - i / group.length); sx += Math.cos(off); sz += Math.sin(off) })
+    const turn = Math.atan2(sz, sx) / TAU
+    group.forEach((g, i) => { slots![g.mi] = posMod(turn + i / group.length, 1) })
+  }
+  slotCache.set(leg, slots)
+  return slots
+}
+
+/**
+ * During a meeting, where the partner family's members are at this moment, before their own
+ * separation: what this family keeps clear of. Null when not meeting.
+ */
+function partnerAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number): { at: Placed[]; index: number } | null {
+  const k = legIndexAt(fam, tau), L = fam.legs.length
+  let meeting: WhaleSharkLeg | null = null
+  for (const leg of [fam.legs[k], fam.legs[(k - 1 + L) % L], fam.legs[(k + 1) % L]]) {
+    if (leg.kind === 'linger' && leg.partner >= 0 && ringWindow(plan, leg, tau) > 0) { meeting = leg; break }
+  }
+  if (!meeting) return null
+  const other = plan.families[meeting.partner]
+  if (!other) return null
+  const otau = cycleTime(plan, other, t)
+  return { at: other.members.map((_, mi) => { const p = newPlaced(); placeAt(plan, other, mi, otau, t, null, p); return p }), index: meeting.partner }
+}
+
 function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number, interest: WhaleSharkInterest | null): Placed[] {
   // Keyed by the family object itself, so two plans (two worlds, the same seed) never share.
   let familyCache = familyCaches.get(fam)
@@ -388,6 +440,8 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
   for (let mi = 0; mi < fam.members.length; mi++) placeAt(plan, fam, mi, tau, t, interest, all[mi])
   const n = all.length
   const shift = new Float64Array(n * 3)
+  const partner = partnerAt(plan, fam, tau, t)
+  const others = partner?.at ?? null, otherIndex = partner?.index ?? 0
   const size = plan.size
   for (let pass = 0; pass < SEPARATION_PASSES; pass++) {
     shift.fill(0)
@@ -414,6 +468,22 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
         if (dl > 1e-6) { ux = dx / dl; uy = dy / dl; uz = dz / dl } else { ux = 0; uy = 1; uz = 0 }
         shift[i * 3] += ux * push; shift[i * 3 + 1] += uy * push; shift[i * 3 + 2] += uz * push
         shift[j * 3] -= ux * push; shift[j * 3 + 1] -= uy * push; shift[j * 3 + 2] -= uz * push
+      }
+    }
+    // A meeting partner's members: this family moves its whole share clear of them (the
+    // partner does the same from its side, so the two make room together).
+    if (others) {
+      for (let i = 0; i < n; i++) {
+        const me = all[i], Li = fam.members[i].length
+        for (let j = 0; j < others.length; j++) {
+          const o = others[j], Lj = plan.families[otherIndex].members[j].length
+          const dx = wrapDelta(o.x, me.x, size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, size)
+          const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
+          const need = 0.5 * (Li + Lj) * 0.7 + 1.5
+          if (dl >= need) continue
+          const push = 0.5 * (need - dl) * smooth(need, need * 0.5, dl) * 2
+          if (dl > 1e-6) { shift[i * 3] += dx / dl * push * 0.5; shift[i * 3 + 1] += dy / dl * push * 0.5; shift[i * 3 + 2] += dz / dl * push * 0.5 }
+        }
       }
     }
     for (let i = 0; i < n; i++) { all[i].x += shift[i * 3]; all[i].y += shift[i * 3 + 1]; all[i].z += shift[i * 3 + 2] }
