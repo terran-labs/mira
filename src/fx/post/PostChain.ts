@@ -2363,7 +2363,7 @@ export class PostChain {
         const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
+          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           cloud.assign(layers.mul(vis))
         })
@@ -2421,7 +2421,7 @@ export class PostChain {
         const result = vec3(inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
+          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           const cloud = layers.mul(vis).toVar()
           result.assign(cloudCompositeHdr(result, cloud))

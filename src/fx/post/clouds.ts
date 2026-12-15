@@ -17,7 +17,7 @@ import { nightClouds } from '../../world/weather/params'
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
-import { postCloudBase, postCloudDepth, postClouds } from './params'
+import { postCloudBase, postCloudDepth, postClouds, postCloudUpsample } from './params'
 import { cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
 import { cloudCompositeHdr } from './sunGlare'
@@ -34,6 +34,20 @@ const hermite = (x: N, e0: N | number, invSpan: number): Node<'float'> => {
 const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> =>
   float(1).sub(smoothstep(e1 - 1 / invSpan, e1, x))
 
+// Pair the four positive cubic B-spline weights on each axis. Hardware bilinear
+// interpolation then covers the whole 4 by 4 footprint in four cloud reads.
+function smoothSkyCloud(volume: N, cell: N, f: N, invSize: N): N {
+  const one = vec2(1).sub(f).toVar()
+  const left = one.mul(one).mul(one).mul(1 / 6).toVar()
+  const right = f.mul(f).mul(f).mul(1 / 6).toVar()
+  const low = left.add(f.mul(3).sub(6).mul(f).mul(f).add(4).mul(1 / 6)).toVar()
+  const high = vec2(1).sub(low).toVar()
+  const lo = cell.add(0.5).sub(left.div(low)).mul(invSize).toVar()
+  const hi = cell.add(1.5).add(right.div(high)).mul(invSize).toVar()
+  const row = (y: N) => mix(volume.sample(vec2(lo.x, y)).level(0), volume.sample(vec2(hi.x, y)).level(0), high.x)
+  return mix(row(lo.y), row(hi.y), high.y)
+}
+
 /** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
 export function sampleCompositeCloud(
   volume: N,
@@ -42,7 +56,9 @@ export function sampleCompositeCloud(
   visibility: N = float(1),
   centerDepth?: N,
   sharedView?: CloudSharedView,
+  reduced = false,
 ): N {
+  const smoothing = reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
   const build = () => {
     const p = uv()
     // Hardware bilinear sample of the premultiplied non-negative cloud target: because bilinear
@@ -71,6 +87,22 @@ export function sampleCompositeCloud(
       const allSky = sky0.and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
       If(allSky, () => {
         out.assign(quick.mul(visibility))
+        if (smoothing) If(smoothing.greaterThan(0), () => {
+          // The inner four passed above. Check the outer ring as well, since
+          // even one land tap would darken a cloud along the skyline (#509).
+          const sky = float(1).toVar()
+          Loop(4, ({ i }) => {
+            const t = float(i).sub(1).toVar()
+            const at = (x: N, y: N) => readDepth(cell.add(0.5).add(vec2(x, y)).mul(invSize))
+            sky.assign(min(sky, min(at(t, -1), at(t, 2))))
+            If(i.equal(1).or(i.equal(2)), () => {
+              sky.assign(min(sky, min(at(-1, t), at(2, t))))
+            })
+          })
+          If(sky.greaterThanEqual(0.99995), () => {
+            out.assign(mix(quick, smoothSkyCloud(volume, cell, fraction, invSize), smoothing).mul(visibility))
+          })
+        })
       }).Else(() => {
         let invDistance: N
         let distance: N

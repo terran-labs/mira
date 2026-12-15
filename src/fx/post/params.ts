@@ -134,7 +134,7 @@ export const postGIRadius = defineParam({ id: 'post.giRadius', label: 'Indirect 
 export const postClouds = defineParam({ id: 'post.clouds', label: 'Volumetric clouds', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.1, deferred: true })
 export const postCloudHighRes = defineParam({ id: 'post.cloudHighRes', label: 'Full resolution high clouds', group: g, scope: c, default: true, deferred: true })
 export const postCloudTemporal = defineParam({ id: 'post.cloudTemporal', label: 'Accumulate cloud history', group: g, scope: c, default: true, deferred: true })
-export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.98, step: 0.01 })
+export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
 /** Issue 709: how far cloud history may stray from this frame's neighbourhood, in standard deviations of it. */
 export const postCloudClamp = defineParam({ id: 'post.cloudClamp', label: 'Cloud history clamp width', group: g, scope: c, default: 1, min: 0.5, max: 4, step: 0.25 })
 /** Issue 709: how far the march's start offset turns each frame (1 the golden ratio, 0 held still). */
@@ -145,19 +145,9 @@ export const postCloudSkyHistory = defineParam({ id: 'post.cloudSkyHistory', lab
 export const postCloudFreshSmooth = defineParam({ id: 'post.cloudFreshSmooth', label: 'Smooth cloud newly in view', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.25 })
 /** Issue 709: how much of far cloud's new sample is its balanced neighbourhood mean, which cancels the march's 2x2 phase pattern (0 the raw sample as before; near cloud already takes the mean). */
 export const postCloudFarSmooth = defineParam({ id: 'post.cloudFarSmooth', label: 'Smooth the march pattern in far cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
-/**
- * Issue 709 rebuild phase 1: how the cloud volume is enlarged to the frame over open sky. 0 bilinear (as
- * before: bright edges show the cloud pixel grid), 1 Catmull-Rom (sharpest, clamped so it cannot ring), 2 cubic
- * B-spline (smoothest, and damps the march's leftover 2x2 pattern). Next to terrain the depth-aware filter
- * is kept whatever this is. Levels own it (PRESET_TABLE).
- */
-export const postCloudUpsample = defineParam({ id: 'post.cloudUpsample', label: 'Cloud enlargement filter (0 bilinear, 1 sharp cubic, 2 smooth cubic)', group: g, scope: c, default: 0, min: 0, max: 2, step: 1 })
-/**
- * Issue 709 rebuild phase 1: fade the finest cloud detail where one cloud pixel covers more of the cloud
- * than that detail is wide, so wisps too small to draw do not crawl at range. 0 off (as before, only long
- * march steps fade it); 1 as tuned. Levels own it (PRESET_TABLE).
- */
-export const postCloudDetailFootprint = defineParam({ id: 'post.cloudDetailFootprint', label: 'Fade cloud detail finer than a pixel', group: g, scope: c, default: 0, min: 0, max: 2, step: 0.1 })
+/** When Auto reduces effects, smooth the low resolution cloud pass over open sky (#709). */
+export const postCloudUpsample = defineParam({ id: 'post.cloudUpsample', label: 'Smooth reduced clouds', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudDetailFootprint = defineParam({ id: 'post.cloudDetailFootprint', label: 'Fade fine detail in reduced clouds', group: g, scope: c, default: 0, min: 0, max: 2, step: 0.1 })
 export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
 export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 16, min: 8, max: 32, step: 4, deferred: true })
 export const postCloudBase = defineParam({ id: 'post.cloudBase', label: 'Cloud base height (m)', group: g, scope: c, default: 300, min: 50, max: 1500, step: 10 })

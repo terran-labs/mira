@@ -31,7 +31,7 @@ import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   int, inverseSqrt, length, max, min, mix, pow, renderGroup, rtt,
-  screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
+  screenCoordinate, screenSize, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
 import { cloudMarchJitter } from './cloudTemporal'
@@ -52,7 +52,7 @@ import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import {
-  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
+  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudMid,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
@@ -756,6 +756,7 @@ export function cloudVolumeStrata(
   const atlasMoistScale = frameNumber(f => f.atlasMoistScale)
   const under2 = frameVec(f => f.under2)
   const detailAmount = live(() => Math.max(0, Math.min(1, postCloudDetail.value)))
+  const footprint = live(() => !options.temporalJitter && options.scale <= 0.25 ? postCloudDetailFootprint.value : 0)
   const weatherAmount = live(() => Math.max(0, Math.min(1, postCloudWeather.value)))
   const octave = live(() => octaveShare(postCloudMultiScatter.value))
   const evShape = evolve.mul(0.004)
@@ -1423,6 +1424,9 @@ export function cloudVolumeStrata(
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
+          // Height of one march pixel at unit distance. screenSize follows the
+          // actual cloud target, including resizes and fractional render scales.
+          const pixelAngle = camera.projInv.element(1).y.mul(2).div(screenSize.y).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
           const underDeck = invHermite(origin.y, base, invThickness)
           const deckHazeWeight = band.mul(underDeck).toVar()
@@ -1444,7 +1448,10 @@ export function cloudVolumeStrata(
             stepIndex.addAssign(1)
             const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
             const point = origin.add(direction.mul(distance)).toVar()
-            const sample = sampleDensityFull(point, stepBlur).toVar()
+            // Fade erosion as the pixel grows across the fine wisps. The larger
+            // of the two widths wins so grazing rays aren't softened twice.
+            const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
+            const sample = sampleDensityFull(point, max(stepBlur, across)).toVar()
             const rho = sample.x
             If(rho.greaterThan(0.001), () => {
               const h = sample.y
