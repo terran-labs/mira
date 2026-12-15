@@ -9,7 +9,7 @@
  *    approach grade `<= 24 deg`) and strict road/caldera/spawn clearances across every carved grid cell.
  *  - Welded 1 to 2 `CavernBranch` side galleries + turnaround pockets inside major hillside caverns and
  *    volcano chambers with unobstructed drive lanes, solid rock roofs, smooth outward Surface Nets meshes
- *    (`rock.agree > 0.995`), and biome-matched interior crystals.
+ *    (`rock.agree > 0.995`), and a few biome-matched mineral finds (#724).
  *  - Preserves `caverns[0]` / Alpine 373048 `#572` carved outlet pilot untouched.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -26,7 +26,7 @@ import {
   CAVERN_REACH, centreline, isBurrow, planDistance, toLocal, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { buildCavernCrystalData } from '../../src/world/terrain/caves/cavernCrystals'
+import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import {
   BURROW_ROAD_CLEARANCE, MAX_BURROW_ENTRY_GRADE,
 } from '../../src/world/terrain/caves/hillsideBurrows'
@@ -228,9 +228,10 @@ describe('#705 Phase 4: Hillside burrows and branching subterranean chambers', (
           ).toBe(true)
         }
 
-        const cry = buildCavernCrystalData(data, c, vol)
-        expect(cry.count, `${planet} ${seed} branched cavern crystals`).toBeGreaterThanOrEqual(4)
-        expect(cry.colors.every(Number.isFinite)).toBe(true)
+        // A few deliberate finds, one more for each branch pocket, never a scatter (#724).
+        const finds = planCaveFinds(data, c, vol)
+        expect(finds.length, `${planet} ${seed} branched cavern finds`).toBeGreaterThanOrEqual(2)
+        expect(finds.length).toBeLessThanOrEqual(FINDS_PER_CAVE.maxChamber)
       }
 
       // Check one hillside burrow mesh + unobstructed drive lane per sampled biome.
@@ -252,8 +253,7 @@ describe('#705 Phase 4: Hillside burrows and branching subterranean chambers', (
             `${planet} ${seed} clear burrow drive lane s=${s}`,
           ).toBe(false)
         }
-        const cry = buildCavernCrystalData(data, burrow, vol)
-        expect(cry.colors.every(Number.isFinite)).toBe(true)
+        expect(planCaveFinds(data, burrow, vol).length).toBeLessThanOrEqual(FINDS_PER_CAVE.burrow)
       }
     }
 

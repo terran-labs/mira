@@ -25,7 +25,7 @@ import {
   isVolcanoChamber, planDistance, toLocal, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { buildCavernCrystalData } from '../../src/world/terrain/caves/cavernCrystals'
+import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import {
   MAX_VOLCANO_ENTRY_GRADE, VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE,
 } from '../../src/world/terrain/caves/volcanoChambers'
@@ -191,7 +191,9 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
         expect(hill.agree, `${planet} ${seed} smooth outward hill normals`).toBeGreaterThan(0.99)
         expect(vol.rock.glow.every(Number.isFinite)).toBe(true)
 
-        // Glowing interior ember-basalt cracks & wall bounce, strictly 0 on exterior hill skin.
+        // Light only from what a driver can see (#724): on a hot world the floor's fissures glow and
+        // the magma pool lights the rock round it, falling to nothing a few metres from it; on a cold
+        // world (Alpine) a chamber has no heat and no glow at all. Never on the hill's skin.
         let maxInteriorGlow = 0
         for (let i = 0; i < vol.rock.glow.length; i++) {
           if (vol.rock.skin[i] >= 0.5) {
@@ -200,7 +202,19 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
             maxInteriorGlow = vol.rock.glow[i]
           }
         }
-        expect(maxInteriorGlow, `${planet} ${seed} interior volcanic glow`).toBeGreaterThan(0.08)
+        if (planet === 'volcanic') expect(maxInteriorGlow, `${planet} ${seed} fissure and pool glow`).toBeGreaterThan(0.08)
+        else expect(maxInteriorGlow, `${planet} ${seed} a cold world's chamber does not glow`).toBe(0)
+        // Wall light (rock well above the floor) only near a magma pool.
+        const mp = c.magmaPool
+        for (let i = 0; i < vol.rock.glow.length; i++) {
+          if (vol.rock.glow[i] === 0 || vol.rock.skin[i] >= 0.5) continue
+          const lx = vol.rock.positions[i * 3], ly = vol.rock.positions[i * 3 + 1], lz = vol.rock.positions[i * 3 + 2]
+          const ls = { s: 0, t: 0 }
+          toLocal(c, lx + c.centreX, lz + c.centreZ, ls)
+          if (ly - floorAt(c, Math.max(0, Math.min(c.length, ls.s))) < 1.5) continue
+          expect(mp, `${planet} ${seed} wall glow without a pool`).toBeDefined()
+          expect(Math.hypot(lx + c.centreX - mp!.x, lz + c.centreZ - mp!.z), `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius + 7.5)
+        }
 
         // Unobstructed vehicle corridor from approach apron through portal into chamber, with solid roof overhead.
         for (let s = -c.apron; s <= c.length - 2; s += 4) {
@@ -221,9 +235,10 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
           `${planet} ${seed} solid volcanic chamber roof`,
         ).toBe(true)
 
-        // Crystal formations anchor strictly inside interior rock without errors.
-        const cry = buildCavernCrystalData(data, c, vol)
-        expect(cry.count, `${planet} ${seed} interior volcanic crystals`).toBeGreaterThanOrEqual(4)
+        // A few mineral finds, never a scatter (#724).
+        const finds = planCaveFinds(data, c, vol)
+        expect(finds.length, `${planet} ${seed} chamber finds`).toBeGreaterThanOrEqual(1)
+        expect(finds.length).toBeLessThanOrEqual(FINDS_PER_CAVE.maxChamber)
         expect(cry.colors.every(Number.isFinite)).toBe(true)
 
         // Non-violence check on active volcanic recessed magma pool: shallow basin + wide dry basalt shelf.

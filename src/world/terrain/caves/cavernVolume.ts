@@ -447,22 +447,22 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
           const bp = 1 - smoothstep(0.65, 1.45, Math.hypot(s - eS, t - eT) / Math.max(1, b.pocketRadius))
           if (bp > chProx) chProx = bp
         }
+        // Light only from what a driver can see (#724): the floor's fissures are thin glowing lines
+        // of their own, the magma pool glows and lights the rock round it, and that light falls off
+        // within a few metres of the pool and up the walls. Nothing glows evenly across a chamber,
+        // and a chamber with no pool has no light on its walls at all.
+        const mp = c.magmaPool
+        const poolLight = mp ? 1 - smoothstep(mp.radius * 0.7, mp.radius + 7, Math.hypot(world.x - mp.x, world.z - mp.z)) : 0
         if (onFloor) {
           const n1 = 1 - Math.abs(noise3(s * 0.21, 0.4, t * 0.21, c.seed + 7051))
           const n2 = 1 - Math.abs(noise3(s * 0.48 + 7, 1.3, t * 0.48 - 5, c.seed + 7059))
           const crack = Math.pow(Math.max(0, n1), 7) * 1.05 + Math.pow(Math.max(0, n2), 9) * 0.55
-          let hearth = 0.18 * chProx
-          if (c.magmaPool) {
-            const mp = c.magmaPool
-            const md = Math.hypot(world.x - mp.x, world.z - mp.z)
-            hearth = Math.max(hearth, 0.72 * (1 - smoothstep(mp.radius * 0.7, mp.radius + 4.5, md)))
-          }
-          vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (0.45 + 0.55 * chProx) + hearth))
-        } else {
+          const hearth = mp ? 0.72 * (1 - smoothstep(mp.radius * 0.7, mp.radius + 4.5, Math.hypot(world.x - mp.x, world.z - mp.z))) : 0
+          vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (0.35 + 0.65 * Math.max(chProx * 0.5, poolLight)) + hearth))
+        } else if (poolLight > 0) {
           const hAbove = Math.max(0, y - floorY)
-          const heightFade = 1 - smoothstep(1.2, maxVaultH, hAbove)
-          const wallBounce = (0.14 + 0.34 * chProx) * (0.36 + 0.64 * heightFade)
-          vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * wallBounce)
+          const heightFade = 1 - smoothstep(0.4, Math.min(5, maxVaultH), hAbove)
+          vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * 0.55 * poolLight * heightFade)
         }
       }
     }
