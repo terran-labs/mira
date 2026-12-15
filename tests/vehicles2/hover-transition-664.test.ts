@@ -328,7 +328,8 @@ describe('Hovercraft continuous ground-to-air transition (#664)', () => {
       vDry.dispose(); hDry.world.free()
     }
 
-    // #565 sub-mode water breach remains untouched (wingsOpen carries momentum through dry hop).
+    // #565 sub-mode water breach keeps sub mode through a dry hop. Its rotation in the air now
+    // comes from the air and the planes (#716, tests/vehicles2/hover-sub-grace-716.test.ts).
     params.set(hoverSubMode.def.id, 1)
     const hSea = harness()
     hSea.terrain.liquidKindAt = () => 'water'
@@ -341,8 +342,8 @@ describe('Hovercraft continuous ground-to-air transition (#664)', () => {
     vSea.body.setAngvel({ x: -0.3, y: 0, z: 0 }, true)
     try {
       hSea.step(vSea, 30)
-      expect(vSea.body.angvel().x).toBeCloseTo(-0.3, 4)
-      expect(vSea.body.userTorque().x).toBe(0)
+      const w = vSea.body.angvel()
+      expect([w.x, w.y, w.z].every(Number.isFinite)).toBe(true)
       expect(vSea.wingsOpen).toBe(true)
     } finally {
       vSea.dispose(); hSea.world.free()

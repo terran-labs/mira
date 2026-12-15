@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { hoverSubMode } from '../../shared/previewParams'
 import { params } from '../../shared/params'
+import { swell } from '../../shared/hoverSubParams'
 import { createHovercraftPilot } from '../../src/bots/pilot/hovercraft'
 import { POD_ARC_S, POD_BREACH_S, POD_BREACH_SPEED, POD_CRUISE_DEPTH, POD_SPRINT_SPEED } from '../../src/bots/play/HoverPodBreach'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
@@ -9,13 +10,15 @@ import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-afterEach(() => { params.set(hoverSubMode.def.id, hoverSubMode.def.default) })
+afterEach(() => { params.set(hoverSubMode.def.id, hoverSubMode.def.default); params.set(swell.def.id, swell.def.default) })
 
 function sea(height: number, pitch = 0, roll = 0) {
   params.set(hoverSubMode.def.id, 1)
   const h = harness()
   h.terrain.liquidKindAt = () => 'water'
   h.terrain.liquidHeightAt = () => 40
+  // Calm water: the rocking swell (#716) has its own test.
+  params.set(swell.def.id, 0)
   const v = new Hovercraft(h.game, h.terrain, new Vector3(0, 40 + height, 0))
   const rotation = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), pitch)
   rotation.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), roll))
@@ -26,19 +29,24 @@ function sea(height: number, pitch = 0, roll = 0) {
 }
 
 describe('hovercraft surface crossing', () => {
-  it('carries angular momentum through a dry hop regardless of the dive input', () => {
-    const h = sea(2, .12)
-    try {
-      h.body.setLinvel({ x: 0, y: 2, z: -14 }, true)
-      h.body.setAngvel({ x: -.3, y: 0, z: 0 }, true)
-      h.v.input.z = 1
-      h.v.input.y = 1
-      h.step(h.v, 36)
-      expect(h.body.angvel().x).toBeCloseTo(-.3, 4)
-      expect(h.body.linvel().z).toBeCloseTo(-14, 4)
-      expect(h.body.userTorque().x).toBe(0)
-      expect(h.v.wingsOpen).toBe(true)
-    } finally { h.dispose() }
+  it('flies a dry hop the same whatever the dive input: ballast and drive need water', () => {
+    // In the air only gravity, the air and the planes act (#716); the tanks and duct do nothing.
+    const hop = (dive: number) => {
+      const h = sea(2, .12)
+      try {
+        h.body.setLinvel({ x: 0, y: 2, z: -14 }, true)
+        h.body.setAngvel({ x: -.3, y: 0, z: 0 }, true)
+        h.v.input.z = dive
+        h.v.input.y = 1
+        h.step(h.v, 36)
+        expect(h.v.wingsOpen).toBe(true)
+        const w = h.body.angvel(), l = h.body.linvel()
+        return [w.x, w.y, w.z, l.x, l.y, l.z]
+      } finally { h.dispose() }
+    }
+    const rise = hop(1), dive = hop(-1)
+    expect(rise.every(Number.isFinite)).toBe(true)
+    for (let i = 0; i < rise.length; i++) expect(rise[i]).toBeCloseTo(dive[i], 4)
   })
 
   it('loads the stern and pitches forward on a shallow nose-up exit', () => {
@@ -61,32 +69,21 @@ describe('hovercraft surface crossing', () => {
     } finally { h.dispose() }
   })
 
-  it('gives pure vertical heave at rest and opposite pitch trim authority while moving', () => {
+  it('heaves straight up or down at rest as the tanks fill', () => {
+    // Pitch under way follows the path (tests/vehicles2/hover-sub-grace-716.test.ts).
     const atRest = (trim: number) => {
       const h = sea(-3)
       try {
         h.v.input.z = trim
-        h.step(h.v)
-        return { fy: h.body.userForce().y, tx: h.body.userTorque().x }
+        h.step(h.v, 75)
+        return { vy: h.body.linvel().y, pitchRate: Math.abs(h.body.angvel().x) }
       } finally { h.dispose() }
     }
     const upRest = atRest(1), downRest = atRest(-1)
-    expect(upRest.fy).toBeGreaterThan(0)
-    expect(downRest.fy).toBeLessThan(0)
-    expect(Math.abs(upRest.tx)).toBeLessThan(1)
-    expect(Math.abs(downRest.tx)).toBeLessThan(1)
-
-    const moving = (trim: number) => {
-      const h = sea(-3)
-      try {
-        h.body.setLinvel({ x: 0, y: 0, z: -12 }, true)
-        h.v.input.z = trim
-        h.step(h.v)
-        return h.body.userTorque().x
-      } finally { h.dispose() }
-    }
-    expect(moving(1)).toBeGreaterThan(0)
-    expect(moving(-1)).toBeLessThan(0)
+    expect(upRest.vy).toBeGreaterThan(.3)
+    expect(downRest.vy).toBeLessThan(-.3)
+    expect(upRest.pitchRate).toBeLessThan(.2)
+    expect(downRest.pitchRate).toBeLessThan(.2)
   })
 
   it('lets a bot sprint, breach and return to depth control using its real pilot', () => {
