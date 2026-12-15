@@ -27,9 +27,10 @@ import {
   type SpaceBaseArchetypeId,
   type SpaceBasePlan,
   archRng,
-  buildArcRampPoints,
   buildLandingArcRampPoints,
   buildStraightRampPoints,
+  arcAvoids,
+  findClearSpot,
   isClearOfDrivables,
   paletteForLook,
   range,
@@ -82,10 +83,17 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   primitives.push({
     kind: 'deck', x: 0, y: 0.35, z: 0, radius: plazaR, sides: 24, thickness: 0.7, glowRim: true,
   })
-  const rampJoinA0 = baseYaw + 0.35 + chirality * Math.PI * 0.52
-  const rampJoinA1 = baseYaw + Math.PI + 0.35 + chirality * Math.PI * 0.52
+  // Ramp landings sit 0.56 rad round from the jump and the wing skybridge whichever the chirality;
+  // a fixed +0.35 put one of them within 0.3 rad of the wing bridge's root on mirrored seeds (#542).
+  const rampJoinA0 = baseYaw + chirality * (Math.PI * 0.52 + 0.5)
+  const rampJoinA1 = rampJoinA0 + Math.PI
   const jumpA = baseYaw + Math.PI * 0.5
   const wingA = baseYaw - Math.PI * 0.5
+  // Each ramp sweeps whichever way keeps it clear of the jump and the wing skybridge: on some seeds
+  // the usual way passed beneath the jump kicker with under half a metre to spare (#542).
+  const rampArc = Math.PI * 0.60
+  const rampSweep = [rampJoinA0, rampJoinA1].map(aEnd =>
+    arcAvoids(aEnd - chirality * rampArc, aEnd, [jumpA, wingA], 0.5) ? -chirality : chirality)
   primitives.push({
     kind: 'deck',
     x: 0, y: upperY, z: 0,
@@ -93,8 +101,8 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     sides: 28, thickness: 1.15, columns: archCount * 2, glowRim: true,
     guardRails: true, railHeight: 1.05,
     railOpenings: [
-      { angle: rampJoinA0 - chirality * 0.06, halfArc: 0.34 },
-      { angle: rampJoinA1 - chirality * 0.06, halfArc: 0.34 },
+      { angle: rampJoinA0 + rampSweep[0] * 0.06, halfArc: 0.34 },
+      { angle: rampJoinA1 + rampSweep[1] * 0.06, halfArc: 0.34 },
       { angle: jumpA, halfArc: 0.24 },
       { angle: wingA, halfArc: 0.24 },
     ],
@@ -121,11 +129,10 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   }
 
   // Twin sweeping outer ribbon ramps climbing outside the upper ring deck before landing flush (#552).
-  const rampArc = Math.PI * 0.60
   const rampR = upperOuterR + 6.0
   for (let i = 0; i < 2; i++) {
     const aEnd = i === 0 ? rampJoinA0 : rampJoinA1
-    const aStart = aEnd - chirality * rampArc
+    const aStart = aEnd + rampSweep[i] * rampArc
     primitives.push({
       kind: 'ramp',
       points: buildLandingArcRampPoints({
@@ -205,9 +212,9 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   const subA = wingA + chirality * 0.72
   const subDomeR = range(next, 5.8, 7.0)
   const subDist = upperOuterR + 15.5
-  const subX = Math.cos(subA) * subDist
-  const subZ = Math.sin(subA) * subDist
-  if (isClearOfDrivables(subX, subZ, subDomeR + 4.0, primitives)) {
+  const subSpot = findClearSpot(0, 0, subA, subDist, subDomeR + 4.0, primitives)
+  if (subSpot) {
+    const subX = subSpot.x, subZ = subSpot.z
     primitives.push({
       kind: 'plinth', x: subX, y: 0.45, z: subZ,
       topRadius: subDomeR + 2.6, bottomRadius: subDomeR + 6.8, depth: 8.5, sides: 16,
@@ -358,20 +365,29 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
   for (let i = 0; i < rampCount; i++) {
     const aJoin = rampAngles[i]
     const joinY = loopY + Math.sin(aJoin * 2) * 1.05
-    const aStart = aJoin - 0.96
+    // Sweep the climb away from both satellite skybridges: a ramp arcing round beneath a bridge
+    // left the Leviathan no headroom and stopped every vehicle under it (#542). The arc may come no
+    // closer than 0.5 rad to a satellite's bearing (its deck, bridge and the ramp's own width).
+    const aStart = arcAvoids(aJoin - 0.96, aJoin, satAngles, 0.5) ? aJoin - 0.96 : aJoin + 0.96
+    // The level landing lies across the overpass, so it follows the overpass's own wave there;
+    // held flat at the join height it stood up to 0.3 m proud of the loop beside it, a ledge
+    // across the overpass lane (#542).
+    const climb = buildLandingArcRampPoints({
+      cx: 0, cz: 0,
+      rStart: loopR + 17.5,
+      rClear: loopR + 7.2,
+      rLand: loopR + 1.2,
+      yStart: 0.15,
+      yEnd: joinY + 0.02,
+      aStart,
+      aEnd: aJoin,
+      steps: 18,
+    })
+    const landed = climb.map(([x, y, z]): [number, number, number] =>
+      y >= joinY + 0.02 - 1e-6 ? [x, loopY + Math.sin(Math.atan2(z, x) * 2) * 1.05 + 0.02, z] : [x, y, z])
     primitives.push({
       kind: 'ramp',
-      points: buildLandingArcRampPoints({
-        cx: 0, cz: 0,
-        rStart: loopR + 17.5,
-        rClear: loopR + 7.2,
-        rLand: loopR + 1.2,
-        yStart: 0.15,
-        yEnd: joinY + 0.02,
-        aStart,
-        aEnd: aJoin,
-        steps: 18,
-      }),
+      points: landed,
       halfWidth: 4.6,
       thickness: 0.9,
       curbHeight: 0.38,
@@ -502,16 +518,29 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
   const spiralEndR = deckTopR - 1.0
   const spiralEndA = baseYaw + chirality * totalTurns * Math.PI * 2
   const spiralRailGaps: RailGap[] = []
+  // The climb stays outside the top deck's rim (its own width and a margin clear of it) and levels
+  // out before sweeping in onto the deck. Spiralling straight in, it climbed its last turn beneath
+  // the deck's edge, and the Leviathan's flank met the slab (#542).
+  const rClear = deckTopR + 4.8 + 1.8
+  const LAND = 0.84
+  const spiralAt = (u: number): { r: number; y: number; a: number } => {
+    const a = baseYaw + chirality * totalTurns * Math.PI * 2 * u
+    if (u <= LAND) {
+      const v = u / LAND
+      const smooth = v * v * (3 - 2 * v)
+      return { a, y: 0.15 + (totalRise + 0.02 - 0.15) * (v * 0.72 + smooth * 0.28), r: spiralStartR + (rClear - spiralStartR) * v }
+    }
+    const v = (u - LAND) / (1 - LAND)
+    return { a, y: totalRise + 0.02, r: rClear + (spiralEndR - rClear) * v * v * (3 - 2 * v) }
+  }
 
   // Precompute intermediate tier branch gaps along the outer spiral rim.
   const tierInfos: { t: number; y: number; a: number; rAtT: number; deckR: number }[] = []
   for (let t = 1; t <= tierCount; t++) {
-    const u = t / tierCount
-    const smooth = u * u * (3 - 2 * u)
-    const yBlend = u * 0.72 + smooth * 0.28
-    const y = t === tierCount ? totalRise : 0.15 + (totalRise + 0.02 - 0.15) * yBlend
-    const a = baseYaw + chirality * (t * 0.78) * Math.PI * 2
-    const rAtT = spiralStartR + (spiralEndR - spiralStartR) * u
+    const at = spiralAt(t / tierCount)
+    const y = t === tierCount ? totalRise : at.y
+    const a = at.a
+    const rAtT = at.r
     const deckR = t === tierCount ? deckTopR : range(next, 10.8, 12.2)
     tierInfos.push({ t, y, a, rAtT, deckR })
     if (t < tierCount) {
@@ -531,15 +560,9 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
 
   primitives.push({
     kind: 'ramp',
-    points: buildArcRampPoints({
-      cx: 0, cz: 0,
-      rStart: spiralStartR,
-      rEnd: spiralEndR,
-      yStart: 0.15,
-      yEnd: totalRise + 0.02,
-      aStart: baseYaw,
-      aEnd: spiralEndA,
-      steps: spiralSteps,
+    points: Array.from({ length: spiralSteps + 1 }, (_, i): [number, number, number] => {
+      const { r, y, a } = spiralAt(i / spiralSteps)
+      return [Math.cos(a) * r, y, Math.sin(a) * r]
     }),
     halfWidth: 4.8,
     thickness: 1.0,
@@ -662,10 +685,10 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
   const groundBioA = baseYaw + Math.PI * 0.95
   const groundBioR = range(next, 6.4, 7.8)
   const groundBioDist = spiralR + 16.5
-  const gbx = Math.cos(groundBioA) * groundBioDist
-  const gbz = Math.sin(groundBioA) * groundBioDist
-  if (isClearOfDrivables(gbx, gbz, groundBioR + 4.0, primitives)) {
-    maxExtent = Math.max(maxExtent, groundBioDist + groundBioR + 5)
+  const gbSpot = findClearSpot(0, 0, groundBioA, groundBioDist, groundBioR + 4.0, primitives)
+  if (gbSpot) {
+    const gbx = gbSpot.x, gbz = gbSpot.z
+    maxExtent = Math.max(maxExtent, Math.hypot(gbx, gbz) + groundBioR + 5)
     primitives.push({
       kind: 'plinth', x: gbx, y: 0.4, z: gbz,
       topRadius: groundBioR + 2.8, bottomRadius: groundBioR + 7.2, depth: 8.5, sides: 16,
@@ -769,7 +792,8 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   const [bridgeGapX, , bridgeGapZ] = toW(flankSide * (halfW * 0.96), 0, bridgeZ)
   const roomRailGaps: RailGap[] = [
     { x: bridgeGapX, z: bridgeGapZ, radius: 6.4 },
-    ...([-1, 1] as const).map((side) => {
+    // Only the far side's ramp lands on the roof; the flank side's ramp joins the skybridge (below).
+    ...([-flankSide] as const).map((side) => {
       const [gx, , gz] = toW(side * (halfW * 0.96), 0, rampLandZ)
       return { x: gx, z: gz, radius: 7.2 }
     }),
@@ -807,9 +831,26 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
     })
   }
 
-  // Twin sweeping exterior ramps climbing cleanly outside the hangar walls, clearing under the skybridge
-  // with > 5 m headroom, then turning smoothly inward at exact `roofY + 0.02` onto the flat roof terrace!
+  // Twin sweeping exterior ramps climbing outside the hangar walls. The far side's turns inward at
+  // `roofY + 0.02` onto the flat roof terrace. The flank side's cannot: the skybridge crosses its
+  // path, and climbing beneath it left about 3.5 m of headroom, which stopped the Leviathan (#542).
+  // It climbs from the other end of the hall instead and arrives level onto the skybridge's side.
   for (const side of [-1, 1]) {
+    if (side === flankSide) {
+      const zA = length * 0.5 + 30
+      const zB = bridgeZ + 4.6
+      const pts: [number, number, number][] = []
+      for (let i = 0; i <= 18; i++) {
+        const u = i / 18
+        const smooth = u * u * (3 - 2 * u)
+        pts.push(toW(side * (halfW + 10.5), 0.15 + (roofY + 0.015 - 0.15) * smooth, zA + (zB - zA) * u))
+      }
+      primitives.push({
+        kind: 'ramp', points: pts, halfWidth: 4.7, thickness: 0.95, curbHeight: 0.4,
+        supportEvery: 4, glowRails: true, guardRails: true,
+      })
+      continue
+    }
     const rampPts: [number, number, number][] = []
     const zStart = -length * 0.5 - 16.0
     const zTurnStart = rampLandZ - 8.0

@@ -26,6 +26,7 @@ import {
   archRng,
   buildLandingArcRampPoints,
   buildStraightRampPoints,
+  findClearSpot,
   isClearOfDrivables,
   range,
   rangeInt,
@@ -506,7 +507,12 @@ function buildOasisColonnadeBridge(seed: number, palette: ArchPalette): SpaceBas
       if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 3.5, primitives)) {
         ;[mx, , mz] = toW(sx * (spanHalf + 24.0), 0.3, sz * 26.0)
       }
-      if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 2.5, primitives)) continue
+      if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 2.5, primitives)) {
+        // Still in a route: search round for the nearest clear spot rather than dropping it (#542).
+        const spot = findClearSpot(0, 0, Math.atan2(mz, mx), Math.hypot(mx, mz), baseR * 1.5 + 2.5, primitives)
+        if (!spot) continue
+        mx = spot.x; mz = spot.z
+      }
       primitives.push({
         kind: 'minaret',
         x: mx, y: 0.3, z: mz,
@@ -619,7 +625,7 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     railOpenings: [
       { angle: bioA0, halfArc: 0.30 },
       { angle: bioA1, halfArc: 0.30 },
-      { angle: rampEndA - chirality * 0.06, halfArc: 0.38 },
+      { angle: rampEndA + chirality * 0.06, halfArc: 0.38 },
     ],
   })
 
@@ -697,7 +703,10 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
   }
 
   // Sweeping spiraling sandstone-and-gold ramp climbing outside the star-ring before landing flush at upperY (#552)
-  const rampStartA = rampEndA - chirality * Math.PI * 0.72
+  // The climb sweeps round the back of the ring, away from both biosphere skybridges: sweeping
+  // towards baseYaw it passed beneath one with under 3 m of headroom and stopped every vehicle
+  // (#542). From 0.82 pi to 1.37 pi it stays 0.4 rad clear of the far bridge and its deck.
+  const rampStartA = rampEndA + chirality * Math.PI * 0.55
   primitives.push({
     kind: 'ramp',
     points: buildLandingArcRampPoints({
@@ -733,7 +742,12 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
       mx = Math.cos(a) * mr
       mz = Math.sin(a) * mr
     }
-    if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 2.5, primitives)) continue
+    if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 2.5, primitives)) {
+      // Still in a route: search round for the nearest clear spot rather than dropping it (#542).
+      const spot = findClearSpot(0, 0, a, mr, baseR * 1.5 + 2.5, primitives)
+      if (!spot) continue
+      mx = spot.x; mz = spot.z
+    }
     primitives.push({
       kind: 'minaret',
       x: mx,

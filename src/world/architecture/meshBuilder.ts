@@ -14,6 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { routeLanes, standsInLane, withRouteRailGaps, type RouteLane } from './routeJoins'
 import {
   LEVIATHAN_ENVELOPE,
   type ArchMaterialRole,
@@ -130,6 +131,8 @@ class MeshCollector {
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
   readonly biosphereDomes: BiosphereDomeAnchor[] = []
+  /** Every drivable route of the plan being built; supports never stand in one (#542). */
+  lanes: readonly RouteLane[] = []
 
   constructor(private readonly buildCollider = true) {}
 
@@ -174,6 +177,8 @@ class MeshCollector {
   }
 
   addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false): void {
+    // A quad with a held (shared) corner is one triangle; skip the empty one.
+    if (a === b || b === c || a === c) return
     const p = this.pos[role], id = this.idx[role]
     const base = p.length / 3
     p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
@@ -473,6 +478,7 @@ function emitDeck(
     for (let i = 0; i < d.columns; i++) {
       const a = yaw + ((i + 0.5) / d.columns) * Math.PI * 2
       const cx = x + Math.cos(a) * colR, cz = z + Math.sin(a) * colR
+      if (standsInLane(m.lanes, cx, cz, 1.85, yBot)) continue
       const colBot = footingBottomY(cx, cz, -6.0, localGroundY)
       m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
       if (lod === 0) {
@@ -516,6 +522,22 @@ function emitRibbon(
     const len = Math.hypot(dx, dz) || 1
     rightVecs.push([-dz / len, dx / len])
   }
+  // Top edges for the drivable surface. Where a route bends tighter than its own half width (a
+  // ramp sweeping in onto a deck), the inside edge would step backwards and fold the surface over
+  // itself, leaving downward-facing slivers. Such an edge point holds at the previous one instead.
+  const edgeL: V3[] = [], edgeR: V3[] = []
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], r = rightVecs[i]
+    let l: V3 = [p[0] - r[0] * halfWidth, p[1], p[2] - r[1] * halfWidth]
+    let rr: V3 = [p[0] + r[0] * halfWidth, p[1], p[2] + r[1] * halfWidth]
+    if (i > 0 && !closed) {
+      const q = pts[i - 1], dx = p[0] - q[0], dz = p[2] - q[2]
+      const ahead = (a: V3, b: V3) => (a[0] - b[0]) * dx + (a[2] - b[2]) * dz > 0
+      if (!ahead(l, edgeL[i - 1])) l = edgeL[i - 1]
+      if (!ahead(rr, edgeR[i - 1])) rr = edgeR[i - 1]
+    }
+    edgeL.push(l); edgeR.push(rr)
+  }
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % n
     const p0 = pts[i], p1 = pts[j]
@@ -540,7 +562,7 @@ function emitRibbon(
     const lB1: V3 = [p1[0] - r1[0] * subW, botY1, p1[2] - r1[1] * subW]
     const rB1: V3 = [p1[0] + r1[0] * subW, botY1, p1[2] + r1[1] * subW]
 
-    m.addQuad('deck', lT0, rT0, rT1, lT1, true)
+    m.addQuad('deck', edgeL[i], edgeR[i], edgeR[j], edgeL[j], true)
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
@@ -599,7 +621,7 @@ function emitRibbon(
       }
     }
 
-    if (supportEvery > 0 && i > 0 && i % supportEvery === 0 && p0[1] > 1.8) {
+    if (supportEvery > 0 && i > 0 && i % supportEvery === 0 && p0[1] > 1.8 && !standsInLane(m.lanes, p0[0], p0[2], 1.32, p0[1] - thickness)) {
       const supSides = lod === 0 ? 12 : lod === 1 ? 8 : lod === 2 ? 6 : 5
       const supBot = footingBottomY(p0[0], p0[2], -6.0, localGroundY)
       m.addCylinder('shell', p0[0], supBot, p0[2], 1.15, 0.85, p0[1] - thickness - supBot + 0.05, supSides, true)
@@ -734,7 +756,7 @@ function emitSkybridge(
   emitRibbon(
     m, pts, s.halfWidth, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
-    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY,
+    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY, s.railGaps,
   )
 }
 
@@ -1851,7 +1873,10 @@ export function buildSpaceBaseGeometry(
   localGroundY?: (lx: number, lz: number) => number,
 ): BuiltSpaceBase {
   const m = new MeshCollector(buildCollider)
-  for (const prim of plan.primitives) {
+  // Rails open wherever one route runs onto another at its own height (#542).
+  const joined = withRouteRailGaps(plan)
+  m.lanes = routeLanes(joined)
+  for (const prim of joined.primitives) {
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break

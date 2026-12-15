@@ -109,8 +109,10 @@ export function buildArrivalCourtPlan(
     kind: 'arch', x: westX, y: deckY, z: westZ,
     yaw: -Math.PI * 0.25, halfSpan: 8.6, height: 11.5, thickness: 1.45, sweep: 4.0, glowSpine: true,
   })
+  // The spire stands just outside the west deck's rim on the same bearing; inside it, it rose
+  // through the deck's driving surface (#542).
   primitives.push({
-    kind: 'spire', x: westX - 8.5, y: 0, z: westZ - 6.5,
+    kind: 'spire', x: westX - 12.7, y: 0, z: westZ - 9.7,
     baseRadius: 1.9, height: 26, fins: 3, haloRings: 4,
   })
 

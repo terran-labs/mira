@@ -287,6 +287,8 @@ export interface SkybridgeSpec {
   readonly guardRails?: boolean
   readonly railHeight?: number
   readonly glowRails?: boolean
+  /** XZ circular zones where the bridge's rails open for a route that joins it (routeJoins.ts). */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Enclosed drive-through hangar/atrium room with open arched portals and optional skylight oculus. */
@@ -718,7 +720,45 @@ export function isClearOfDrivables(
     } else if (p.kind === 'skybridge') {
       const minD = p.halfWidth + clearance
       if (pointToSegmentDist2D(x, z, p.from[0], p.from[2], p.to[0], p.to[2]) < minD) return false
+    } else if (p.kind === 'deck' && p.y > 1.5) {
+      // An elevated deck stands on columns and carries its own routes; nothing is built beneath it.
+      const d = Math.hypot(x - p.x, z - p.z)
+      if (d < p.radius + clearance && d > (p.innerRadius ?? 0) - clearance) return false
     }
   }
   return true
+}
+
+/**
+ * True when an arc of bearings from `from` to `to` keeps at least `margin` rad from every bearing in
+ * `avoid`. Ramps that sweep round a deck use it to climb away from the bridges and jumps that leave
+ * the same deck, instead of passing beneath them with no headroom (#542).
+ */
+export function arcAvoids(from: number, to: number, avoid: readonly number[], margin: number): boolean {
+  const steps = Math.max(4, Math.ceil(Math.abs(to - from) / 0.05))
+  for (let k = 0; k <= steps; k++) {
+    const a = from + (to - from) * (k / steps)
+    for (const b of avoid) if (Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < margin) return false
+  }
+  return true
+}
+
+/**
+ * The nearest clear spot for a ground structure of the given clearance, searching round a circle
+ * about (cx, cz) from the intended bearing a0, then one ring further out. Returns null when none
+ * is clear. Used for companion domes, so a route in the way moves them instead of removing them (#542).
+ */
+export function findClearSpot(
+  cx: number, cz: number, a0: number, dist: number, clearance: number, primitives: readonly ArchPrimitive[],
+): { x: number; z: number } | null {
+  for (const d of [dist, dist + 6, dist + 12]) {
+    for (let k = 0; k <= 26; k++) {
+      for (const sign of k === 0 ? [1] : [1, -1]) {
+        const a = a0 + sign * k * 0.12
+        const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d
+        if (isClearOfDrivables(x, z, clearance, primitives)) return { x, z }
+      }
+    }
+  }
+  return null
 }

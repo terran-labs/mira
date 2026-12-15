@@ -203,122 +203,17 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
     }
   })
 
-  it('lets Buggy drive from Pavilion Hangar exterior ramp onto the roof terrace and across the flanking skybridge', () => {
+  // Driving these routes, with steering, for every vehicle is space-base-drive-542.test.ts.
+  it('lands the Pavilion Hangar ramps and skybridge level with the roof terrace', () => {
     const plan = generateBaseArchetype('pavilion-hangar', 42)
     const room = plan.primitives.find((p): p is RoomSpec => p.kind === 'room')!
-    const ramp = plan.primitives.find((p): p is RampSpec => p.kind === 'ramp')!
     const bridge = plan.primitives.find((p): p is SkybridgeSpec => p.kind === 'skybridge')!
     const roofY = room.y + room.ceilingHeight + 1.0
-
-    // Ramp tip elevation matches actual hangar roof top (no 40 cm vertical step!).
-    const tip = ramp.points[ramp.points.length - 1]
-    expect(Math.abs(tip[1] - roofY)).toBeLessThan(0.12)
+    // Every ramp tip, on the roof or on the skybridge, is level with the roof (no 40 cm step).
+    for (const ramp of plan.primitives.filter((p): p is RampSpec => p.kind === 'ramp')) {
+      expect(Math.abs(ramp.points[ramp.points.length - 1][1] - roofY)).toBeLessThan(0.12)
+    }
     expect(Math.abs(bridge.from[1] - roofY)).toBeLessThan(0.12)
-    expect((room.railGaps ?? []).length).toBeGreaterThanOrEqual(3)
-
-    // Drive from inside the hangar roof straight out onto the flanking biosphere skybridge!
-    const dx = bridge.to[0] - bridge.from[0]
-    const dz = bridge.to[2] - bridge.from[2]
-    const blen = Math.hypot(dx, dz) || 1
-    const ux = dx / blen, uz = dz / blen
-    const startX = bridge.from[0] - ux * 5.0
-    const startZ = bridge.from[2] - uz * 5.0
-    const heading = Math.atan2(-ux, -uz)
-    const { h, v, input, col } = spawnOnBase(
-      plan,
-      (hh, pos, head) => new MiraBuggy(hh.game, hh.terrain, pos, head),
-      new THREE.Vector3(startX, roofY + 1.3, startZ),
-      heading,
-    )
-    try {
-      h.step(v, 70)
-      input.state.y = 0.65
-      const midX = (bridge.from[0] + bridge.to[0]) * 0.5
-      const midZ = (bridge.from[2] + bridge.to[2]) * 0.5
-      let reachedBridge = false
-      for (let step = 0; step < 200; step++) {
-        h.step(v, 1)
-        const tr = v.body.translation()
-        if (Math.hypot(tr.x - midX, tr.z - midZ) < 4.5 && tr.y > roofY) {
-          reachedBridge = true
-          break
-        }
-      }
-      expect(reachedBridge, 'Buggy exits Pavilion Hangar roof cleanly onto flanking skybridge').toBe(true)
-    } finally {
-      v.dispose()
-      h.world.removeCollider(col, false)
-    }
-  })
-
-  it('lets Omega drive onto the Spiral Skydeck top deck and across its tier-1 biosphere skybridge without rail collisions', () => {
-    const plan = generateBaseArchetype('spiral-skydeck', 42)
-    const spiral = plan.primitives.find((p): p is RampSpec => p.kind === 'ramp' && p.points.length > 20)!
-    const bridges = plan.primitives.filter((p): p is SkybridgeSpec => p.kind === 'skybridge')
-    expect((spiral.railGaps ?? []).length).toBeGreaterThanOrEqual(2)
-    expect(bridges.length).toBeGreaterThanOrEqual(2)
-
-    // 1. Climb the upper spiral onto the top sky-deck cleanly.
-    const startIdx = spiral.points.length - 6
-    const p0 = spiral.points[startIdx]
-    const p1 = spiral.points[startIdx + 1]
-    const tip = spiral.points[spiral.points.length - 1]
-    const heading = Math.atan2(-(p1[0] - p0[0]), -(p1[2] - p0[2]))
-    const run1 = spawnOnBase(
-      plan,
-      (hh, pos, head) => new Omega(hh.game, hh.terrain, pos, head, 0),
-      new THREE.Vector3(p0[0], p0[1] + 1.6, p0[2]),
-      heading,
-    )
-    try {
-      run1.h.step(run1.v, 70)
-      run1.input.state.y = 0.6
-      let reachedTop = false
-      for (let step = 0; step < 220; step++) {
-        run1.h.step(run1.v, 1)
-        const tr = run1.v.body.translation()
-        if (Math.hypot(tr.x - tip[0], tr.z - tip[2]) < 7.0 && tr.y > tip[1] + 0.3) {
-          reachedTop = true
-          break
-        }
-      }
-      expect(reachedTop, 'Omega drives cleanly off Spiral Skydeck spiral ramp onto top deck').toBe(true)
-    } finally {
-      run1.v.dispose()
-      run1.h.world.removeCollider(run1.col, false)
-    }
-
-    // 2. Drive from tier-1 overlook deck cleanly onto the Biosphere Annex skybridge.
-    const annexBridge = bridges[bridges.length - 1]
-    const dx = annexBridge.to[0] - annexBridge.from[0]
-    const dz = annexBridge.to[2] - annexBridge.from[2]
-    const blen = Math.hypot(dx, dz) || 1
-    const ux = dx / blen, uz = dz / blen
-    const run2 = spawnOnBase(
-      plan,
-      (hh, pos, head) => new Omega(hh.game, hh.terrain, pos, head, 0),
-      new THREE.Vector3(annexBridge.from[0] - ux * 4.5, annexBridge.from[1] + 1.6, annexBridge.from[2] - uz * 4.5),
-      Math.atan2(-ux, -uz),
-    )
-    try {
-      run2.h.step(run2.v, 70)
-      run2.input.state.y = 0.6
-      const midX = (annexBridge.from[0] + annexBridge.to[0]) * 0.5
-      const midZ = (annexBridge.from[2] + annexBridge.to[2]) * 0.5
-      let crossedAnnex = false
-      for (let step = 0; step < 200; step++) {
-        run2.h.step(run2.v, 1)
-        const tr = run2.v.body.translation()
-        if (Math.hypot(tr.x - midX, tr.z - midZ) < 4.5 && tr.y > annexBridge.from[1] + 0.3) {
-          crossedAnnex = true
-          break
-        }
-      }
-      expect(crossedAnnex, 'Omega crosses Spiral Skydeck tier-1 annex skybridge cleanly').toBe(true)
-    } finally {
-      run2.v.dispose()
-      run2.h.world.removeCollider(run2.col, false)
-    }
   })
 
   it('lets Buggy roll onto ground plazas without a curb snag and drive across the Desert oasis pool without trapping', () => {

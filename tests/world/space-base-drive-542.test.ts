@@ -34,7 +34,13 @@ const VEHICLES: readonly [VehicleKind, number, string][] = [
 ]
 /** Earth, Mars and the Moon: a base may stand on any world. */
 const GRAVITIES = (process.env.BASE_GRAVITIES ?? '9.81').split(',').map(Number)
+/**
+ * A careful driver's pace at Earth gravity. Grip scales with gravity, so on the Moon the same bend
+ * holds at about 40 % of the speed; the driver slows by the square root of the gravity ratio, as a
+ * player does, and never below a walking 2.5 m/s.
+ */
 const PACE = 6
+const paceAt = (g: number) => Math.max(2.5, PACE * Math.sqrt(g / 9.81))
 const ARRIVE = 3
 
 /** The Leviathan's body from its drawn shape, as the cave lane test measures it. */
@@ -45,10 +51,16 @@ const CABIN_HALF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[0])) + 0.
 const ROOF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[1])) + LEVIATHAN_DRAWING_GROUND + 0.3
 const UNDER = 0.45
 
+/** Seeds to build each design from; the blocking run uses one, wider sweeps set BASE_SEEDS. */
+const SEEDS = (process.env.BASE_SEEDS ?? '42').split(',').map(Number)
+
 function designs(): { id: string; plan: SpaceBasePlan }[] {
   const out: { id: string; plan: SpaceBasePlan }[] = []
-  for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS]) out.push({ id, plan: generateWorldSpaceBase(id, 1, 42) })
-  out.push({ id: 'arrival-court', plan: buildArrivalCourtPlan(2, 42, () => 0) })
+  for (const seed of SEEDS) {
+    const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
+    for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS]) out.push({ id: id + tag, plan: generateWorldSpaceBase(id, 1, seed) })
+    out.push({ id: 'arrival-court' + tag, plan: buildArrivalCourtPlan(2, seed, () => 0) })
+  }
   return out
 }
 
@@ -75,7 +87,15 @@ function routes(plan: SpaceBasePlan): Route[] {
       if (p.openTip) out.push({ label: `ramp ${i} (jump)`, points: pts })
       else add(`ramp ${i}`, pts)
     }
-    else if (p.kind === 'skybridge') add(`skybridge ${i}`, [[p.from[0], p.from[1], p.from[2]], [p.to[0], p.to[1], p.to[2]]])
+    else if (p.kind === 'skybridge') {
+      // The drawn bridge arches 0.45 m up at mid-span (emitSkybridge); the route follows it.
+      const pts: P[] = []
+      for (let k = 0; k <= 16; k++) {
+        const t = k / 16
+        pts.push([p.from[0] + (p.to[0] - p.from[0]) * t, p.from[1] + (p.to[1] - p.from[1]) * t + Math.sin(t * Math.PI) * 0.45, p.from[2] + (p.to[2] - p.from[2]) * t])
+      }
+      add(`skybridge ${i}`, pts)
+    }
     else if (p.kind === 'overpass') add(`overpass ${i}`, p.points.map(q => [q[0], q[1], q[2]] as P))
     else if (p.kind === 'room') {
       const dx = Math.sin(p.yaw), dz = Math.cos(p.yaw), h = p.length / 2 + 4
@@ -125,14 +145,22 @@ describe('every vehicle drives every route of every space base (#542)', () => {
           const pts = resample(r.points, 1)
           for (let i = 0; i + 1 < pts.length; i++) {
             const a = pts[i], b = pts[i + 1]
+            // The box rests on the surface as a rigid vehicle does: pitched to the slope across its
+            // own length (the route held level beyond its ends, as the ground or deck it meets) and
+            // raised until it clears every surface point beneath it. A ramp passing under a bridge
+            // is judged by the roof a climbing vehicle really has.
+            const n = Math.round(HALF_L)
+            const yAt = (k: number) => pts[Math.max(0, Math.min(pts.length - 1, k))][1]
+            const slope = (yAt(i + n) - yAt(i - n)) / (2 * n)
+            let base = -Infinity
+            for (let k = -n; k <= n; k++) base = Math.max(base, yAt(i + k) - k * slope)
             const yaw = Math.atan2(b[0] - a[0], b[2] - a[2])
-            const rot = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
-            const pitch = Math.atan2(b[1] - a[1], Math.hypot(b[0] - a[0], b[2] - a[2]))
-            // On a slope the box rides higher at its ends; allow for that rise along its half length.
-            const lift = Math.abs(Math.tan(pitch)) * HALF_L
-            const y = Math.max(a[1], b[1]) + lift
-            const hit = h.world.intersectionWithShape({ x: a[0], y: y + (SHOULDER + UNDER) / 2, z: a[2] }, rot, body, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
-              || h.world.intersectionWithShape({ x: a[0], y: y + (ROOF + SHOULDER) / 2, z: a[2] }, rot, cabin, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+            const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.atan(slope), yaw, 0, 'YXZ'))
+            const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+            const rot = { x: q.x, y: q.y, z: q.z, w: q.w }
+            const at = (h0: number) => ({ x: a[0] + up.x * h0, y: base + up.y * h0, z: a[2] + up.z * h0 })
+            const hit = h.world.intersectionWithShape(at((SHOULDER + UNDER) / 2), rot, body, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+              || h.world.intersectionWithShape(at((ROOF + SHOULDER) / 2), rot, cabin, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
             if (hit) { faults.push(`${r.label}: something in the lane at (${a[0].toFixed(0)}, ${a[1].toFixed(1)}, ${a[2].toFixed(0)})`); break }
           }
         }
@@ -170,18 +198,25 @@ function drive(built: ReturnType<typeof buildSpaceBaseGeometry>, r: Route, kind:
   v.teleport(new THREE.Vector3(p0[0], p0[1] + 1.6, p0[2]), Math.atan2(p1[0] - p0[0], p1[2] - p0[2]) - Math.atan2(f0.x, f0.z))
   h.step(v, 50)
   let idx = 0, still = 0, result: string | null = 'ran out of time'
-  for (let i = 0; i < 60 * 50; i++) {
+  // Time enough to cover the route three times over at the driver's pace, and never under a minute.
+  const budget = Math.max(60, (3 * path.length) / paceAt(gravity)) * 50
+  for (let i = 0; i < budget; i++) {
     const p = v.body.translation()
     while (idx < path.length - 1 && Math.hypot(path[idx][0] - p.x, path[idx][2] - p.z) < 5) idx++
     const end = path[path.length - 1]
     if (Math.hypot(end[0] - p.x, end[2] - p.z) < ARRIVE && Math.abs(p.y - end[1]) < 3) { result = null; break }
     if (r.label.endsWith('(jump)') && idx >= path.length - 2) { result = null; break }
-    // Fell off: well below the route at the nearest point of it.
-    if (p.y < path[idx][1] - 3) { result = `fell off near (${p.x.toFixed(0)}, ${p.y.toFixed(1)}, ${p.z.toFixed(0)}), route ${idx}/${path.length - 1}`; break }
+    // Fell off: well below the route at the nearest point of it (not the point steered at ahead).
+    let near = idx
+    for (let k = Math.max(0, idx - 8); k <= idx; k++) {
+      if (Math.hypot(path[k][0] - p.x, path[k][2] - p.z) < Math.hypot(path[near][0] - p.x, path[near][2] - p.z)) near = k
+    }
+    if (p.y < path[near][1] - 3) { result = `fell off near (${p.x.toFixed(0)}, ${p.y.toFixed(1)}, ${p.z.toFixed(0)}), route ${idx}/${path.length - 1}`; break }
     const t = path[idx], f = fwd()
     const err = Math.atan2(Math.sin(Math.atan2(t[0] - p.x, t[2] - p.z) - Math.atan2(f.x, f.z)), Math.cos(Math.atan2(t[0] - p.x, t[2] - p.z) - Math.atan2(f.x, f.z)))
     const vel = v.body.linvel()
-    input.state.y = Math.hypot(vel.x, vel.z) < PACE ? 1 : 0
+    const speed = Math.hypot(vel.x, vel.z), pace = paceAt(gravity)
+    input.state.y = speed < pace ? 1 : speed > pace * 1.4 ? -1 : 0
     input.state.x = Math.max(-1, Math.min(1, -err * 2.5))
     still = Math.hypot(vel.x, vel.z) < 0.3 ? still + 1 : 0
     if (still > 150) { result = `stopped at (${p.x.toFixed(0)}, ${p.y.toFixed(1)}, ${p.z.toFixed(0)}), route ${idx}/${path.length - 1}`; break }
