@@ -89,7 +89,8 @@ try {
         const m = new s.game.camera.matrix.constructor()
         for (const st of t.cascadeFerns?.stands ?? []) {
           const mesh = st.meshes[0]
-          for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); const e = m.elements; list.push({ x: e[12], y: e[13], z: e[14], height: 2 }) }
+          // A stand's instances sit about its mesh, which stands at the stand's place.
+          for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); const e = m.elements; list.push({ x: e[12] + mesh.position.x, y: e[13] + mesh.position.y, z: e[14] + mesh.position.z, height: 2 }) }
         }
       } else {
         for (const it of t.succulents?.items ?? []) if (it.kind === (kind === 'paddle' ? 'paddles' : 'rosettes')) list.push({ x: it.x, y: it.y, z: it.z, height: Math.max(it.colliderHalfH * 2, it.minCanopyClearY ?? 0) })

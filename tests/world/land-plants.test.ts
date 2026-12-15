@@ -20,7 +20,7 @@ import { SpringFlora } from '../../src/world/terrain/springFlora'
 beforeAll(initPhysics)
 
 const OMEGA: Omit<PartHull, 'x' | 'z'> = { y: 1.25, halfHeight: 0.95, fx: 0, fz: 1, halfLength: 2.4, halfWidth: 1.15 }
-const GAP = 0.2
+const GAP = 0.6
 
 /** Every vertex of `geometry` placed at `root` (yaw, uniform scale), parted round a hull at (hx, hz). */
 function parted(geometry: THREE.BufferGeometry, root: { x: number; y: number; z: number }, yaw: number, scale: number, hx: number, hz: number) {
@@ -37,7 +37,7 @@ function parted(geometry: THREE.BufferGeometry, root: { x: number; y: number; z:
     // Inside the hull's footprint and height band is a leaf in the bodywork.
     const along = (out.x - hull.x) * hull.fx + (out.z - hull.z) * hull.fz
     const across = (out.x - hull.x) * hull.fz - (out.z - hull.z) * hull.fx
-    if (out.y > hull.y - hull.halfHeight - 0.2 && out.y < hull.y + hull.halfHeight) {
+    if (out.y > hull.y - hull.halfHeight - 0.8 && out.y < hull.y + hull.halfHeight) {
       const inside = Math.min(hull.halfLength - Math.abs(along), hull.halfWidth - Math.abs(across))
       worst = Math.max(worst, inside)
     }

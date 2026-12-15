@@ -25,10 +25,13 @@ import { hullOf } from './seaShaft'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Metres kept between parted leaves and a hull's side. 0 turns parting off. */
+/**
+ * Metres kept between parted leaves and a hull's solid box. A vehicle's drawn body reaches past its
+ * colliders (the Omega's bumper by about half a metre), so this covers that too. 0 turns parting off.
+ */
 export const landPartGap = defineParam({
   id: 'world.landPartGap', label: 'Ferns and rosettes: room kept round a hull (metres)', group: 'World', scope: 'client',
-  default: 0.2, min: 0, max: 1, step: 0.05,
+  default: 0.6, min: 0, max: 1.5, step: 0.05,
 })
 
 export const LAND_HULLS = 8
@@ -42,7 +45,7 @@ const plants = Array.from({ length: LAND_PART_PLANTS }, () => new THREE.Vector4(
 const hullAU = (uniformArray(hullA, 'vec4') as N).setGroup(renderGroup)
 const hullBU = (uniformArray(hullB, 'vec4') as N).setGroup(renderGroup)
 const plantsU = (uniformArray(plants, 'vec4') as N).setGroup(renderGroup)
-const gapU = uniform(0.2).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
+const gapU = uniform(0.6).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
 let hullCount = 0
 
 /** One mesh's plants: their roots (world metres, unwrapped) and their keys. */
@@ -130,8 +133,9 @@ export function landPartingPosition(): N {
           If(a.w.greaterThan(0), () => {
             const f = b.xy, side = vec2(f.y, f.x.negate())
             const halfL = b.z.add(gapU), halfW = b.w.add(gapU)
-            // Within the hull's height band, a little below its floor to a little over its roof.
-            const band = smoothstep(a.y.sub(a.w).sub(0.6), a.y.sub(a.w).sub(0.2), wp.y).mul(float(1).sub(smoothstep(a.y.add(a.w), a.y.add(a.w).add(0.5), wp.y)))
+            // Within the hull's height band: from its wheels (which hang below the chassis box on their
+            // suspension) to a little over its roof.
+            const band = smoothstep(a.y.sub(a.w).sub(1.2), a.y.sub(a.w).sub(0.8), wp.y).mul(float(1).sub(smoothstep(a.y.add(a.w), a.y.add(a.w).add(0.5), wp.y)))
             const rel = wp.xz.sub(a.xz).toVar()
             const along = rel.dot(f).toVar(), across = rel.dot(side).toVar()
             // Away from the hull toward the plant's root: its along and across shares.
@@ -181,7 +185,7 @@ export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: nu
   const smooth = (e0: number, e1: number, v: number) => { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
   const fx = h.fx, fz = h.fz, sx = fz, sz = -fx
   const halfL = h.halfLength + gap, halfW = h.halfWidth + gap
-  const band = smooth(h.y - h.halfHeight - 0.6, h.y - h.halfHeight - 0.2, y) * (1 - smooth(h.y + h.halfHeight, h.y + h.halfHeight + 0.5, y))
+  const band = smooth(h.y - h.halfHeight - 1.2, h.y - h.halfHeight - 0.8, y) * (1 - smooth(h.y + h.halfHeight, h.y + h.halfHeight + 0.5, y))
   const ax = x - h.x, az = z - h.z
   const along = ax * fx + az * fz, across = ax * sx + az * sz
   const qx = rx - h.x, qz = rz - h.z
