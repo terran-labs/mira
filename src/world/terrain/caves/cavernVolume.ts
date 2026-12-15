@@ -447,7 +447,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
           // The glow is stored per vertex on a 1 m floor, which smears noise cracks into broad
           // patches: bright only near a pool, faint embers elsewhere (#724 frames: the whole
           // Volcanic 3 chamber floor read as one orange flood).
-          vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (mp ? 0.12 + 0.88 * poolLight : 0.12) + hearth))
+          vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (mp ? 0.05 + 0.95 * poolLight : 0.05) + hearth))
         } else if (poolLight > 0) {
           const hAbove = Math.max(0, y - floorY)
           const heightFade = 1 - smoothstep(0.4, Math.min(5, maxVaultH), hAbove)

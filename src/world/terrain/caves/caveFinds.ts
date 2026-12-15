@@ -8,7 +8,7 @@
  * made of quartz."
  *
  * Families, each with its own form, size and colour within the world's mineral palette:
- *  - cluster: four to nine hexagonal quartz prisms with pyramidal terminations, of varied length,
+ *  - cluster: seven to thirteen hexagonal quartz prisms packed with pyramidal terminations, of varied length,
  *    girth and lean, rising from a smooth weathered stone mound (art guide: crystal planes may be
  *    sharp, their bedrock stays smooth);
  *  - geode: a split nodule proud of the wall, a smooth banded rind round a concave cup lined with
@@ -210,19 +210,20 @@ function buildCluster(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const rand = rng(f.seed)
   const s = f.size
   // Smooth weathered stone mound the prisms rise from, set a little into the rock.
-  const moundR = 0.32 * s
+  const moundR = 0.36 * s
   const seg = lod === 0 ? 12 : 7
   lathe(bd, fr, [[moundR * 1.25, -0.06], [moundR, 0.06 * s], [moundR * 0.6, 0.13 * s], [0, 0.16 * s]], seg,
     k => scaleRGB(STONE, 1 + k * 0.08), () => [0, 0, 0, 0])
-  const count = 4 + Math.floor(rand() * 6)
+  // A tight druse: one dominant crystal and a crowd of shorter ones packed round its foot,
+  // diverging as they grow (#724 frames: four thin prisms read as a stick figure).
+  const count = 7 + Math.floor(rand() * 7)
   const prisms: { len: number; build: () => void }[] = []
   for (let i = 0; i < count; i++) {
-    // One dominant crystal, the rest shorter and leaning out from it.
-    const len = s * (i === 0 ? 0.9 + rand() * 0.3 : 0.32 + rand() * 0.55)
-    const radius = len * (0.09 + rand() * 0.07)
+    const len = s * (i === 0 ? 0.9 + rand() * 0.3 : 0.28 + rand() * 0.6)
+    const radius = len * (0.13 + rand() * 0.07)
     const ang = rand() * Math.PI * 2
-    const r0 = i === 0 ? rand() * 0.05 * s : (0.08 + rand() * 0.18) * s
-    const lean = i === 0 ? rand() * 0.25 : 0.25 + rand() * 0.45
+    const r0 = i === 0 ? rand() * 0.03 * s : (0.04 + rand() * 0.12) * s
+    const lean = i === 0 ? rand() * 0.18 : 0.12 + rand() * 0.45
     const base = at(fr, Math.cos(ang) * r0, 0.08 * s, Math.sin(ang) * r0)
     const axis = dirIn(fr, Math.cos(ang) * Math.sin(lean), Math.cos(lean), Math.sin(ang) * Math.sin(lean))
     const col = lerpRGB(i % 3 === 2 ? f.accent : f.colour, WHITE, rand() * 0.18)
@@ -290,7 +291,9 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
     const k = 0.82 + rand() * 0.18
     outline.push([Math.cos(a) * L * 0.5 * k, Math.sin(a) * W * 0.5 * k])
   }
-  const quartz = lerpRGB(f.colour, WHITE, 0.7)
+  // Milky at its heart, its mineral colour toward the edges, as quartz is.
+  const quartz = lerpRGB(f.colour, WHITE, 0.45)
+  const core = lerpRGB(f.colour, WHITE, 0.85)
   const ph = rand()
   const face = (k: number) => at(fr, outline[k][0] * 0.93, T, outline[k][1] * 0.93)
   const rim = (k: number) => at(fr, outline[k][0], T - 0.025, outline[k][1])
@@ -299,7 +302,13 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const mid = at(fr, 0, T + 0.004, 0)
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n
-    bd.facet(mid, face(j), face(i), quartz, [1, 0.9, 0.5, ph], [1, 0.35, 0.5, ph], [1, 0.35, 0.5, ph])
+    {
+      // The top face with a whiter centre vertex: its own vertices, so the colour can blend.
+      const n = _n.subVectors(face(j), mid).cross(_m.subVectors(face(i), mid)).normalize()
+      const a0 = bd.vertex(mid, n, core, [1, 0.9, 0.5, ph]), a1 = bd.vertex(face(j), n, quartz, [1, 0.35, 0.5, ph])
+      const a2 = bd.vertex(face(i), n, quartz, [1, 0.35, 0.5, ph])
+      bd.idx.push(a0, a1, a2)
+    }
     bd.facet(face(i), face(j), rim(j), quartz, [1, 0.3, 0.8, ph])
     bd.facet(face(i), rim(j), rim(i), quartz, [1, 0.3, 0.8, ph])
     bd.facet(rim(i), rim(j), foot(j), lerpRGB(quartz, STONE, 0.35), [0.6, 0.1, 0.3, ph])
@@ -307,20 +316,22 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   }
   if (lod === 1) return
   // Veins: thin quartz threads running out from the plate across the rock, tapering away.
-  const veins = 1 + Math.floor(rand() * 3)
+  // Short, so they lie on the rock: they follow the plane at the slab's middle, and a long one stood
+  // off a curving wall (#724 frames).
+  const veins = 1 + Math.floor(rand() * 2)
   for (let v = 0; v < veins; v++) {
     const a = rand() * Math.PI * 2
     let x = Math.cos(a) * L * 0.4, z = Math.sin(a) * W * 0.4
     let dir = a
-    const len = L * (0.6 + rand() * 0.9), steps = 6
+    const len = L * (0.25 + rand() * 0.25), steps = 4
     let w = 0.05 + rand() * 0.03
     for (let s = 0; s < steps; s++) {
       dir += (rand() - 0.5) * 0.5
       const nx = x + Math.cos(dir) * len / steps, nz = z + Math.sin(dir) * len / steps
       const w2 = w * 0.78
       const px = -Math.sin(dir), pz = Math.cos(dir)
-      const p0 = at(fr, x + px * w, 0.018, z + pz * w), p1 = at(fr, x - px * w, 0.018, z - pz * w)
-      const p2 = at(fr, nx + px * w2, 0.012, nz + pz * w2), p3 = at(fr, nx - px * w2, 0.012, nz - pz * w2)
+      const p0 = at(fr, x + px * w, 0.01, z + pz * w), p1 = at(fr, x - px * w, 0.01, z - pz * w)
+      const p2 = at(fr, nx + px * w2, -0.01, nz + pz * w2), p3 = at(fr, nx - px * w2, -0.01, nz - pz * w2)
       bd.facet(p0, p2, p1, quartz, [1, 0.2, 0.7, ph])
       bd.facet(p1, p2, p3, quartz, [1, 0.2, 0.7, ph])
       x = nx; z = nz; w = w2
