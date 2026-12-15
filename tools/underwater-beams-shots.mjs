@@ -61,7 +61,10 @@ try {
         await page.evaluate(l => window.mira.game.quality.setLevel(l), level)
         await page.waitForFunction(l => window.mira.game.quality.governor.level === l && !document.querySelector('.quality-change-veil'), level, { timeout: 120000 })
         // Place and settle: under water at his pose, or (--air) on the nearest land at night.
-        await page.evaluate(({ V0, C0, air }) => {
+        // A teleport issued while the world is still seating the player can be undone by that
+        // seating (the vehicle ends on its spawn pad), so check the settled position and place
+        // again until it holds within 4 m, or fail the frame rather than shoot the wrong place.
+        const place = () => page.evaluate(({ V0, C0, air }) => {
           const s = window.mira, V = s.game.camera.position.constructor, t = s.terrain
           let v = V0, c = C0
           if (air) {
@@ -72,8 +75,18 @@ try {
           s.player.teleport(new V(v.x, v.y, v.z), 0)
           window.frameBeams = () => s.camera.setCinematicPose(new V(c.x, c.y, c.z), new V(v.x, v.y - 0.5, v.z - 6), 60)
           window.frameBeams()
+          window.placedAt = v
         }, { V0: VEHICLE, C0: CAMERA, air })
-        await ticks(240)
+        let placed = false
+        for (let attempt = 0; attempt < 5 && !placed; attempt++) {
+          await place()
+          await ticks(240)
+          placed = await page.evaluate(() => {
+            const p = window.mira.player.body.translation(), v = window.placedAt
+            return Math.hypot(p.x - v.x, p.z - v.z) < 4
+          })
+        }
+        if (!placed) { console.log(`${kind} L${level} ${size}: placement did not hold, frame skipped`); continue }
         const probe = await page.evaluate(() => {
           const s = window.mira, found = {}
           s.game.scene.traverse(o => {
