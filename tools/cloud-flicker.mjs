@@ -5,7 +5,8 @@
  *   tools/heavy.sh node tools/cloud-flicker.mjs /tmp/out [--takes='[...]'] [--frames=72] [--clips=tag,tag]
  *
  * A take is { size: desktop|phone, backend: webgpu|webgl, level, pose: owner|ridge, tag, params }.
- * The default takes are the #709 reproduction matrix. Every take is drawn on the same scripted
+ * Without --takes: --set=matrix (default) is the reproduction across levels, sizes and renderers,
+ * --set=isolate changes one setting at a time at the owner's pose. Every take is drawn on the same scripted
  * camera path twice: once as set, once with weather.cloudCoverage 0 (the reference, no cloud).
  * Two paths per take: `still` (camera fixed; only wind and the march's own noise move anything)
  * and `move` (sideways at 9.4 m/s and turning at 5 degrees a second, one step per drawn frame,
@@ -43,19 +44,29 @@ const OWNER_PARAMS = {
   'sky.rayleighR': 5.8045, 'sky.rayleighG': 13.5629, 'sky.rayleighB': 30.2659, 'sky.turbidity': 2,
   'sky.mieCoefficient': 0.005, 'sky.mieDirectionalG': 0.8,
 }
-const DEFAULT_TAKES = [
+const iso = (tag, params) => ({ size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag, params })
+/** Which stage makes the flashing: one setting changed at a time at the owner's pose (`--set=isolate`). */
+const ISOLATE = [
+  iso('base'),
+  iso('no-history', { 'post.cloudTemporalBlend': 0 }),
+  iso('clamp-2', { 'post.cloudClamp': 2 }),
+  iso('clamp-4', { 'post.cloudClamp': 4 }),
+  iso('phase-held', { 'post.cloudJitterTurn': 0 }),
+  iso('subpixel', { 'post.cloudSubpixel': 1 }),
+  iso('no-detail', { 'post.cloudDetail': 0 }),
+  iso('no-shells', { 'post.cloudMid': 0, 'post.cloudCirrus': 0 }),
+  iso('full-res', { 'capture.cloudScale': 1 }),
+]
+/** The reproduction across levels, sizes and renderers (`--set=matrix`, the default). */
+const MATRIX = [
   { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'base' },
   { size: 'desktop', backend: 'webgpu', level: 4, pose: 'ridge', tag: 'base' },
-  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'no-history', params: { 'post.cloudTemporalBlend': 0 } },
-  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'static-offsets', params: { 'post.cloudTemporal': false } },
-  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'no-detail', params: { 'post.cloudDetail': 0 } },
-  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'no-shells', params: { 'post.cloudMid': 0, 'post.cloudCirrus': 0 } },
-  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'full-res', params: { 'capture.cloudScale': 1 } },
   { size: 'desktop', backend: 'webgpu', level: 3, pose: 'owner', tag: 'base' },
   { size: 'phone', backend: 'webgpu', level: 4, pose: 'owner', tag: 'base' },
   { size: 'phone', backend: 'webgpu', level: 3, pose: 'owner', tag: 'base' },
   { size: 'desktop', backend: 'webgl', level: 4, pose: 'owner', tag: 'base' },
 ]
+const DEFAULT_TAKES = flag('set') === 'isolate' ? ISOLATE : MATRIX
 const takes = JSON.parse(flag('takes') ?? 'null') ?? DEFAULT_TAKES
 // A hung page must not hold a heavy slot.
 setTimeout(() => { console.log('cloud-flicker: deadline reached, giving up'); process.exit(2) }, 50 * 60 * 1000).unref()

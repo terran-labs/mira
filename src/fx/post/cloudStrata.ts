@@ -53,10 +53,17 @@ import {
 } from './cloudLook'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
-  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
+  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSubpixel, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
 type N = any
+
+/** Halton (2, 3) offsets about the pixel centre, -0.5 to 0.5: where cloud rays go in their pixel over eight frames (issue 709). */
+const HALTON_8: readonly (readonly [number, number])[] = Array.from({ length: 8 }, (_, i) => {
+  const halton = (n: number, b: number): number => { let f = 1, r = 0; for (let k = n; k > 0; k = Math.floor(k / b)) { f /= b; r += f * (k % b) } return r }
+  return [halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5] as const
+})
+const subpixelSize = new Vector2()
 
 /** A thin layer's sheet is gone within this many metres of the lens and whole beyond the fade past it. */
 export const HIGH_LAYER_NEAR = 18, HIGH_LAYER_FADE = 75
@@ -362,6 +369,19 @@ export function cloudVolumeStrata(
   const marchStepsU = uniform(marchSteps, 'int').setGroup(renderGroup)
   const invMarchStepsU = uniform(1 / marchSteps).setGroup(renderGroup)
   const temporalJitterU = uniform(options.temporalJitter ? 1 : 0).setGroup(renderGroup)
+  // Issue 709: where in its pixel this frame's ray goes, in uv. Cloud rays went through the same
+  // pixel centres every frame, so a tendril thinner than a cloud pixel was hit or missed as it slid
+  // between them and pulsed as the camera moved. Spread over the pixel on a Halton (2, 3) cycle,
+  // the cloud history gathers the whole pixel instead. Zero without history (the shed pass), where
+  // nothing would resolve it.
+  const subpixel: N = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((frame: { renderer?: { getDrawingBufferSize(v: Vector2): Vector2 }; frameId?: number }, self: { value: Vector2 }) => {
+    const amount = options.temporalJitter ? postCloudSubpixel.value : 0
+    if (!(amount > 0) || !frame.renderer) { self.value.set(0, 0); return }
+    frame.renderer.getDrawingBufferSize(subpixelSize)
+    const w = Math.max(1, Math.floor(subpixelSize.x * options.scale)), h = Math.max(1, Math.floor(subpixelSize.y * options.scale))
+    const [jx, jy] = HALTON_8[(frame.frameId ?? 0) % HALTON_8.length]
+    self.value.set(jx * amount / w, jy * amount / h)
+  })
   const weatherNode: N = texture(neutralWeatherTexture())
   /** Look 2: the low deck from baked noise and the weather map, lit by scattering octaves. */
   const atlasLook = (options.look ?? 1) >= 2
@@ -1241,7 +1261,7 @@ export function cloudVolumeStrata(
         })
         return
       }
-      const p = uv()
+      const p = uv().add(subpixel).toVar()
       const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()

@@ -139,6 +139,8 @@ export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend
 export const postCloudClamp = defineParam({ id: 'post.cloudClamp', label: 'Cloud history clamp width', group: g, scope: c, default: 1, min: 0.5, max: 4, step: 0.25 })
 /** Issue 709: how far the march's start offset turns each frame (1 the golden ratio, 0 held still). */
 export const postCloudJitterTurn = defineParam({ id: 'post.cloudJitterTurn', label: 'Cloud march offset turn per frame', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
+/** Issue 709: cloud rays move about inside their pixel from frame to frame so the history gathers the whole pixel (0 off, 1 the whole pixel). Only with cloud history. */
+export const postCloudSubpixel = defineParam({ id: 'post.cloudSubpixel', label: 'Cloud rays spread across their pixel', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.25 })
 export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
 export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 16, min: 8, max: 32, step: 4, deferred: true })
 export const postCloudBase = defineParam({ id: 'post.cloudBase', label: 'Cloud base height (m)', group: g, scope: c, default: 300, min: 50, max: 1500, step: 10 })
