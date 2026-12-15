@@ -41,7 +41,7 @@ import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldRee
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
 import { shaftContact, type ShaftForce } from './seaShaft'
-import { seaWake, wakeNode } from './seaWake'
+import { seaWake, wakeCoverNode, wakeNode } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import { crystalTranslucency, scenerySpringPhysics, waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
@@ -250,7 +250,7 @@ function reefFlexNode(flex: N, patch: N): N {
         If(flex.w.lessThan(0.001).and(keelUniform.x.greaterThan(0.001)).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
           const asideNow = off.length().toVar()
           const standing = above.sub(drop).toVar()
-          const bow = keelBowNode(vec4(wake.xy.mul(reach), wake.z, wake.w), foot.y, above, asideNow, standing).toVar()
+          const bow = keelBowNode(vec4(wake.xy.mul(reach), wake.z, wake.w), foot.y, above, asideNow, standing, wakeCoverNode(foot.xz)).toVar()
           If(bow.y.lessThan(standing.sub(1e-4)), () => {
             const dir = vec2(wake.xy.normalize()).toVar()
             If(asideNow.greaterThan(1e-4), () => { dir.assign(off.div(asideNow)) })
