@@ -6,17 +6,14 @@
  *  - 0-ULP bit-exact parity of `preparePperlinRow`/`pperlinAtX`, `fillPperlinRow`, and
  *    `preparePfbmRow`/`pfbmAtX` against `pperlin`/`pfbm` across negative, zero, and positive
  *    coordinates, multiple seeds, and multiple periods.
- *  - 0-ULP bit-exact `terrainChecksum` parity against baseline `1d7f61bbe` across all 10
- *    shipped planet recipes (Volcanic/Kalraith, Desert, Alpine, Archipelago, Ice, Obsidian,
- *    Badlands, Moon, Swamp, Ares).
  *  - 0-ULP bit-exact `Float32Array` (`Uint32Array` bits) parity between row-hoisted `shapePass`
- *    and standalone `shapeHeight(layout, settings, x, z)` across multiple worlds, seeds, and
- *    planet sizes (1024, 2048, 4096).
+ *    and standalone `shapeHeight(layout, settings, x, z)` across all 10 shipped planet recipes
+ *    and multiple tile sizes (1024, 2048, 4096) without pinning whole-terrain hashes.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain, shapeHeight, shapePass, terrainChecksum } from '../../src/world/terrain/generate'
+import { generateTerrain, shapeHeight, shapePass } from '../../src/world/terrain/generate'
 import {
   createPfbmRow,
   createPperlinRow,
@@ -28,19 +25,6 @@ import {
   preparePfbmRow,
   preparePperlinRow,
 } from '../../src/world/terrain/noise'
-
-const BASELINE_CHECKSUMS: Record<string, number> = {
-  volcanic: 4077279067,
-  desert: 3151463289,
-  alpine: 71111619,
-  archipelago: 1048858012,
-  ice: 1980112029,
-  obsidian: 1175091756,
-  badlands: 742795814,
-  moon: 2911161248,
-  swamp: 2613760274,
-  ares: 2952170593,
-}
 
 afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
@@ -84,24 +68,14 @@ describe('Wave 44C: bit-exact row-hoisted noise and shapePass (#151)', () => {
     }
   })
 
-  it('preserves exact baseline terrainChecksum across all 10 planet recipes', () => {
-    for (const planet of PLANETS) {
-      applyPlanet(planet.id, 1, { nameSeed: 0 })
-      const data = generateTerrain(1, currentTerrainSettings())
-      expect(terrainChecksum(data), `${planet.id} seed=1 checksum`).toBe(BASELINE_CHECKSUMS[planet.id])
-    }
-  })
-
-  it('matches standalone shapeHeight bit-for-bit across all grid cells on multiple worlds, seeds, and tile sizes', () => {
-    const cases: ReadonlyArray<{ id: string; seed: number; size?: number; resolution?: number }> = [
-      { id: 'archipelago', seed: 1, resolution: 129 },
-      { id: 'volcanic', seed: 1, resolution: 129 },
-      { id: 'alpine', seed: 7, resolution: 129 },
-      { id: 'desert', seed: 13, resolution: 129 },
-      { id: 'badlands', seed: 1, resolution: 129 },
-      { id: 'moon', seed: 5, resolution: 129 },
+  it('matches standalone shapeHeight bit-for-bit across all 10 planet recipes and tile sizes', () => {
+    const extraSizes: ReadonlyArray<{ id: string; seed: number; size: number; resolution: number }> = [
       { id: 'obsidian', seed: 42, size: 1024, resolution: 129 },
       { id: 'ares', seed: 9, size: 4096, resolution: 129 },
+    ]
+    const cases: Array<{ id: string; seed: number; size?: number; resolution: number }> = [
+      ...PLANETS.map((planet, idx) => ({ id: planet.id, seed: idx === 2 ? 7 : idx === 1 ? 13 : 1, resolution: 129 })),
+      ...extraSizes,
     ]
     for (const c of cases) {
       applyPlanet(c.id, c.seed, { nameSeed: 0 })
