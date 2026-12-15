@@ -42,6 +42,15 @@ export function compatibleCloudDepth(previous: N, expected: N): N {
   return abs(previous.sub(expected)).lessThan(max(1, expected.mul(0.025)))
 }
 
+/**
+ * Issue 709: a pixel that is open sky now keeps its history if it was open sky last frame (its
+ * stored depth is the far plane), however far the camera turned. Terrain or a vehicle there last
+ * frame (sky just uncovered) is still rejected.
+ */
+export function sameSkyHistory(previous: N, farPlane: N): N {
+  return previous.greaterThan(farPlane.mul(0.98))
+}
+
 /** Within this many metres the history is held least; beyond the second, as set. */
 export const CLOUD_NEAR_FROM = 20, CLOUD_NEAR_TO = 140
 /** The share of the set history weight kept for the nearest cloud, and how far it is smoothed over its neighbours. */
@@ -322,7 +331,7 @@ export class CloudTemporal extends Node {
             // less in the corners) the sky's cloud history was thrown away and the raw march shown.
             const skyKept = this.skyHistory.greaterThan(0.5).and(centerSky).toVar()
             const farPlane = linearDepth(float(1)).toVar()
-            const keep = skyKept.and(previous.greaterThanEqual(farPlane.mul(0.98)))
+            const keep = skyKept.and(sameSkyHistory(previous, farPlane))
               .or(skyKept.not().and(compatibleCloudDepth(previous, expected)))
             If(keep, () => {
               const histSample = this.history.sample(prevUv).level(0)

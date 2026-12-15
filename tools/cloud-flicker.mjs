@@ -13,7 +13,8 @@
  * headless frame rate), and pose `drive`: the Omega in a Zorb driven across the sea under the chase
  * camera, recorded once per page, then replayed tilted up to the owner's 17.7 degrees; pose `zorb`:
  * the same in the Zorb over open sea west of the owner's spot, steering a steady turn. Path `turn`
- * (a take's `kinds`): sideways at 9.4 m/s and turning at 45 degrees a second.
+ * (a take's `kinds`): sideways at 9.4 m/s and turning at 45 degrees a second. A drive take's `look`
+ * adds a steady turn of the view (degrees a second) to the replay, as a player looking round.
  *
  * The page's clock advances 1/60 s per drawn frame (`maxDt` in the report is the real time).
  * The camera pose is written into the post chain's render call each frame, so both passes see
@@ -118,7 +119,9 @@ const install = () => {
     if (p?.track) {
       // Replaying a recorded drive, tilted up by a fixed angle as the owner was looking up.
       const k = p.track[Math.min(p.index, p.track.length - 1)]
-      cam.position.fromArray(k.p); cam.quaternion.fromArray(k.q).multiply(new Q().setFromAxisAngle(new V(1, 0, 0), p.tilt))
+      // A look round (degrees a second about the vertical), as a player turning the view while driving.
+      const look = new Q().setFromAxisAngle(new V(0, 1, 0), (p.look ?? 0) * Math.PI / 180 / 60 * p.index)
+      cam.position.fromArray(k.p); cam.quaternion.copy(look.multiply(new Q().fromArray(k.q))).multiply(new Q().setFromAxisAngle(new V(1, 0, 0), p.tilt))
       cam.fov = k.fov; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
       const fwd = new V(0, 0, -1).applyQuaternion(cam.quaternion)
       s.camera.setCinematicPose(cam.position.clone(), cam.position.clone().add(fwd.multiplyScalar(12)), k.fov)
@@ -213,7 +216,7 @@ const install = () => {
     const ctx = c2.getContext('2d', { willReadFrequently: true })
     const right = { x: -Math.sin(start.heading), z: Math.cos(start.heading) }
     const path = kind === 'drive'
-      ? { index: 0, track: window.__track, tilt: start.tilt, mats: [] }
+      ? { index: 0, track: window.__track, tilt: start.tilt, look: start.look, mats: [] }
       : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'still' ? 0 : 9.4 / 60, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : kind === 'turn' ? (45 * Math.PI / 180) / 60 : 0, mats: [] }
     window.__path = path
     const kept = [], mats = [], dts = []
@@ -405,7 +408,7 @@ try {
           if (placed) console.log(JSON.stringify({ placed }))
         }
         const stats = await page.evaluate(() => window.trackStats())
-        start = { tilt: Math.asin(0.304) - stats.elev, stats }
+        start = { tilt: Math.asin(0.304) - stats.elev, look: take.look ?? 0, stats }
       } else start = await page.evaluate(pose => window.poseStart(pose), take.pose)
       await page.evaluate(varied => { window.__varied = varied }, [...new Set(takes.flatMap(t => Object.keys(t.params ?? {})))])
       const info = await page.evaluate(() => {
