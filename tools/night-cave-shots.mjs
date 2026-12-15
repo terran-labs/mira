@@ -30,7 +30,8 @@ const [dir = '.', out = '/tmp/mira715/frames', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const only = flag('only', 'night,dark,strips,special').split(',')
 // The owner's choices, 15 December 2026 (#715), and the walls' minimum, for the final looks.
-const SHIPPED = { level: 0.25, curve: 12, fill: 1, minimum: 0.012 }
+// minimum undefined takes the registry's own default for light.caveMinimum, so the frames show what ships.
+const SHIPPED = { level: 0.25, curve: 12, fill: 1, minimum: undefined }
 const sizes = flag('sizes', 'desktop,phone').split(',')
 const backend = flags.includes('--webgl') ? 'webgl' : 'webgpu'
 await mkdir(out, { recursive: true })
@@ -163,7 +164,7 @@ async function look(page, { hour, level, curve, fill = 1, minimum = SHIPPED.mini
     p.set('light.caveFalloff', curve ?? 10)
     p.set('light.caveFloor', curve === null ? 1 : FLOOR)
     p.set('light.caveFillFollowsAccess', fill)
-    p.set('light.caveMinimum', minimum)
+    p.set('light.caveMinimum', minimum ?? p.get('light.caveMinimum').def.default)
   }, { hour, level, curve, fill, minimum, FLOOR })
   await ticks(page, 30)
 }
