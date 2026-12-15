@@ -143,6 +143,7 @@ async function openWorld(world, size) {
       backend: b.isWebGPUBackend ? 'webgpu' : 'webgl', caves: s.terrain.data.settings.caves,
       caverns: s.terrain.data.caverns?.length ?? 0, hoods: s.terrain.data.caves?.length ?? 0,
       accessBytes: s.terrain.skyAccessBytes, accessMs: +(s.terrain.skyAccessMs ?? 0).toFixed(1),
+      accessBootMs: +(s.terrain.skyAccessBootMs ?? 0).toFixed(2), accessBuilt: s.terrain.skyAccessBuilt,
     }
   })
   return { page, errors, setting }
@@ -202,6 +203,11 @@ try {
         } else {
           row.ground = await page.evaluate((b) => +window.mira.terrain.heightAt(b[0], b[2]).toFixed(2), buggy)
         }
+        // Settle first: a world just entered has the buggy on its pad and its lamps still off, so the
+        // first take was posed before it was placed (15 December 2026 run). Pose once, wait, then shoot.
+        await look(page, { hour: OWNER.hour, level: 1, curve: null })
+        await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
+        await ticks(page, 180)
         for (const level of LEVELS) {
           const tag = level === 1 ? 'shipped' : `level-${level}`
           const still = `${out}/${job}-${size}-${tag}.png`
