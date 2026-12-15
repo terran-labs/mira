@@ -3,7 +3,7 @@ import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type Landmark
 import type { Terrain } from '../world/Terrain'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
 import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
-import { mapSurfBreaks, mapWhaleIcon, mapWhaleSharks } from './inspector/params'
+import { mapSurfBreaks, mapWhaleSharks } from './inspector/params'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
@@ -430,12 +430,9 @@ export const FORMS: Record<'dart' | 'kite' | 'bot', Form> = {
 export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
   private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
-  // Side profile, overhead silhouette and a dot with a tail. Built with the map before play.
-  private readonly sharks = typeof Path2D === 'undefined' ? [] : [
-    new Path2D('M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z'),
-    new Path2D('M-2.7 -5 Q-2.5 -7 0 -7 Q2.5 -7 2.7 -5 L2.5 -2 L5.8 1 L2 0 L.7 4 L3.5 7 L0 6 L-3.5 7 L-.7 4 L-2 0 L-5.8 1 L-2.5 -2Z'),
-    new Path2D('M2 0 A3.5 3.5 0 1 1 -5 0 A3.5 3.5 0 1 1 2 0Z M2.8 0 L6 -3 L5.5 0 L6 3Z'),
-  ]
+  // Build the side profile once with the map, before play.
+  private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -1392,18 +1389,18 @@ export class Minimap {
   }
   /** Keep the silhouette upright as the map turns. */
   private drawShark(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number): void {
-    const shark = this.sharks[Math.round(mapWhaleIcon.value)]
-    if (!shark) return
+    if (!this.shark) return
+    const scale = .85 * m
     ctx.save()
     ctx.translate(at.x, at.y)
-    ctx.scale(m, m)
+    ctx.scale(scale, scale)
     ctx.globalAlpha = 1 - at.blend
     ctx.lineJoin = 'round'
-    ctx.strokeStyle = '#06253b'
-    ctx.lineWidth = 2.4
-    ctx.stroke(shark)
+    ctx.strokeStyle = 'rgba(10, 49, 67, .78)'
+    ctx.lineWidth = 2
+    ctx.stroke(this.shark)
     ctx.fillStyle = '#87fff3'
-    ctx.fill(shark)
+    ctx.fill(this.shark)
     ctx.restore()
   }
 
