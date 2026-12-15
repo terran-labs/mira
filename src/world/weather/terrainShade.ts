@@ -512,12 +512,12 @@ export interface TerrainShade {
   /** The height of the shadow's top over a point of the flat world now, for lit air. One texture read. */
   ceiling(world: N): N
   /** Bring the shade up to date for this light. Cheap when nothing has moved; one stage of a sweep a frame when it has. */
-  refresh(light: THREE.Vector3Like): void
+  refresh(light: THREE.Vector3Like, immediate?: boolean): void
   /**
    * Once a frame: set how strongly the land shadow falls on surfaces under this light, and
    * keep the shade current while it does. With the switch off nothing is swept.
    */
-  cast(light: THREE.Vector3Like, handover?: number): void
+  cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean): void
   /** Sweeps so far, for checks. */
   readonly sweeps: number
   /** For checks: the texture's half floats (top and edge field of the sweep before, then of the latest) and where between them the shadow is, 0 to 1. */
@@ -767,7 +767,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
     },
     get sweeps() { return sweeps },
     get state() { return { data, blend, sweeping: stage > 0, work: spent } },
-    refresh(light) {
+    refresh(light, immediate = false) {
       if (!(terrain.size > 0)) return
       dir.set(light.x, light.y, light.z)
       if (!(dir.lengthSq() > 1e-12)) return
@@ -775,7 +775,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       const now = performance.now()
       const curve = curveFactor()
       // A new world or a changed planet is swept whole and shown at once: there is nothing to glide from.
-      if (groundStale || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
+      if (immediate || groundStale || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
         if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
         sweeping.copy(dir); sweepingCurve = curve
         for (stage = 1; stage <= STAGES;) work()
@@ -801,7 +801,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       // Staged. It is shown when the shadow has arrived at the latest sweep, never part way: no jump.
       if (blend >= 1) { show(now, false); published.blend = blend; stagedAt = now; tally(now); longFrames.end('weather.terrainShade', now) }
     },
-    cast(light, handover = 1) {
+    cast(light, handover = 1, immediate = false) {
       const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
       // `handover` (skyMath.lightHandover) is 0 as the moon takes over the light, when its height jumps from under
       // the horizon to high in the sky: the shade, and the sky light it takes, start from nothing (#415).
@@ -812,7 +812,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       published.soft = landShadowSoftHeight(landShadowSoftness.value, y)
       published.span = landEdgeSpan(landShadowSoftness.value, y)
       published.invSize = 1 / terrain.size
-      this.refresh(light)
+      this.refresh(light, immediate)
     },
     upload,
     dispose() {

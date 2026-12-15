@@ -508,13 +508,14 @@ async function main(): Promise<void> {
   // Two triggers, one state (src/core/pause.ts): the page being hidden, and the player's own
   // pause from the shell. The loop stops while either holds.
   const pause = new PauseState()
-  pause.subscribe((paused, reason) => {
+  pause.subscribe((paused, reason, resumedFrom) => {
     if (paused) {
       game.pause()
       shell.setVisualResuming(false)
     } else {
-      environment?.resumeVisualClock()
-      game.resume()
+      const backgroundOnly = resumedFrom === 'hidden'
+      environment?.resumeVisualClock(!backgroundOnly)
+      game.resume(backgroundOnly)
     }
     glass?.setPausedDraw(reason === 'user' ? () => game.redrawPaused() : undefined)
   })
