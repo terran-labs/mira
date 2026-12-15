@@ -22,6 +22,8 @@ import {
   planDistance, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE } from './volcanoChambers'
+// A burrow is refused, not lowered, where its approach fails the rule (#705, #720).
+import { approachDrivable } from './mouthApproach'
 
 /** Minimum road polyline clearance for hillside burrows and cavern branches (m). */
 export const BURROW_ROAD_CLEARANCE = 24
@@ -43,32 +45,6 @@ export const BRANCH_POCKET_RADIUS = 10.5
 const PILLAR_CLEAR = 7
 const endSOf = (b: CavernBranch) => b.startS + b.dirS * b.length
 const endTOf = (b: CavernBranch) => b.startT + b.dirT * b.length
-
-/** Steepest average climb from any point of a burrow's approach lane up to its floor. */
-const APPROACH_GRADE = 0.44
-/** How far out from the mouth the approach lane is checked (m), and how often (m). */
-const APPROACH_REACH = 24
-const APPROACH_STEP = 2
-
-/**
- * True when every vehicle can drive up to a mouth at (x, z), facing into the hill along
- * (dirX, dirZ), with its floor at `floor`: no point of the approach lane (the centre line and 2 m
- * either side, every 2 m out to 24 m) lies lower than the floor minus APPROACH_GRADE times its
- * distance. That catches ground that falls away and a trough that dips and climbs back alike: a
- * Volcanic 1 burrow's approach dipped 2.9 m below its floor 4 m out and stopped every truck, which
- * the 8 and 16 m checks below could not see (#705). The carve only lowers ground, so neither can
- * be repaired there; the finder goes on to its next candidate.
- */
-function approachDrivable(s: HeightSampler, x: number, z: number, dirX: number, dirZ: number, floor: number): boolean {
-  for (let a = APPROACH_STEP; a <= APPROACH_REACH; a += APPROACH_STEP) {
-    const lowest = floor - APPROACH_GRADE * a
-    for (let k = -1; k <= 1; k++) {
-      const lat = k * 2
-      if (s.heightAt(x - dirX * a - dirZ * lat, z - dirZ * a + dirX * lat) < lowest) return false
-    }
-  }
-  return true
-}
 
 const EMPTY_F32 = new Float32Array(0)
 const RING8_COS = new Float64Array(9)

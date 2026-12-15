@@ -24,6 +24,7 @@ import { subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
 import { KIND_VOLCANIC, worldSeaCaves } from '../settings'
+import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { carveCavern } from './cavernLayout'
 import {
@@ -410,13 +411,15 @@ function findSubmarineThroughTunnel(
   existing: readonly CavernPlacement[],
   sea: number,
   slotIndex: number,
+  /** Search grid (m); searched again finer round refused sites where the usual one finds none (#720). */
+  STEP = 24,
+  around?: readonly [number, number][],
 ): SeaCavernPlacement | null {
   const half = data.size / 2
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
   const edge = spec.maxLen + spec.apron + CAVERN_REACH + 40
   if (edge >= half - 24) return null
-  const STEP = 24
   const w = { x: 0, z: 0 }
   const maxRoofY = sea - SEA_CAVE_SUBMERGED_HEADROOM
   const minFloorY = sea - spec.maxDepth
@@ -445,145 +448,147 @@ function findSubmarineThroughTunnel(
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
-  for (let z = -half + edge; z <= half - edge; z += STEP) {
-    for (let x = -half + edge; x <= half - edge; x += STEP) {
-      const gA = s.heightAt(x, z)
-      if (gA < minFloorY || gA > maxFloorY) continue
-      const gx = (s.heightAt(x + 8, z) - s.heightAt(x - 8, z)) / 16
-      const gz = (s.heightAt(x, z + 8) - s.heightAt(x, z - 8)) / 16
-      const slopeSq = gx * gx + gz * gz
-      if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
-      const slope = Math.sqrt(slopeSq)
-      const dirX = gx / slope, dirZ = gz / slope
+  for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+    const gA = s.heightAt(x, z)
+    if (gA < minFloorY || gA > maxFloorY) continue
+    const gx = (s.heightAt(x + 8, z) - s.heightAt(x - 8, z)) / 16
+    const gz = (s.heightAt(x, z + 8) - s.heightAt(x, z - 8)) / 16
+    const slopeSq = gx * gx + gz * gz
+    if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
+    const slope = Math.sqrt(slopeSq)
+    const dirX = gx / slope, dirZ = gz / slope
 
-      // Open descending seabed approach in front of entry mouth.
-      const ap12 = s.heightAt(x - dirX * 12, z - dirZ * 12)
-      if (ap12 > gA - 1.2 || ap12 > maxRoofY) continue
-      const ap24 = s.heightAt(x - dirX * 24, z - dirZ * 24)
-      if (ap24 > gA + 0.5 || ap24 > maxRoofY) continue
-      const sideL = s.heightAt(x - dirZ * 10, z + dirX * 10)
-      const sideR = s.heightAt(x + dirZ * 10, z - dirX * 10)
-      if (Math.abs(sideL - gA) > 9.0 || Math.abs(sideR - gA) > 9.0) continue
+    // Open descending seabed approach in front of entry mouth.
+    const ap12 = s.heightAt(x - dirX * 12, z - dirZ * 12)
+    if (ap12 > gA - 1.2 || ap12 > maxRoofY) continue
+    const ap24 = s.heightAt(x - dirX * 24, z - dirZ * 24)
+    if (ap24 > gA + 0.5 || ap24 > maxRoofY) continue
+    const sideL = s.heightAt(x - dirZ * 10, z + dirX * 10)
+    const sideR = s.heightAt(x + dirZ * 10, z - dirX * 10)
+    if (Math.abs(sideL - gA) > 9.0 || Math.abs(sideR - gA) > 9.0) continue
 
-      // Quick submarine ridge probe: seabed rises enough to roof the tunnel while staying < sea - 2.
-      let sawRidge = false
-      for (let d = 20; d <= spec.maxLen - 16; d += 14) {
-        const rh = s.heightAt(x + dirX * d, z + dirZ * d)
-        if (rh > maxRoofY) { sawRidge = false; break }
-        if (rh >= gA + spec.tunnelHeight + spec.minOverburden - 1.5) sawRidge = true
-      }
-      if (!sawRidge) continue
+    // Quick submarine ridge probe: seabed rises enough to roof the tunnel while staying < sea - 2.
+    let sawRidge = false
+    for (let d = 20; d <= spec.maxLen - 16; d += 14) {
+      const rh = s.heightAt(x + dirX * d, z + dirZ * d)
+      if (rh > maxRoofY) { sawRidge = false; break }
+      if (rh >= gA + spec.tunnelHeight + spec.minOverburden - 1.5) sawRidge = true
+    }
+    if (!sawRidge) continue
 
-      cand.x = x; cand.z = z; cand.y = gA - 0.35; cand.dirX = dirX; cand.dirZ = dirZ
+    const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
+    if (entryFloor === null) { approachRefusedAt.push([x, z]); continue }
+    cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
 
-      for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
-        const exX = x + dirX * L, exZ = z + dirZ * L
-        if (Math.abs(exX) > half - 40 || Math.abs(exZ) > half - 40) break
-        const gB = s.heightAt(exX, exZ)
-        if (gB < minFloorY || gB > maxFloorY) continue
-        const dH = Math.abs(gB - gA)
-        if (dH > 16 || dH / L > spec.maxGrade) continue
-        const beforeExit = s.heightAt(x + dirX * (L - 12), z + dirZ * (L - 12))
-        if (beforeExit < gB + 2.0 || beforeExit > maxRoofY) continue
-        const out12 = s.heightAt(x + dirX * (L + 12), z + dirZ * (L + 12))
-        if (out12 > gB - 0.8 || out12 > maxRoofY) continue
-        const out24 = s.heightAt(x + dirX * (L + 24), z + dirZ * (L + 24))
-        if (out24 > gB + 0.8 || out24 > maxRoofY) continue
-        const exSideL = s.heightAt(exX - dirZ * 10, exZ + dirX * 10)
-        const exSideR = s.heightAt(exX + dirZ * 10, exZ - dirX * 10)
-        if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
+    for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
+      const exX = x + dirX * L, exZ = z + dirZ * L
+      if (Math.abs(exX) > half - 40 || Math.abs(exZ) > half - 40) break
+      const gB = s.heightAt(exX, exZ)
+      if (gB < minFloorY || gB > maxFloorY) continue
+      const dH = Math.abs(gB - gA)
+      if (dH > 16 || dH / L > spec.maxGrade) continue
+      const beforeExit = s.heightAt(x + dirX * (L - 12), z + dirZ * (L - 12))
+      if (beforeExit < gB + 2.0 || beforeExit > maxRoofY) continue
+      const out12 = s.heightAt(x + dirX * (L + 12), z + dirZ * (L + 12))
+      if (out12 > gB - 0.8 || out12 > maxRoofY) continue
+      const out24 = s.heightAt(x + dirX * (L + 24), z + dirZ * (L + 24))
+      if (out24 > gB + 0.8 || out24 > maxRoofY) continue
+      const exSideL = s.heightAt(exX - dirZ * 10, exZ + dirX * 10)
+      const exSideR = s.heightAt(exX + dirZ * 10, exZ - dirX * 10)
+      if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
 
-        cand.length = L
-        cand.exitY = gB - 0.35
-        cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
+      cand.length = L
+      const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)
+      if (exitFloor === null) { approachRefusedAt.push([x, z]); continue }
+      cand.exitY = exitFloor
+      cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
-        for (let bi = 0; bi < bendSigns.length; bi++) {
-          const bend = bendSigns[bi] * spec.bendMag
-          cand.bend = bend
-          const clearRadius = (L + spec.apron * 2) * 0.5 + Math.abs(bend) + Math.max(spec.chamberWide, spec.tunnelHalf * 1.25)
-          toWorld(cand, L * 0.5, bend * 0.5, w)
-          const candCX = w.x, candCZ = w.z
-          if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, 70)) continue
+      for (let bi = 0; bi < bendSigns.length; bi++) {
+        const bend = bendSigns[bi] * spec.bendMag
+        cand.bend = bend
+        const clearRadius = (L + spec.apron * 2) * 0.5 + Math.abs(bend) + Math.max(spec.chamberWide, spec.tunnelHalf * 1.25)
+        toWorld(cand, L * 0.5, bend * 0.5, w)
+        const candCX = w.x, candCZ = w.z
+        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, 70)) continue
 
-          // Locate exact entry and exit portals where the seamount first/last covers the tunnel crown.
-          let entryPortal = -1
-          for (let ls = 1; ls <= L * 0.45; ls += 0.5) {
-            if (coverAt(s, cand, ls, centreline(cand, ls), w) >= spec.tunnelHeight + 1.5) { entryPortal = ls; break }
-          }
-          let exitPortal = -1
-          for (let ls = L - 1; ls >= L * 0.55; ls -= 0.5) {
-            if (coverAt(s, cand, ls, centreline(cand, ls), w) >= spec.tunnelHeight + 1.5) { exitPortal = ls; break }
-          }
-          if (entryPortal < 1 || exitPortal < 0 || exitPortal - entryPortal < Math.max(22, spec.chamberLong * 2 + 4)) continue
-
-          // Verify solid submarine overburden across the roofed span and strictly submerged `groundBefore <= sea - 2`.
-          let ok = true
-          let peakCover = 0
-          for (let ls = entryPortal + 4; ls <= exitPortal - 4 && ok; ls += 8) {
-            const cMid = centreline(cand, ls)
-            const need = spec.tunnelHeight + spec.minOverburden
-            for (const off of [-tunnelOff, 0, tunnelOff]) {
-              const h = coverAt(s, cand, ls, cMid + off, w)
-              const gy = s.heightAt(w.x, w.z)
-              if (h < need || gy > maxRoofY) { ok = false; break }
-              if (off === 0 && h > peakCover) peakCover = h
-            }
-          }
-          if (!ok) continue
-
-          if (hasChamber(cand)) {
-            const cs = cand.chamberS!
-            const ct = centreline(cand, cs)
-            for (let k = 0; k < 9 && ok; k++) {
-              const rs = cs + CHAMBER_RING_COS[k] * chamberLongPad
-              const rt = ct + CHAMBER_RING_SIN[k] * chamberWidePad
-              const h = coverAt(s, cand, rs, rt, w)
-              const gy = s.heightAt(w.x, w.z)
-              if (h < spec.chamberHeight + spec.minOverburden || gy > maxRoofY) ok = false
-            }
-            if (!ok) continue
-          }
-
-          // Confirm entire carved cavity and pit stays underwater (`<= sea - 2`) and clear of world features.
-          const hasCh = hasChamber(cand)
-          const chS = cand.chamberS ?? L * 0.5
-          for (let ls = -14; ls <= L + 14 && ok; ls += 12) {
-            const cMid = centreline(cand, Math.max(0, Math.min(L, ls)))
-            const inCh = hasCh && Math.abs(ls - chS) <= spec.chamberLong + 8
-            const halfCav = inCh ? spec.chamberWide : spec.tunnelHalf
-            const reachHalf = halfCav + 14
-            for (let li = -2; li <= 2; li++) {
-              toWorld(cand, ls, cMid + li * 0.5 * reachHalf, w)
-              if (s.heightAt(w.x, w.z) > maxRoofY) { ok = false; break }
-            }
-            if (!ok) break
-            const clearHalf = halfCav + 6
-            for (let li = -1; li <= 1; li++) {
-              toWorld(cand, ls, cMid + li * clearHalf, w)
-              if (!clearOfWorldFeatures(data, w.x, w.z, sea)) { ok = false; break }
-            }
-          }
-          if (!ok) continue
-
-          let score = 45 * Math.abs(slope - 0.65) + 140 * (dH / L) - Math.min(24, peakCover) * 1.1
-          if (pad) {
-            const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
-            score += Math.sqrt(dx * dx + dz * dz) * 0.45
-          }
-          if (score < bestScore) {
-            bestScore = score
-            best = {
-              ...cand,
-              portal: entryPortal,
-              exitPortal,
-              centreX: candCX,
-              centreZ: candCZ,
-              clearRadius,
-              ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
-            }
-          }
-          break
+        // Locate exact entry and exit portals where the seamount first/last covers the tunnel crown.
+        let entryPortal = -1
+        for (let ls = 1; ls <= L * 0.45; ls += 0.5) {
+          if (coverAt(s, cand, ls, centreline(cand, ls), w) >= spec.tunnelHeight + 1.5) { entryPortal = ls; break }
         }
+        let exitPortal = -1
+        for (let ls = L - 1; ls >= L * 0.55; ls -= 0.5) {
+          if (coverAt(s, cand, ls, centreline(cand, ls), w) >= spec.tunnelHeight + 1.5) { exitPortal = ls; break }
+        }
+        if (entryPortal < 1 || exitPortal < 0 || exitPortal - entryPortal < Math.max(22, spec.chamberLong * 2 + 4)) continue
+
+        // Verify solid submarine overburden across the roofed span and strictly submerged `groundBefore <= sea - 2`.
+        let ok = true
+        let peakCover = 0
+        for (let ls = entryPortal + 4; ls <= exitPortal - 4 && ok; ls += 8) {
+          const cMid = centreline(cand, ls)
+          const need = spec.tunnelHeight + spec.minOverburden
+          for (const off of [-tunnelOff, 0, tunnelOff]) {
+            const h = coverAt(s, cand, ls, cMid + off, w)
+            const gy = s.heightAt(w.x, w.z)
+            if (h < need || gy > maxRoofY) { ok = false; break }
+            if (off === 0 && h > peakCover) peakCover = h
+          }
+        }
+        if (!ok) continue
+
+        if (hasChamber(cand)) {
+          const cs = cand.chamberS!
+          const ct = centreline(cand, cs)
+          for (let k = 0; k < 9 && ok; k++) {
+            const rs = cs + CHAMBER_RING_COS[k] * chamberLongPad
+            const rt = ct + CHAMBER_RING_SIN[k] * chamberWidePad
+            const h = coverAt(s, cand, rs, rt, w)
+            const gy = s.heightAt(w.x, w.z)
+            if (h < spec.chamberHeight + spec.minOverburden || gy > maxRoofY) ok = false
+          }
+          if (!ok) continue
+        }
+
+        // Confirm entire carved cavity and pit stays underwater (`<= sea - 2`) and clear of world features.
+        const hasCh = hasChamber(cand)
+        const chS = cand.chamberS ?? L * 0.5
+        for (let ls = -14; ls <= L + 14 && ok; ls += 12) {
+          const cMid = centreline(cand, Math.max(0, Math.min(L, ls)))
+          const inCh = hasCh && Math.abs(ls - chS) <= spec.chamberLong + 8
+          const halfCav = inCh ? spec.chamberWide : spec.tunnelHalf
+          const reachHalf = halfCav + 14
+          for (let li = -2; li <= 2; li++) {
+            toWorld(cand, ls, cMid + li * 0.5 * reachHalf, w)
+            if (s.heightAt(w.x, w.z) > maxRoofY) { ok = false; break }
+          }
+          if (!ok) break
+          const clearHalf = halfCav + 6
+          for (let li = -1; li <= 1; li++) {
+            toWorld(cand, ls, cMid + li * clearHalf, w)
+            if (!clearOfWorldFeatures(data, w.x, w.z, sea)) { ok = false; break }
+          }
+        }
+        if (!ok) continue
+
+        let score = 45 * Math.abs(slope - 0.65) + 140 * (dH / L) - Math.min(24, peakCover) * 1.1
+        if (pad) {
+          const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
+          score += Math.sqrt(dx * dx + dz * dz) * 0.45
+        }
+        if (score < bestScore) {
+          bestScore = score
+          best = {
+            ...cand,
+            portal: entryPortal,
+            exitPortal,
+            centreX: candCX,
+            centreZ: candCZ,
+            clearRadius,
+            ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+          }
+        }
+        break
       }
     }
   }
@@ -602,13 +607,15 @@ function findSubmarineChamber(
   sea: number,
   slotIndex: number,
   spacingPad: number,
+  /** Search grid (m); searched again finer round refused sites where the usual one finds none (#720). */
+  STEP = 22,
+  around?: readonly [number, number][],
 ): SeaCavernPlacement | null {
   const half = data.size / 2
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
   const edge = spec.length + spec.chamberLong + CAVERN_REACH + 40
   if (edge >= half - 24) return null
-  const STEP = 22
   const w = { x: 0, z: 0 }
   const maxRoofY = sea - SEA_CAVE_SUBMERGED_HEADROOM
   const minFloorY = sea - spec.maxDepth
@@ -637,102 +644,102 @@ function findSubmarineChamber(
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
-  for (let z = -half + edge; z <= half - edge; z += STEP) {
-    for (let x = -half + edge; x <= half - edge; x += STEP) {
-      const g = s.heightAt(x, z)
-      if (g < minFloorY || g > maxFloorY) continue
-      const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
-      const gz = (s.heightAt(x, z + 6) - s.heightAt(x, z - 6)) / 12
-      const slopeSq = gx * gx + gz * gz
-      if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
-      const slope = Math.sqrt(slopeSq)
-      cand.x = x; cand.z = z; cand.y = g - 0.35; cand.dirX = gx / slope; cand.dirZ = gz / slope
+  for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+    const g = s.heightAt(x, z)
+    if (g < minFloorY || g > maxFloorY) continue
+    const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
+    const gz = (s.heightAt(x, z + 6) - s.heightAt(x, z - 6)) / 12
+    const slopeSq = gx * gx + gz * gz
+    if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
+    const slope = Math.sqrt(slopeSq)
+    const floor = reachableMouthFloor(s, x, z, gx / slope, gz / slope, g - 0.35)
+    if (floor === null) { approachRefusedAt.push([x, z]); continue }
+    cand.x = x; cand.z = z; cand.y = floor; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
-      // Open descending seabed approach in front of mouth, not a knife edge.
-      if (coverAt(s, cand, -12, 0, w) > -1.4 || s.heightAt(w.x, w.z) > maxRoofY) continue
-      const c24 = coverAt(s, cand, -24, 0, w)
-      if (c24 > -2.5 || c24 < -38 || s.heightAt(w.x, w.z) > maxRoofY) continue
-      if (Math.abs(coverAt(s, cand, 0, 10, w)) > 8.5 || Math.abs(coverAt(s, cand, 0, -10, w)) > 8.5) continue
+    // Open descending seabed approach in front of mouth, not a knife edge.
+    if (coverAt(s, cand, -12, 0, w) > -1.4 || s.heightAt(w.x, w.z) > maxRoofY) continue
+    const c24 = coverAt(s, cand, -24, 0, w)
+    if (c24 > -2.5 || c24 < -38 || s.heightAt(w.x, w.z) > maxRoofY) continue
+    if (Math.abs(coverAt(s, cand, 0, 10, w)) > 8.5 || Math.abs(coverAt(s, cand, 0, -10, w)) > 8.5) continue
 
-      for (let bi = 0; bi < bendSigns.length; bi++) {
-        const bend = bendSigns[bi] * spec.bendMag
-        cand.bend = bend
-        const mid = (cand.length + cand.chamberLong - cand.apron) * 0.5
-        toWorld(cand, mid, bend * 0.5, w)
-        const candCX = w.x, candCZ = w.z
-        const clearRadius = (cand.length + cand.chamberLong + cand.apron) * 0.5 + Math.abs(bend) + cand.chamberWide
-        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, spacingPad)) continue
+    for (let bi = 0; bi < bendSigns.length; bi++) {
+      const bend = bendSigns[bi] * spec.bendMag
+      cand.bend = bend
+      const mid = (cand.length + cand.chamberLong - cand.apron) * 0.5
+      toWorld(cand, mid, bend * 0.5, w)
+      const candCX = w.x, candCZ = w.z
+      const clearRadius = (cand.length + cand.chamberLong + cand.apron) * 0.5 + Math.abs(bend) + cand.chamberWide
+      if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, spacingPad)) continue
 
-        // Locate exact portal where submarine slope first covers the tunnel crown.
-        let portal = -1
-        for (let ls = 1; ls <= cand.length * 0.65; ls += 0.5) {
-          if (coverAt(s, cand, ls, centreline(cand, ls), w) >= cand.tunnelHeight + 1.5) { portal = ls; break }
-        }
-        if (portal < 1) continue
-
-        // Verify solid submarine rock overburden behind the portal and across the full vaulted chamber.
-        let ok = true
-        let peakCover = 0
-        for (let ls = portal + 4; ls <= cand.length && ok; ls += 6) {
-          const cMid = centreline(cand, ls)
-          const need = cand.tunnelHeight + spec.minOverburden
-          for (const off of [-tunnelOff, 0, tunnelOff]) {
-            const h = coverAt(s, cand, ls, cMid + off, w)
-            const gy = s.heightAt(w.x, w.z)
-            if (h < need || gy > maxRoofY) { ok = false; break }
-            if (off === 0 && h > peakCover) peakCover = h
-          }
-        }
-        for (let k = 0; k < 9 && ok; k++) {
-          const cs = cand.length + CHAMBER_RING_COS[k] * chamberLongPad
-          const ct = cand.bend + CHAMBER_RING_SIN[k] * chamberWidePad
-          const h = coverAt(s, cand, cs, ct, w)
-          const gy = s.heightAt(w.x, w.z)
-          if (h < cand.chamberHeight + spec.minOverburden || gy > maxRoofY) ok = false
-        }
-        if (!ok) continue
-
-        // Confirm the entire carved cavity and pit stays underwater (`<= sea - 2`) and clear of world features.
-        for (let ls = -14; ls <= cand.length + cand.chamberLong + 12 && ok; ls += 12) {
-          const cMid = centreline(cand, Math.max(0, Math.min(cand.length, ls)))
-          const inCh = ls >= cand.length - cand.chamberLong - 6
-          const halfCav = inCh ? cand.chamberWide : cand.tunnelHalf
-          const reachHalf = halfCav + 14
-          for (let li = -2; li <= 2; li++) {
-            toWorld(cand, ls, cMid + li * 0.5 * reachHalf, w)
-            if (s.heightAt(w.x, w.z) > maxRoofY) { ok = false; break }
-          }
-          if (!ok) break
-          const clearHalf = halfCav + 6
-          for (let li = -1; li <= 1; li++) {
-            toWorld(cand, ls, cMid + li * clearHalf, w)
-            if (!clearOfWorldFeatures(data, w.x, w.z, sea)) { ok = false; break }
-          }
-        }
-        if (!ok) continue
-
-        // Prefer dramatic deep submarine cliffs (avoiding shallow coastal kelp shelves) spread around the coast.
-        const mouthDepth = sea - g
-        let score = 50 * Math.abs(slope - 0.72) + 8 * Math.abs(mouthDepth - 28) - Math.min(20, peakCover) * 0.9
-        if (pad) {
-          const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
-          const dist = Math.sqrt(dx * dx + dz * dz)
-          // First submarine chamber prefers a reachable coastal shelf; later ones spread around the island.
-          score += slotIndex <= 1 ? dist * 0.45 : Math.abs(dist - data.size * 0.32) * 0.35
-        }
-        if (score < bestScore) {
-          bestScore = score
-          best = {
-            ...cand,
-            portal,
-            centreX: candCX,
-            centreZ: candCZ,
-            clearRadius,
-            ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
-          }
-        }
-        break
+      // Locate exact portal where submarine slope first covers the tunnel crown.
+      let portal = -1
+      for (let ls = 1; ls <= cand.length * 0.65; ls += 0.5) {
+        if (coverAt(s, cand, ls, centreline(cand, ls), w) >= cand.tunnelHeight + 1.5) { portal = ls; break }
       }
+      if (portal < 1) continue
+
+      // Verify solid submarine rock overburden behind the portal and across the full vaulted chamber.
+      let ok = true
+      let peakCover = 0
+      for (let ls = portal + 4; ls <= cand.length && ok; ls += 6) {
+        const cMid = centreline(cand, ls)
+        const need = cand.tunnelHeight + spec.minOverburden
+        for (const off of [-tunnelOff, 0, tunnelOff]) {
+          const h = coverAt(s, cand, ls, cMid + off, w)
+          const gy = s.heightAt(w.x, w.z)
+          if (h < need || gy > maxRoofY) { ok = false; break }
+          if (off === 0 && h > peakCover) peakCover = h
+        }
+      }
+      for (let k = 0; k < 9 && ok; k++) {
+        const cs = cand.length + CHAMBER_RING_COS[k] * chamberLongPad
+        const ct = cand.bend + CHAMBER_RING_SIN[k] * chamberWidePad
+        const h = coverAt(s, cand, cs, ct, w)
+        const gy = s.heightAt(w.x, w.z)
+        if (h < cand.chamberHeight + spec.minOverburden || gy > maxRoofY) ok = false
+      }
+      if (!ok) continue
+
+      // Confirm the entire carved cavity and pit stays underwater (`<= sea - 2`) and clear of world features.
+      for (let ls = -14; ls <= cand.length + cand.chamberLong + 12 && ok; ls += 12) {
+        const cMid = centreline(cand, Math.max(0, Math.min(cand.length, ls)))
+        const inCh = ls >= cand.length - cand.chamberLong - 6
+        const halfCav = inCh ? cand.chamberWide : cand.tunnelHalf
+        const reachHalf = halfCav + 14
+        for (let li = -2; li <= 2; li++) {
+          toWorld(cand, ls, cMid + li * 0.5 * reachHalf, w)
+          if (s.heightAt(w.x, w.z) > maxRoofY) { ok = false; break }
+        }
+        if (!ok) break
+        const clearHalf = halfCav + 6
+        for (let li = -1; li <= 1; li++) {
+          toWorld(cand, ls, cMid + li * clearHalf, w)
+          if (!clearOfWorldFeatures(data, w.x, w.z, sea)) { ok = false; break }
+        }
+      }
+      if (!ok) continue
+
+      // Prefer dramatic deep submarine cliffs (avoiding shallow coastal kelp shelves) spread around the coast.
+      const mouthDepth = sea - g
+      let score = 50 * Math.abs(slope - 0.72) + 8 * Math.abs(mouthDepth - 28) - Math.min(20, peakCover) * 0.9
+      if (pad) {
+        const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
+        const dist = Math.sqrt(dx * dx + dz * dz)
+        // First submarine chamber prefers a reachable coastal shelf; later ones spread around the island.
+        score += slotIndex <= 1 ? dist * 0.45 : Math.abs(dist - data.size * 0.32) * 0.35
+      }
+      if (score < bestScore) {
+        bestScore = score
+        best = {
+          ...cand,
+          portal,
+          centreX: candCX,
+          centreZ: candCZ,
+          clearRadius,
+          ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+        }
+      }
+      break
     }
   }
   return best
@@ -754,8 +761,15 @@ export function findSeaCaves(
   const all: CavernPlacement[] = [...existing]
 
   // 1. Premier swim-through submarine seamount tunnel (chambered seamount first, then wide bore).
-  const throughCave = findSubmarineThroughTunnel(data, s, SEAMOUNT_CHAMBER_TUNNEL_SPEC, all, sea, 0)
+  // Finer, round the usual grid's refused sites only, where that grid found none (#720).
+  approachRefusedAt.length = 0
+  let throughCave = findSubmarineThroughTunnel(data, s, SEAMOUNT_CHAMBER_TUNNEL_SPEC, all, sea, 0)
     ?? findSubmarineThroughTunnel(data, s, SEAMOUNT_BORE_TUNNEL_SPEC, all, sea, 0)
+  if (!throughCave && approachRefusedAt.length > 0) {
+    const around = approachRefusedAt.slice()
+    throughCave = findSubmarineThroughTunnel(data, s, SEAMOUNT_CHAMBER_TUNNEL_SPEC, all, sea, 0, 12, around)
+      ?? findSubmarineThroughTunnel(data, s, SEAMOUNT_BORE_TUNNEL_SPEC, all, sea, 0, 12, around)
+  }
   if (throughCave) {
     placed.push(throughCave)
     all.push(throughCave)
@@ -768,7 +782,13 @@ export function findSeaCaves(
     SUBMARINE_VAULT_TERTIARY,
   ]
   for (let i = 0; i < vaultSpecs.length && placed.length < 3; i++) {
-    const cave = findSubmarineChamber(data, s, vaultSpecs[i], all, sea, placed.length + 1, 80)
+    approachRefusedAt.length = 0
+    let cave = findSubmarineChamber(data, s, vaultSpecs[i], all, sea, placed.length + 1, 80)
+    const around = approachRefusedAt.slice()
+    for (const step of [11, 7]) {
+      if (cave || around.length === 0) break
+      cave = findSubmarineChamber(data, s, vaultSpecs[i], all, sea, placed.length + 1, 80, step, around)
+    }
     if (cave) {
       placed.push(cave)
       all.push(cave)
@@ -839,6 +859,8 @@ function findCoastalGrottoWithSpec(
       const slopeSq = gx * gx + gz * gz
       if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
       const slope = Math.sqrt(slopeSq)
+      // A grotto's floor is held at the waterline: refuse the site rather than lower it (#720).
+      if (reachableMouthFloor(s, x, z, gx / slope, gz / slope, floorY) !== floorY) continue
       cand.x = x; cand.z = z; cand.y = floorY; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
       // Open ocean approach directly in front of the coastal cliff mouth.
