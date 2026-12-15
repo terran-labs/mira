@@ -101,7 +101,8 @@ try {
         let rough = 0
         // Level enough to drive (14 m south to 8 m north of it).
         for (let a = -14; a <= 8; a += 2) rough = Math.max(rough, Math.abs(t.heightAt(k.x - 1, k.z + a) - k.y))
-        if (rough > 1.5) continue
+        // Ferns grow on the cascades' sloping banks: a steeper start is still drivable.
+        if (rough > (kind === 'fern' ? 3 : 1.5)) continue
         const d = Math.hypot(k.x - ref.x, k.z - ref.z)
         if (!best || d < best.d) best = { d, x: k.x, y: k.y, z: k.z, height: k.height }
       }
