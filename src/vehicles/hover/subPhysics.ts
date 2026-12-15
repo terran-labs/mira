@@ -144,11 +144,15 @@ export class HoverSubPhysics {
   private readonly torque = new Vector3()
   private readonly moment = new Vector3()
   private readonly total = new Vector3()
+  private readonly cellImmersed = new Float32Array(hullCells.length)
+  private readonly cellPointX = new Float32Array(hullCells.length)
+  private readonly cellPointY = new Float32Array(hullCells.length)
+  private readonly cellPointZ = new Float32Array(hullCells.length)
 
   apply(body: RAPIER.RigidBody, input: InputState, terrain: Terrain, position: RAPIER.Vector, gravity: number,
     mass: number, inertia: Vector3, forward: Vector3, right: Vector3, up: Vector3,
     velocity: Vector3, spin: Vector3, duct: Vector3): void {
-    const { point, arm, flow, force, torque, moment, total } = this
+    const { point, arm, flow, force, torque, moment, total, cellImmersed, cellPointX, cellPointY, cellPointZ } = this
     const com = body.worldCom()
     const trim = MathUtils.clamp(input.z, -1, 1)
     const steer = MathUtils.clamp(input.x, -1, 1)
@@ -163,59 +167,98 @@ export class HoverSubPhysics {
     total.set(0, 0, 0)
     let wet = 0
 
-    for (const cell of hullCells) {
+    // Pass 1: measure each hull cell's immersion and immersed centroid once (zero allocations,
+    // exact same waterSurface call count) so we know total `wet` before evaluating forces.
+    for (let i = 0; i < hullCells.length; i++) {
+      const cell = hullCells[i]
       point.copy(position).addScaledVector(right, cell.x).addScaledVector(up, cell.y).addScaledVector(forward, -cell.z)
       const depth = waterSurface(terrain, point.x, point.z) - point.y
       const span = Math.abs(right.y) * cell.halfWidth + Math.abs(up.y) * cell.halfHeight + Math.abs(forward.y) * cell.halfLength
       const immersed = MathUtils.clamp(.5 + depth / (2 * span), 0, 1)
+      cellImmersed[i] = immersed
       if (immersed === 0) continue
       // Centre of the immersed portion in the vertical projection of this cell.
-      point.y -= span * (1 - immersed)
-      arm.copy(point).sub(com).addScaledVector(up, -hullCenterY).addScaledVector(forward, hullCenterZ)
-      flow.crossVectors(spin, arm).add(velocity)
-      flow.y -= terrain.liquidVerticalSpeedAt?.(point.x, point.z) ?? 0
-      const along = flow.dot(forward)
-      const share = immersed * cell.volume / hullVolume
-      wet += share
-      const wetMass = mass * share
-      force.copy(forward).multiplyScalar(-axial * along * Math.abs(along) - (input.brakes ? grip * along : 0))
-      force.addScaledVector(right, -grip * flow.dot(right))
-      force.addScaledVector(up, -grip * flow.dot(up))
-      // Full displacement balances the craft's weight. Fore/aft pitch ballast acts only while moving
-      // forward; uniform vertical heave ballast is applied at CoM below for zero stationary pitch (#676).
-      const ballast = -trim * hover.pitch.value * DEG2RAD * movePitchShare * (cell.z - hullCenterZ) + bankShift * cell.x
-      force.y += gravity * (1 + ballast) - hover.heaveDrag.value * flow.y
-      force.multiplyScalar(wetMass)
-      total.add(force)
-      torque.add(moment.crossVectors(arm, force))
+      cellPointX[i] = point.x
+      cellPointY[i] = point.y - span * (1 - immersed)
+      cellPointZ[i] = point.z
+      wet += immersed * cell.volume / hullVolume
     }
 
-    // Pure vertical heave ballast through CoM so stationary or reversing E/Q ascends/descends level (#676).
-    if (trim !== 0 && wet > 0) {
-      total.y += gravity * trim * hover.ballast.value * mass * wet
+    // 1 when fully submerged (keeps #676 level W/S, stationary E/Q pure vertical heave, and
+    // moving E/Q steady pitch target); 0 across a surface breach (restores #565/#703 natural
+    // stern-loaded buoyancy and rear-duct forward porpoising arc with zero fighting pitch spring).
+    const fullSub = MathUtils.smoothstep(wet, 0.85, 0.99)
+    const breachShare = 1 - fullSub
+
+    if (wet > 0) {
+      for (let i = 0; i < hullCells.length; i++) {
+        const immersed = cellImmersed[i]
+        if (immersed === 0) continue
+        const cell = hullCells[i]
+        point.set(cellPointX[i], cellPointY[i], cellPointZ[i])
+        arm.copy(point).sub(com)
+        if (fullSub > 0) {
+          arm.addScaledVector(up, -hullCenterY * fullSub).addScaledVector(forward, hullCenterZ * fullSub)
+        }
+        flow.crossVectors(spin, arm).add(velocity)
+        flow.y -= terrain.liquidVerticalSpeedAt?.(point.x, point.z) ?? 0
+        const along = flow.dot(forward)
+        const share = immersed * cell.volume / hullVolume
+        const wetMass = mass * share
+        force.copy(forward).multiplyScalar(-axial * along * Math.abs(along) - (input.brakes ? grip * along : 0))
+        force.addScaledVector(right, -grip * flow.dot(right))
+        force.addScaledVector(up, -grip * flow.dot(up))
+        // When deeply submerged (fullSub = 1), uniform heave ballast acts through CoM below for zero
+        // stationary pitch (#676). Across a partial surface exit (breachShare > 0), heave ballast
+        // returns to the still-immersed stern cells so the bow clears first and launches into a
+        // natural forward-porpoising dolphin arc (#703).
+        const ballast = trim * (hover.ballast.value * breachShare - hover.pitch.value * DEG2RAD * movePitchShare * (cell.z - hullCenterZ * fullSub)) + bankShift * cell.x
+        force.y += gravity * (1 + ballast) - hover.heaveDrag.value * flow.y
+        force.multiplyScalar(wetMass)
+        total.add(force)
+        torque.add(moment.crossVectors(arm, force))
+      }
+
+      // Pure vertical heave ballast through CoM while deeply submerged so stationary or reversing E/Q ascends/descends level (#676).
+      if (trim !== 0 && fullSub > 0) {
+        total.y += gravity * trim * hover.ballast.value * mass * wet * fullSub
+      }
     }
 
     const throttle = input.brakes ? 0 : MathUtils.clamp(input.y, -.4, 1)
+    let driveWet = 0
     if (throttle !== 0) {
       point.copy(position).addScaledVector(up, duct.y).addScaledVector(forward, -duct.z)
       const depth = waterSurface(terrain, point.x, point.z) - point.y
       // Approximate the duct opening with the exhaust plume's 24 cm vertical span so surface
-      // breaches still cut drive thrust (#565), while applying thrust through CoM for level W/S (#676).
-      const driveWet = MathUtils.smoothstep(depth, -.12, .12)
-      force.copy(forward).multiplyScalar(throttle * hover.thrust.value * mass * driveWet)
-      total.add(force)
+      // breaches still cut drive thrust (#565). Deep underwater thrust passes through CoM for
+      // level W/S (#676); during a partial surface exit (breachShare > 0) the high rear duct
+      // restores its natural forward-pitching porpoise couple (#703).
+      driveWet = MathUtils.smoothstep(depth, -.12, .12)
+      if (driveWet > 0) {
+        force.copy(forward).multiplyScalar(throttle * hover.thrust.value * mass * driveWet)
+        total.add(force)
+        if (breachShare > 0) {
+          torque.addScaledVector(moment.crossVectors(arm.copy(point).sub(com), force), breachShare)
+        }
+      }
     }
+
+    if (wet === 0 && driveWet === 0) return
 
     // Steering and hydrodynamic keel-ballast authority scale with wet^2 so mid-air breaches
     // (#565) carry pure momentum with zero artificial air torque, while water entry rolls an
-    // inverted hull briskly upright and holds W/S on a level plane (#676).
+    // inverted hull briskly upright and deep submersion holds W/S on a level plane (#676).
     const steering = wet * wet
     const pitchRate = spin.dot(right)
     const rollRate = spin.dot(forward)
     const targetPitch = trim * Math.sin(hover.pitch.value * DEG2RAD) * movePitchShare
     const uprightPitchAuth = MathUtils.clamp((up.y + 0.1) / 0.5, 0, 1)
-    const pitchRestore = MathUtils.clamp((targetPitch - forward.y) * 22, -30, 30) * uprightPitchAuth
-    const pitchTorque = (pitchRestore - pitchRate * 6.5) * inertia.x * steering
+    // Gate pitchRestore strictly to full submersion so crossing the surface never fights the
+    // stern-loaded forward porpoise pitch-over angular velocity (#703).
+    const pitchRestore = MathUtils.clamp((targetPitch - forward.y) * 22, -30, 30) * uprightPitchAuth * fullSub
+    const pitchDamp = 5 + 1.5 * fullSub
+    const pitchTorque = (pitchRestore - pitchRate * pitchDamp) * inertia.x * steering
     const yaw = (-steer * hover.yaw.value * DEG2RAD - spin.dot(up)) * 5 * inertia.y * steering
     const targetBank = up.y > 0.25 ? bank * hover.bank.value * DEG2RAD : 0
     let rollErr = Math.atan2(right.y, up.y) - targetBank

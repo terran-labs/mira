@@ -91,6 +91,20 @@ export function createWaterWheels(count: number): WaterWheel[] {
 }
 const NO_WATER_WHEELS: readonly WaterWheel[] = []
 
+/**
+ * Generic surface-entry transition surge reported by a vehicle venting air or plunging into
+ * liquid (e.g. a cushion bleeding into a dive). Drives concentric wave rings and multi-stage
+ * surface splashes in WaterEffects / Spray without vehicle-kind branching (#498, #701).
+ */
+export interface LiquidTransitionFx {
+  /** 0..1 intensity of pressurized air/cushion venting onto the liquid surface. */
+  vent: number
+  /** 0..1 intensity of heavy hull plunge displacement while slicing beneath the surface. */
+  plunge: number
+  /** Monotonic counter incremented when a new surface transition starts. */
+  seq: number
+}
+
 export function createWheelEffects(count = 4): WheelEffect[] {
   return Array.from({ length: count }, () => ({
     grounded: false, point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), slip: 0,
@@ -184,6 +198,12 @@ export abstract class Vehicle implements System {
    * (a hovercraft's) or a downwash (a jet's). Null for a vehicle that only touches it.
    */
   liquidAir(): 'cushion' | 'downwash' | null { return null }
+  /**
+   * Generic surface-entry transition surge (pressurized air vent and heavy hull plunge), written
+   * into `out` with zero allocations so liquid effects drive transition waves and splashes without
+   * branching on vehicle kind (#498, #701). Returns true while a transition is active.
+   */
+  liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
   readonly object = new THREE.Group()
   /**
    * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each

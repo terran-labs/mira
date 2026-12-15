@@ -907,7 +907,7 @@ export const hoverSubMode = defineParam<number>({
 
 export const hoverSubMorphTime = defineParam<number>({
   id: 'hover.subMorphTime', label: 'Submarine transition time (s)', group: 'Hovercraft',
-  scope: 'world', default: 1.5, min: 0.1, max: 4, step: 0.05,
+  scope: 'world', default: 2.4, min: 0.1, max: 4, step: 0.05,
 })
 
 /**
