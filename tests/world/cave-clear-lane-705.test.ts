@@ -26,7 +26,7 @@ import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/se
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import {
-  CLEAR_LANE_HALF, type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { buildCavernCrystalData, createCrystalClusterGeometry } from '../../src/world/terrain/caves/cavernCrystals'
@@ -233,16 +233,17 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
   return faults
 }
 
-/** Worlds that between them hold every cave kind phases 1 to 3 place. */
+/** Worlds that between them hold every cave kind phases 1 to 3 place, Mars and Badlands included. */
 const WORLDS: readonly [string, number][] = [
   ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
   ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
-  ['ice', 7], ['desert', 7], ['swamp', 7],
+  ['ice', 7], ['desert', 7], ['swamp', 7], ['ares', 1], ['badlands', 3],
 ]
 
 describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
   it('the lane the caves are built to keep is wide enough for the widest vehicle', () => {
     expect(LANE_HALF).toBeLessThanOrEqual(CLEAR_LANE_HALF)
+    expect(LANE_TOP).toBeLessThanOrEqual(CLEAR_LANE_TOP)
   })
   const kinds = new Set<string>()
   for (const [planet, seed] of WORLDS) {

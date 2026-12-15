@@ -233,6 +233,19 @@ export function openGroundSink(burial: number): number {
  * tests/world/cave-clear-lane-705.test.ts, which measures the vehicle from its drawn shape.
  */
 export const CLEAR_LANE_HALF = 1.65
+/** Height (m) of that lane above the floor: the Leviathan's roof, 2.81 m over the ground, and a margin. */
+export const CLEAR_LANE_TOP = 3.15
+
+/**
+ * Plan distance (m) from (s, t) to the clear lane's centre line: the bore from the outer end of its
+ * apron to the outer end of its exit apron, or six tenths of the way past a single-mouth chamber's
+ * centre (tests/world/cave-clear-lane-705.test.ts sweeps the same lane).
+ */
+export function clearLaneDistance(c: CavernPlacement, s: number, t: number): number {
+  const end = c.through ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) + 0.6 * c.chamberLong : c.length
+  const sc = s < -c.apron ? -c.apron : s > end ? end : s
+  return Math.hypot(s - sc, t - centreline(c, sc))
+}
 
 /** Plan radius (m) of a chamber pillar's flared foot at the floor, with its noise and rounding. */
 const PILLAR_FOOT = 5.5
