@@ -303,6 +303,29 @@ export class WhaleSharks {
     return { ...whaleSharkPose(this.lastPlan, fi, mi, t, newPose(), null) }
   }
 
+  /**
+   * The Lab and captures: draw the given animals at the near level of detail, as given, with
+   * the glow of planet `look`'s sea. Nothing else is drawn until `update` is called again.
+   */
+  stage(animals: readonly { x: number; y: number; z: number; length: number; yaw: number; tail: number; speed?: number; activity?: number; spotSeed: number; glowSeed: number }[], look = 3): void {
+    const b = this.buf[0]
+    const hue = seaTint(look)
+    this.hueU.value.set(hue[0], hue[1], hue[2])
+    animals.forEach((a, k) => {
+      b.at.set([a.x, a.y, a.z, a.length], k * 4)
+      b.pose.set([a.yaw, 0, 0, a.tail], k * 4)
+      b.swim.set([a.speed ?? 0.5, 0, 0, unit01(a.spotSeed)], k * 4)
+      b.glow.set([unit01(a.glowSeed), 0, 1, a.activity ?? 0.2], k * 4)
+    })
+    for (let l = 0; l < this.lods.length; l++) this.lods[l].geometry.instanceCount = l === 0 ? animals.length : 0
+    const g = this.lods[0].geometry
+    for (const name of ['sharkAt', 'sharkPose', 'sharkSwim', 'sharkGlow']) {
+      const attr = g.getAttribute(name) as THREE.InstancedBufferAttribute
+      attr.clearUpdateRanges(); attr.addUpdateRange(0, animals.length * 4); attr.needsUpdate = true
+    }
+    this.bubbles.geometry.instanceCount = 0
+  }
+
   /** The room time physics is at: what the cord's shark anchor is evaluated at. */
   physicsTime(): number {
     return Number.isFinite(this.bodyT) ? this.bodyT : this.clock.t

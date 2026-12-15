@@ -16,7 +16,10 @@ import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { cpus, loadavg } from 'node:os'
 
-const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-717/cost'] = process.argv.slice(2)
+const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-717/cost', ...flags] = process.argv.slice(2)
+// --phone: a phone's viewport (390x844 at 2x) on this desktop GPU, with the mobile presets. Not a
+// phone measurement: the reference phone is measured with tools/device-bench.mjs.
+const phone = flags.includes('--phone')
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('whale-shark-frame-cost: deadline reached'); process.exit(2) }, 30 * 60 * 1000).unref()
 const loads = [loadavg()[0]]
@@ -25,7 +28,9 @@ const q = (v, f) => { if (!v.length) return null; const o = v.toSorted((a, b) =>
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const rows = []
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
+  const page = await browser.newPage(phone
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await page.routeWebSocket(/\/ws/, socket => socket.close())
@@ -123,7 +128,8 @@ try {
 } finally { await browser.close() }
 loads.push(loadavg()[0])
 const summary = { cores: cpus().length, loadMin: Math.min(...loads), loadMax: Math.max(...loads), rows }
-await writeFile(`${out}/frame-cost.json`, JSON.stringify(summary, null, 1))
+await writeFile(`${out}/frame-cost${phone ? '-phone' : ''}.json`, JSON.stringify(summary, null, 1))
+console.log(phone ? 'Phone viewport 390x844 at 2x, mobile presets, on this desktop GPU' : 'Desktop 1280x720')
 console.log(`| Level | Families | Sharks near / mid / far | Bubbles | GPU ms with / without | Script ms with / without |`)
 console.log(`|---|---|---|---|---|---|`)
 for (const r of rows) console.log(`| ${r.level} ${r.name} | ${r.familiesDrawn} | ${r.counts.join(' / ')} | ${r.bubbles} | ${r.on.gpuP50} / ${r.off.gpuP50} | ${r.on.scriptP50} / ${r.off.scriptP50} |`)
