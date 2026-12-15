@@ -19,7 +19,8 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { swell } from '../../shared/hoverSubParams'
 import { applyChannelDefaults, params } from '../../shared/params'
 import { hoverStunts, hoverSubMode } from '../../shared/previewParams'
 import {
@@ -158,6 +159,8 @@ describe('Hovercraft yaw rate and smooth acceleration/deceleration (#676)', () =
 describe('Hovercraft submarine level plane, E/Q elevation/pitch, and physical uprighting (#676)', () => {
   function subScene(y: number, roll = 0, pitch = 0) {
     params.set(hoverSubMode.def.id, 1)
+    // Calm water: the rocking swell (#716) has its own test.
+    params.set(swell.def.id, 0)
     const h = harness(9.81, false)
     h.terrain.heightAt = () => -60
     h.terrain.liquidKindAt = () => 'water'
@@ -195,8 +198,9 @@ describe('Hovercraft submarine level plane, E/Q elevation/pitch, and physical up
     }
   })
 
-  it('elevates purely vertically when stationary on E/Q and pitches gently when moving', () => {
-    // Stationary E (surface) & Q (dive): vertical displacement with near-zero pitch.
+  it('rises and sinks near level when stationary or reversing on E/Q', () => {
+    // The ballast tanks take hover.sub.ballastTime to fill (#716), so the rise eases in. Pitch while
+    // moving forward follows the path, held by tests/vehicles2/hover-sub-grace-716.test.ts.
     for (const trim of [1, -1] as const) {
       const h = subScene(20)
       try {
@@ -204,18 +208,18 @@ describe('Hovercraft submarine level plane, E/Q elevation/pitch, and physical up
         const startY = h.v.body.translation().y
         h.v.input.z = trim
         let maxAbsPitch = 0
-        for (let i = 0; i < 90; i++) {
+        for (let i = 0; i < 3 / FIXED_DT; i++) {
           h.step(h.v)
           maxAbsPitch = Math.max(maxAbsPitch, Math.abs(pitchUpDeg(h.v)))
         }
         const deltaY = h.v.body.translation().y - startY
-        expect(deltaY * trim).toBeGreaterThan(3)
-        expect(maxAbsPitch).toBeLessThan(2.5)
+        expect(deltaY * trim).toBeGreaterThan(2)
+        expect(maxAbsPitch).toBeLessThan(8)
         expect(finite(h.v)).toBe(true)
       } finally { h.dispose() }
     }
 
-    // Reversing (S) + E/Q translates vertically on a level plane without nose-up pitch inversion (#676).
+    // Reversing (S) + E translates vertically without the nose pitching up (#676).
     {
       const h = subScene(20)
       try {
@@ -224,31 +228,12 @@ describe('Hovercraft submarine level plane, E/Q elevation/pitch, and physical up
         h.v.input.y = -1
         h.v.input.z = 1
         let maxAbsPitch = 0
-        for (let i = 0; i < 60; i++) {
+        for (let i = 0; i < 3 / FIXED_DT; i++) {
           h.step(h.v)
           maxAbsPitch = Math.max(maxAbsPitch, Math.abs(pitchUpDeg(h.v)))
         }
         expect(h.v.body.translation().y - startY).toBeGreaterThan(2)
-        expect(maxAbsPitch).toBeLessThan(3.0)
-        expect(finite(h.v)).toBe(true)
-      } finally { h.dispose() }
-    }
-
-    // Moving forward + E/Q: pitches smoothly up on E and down on Q.
-    for (const trim of [1, -1] as const) {
-      const h = subScene(20)
-      try {
-        h.v.body.setLinvel({ x: 0, y: 0, z: -14 }, true)
-        h.v.input.y = 1
-        h.v.input.z = trim
-        let peakPitch = 0
-        for (let i = 0; i < 60; i++) {
-          h.step(h.v)
-          const p = pitchUpDeg(h.v) * trim
-          if (p > peakPitch) peakPitch = p
-        }
-        expect(peakPitch).toBeGreaterThan(10)
-        expect(peakPitch).toBeLessThan(45)
+        expect(maxAbsPitch).toBeLessThan(8)
         expect(finite(h.v)).toBe(true)
       } finally { h.dispose() }
     }

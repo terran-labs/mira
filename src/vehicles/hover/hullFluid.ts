@@ -17,16 +17,21 @@
  * `hover.sub.dryMass`). Fluid forces are worked out against that equivalent mass and scaled to
  * the game's contact mass (hover.mass, 12 kg), the same assumption buoyancy already makes.
  *
- * Stability. As drawn, the hull alone is unstable in pitch: a broad flat lifting body whose
- * lift acts well ahead of the centre of mass, with a small tail (neutral point 0.3 to 0.6 m
- * ahead of the centre of mass: `neutralPointAft()`). Like a real submarine or a
- * fly-by-wire jet, it flies straight because a flight computer works its planes: the swept wings
- * as all-moving stern planes and the bow planes, toward zero angle of attack, within real
- * deflection and rate limits. Their authority is their lift, so it grows with dynamic pressure:
- * huge in water, modest in air, nothing at rest. When the planes run out of authority the craft
- * is allowed to be imperfect; nothing else helps it.
+ * Stability. Lifting as a thin flat plate (slender-wing theory), the broad hull would put its
+ * lift about 1.6 m ahead of the centre of mass and make the craft unstable in pitch (neutral
+ * point about 0.6 m ahead, `neutralPointAft(0, 1)`). Under water at speed that diverges in a few
+ * hundredths of a second, which no plane can catch; real submarines are round for this reason.
+ * The thick, round-sided hull is treated instead as a bluff body that only drags across the
+ * flow (`hover.sub.hullLift`, default 0), and lift comes from the foils: the swept wings, the
+ * bow planes and the duct shroud.
  *
- * Pure numbers only (no three, no Rapier), so a quick script or a test can drive it directly.
+ * A flight computer works those planes, the wings as all-moving stern planes and the bow planes
+ * against them, toward zero angle of attack, within real deflection and rate limits, as on a
+ * fly-by-wire jet or a submarine's planesman. Their authority is their lift, so it grows with
+ * dynamic pressure: huge in water, modest in air, nothing at rest. When the planes reach their
+ * limit the craft is allowed to be imperfect; nothing else helps it.
+ *
+ * Plain numbers in and out (no Rapier), so a quick script or a test can drive it directly.
  */
 import { hoverHull } from './kit'
 import { LOWWING } from './lowwing'
@@ -92,27 +97,40 @@ export const HULL_VOLUME = HULL_CELLS.reduce((sum, cell) => sum + cell.volume, 0
  *  - Duct shroud, a 0.9 x 1.2 m slot ring at 1.3 m aft: about 2.5 per rad on 1.08 m^2.
  */
 export const LIFT_SURFACES: readonly LiftSurface[] = [
-  { x: .65, y: .75, z: 1.5, cla: 4.2 * .42, cdc: CROSSFLOW_CD * .42, gear: 1 },
-  { x: -.65, y: .75, z: 1.5, cla: 4.2 * .42, cdc: CROSSFLOW_CD * .42, gear: 1 },
+  // The wing and the duct cowl lie over the hull's own planform: broadside to the flow the hull
+  // shadows them, so their crossflow drag is already the hull's and is not counted twice.
+  { x: .65, y: .75, z: 1.5, cla: 4.2 * .42, cdc: 0, gear: 1 },
+  { x: -.65, y: .75, z: 1.5, cla: 4.2 * .42, cdc: 0, gear: 1 },
   { x: .74, y: .215, z: -1.72, cla: 3.4 * .21, cdc: CROSSFLOW_CD * .21, gear: -1 },
   { x: -.74, y: .215, z: -1.72, cla: 3.4 * .21, cdc: CROSSFLOW_CD * .21, gear: -1 },
-  { x: 0, y: .4, z: 1.3, cla: 2.5 * 1.08, cdc: CROSSFLOW_CD * 1.08, gear: 0 },
+  { x: 0, y: .4, z: 1.3, cla: 2.5 * 1.08, cdc: 0, gear: 0 },
 ]
 
 /**
- * Pitch neutral point of the bare craft (planes fixed), metres aft of the centre of mass;
- * negative means ahead, that is statically unstable. Exported so the test and the issue can
- * quote it from the code rather than by hand.
+ * Pitch stiffness per unit dynamic pressure, m^3 per radian of angle of attack, with the planes
+ * geared at `gearing` and the hull lifting at `hullLift` times plate theory: the sum of each
+ * surface's lift slope times its arm aft of the centre of mass. Positive is stable (the nose
+ * turns into the flow). Its ratio to the total lift slope is the neutral point.
  */
-export function neutralPointAft(gearing = 0): number {
-  let sum = 0, moment = 0
-  for (const c of HULL_CELLS) { sum += c.cla; moment += c.cla * c.z }
+export function pitchStiffness(gearing = 0, hullLift = 1): { stiffness: number; liftSlope: number } {
+  let liftSlope = 0, stiffness = 0
+  for (const c of HULL_CELLS) { liftSlope += c.cla * hullLift; stiffness += c.cla * hullLift * c.z }
   for (const s of LIFT_SURFACES) {
     // A geared plane adds gear * gearing times its own lift per radian of hull angle of attack.
     const k = s.cla * (1 + s.gear * gearing)
-    sum += k; moment += k * s.z
+    liftSlope += k; stiffness += k * s.z
   }
-  return moment / sum
+  return { stiffness, liftSlope }
+}
+
+/**
+ * Pitch neutral point, metres aft of the centre of mass; negative means ahead, that is
+ * statically unstable. With the hull lifting as a flat plate and the planes fixed it is
+ * about 0.6 m ahead: the bare hull is unstable in pitch.
+ */
+export function neutralPointAft(gearing = 0, hullLift = 1): number {
+  const { stiffness, liftSlope } = pitchStiffness(gearing, hullLift)
+  return stiffness / liftSlope
 }
 
 /** Result of one surface's force: newtons along the deck normal and its damping slope. */
