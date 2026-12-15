@@ -81,6 +81,19 @@ try {
         }
         /** Move the sharks' clock so room time `t` is `lead` seconds ahead of now. */
         window.aimClock = (t, lead) => { ws.shiftClock(t - lead - (ws.clock.t - ws.clockShift)) }
+        /** True when no member of another family is within `r` metres of family fi at room time t. */
+        window.isolated = (fi, t, r) => {
+          const p = plan(), size = p.size, me = ws.poseAt(fi, 0, t)
+          for (let fj = 0; fj < p.families.length; fj++) {
+            if (fj === fi) continue
+            for (let mj = 0; mj < p.families[fj].members.length; mj++) {
+              const q = ws.poseAt(fj, mj, t)
+              const dx = q.x - me.x - size * Math.round((q.x - me.x) / size), dz = q.z - me.z - size * Math.round((q.z - me.z) / size)
+              if (Math.hypot(dx, dz) < r) return false
+            }
+          }
+          return true
+        }
         window.trace = []
         window.sample = (fi, mi, label) => {
           const v = s.player.body.translation(), lv = s.player.body.linvel()
@@ -173,7 +186,7 @@ try {
         if (scene === 'breach') await film(10, found.fi, found.mi, `window.followSide(${found.fi}, ${found.mi}, 30, 3, ${fov + 10})`)
         else await film(12, found.fi, found.mi, `window.followSide(${found.fi}, ${found.mi}, -20, 3, ${fov})`)
       } else if (scene === 'young') {
-        found = await page.evaluate(() => window.findShark((p, fam, mi) => !fam.members[mi].adult && p.mood === 'migrating' && p.y > window.mira.whaleSharks.currentPlan().sea - 7))
+        found = await page.evaluate(() => window.findShark((p, fam, mi, k) => !fam.members[mi].adult && p.mood === 'migrating' && p.y > window.mira.whaleSharks.currentPlan().sea - 7 && window.isolated(fam.index, k - fam.phase, 70)))
         if (!found) throw new Error('young: nothing found')
         await page.evaluate(f => {
           const s = window.mira, V = window.V3, p = f.pose, sea = s.whaleSharks.currentPlan().sea
@@ -189,7 +202,7 @@ try {
         }, found)
         await film(4, found.fi, found.mi, `window.followSide(${found.fi}, ${found.mi}, -14, 1.5, ${fov})`)
       } else if (scene === 'laser' || scene === 'ram') {
-        found = await page.evaluate(() => window.findShark((p, fam, mi) => fam.members[mi].adult && p.mood === 'migrating' && p.y > window.mira.whaleSharks.currentPlan().sea - 7))
+        found = await page.evaluate(() => window.findShark((p, fam, mi, k) => fam.members[mi].adult && p.mood === 'migrating' && p.y > window.mira.whaleSharks.currentPlan().sea - 7 && window.isolated(fam.index, k - fam.phase, 70)))
         if (!found) throw new Error(`${scene}: nothing found`)
         await page.evaluate(({ f, scene }) => {
           const s = window.mira, V = window.V3, p = f.pose, sea = s.whaleSharks.currentPlan().sea
@@ -260,20 +273,22 @@ try {
             s.camera.setCinematicPose(new V(at[0], at[1], at[2]), new V(at[0] + 10, at[1], at[2]), 60)
           }, at)
           await ticks(40)
-          manta = await page.evaluate(() => {
-            let m = null
+          const mantas = await page.evaluate(() => {
+            const out = []
             window.mira.game.scene.traverse(o => {
-              if (m || o.name !== 'abyssal-mantas' || !o.geometry.instanceCount) return
+              if (o.name !== 'abyssal-mantas' || !o.geometry.instanceCount) return
               const a = o.geometry.getAttribute('faunaAt').array
-              m = [a[0], a[1], a[2]]
+              for (let i = 0; i < o.geometry.instanceCount; i++) out.push([a[i * 4], a[i * 4 + 1], a[i * 4 + 2]])
             })
-            return m
+            return out
           })
+          for (const m of mantas) {
+            found = await page.evaluate(m => window.findShark((p, fam, mi) => fam.members[mi].adult && Math.hypot(p.x - m[0], p.y - m[1], p.z - m[2]) < 45, 2), m)
+            if (found) { manta = m; break }
+          }
           if (manta) break
         }
-        if (!manta) throw new Error('manta: no manta near any shark route')
-        found = await page.evaluate(m => window.findShark((p, fam, mi) => fam.members[mi].adult && Math.hypot(p.x - m[0], p.y - m[1], p.z - m[2]) < 30, 2), manta)
-        if (!found) throw new Error('manta: no adult passes within 30 m of the manta')
+        if (!manta) throw new Error('manta: no adult passes within 45 m of any manta near the routes')
         await page.evaluate(({ f, m }) => {
           const s = window.mira, V = window.V3, p = f.pose
           s.whaleSharks.holdClock(f.t)
