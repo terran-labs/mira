@@ -163,6 +163,38 @@ const install = () => {
     }
     return { count: m.count, ours, slots }
   }
+  /**
+   * A manta to film beside the crabs (#707: "one frame beside a manta under the same light"). Mantas are
+   * laid out only near the camera and only in deep basins, so try deep points, deepest first, until the
+   * fauna draw one; then hold the camera `dist` m off it at its depth, following it.
+   */
+  window.findManta = async (dist) => {
+    const w = game.systems.find(x => x && x.fauna && x.fauna.field), f = w.fauna.field
+    const { seaLevel } = await import('/src/world/seaLevel.ts')
+    const sea = seaLevel(), size = s.terrain.data.size, cands = []
+    for (let x = -size / 2; x < size / 2; x += 48) for (let z = -size / 2; z < size / 2; z += 48) {
+      const depth = sea - s.terrain.heightAt(x, z)
+      if (depth > 18) cands.push({ x, z, depth })
+    }
+    cands.sort((a, b) => b.depth - a.depth)
+    const frames = (n) => new Promise(r => { const f0 = window.__frames; const tick = () => (window.__frames >= f0 + n ? r() : setTimeout(tick, 20)); tick() })
+    for (const c of cands.slice(0, 120)) {
+      const eye = new V(c.x, sea - Math.min(10, c.depth * 0.5), c.z)
+      s.camera.setCinematicPose(eye, new V(c.x + 10, eye.y, c.z), 55)
+      await frames(4)
+      if (f.mantaCount > 0) {
+        const m = f.mantaAt
+        window.__manta = { f, dist }
+        window.__afterFrame = () => {
+          if (f.mantaCount === 0) return
+          const at = new V(m[0], m[1], m[2])
+          s.camera.setCinematicPose(new V(at.x - dist, at.y + 1.2, at.z - dist * 0.4), at, 50)
+        }
+        return { tried: cands.indexOf(c) + 1, at: [m[0], m[1], m[2]], depth: c.depth, sea }
+      }
+    }
+    return { tried: Math.min(120, cands.length), found: false }
+  }
   window.crabNow = () => {
     const c = window.crabSystem().crabs[window.__crab.index], p = window.__phantom ? window.__phantom() : { x: NaN, z: NaN }
     return { state: c.state, burrow: +c.burrowProgress.toFixed(3), peek: +c.peekAmount.toFixed(3), x: +c.x.toFixed(2), z: +c.z.toFixed(2), vehicleDist: +Math.hypot(p.x - c.x, p.z - c.z).toFixed(2) }
@@ -231,6 +263,24 @@ try {
       })
       await writeFile(`${out}/${name}-vertex.wgsl`, code.vertex)
       await writeFile(`${out}/${name}-fragment.wgsl`, code.fragment)
+    }
+    if (take.act === 'manta') {
+      const manta = await page.evaluate(d => window.findManta(d), take.dist ?? 7)
+      await ticks(page, 90)
+      const dir = `${out}/${name}`
+      await mkdir(dir, { recursive: true })
+      for (let f = 0; f < FRAMES; f++) {
+        await ticks(page, 1)
+        if (f % EVERY !== 0) continue
+        await page.evaluate(() => { window.__hold = true })
+        await page.screenshot({ path: `${dir}/f${String(f).padStart(3, '0')}.png` })
+        await page.evaluate(() => { window.__hold = false })
+      }
+      report.push({ name, take, manta, errors })
+      console.log(JSON.stringify({ name, manta, errors: errors.length }))
+      await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+      await page.close()
+      continue
     }
     let crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
     // A moment of the plan (a dance, a journey): run the room clock from just before it, then aim again.
