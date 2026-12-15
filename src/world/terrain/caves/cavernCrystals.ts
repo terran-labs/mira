@@ -26,7 +26,7 @@ import type { TerrainData } from '../generate'
 import { rng } from '../noise'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
-  type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, isBurrow, isVolcanoChamber, toLocal,
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, centreline, chamberCentreS, clearLaneDistance, floorAt, hasChamber, isBurrow, isVolcanoChamber, toLocal,
 } from './cavernShape'
 import { isSeaCavern, waterSeaCaveGlow } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
@@ -300,6 +300,29 @@ const _mat4 = new THREE.Matrix4()
  * Nets rock walls, pillars, and vaulted ceiling of `volume.rock` (strictly keeping the driving
  * floor and tunnel drive lane unobstructed).
  */
+let clusterVerts: Float32Array | null = null
+const laneLocal = { s: 0, t: 0 }
+/** True where any vertex of a cluster placed by `e` (cavern-local) lies in a clear lane, under its top. */
+function reachesLane(c: CavernPlacement, e: ArrayLike<number>): boolean {
+  if (!clusterVerts) {
+    const g = createCrystalClusterGeometry()
+    clusterVerts = Float32Array.from(g.getAttribute('position').array as Float32Array)
+    g.dispose()
+  }
+  const V = clusterVerts
+  for (let i = 0; i < V.length; i += 3) {
+    const x = V[i], y = V[i + 1], z = V[i + 2]
+    const wx = e[0] * x + e[4] * y + e[8] * z + e[12] + c.centreX
+    const wy = e[1] * x + e[5] * y + e[9] * z + e[13]
+    const wz = e[2] * x + e[6] * y + e[10] * z + e[14] + c.centreZ
+    toLocal(c, wx, wz, laneLocal)
+    if (clearLaneDistance(c, laneLocal.s, laneLocal.t) >= CLEAR_LANE_HALF) continue
+    const h = wy - floorAt(c, laneLocal.s)
+    if (h < CLEAR_LANE_TOP) return true
+  }
+  return false
+}
+
 export function buildCavernCrystalData(
   data: TerrainData,
   c: CavernPlacement,
@@ -439,6 +462,9 @@ export function buildCavernCrystalData(
     _scale.set(sx, sy, sz)
     _mat4.compose(_pos, _quat, _scale)
     const e = _mat4.elements
+    // No tip of the drawn cluster may lean into a clear lane (#705: crystals reached 1.6 m into
+    // through-tunnel lanes on Mars and Badlands).
+    if (reachesLane(c, e)) continue
     for (let m = 0; m < 16; m++) matrices.push(e[m])
 
     // Pick planet-matched mineral hue biased by the cavern's theme index with natural variation.

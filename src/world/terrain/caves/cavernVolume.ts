@@ -428,10 +428,13 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     vOcc[v] = onFloor ? 1 - 0.62 * depth : 1 - 0.62 * depth * (1 - skin)
     // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
     // is full a couple of metres past either portal (#602, #662), not as slowly as the darkening.
-    vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin)
+    // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at
+    // all, not a float64 remainder such as 2.4e-8 (#705 phase 4 branches put such skins near a mouth).
+    const skin32 = Math.fround(skin)
+    vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
     // The mouth's sky reaches a little further out than the fill, onto each collar's rock, so both
     // portal lips take the same colour as the rock inside; never the hill's skin (#644, #662).
-    vMouth[v] = smoothstep(-8, -2, distIn) * (1 - skin)
+    vMouth[v] = smoothstep(-8, -2, distIn) * (1 - skin32)
     if (volcanicGlow > 0 && skin < 0.5) {
       const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
       if (depthFactor > 0.001) {

@@ -116,14 +116,20 @@ describe('procedural secondary monolith architecture and ramps', () => {
       expect(archs.some(x => x.kind === 'launch-ramp'), `${planet.id} has launch-ramp`).toBe(true)
 
       if (planet.id === 'volcanic' || planet.id === 'alpine') {
-        const without = generateTerrain(17, settings, {
+        // Measured with caves off on both sides: caves deliberately keep clear of structures, so one
+        // placed beside a site moves when the site is absent (#705 phase 4: a Volcanic 17 burrow).
+        // What this holds is that the architecture pass itself touches nothing outside its footprints.
+        const noCaves = { ...settings, caves: 0 }
+        const withArch = generateTerrain(17, noCaves)
+        const without = generateTerrain(17, noCaves, {
           passes: defaultPasses().filter(p => p.name !== 'architecture'),
         })
-        const sites = a.monument ? [...archs, a.monument] : archs
-        const rampRoads = a.roads.filter(r => r.kind === 'ramp')
+        const archsNoCaves = withArch.architectures ?? []
+        const sites = withArch.monument ? [...archsNoCaves, withArch.monument] : archsNoCaves
+        const rampRoads = withArch.roads.filter(r => r.kind === 'ramp')
         let outside = 0
-        for (let i = 0; i < a.heights.length; i++) {
-          if (a.heights[i] === without.heights[i]) continue
+        for (let i = 0; i < withArch.heights.length; i++) {
+          if (withArch.heights[i] === without.heights[i]) continue
           const x = i % a.resolution * a.cell - a.size / 2
           const z = Math.floor(i / a.resolution) * a.cell - a.size / 2
           const onRunway = rampRoads.some(road => {

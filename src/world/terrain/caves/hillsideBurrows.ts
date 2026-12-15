@@ -375,14 +375,16 @@ interface BurrowSpec {
   minOverburden: number
 }
 
+// Burrow chambers are turnaround rooms: at the Leviathan's roof height their floor must hold a clear
+// circle of 6.5 m radius (its three-point turn) inside the wall's relief, held by the lane test.
 const HILLSIDE_BURROW_PRIMARY: BurrowSpec = {
   seedSalt: 70541,
   length: 36,
   tunnelHalf: 4.8,
   tunnelHeight: 5.6,
-  chamberLong: 11.5,
-  chamberWide: 10.5,
-  chamberHeight: 8.0,
+  chamberLong: 12.5,
+  chamberWide: 12,
+  chamberHeight: 9.0,
   apron: 10,
   bendMag: 8.5,
   minOverburden: 3.6,
@@ -393,9 +395,9 @@ const HILLSIDE_BURROW_COMPACT: BurrowSpec = {
   length: 26,
   tunnelHalf: 4.5,
   tunnelHeight: 5.2,
-  chamberLong: 9.5,
-  chamberWide: 9.0,
-  chamberHeight: 7.0,
+  chamberLong: 11.5,
+  chamberWide: 11,
+  chamberHeight: 8.4,
   apron: 9,
   bendMag: 6.0,
   minOverburden: 3.0,
@@ -406,9 +408,9 @@ const HILLSIDE_BURROW_MICRO: BurrowSpec = {
   length: 20,
   tunnelHalf: 4.5,
   tunnelHeight: 5.0,
-  chamberLong: 8.5,
-  chamberWide: 8.5,
-  chamberHeight: 6.4,
+  chamberLong: 11,
+  chamberWide: 10.5,
+  chamberHeight: 8.0,
   apron: 8,
   bendMag: 4.5,
   minOverburden: 2.4,
@@ -697,6 +699,9 @@ function findThroughHillBurrow(
         const out8 = s.heightAt(x + dirX * (L + 8), z + dirZ * (L + 8))
         const out16 = s.heightAt(x + dirX * (L + 16), z + dirZ * (L + 16))
         if (out8 < minDryH || out16 < minDryH || out8 > gB + 1.0 || out16 > gB + 2.0) continue
+        // Nor may the ground fall away outside the exit: the carve only lowers, so the floor would end
+        // in a sill above it (#705 phase 4, a Badlands 3 burrow's exit stood 0.9 m proud).
+        if (out8 < gB - 1.0 || out16 < gB - 2.0) continue
         if (Math.abs(gB - 0.3 - out8) / 8 > MAX_BURROW_ENTRY_GRADE) continue
         if (Math.abs(gB - 0.3 - out16) / 16 > MAX_BURROW_ENTRY_GRADE) continue
 

@@ -307,7 +307,7 @@ export function seaCaveEnclosureAt(
       axialFactor = entryRamp < exitRamp ? entryRamp : exitRamp
     } else {
       const entryRamp = smoothstep(c.portal - 3, c.portal + 16, s)
-      const backEnd = Math.max(withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4, branchEnd + 4)
+      const backEnd = withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4
       const backClamp = smoothstep(backEnd + 4, backEnd - 2, s)
       axialFactor = entryRamp * backClamp
     }
