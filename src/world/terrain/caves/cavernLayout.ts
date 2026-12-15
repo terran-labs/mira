@@ -26,6 +26,7 @@ import {
   centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, planDistance, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
+import { reachableMouthFloor } from './mouthApproach'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -168,7 +169,11 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
       const slopeSq = gx * gx + gz * gz
       if (slopeSq < 0.25 || slopeSq > 2.89) continue
       const slope = Math.sqrt(slopeSq)
-      cand.x = x; cand.z = z; cand.y = g - 0.4; cand.dirX = gx / slope; cand.dirZ = gz / slope
+      cand.x = x; cand.z = z; cand.dirX = gx / slope; cand.dirZ = gz / slope
+      // A mouth every vehicle can drive up to from the open ground in front (#720).
+      const floor = reachableMouthFloor(s, x, z, cand.dirX, cand.dirZ, g - 0.4)
+      if (floor === null) continue
+      cand.y = floor
 
       if (existing.length > 0) {
         toWorld(cand, midOff, bend * 0.5, w)
@@ -425,7 +430,9 @@ function findThroughTunnel(
       }
       if (!sawRidge) continue
 
-      cand.x = x; cand.z = z; cand.y = gA - 0.35; cand.dirX = dirX; cand.dirZ = dirZ
+      const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
+      if (entryFloor === null) continue
+      cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
 
       // Search candidate exit mouth lengths where the mountain drops back down to a Valley B floor.
       for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
@@ -447,7 +454,10 @@ function findThroughTunnel(
         if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
 
         cand.length = L
-        cand.exitY = gB - 0.35
+        // The exit mouth faces the other way: its approach lane lies beyond it, along +dir.
+        const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)
+        if (exitFloor === null) continue
+        cand.exitY = exitFloor
         cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
         for (let bi = 0; bi < bendSigns.length; bi++) {

@@ -24,6 +24,7 @@ import { subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
 import { KIND_VOLCANIC, worldSeaCaves } from '../settings'
+import { reachableMouthFloor } from './mouthApproach'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { carveCavern } from './cavernLayout'
 import {
@@ -474,7 +475,9 @@ function findSubmarineThroughTunnel(
       }
       if (!sawRidge) continue
 
-      cand.x = x; cand.z = z; cand.y = gA - 0.35; cand.dirX = dirX; cand.dirZ = dirZ
+      const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
+      if (entryFloor === null) continue
+      cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
 
       for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
         const exX = x + dirX * L, exZ = z + dirZ * L
@@ -494,7 +497,9 @@ function findSubmarineThroughTunnel(
         if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
 
         cand.length = L
-        cand.exitY = gB - 0.35
+        const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)
+        if (exitFloor === null) continue
+        cand.exitY = exitFloor
         cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
         for (let bi = 0; bi < bendSigns.length; bi++) {
@@ -646,7 +651,9 @@ function findSubmarineChamber(
       const slopeSq = gx * gx + gz * gz
       if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
       const slope = Math.sqrt(slopeSq)
-      cand.x = x; cand.z = z; cand.y = g - 0.35; cand.dirX = gx / slope; cand.dirZ = gz / slope
+      const floor = reachableMouthFloor(s, x, z, gx / slope, gz / slope, g - 0.35)
+      if (floor === null) continue
+      cand.x = x; cand.z = z; cand.y = floor; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
       // Open descending seabed approach in front of mouth, not a knife edge.
       if (coverAt(s, cand, -12, 0, w) > -1.4 || s.heightAt(w.x, w.z) > maxRoofY) continue
@@ -839,6 +846,8 @@ function findCoastalGrottoWithSpec(
       const slopeSq = gx * gx + gz * gz
       if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
       const slope = Math.sqrt(slopeSq)
+      // A grotto's floor is held at the waterline: refuse the site rather than lower it (#720).
+      if (reachableMouthFloor(s, x, z, gx / slope, gz / slope, floorY) !== floorY) continue
       cand.x = x; cand.z = z; cand.y = floorY; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
       // Open ocean approach directly in front of the coastal cliff mouth.

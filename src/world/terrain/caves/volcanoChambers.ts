@@ -12,6 +12,7 @@ import { type TerrainData, rimRadius } from '../generate'
 import { subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
+import { reachableMouthFloor } from './mouthApproach'
 import { KIND_VOLCANIC } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
@@ -354,7 +355,10 @@ function findSingleVolcanoChamber(
         // Confirm inward direction actually climbs into the volcano flank.
         if (dirX * gx + dirZ * gz < 0.14) continue
 
-        cand.x = ex; cand.z = ez; cand.y = g - 0.35; cand.dirX = dirX; cand.dirZ = dirZ
+        // A mouth every vehicle can drive up to from the open ground in front (#720).
+        const floor = reachableMouthFloor(s, ex, ez, dirX, dirZ, g - 0.35)
+        if (floor === null) continue
+        cand.x = ex; cand.z = ez; cand.y = floor; cand.dirX = dirX; cand.dirZ = dirZ
 
         // Drivable entrance approach apron: open, dry, and <= 24 deg grade for every vehicle.
         const ap8 = s.heightAt(ex - dirX * 8, ez - dirZ * 8)
