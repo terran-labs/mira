@@ -524,4 +524,74 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       renderSpy.mockRestore()
     }
   })
+
+  it('falls back to skyCloudField and CLOUD_THIN/CLOUD_SOLID in sunSeen and maskTex when volumeCover is wired and u.cloudActive drops to 0 (#408, #699)', () => {
+    const geom = new THREE.PlaneGeometry(2, 2)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const compileNode = (node: THREE.Node) => {
+      const mF16 = new THREE.NodeMaterial()
+      const mF32 = new THREE.NodeMaterial()
+      const mGlsl = new THREE.NodeMaterial()
+      mF16.fragmentNode = node
+      mF32.fragmentNode = node
+      mGlsl.fragmentNode = node
+      try {
+        const f16 = buildWgslF16(new THREE.Mesh(geom, mF16))
+        const f32 = buildStages(new THREE.Mesh(geom, mF32), THREE.WGSLNodeBuilder)
+        const glsl = buildStages(new THREE.Mesh(geom, mGlsl), THREE.GLSLNodeBuilder)
+        expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl')).toEqual([])
+        expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl')).toEqual([])
+        expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+        return { f16, f32, glsl }
+      } finally {
+        mF16.dispose()
+        mF32.dispose()
+        mGlsl.dispose()
+      }
+    }
+    try {
+      // Desktop 3 / Mobile 4: volumeCover is wired (cloudsOn = true, cloudHighRes = false).
+      // Both sunSeenTex and maskTex must emit the .Else skyCloudField fallback and CLOUD_THIN/CLOUD_SOLID (0.12/0.55).
+      for (const [profile, level] of [['desktop', 3], ['mobile', 4]] as const) {
+        applyPreset(level, profile)
+        const renderer = makeRenderer(551, 1144)
+        const scene = new THREE.Scene()
+        const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)
+        const sun = new THREE.DirectionalLight()
+        sun.castShadow = true
+        scene.add(sun)
+        const chain = new PostChain(
+          {
+            quality: {
+              postTier: levelsForProfile(profile)[level].postTier,
+              postBudget: 1,
+              getQualityState: () => ({ level }),
+            },
+          },
+          { sunDirection: new THREE.Vector3(0.4, 0.5, 0.7).normalize(), clouds: makeStubClouds() },
+        )
+        try {
+          chain.render(renderer, scene, camera)
+          const built = (chain as unknown as ChainPriv).built!
+          const sunSeenNode = (built.sunSeenTex as unknown as { node: THREE.Node }).node
+          const maskNode = (built.maskTex as unknown as { node: THREE.Node }).node
+          const sunSeenShaders = compileNode(sunSeenNode)
+          const maskShaders = compileNode(maskNode)
+          // Else branch invokes skyCloudField (contains cloud-shell horizon / 2D hash constants) and
+          // selects between STRATA_THIN/STRATA_SOLID (0.4/0.68) and CLOUD_THIN/CLOUD_SOLID (0.12/0.55).
+          expect(sunSeenShaders.f16.fragment).toContain('else')
+          expect(sunSeenShaders.f16.fragment).toContain('0.4')
+          expect(sunSeenShaders.f16.fragment).toContain('0.68')
+          expect(sunSeenShaders.f16.fragment).toContain('0.12')
+          expect(sunSeenShaders.f16.fragment).toContain('0.55')
+          expect(maskShaders.f16.fragment).toContain('else')
+        } finally {
+          chain.dispose()
+        }
+      }
+    } finally {
+      geom.dispose()
+      renderSpy.mockRestore()
+    }
+  })
 })

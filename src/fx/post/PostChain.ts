@@ -2722,7 +2722,7 @@ export class PostChain {
       const skyClouds = (this.sun as SunSource).clouds
       const cloudNode = <T,>(initial: T, read: () => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
       const skyCloud = skyClouds ? {
-        coverage: cloudNode(0, () => cloudCover ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
+        coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value > 0) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
         scale: cloudNode(0, () => skyClouds.scale), elevation: cloudNode(0, () => skyClouds.elevation), speed: cloudNode(0, () => skyClouds.speed),
         offset: uniform(new THREE.Vector2()).setGroup(renderGroup).onRenderUpdate((_f, self) => { self.value.set(skyClouds.offset.x, skyClouds.offset.y) }),
         invFadeTop: cloudNode(1 / (0.03 + 0.06 * 0.5), () => 1 / (0.03 + 0.06 * skyClouds.elevation)),
@@ -2735,10 +2735,20 @@ export class PostChain {
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       // 1x1 sunSeen keeps full 4-octave skyCloudField so #699 cloud-edge glare/flare occlusion
       // matches AlienSkyMesh exactly; quarter-res radial-blurred maskTex opts into leanOctaves on lite.
+      // When a latched volumetric-cloud graph drops into a level with post.clouds = 0 (u.cloudActive = 0),
+      // fall back to skyCloudField so sun glare and shafts keep matching the procedural sky clouds (#408, #699).
       const cloudAt = (p: N, direction: N, leanOctaves = false) => {
         const cloud = float(0).toVar()
         if (volumeCover) {
-          If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
+          if (skyCloud) {
+            If(u.cloudActive.greaterThan(0), () => {
+              cloud.assign(volumeCover.sample(p).level(float(0)).a)
+            }).Else(() => {
+              cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
+            })
+          } else {
+            If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
+          }
         } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
         return cloud
       }
@@ -2746,9 +2756,22 @@ export class PostChain {
       // how covered it looks, on every path. Thin cloud veils a sun that still shows; only cloud that
       // looks solid takes it away. When cloudHighRes is on, volumeCover holds strictly the low cumulus
       // deck (cirrus/mid are composited later at full resolution), so use cumulus thresholds (#699).
-      const probeOpen = (p: N, direction: N) => (cloudLook && !cloudHighRes)
-        ? sunProbeCloudOpen(cloudAt(p, direction), STRATA_THIN, STRATA_SOLID)
-        : sunProbeCloudOpen(cloudAt(p, direction), CLOUD_THIN, CLOUD_SOLID)
+      // When volumetric clouds sleep on a latched downward drop (u.cloudActive <= 0), use procedural
+      // skyCloudField thresholds (CLOUD_THIN / CLOUD_SOLID).
+      const probeOpen = (p: N, direction: N) => {
+        const cloud = cloudAt(p, direction)
+        if (cloudLook && !cloudHighRes) {
+          if (volumeCover && skyCloud) {
+            return select(
+              u.cloudActive.greaterThan(0),
+              sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID),
+              sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID),
+            )
+          }
+          return sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID)
+        }
+        return sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID)
+      }
       // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
       // in-air HDR sun light (gba), once a frame in a 1x1 pass: reads full-res depth at SUN_TAPS
       // sunflower points over the disc via a TSL Loop (#151, #445).
@@ -2794,7 +2817,17 @@ export class PostChain {
           // body blocks it outright.
           // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
           if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
-          return cloudLook ? invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)) : invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          if (cloudLook) {
+            if (volumeCover && skyCloud) {
+              return select(
+                u.cloudActive.greaterThan(0),
+                invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)),
+                invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN)),
+              )
+            }
+            return invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
+          }
+          return invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
         }
         // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
         // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
