@@ -5,8 +5,8 @@
  *
  *   tools/heavy.sh node tools/crab-shots.mjs /tmp/out [--takes='[...]'] [--frames=150] [--every=3]
  *
- * A take is { size: desktop|phone, backend: webgpu|webgl, level, hour, tag, act: 'burrow'|'watch',
- * params, dist, height }. `burrow` sends a vehicle (as the crab perceives one) at it from 40 m at 12 m/s;
+ * A take is { size: desktop|phone, backend: webgpu|webgl, level, hour, tag, act: 'burrow'|'watch'|'manta',
+ * params, dist, height, frames, every } (frames and every override --frames and --every for that take). `burrow` sends a vehicle (as the crab perceives one) at it from 40 m at 12 m/s;
  * `watch` leaves the crab alone. The camera holds `dist` metres from the crab's start (default 5),
  * `height` up (default 1.6), looking at it. The page's clock advances 1/60 s per drawn frame, so
  * the crab and the vehicle move as in 60 fps play whatever the headless frame rate. Every
@@ -269,9 +269,9 @@ try {
       await ticks(page, 90)
       const dir = `${out}/${name}`
       await mkdir(dir, { recursive: true })
-      for (let f = 0; f < FRAMES; f++) {
+      for (let f = 0; f < (take.frames ?? FRAMES); f++) {
         await ticks(page, 1)
-        if (f % EVERY !== 0) continue
+        if (f % (take.every ?? EVERY) !== 0) continue
         await page.evaluate(() => { window.__hold = true })
         await page.screenshot({ path: `${dir}/f${String(f).padStart(3, '0')}.png` })
         await page.evaluate(() => { window.__hold = false })
@@ -299,9 +299,9 @@ try {
     const dir = `${out}/${name}`
     await mkdir(dir, { recursive: true })
     const frames = []
-    for (let f = 0; f < FRAMES; f++) {
+    for (let f = 0; f < (take.frames ?? FRAMES); f++) {
       await ticks(page, 1)
-      if (f % EVERY !== 0) continue
+      if (f % (take.every ?? EVERY) !== 0) continue
       await page.evaluate(() => { window.__hold = true })
       const st = await page.evaluate(() => ({ ...window.crabNow(), slots: window.crabSlots() }))
       const file = `${dir}/f${String(f).padStart(3, '0')}.png`
