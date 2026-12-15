@@ -18,7 +18,7 @@ import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, type CavernBranch, type CavernPlacement,
-  centreline, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
+  centreline, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
   planDistance, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE } from './volcanoChambers'
@@ -31,6 +31,18 @@ const MIN_CARVED_ROAD_DIST = 23
 export const MAX_BURROW_ENTRY_GRADE = 0.44
 /** Minimum radial separation between two burrow entrances on the same world (m). */
 const MIN_BURROW_SEPARATION = 170
+
+/**
+ * Side gallery half width and turnaround pocket radius (m). The gallery fits the widest vehicle
+ * (Cyber Leviathan, 2.5 m) with room to steer past the wall's relief; the pocket lets it turn
+ * round in a few moves, held by tests/world/cave-clear-lane-705.test.ts.
+ */
+export const BRANCH_HALF_WIDTH = 4.8
+export const BRANCH_POCKET_RADIUS = 10.5
+/** Plan radius (m) kept between a chamber pillar's centre and any branch: its 5.5 m foot and a margin. */
+const PILLAR_CLEAR = 7
+const endSOf = (b: CavernBranch) => b.startS + b.dirS * b.length
+const endTOf = (b: CavernBranch) => b.startT + b.dirT * b.length
 
 const EMPTY_F32 = new Float32Array(0)
 const RING8_COS = new Float64Array(9)
@@ -215,20 +227,20 @@ export function attachCavernBranches(
       side: pillarSide,
       dirS: 0.36,
       lengths: [21, 15],
-      halfWidth: isVolcano ? 4.8 : 4.5,
-      height: isVolcano ? 6.8 : 5.8,
-      pocketRadius: isVolcano ? 10.0 : 8.8,
-      pocketHeight: isVolcano ? 11.2 : 9.2,
+      halfWidth: BRANCH_HALF_WIDTH + (isVolcano ? 0.3 : 0),
+      height: isVolcano ? 6.8 : 6.2,
+      pocketRadius: BRANCH_POCKET_RADIUS + (isVolcano ? 0.5 : 0),
+      pocketHeight: isVolcano ? 11.2 : 9.6,
     },
     {
       startS: c.length * 0.78,
       side: -pillarSide,
       dirS: 0.30,
       lengths: [20, 14],
-      halfWidth: isVolcano ? 4.6 : 4.4,
-      height: isVolcano ? 6.4 : 5.6,
-      pocketRadius: isVolcano ? 9.4 : 8.4,
-      pocketHeight: isVolcano ? 10.4 : 8.6,
+      halfWidth: BRANCH_HALF_WIDTH + (isVolcano ? 0.2 : 0),
+      height: isVolcano ? 6.4 : 6.0,
+      pocketRadius: BRANCH_POCKET_RADIUS + (isVolcano ? 0.3 : 0),
+      pocketHeight: isVolcano ? 10.4 : 9.2,
     },
   ]
 
@@ -287,15 +299,26 @@ export function attachCavernBranches(
       }
       if (!ok) continue
 
-      // Keep volcano branch fork cleanly clear of any recessed interior magmaPool.
+      // Keep the whole gallery and its pocket, with the pool's sloped dish, clear of a magma pool.
       if (c.magmaPool) {
         const mp = c.magmaPool
-        for (let u = 0; u <= branch.length && ok; u += 5) {
-          const ls = branch.startS + u * branch.dirS
-          const lt = branch.startT + u * branch.dirT
-          toWorld(c, ls, lt, w)
-          if (Math.hypot(w.x - mp.x, w.z - mp.z) < mp.radius + 2.5) ok = false
+        const dish = mp.radius + 2.6
+        for (let u = 0; u <= branch.length && ok; u += 2) {
+          toWorld(c, branch.startS + u * branch.dirS, branch.startT + u * branch.dirT, w)
+          if (Math.hypot(w.x - mp.x, w.z - mp.z) < dish + branch.halfWidth + 1) ok = false
         }
+        toWorld(c, endSOf(branch), endTOf(branch), w)
+        if (Math.hypot(w.x - mp.x, w.z - mp.z) < dish + branch.pocketRadius + 1) ok = false
+        if (!ok) continue
+      }
+      // And clear of the chamber's pillar, foot and all.
+      const pillar = chamberPillarLocal(c)
+      if (pillar) {
+        for (let u = 0; u <= branch.length && ok; u += 2) {
+          const ds = branch.startS + u * branch.dirS - pillar.s, dt = branch.startT + u * branch.dirT - pillar.t
+          if (Math.hypot(ds, dt) < PILLAR_CLEAR + branch.halfWidth) ok = false
+        }
+        if (Math.hypot(endSOf(branch) - pillar.s, endTOf(branch) - pillar.t) < PILLAR_CLEAR + branch.pocketRadius) ok = false
         if (!ok) continue
       }
 

@@ -15,6 +15,7 @@ import { nearestImage } from '../../shared/wrap'
 import { smoothstep } from '../world/terrain/noise'
 import {
   type CavernPlacement,
+  branchPlanDistance,
   centreline,
   chamberCentreS,
   floorAt,
@@ -114,6 +115,20 @@ export function cavernAcousticsAt(
       }
       chamberProx = smoothstep(1.35, 0.25, Math.sqrt(r2))
     }
+    // A side gallery or its turnaround pocket roofs higher than the main bore (#705 phase 4).
+    const branches = c.branches
+    let branchEnd = -Infinity
+    if (branches) {
+      for (let bi = 0; bi < branches.length; bi++) {
+        const b = branches[bi]
+        const endS = b.startS + b.dirS * b.length
+        if (endS + b.pocketRadius > branchEnd) branchEnd = endS + b.pocketRadius
+        if (branchPlanDistance(b, s, t) >= 0) continue
+        const inPocket = Math.hypot(s - endS, t - (b.startT + b.dirT * b.length)) < b.pocketRadius
+        const branchCrown = floor + (inPocket ? b.pocketHeight : b.height)
+        if (branchCrown > crown) crown = branchCrown
+      }
+    }
 
     let roofLimit = crown + 2.5
     if (c.ground && c.ground.heights.length > 0 && cell > 0 && size > 0) {
@@ -138,7 +153,7 @@ export function cavernAcousticsAt(
       axialFactor = entryRamp < exitRamp ? entryRamp : exitRamp
     } else {
       const entryRamp = smoothstep(c.portal - 5, c.portal + 18, s)
-      const backEnd = withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4
+      const backEnd = Math.max(withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4, branchEnd + 4)
       const backClamp = smoothstep(backEnd + 4, backEnd - 2, s)
       axialFactor = entryRamp * backClamp
     }
@@ -292,7 +307,7 @@ export function seaCaveEnclosureAt(
       axialFactor = entryRamp < exitRamp ? entryRamp : exitRamp
     } else {
       const entryRamp = smoothstep(c.portal - 3, c.portal + 16, s)
-      const backEnd = withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4
+      const backEnd = Math.max(withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4, branchEnd + 4)
       const backClamp = smoothstep(backEnd + 4, backEnd - 2, s)
       axialFactor = entryRamp * backClamp
     }

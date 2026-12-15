@@ -380,7 +380,7 @@ export function buildCavernCrystalData(
 
     // Keep the low drivable tunnel corridor and every side-branch gallery completely clear of protruding clusters.
     const latDist = Math.abs(local.t - centreline(c, Math.max(0, Math.min(c.length, local.s))))
-    const safeClear = Math.max(3.4, c.tunnelHalf - 0.85)
+    const safeClear = Math.max(3.6, c.tunnelHalf - 0.85)
     if (hAboveFloor < 5.0 && latDist < safeClear) continue
 
     let inBranchPocket = false
@@ -395,7 +395,11 @@ export function buildCavernCrystalData(
         break
       }
       const pd = Math.hypot(u - b.length, vOff)
-      if (pd <= b.pocketRadius + 2.5) inBranchPocket = true
+      if (pd <= b.pocketRadius + 2.5) {
+        // Nothing low enough to touch a turning vehicle anywhere in the turnaround pocket.
+        if (hAboveFloor < 4.4) { blocksBranchLane = true; break }
+        inBranchPocket = true
+      }
     }
     if (blocksBranchLane) continue
 
@@ -412,7 +416,7 @@ export function buildCavernCrystalData(
       ? 0.56
       : inChamber
         ? (isGrand ? 0.62 : isBurrowCave ? 0.36 : 0.45)
-        : (isTight || isBurrowCave ? 0.22 : 0.22)
+        : 0.22
     if (rand() > keepChance) continue
 
     const k = cellKey(lx, ly, lz)

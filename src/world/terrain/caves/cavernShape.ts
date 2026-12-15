@@ -282,7 +282,8 @@ const PILLAR_FOOT = 5.5
  * A through-cave's pillars stand on its flanks, clear of the lane by construction.
  */
 export function chamberPillarLocal(c: CavernPlacement): { s: number; t: number } | null {
-  if (!hasChamber(c)) return null
+  // A burrow's chamber is a turnaround room, too small to stand a pillar beside the lane (#705 phase 4).
+  if (!hasChamber(c) || isBurrow(c)) return null
   const cs = chamberCentreS(c)
   const ct = centreline(c, cs)
   const sideSign = Math.sign(c.bend || 1)
