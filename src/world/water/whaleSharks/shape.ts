@@ -39,8 +39,8 @@ export const SHARK_LOD_TRIANGLE_BUDGET = [2600, 700, 140] as const
 /** Body half-width and half-height (fractions of length) at `a` along it, 0 nose to 1 tail fork. */
 export function bodySection(a: number, build = 0): { w: number; h: number; lift: number } {
   // Builds: 0 true to life, 1 long and elegant, 2 heavy.
-  const headW = build === 1 ? 0.105 : build === 2 ? 0.145 : 0.125
-  const bodyH = build === 1 ? 0.06 : build === 2 ? 0.08 : 0.07
+  const headW = build === 1 ? 0.092 : build === 2 ? 0.165 : 0.125
+  const bodyH = build === 1 ? 0.052 : build === 2 ? 0.092 : 0.07
   const nose = Math.min(1, a / 0.045)
   const round = Math.sqrt(Math.max(0, nose * (2 - nose)))
   // Width: the broad head carries right back to the gills, then the body tapers to a slim peduncle.
@@ -65,7 +65,7 @@ function bump(x: number, c: number, r: number): number {
 }
 
 /** Ridge lift at an angle round the body (0 top, 0.25 right side), along the back from head to tail stock. */
-function ridges(around: number, a: number): number {
+function ridges(around: number, a: number, build = 0): number {
   const along = smooth01((a - 0.12) / 0.1) * (1 - smooth01((a - 0.78) / 0.1))
   if (along <= 0) return 0
   let r = 0
@@ -75,8 +75,10 @@ function ridges(around: number, a: number): number {
     const d = Math.min(d1, d2)
     r += Math.exp(-(d / 0.018) * (d / 0.018))
   }
-  return 0.06 * r * along
+  return 0.06 * r * along * RIDGE_SCALE[build]
 }
+/** Ridge height per build: the heavy build is deeply ridged, the elegant one smoother. */
+const RIDGE_SCALE = [1, 0.6, 1.8]
 
 interface Builder { pos: number[]; nrm: number[]; surf: number[]; idx: number[] }
 
@@ -93,7 +95,7 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
       const th = around * Math.PI * 2
       // around 0 is the top; increasing goes down the right side (-x).
       const sx = -Math.sin(th), sy = Math.cos(th)
-      const ridge = 1 + ridges(around, a)
+      const ridge = 1 + ridges(around, a, build)
       // Flat head: squash the top and belly near the front; the mouth line runs across the front.
       const flat = 1 - 0.25 * (1 - smooth01(a / 0.2)) * Math.abs(sy)
       let y = sy * s.h * ridge * flat + s.lift
@@ -166,7 +168,7 @@ function addFin(
 /** Tail: a crescent, upper lobe longer than the lower, set vertically at the tail fork. */
 function addTail(b: Builder, lod: SharkLod, build: number): void {
   const nA = Math.max(2, lod.finAlong || 2), nC = Math.max(1, lod.finAcross || 1)
-  const upper = build === 1 ? 0.3 : 0.26
+  const upper = build === 1 ? 0.32 : build === 2 ? 0.24 : 0.26
   const lower = 0.17
   const base = b.pos.length / 3
   for (const face of [1, -1]) {
@@ -229,10 +231,11 @@ export function buildSharkGeometry(lodIndex: number, build = 0): THREE.BufferGeo
   const b: Builder = { pos: [], nrm: [], surf: [], idx: [] }
   addBody(b, lod, build)
   // Pectorals: long, swept back, angled down; first dorsal tall; second dorsal small.
-  const pecSpan = build === 1 ? 0.24 : 0.21
-  addFin(b, lod, 0.22, 0.32, 0.31, [-0.92, -0.38, 0], pecSpan, 0.1, 0.008, 1, build, -0.02)
-  addFin(b, lod, 0.22, 0.32, 0.69, [0.92, -0.38, 0], pecSpan, 0.1, 0.008, 1, build, -0.02)
-  addFin(b, lod, 0.4, 0.53, 0, [0, 1, 0], build === 1 ? 0.13 : 0.11, 0.08, 0.007, 1, build)
+  // Pectorals: sickles held out and a little down, swept well back (a sixth of the length).
+  const pecSpan = build === 1 ? 0.18 : build === 2 ? 0.15 : 0.16
+  addFin(b, lod, 0.23, 0.31, 0.3, [-0.95, -0.31, 0], pecSpan, 0.16, 0.007, 1, build, -0.01)
+  addFin(b, lod, 0.23, 0.31, 0.7, [0.95, -0.31, 0], pecSpan, 0.16, 0.007, 1, build, -0.01)
+  addFin(b, lod, 0.4, 0.53, 0, [0, 1, 0], build === 1 ? 0.135 : build === 2 ? 0.1 : 0.11, 0.08, 0.007, 1, build)
   addFin(b, lod, 0.66, 0.71, 0, [0, 1, 0], 0.04, 0.03, 0.004, 1, build)
   addFin(b, lod, 0.6, 0.66, 0.5, [0, -1, 0], 0.035, 0.03, 0.004, 1, build)
   addTail(b, lod, build)

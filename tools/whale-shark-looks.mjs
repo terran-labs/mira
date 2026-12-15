@@ -91,16 +91,45 @@ try {
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw)
       const rx = fz, rz = -fx
       s.whaleSharks.holdClock(pick.t)
-      s.player.teleport(new V(p.x + rx * 7 - fx * 3, sea + 0.6, p.z + rz * 7 - fz * 3), p.yaw)
-      // Broadside from the other side at desktop; three quarters from ahead at phone.
-      const side = -12, ahead = phone ? 8.5 : 0
-      const cam = phone
-        ? new V(p.x + fx * ahead - rx * 9, p.y + 1.2, p.z + fz * ahead - rz * 9)
-        : new V(p.x + rx * side, p.y + 1.5, p.z + rz * side)
-      const look = new V(p.x + rx * 1.5, p.y + 1.4, p.z + rz * 1.5)
+
+      // Broadside at desktop; three quarters from ahead at phone. Of the candidate places, the
+      // one with the most room from every family member (a formation puts adults 5 to 15 m to
+      // either side), so the camera is never inside another shark.
+      const fam = s.whaleSharks.currentPlan().families[pick.fi]
+      const others = fam.members.map((_, mi) => s.whaleSharks.poseAt(pick.fi, mi, pick.t)).filter((_, mi) => mi !== pick.mi)
+      const room = c => Math.min(...others.map(o => Math.hypot(o.x - c.x, o.y - c.y, o.z - c.z)), 1e9)
+      const candidates = []
+      for (const sideSign of [1, -1]) for (const dist of [12, 10, 14]) for (const lift of [1.5, 0.5, 2.5]) {
+        candidates.push(phone
+          ? new V(p.x + fx * dist * 0.7 + rx * sideSign * dist * 0.75, p.y + lift, p.z + fz * dist * 0.7 + rz * sideSign * dist * 0.75)
+          : new V(p.x + rx * sideSign * dist, p.y + lift, p.z + rz * sideSign * dist))
+      }
+      let cam = candidates[0]
+      for (const c of candidates) if (room(c) > room(cam)) cam = c
+      window.cameraRoom = room(cam)
+      // The Hovercraft floats on the surface beyond the shark from the camera, for scale.
+      const ax = p.x - cam.x, az = p.z - cam.z, al = Math.hypot(ax, az) || 1
+      s.player.teleport(new V(p.x + ax / al * 6 - fx * 2, sea + 0.6, p.z + az / al * 6 - fz * 2), p.yaw)
+      // Tilted up a little so the surface, and the craft on it, sit in the top of the frame.
+      const look = new V(p.x, p.y + 3.2, p.z)
       window.frameShark = () => s.camera.setCinematicPose(cam, look, phone ? 62 : 55)
     }, { pick: scene.pick, sea: scene.sea, phone })
     await ticks(300)
+    if (flags.includes('--debug')) {
+      const d = await page.evaluate(() => {
+        const s = window.mira, ws = s.whaleSharks, c = s.game.camera.position, v = s.player.body.translation()
+        const lods = ws.meshes.slice(0, 3).map(m => ({ n: m.geometry.instanceCount, at: Array.from(m.geometry.getAttribute('sharkAt').array.slice(0, 8)) }))
+        return { camera: [c.x, c.y, c.z], vehicle: [v.x, v.y, v.z], held: ws.held, lods, sphere: ws.meshes[0].geometry.boundingSphere?.radius ?? null }
+      })
+      console.log('DEBUG', JSON.stringify(d), 'pick', JSON.stringify(scene.pick.p))
+      await page.evaluate(() => window.frameShark())
+      for (const n of [10, 60, 240]) {
+        await ticks(n)
+        const c = await page.evaluate(() => { const c = window.mira.game.camera; return { p: [c.position.x, c.position.y, c.position.z], fov: c.fov, near: c.near } })
+        console.log('CAMERA after', n, JSON.stringify(c))
+      }
+      await page.screenshot({ path: `${out}/debug-${size}.png` })
+    }
     const shoot = async (name) => {
       await page.evaluate(() => { window.frameShark(); window.mira.game.pause?.() })
       await page.waitForTimeout(250)

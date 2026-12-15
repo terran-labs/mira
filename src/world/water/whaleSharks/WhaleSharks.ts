@@ -191,7 +191,8 @@ export class WhaleSharks {
     const present = smoothstep(0.18, 0.3, h3) // a few cells hold no spot
     const spot: N = float(1).sub(smoothstep(radius.mul(0.7), radius, d)).mul(present)
     const barU = abs(fract(along.mul(13).mul(density)).sub(0.5))
-    const bar: N = float(1).sub(smoothstep(0.03, 0.07, barU)).mul(smoothstep(0.25, 0.32, along)).mul(float(1).sub(smoothstep(0.82, 0.9, along)))
+    // Bars are the body's; fins (part 1 and 2) carry spots only.
+    const bar: N = float(1).sub(smoothstep(0.03, 0.07, barU)).mul(smoothstep(0.25, 0.32, along)).mul(float(1).sub(smoothstep(0.82, 0.9, along))).mul(float(1).sub(smoothstep(0.5, 1.0, sv.z)))
     const skin: N = smoothstep(-0.5, -0.1, top).mul(float(1).sub(finTop.mul(0.4)))
     const mark: N = max(spot, bar.mul(0.55)).mul(skin)
     mat.colorNode = mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85))
