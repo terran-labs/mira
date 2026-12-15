@@ -36,7 +36,10 @@ export function createCavernCrystalMaterial(): THREE.MeshStandardNodeMaterial {
   const fresnel = pow(max(float(1).sub(ndotv), float(1e-5)), float(3))
 
   mat.colorNode = skipInNormalsPrePass(Fn(() => {
-    const mineralCol = instCol.mul(vShade).mul(float(0.95).add(cryAttr.y.mul(0.60)).add(fresnel.mul(0.55)))
+    // No instanceColor here: three 0.187's NodeMaterial multiplies the diffuse colour by an
+    // InstancedMesh's instanceColor itself (setupDiffuseColor), so reading it here too tinted the
+    // crystal faces twice (#728, #724). The emissive below is not multiplied for us and reads it once.
+    const mineralCol = vShade.mul(float(0.95).add(cryAttr.y.mul(0.60)).add(fresnel.mul(0.55)))
     return mix(vShade, mineralCol, isCrystal)
   })(), vec3(0.5))
 
