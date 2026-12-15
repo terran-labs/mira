@@ -49,7 +49,11 @@ export const coverWheelPatch = defineParam({
 export const WHEEL_PATCH_MIN_HALF = SWISH_CELL * Math.SQRT1_2 * 1.06
 
 /** A wheel or pod in the body's frame (x right, y up, z back), as `Vehicle.getWaterWheels` gives it. */
-export interface PrintWheel { x: number; y: number; z: number; radius: number; width: number }
+export interface PrintWheel {
+  x: number; y: number; z: number; radius: number; width: number
+  /** A track pod's belt length on the ground, metres (issue 708); omitted for a tyre. */
+  length?: number
+}
 
 /** The bottom of a tyre this close to the ground, metres, presses fully; it presses nothing from WHEEL_LIFT_NONE up. */
 export const WHEEL_LIFT_FULL = 0.25
@@ -106,7 +110,10 @@ export function wheelFootprints(
     p.travelX = travelX; p.travelZ = travelZ
     // The contact patch: the tread and the plants it pushes aside, a little longer than wide; the sweep from last frame does the rest.
     p.halfWidth = halfWidth
-    p.halfLength = Math.max(halfWidth, Math.max(0, wh.radius) * 0.4)
+    // A track pod presses its whole belt: the patch's straight part is the belt and its round ends
+    // reach past it, so pods in a line leave one strip, not a row of patches (issue 708).
+    const belt = wh.length !== undefined && wh.length > 0 ? wh.length * 0.5 + halfWidth : 0
+    p.halfLength = Math.max(halfWidth, Math.max(0, wh.radius) * 0.4, belt)
     p.w = w
     p.part = 0
     p.turnRate = turnRate

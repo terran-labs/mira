@@ -77,7 +77,7 @@ import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, om
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { loadOmegaGlb } from './omegaGlb'
-import { loadTrackPod } from '../trackPod'
+import { loadTrackPod, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
  * next showroom, which otherwise adopts the hidden Ride warm copies as paint. */
@@ -250,10 +250,12 @@ export class Omega extends Vehicle {
   /** Vehicle.getWaterWheels: every wheel or track pod of this build (four or six), updated in place (issue 498). */
   override getWaterWheels(): readonly WaterWheel[] {
     const radius = this.wheelRadius, width = OMEGA.wheelWidth * this.build.width, hubX = this.hubX
+    // A pod's belt on the ground, scaled with the pod as its rays are (issue 708).
+    const length = this.build.gear === 'tracks' ? TRACK_POD_TARGET_LENGTH * this.tyre : undefined
     for (let i = 0; i < this.wheels.length; i++) {
       const wheel = this.wheels[i], w = this.waterWheels[i]
       w.x = wheel.side * hubX; w.z = wheelZ(wheel); w.y = this.bumpYFor(wheel) - this.drop[i]
-      w.radius = radius; w.width = width; w.rimSpeed = this.rimSpeed[i]
+      w.radius = radius; w.width = width; w.length = length; w.rimSpeed = this.rimSpeed[i]
     }
     return this.waterWheels
   }
