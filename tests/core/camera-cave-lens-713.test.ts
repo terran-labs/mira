@@ -1,0 +1,202 @@
+/**
+ * Issue 713: the chase and orbit cameras saw through a cave's wall (Archipelago 8526, v26.12.1409).
+ *
+ * What must stay true: in every kind of cave (hillside caverns, through tunnels, spring outlets,
+ * volcano chambers, lava tubes, submarine caves, coastal grottos and welded spring caves), with
+ * the vehicle on the lane or in the chamber and the camera orbited through every yaw, a spread of
+ * pitches and zooms, at desktop and phone aspect, the lens and all four corners of its near plane
+ * are in the open cavity: reachable from the vehicle without crossing rock, and with no rock
+ * between the eye and any corner or along any edge of the near plane. Checked with plain rays,
+ * independent of the ball sweep the camera itself uses.
+ *
+ * Slow for a unit test (a handful of worlds are generated): it is the one test for this class of
+ * fault, and the worlds are what put the caves there.
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { terrainCaves } from '../../shared/previewParams'
+import '../../src/world/terrain/settings'
+import '../../src/core/quality'
+import { ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
+import type { Game } from '../../src/core/Game'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
+import type { Terrain } from '../../src/world/Terrain'
+import { applyPlanet } from '../../src/world/planets'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { SpringCaves } from '../../src/world/terrain/SpringCaves'
+import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { centreline, chamberCentreS, hasChamber, tunnelEndS, toWorld, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
+import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
+
+beforeAll(initPhysics)
+afterEach(() => {
+  applyPlanet('volcanic', 1, { nameSeed: 0 })
+  params.set(terrainCaves.def.id, terrainCaves.def.default)
+  for (const p of params.all().filter(p => p.def.group === 'Camera')) params.set(p.def.id, p.def.default)
+})
+
+const QUERY = groups(GROUP_ALL, GROUP_TERRAIN)
+
+function kindOf(c: CavernPlacement): string {
+  if (isSubmergedCavern(c)) return 'submarine'
+  if (isCoastalGrotto(c)) return 'grotto'
+  if (c.kind && c.kind !== 'cavern') return c.kind
+  return c.through ? 'through-tunnel' : 'cavern'
+}
+
+function mockVehicle(): CameraVehicle {
+  const object = new THREE.Object3D()
+  const ridePosition = new THREE.Object3D()
+  ridePosition.position.set(0, 0.94, 0)
+  object.add(ridePosition)
+  return {
+    kind: 'buggy', camOffset: 3, object, ridePosition,
+    zorb: { active: false, radius: 0 },
+    body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }) },
+  } as unknown as CameraVehicle
+}
+
+/** True if rock lies on the segment a to b, from either side (a one-sided face must not hide). */
+function rockBetween(world: RAPIER.World, a: THREE.Vector3, b: THREE.Vector3): boolean {
+  const d = b.clone().sub(a), len = d.length()
+  if (len < 1e-4) return false
+  d.divideScalar(len)
+  const there = new RAPIER.Ray({ x: a.x, y: a.y, z: a.z }, { x: d.x, y: d.y, z: d.z })
+  const back = new RAPIER.Ray({ x: b.x, y: b.y, z: b.z }, { x: -d.x, y: -d.y, z: -d.z })
+  return Boolean(world.castRay(there, len, true, undefined, QUERY) || world.castRay(back, len, true, undefined, QUERY))
+}
+
+/** The eye and the four corners of the near plane, in world space. */
+function nearCorners(camera: THREE.PerspectiveCamera): THREE.Vector3[] {
+  const hh = camera.near * Math.tan(camera.fov * Math.PI / 360), hw = hh * camera.aspect
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) =>
+    new THREE.Vector3(sx * hw, sy * hh, -camera.near).applyQuaternion(camera.quaternion).add(camera.position))
+}
+
+interface Spot { kind: string; at: THREE.Vector3 }
+
+function buildWorld(planet: string, seed: number) {
+  applyPlanet(planet, seed, { nameSeed: 1 })
+  params.set(terrainCaves.def.id, 1)
+  const data = generateTerrain(seed, currentTerrainSettings())
+  sealSeam(data)
+  const ground = new HeightSampler(data)
+  const physics = createWorld(9.81)
+  const look = createTerrainMaterial(), rock = createCaveRock(look)
+  const scene = new THREE.Scene()
+  const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
+  const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
+  createTerrainCollider(physics, data, 0, 0)
+  physics.step()
+  const free = () => { caverns.dispose(); springs.dispose(); rock.dispose(); look.dispose(); physics.free() }
+  return { data, ground, physics, free }
+}
+
+/** Where a vehicle can stand: on the lane just inside the portal and in the chamber (or mid-bore). */
+function spots(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, world: RAPIER.World): Spot[] {
+  const out: Spot[] = []
+  const add = (kind: string, x: number, z: number) => {
+    const at = new THREE.Vector3(x, ground.heightAt(x, z) + 0.6, z)
+    // Only where the vehicle itself would be in open space: no rock round its middle.
+    const ball = new RAPIER.Ball(0.5)
+    const mid = { x: at.x, y: at.y + 0.3, z: at.z }
+    if (world.intersectionWithShape(mid, { x: 0, y: 0, z: 0, w: 1 }, ball, undefined, QUERY,
+      undefined, undefined, (c: RAPIER.Collider) => c.shapeType() !== RAPIER.ShapeType.HeightField)) return
+    out.push({ kind, at })
+  }
+  const w = { x: 0, z: 0 }
+  const perKind = new Map<string, number>()
+  for (const c of data.caverns ?? []) {
+    const kind = kindOf(c)
+    const n = perKind.get(kind) ?? 0
+    if (n >= 2) continue
+    perKind.set(kind, n + 1)
+    const lane = c.portal + 4
+    const deep = hasChamber(c) && !c.through ? chamberCentreS(c) : tunnelEndS(c) * 0.5
+    for (const s of [lane, deep]) {
+      toWorld(c, s, centreline(c, s), w)
+      add(kind, w.x, w.z)
+    }
+  }
+  for (const sc of (data.caves ?? []).slice(0, 3)) {
+    const back = sc.poolCenterBack
+    add('spring-cave', sc.x - sc.dirX * back, sc.z - sc.dirZ * back)
+    add('spring-cave', sc.x - sc.dirX * back * 0.5, sc.z - sc.dirZ * back * 0.5)
+  }
+  return out
+}
+
+describe('the chase and orbit lens stays in the open cavity in every cave (#713)', () => {
+  it('keeps the lens and its near-plane corners out of rock across caves, orbits and zooms', () => {
+    const kinds = new Set<string>()
+    let poses = 0
+    const worlds: [string, number][] = [['volcanic', 3], ['volcanic', 4], ['archipelago', 7], ['archipelago', 8526], ['alpine', 7]]
+    for (const [planet, seed] of worlds) {
+      const { data, ground, physics, free } = buildWorld(planet, seed)
+      try {
+        const list = spots(data, ground, physics)
+        const camera = new THREE.PerspectiveCamera(80, 16 / 9, 0.5, 4000)
+        const game = { camera, world: physics, input: { suspended: false } } as unknown as Game
+        const terrain = {
+          heightAt: (x: number, z: number) => ground.heightAt(x, z),
+          liquidHeightAt: () => -Infinity,
+          size: data.size,
+        } as unknown as Terrain
+        const chase = new ChaseCamera(game, terrain)
+        const veh = mockVehicle()
+        const inner = chase as unknown as { yaw: number; pitch: number; shownYaw: number; shownPitch: number; distance: number; pivot: THREE.Vector3 }
+        for (const spot of list) {
+          kinds.add(spot.kind)
+          veh.object.position.copy(spot.at)
+          veh.object.updateMatrixWorld(true)
+          chase.setVehicle(veh)
+          for (const mode of [2, 0]) {
+            params.set('camera.mode', mode)
+            for (const distance of [4, 9.1, 16]) {
+              params.set('camera.distance', distance)
+              for (const pitch of [-0.35, 0.05, 0.6]) {
+                for (let y = 0; y < 8; y++) {
+                  const yaw = (y / 8) * Math.PI * 2
+                  camera.aspect = y % 2 ? 390 / 844 : 1280 / 720
+                  inner.yaw = inner.shownYaw = yaw
+                  inner.pitch = inner.shownPitch = pitch
+                  inner.distance = distance
+                  chase.update(1 / 60)
+                  camera.updateMatrixWorld(true)
+                  const label = `${planet} ${seed} ${spot.kind} at ${spot.at.toArray().map(v => v.toFixed(1)).join(',')} mode ${mode} d ${distance} pitch ${pitch} yaw ${yaw.toFixed(2)} aspect ${camera.aspect.toFixed(2)}`
+                  const anchor = spot.at.clone().setY(spot.at.y + 0.3)
+                  const eye = camera.position.clone()
+                  expect(Number.isFinite(eye.x + eye.y + eye.z), label).toBe(true)
+                  // Reached from the vehicle along the camera's own path, without crossing rock.
+                  const pivot = inner.pivot.clone()
+                  const viaPivot = !rockBetween(physics, anchor, pivot) && !rockBetween(physics, pivot, eye)
+                  expect(viaPivot || !rockBetween(physics, anchor, eye), `lens behind rock: ${label}`).toBe(true)
+                  const corners = nearCorners(camera)
+                  for (let i = 0; i < 4; i++) {
+                    expect(rockBetween(physics, eye, corners[i]), `near corner ${i} in rock: ${label}`).toBe(false)
+                    expect(rockBetween(physics, corners[i], corners[(i + 1) % 4]), `near edge ${i} cuts rock: ${label}`).toBe(false)
+                  }
+                  poses++
+                }
+              }
+            }
+          }
+        }
+        chase.dispose()
+      } finally {
+        free()
+      }
+    }
+    // Every kind of enclosed space must actually have been visited, or the test proves nothing.
+    for (const kind of ['cavern', 'through-tunnel', 'volcano-chamber', 'submarine', 'grotto', 'spring-cave']) {
+      expect([...kinds], `no ${kind} visited`).toContain(kind)
+    }
+    expect(poses).toBeGreaterThan(1000)
+  }, 240_000)
+})

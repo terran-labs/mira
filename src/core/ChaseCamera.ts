@@ -369,7 +369,8 @@ export function clipCameraAgainstWorld(
   if (distSq < 1e-6) return false
   const dist = Math.sqrt(distSq)
   const invDist = 1 / dist
-  const r = Math.min(0.45, Math.max(0.15, margin))
+  // Up to 0.45 m for the lens itself, more for the early probe that eases the arm in (#713).
+  const r = Math.min(2.5, Math.max(0.15, margin))
   clipOrigin.x = pivot.x; clipOrigin.y = pivot.y; clipOrigin.z = pivot.z
   clipDir.x = dx * invDist; clipDir.y = dy * invDist; clipDir.z = dz * invDist
 
@@ -418,6 +419,125 @@ export function clipCameraAgainstWorld(
     }
   }
   return false
+}
+/**
+ * Issue 713. How close (m) the near plane may come to rock: the gap left between rock and the
+ * sphere that bounds the near plane's rectangle, after every lift, in every third-person mode.
+ */
+export const camRockSkin = number('rockSkin', 'Lens gap from rock (m)', 0.08, 0.02, 0.4, 0.01)
+/** Issue 713. The narrowest near plane (m) the lens may use when it has to sit close to rock. */
+export const camRockNearMin = number('rockNearMin', 'Closest near plane by rock (m)', 0.1, 0.03, 0.5, 0.01)
+/**
+ * Issue 713. How much wider (m) than the lens the early probe is, so the arm starts to draw in
+ * before rock reaches the lens and never has to jump. 0 makes every pull-in immediate.
+ */
+export const camRockLookahead = number('rockLookahead', 'Early pull-in margin (m)', 0.6, 0, 2, 0.05)
+/** Issue 713. Rate at which the arm draws in toward rock seen by the early probe. */
+export const camRockPullIn = number('rockPullIn', 'Pull-in rate near rock', 9, 1, 30, 0.5)
+
+/**
+ * The distance from the eye to each corner of the near plane, per metre of near distance. The
+ * near plane's rectangle lies wholly inside a sphere of `near * nearCornerFactor(...)` round the
+ * eye, so a lens whose sphere of that radius is clear of rock cannot cut rock with its near plane.
+ */
+export function nearCornerFactor(fovDeg: number, aspect: number): number {
+  const t = Math.tan(clamp(Number.isFinite(fovDeg) ? fovDeg : 80, 1, 170) * (Math.PI / 360))
+  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1
+  return Math.sqrt(1 + t * t * (1 + a * a))
+}
+
+const lensBalls = new Map<number, RAPIER.Ball>()
+function lensBall(radius: number): RAPIER.Ball {
+  const key = Math.max(1, Math.round(radius * 100))
+  let ball = lensBalls.get(key)
+  if (!ball) { ball = new RAPIER.Ball(key / 100); lensBalls.set(key, ball) }
+  return ball
+}
+const lensFrom = { x: 0, y: 0, z: 0 }
+const lensDir = { x: 0, y: 0, z: 0 }
+const lensPoint = { x: 0, y: 0, z: 0 }
+
+/**
+ * Sweep a ball from `from` toward `to`. Moves `to` back to where the ball first touches rock and
+ * returns true if it did. A ball that starts touching rock is retried at `fallback` radius; if
+ * that too starts in rock the leg is left as it is (the caller's start is the vehicle itself).
+ */
+function sweepLensLeg(
+  world: RAPIER.World, from: THREE.Vector3, to: THREE.Vector3, radius: number, fallback: number, excludeBody?: RAPIER.RigidBody,
+): boolean {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  if (!(dist > 1e-4)) return false
+  lensFrom.x = from.x; lensFrom.y = from.y; lensFrom.z = from.z
+  lensDir.x = dx / dist; lensDir.y = dy / dist; lensDir.z = dz / dist
+  for (const r of radius > fallback ? [radius, fallback] : [radius]) {
+    const hit = world.castShape(
+      lensFrom, WORLD_CLIP_ROT, lensDir, lensBall(r), 0, dist, true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody,
+    )
+    if (!hit) return false
+    const toi = hit.time_of_impact
+    if (toi > 1e-4) {
+      const keep = Math.max(0, toi - 0.02)
+      to.set(from.x + lensDir.x * keep, from.y + lensDir.y * keep, from.z + lensDir.z * keep)
+      return true
+    }
+  }
+  return false
+}
+
+/** What `holdLensInOpen` did: whether it moved the lens, and the near plane that fits where it is. */
+export interface LensHold { moved: boolean; near: number }
+const lensHoldScratch: LensHold = { moved: false, near: 0.5 }
+
+/**
+ * Issue 713: the one rule for every enclosed space (caverns, tunnels, spring caves and outlets,
+ * sea caves, grottos, volcano chambers, lava tubes, arches, structures). Run last, after every
+ * lift, on the lens actually placed. A ball the size of the narrowest permitted near plane is
+ * swept from the vehicle (`anchor`, always in open space) to the pivot and on to the lens, so the
+ * lens can never end inside or behind rock, whichever side a one-sided surface faces. The lens
+ * is moved only inward along that path. Then the near plane is narrowed, from `nearWanted`
+ * toward `camRockNearMin`, until the sphere bounding its four corners is clear of the nearest
+ * rock, so the near plane never cuts a wall the lens sits beside.
+ */
+export function holdLensInOpen(
+  world: RAPIER.World | undefined | null,
+  anchor: THREE.Vector3,
+  pivot: THREE.Vector3,
+  lens: THREE.Vector3,
+  nearWanted: number,
+  fovDeg: number,
+  aspect: number,
+  excludeBody?: RAPIER.RigidBody,
+  out: LensHold = lensHoldScratch,
+  pivotScratch: THREE.Vector3 = new THREE.Vector3(),
+): LensHold {
+  out.moved = false
+  out.near = nearWanted
+  if (!world || typeof world.castShape !== 'function') return out
+  const k = nearCornerFactor(fovDeg, aspect)
+  const skin = Math.max(0.01, camRockSkin.value)
+  const nearMin = Math.min(nearWanted, Math.max(0.01, camRockNearMin.value))
+  const r = nearMin * k + skin
+  const tiny = Math.min(r, 0.05)
+  // Leg one, the vehicle to the pivot: a pivot lifted into a low roof or a mouth's lip stops at it.
+  pivotScratch.copy(pivot)
+  if (sweepLensLeg(world, anchor, pivotScratch, r, tiny, excludeBody)) {
+    lens.copy(pivotScratch)
+    out.moved = true
+  } else if (sweepLensLeg(world, pivotScratch, lens, r, tiny, excludeBody)) {
+    out.moved = true
+  }
+  if (nearWanted > nearMin && typeof world.projectPoint === 'function') {
+    lensPoint.x = lens.x; lensPoint.y = lens.y; lensPoint.z = lens.z
+    const proj = world.projectPoint(lensPoint, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody)
+    if (proj) {
+      const px = proj.point.x - lens.x, py = proj.point.y - lens.y, pz = proj.point.z - lens.z
+      const room = Math.sqrt(px * px + py * py + pz * pz) - skin
+      out.near = clamp(room / k, nearMin, nearWanted)
+    }
+  }
+  return out
 }
 /** The distance chosen this session: kept across reloads in this tab (sessionStorage), not for good. */
 const DISTANCE_KEY = 'mira.cameraDistance'
@@ -882,6 +1002,28 @@ export class ChaseCamera implements System {
     return true
   }
 
+  private readonly lensAnchor = new THREE.Vector3()
+  private readonly lensPivot = new THREE.Vector3()
+  private readonly lensHold: LensHold = { moved: false, near: 0.5 }
+  /**
+   * Issue 713: keep the placed lens, and its near plane, in open space. Last step of every
+   * third-person pose, after all lifts. A lens drawn in here also shortens the arm, which
+   * then lets out at its usual pace once the rock is passed.
+   */
+  private holdLens(target: THREE.Object3D, vehicle: CameraVehicle | null): void {
+    const world = this.game.world, camera = this.game.camera
+    if (!world) return
+    // The vehicle's middle: open space by definition (its own body is excluded from the sweep).
+    this.lensAnchor.copy(target.position)
+    this.lensAnchor.y += 0.3
+    const hold = holdLensInOpen(world, this.lensAnchor, this.pivot, camera.position, camera.near, camera.fov, camera.aspect, vehicle?.body, this.lensHold, this.lensPivot)
+    camera.near = hold.near
+    if (hold.moved) {
+      const full = this.pivot.distanceTo(this.desired)
+      if (full > 1e-3) this.arm = Math.min(this.arm, camera.position.distanceTo(this.pivot) / full)
+    }
+  }
+
   /** Apply the current paused orbit yaw, pitch, and distance to the live camera with ground clearance (#487). */
   private applyPausedOrbitPose(): void {
     const target = this.target
@@ -945,6 +1087,7 @@ export class ChaseCamera implements System {
     }
     camera.fov = camFov.value
     camera.near = Math.min(0.5, clearance / 2)
+    this.holdLens(target, vehicle)
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
@@ -1522,7 +1665,8 @@ export class ChaseCamera implements System {
       camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 ? 0 : from, this.constrained, subLava))
       if (mode !== 4) {
         // 3D Rapier collision against GROUP_TERRAIN (cavern walls, ceilings, pillars & arches, #516, #554).
-        const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
+        // Wider than the lens by camRockLookahead, so the arm draws in before rock reaches the lens (#713).
+        const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35)) + Math.max(0, camRockLookahead.value)
         if (unified) {
           const right = this.camRightScratch.set(1, 0, 0).applyQuaternion(this.rotation)
           const clip = clipCameraSmart(this.game.world, this.pivot, camera.position, probeRadius, right, this.worldClipOut, vehicle?.body, this.smartClipOut)
@@ -1553,7 +1697,9 @@ export class ChaseCamera implements System {
         this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, targetArm < this.arm ? inRate : 3.2))
       } else {
         this.narrowHoldTime = 0
-        if (worldClipped && targetArm < this.arm) this.arm = targetArm
+        // Rock ahead of the lens draws the arm in quickly but smoothly; holdLensInOpen, below, is
+        // the hard limit for whatever the easing has not yet reached (#713).
+        if (worldClipped && targetArm < this.arm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, camRockPullIn.value))
         else if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, ratio < this.arm ? 10 : (unified ? 2.8 : 2)))
       }
       camera.position.lerpVectors(this.pivot, this.desired, this.arm)
@@ -1657,6 +1803,7 @@ export class ChaseCamera implements System {
       }
       camera.position.y += correction
     }
+    if (!first && mode !== 4) this.holdLens(target, vehicle)
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
