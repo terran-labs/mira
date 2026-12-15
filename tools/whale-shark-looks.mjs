@@ -62,7 +62,9 @@ try {
     // 14 m off it with the most clear water from every other member of its family.
     const scene = await page.evaluate(({ phone }) => {
       const s = window.mira, ws = s.whaleSharks, plan = ws.currentPlan(), t = s.terrain
-      const sea = plan.sea
+      const sea = plan.sea, size = plan.size
+      // Positions on the wrapping world: every member brought to its image nearest the subject.
+      const near = (v, ref) => v - size * Math.floor((v - ref) / size + 0.5)
       let pick = null, pod = null, bestRoom = -1
       for (let fi = 0; fi < plan.families.length; fi++) {
         const fam = plan.families[fi]
@@ -86,7 +88,7 @@ try {
               let room = Infinity
               for (let o = 0; o < all.length; o++) {
                 if (o === mi) continue
-                const q = all[o]
+                const q = { x: near(all[o].x, p.x), y: all[o].y, z: near(all[o].z, p.z) }
                 room = Math.min(room, Math.hypot(q.x - c.x, q.y - c.y, q.z - c.z))
                 // Distance from q to the segment camera to subject.
                 const sx = p.x - c.x, sy = p.y - c.y, sz = p.z - c.z, L2 = sx * sx + sy * sy + sz * sz
