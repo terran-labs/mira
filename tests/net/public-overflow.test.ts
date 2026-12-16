@@ -499,11 +499,15 @@ describe('public overflow in the Worker', () => {
   })
 
   it('a retry naming its room as full is not sent back there when the registry fails', async () => {
+    const closed = stubSockets()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const down = environment('runtime', { fetch: async () => { throw new Error('registry down') } })
     await worker.fetch(join('room=lobby&assign=1&prefer=lobby%232&full=lobby%232'), down.env as never)
     expect(down.reached.map((r) => r.room)).toEqual(['lobby'])
+    await worker.fetch(join('room=lobby&assign=1&full=lobby'), down.env as never)
+    expect(down.reached).toHaveLength(1)
+    expect(closed[0].code).toBe(CLOSE_BUSY)
   })
 
   it('closes a new client as busy (to retry once) when overflow is on and the registry fails', async () => {

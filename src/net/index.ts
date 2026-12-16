@@ -807,7 +807,6 @@ export class NetClient implements System {
       else if (code === CLOSE_EJECTED) { this.conn.close(); try { this.onDisconnect(false) } finally { this.stoppedHere('You were ejected from this world.') } }
       else if (code === CLOSE_ROOM_UNAVAILABLE) this.stopExactJoin('This public planet is no longer available.')
       else if (code === CLOSE_BUSY) {
-        this.refusedRoom = null
         this.busyRetries++
         this.onDisconnect(true)
         if (this.busyRetries <= 2) this.conn.reconnectSoon(250)
