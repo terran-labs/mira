@@ -87,6 +87,10 @@ export const autoDepth = subParam('autoDepth', 'Auto sub: depth (m)', 1.2, .3, 6
 export const autoReset = subParam('autoReset', 'Auto sub: reset depth (m)', .5, 0, 5, .05)
 export const autoHold = subParam('autoHold', 'Auto sub: time held under (s)', .4, 0, 3, .05)
 
+// A manual switch to hover opens the reserve buoyancy until the pads take over.
+export const returnBuoyancy = subParam('returnBuoyancy', 'Return to hover: reserve buoyancy (g)', 1.15, .2, 2, .05)
+export const returnTilt = subParam('returnTilt', 'Return to hover: pitch and roll (deg)', 30, 0, 60, 1)
+
 /**
  * On a light world, how much of the hovercraft's drive keeps its Earth strength (issue 523: on the Moon it was
  * comically slow, its duct scaled down with gravity to a sixth). 0 scales the duct's thrust and brakes, its air and
