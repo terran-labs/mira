@@ -89,7 +89,7 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'hover-sub', title: 'Hover-Sub Lantern variants', issues: [373], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
     working: 'Shroud, Venturi and Keel are available beside 04 Lantern. The new variants use smaller fore fins, a single extending propeller and swept twin tail tips.',
     lookFor: ['Compare the three variants with 04 Lantern at full dive.', 'Run the morph and watch the fins, propeller reach and tail tips.'],
-    actions: [study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'lantern-shroud', morph: '100', env: 'underwater' }, 'Compare Lantern variants')],
+    actions: [study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-wrap', morph: '100', env: 'underwater' }, 'Compare Venturi mechanisms')],
   },
   {
     id: 'jet-headlights', title: 'Jet leading-edge headlights', issues: [380], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',

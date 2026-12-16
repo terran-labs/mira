@@ -95,7 +95,7 @@ describe('In This Build', () => {
 
   it.each([
     ['buggy-headlights', 'Needs Sign-Off', { vehicle: 'buggy-headlights', design: 'nacelle-2', view: 'pair', lights: '0' }],
-    ['hover-sub', 'Needs Sign-Off', { vehicle: 'hover-sub-morph', scheme: 'lantern-shroud', morph: '100', env: 'underwater' }],
+    ['hover-sub', 'Needs Sign-Off', { vehicle: 'hover-sub-morph', scheme: 'venturi-wrap', morph: '100', env: 'underwater' }],
   ] as const)('links the pending %s card to its current study', (id, status, query) => {
     const card = buildManifest.find(f => f.id === id)
     expect(card?.status).toBe(status)

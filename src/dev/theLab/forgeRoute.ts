@@ -88,7 +88,8 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         choice('env', ['day', 'dusk', 'deep']); choice('view', ['nose', 'front', 'side', 'pair']); choice('beam', ['cool', 'warm'])
         break
       case 'hover-sub-morph':
-        choice('scheme', ['mantle', 'dive', 'veil', 'lantern', 'lantern-shroud', 'lantern-venturi', 'lantern-keel', '0', '1', '2', '3'], 'mantle')
+        choice('scheme', ['mantle', 'dive', 'veil', 'lantern', 'lantern-shroud', 'lantern-venturi', 'lantern-keel', 'venturi-wrap', 'venturi-intake', 'venturi-trim', '0', '1', '2', '3'],
+          query.has('scheme') ? 'mantle' : 'venturi-wrap')
         choice('env', ['surface', 'underwater']); number('morph', 0, 100)
         break
     }

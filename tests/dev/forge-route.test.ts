@@ -70,8 +70,11 @@ it('preserves the revised Buggy design and its paired view without overriding th
   })
 })
 
-it('preserves all Lantern comparison links and the original Lantern selectors', () => {
-  for (const scheme of ['lantern', '3', 'lantern-shroud', 'lantern-venturi', 'lantern-keel']) {
+it('restores Venturi mechanisms and preserves the original Lantern links', () => {
+  expect(route('forge=hover-sub-morph')).toEqual({
+    section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'venturi-wrap',
+  })
+  for (const scheme of ['lantern', '3', 'lantern-shroud', 'lantern-venturi', 'lantern-keel', 'venturi-wrap', 'venturi-intake', 'venturi-trim']) {
     expect(route(`forge=hover-sub-morph&scheme=${scheme}&morph=100&env=underwater`)).toEqual({
       section: 'vehicles', vehicle: 'hover-sub-morph', scheme, morph: '100', env: 'underwater',
     })

@@ -38,6 +38,7 @@ import { Hull } from './hull'
 import { hoverSubMaterials, type GlowHandle, type HoverSubMaterials } from './materials'
 import { clamp01, duct, foil, lerp, pod, rotor, Sheet, stage, sweep } from './parts'
 import { LANTERN_HOVER_SPEC, LanternWings, type LanternStern } from './stern'
+import { VenturiDress, venturiNacelleZ, type VenturiMechanics } from './venturi'
 
 const DEG = Math.PI / 180
 const V = THREE.Vector3
@@ -77,8 +78,8 @@ export interface SubScheme {
   fins: FinSpec[]
   /** Light on the hull: a lateral line, ribs branching from it, a brow round the canopy's foot. */
   lines: { lateral: boolean; ribs: boolean; brow: boolean }
-  /** The tail: the game's two-stage fin, a tall sail on a permanent root, or a canted pair on permanent roots. */
-  tail: 'torpedo' | 'sail' | 'vee'
+  /** The tail: the game's two-stage fin, a tall sail, a canted pair, or the hinged Venturi assembly. */
+  tail: 'torpedo' | 'sail' | 'vee' | 'venturi'
   /** The drive: the game's twin ring ducts, or one propulsor on a boom out of the stern duct. */
   drive: 'rings' | 'propulsor'
   /** The game's bow planes. */
@@ -86,6 +87,7 @@ export interface SubScheme {
   /** Degrees the rear wing sweeps past the game's own 26. */
   sweep: number
   lantern?: LanternStern
+  venturi?: VenturiMechanics
 }
 
 const mantle = (z0: number, z1: number, width: number, o: Partial<FinSpec> = {}): FinSpec => ({ kind: 'mantle', z0, z1, width, round: .55, rake: 0, wave: 1, phase: 0, from: .25, ...o })
@@ -105,7 +107,7 @@ function lanternVariant(identity: Pick<SubScheme, 'id' | 'short' | 'name' | 'tag
   return { ...lantern, ...identity, lantern: stern, fins: [forefin, lantern.fins[1]] }
 }
 
-export const SUB_SCHEMES: SubScheme[] = [
+const classicSchemes: SubScheme[] = [
   {
     id: 'mantle', short: '1 Mantle', name: 'Spirula Mantle', tagline: 'One long rippling fin down each flank, the game’s dorsal fin, and a single propulsor drawn out of the stern duct.',
     caption: 'The hovercraft as it is. As it dives, one long lit membrane slides out from under each chine and starts to ripple aft, a lateral line with short ribs of light draws itself along the flank, the rear wing sweeps back, the game’s two-stage dorsal fin rises through the cowl, and a propulsor on a boom is drawn out of the stern duct. Nothing is added above water.',
@@ -163,6 +165,49 @@ export const SUB_SCHEMES: SubScheme[] = [
   }, mantle(-1.40, -.19, .63, { round: .82, rake: .33, wave: .82, from: .2 })),
 ]
 
+const venturiReference = classicSchemes.find(scheme => scheme.id === 'lantern-venturi')!
+
+function venturiVariant(
+  identity: Pick<SubScheme, 'id' | 'short' | 'name' | 'tagline' | 'caption' | 'physics'>,
+  mechanics: VenturiMechanics,
+): SubScheme {
+  return {
+    ...venturiReference, ...identity, venturi: mechanics, lantern: undefined,
+    fins: [venturiReference.fins[0]], lines: { lateral: false, ribs: false, brow: false },
+    tail: 'venturi', drive: 'rings', sweep: 0,
+  }
+}
+
+export const SUB_SCHEMES = [...classicSchemes,
+  venturiVariant({
+    id: 'venturi-wrap', short: 'Wrap', name: 'Venturi Wrap',
+    tagline: 'Swept rear fenders with one illuminated edge.',
+    caption: 'The Venturi 6 shoulder fins stay. Broad rear fenders wrap forward, then a thinner foil slides out between their shells. The original twin nacelles extend farther. Both stern planes pivot away from the fixed striped center.',
+    physics: 'Broad front shoulders carry the sweep into the stern. The raised stabilizer extends from its visible root in the water.',
+  }, {
+    lighting: 'ribbon', fenderFlare: .075, slide: .28, nacelleTravel: .30, shroudTravel: 0, hingeRadius: .107,
+    sweep: 16, tip: 13, tipTrim: 0, stabilizerTravel: .38, stabilizerChord: .88,
+  }),
+  venturiVariant({
+    id: 'venturi-intake', short: 'Intake', name: 'Venturi Intake',
+    tagline: 'Segmented fender lighting and longer intake travel.',
+    caption: 'The twin intake bodies extend farther from the hull, with the existing shrouds sliding a little farther aft than the rotor carriage near the end of the stroke. Segmented inlays trace the outer fender edges, and rounded bearings carry the stern planes.',
+    physics: 'The small final intake stroke exposes more of the original inlet. The same two main nacelles supply propulsion.',
+  }, {
+    lighting: 'segments', fenderFlare: .035, slide: .32, nacelleTravel: .35, shroudTravel: .020, hingeRadius: .139,
+    sweep: 20, tip: 17, tipTrim: 0, stabilizerTravel: .42, stabilizerChord: .93,
+  }),
+  venturiVariant({
+    id: 'venturi-trim', short: 'Trim', name: 'Venturi Trim',
+    tagline: 'Twin fender inlays and downturned tips on separate hinges.',
+    caption: 'A second fine inlay follows each broad fender. The fixed center houses the stern-plane pivots, the taller stabilizer slides up, and the downturned tips adjust on their hinge pins with steering in the water.',
+    physics: 'The tips keep a downturned neutral angle and adjust on each side with the helm.',
+  }, {
+    lighting: 'twin', fenderFlare: .055, slide: .36, nacelleTravel: .28, shroudTravel: 0, hingeRadius: .123,
+    sweep: 22, tip: 22, tipTrim: 7, stabilizerTravel: .46, stabilizerChord: 1.03,
+  }),
+]
+
 type Meshes = [THREE.BufferGeometry, THREE.Material][]
 type Triple = [number, number, number]
 
@@ -195,13 +240,14 @@ class Dress {
   private readonly stages: { group: THREE.Group; home: THREE.Vector3; travel: THREE.Vector3 }[] = []
   private readonly edge?: GlowHandle
   private readonly propulsor?: THREE.Group
+  private readonly venturi?: VenturiDress
   private readonly driveLight: GlowHandle
   private readonly jets: THREE.Group[] = []
   private readonly columns: { mesh: THREE.Mesh; y: number }[] = []
   private readonly cushion: THREE.Mesh
   private readonly dust: THREE.Mesh
 
-  constructor(readonly spec: SubScheme, private readonly m: HoverSubMaterials, fx: HoverSubEffects, ports: readonly [number, number, number][], index: number) {
+  constructor(readonly spec: SubScheme, private readonly m: HoverSubMaterials, fx: HoverSubEffects, ports: readonly [number, number, number][], index: number, body: THREE.Object3D) {
     this.root.name = spec.name
     this.mirror.scale.x = -1
     this.root.add(this.mirror)
@@ -246,7 +292,10 @@ class Dress {
     }
 
     // The tail. A sail or a canted pair stands on a permanent root: the one change above water.
-    if (spec.tail !== 'torpedo') {
+    if (spec.venturi) {
+      const rig = this.venturi = new VenturiDress(this.root, body, HULL, m, spec.venturi, index)
+      this.surfaceParts.push(...rig.surface)
+    } else if (spec.tail !== 'torpedo') {
       this.edge = this.glow(spec.glow[1], { strength: 1.7, seed: index + 2 })
       const vee = spec.tail === 'vee'
       const t = vee ? { rake: spec.lantern?.fins.rake ?? .6, chord: .62, taper: .52, h1: .2, h2: spec.lantern?.fins.height ?? .56, thick: .075 } : { rake: .62, chord: .82, taper: .58, h1: .22, h2: .86, thick: .08 }
@@ -430,6 +479,7 @@ class Dress {
       fin.position.y = FIN_SEAT.y - .02 - .30 * (1 - emerge)
     }
     if (this.edge) this.edge.level.value = .3 + .7 * swim
+    this.venturi?.pose(f, helm)
 
     // The propulsor is drawn out of the stern duct and turns with the helm once it is working.
     const drawn = stage(f, .38, .82)
@@ -441,7 +491,10 @@ class Dress {
       this.propulsor.rotation.y = -helm * 18 * DEG * wet
     }
     this.driveLight.level.value = wet * .9 + .1
-    for (const jet of this.jets) jet.visible = wet > .01
+    for (const jet of this.jets) {
+      jet.visible = wet > .01
+      if (s.venturi) jet.position.z = venturiNacelleZ(f, s.venturi) + .20
+    }
 
     // The hover drive's light on the floor.
     this.cushion.position.y = -height + .012
@@ -467,6 +520,7 @@ export class HoverSubRig {
   private readonly wings: THREE.Object3D[] = []
   private readonly lanternWings = new LanternWings(this.body.object)
   private readonly torpedo: { fins: THREE.Object3D[]; rings: THREE.Object3D[]; planes: THREE.Object3D[] } = { fins: [], rings: [], planes: [] }
+  private readonly rotors: { object: THREE.Object3D; z: number }[] = []
   private current = -1
   private air = 1
   private wet = 0
@@ -484,7 +538,12 @@ export class HoverSubRig {
     this.body.object.traverse(o => {
       if (o.name === 'wing-R' || o.name === 'wing-L') this.wings.push(o)
       else if (o.name.startsWith('torpedo-fin')) this.torpedo.fins.push(o)
-      else if (o.name === 'torpedo-thruster') this.torpedo.rings.push(o)
+      else if (o.name === 'torpedo-thruster') {
+        this.torpedo.rings.push(o)
+        for (const rotor of o.children) {
+          if (rotor.userData.torpedoRotor) this.rotors.push({ object: rotor, z: rotor.position.z })
+        }
+      }
       else if (o.name === 'torpedo-bowplane') this.torpedo.planes.push(o)
     })
     for (let i = 0; i < 2; i++) {
@@ -501,7 +560,7 @@ export class HoverSubRig {
   /** The variation on show, built the first time it is asked for. */
   private dress(scheme: number): Dress {
     const index = Math.min(SUB_SCHEMES.length - 1, Math.max(0, Math.round(scheme) || 0))
-    const d = this.dresses[index] ??= new Dress(SUB_SCHEMES[index], this.materials, this.effects, this.body.ports, index)
+    const d = this.dresses[index] ??= new Dress(SUB_SCHEMES[index], this.materials, this.effects, this.body.ports, index, this.body.object)
     if (this.current !== index) {
       for (const other of this.dresses) if (other) other.root.removeFromParent()
       this.object.add(d.root)
@@ -553,7 +612,15 @@ export class HoverSubRig {
       if (!s.bowplanes) for (const o of this.torpedo.planes) o.visible = false
       // The rear wing may sweep further than the game's own angle.
       const sweepBack = stage(f, .3, .75) * (GAME_SWEEP + s.sweep) * DEG
-      for (const wing of this.wings) wing.rotation.y = s.lantern ? 0 : wing.name === 'wing-R' ? -sweepBack : sweepBack
+      for (const wing of this.wings) {
+        wing.visible = !s.venturi
+        wing.rotation.y = s.lantern ? 0 : wing.name === 'wing-R' ? -sweepBack : sweepBack
+      }
+      if (s.venturi) for (const ring of this.torpedo.rings) ring.position.z = venturiNacelleZ(f, s.venturi)
+      // The inlet option carries its own duct aft by a few centimetres. Leave the
+      // rotors on the main assembly travel, within the existing annular passage.
+      const intake = stage(f, .57, .96) * (s.venturi?.shroudTravel ?? 0)
+      for (const rotor of this.rotors) rotor.object.position.z = rotor.z - intake
       this.lanternWings.pose(s.lantern?.plane, f)
       if (this.body.fan) {
         const airFan = s.lantern ? 1 - stage(f, .10, .42) : 1
