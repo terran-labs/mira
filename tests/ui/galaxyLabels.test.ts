@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionBlocked, captionBox, captionClearance, captionHidden, captionNeedsSnap, captionLayout, captionOptions, captionRows, covered, type CaptionOption, type LabelPlace } from '../../src/ui/galaxy/labels'
+import { captionBlocked, captionBox, captionClearance, captionHidden, captionNeedsSnap, captionLayout, captionOptions, captionRows, covered, discClearance, type CaptionOption, type LabelPlace, type ScreenDisc } from '../../src/ui/galaxy/labels'
 
 const place = (id: string, x: number, y: number, radius: number, depth: number): LabelPlace => ({ id, x, y, radius, visible: true, depth })
 
@@ -130,7 +130,24 @@ describe('caption placement', () => {
     expect(options.some(option => option.inGlare)).toBe(true)
   })
 
-  it('slides the outward name above the streak when its usual side conflicts with a caption', () => {
+  const glareBounds = (sun: ScreenDisc) => ({
+    bloom: { ...sun, radius: 6 * sun.radius },
+    streak: {
+      left: sun.x - 16 * sun.radius, right: sun.x + 16 * sun.radius,
+      top: sun.y - 1.25 * sun.radius, bottom: sun.y + 1.25 * sun.radius,
+    },
+  })
+
+  const printedRows = (caption: CaptionOption, metrics: Parameters<typeof captionOptions>[1]) => {
+    const rows = [metrics.name]
+    if (caption.content === 'full') rows.push(metrics.biome)
+    if (caption.content !== 'name' && metrics.count) rows.push(metrics.count)
+    return captionRows(caption.box, rows.map(row => ({
+      width: row.width * metrics.scale, height: row.height * metrics.scale,
+    })), caption.inline, caption.blockEnd)
+  }
+
+  it('keeps both names legible when a neighbouring caption takes the usual glare-free slot', () => {
     const world = place('obsidian', 138, 429, 7, 20)
     const sun = { x: 195, y: 447, radius: 8, depth: 16 }
     const metrics = { scale: 1.04, name: { width: 49, height: 11 }, biome: { width: 44, height: 10 } }
@@ -140,10 +157,14 @@ describe('caption placement', () => {
     const layout = captionLayout([alpine, { id: world.id, priority: 0, options }])
     expect(layout.get(alpine.id)).toBe(alpine.options[0])
     const obsidian = layout.get(world.id)!
+    const { bloom, streak } = glareBounds(sun)
+    const [name] = printedRows(obsidian, metrics)
     expect(obsidian.inGlare).toBeUndefined()
-    expect(obsidian.box.right).toBeLessThan(world.x - world.radius)
-    expect(obsidian.box.top).toBeGreaterThan(alpine.options[0].box.bottom)
-    expect(obsidian.box.top + metrics.name.height * metrics.scale).toBeLessThan(sun.y - sun.radius)
+    expect(captionBlocked(obsidian.box, [alpine.options[0].box], 2)).toBe(false)
+    expect(discClearance(obsidian.box, world)).toBeGreaterThan(1)
+    expect(discClearance(obsidian.box, bloom)).toBeGreaterThan(0)
+    expect(captionBlocked(name, [streak], 0)).toBe(false)
+    expect(discClearance(name, world)).toBeLessThan(metrics.name.height * metrics.scale)
   })
 
   it('accounts for the desktop streak beyond the circular glow', () => {
@@ -151,9 +172,18 @@ describe('caption placement', () => {
     const sun = { x: 640, y: 424, radius: 16, depth: 15 }
     const metrics = { scale: 1.08, name: { width: 60, height: 14 }, biome: { width: 50, height: 12 } }
     const options = captionOptions(world, metrics, { width: 1280, height: 800, blockers: [] }, [world], sun)
-    expect(options[0].inGlare).toBeUndefined()
-    expect(options[0].box.right).toBeLessThan(world.x - world.radius)
-    expect(options.some(({ box, inGlare }) => box.top > world.y + world.radius && inGlare)).toBe(true)
+    const [selected] = options
+    const { bloom, streak } = glareBounds(sun)
+    const rows = printedRows(selected, metrics)
+    expect(selected.inGlare).toBeUndefined()
+    expect(discClearance(selected.box, world)).toBeGreaterThan(1)
+    expect(discClearance(selected.box, bloom)).toBeGreaterThan(0)
+    expect(rows.every(row => !captionBlocked(row, [streak], 0))).toBe(true)
+    expect(rows.some(row => discClearance(row, world) < metrics.name.height * metrics.scale)).toBe(true)
+
+    // An option outside the round bloom is still a fallback when its name crosses the streak.
+    expect(options.some(candidate => candidate.inGlare && discClearance(candidate.box, bloom) > 0
+      && captionBlocked(printedRows(candidate, metrics)[0], [streak], 0))).toBe(true)
   })
 
   it('keeps the narrower printed row attached after clamping an above-caption to an edge', () => {

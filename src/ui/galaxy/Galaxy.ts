@@ -549,10 +549,31 @@ export function trojanPaths(_bodies: readonly OrbitBody[], _canonical = false): 
   return []
 }
 
-type OrbitPath = Omit<OrbitPlace, 'position'> & { positionAt(time: number, orbitTime?: number): Vec }
+interface LobbyOrbitSample {
+  phase: number
+  orbit: number
+  eccentricity: number
+  pass: number
+}
+type OrbitPath = Omit<OrbitPlace, 'position'> & {
+  phaseAt?(time: number): number
+  positionAt(time: number, orbitTime?: number, sample?: LobbyOrbitSample): Vec
+}
 
-function placesAt(paths: readonly OrbitPath[], time: number): OrbitPlace[] {
-  const places = paths.map(({ positionAt, ...place }) => ({ ...place, position: positionAt(time) }))
+function placesAt(paths: readonly OrbitPath[], time: number, samples?: readonly (LobbyOrbitSample | undefined)[]): OrbitPlace[] {
+  const places = paths.map(({ phaseAt: _phaseAt, positionAt, ...place }, index) => {
+    const anchor = place.followsOrbit ?? index
+    const primary = paths[anchor].parent ?? anchor
+    const sample = samples?.[primary]
+    if (!sample) return { ...place, position: positionAt(time) }
+
+    const source = paths[primary]
+    const span = source.reach - (source.sweepOrbit ?? source.orbit) * (1 + source.path!.eccentricity)
+    const sweepOrbit = sample.pass > 0 ? sample.orbit + sample.pass : undefined
+    const reach = (sweepOrbit ?? sample.orbit) * (1 + sample.eccentricity) + span
+    const path = place.path && { ...place.path, eccentricity: sample.eccentricity }
+    return { ...place, position: positionAt(time, time, sample), orbit: sample.orbit, reach, sweepOrbit, path }
+  })
   const lanes = places.filter(place => place.path && place.sweepOrbit !== undefined).sort((a, b) => a.orbit - b.orbit)
   if (lanes.length < 2) return places
 
@@ -584,7 +605,7 @@ function placesAt(paths: readonly OrbitPath[], time: number): OrbitPlace[] {
     if (place.followsOrbit !== undefined) {
       const anchor = places[place.followsOrbit]
       if (anchor.parent === undefined) {
-        const scale = anchor.orbit / paths[place.followsOrbit].orbit
+        const scale = anchor.orbit / place.orbit
         place.orbit = anchor.orbit
         place.position = [place.position[0] * scale, place.position[1] * scale, place.position[2] * scale]
         continue
@@ -602,6 +623,102 @@ function placesAt(paths: readonly OrbitPath[], time: number): OrbitPlace[] {
 
 export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false, view?: 'lobby'): OrbitPlace[] {
   return placesAt(orbitalPaths(bodies, canonical, view), time)
+}
+
+type LobbyOrbitBand = { near: number; far: number; rate: number; pass: number }
+
+/** Carry the drawn lobby phase across layout changes. The shared ephemeris keeps its own clock. */
+export class LobbyOrbitMotion {
+  private roster = ''
+  private key = ''
+  private time = 0
+  private started = 0
+  private from: (LobbyOrbitBand | undefined)[] = []
+  private to: (LobbyOrbitBand | undefined)[] = []
+  private rates: number[] = []
+  private phases: number[] = []
+  moving = false
+
+  sample(bodies: readonly OrbitBody[], time: number, now: number, held = false): OrbitPlace[] {
+    const paths = orbitalPaths(bodies, false, 'lobby')
+    const roster = bodies.map(body => [body.id, body.parent, body.roomOrbit?.anchor, body.roomOrbit?.phase].join(',')).join('|')
+    const goal = paths.map(path => path.path && path.rate !== undefined ? {
+      near: path.orbit * (1 - path.path.eccentricity),
+      far: path.orbit * (1 + path.path.eccentricity),
+      rate: path.rate,
+      pass: (path.sweepOrbit ?? path.orbit) - path.orbit,
+    } : undefined)
+    const key = goal.map(band => band ? [band.near, band.far, band.rate, band.pass].join(',') : '').join('|')
+    const reset = this.to.length === 0 || roster !== this.roster
+    const delta = time - this.time
+    if (reset) {
+      this.roster = roster
+      this.key = key
+      this.from = this.to = goal
+      this.moving = false
+    }
+
+    // Radius and speed use presentation time. The phase advances only on the orbit clock.
+    const progress = this.moving ? Math.min(1, (now - this.started) / 320) : 1
+    const blend = smootherstep(progress)
+    const bands = this.to.map((target, i) => {
+      const start = this.from[i]
+      if (!target || !start || progress === 1) return target
+      return {
+        near: mix(start.near, target.near, blend),
+        far: mix(start.far, target.far, blend),
+        rate: mix(start.rate, target.rate, blend),
+        pass: mix(start.pass, target.pass, blend),
+      }
+    })
+    if (reset || (held && delta !== 0) || delta < 0) {
+      // A capture changing its supplied clock is an explicit seek, unlike a fit change at that clock.
+      // Reduce the epoch angle before adding the first small frame step after a seek or hold.
+      this.phases = paths.map(path => (path.phaseAt?.(time) ?? 0) % (2 * Math.PI))
+    } else if (delta !== 0) {
+      for (const [i, band] of bands.entries()) {
+        if (band) this.phases[i] = (this.phases[i] + delta * (this.rates[i] + band.rate) / 2) % (2 * Math.PI)
+      }
+    }
+
+    this.time = time
+    this.rates = bands.map(band => band?.rate ?? 0)
+    if (key !== this.key) {
+      // A new edit starts at the shape already drawn, even partway through another edit.
+      this.key = key
+      this.started = now
+      this.from = bands
+      this.to = goal
+      this.moving = true
+    } else if (progress === 1) this.moving = false
+
+    const samples = bands.map((band, i) => band && {
+      phase: this.phases[i],
+      orbit: (band.near + band.far) / 2,
+      eccentricity: (band.far - band.near) / (band.far + band.near),
+      pass: band.pass,
+    })
+    if (progress < 1) {
+      // Interpolating periapsis and apoapsis preserves the base lane gaps. Limit
+      // breathing to the clearance available on the interpolated ellipses, too.
+      const lanes = samples.flatMap((sample, i) => sample ? [{ sample, i }] : [])
+        .sort((a, b) => a.sample.orbit - b.sample.orbit)
+      const maxE = Math.max(0, ...lanes.map(({ sample }) => sample.eccentricity))
+      const reach = (i: number) => paths[i].reach - (paths[i].sweepOrbit ?? paths[i].orbit) * (1 + paths[i].path!.eccentricity)
+      let passLimit = Infinity
+      for (const [j, { sample, i }] of lanes.entries()) {
+        const band = bands[i]!
+        if (j === 0) passLimit = (band.near - INNER) / (1 - sample.eccentricity)
+        else if (maxE > 0) {
+          const previous = lanes[j - 1].i
+          const gap = band.near - bands[previous]!.far - reach(i) - reach(previous)
+          passLimit = Math.min(passLimit, (gap - orbitMinGap.value) / (2 * maxE))
+        }
+      }
+      for (const { sample } of lanes) sample.pass = Math.max(0, Math.min(sample.pass, passLimit))
+    }
+    return placesAt(paths, time, samples)
+  }
 }
 
 export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, view?: 'lobby') {
@@ -668,20 +785,22 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     // turns, which is the same number and exact, so the pattern closes on itself.
     const rate = chain ? outerRate * chain.turns[lane] / chain.turns[outer] : RATE * Math.pow(INNER / orbit, 1.5)
     const begins = chain ? chain.phases[lane] * Math.PI * 2 : 0.9 + lane * 2.399963
-    const positionAt = (time: number, orbitTime = time) => {
-      const mean = begins + orbitTime * rate
-      const r = orbit * (1 - e * e) / (1 + e * Math.cos(mean - shape.perihelion))
+    const phaseAt = (time: number) => begins + time * rate
+    const positionAt = (time: number, orbitTime = time, sample?: LobbyOrbitSample) => {
+      const mean = sample?.phase ?? phaseAt(orbitTime)
+      const axis = sample?.orbit ?? orbit, eccentricity = sample?.eccentricity ?? e
+      const r = axis * (1 - eccentricity * eccentricity) / (1 + eccentricity * Math.cos(mean - shape.perihelion))
       return turnAbout([Math.cos(mean) * r, 0, Math.sin(mean) * r], node, shape.inclination)
     }
     const nearest = turnAbout([Math.cos(shape.perihelion), 0, Math.sin(shape.perihelion)], node, shape.inclination)
-    places[index] = { positionAt, radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
+    places[index] = { positionAt, ...(lobby ? { phaseAt } : {}), radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
     for (const [k, moon] of (moons.get(index) ?? []).entries()) {
       const mr = radiusAt(moon), d = moonDistance(radius, mr) + k * 0.6
       // A moon's month: quick enough to watch it go round, slow enough to stay calm.
       const tilt = (8 + k * 5) * Math.PI / 180
       const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
-      places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time, orbitTime = time) {
-        const p = positionAt(orbitTime)
+      places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time, orbitTime = time, sample) {
+        const p = positionAt(orbitTime, orbitTime, sample)
         const period = planetDayLength(bodies[moon].id?.split('~')[0] ?? 'moon')
         const phaseOfOrbit = (time % period) * 2 * Math.PI / period
         if (lunarLock.value) {
@@ -708,9 +827,11 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     if (!anchor) throw new Error('Public room orbit requires its recipe anchor')
     const phase = room.phase / 360
     places[i] = { ...anchor, radius: anchor.radius * 0.72, path: undefined,
-      ...(passShift > 0 ? { followsOrbit: anchorIndex } : {}), positionAt(time, orbitTime = time) {
-      if (anchor.rate) return anchor.positionAt(time, orbitTime + phase * 2 * Math.PI / anchor.rate)
-      return anchor.positionAt(time + phase * planetDayLength(room.anchor), orbitTime)
+      ...(lobby ? { followsOrbit: anchorIndex } : {}), positionAt(time, orbitTime = time, sample) {
+      const offset = phase * 2 * Math.PI
+      if (anchor.rate) return anchor.positionAt(time, orbitTime + offset / anchor.rate,
+        sample && { ...sample, phase: sample.phase + offset })
+      return anchor.positionAt(time + phase * planetDayLength(room.anchor), orbitTime, sample)
     } }
   }
   return places
@@ -1846,6 +1967,7 @@ export class Galaxy {
    * room's own day, which the worlds' hours are told by.
    */
   private orbitClock = this.clock
+  private readonly orbitMotion = new LobbyOrbitMotion()
   /** The share of orbital motion and of the view's drift now: 1 free, 0 held for reading. */
   private motionScale = 1
   private motionEasing = false
@@ -2201,7 +2323,7 @@ export class Galaxy {
     const yaw = this.yaw
     this.diveLook = look ?? this.lookOf(this.options.worlds[index])
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
-    const place = this.places(this.orbitClock)[index]
+    const place = this.places()[index]
     // Start where the descent ends: on the world, in its air.
     this.target = [...place.position]; this.reach = place.radius * 1.03; this.dive = 1
     this.flightDone = false
@@ -2532,8 +2654,8 @@ export class Galaxy {
     return look
   }
   /** Where the worlds are now: see orbitLayout. */
-  private places(time: number): OrbitPlace[] {
-    return orbitLayout(this.options.worlds.map(bodyOf), time, false, 'lobby')
+  private places(): OrbitPlace[] {
+    return this.orbitMotion.sample(this.options.worlds.map(bodyOf), this.orbitClock, this.present.now, this.clockHold)
   }
   /** The farthest the view may pull back: far enough to see the whole system with room round it. */
   private get farthest(): number { return Math.max(26, fitDistance(this.options.worlds.map(bodyOf)) * 1.5) }
@@ -2695,7 +2817,7 @@ export class Galaxy {
     const usableTop = Math.max(this.options.safeTop?.() ?? 0, topInset)
     // The short landscape layout (Shell, SHORT_LANDSCAPE) supplies its own frame.
     const frame = this.options.frame?.() ?? [0.5, baseFrameY, 1 - inset]
-    const places = this.places(time), worlds = this.options.worlds
+    const places = this.places(), worlds = this.options.worlds
     const liveView = this.camera(places)
     const bannerTop = this.options.bannerTop?.()
     const landscapeSky = this.options.landscapeSky?.()
@@ -2827,7 +2949,7 @@ export class Galaxy {
     } else if (this.orbitCompression < 1) {
       for (const place of places) place.position = compress(place.position)
     }
-    const mark = this.stepMark(elapsed, still, view, usableTop)
+    const mark = this.stepMark(elapsed, still, view, usableTop, places)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = undefined
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
     const pathShift = this.uPathShiftBuf
@@ -2866,7 +2988,7 @@ export class Galaxy {
       }
     }
     // Held still, draw only while something is moving; the last frame stays on the canvas.
-    const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || lensMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
+    const moving = this.orbitMotion.moving || glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || lensMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
     const glassBackdrop = !!this.glass?.available && liquidSelected()
     const glassChanged = glassBackdrop !== this.drewGlassBackdrop
     const twinsVisible = !!this.twinRenderer && this.controllable && !veiled() && this.opening === null
@@ -3219,7 +3341,7 @@ export class Galaxy {
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[]): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
     const sunZ = Math.max(0.001, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
     const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
     const halfShort = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
@@ -3248,7 +3370,6 @@ export class Galaxy {
     const fx = (box.x + box.width / 2) * sx, fy = this.canvas.height - (box.y + box.height / 2) * sy
     const screen = { x: (fx - this.framing[0] * this.canvas.width) / minSide * 2, y: (fy - this.framing[1] * this.canvas.height) / minSide * 2, unit: box.height * sy / minSide * 2 }
     // The system's size, out to the far edge of the outermost world: what the in-system placements are sized by.
-    const orbits = this.places(0)
     const system = Math.max(...orbits.map(p => p.reach + p.radius), INNER)
     const outer = orbits.reduce<OrbitPlace | undefined>((best, p) => p.path && (!best || best.orbit < p.orbit) ? p : best, undefined)
     // A panel open: the name eases up and a little smaller (liftPlacement), and back on close.
@@ -3283,7 +3404,7 @@ export class Galaxy {
   private restMarkCache?: { key: string; rise: number }
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
   private restMarkRise(system: number, outer: OrbitPlace): number {
-    const key = [system, outer.orbit, this.hostWidth, this.hostHeight,
+    const key = [system, outer.sweepOrbit ?? outer.orbit, this.hostWidth, this.hostHeight,
       ...this.framing, lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
     if (this.restMarkCache?.key === key) return this.restMarkCache.rise
     const pose = this.freshPose()
@@ -3399,7 +3520,7 @@ export class Galaxy {
     // The name goes the way it came, from this instant: see leavingMark.
     this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
-    const at = this.places(this.orbitClock)[index].position, sun = Math.atan2(-at[0], -at[2])
+    const at = this.places()[index].position, sun = Math.atan2(-at[0], -at[2])
     const settle = approach(sun, this.spin(index, at), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
     // Its full-size map, ahead of anything else waiting, for the close view and the dive.
     const world = this.options.worlds[index]

@@ -3,7 +3,7 @@ import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight,
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -82,6 +82,52 @@ describe('galaxy layout', () => {
       for (const other of disks.slice(0, i)) {
         expect(Math.hypot(disk.x - other.x, disk.y - other.y)).toBeGreaterThan(disk.radius + other.radius)
       }
+    }
+  })
+
+  it('preserves projected hits on the first retuned frame and keeps globe centers on the drawn ellipses', () => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const original = orbitOuterTightness.value
+    try {
+      params.set(orbitOuterTightness.def.id, 0.99)
+      const width = 390, height = 844
+      const pose = portraitLobbyArrival(bodies, width, height)
+      const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+      const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, v, i) => sum + v * b[i], 0)
+      const depthOf = (point: readonly number[]) => dot(point.map((item, i) => item - view.eye[i]), view.forward)
+      const sun = { x: width / 2, y: height / 2, radius: 8, depth: depthOf([0, 0, 0]) }
+      const motion = new LobbyOrbitMotion()
+      const before = motion.sample(bodies, pose.time, 0)
+      const project = (places: typeof before) => places.map((place, i) => {
+        const delta = place.position.map((value, axis) => value - view.eye[axis])
+        const depth = depthOf(place.position)
+        const scale = width / 2 / (depth * view.tan)
+        return { id: bodies[i].id, x: width / 2 + dot(delta, view.right) * scale,
+          y: height / 2 - dot(delta, view.up) * scale, radius: place.radius * scale, depth, visible: depth > 0 }
+      })
+      params.set(orbitOuterTightness.def.id, 1)
+      const first = project(motion.sample(bodies, pose.time, 0))
+      for (const disc of project(before)) {
+        expect(pickLobbyTarget(first, sun, disc.x, disc.y, 22)).toBe(disc.id)
+      }
+
+      const moon = before.findIndex(place => place.parent !== undefined)
+      const parent = before[moon].parent!
+      const moonDistance = (places: typeof before) => Math.hypot(...places[moon].position.map((value, i) => value - places[parent].position[i]))
+      for (const ms of [64, 160, 256, 320, 660]) {
+        const places = motion.sample(bodies, pose.time, ms, true)
+        expect(moonDistance(places)).toBeCloseTo(moonDistance(before), 12)
+        for (const place of places) {
+          if (!place.path) continue
+          const radius = Math.hypot(...place.position)
+          const { normal, nearest, eccentricity } = place.path
+          expect(dot(place.position, normal)).toBeCloseTo(0, 12)
+          expect(radius).toBeCloseTo(place.orbit * (1 - eccentricity ** 2) /
+            (1 + eccentricity * dot(place.position, nearest) / radius), 12)
+        }
+      }
+    } finally {
+      params.set(orbitOuterTightness.def.id, original)
     }
   })
 

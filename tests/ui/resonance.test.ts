@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewParams'
-import { Galaxy, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, LobbyOrbitMotion, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
 import { OUTER_TURNS, TURNS_MOST, bunching, laplaceAngles, laplaceHeld, laplaceTriple, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
 import * as resonance from '../../src/ui/galaxy/resonance'
 import { orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
@@ -183,6 +183,56 @@ describe('the resonant lobby envelope', () => {
       moved ||= radialScale !== 1
     }
     expect(moved).toBe(true)
+  })
+
+  it.each([0, 1])('holds the drawn phase through live retunes in orbit mode %i', mode => {
+    const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
+    const original = orbitOuterTightness.value
+    const distance = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((v, i) => v - b[i]))
+    const direction = (point: readonly number[]) => {
+      const length = Math.hypot(...point)
+      return point.map(v => v / length)
+    }
+    set(lobbyResonantOrbits, mode)
+    try {
+      const motion = new LobbyOrbitMotion()
+      const epoch = 1_797_444_000
+      set(orbitOuterTightness, 0.99)
+      const initial = motion.sample(live, epoch, 0)
+      set(orbitOuterTightness, 1)
+      const changed = motion.sample(live, epoch, 0)
+      const raw = orbitLayout(live, epoch, false, 'lobby')
+      // The prior implementation immediately used these world positions after the edit.
+      expect(raw.some((p, i) => p.path && distance(p.position, initial[i].position) > p.radius)).toBe(true)
+      changed.forEach((p, i) => expect(distance(p.position, initial[i].position)).toBeLessThan(1e-10))
+
+      const midway = motion.sample(live, epoch, 125, true)
+      set(orbitOuterTightness, 0.5)
+      const retargeted = motion.sample(live, epoch, 125, true)
+      retargeted.forEach((p, i) => expect(distance(p.position, midway[i].position)).toBeLessThan(1e-10))
+
+      const settled = motion.sample(live, epoch, 1000, true)
+      const still = motion.sample(live, epoch, 1600, true)
+      const target = orbitalPaths(live, false, 'lobby')
+      const releasedTime = epoch + 0.025
+      const afterRelease = motion.sample(live, releasedTime, 1625)
+      for (const [i, place] of settled.entries()) {
+        if (!place.path) continue
+        expect(distance(direction(place.position), direction(initial[i].position))).toBeLessThan(1e-9)
+        expect(still[i].position).toEqual(place.position)
+        expect(place.path.eccentricity).toBeCloseTo(target[i].path!.eccentricity, 12)
+        // The new rate applies on release from the held angle, with no catch-up snap.
+        const a = direction(still[i].position), b = direction(afterRelease[i].position)
+        expect(distance(a, b)).toBeCloseTo(2 * Math.sin(target[i].rate! * (releasedTime - epoch) / 2), 8)
+      }
+      expect(motion.moving).toBe(false)
+
+      const seek = motion.sample(live, 0, 1630, true)
+      const canonicalCapture = orbitLayout(live, 0, false, 'lobby')
+      seek.forEach((place, i) => expect(distance(place.position, canonicalCapture[i].position)).toBeLessThan(1e-9))
+    } finally {
+      set(orbitOuterTightness, original)
+    }
   })
 
   it('keeps the ordinary fallback when the solver cannot fit a resonant chain', () => {
