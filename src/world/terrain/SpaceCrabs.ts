@@ -24,7 +24,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, abs, attribute, cameraViewMatrix, cos, float, max, mix, normalize, renderGroup, sin, smoothstep,
+  Fn, abs, attribute, cameraViewMatrix, cos, dot, float, max, mix, normalize, renderGroup, sin, smoothstep,
   uniform, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -727,6 +727,13 @@ export const CRAB_MARK_SIZE = 3.4
 export const worldCrabGlow = defineParam<number>({
   id: 'world.crabGlow', label: 'Beach crabs: glow at night', group: 'World', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
+/**
+ * A small bright catchlight in each eye, the highlight a wet eye throws back in a photograph, so a crab
+ * looks alive by day as well as at night. 0 leaves the eyes plain dark glass, as shipped.
+ */
+export const worldCrabCatchlight = defineParam<number>({
+  id: 'world.crabCatchlight', label: 'Beach crabs: catchlight in the eyes', group: 'World', scope: 'client', default: 0, min: 0, max: 1.5, step: 0.05,
+})
 /** How dark a burrow mark is in the sand. */
 export const worldCrabBurrowMark = defineParam<number>({
   id: 'world.crabBurrowMark', label: 'Beach crabs: burrow mark darkness', group: 'World', scope: 'client', default: 0.9, min: 0, max: 1, step: 0.05,
@@ -765,6 +772,7 @@ export function createSpaceCrabMaterial(): {
   const palette = [new THREE.Vector3(1, 0.4, 0.3), new THREE.Vector3(0.2, 0.8, 0.75), new THREE.Vector3(1, 0.6, 0.25)]
   const pal = palette.map(v => uniform(v).setGroup(renderGroup))
   const glowScale = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, worldCrabGlow.value)))
+  const catchScale = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(1.5, worldCrabCatchlight.value)))
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0.04 })
   mat.name = 'space-crabs'
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
@@ -856,7 +864,12 @@ export function createSpaceCrabMaterial(): {
     const night = nightVisNode
     // A glint of the light even by day in the eyes, so a crab looks back at you.
     const day = isBall.mul(orb).mul(0.03)
-    return light.mul(eyes.mul(0.42).add(seam.mul(float(1).sub(burrow)).mul(0.16)).mul(glow).mul(night).mul(glowScale).add(day))
+    // The catchlight: a small soft spot high on the eye, toward the camera and up, fixed in view space
+    // as a photographer's key light reflects. Strongest by day; at night it yields to the eye's own light.
+    const keyDir = vec3(-0.36, 0.48, 0.8).normalize()
+    const spot = smoothstep(0.93, 0.975, dot(viewNormal, keyDir)).mul(isBall).mul(float(1).sub(burrow).max(peek))
+    const catchlight = vec3(1, 0.97, 0.92).mul(spot).mul(catchScale).mul(float(1).sub(night.mul(0.7))).mul(0.7)
+    return light.mul(eyes.mul(0.42).add(seam.mul(float(1).sub(burrow)).mul(0.16)).mul(glow).mul(night).mul(glowScale).add(day)).add(catchlight)
   })(), vec3(0))
 
   applyCurve(mat)

@@ -125,6 +125,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'water.seaCaveGlow': 'Strength of the bioluminescent mineral crystal glow inside excavated underwater sea caves and coastal grottos.',
   'world.spaceCrabs': 'Adds space crabs to sandy beaches. They wander, journey along the shore and dance together, always sideways, and burrow before a vehicle or beam reaches them.',
   'world.crabGlow': 'How brightly the beach crabs glow after dark: their eyes and a seam round the shell. 0 turns their light off.',
+  'world.crabCatchlight': 'A small bright highlight in each beach crab eye, as a wet eye catches the light, so they look alive by day. 0 leaves the eyes plain dark glass.',
   'world.crabBurrowMark': 'How dark the mark is that a beach crab leaves in the sand when it burrows. 0 leaves no mark.',
   'terrain.alpineValleyPilot': 'Opens the treeless Alpine foothill-to-summit valley, mica-lit granite faces, and raised bedrock lookout turnout on Alpine seed 373048.',
   'capture.farObjects': 'Offline capture override for far-object draw reach in metres (landmarks, trees, arches, grottos, caves, rocks). 0 keeps ordinary tier limits.',
