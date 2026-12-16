@@ -156,6 +156,8 @@ export class GroundPools {
     this.beyond.name = "Other vehicles' headlight pools beyond the water"
     this.beyond.frustumCulled = false
     this.beyond.renderOrder = POOL_ORDER_BEYOND_WATER
+    // Each pool vertex is drawn by exactly one of the two, by its side of the surface (#736).
+    this.mesh.userData.splitAcrossWater = this.beyond.userData.splitAcrossWater = true
     // One patch always submitted (at strength 0 it changes nothing), so the pipeline is built by
     // the covered preparation draw and never during play.
     geometry.setDrawRange(0, 3)

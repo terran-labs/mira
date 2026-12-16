@@ -19,6 +19,7 @@ import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { NO_BED, type WaterBed } from '../world/water/bed'
 import { applyCurve } from '../world/curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import type { WaveField } from '../world/water/surface'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, lavaEmbers, lavaFire, particleBudget, windX, windZ } from './params'
 import {
@@ -105,6 +106,9 @@ export class LavaAmbient implements System {
       mesh.renderOrder = order
       mesh.visible = false
       applyCurve(mesh.material)
+      // Over the lava, never under water: drawn after the water, and before it while the camera
+      // is under water, like the vents' flames (Emitters.ts; #736).
+      registerAcrossWater(mesh, 'above')
       scene.add(mesh)
     }
   }
@@ -170,7 +174,7 @@ export class LavaAmbient implements System {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    for (const mesh of [this.flames, this.glow, this.smoke]) { this.scene.remove(mesh); mesh.geometry.dispose() }
+    for (const mesh of [this.flames, this.glow, this.smoke]) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose() }
     releaseLavaParticleMaterial('flame')
     releaseLavaParticleMaterial('embers')
     releaseLavaParticleMaterial('smoke')

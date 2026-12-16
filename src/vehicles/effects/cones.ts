@@ -148,6 +148,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   const material = share ? (share.material as T.MeshBasicNodeMaterial) : buildConeMaterial(haze)
   const mesh = new T.InstancedMesh(share?.geometry ?? coneGeometry(), material, MAX_CONES)
   mesh.userData.waterFarHalf = half === 'far'
+  // Each fragment is drawn by exactly one half, by its side of the surface: split, as attachWaterHalf marks (#736).
+  mesh.userData.splitAcrossWater = true
   mesh.name = half === 'far' ? 'headlight-cones-beyond-water' : 'headlight-cones'
   mesh.frustumCulled = false
   mesh.count = 0
