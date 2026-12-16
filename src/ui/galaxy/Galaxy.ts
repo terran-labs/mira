@@ -67,6 +67,9 @@ export interface GalaxyWorld {
   forming?: boolean
   /** The planet recipe its map is painted from, when that is not its id. */
   recipe?: string
+  /** A public room on its recipe anchor's orbit, with a stable phase offset in degrees. */
+  roomPhase?: number
+  roomActive?: number
   /** Sanitized registry snapshot for the live Custom map. */
   overrides?: Record<string, ParamValue>
   mapVariant?: string
@@ -263,7 +266,7 @@ export interface OrbitPlace {
   turns?: number
 }
 /** A body to lay out: a recipe's, with its id so a moon can find its planet. */
-export type OrbitBody = PlanetBody & { id?: string }
+export type OrbitBody = PlanetBody & { id?: string; roomOrbit?: { anchor: string; phase: number } }
 /**
  * Each lane's tilt and shape, the same every time: inclinations of 1.5 to 4 degrees with the
  * line where the orbit crosses the system's plane turned a golden angle on per lane, and
@@ -394,15 +397,16 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
    */
   type Path = Omit<OrbitPlace, 'position'> & { positionAt(time: number, orbitTime?: number): Vec }
   const count = Math.min(MAX, bodies.length), places: Path[] = new Array(count)
+  const indices = Array.from({ length: count }, (_, index) => index).filter(index => !bodies[index].roomOrbit)
   const parentOf = (i: number) => {
     const id = bodies[i].parent
     const p = id === undefined ? -1 : bodies.findIndex((b, j) => j < count && j !== i && b.id === id && b.parent === undefined)
     return p < 0 ? undefined : p
   }
   const moons = new Map<number, number[]>()
-  for (let i = 0; i < count; i++) { const p = parentOf(i); if (p !== undefined) moons.set(p, [...(moons.get(p) ?? []), i]) }
+  for (const i of indices) { const p = parentOf(i); if (p !== undefined) moons.set(p, [...(moons.get(p) ?? []), i]) }
   const isMoon = (i: number) => parentOf(i) !== undefined
-  const order = Array.from({ length: count }, (_, i) => i).filter(i => !isMoon(i)).sort((a, b) => bodies[b].heat - bodies[a].heat || a - b)
+  const order = indices.filter(i => !isMoon(i)).sort((a, b) => bodies[b].heat - bodies[a].heat || a - b)
   // A planet's reach: its own radius, or its farthest moon's swing round it.
   const span = (i: number) => {
     const radius = worldRadius(bodies[i].size)
@@ -461,6 +465,18 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
       } }
     }
   })
+  for (let i = 0; i < count; i++) {
+    const room = bodies[i].roomOrbit
+    if (!room) continue
+    const anchorIndex = indices.find(index => bodies[index].id === room.anchor)
+    const anchor = anchorIndex === undefined ? undefined : places[anchorIndex]
+    if (!anchor) throw new Error('Public room orbit requires its recipe anchor')
+    const phase = room.phase / 360
+    places[i] = { ...anchor, radius: anchor.radius * 0.72, path: undefined, positionAt(time, orbitTime = time) {
+      if (anchor.rate) return anchor.positionAt(time, orbitTime + phase * 2 * Math.PI / anchor.rate)
+      return anchor.positionAt(time + phase * planetDayLength(room.anchor), orbitTime)
+    } }
+  }
   return places
 }
 /** The camera distance at which the whole system fits the short side of the screen, with a margin. */
@@ -483,7 +499,8 @@ export function bodyOf(world: GalaxyWorld): OrbitBody {
   if (world.forming) return { size: 1, heat: 0.95 }
   const recipe = world.recipe ?? world.id.split('~')[0]
   // A rehearsal copy ("alpine~1") is its own body: its moon stays with the real planet.
-  return { ...(planetById(recipe)?.body ?? ORDINARY_BODY), id: world.id }
+  return { ...(planetById(recipe)?.body ?? ORDINARY_BODY), id: world.id,
+    ...(world.roomPhase !== undefined ? { roomOrbit: { anchor: recipe, phase: world.roomPhase } } : {}) }
 }
 /**
  * The world a tap at (x, y) means. On a disc, the nearest disc there: the one that is seen,
@@ -1614,7 +1631,23 @@ export class Galaxy {
   get live(): boolean { return this.gl !== null && !this.gl.isContextLost() }
   /** Worlds whose painted maps have arrived. */
   get painted(): number { return this.options.worlds.filter(world => this.maps.has(this.mapKey(world, SMALL))).length }
-  private mapKey(world: GalaxyWorld, size: readonly [number, number]): string { return `${world.id}:${world.recipe ?? world.id}:${world.seed}:${world.mapVariant ?? ''}:${size[0]}` }
+
+  /** The shell changes only the bounded room tail, leaving every recipe index intact. */
+  refreshPublicRooms(): void {
+    const focused = this.focusId
+    this.focusIndex = focused ? this.options.worlds.findIndex(world => world.id === focused) : -1
+    for (const world of this.options.worlds) if (world.roomPhase !== undefined) this.request(world, SMALL)
+    this.wake = 2
+  }
+
+  private fittingPublicRooms = new Set<string>()
+  setFittingPublicRooms(ids: Set<string>): void {
+    if (ids.size === this.fittingPublicRooms.size && [...ids].every(id => this.fittingPublicRooms.has(id))) return
+    this.fittingPublicRooms = ids
+    this.wake = 2
+  }
+  private mapKey(world: GalaxyWorld, size: readonly [number, number]): string { return `${this.mapWorldId(world)}:${world.recipe ?? world.id}:${world.seed}:${world.mapVariant ?? ''}:${size[0]}` }
+  private mapWorldId(world: GalaxyWorld): string { return world.roomPhase !== undefined ? world.recipe ?? world.id : world.id }
   /** Snapshot values have already passed the parameter registry's sanitizers. */
   updateCustom(recipe: string, seed: number, values: Record<string, ParamValue>): void {
     const world = this.options.worlds.find(w => w.id === 'custom')
@@ -1791,7 +1824,7 @@ export class Galaxy {
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
   setSurfaceWorld(id: string): void {
-    enterCelestialSystem(this.options.worlds.map(world => ({ ...bodyOf(world), color: this.lookOf(world).land })), id)
+    enterCelestialSystem(this.options.worlds.filter(world => world.roomPhase === undefined).map(world => ({ ...bodyOf(world), color: this.lookOf(world).land })), id)
   }
   /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
   descend(id: string, quick = false): Promise<boolean> {
@@ -2071,7 +2104,7 @@ export class Galaxy {
   private request(world: GalaxyWorld, size: readonly [number, number], first = false): void {
     const key = this.mapKey(world, size)
     if (this.maps.has(key) || this.queue.some(job => job.key === key)) return
-    const job = { key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides }
+    const job = { key, worldId: this.mapWorldId(world), id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides }
     if (first) this.queue.unshift(job); else this.queue.push(job)
     this.next()
   }
@@ -2431,8 +2464,8 @@ export class Galaxy {
     let hasPulse = false
     for (let i = 0; i < nWorlds; i++) {
       const w = worlds[i]
-      popBuf[i] = w.id === 'custom' || w.mapVariant?.startsWith('saved:') ? -1 : this.population.get(w.recipe ?? w.id)?.active ?? -1
-      const p = this.pulses[i] ?? 0
+      popBuf[i] = w.roomActive ?? (w.id === 'custom' || w.mapVariant?.startsWith('saved:') ? -1 : this.population.get(w.recipe ?? w.id)?.active ?? -1)
+      const p = w.roomPhase !== undefined ? 0 : this.pulses[i] ?? 0
       pulseBuf[i] = p
       if (p > 0) hasPulse = true
       const l = this.lookOf(w), o3 = i * 3, o4 = i * 4
@@ -2460,14 +2493,16 @@ export class Galaxy {
         siteBuf[o4] = map.site[0]; siteBuf[o4 + 1] = map.site[1]; siteBuf[o4 + 2] = map.site[2]; siteBuf[o4 + 3] = glowVal * fade
       }
       kindBuf[o4] = w.forming ? 2 : w.glow ? 1 : 0
-      kindBuf[o4 + 1] = this.layers[i] || i === this.closeIndex ? 1 : 0
+      kindBuf[o4 + 1] = (w.roomPhase === undefined ? !!this.layers[i] : this.layers[i] === this.mapKey(w, SMALL)) || i === this.closeIndex ? 1 : 0
       kindBuf[o4 + 2] = this.spin(i, time, places[i].position)
       kindBuf[o4 + 3] = (w.seed % 97) + i * 3.1
     }
     for (let i = 0; i < nPlaces; i++) {
       const p = places[i], o4 = i * 4
-      worldBuf[o4] = p.position[0]; worldBuf[o4 + 1] = p.position[1]; worldBuf[o4 + 2] = p.position[2]
+      const hiddenRoom = worlds[i].roomPhase !== undefined && !this.fittingPublicRooms.has(worlds[i].id)
+      worldBuf[o4] = hiddenRoom ? 10000 : p.position[0]; worldBuf[o4 + 1] = p.position[1]; worldBuf[o4 + 2] = p.position[2]
       worldBuf[o4 + 3] = Math.max(1e-3, p.radius * arrival[i])
+      if (hiddenRoom) trailBuf[o4 + 3] = 0
       orbitBuf[i] = reveal.orbits[lanes[i]] ?? 1
       if (p.path) {
         pathNBuf[o4] = p.path.normal[0]; pathNBuf[o4 + 1] = p.path.normal[1]; pathNBuf[o4 + 2] = p.path.normal[2]; pathNBuf[o4 + 3] = p.orbit
@@ -2565,11 +2600,12 @@ export class Galaxy {
     }
     const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     const cx = width * this.framing[0], cy = height * (1 - this.framing[1]), halfShort = short * 0.5
-    this.screen = places.map((place, i) => {
+    const projected = places.map((place, i) => {
       const d = sub(place.position, view.eye), z = dot(d, view.forward)
       const invZTan = halfShort / (Math.max(z, 0.001) * view.tan)
       return { id: worlds[i].id, x: cx + dot(d, view.right) * invZTan, y: cy - dot(d, view.up) * invZTan, radius: place.radius * invZTan, visible: z > 0 && (i < nPlaces ? arrival[i] : 1) >= 0.3, labelled: reveal.labels[lanes[i]] ?? true, depth: z }
     })
+    this.screen = projected.map((place, i) => worlds[i].roomPhase === undefined || this.fittingPublicRooms.has(place.id) ? place : { ...place, visible: false })
     // The sun's bright core, which labels keep clear of.
     const toSun = sub([0, 0, 0], view.eye), sunZ = Math.max(dot(toSun, view.forward), 0.001)
     this.sunScreen = { x: width * this.framing[0] + (dot(toSun, view.right) / (sunZ * view.tan)) * short / 2, y: height * (1 - this.framing[1]) - (dot(toSun, view.up) / (sunZ * view.tan)) * short / 2, radius: Math.max(6, short * 0.02), depth: sunZ }
@@ -2608,7 +2644,7 @@ export class Galaxy {
     this.frames++
     this.afterDiveDraw()
     // Tell the labels where the worlds are, and notice arrival.
-    this.options.onLayout?.(this.screen, this.chosen >= 0 ? worlds[this.chosen].id : undefined)
+    this.options.onLayout?.(projected, this.chosen >= 0 ? worlds[this.chosen].id : undefined)
     if (this.options.twins) this.options.onTwinLayout?.(this.twinScreen)
     this.options.onRest?.(this.pulses)
     // Arrival: a second and a half after choosing, whatever the frame rate.
