@@ -14,7 +14,7 @@ it('names the destination of the lobby Sun in the page title, masthead and showc
 
 it('reads pre-Forge verdicts and notes and keeps them when a new note is saved', () => {
   const key = 'mira.sunFeedback.v1'
-  const legacy = { 'hover-sub': { verdict: 'Approve', note: 'Keep the fins.' }, 'former-card': { note: 'Archived idea' } }
+  const legacy = { 'hover-sub': { verdict: 'Approve', note: 'Keep the fins.' }, 'underwater-caustics': { verdict: 'Approve' }, 'volumetric-clouds': { note: 'Archived idea' } }
   const values = new Map([[key, JSON.stringify(legacy)]])
   const store = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v) } }
   const feedback = loadFeedback(store)

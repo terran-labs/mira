@@ -11,11 +11,8 @@
  *    a fresh private room on the planet named, in the vehicle named; `galaxy` goes back to the
  *    lobby. A playtest's `settings` must be world settings: the room carries them.
  *
- * `status` tells the owner what kind of answer a card wants:
- *  - `Live in Beta`: a fix or change that is simply on in this build.
- *  - `Needs Sign-Off`: on in this beta as a preview, off in production until he approves it.
- *  - `Perf Fix`: a smoothness or frame-cost change; judge it by feel.
- *  - `Void Study`: not in the game. A study inside the Void waiting for his design pick.
+ * `status` tells the owner whether the current build needs sign-off, work is in
+ * progress, a study has a requested revision, or its review is deferred.
  *
  * `tests/dev/buildManifest.test.ts` holds that every `inspect` opens a study that exists and
  * every `playtest` launches the world it says.
@@ -27,7 +24,7 @@ import type { VehicleKind } from '../../vehicles'
 import type { Section } from './routes'
 import { copyLabVisitSwitches } from './visitURL'
 
-export type BuildStatus = 'Needs Sign-Off' | 'Void Study' | 'Live in Beta' | 'Perf Fix'
+export type BuildStatus = 'Needs Sign-Off' | 'In Progress' | 'Revision Requested' | 'Deferred'
 
 export interface InspectAction { kind: 'inspect'; label?: string; section: Exclude<Section, 'In This Build'>; query: Record<string, string> }
 export interface PlaytestAction {
@@ -49,6 +46,8 @@ export interface BuildFeature {
   /** GitHub issues, the first is the one the card links to. */
   issues: readonly [number, ...number[]]
   status: BuildStatus
+  /** Original card IDs keep their own notes and deep links when combined. */
+  previousCards?: readonly { id: string; title: string }[]
   category: string
   /** Which relief print heads the card (specimenPrint.ts). */
   print: 'volcano' | 'hull' | 'manta' | 'grove' | 'orb' | 'wake'
@@ -66,127 +65,103 @@ const study = (section: InspectAction['section'], query: Record<string, string>,
 
 export const buildManifest: readonly BuildFeature[] = [
   {
-    id: 'underwater-caustics', title: 'Organic underwater caustics and deep clarity', issues: [391], status: 'Live in Beta', category: 'Water', print: 'wake',
-    working: 'The light net on the seabed is being redrawn as soft, irregular cells, and deep water is being cleared so far reefs stay readable.',
-    lookFor: ['Caustics that look like moving light, with no grid or repeating tile.', 'Kelp and reef outlines that stay readable well past the headlights.', 'Colour that deepens smoothly from turquoise to indigo as you dive.'],
-    actions: [world('alpine', 391, 'hovercraft', DAY)],
+    id: 'atmosphere', title: 'Clouds, light and night skies', issues: [709, 438, 737, 742, 384, 385, 386, 358, 357, 360, 410], status: 'In Progress', category: 'Sky', print: 'orb',
+    previousCards: [
+      { id: 'volumetric-clouds', title: 'Volumetric clouds and cloud shadows' },
+      { id: 'orbital-light', title: 'Orbital terminator, light shafts and sun rays' },
+      { id: 'night-aurora-clouds', title: 'Night aurora clouds' },
+    ],
+    working: 'Clouds shade land and water, and the sky shows a curved twilight line, shafts of sunlight and aurora light at night. We’re softening cloud edges without bringing back shimmer and refining how clouds obscure glass and distant planets.',
+    lookFor: ['By day, turn the camera and watch for soft, steady clouds and shadows that follow them.', 'At sunset, look for light shafts and a soft halo where clouds cross the sun.', 'At night, check the aurora tint on clouds at Ultra.'],
+    actions: [
+      world('alpine', 384, 'jet', DAY, 'Fly Alpine by day'),
+      world('archipelago', 385, 'jet', DUSK, 'Fly Tropic at sunset'),
+      world('alpine', 410, 'jet', NIGHT, 'Fly Alpine at night'),
+    ],
   },
   {
-    id: 'lobby-camera-pan', title: 'Silky-smooth lobby planet camera pan', issues: [406], status: 'Perf Fix', category: 'Lobby', print: 'orb',
-    working: 'The lobby camera’s travel from the galaxy to a chosen planet is being smoothed so it glides without steps.',
-    lookFor: ['No stutter or jump as the camera leaves the galaxy view.', 'The planet arrives centred, and nothing on screen shifts when the card appears.'],
-    actions: [{ kind: 'galaxy', label: 'Return to Galaxy' }],
+    id: 'buggy-headlights', title: 'Buggy Nacelle headlights', issues: [407], status: 'Revision Requested', category: 'Vehicles', print: 'hull',
+    working: 'Open the current Nacelle study at the front with its lights off. Restore the missing left lens and blend both housings into the fenders and bodywork in the next revision.',
+    lookFor: ['Compare the two lenses from the front.', 'Orbit the nose to see where each nacelle meets the fender.'],
+    actions: [study('Vehicles', { vehicle: 'buggy-headlights', variant: 'nacelle', view: 'front', lights: '0' }, 'Inspect current Nacelle')],
   },
   {
-    id: 'freeze-diagnostics', title: 'Freeze and hitch diagnostics, cinematic smoothness', issues: [408], status: 'Perf Fix', category: 'Performance', print: 'orb',
-    working: 'Long frames are being traced to their cause and removed, and the Diagnostics report is being extended to name them.',
-    lookFor: ['No freeze in the first minute of driving after the world opens.', 'The Diagnostics fold lists any long frame with what caused it.', 'Camera motion that stays even through turns and jumps.'],
-    actions: [world('alpine', 408, 'buggy', DAY, 'Playtest with Diagnostics', { diag: '1' })],
+    id: 'hover-sub', title: 'Hover-Sub Lantern', issues: [373], status: 'Revision Requested', category: 'Vehicles', print: 'hull',
+    working: 'Lantern (04) is the current starting model. The requested variants explore smaller fore fins, more reach from the primary propeller with the secondary removed, and twin tail tips without square leading points or pinched, downturned ends.',
+    lookFor: ['Watch the fins and propulsion through the morph from surface to dive.', 'Orbit the fully submerged model to check both tail tips.'],
+    actions: [study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'lantern', morph: '100', env: 'underwater' }, 'Inspect current Lantern')],
   },
   {
-    id: 'buggy-headlights', title: 'Buggy headlights redesign', issues: [407], status: 'Void Study', category: 'Vehicles', print: 'hull',
-    working: 'The buggy’s black, bolted-on headlights are being replaced by one pair lofted into the nose, with the second pair by the spring shackles removed.',
-    lookFor: ['One pair of lamps, on the nose only.', 'Housings that grow out of the bodywork with no step or seam.', 'Glass and silver that catch the light when the lamps are off, never a black hole.'],
-    actions: [study('Vehicles', { vehicle: 'buggy-headlights' })],
+    id: 'jet-headlights', title: 'Jet leading-edge headlights', issues: [380], status: 'Revision Requested', category: 'Vehicles', print: 'hull',
+    working: 'Open the current Wing-root leading-edge bays study. The next variants should keep glass on the primary inner wing and leave the outer torpedo pods solid.',
+    lookFor: ['Look along the inner leading edge to judge where the glass should end.', 'Compare how the outer pods read against the wing from the front.'],
+    actions: [study('Vehicles', { vehicle: 'jet-headlights', scheme: 'wing-root', angle: 'front' }, 'Inspect current leading-edge bays')],
   },
   {
-    id: 'hover-sub', title: 'Hover-Sub v2 on the live hovercraft hull', issues: [373], status: 'Void Study', category: 'Vehicles', print: 'hull',
-    working: 'The submarine morph now starts from the real hovercraft and adds Spirula’s fins, lights and tail only as it dives. Four variations to choose between.',
-    lookFor: ['At 0 % it is the hovercraft you know, untouched.', 'Fins that slide out from under the chine and ripple.', 'Which of Mantle, Dive, Veil and Lantern reads best under water.'],
-    actions: [study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'mantle' })],
+    id: 'omega-review', title: 'Omega sculpt, roof and tires', issues: [451], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
+    working: 'The Class A rebuild and fleet tire standard are already in the beta. Review the current sculpt, roof and cabin seal, and tire contact on Standard, Behemoth and Leviathan.',
+    lookFor: ['Check the roof panels, cabin seal and body silhouette from all sides.', 'Switch configurations and look at how each tire meets the ground.'],
+    actions: [study('Vehicles', { vehicle: 'game-omega', design: 'game' }, 'Inspect Omega configurations')],
   },
   {
-    id: 'jet-headlights', title: 'Jet headlights study', issues: [380], status: 'Void Study', category: 'Vehicles', print: 'hull',
-    working: 'The jet’s lamps are being recessed inside the airframe, with the glass flush to the skin and the optics below the pilot’s sightline.',
-    lookFor: ['No pod standing proud of the nose.', 'Glass that follows the skin’s curve.', 'A clear view from the seat with the lamps lit.'],
-    actions: [study('Vehicles', { vehicle: 'jet-headlights' })],
+    id: 'cyber-review', title: 'Cyber clearance and solar canopy', issues: [450], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
+    working: 'Review tire clearance on Standard, Behemoth and Leviathan, then check the Leviathan solar sequence. Driving Cyber still uses the normal admin picker.',
+    lookFor: ['Compare tire clearance at full steering lock across all three configurations.', 'On the Leviathan, watch the lift, unfold and stow sequence on level ground.'],
+    actions: [study('Vehicles', { vehicle: 'game-cyber', design: 'cfg-3' }, 'Inspect Cyber Leviathan')],
   },
   {
-    id: 'volcano-archetypes', title: 'Volcanoes and planet archetypes', issues: [379], status: 'Void Study', category: 'Planets', print: 'volcano',
-    working: 'Five volcano landforms are being compared at a common seed, camera and hour, with road carving that can be switched off to see the relief.',
-    lookFor: ['A silhouette that is asymmetric and reads from far off.', 'A road that follows the land, with no uniform switchbacks.', 'A caldera wall broken where lava reaches the sea.'],
-    actions: [study('Planets', { planet: 'volcanic', volcano: 'breached-caldera' })],
+    id: 'cave-exploration', title: 'Cave entrances and chase camera', issues: [705, 720, 713], status: 'Needs Sign-Off', category: 'Exploration', print: 'volcano',
+    working: 'The beta has drivable cave approaches, hillside tunnels and volcanic branches. Check the entry from open terrain and follow the chase camera through turns underground.',
+    lookFor: ['Drive to the mouth without jumping or climbing a sheer ramp.', 'Turn near a wall or at a junction and watch for any view through the rock.'],
+    actions: [
+      world('alpine', 7, 'buggy', DAY, 'Drive Alpine tunnels'),
+      world('volcanic', 3, 'buggy', DAY, 'Drive Fire chambers'),
+    ],
   },
   {
-    id: 'volumetric-clouds', title: 'AAA volumetric clouds and cloud shadows', issues: [384, 385, 386], status: 'Needs Sign-Off', category: 'Sky', print: 'orb',
-    working: 'Cloud layers are being sharpened and steadied, and their shadows now move across the ground under them.',
-    lookFor: ['No stripes, checkers or grain in any cloud.', 'Shadows that drift over hills in step with the cloud above.', 'Cloud edges that hold still as the camera turns.'],
-    actions: [world('alpine', 384, 'jet', DAY, 'Playtest on Alpine'), world('archipelago', 385, 'jet', DUSK, 'Playtest on Archipelago')],
+    id: 'coastal-drive', title: 'Coastal drive, groundcover and crabs', issues: [708, 711, 707], status: 'Needs Sign-Off', category: 'Exploration', print: 'grove',
+    working: 'Take the Omega across Tropic grass and down to the beach to review groundcover and the rebuilt crabs. The daytime crab catchlight is still a proposal.',
+    lookFor: ['Drive through grass and flowers and watch them flatten under the wheels.', 'On desktop, press Z to toggle the Zorb and X to pause and resume.', 'At the beach, watch the crabs scuttle, dance and burrow.'],
+    actions: [world('archipelago', 7, 'omega', DAY, 'Drive the Tropic coast')],
   },
   {
-    id: 'orbital-light', title: 'Orbital terminator, light shafts and god rays', issues: [358, 357, 360], status: 'Needs Sign-Off', category: 'Sky', print: 'orb',
-    working: 'Day and night now roll across the round planet, ridges and volcanoes throw shafts through the haze, and the sun’s rays are being made silky.',
-    lookFor: ['A curved line between day and night from high altitude.', 'Beams of light beside a ridge’s shadow at a low sun.', 'Sun rays with no hard spokes.'],
-    actions: [world('alpine', 358, 'jet', DUSK, 'Playtest on Alpine'), world('badlands', 357, 'jet', DUSK, 'Playtest on Badlands')],
+    id: 'terrain-lod', title: 'Adaptive terrain detail', issues: [400], status: 'Needs Sign-Off', category: 'Performance', print: 'volcano',
+    working: 'Adaptive terrain detail is already on by default. Fly low over Alpine and judge the tradeoff between a crisp ridge and steady motion.',
+    lookFor: ['Watch distant ridges hold their shape as you approach.', 'Fly the same stretch with Auto-optimize terrain detail on and off and look for visible steps or stutter.'],
+    actions: [world('alpine', 4, 'jet', DAY, 'Fly the Alpine ridgelines')],
   },
   {
-    id: 'terrain-lod', title: 'Self-optimizing terrain level of detail', issues: [400], status: 'Perf Fix', category: 'Performance', print: 'volcano',
-    working: 'The distance at which terrain detail steps down now adjusts itself to hold the frame rate.',
-    lookFor: ['Distant ridges that keep their shape as you approach.', 'No visible pop where detail changes.', 'A steadier frame rate flying low and fast.'],
-    actions: [world('alpine', 400, 'jet', DAY, 'Playtest on Alpine'), world('badlands', 400, 'jet', DAY, 'Playtest on Badlands')],
+    id: 'mire-glow', title: 'Night glow beneath the Mire', issues: [402], status: 'Needs Sign-Off', category: 'Water', print: 'grove',
+    working: 'The Mire’s nighttime underwater glow is already enabled at Medium quality and above. Take a deep dive and see how much of the terrain stays readable in the dark.',
+    lookFor: ['Look for a soft green glow, drifting plankton and a faint sheen under the surface.', 'At depth, check how clearly the seabed and reefs separate from the dark water.'],
+    actions: [world('swamp', 402, 'hovercraft', NIGHT, 'Dive the Mire at night')],
   },
   {
-    id: 'lava-banks', title: 'Photorealistic lava river banks', issues: [401], status: 'Needs Sign-Off', category: 'Lava', print: 'volcano',
-    working: 'Lava rivers now cool to dark crust at their edges, scorch the ground beside them and light the slopes that face them. Three looks to choose between.',
-    lookFor: ['No bright line where lava meets land.', 'An orange glow on the banks at dusk and at night.', 'Which of the three looks under Lava banks in the inspector you prefer.'],
-    actions: [world('volcanic', 4, 'buggy', DUSK)],
+    id: 'lava-banks', title: 'Lava bank treatments', issues: [401], status: 'Needs Sign-Off', category: 'Lava', print: 'volcano',
+    working: 'The current default is Pahoehoe Crust. Compare it with Obsidian Scorch and Smoldering Caldera using the Lava banks control in the inspector.',
+    lookFor: ['Look for a believable edge where hot flow meets crust.', 'Compare bank glow, scorch and cooled texture at dusk.'],
+    actions: [world('volcanic', 4, 'buggy', DUSK, 'Compare Fire’s lava banks at dusk')],
   },
   {
-    id: 'mire-glow', title: 'Mire night luminous underwater glow', issues: [402], status: 'Needs Sign-Off', category: 'Water', print: 'grove',
-    working: 'The Mire’s water is being given its own light after dark, so a night dive there is readable.',
-    lookFor: ['A soft glow under the surface at night, strongest near growth.', 'The seabed readable without headlights.', 'No glow by day.'],
-    actions: [world('swamp', 402, 'hovercraft', NIGHT)],
+    id: 'audio-soundscapes', title: 'Solar Audio and biome soundscapes', issues: [505], status: 'Needs Sign-Off', category: 'Audio', print: 'orb',
+    working: 'Compare the current lobby and biome arrangements in Solar Audio. The mix choices are still open.',
+    lookFor: ['Compare the four lobby variations and listen for an intrusive hum.', 'Switch a biome between flight, submerged and landmark states to hear how its mix responds.'],
+    actions: [study('Audio', { world: 'lobby', variation: '0' }, 'Open Solar Audio')],
   },
   {
-    id: 'headlight-range', title: 'Smooth headlight ramp and twice the underwater range', issues: [398, 399], status: 'Needs Sign-Off', category: 'Lighting', print: 'wake',
-    working: 'Headlights now fade up as daylight goes instead of switching, and reach about twice as far under water.',
-    lookFor: ['No visible switch-on as dusk falls.', 'The beam lighting the seabed well ahead of the hull.', 'No hard edge where the beam ends.'],
-    actions: [world('swamp', 398, 'buggy', DUSK, 'Playtest on Mire'), world('archipelago', 399, 'hovercraft', DUSK, 'Playtest on Archipelago')],
-  },
-  {
-    id: 'water-skip', title: 'Buggy water-skip friction and throttle-latch HUD', issues: [397], status: 'Needs Sign-Off', category: 'Handling', print: 'wake',
-    working: 'The buggy’s drag while skipping across water is being retuned, and the HUD now shows when the throttle is latched.',
-    lookFor: ['A fast buggy that skims shallow water and slows believably.', 'A clear mark on the HUD while the throttle is latched.', 'No sudden stop at the shoreline.'],
-    actions: [world('archipelago', 397, 'buggy', DAY)],
-  },
-  {
-    id: 'hover-turn-lean', title: 'Hovercraft turn-lean and brake-spin rocking', issues: [409], status: 'Needs Sign-Off', category: 'Handling', print: 'hull',
-    working: 'The hovercraft now banks into its turns and rocks harder when you spin it on the brakes.',
-    lookFor: ['A hull that leans into a turn and settles level when you straighten.', 'A stronger roll when you brake and spin, with no wobble left over afterwards.', 'A horizon that stays comfortable from the cockpit.'],
-    actions: [world('archipelago', 409, 'hovercraft', DAY)],
-  },
-  {
-    id: 'night-aurora-clouds', title: 'Night aurora clouds fix', issues: [410], status: 'Live in Beta', category: 'Sky', print: 'orb',
-    working: 'Clouds under an aurora at night were lit wrongly at Ultra, and their light now follows the aurora’s own strength.',
-    lookFor: ['Night clouds that take a soft aurora tint and never glow like daylight.', 'An Ultra screenshot at night that matches what you see in play.'],
-    actions: [world('alpine', 410, 'jet', NIGHT, 'Playtest Alpine at Night')],
-  },
-  {
-    id: 'lobby-planet-tooltips', title: 'Holographic lobby planet tooltips', issues: [411], status: 'Needs Sign-Off', category: 'Lobby', print: 'orb',
-    working: 'Hovering a planet in the galaxy now raises a holographic card with what the world is like.',
-    lookFor: ['A card that appears beside the planet without moving anything else on screen.', 'Text that stays readable over the starfield and the Sun.', 'No card left behind when the pointer moves away.'],
-    actions: [{ kind: 'galaxy', label: 'Return to Galaxy and hover planets' }],
-  },
-  {
-    id: 'phone-resolution-slider', title: 'Truthful phone resolution slider', issues: [412], status: 'Live in Beta', category: 'Performance', print: 'orb',
-    working: 'The resolution slider on a phone now shows the resolution the game is really drawing at.',
-    lookFor: ['Open Settings, then Performance: the slider’s number matches the sharpness you see.', 'Moving the slider changes sharpness at once, and it stays where you leave it.'],
-    actions: [world('alpine', 412, 'buggy', DAY, 'Playtest, then Settings, Performance')],
-  },
-  {
-    id: 'audio-soundscapes', title: 'Solar Audio Lab & Biome Soundscapes', issues: [505], status: 'Needs Sign-Off', category: 'Audio', print: 'orb',
-    working: 'The lobby music defaults to warm Lydian Solar Drift without chanting choir or eerie halo, and every biome now carries four creative variations testable live in the Solar Lab.',
-    lookFor: ['Switch between the four Lobby variations and confirm Solar Drift removes the eerie beta hum.', 'Test all ten world biomes across Flight, Laser Battle, Submerged, Lava, and Landmark states.'],
-    actions: [study('Audio', { world: 'lobby', variation: '0' }, 'Open Audio Lab')],
-  },
-  {
-    id: 'space-bases-lab', title: 'Space Bases Preview & Vehicle Drive Lab', issues: [665, 552], status: 'Void Study', category: 'Architecture', print: 'orb',
-    working: 'Space Bases are turned off in active worlds while they are refined, and all eight designs can now be inspected and driven around inside the Solar Lab.',
-    lookFor: ['Orbit all eight Space Base designs across biomes, seeds, LODs, and day or dusk or night lighting.', 'Switch into Drive Vehicle mode to test Buggy, Omega, Cyber, Hovercraft, Jet, and Rey on live base colliders, or launch a private world with Space Bases opted in.'],
+    id: 'space-bases-lab', title: 'Space Bases design and driving', issues: [665, 552], status: 'Needs Sign-Off', category: 'Architecture', print: 'orb',
+    working: 'Eight designs are available in the Forge, and a private playtest can opt into the Arrival Court. The designs still need review.',
+    lookFor: ['Orbit the designs and judge the entrances, silhouette and scale.', 'Drive around the Arrival Court and check vehicle access to the approaches.'],
     actions: [
       study('Space Bases', { archetype: 'arrival-court', mode: 'preview' }, 'Open Space Bases Lab'),
-      world('alpine', 42, 'buggy', { ...DAY, 'world.spaceBases': 1, 'world.arrivalCourt': 1 }, 'Playtest Space Bases in World'),
+      world('alpine', 42, 'buggy', { ...DAY, 'world.spaceBases': 1, 'world.arrivalCourt': 1 }, 'Drive the Arrival Court'),
     ],
+  },
+  {
+    id: 'volcano-archetypes', title: 'Volcanoes and planet archetypes', issues: [379], status: 'Deferred', category: 'Planets', print: 'volcano',
+    working: 'Terrain shape review is deferred. The five volcano studies remain available at a common seed, camera and hour.',
+    lookFor: ['Compare the silhouettes and caldera walls.', 'Toggle roads to see the terrain relief and how the route follows it.'],
+    actions: [study('Planets', { planet: 'volcanic', volcano: 'breached-caldera' }, 'Open terrain studies')],
   },
 ]
 
