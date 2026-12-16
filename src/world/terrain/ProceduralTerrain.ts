@@ -628,12 +628,8 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.settings.look === LOOK_GLACIAL) {
       // The adopted terrain seed can still differ from the next requested seed.
       const phases = glacialFieldPhases(this.data.seed)
-      for (const material of [this.look, this.clip?.look]) {
-        // The optional hook keeps the terrain patch usable before the shader is integrated.
-        if (material && 'setGlacialField' in material && typeof material.setGlacialField === 'function') {
-          material.setGlacialField(phases)
-        }
-      }
+      this.look.setGlacialField(phases)
+      this.clip?.look.setGlacialField(phases)
     }
     if (this.clip) {
       this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), alpineValleyActive(this.data))
