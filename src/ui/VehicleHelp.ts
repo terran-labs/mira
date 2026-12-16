@@ -23,7 +23,7 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
 /** Shown only while the host allows more than one kind of gear. Wording agreed with the Weapons lane. */
 export const gearHelp = [
   'Number keys 1 to 9: choose a gear · L or left mouse: use gear',
-  'Grapple: click to launch · hold to reel in · V or wheel: let out · G: let go',
+  'Grapple: click to launch · hold to reel in · V: let out · G: let go',
   'Yoink: aim at a vehicle and hold to grab; release to fling. With no target, press for a gust.',
   'Plasma Thunder: hold until fully charged, then release. Letting go early fizzles.',
   'Chaser: aim at a vehicle and press to send a Chaser after it.',

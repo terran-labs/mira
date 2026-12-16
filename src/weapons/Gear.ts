@@ -294,8 +294,8 @@ export class GearRack implements System {
       case 'bungee:ground':
       case 'bungee:vehicle':
         list = [
-          act({ id: 'reelIn', label: 'Reel in', keys: ['Hold click', 'Wheel up'], hold: true, start: () => sys.bungee.setReel(-1), stop: reel(-1) }),
-          act({ id: 'payOut', label: 'Let out', keys: ['V', 'Wheel down'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
+          act({ id: 'reelIn', label: 'Reel in', keys: ['Hold click'], hold: true, start: () => sys.bungee.setReel(-1), stop: reel(-1) }),
+          act({ id: 'payOut', label: 'Let out', keys: ['V'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
           release,
         ]
         break
