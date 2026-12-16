@@ -1462,6 +1462,12 @@ uniform float uPulse[${MAX}];      // the lobby at rest: each world's breath of 
 uniform vec3 uPulseColour[${MAX}];
 float hermite(float x, float e0, float invSpan) { float t = clamp((x - e0) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 float invHermite(float x, float e1, float invSpan) { float t = clamp((e1 - x) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+#ifndef MARK_ONLY
+// Use the same twilight response on both sides of the visible limb.
+float airGlow(float sunFacing, float depth) {
+  return mix(0.022, 0.70, smoothstep(-0.18, 0.34, sunFacing)) * min(depth, 1.5);
+}
+#endif
 void main() {
   float minSide = min(uSize.x, uSize.y);
   vec2 frag = gl_FragCoord.xy + uMarkOrigin;
@@ -1481,7 +1487,7 @@ void main() {
   // fading smoothly toward its own horizon where one pixel spans many orbits.
   float trace = 0.0, traceT = 1e9;
   float markLimbClear = 1.0;
-  float nearest = 1e9; int found = -1; vec3 normal = vec3(0.0); float halo = 0.0; vec3 haloTint = vec3(0.0); float haloNear = 1e9; vec3 haloFront = vec3(0.0);
+  float nearest = 1e9; int found = -1; vec3 normal = vec3(0.0); vec3 haloTint = vec3(0.0); float haloNear = 1e9; vec3 haloFront = vec3(0.0);
   float eyeAz = atan(-uEye.z, -uEye.x);
   // Undo the centre compression for tracing the orbit. The transform leaves the eye fixed.
   vec3 orbitRay = ray + uUp * dot(ray, uOrbitStretch) + uRight * dot(ray, uOrbitStretchX);
@@ -1528,13 +1534,16 @@ void main() {
       float miss2 = max(0.0, r * r - disc);
       if (miss2 < outerR * outerR) {
         float miss = sqrt(miss2) - r;
-        vec3 air = uAir[i].rgb;
-        float toward = 0.3 + 0.7 * clamp(dot(normalize(-uWorld[i].xyz), normalize(oc + ray * (-b))) * 0.5 + 0.5, 0.0, 1.0);
+        // A ray outside the disc samples sunlight at its tangent to the air shell.
+        vec3 tangentNormal = normalize(oc - ray * b);
+        float sunFacing = dot(tangentNormal, normalize(-uWorld[i].xyz));
         // Tint and strength add up, so where two halos overlap the colour blends, not switches.
         float hBase = clamp(1.0 - miss / shellW, 0.0, 1.0);
-        float h = (hBase * hBase * sqrt(hBase)) * toward * 0.6 * min(uAir[i].w, 1.5); halo += h; haloTint += air * h;
+        float h = (hBase * hBase * sqrt(hBase)) * airGlow(sunFacing, uAir[i].w);
+        vec3 air = uAir[i].rgb * h;
+        haloTint += air;
         // The nearest halo on this ray is kept apart: it also shows over a world farther off.
-        if (h > 0.0 && -b < haloNear) { haloNear = -b; haloFront = air * h; }
+        if (h > 0.0 && -b < haloNear) { haloNear = -b; haloFront = air; }
       }
     }
 #endif
@@ -1762,8 +1771,10 @@ void main() {
         if (dist < 100.0) world += vec3(0.65, 0.94, 1.0) * site.w * (exp(-dist) + 0.18 * exp(-0.14 * dist));
       }
     }
-    float airEdge = 1.0 - clamp(dot(normal, -ray), 0.0, 1.0);
-    world += airOf.rgb * (airEdge * airEdge * airEdge) * (0.1 + 0.75 * day) * min(airOf.w, 1.3);
+    if (airOf.w > 0.0) {
+      float airEdge = 1.0 - clamp(dot(normal, -ray), 0.0, 1.0);
+      world += airOf.rgb * (airEdge * airEdge * airEdge) * airGlow(facing, airOf.w);
+    }
     // The air of a nearer world, where its limb crosses this one: not cut off at this disc.
     if (haloNear < nearest) world += haloFront;
     // Behind a lobby sheet the worlds fade (uWorlds) to the sky that is behind them.
