@@ -3,12 +3,21 @@ import * as hover from '../../../shared/hoverSubParams'
 import * as jet from '../../../shared/jetSubParams'
 import type { RAPIER } from '../../core/physics'
 import type { InputState } from '../../core/Input'
-import { HULL_CELLS, HULL_VOLUME, LIFT_SURFACES, attackAngle, implicitDampingScale, normalForce, planeCommand, swellFlow, type NormalForce } from './hullFluid'
+import { HULL_CELLS, HULL_VOLUME, LIFT_SURFACES, PLANE_PITCH_POWER, attackAngle, implicitDampingScale, normalForce, planeCommand, swellFlow, type NormalForce } from './hullFluid'
 import { waterWaveLength } from '../../world/water/params'
 import type { Terrain } from '../../world/Terrain'
 
 const DEG2RAD = MathUtils.DEG2RAD
 export const JET_WATERLINE = .5
+
+/**
+ * The flight computer's per-step limits (#716), measured on the sub at depth with calm water by
+ * raising each until the planes chattered every step: the proportional term's push (gearing times
+ * plane power times step squared) at about 0.6 to 0.75 with no lead; the lead term's (gearing
+ * times lead times power times step) at about 2 to 3. `hover.sub.planeLoop` takes a share of them.
+ */
+const PLANE_STEP_LIMIT_P = .6
+const PLANE_STEP_LIMIT_D = 2
 
 export interface SubConfig {
   controls: Pick<typeof jet, 'thrust' | 'grip' | 'topSpeed' | 'ballast' | 'pitch' | 'bank' | 'yaw'>
@@ -170,6 +179,8 @@ export class HoverSubPhysics {
   planeDeflection = 0
   /** True while the planes sit at their limit: out of authority. */
   planeSaturated = false
+  /** The planes' push per step at full gearing over its limit (gain scheduling, #716); over 1 it would chatter. */
+  planeDemand = 0
   /** Share of the hull's volume in the water, 0 to 1, from the last step. */
   wet = 0
   private comX = 0
@@ -291,8 +302,22 @@ export class HoverSubPhysics {
       }
       this.alphaPrev = alpha
       const limit = hover.planeLimit.value * DEG2RAD
+      // Gain scheduling on dynamic pressure (#716), as a fly-by-wire jet schedules its gains.
+      // `power` is the pitch acceleration one radian of plane gives at this speed and density. In
+      // fast water it is so large that the full gearing turned the planes past the right
+      // deflection every 60 Hz step: the planes and the nose shook at 30 Hz, nose up, nose down,
+      // with fore and aft surge, and the mean pitch wandered wherever the shake left it. Each
+      // term's push per step is held under its measured limit (PLANE_STEP_LIMIT_P and _D, times
+      // `hover.sub.planeLoop`); below it, in air and in slow water, the gearing is as set.
+      const power = .5 * (rhoAir + (rhoWater - rhoAir) * wet) * along * along * PLANE_PITCH_POWER * hover.planeArea.value * toGame * invIx
+      const share = hover.planeLoop.value
+      let gearing = hover.planeGearing.value, lead = hover.planeLead.value
+      const pushP = gearing * power * step * step, pushD = gearing * lead * power * step
+      this.planeDemand = Math.max(pushP / PLANE_STEP_LIMIT_P, pushD / PLANE_STEP_LIMIT_D)
+      if (pushP > share * PLANE_STEP_LIMIT_P) gearing *= share * PLANE_STEP_LIMIT_P / pushP
+      if (pushD > share * PLANE_STEP_LIMIT_D) lead *= share * PLANE_STEP_LIMIT_D / pushD
       this.planeDeflection = planeCommand(this.planeDeflection, alpha, this.alphaRate, along,
-        hover.planeGearing.value, hover.planeLead.value, limit, hover.planeRate.value * DEG2RAD, step)
+        gearing, lead, limit, hover.planeRate.value * DEG2RAD, step)
       this.planeSaturated = limit > 0 && Math.abs(this.planeDeflection) >= limit * .999
     }
 

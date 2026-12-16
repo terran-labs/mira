@@ -107,6 +107,13 @@ export const LIFT_SURFACES: readonly LiftSurface[] = [
 ]
 
 /**
+ * The controlled planes' pitching power per unit dynamic pressure and per radian of deflection,
+ * m^3: each geared plane's lift slope times its arm fore or aft of the centre. The stern planes
+ * aft and the bow planes ahead, turned opposite ways, pitch the hull the same way.
+ */
+export const PLANE_PITCH_POWER = LIFT_SURFACES.reduce((sum, s) => sum + Math.abs(s.gear) * s.cla * Math.abs(s.z), 0)
+
+/**
  * Pitch stiffness per unit dynamic pressure, m^3 per radian of angle of attack, with the planes
  * geared at `gearing` and the hull lifting at `hullLift` times plate theory: the sum of each
  * surface's lift slope times its arm aft of the centre of mass. Positive is stable (the nose
