@@ -205,6 +205,8 @@ export class LobbySpotlight {
     }
     for (const [kind, title] of Object.entries(GROUPS)) {
       if (keepSettings && kind === 'setting') continue
+      const matches = items.filter(item => item.kind === kind)
+      if (!matches.length) continue
       const group = document.createElement('div')
       group.className = 'lobby-spotlight-group'
       group.setAttribute('role', 'rowgroup')
@@ -214,8 +216,7 @@ export class LobbySpotlight {
       heading.textContent = kind === 'setting' && !this.input.value.trim() ? 'Quick settings' : title
       heading.setAttribute('aria-hidden', 'true')
       group.append(heading)
-      for (const item of items) {
-        if (item.kind !== kind) continue
+      for (const item of matches) {
         const index = this.rows.length
         const row = document.createElement('div')
         row.id = `lobby-spotlight-result-${index}`
@@ -256,7 +257,7 @@ export class LobbySpotlight {
         this.results.push(item)
         group.append(row)
       }
-      if (group.childElementCount > 1) this.list.append(group)
+      this.list.append(group)
     }
     if (!keepSettings && this.borrowed.size) this.options.controlsMounted?.()
     this.list.hidden = !this.results.length
