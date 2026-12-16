@@ -23,12 +23,13 @@ import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
 import {
-  followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
+  deepenWordmark, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
   surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkDissolveFront, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
   wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH,
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_TOP,
   MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
 } from '../brand/wordmarkScene'
+import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
@@ -1285,14 +1286,14 @@ void main() {
   vec2 earlyMarkUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
   vec3 earlyAt = uEye + ray * markAt.z;
   float earlyAbovePlane = 10.0;
-  if (uMarkMode >= 4) {
+  if (uMarkMode >= 4${import.meta.env.DEV ? ' && uMarkStudyPlane > 0.0' : ''}) {
     vec3 ePlaneN = uUp - uForward * (sunP.y * uTan);
     float ePlaneDen = max(dot(uMarkUp, ePlaneN), 1e-5);
     earlyAbovePlane = lobbyMarkPlaneHeight(dot(earlyAt - uEye, ePlaneN) / ePlaneDen, markAt.y, uMarkPlaneFront);
   }
   bool earlyInMark = uMarkMode > 0 && markAt.z > 0.0
     && all(greaterThanEqual(earlyMarkUv, vec2(0.0))) && all(lessThanEqual(earlyMarkUv, vec2(1.0)))
-    && earlyClear > 0.0 && earlyWipeW > 0.001 && earlyAbovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)} && markW < 0.12 && sunDistance < uRevealMark;
+    && earlyClear > 0.0 && earlyWipeW > 0.001 && (${import.meta.env.DEV ? 'uMarkStudyPlane < 1.0 || ' : ''}earlyAbovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) && markW < 0.12 && sunDistance < uRevealMark;
   if (!earlyInMark) { color = vec4(0.0); return; }
   float earlyD = wordmarkDistance(markAt.xy);
   float earlyCoverBase = wordmarkCoverage(earlyD, markW) * uMarkOpacity;
@@ -1534,12 +1535,12 @@ void main() {
       // in wordmark units (issue #548): > 0 above the plane (100% solid), 0 dead-on the galactic plane,
       // < 0 below the plane (dissolves strictly 1:1 as the logo drops across the plane).
       float abovePlane = 10.0;
-      if (uMarkMode >= 4) {
+      if (uMarkMode >= 4${import.meta.env.DEV ? ' && uMarkStudyPlane > 0.0' : ''}) {
         vec3 planeN = uUp - uForward * (sunP.y * uTan);
         float planeDen = max(dot(uMarkUp, planeN), 1e-5);
         abovePlane = lobbyMarkPlaneHeight(dot(at - uEye, planeN) / planeDen, markAt.y, uMarkPlaneFront);
       }
-      if (abovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) {
+      if (${import.meta.env.DEV ? 'uMarkStudyPlane < 1.0 || ' : ''}abovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) {
       float wipeActive = 0.0, holoScan = 0.0, holoZone = 0.0, wipeMask = 1.0, wipeSeam = 0.0, holoSparks = 0.0;
       bool needHolo = wipeW < 0.999 || (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)});
       float holoN2 = 0.0, holoNoise = 0.5;
@@ -1573,11 +1574,11 @@ void main() {
         float pSparkT = (abovePlane + 0.042) / 0.038;
         float pSeam = exp(-(pSeamT * pSeamT)) * noiseRamp;
         float pSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(pSparkT * pSparkT)) * noiseRamp;
-        wipeMask *= pMask;
-        wipeActive = max(wipeActive, noiseRamp);
-        holoZone = max(holoZone, pZone);
-        wipeSeam = max(wipeSeam, pSeam);
-        holoSparks = max(holoSparks, pSparks);
+        wipeMask *= ${import.meta.env.DEV ? 'mix(1.0, pMask, uMarkStudyPlane)' : 'pMask'};
+        wipeActive = max(wipeActive, noiseRamp${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
+        holoZone = max(holoZone, pZone${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
+        wipeSeam = max(wipeSeam, pSeam${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
+        holoSparks = max(holoSparks, pSparks${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
       }
 #ifdef MARK_ONLY
       float d = earlyD, cover = earlyCoverBase * wipeMask * resolved * clear;
@@ -1607,8 +1608,9 @@ void main() {
         float line = 1.0 - wordmarkCoverage(d + max(0.012, 1.5 * markW), markW), lineStrength = 0.85;
         if (uMarkMode != 2) {
           // Behind the sun: its face is lit by it, warmest nearest, and worlds between throw shadows.
-          vec3 markRad = vec3(at.x - uMarkShape2.z, 0.0, at.z - uMarkShape2.w);
-          vec3 n = abs(uMarkShape.x) < 0.5 ? normalize(cross(uMarkRight, uMarkUp)) : normalize(markRad);
+          vec3 markPoint = ${import.meta.env.DEV ? 'markUnpitchPoint(at)' : 'at'};
+          vec3 markRad = vec3(markPoint.x - uMarkShape2.z, 0.0, markPoint.z - uMarkShape2.w);
+          vec3 n = abs(uMarkShape.x) < 0.5 ? normalize(cross(uMarkRight, uMarkUp)) : normalize(${import.meta.env.DEV ? 'markPitchVec(markRad, uMarkStudyPitch.x)' : 'markRad'});
           n *= -sign(dot(n, ray));
           float far = length(at); vec3 l = -at / far;
           float lit = max(0.0, dot(n, l)) * uMarkSun * uMarkSun / (far * far), shadow = 1.0;
@@ -1634,7 +1636,9 @@ void main() {
             vec3 rp = vec3(markAt.xy * uMetalB.y, uTime * uMetalB.z); float r0 = noise(rp);
             vec2 slope = g * edge * uMetalA.w + vec2(noise(rp + vec3(0.35, 0.0, 0.0)) - r0, noise(rp + vec3(0.0, 0.35, 0.0)) - r0) * uMetalB.x * 3.0;
             vec3 T = abs(uMarkShape.x) < 0.5 ? normalize(uMarkRight) : normalize(vec3(-markRad.z, 0.0, markRad.x)) * uMarkShape2.y;
-            vec3 N = normalize(n + (T * slope.x + vec3(0.0, 1.0, 0.0) * slope.y));
+            ${import.meta.env.DEV ? 'if (abs(uMarkShape.x) >= 0.5) T = markPitchVec(T, uMarkStudyPitch.x);' : ''}
+            vec3 V = ${import.meta.env.DEV ? 'markPitchVec(vec3(0.0, 1.0, 0.0), uMarkStudyPitch.x)' : 'vec3(0.0, 1.0, 0.0)'};
+            vec3 N = normalize(n + (T * slope.x + V * slope.y));
             vec3 lMark = markLightDir(at);
             vec3 H = normalize(lMark - ray);
             float ndl = max(dot(N, lMark), 0.0), ndh = max(dot(N, H), 0.0);
@@ -1789,7 +1793,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkPlaneFront', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkPlaneFront', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -2058,6 +2062,13 @@ export class Galaxy {
       if (group && group !== 'Opening' && group !== 'Lobby music') this.wake = 2
     })
     this.abort.signal.addEventListener('abort', unsubscribe, { once: true })
+    if (import.meta.env.DEV) {
+      const unsubscribeStudy = subscribeWordmarkStudy(() => {
+        this.wake = 2
+        this.prepareWordmarkPass()
+      })
+      this.abort.signal.addEventListener('abort', unsubscribeStudy, { once: true })
+    }
     this.reduced.addEventListener('change', () => { this.wake = 2 }, { signal: this.abort.signal })
     addEventListener('keydown', event => this.key(event), { signal: this.abort.signal })
     // Any input ends the lobby's rest at once (idlePulse.ts).
@@ -2959,7 +2970,8 @@ export class Galaxy {
     }
     const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = mark.box
-    this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
+    const visibleWipe = import.meta.env.DEV ? mix(1, mark.wipe, this.markStudyBlend.dissolve) : mark.wipe
+    this.markShown = mark.placement ? mark.opacity * visibleWipe * reveal.mark * (1 - this.dive) : 0
     const pathShift = this.uPathShiftBuf
     pathShift.fill(0)
     if (skyWidth !== undefined) {
@@ -3012,7 +3024,7 @@ export class Galaxy {
     // cover the finished material wherever a card or button overlaps the mark.
     const crispRatio = Math.min(policy?.crispMaxDpr ?? 3, devicePixelRatio || 1)
     const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
-    const crisp = !smear && this.dive <= 0 && !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && mark.wipe > 0 && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
+    const crisp = !smear && this.dive <= 0 && !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && visibleWipe > 0 && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
     // The wordmark's field is baked (first, and if drawn much larger) before the frame starts.
     // When the crisp pass draws the letters at full DPR, the main pass only needs the soft outer
     // halo (HALO_FIELD_DENSITY = 64, 9x fewer texels); a later non-crisp frame upgrades cleanly.
@@ -3122,6 +3134,11 @@ export class Galaxy {
         gl.uniform1f(u.uMarkOpacity, mark.opacity * (backFromWorld ? 1 : reveal.mark) * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
         gl.uniform1f(u.uMarkWipe, backFromWorld ? reveal.mark : 1)
         gl.uniform1f(u.uMarkPlaneFront, wordmarkDissolveFront(mark.wipe))
+        if (import.meta.env.DEV) {
+          const pitch = p.pitch ?? 0
+          gl.uniform2f(u.uMarkStudyPitch, Math.sin(pitch), Math.cos(pitch))
+          gl.uniform1f(u.uMarkStudyPlane, this.markStudyBlend.dissolve)
+        }
         gl.uniform4f(u.uMarkShape, p.shape.kind, p.shape.radius, p.shape.bearing, p.shape.size); gl.uniform4f(u.uMarkShape2, p.shape.offset, p.shape.flip, p.shape.axisX, p.shape.axisZ)
         bindField()
       }
@@ -3321,7 +3338,7 @@ export class Galaxy {
   private crispWanted(): boolean {
     const policy = this.options.quality?.()
     const maxDpr = policy?.crispMaxDpr ?? 3
-    return !!this.options.logo && Math.min(maxDpr, devicePixelRatio || 1) > 1.05 && wordmarkCrispPass.value && placementOf(wordmarkPlacement.value) !== 0 && (policy?.crispAllowed ?? true)
+    return !!this.options.logo && Math.min(maxDpr, devicePixelRatio || 1) > 1.05 && wordmarkCrispPass.value && (this.markStudyActive || placementOf(wordmarkPlacement.value) !== 0) && (policy?.crispAllowed ?? true)
   }
   /** Compile during setup or an explicit tuning change, before the next lobby draw. */
   private prepareWordmarkPass(): void {
@@ -3334,6 +3351,11 @@ export class Galaxy {
   /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */
   private markStart: number | null = null
   private markMode = 0
+  private markStudyBlend: Readonly<WordmarkStudyBlend> = WORDMARK_STUDY_REST
+  private get markStudyActive(): boolean {
+    return import.meta.env.DEV && (getWordmarkStudy() !== null ||
+      this.markStudyBlend.depth !== 1 || this.markStudyBlend.facing !== 0 || this.markStudyBlend.dissolve !== 1)
+  }
   private orbitCompression = 1
   private landscapeLens = 0
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
@@ -3383,7 +3405,13 @@ export class Galaxy {
     const halfShort = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
     const frameY = this.hostHeight * (1 - this.framing[1])
     const overview = this.chosen < 0 && !this.flight && !this.diving && this.dive === 0
-    const mode = placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
+    const study = import.meta.env.DEV && overview ? getWordmarkStudy() : null
+    const previousStudy = this.markStudyBlend
+    if (import.meta.env.DEV && this.markStudyActive) {
+      this.markStudyBlend = stepWordmarkStudy(previousStudy, study, elapsed, this.reduced.matches)
+    }
+    const studyMoving = previousStudy !== this.markStudyBlend
+    const mode = study || (overview && this.markStudyActive) ? 7 : placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
     const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort) : []
     const goalAnchor = wordmarkOverviewAnchor(usableTop, frameY - sunScreenY * halfShort, discs, layout?.box.height ?? 0)
     const dragging = this.drag !== null || this.pointers.size > 0
@@ -3434,7 +3462,10 @@ export class Galaxy {
       const target = (frameY - anchor) / halfShort * view.tan
       this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
     }
-    const placement = this.aimLift(liftPlacement(raisePlacement(base, this.overviewMarkRise * (1 - lift)), lift), markView, lift)
+    const lifted = this.aimLift(liftPlacement(raisePlacement(base, this.overviewMarkRise * (1 - lift)), lift), markView, lift)
+    const placement = import.meta.env.DEV && this.markStudyActive
+      ? this.studyMarkPlacement(lifted, markView, view, lift, system, correction)
+      : lifted
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
     // Both the camera crossing and a globe approaching the mark drive the existing hologram.
     const wipe = this.markWipe = projectedBox
@@ -3446,9 +3477,21 @@ export class Galaxy {
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
     return { mode, placement, box: projectedBox, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1,
-      opacity, wipe, moving: rigMoving || anchorMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
+      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
-  private restMarkCache?: { key: string; rise: number }
+  private studyMarkPlacement(p: Placement, rig: ReturnType<typeof poseView>, live: ReturnType<typeof poseView>, lift: number, system: number, correction: number): Placement {
+    const { depth, facing } = this.markStudyBlend
+    const distant = deepenWordmark(p, rig.eye, depth)
+    const rest = this.restMarkCache?.view
+    if (!rest || facing === 0 || lift >= 1) return distant
+    // Keep the corrected shape at the resting view. Follow the change in the live camera's
+    // elevation around the same horizontal axis, fading the extra tilt out for panel lift.
+    const reference = raisePlacement(placeWordmark(7, rest, { x: 0, y: 0, unit: 1 }, system), correction + this.overviewMarkRise * (1 - lift))
+    const neutral = wordmarkCameraElevation(reference, rest.eye)
+    const elevation = wordmarkCameraElevation(distant, live.eye)
+    return pitchWordmark(distant, Math.max(-1.25, Math.min(1.25, neutral - elevation)) * facing * (1 - lift))
+  }
+  private restMarkCache?: { key: string; rise: number; view: ReturnType<typeof poseView> }
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
   private restMarkRise(system: number, outer: OrbitPlace): number {
     const key = [system, outer.sweepOrbit ?? outer.orbit, this.hostWidth, this.hostHeight,
@@ -3463,7 +3506,7 @@ export class Galaxy {
     // without sliding vertically (#446).
     const markSize = base.shape.kind !== 0 ? base.shape.size : Math.hypot(base.up[0], base.up[1], base.up[2])
     const rise = (0.5 + MARK_PLANE_FEATHER - wordmarkRise.def.default) * markSize
-    this.restMarkCache = { key, rise }
+    this.restMarkCache = { key, rise, view }
     return rise
   }
   /** For checks: the in-space wordmark's opacity as last drawn (0 when hidden). */
@@ -3552,6 +3595,7 @@ export class Galaxy {
       v = poseView({ yaw: r.to.yaw, pitch: r.to.pitch, reach: r.to.distance, target: [0, 0, 0] }, VIEW_TAN)
       const lift = this.markLift > 0 ? 1 : 0
       p = this.aimLift(liftPlacement(raisePlacement(placeWordmark(f.mode, v, f.screen, f.system), f.correction), lift), v, lift)
+      if (import.meta.env.DEV && this.markStudyActive) p = this.studyMarkPlacement(p, v, v, lift, f.system, f.correction)
     }
     const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     const line = (along: number) => Array.from({ length: steps + 1 }, (_, i): [number, number] => {
