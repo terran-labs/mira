@@ -682,7 +682,7 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
 }
 
 @media (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
-  .galaxy-open.biome-banner-open .shell-logo {
+  .galaxy-open .shell-logo {
     left: 50%;
     translate: calc(var(--lobby-landscape-sky-x, 27vw) - 50vw - 50%) -50%;
   }

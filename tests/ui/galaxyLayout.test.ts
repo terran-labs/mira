@@ -3,7 +3,7 @@ import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyOrbitVerticalExtent, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyOrbitVerticalExtent, openingDistance, orbitLayout, orbitShape, portraitLobbyArrival, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -53,6 +53,28 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it.each([[289, 625], [375, 667], [390, 844]])('starts with the planet discs visible and separate at %i by %i', (width, height) => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const pose = portraitLobbyArrival(bodies, width, height)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const disks = orbitLayout(bodies, pose.time).map(place => {
+      const delta = place.position.map((value, i) => value - view.eye[i])
+      const scale = width / 2 / (dot(delta, view.forward) * view.tan)
+      return { x: width / 2 + dot(delta, view.right) * scale, y: height / 2 - dot(delta, view.up) * scale,
+        radius: place.radius * scale }
+    })
+    for (const [i, disk] of disks.entries()) {
+      expect(disk.x - disk.radius).toBeGreaterThan(0)
+      expect(disk.x + disk.radius).toBeLessThan(width)
+      expect(disk.y - disk.radius).toBeGreaterThan(0)
+      expect(disk.y + disk.radius).toBeLessThan(height)
+      for (const other of disks.slice(0, i)) {
+        expect(Math.hypot(disk.x - other.x, disk.y - other.y)).toBeGreaterThan(disk.radius + other.radius)
+      }
+    }
+  })
+
   it('compresses vertical planet centres while preserving horizontal position and projected radius', () => {
     const view = poseView({ yaw: 0.48, pitch: 0.29, reach: 40, target: [1, 2, 0] }, 0.62)
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]

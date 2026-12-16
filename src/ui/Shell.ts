@@ -3627,16 +3627,12 @@ export class Shell implements System {
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
         const blockers: ScreenBox[] = []
-        let skyWidth: number | undefined
         bannerTop = undefined
         for (const control of settings ? [...controls, settings] : controls) {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element) {
-            bannerTop = top - layer.top
-            if (compactLandscape) skyWidth = left - layer.left
-          }
+          if (control === banner.element) bannerTop = top - layer.top
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3656,7 +3652,10 @@ export class Shell implements System {
           this.linksTop = innerHeight - 8
           const top = this.brandBottom + 4
           const scale = 1.5 * (this.linksTop - top) / innerHeight
-          if (skyWidth !== undefined) {
+          if (compactLandscape) {
+            // Reserve the banner's CSS column even when it is closed, keeping the sky in place.
+            const bannerWidth = Math.min(360, Math.max(220, layer.width * 0.44))
+            const skyWidth = layer.width - bannerWidth - 18
             const skyCenter = skyWidth / 2
             this.overlay.style.setProperty('--lobby-landscape-sky-x', `${skyCenter}px`)
             this.galaxyFrame = [skyCenter / layer.width, 0.5, Math.min(scale, skyWidth / layer.height * 0.85)]
@@ -3666,6 +3665,7 @@ export class Shell implements System {
           }
         } else {
           const navTop = nav.getBoundingClientRect().top
+          this.overlay.style.removeProperty('--lobby-landscape-sky-x')
           this.galaxyFrame = undefined
           this.linksTop = navTop > innerHeight / 2 ? navTop - 24 : innerHeight - 152
         }
@@ -4007,12 +4007,11 @@ export class Shell implements System {
         // Programmatic flights already chose their destination.
         this.enterGalaxyWithoutFlight(chosen)
       },
-      // Short landscape supplies its own frame; while the update banner shows, it makes room for
-      // the banner's band the way the galaxy's own framing does elsewhere (Galaxy, topInset):
-      // down by half the band and smaller by its share of the height, so the name clears it.
+      // Compact landscape already reserves space for the notice in its sky column.
+      // Wider windows keep the short landscape inset around the ordinary centered scene.
       frame: () => {
         const frame = this.galaxyFrame
-        if (!frame) return undefined
+        if (!frame || innerWidth <= 900) return frame
         const inset = Math.min(0.3, this.updateBand() / Math.max(1, innerHeight))
         return inset > 0 ? [frame[0], frame[1] - inset / 2, frame[2] * (1 - inset)] as const : frame
       },

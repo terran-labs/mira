@@ -157,12 +157,14 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
   return (usableTop + sunY) / 2
 }
 
+export const shortLobbyLandscape = (width: number, height: number): boolean => width > height && width <= 900 && height <= 480
+
 /** Reserve room for full-size globes, then fit the vertical travel of their centres. */
 export function lobbyBannerFrame(
   frame: Readonly<Vec>, width: number, height: number, top: number, bannerTop: number | undefined,
   sunSlope: number, above: number, below: number, markHalf: number, globeRadius: number,
 ): { frame: Readonly<Vec>; compression: number } {
-  if (bannerTop === undefined || width > 650 || height <= width) return { frame, compression: 1 }
+  if (bannerTop === undefined || (!(width <= 650 && height > width) && !shortLobbyLandscape(width, height))) return { frame, compression: 1 }
   const pad = 6
   const scale = frame[2]
   const bottom = bannerTop - pad
@@ -1477,6 +1479,54 @@ export const FRESH_YAW = 0.6
 export function arrivalPose(bodies: readonly OrbitBody[], width: number, height: number): { yaw: number; pitch: number; distance: number } {
   return { yaw: FRESH_YAW, pitch: REST.pitch, distance: openingDistance(bodies, width, height) }
 }
+/** Pick a readable first alignment on narrow phones. The display clock runs normally from that phase. */
+export function portraitLobbyArrival(bodies: readonly OrbitBody[], width: number, height: number) {
+  const home = arrivalPose(bodies, width, height)
+  const paths = orbitalPaths(bodies)
+  const outerRate = Math.min(...paths.flatMap(path => path.rate ? [path.rate] : []))
+  const cycle = 2 * Math.PI / outerRate
+  const half = width / 2
+  let best = { ...home, time: 0 }, bestScore = -Infinity
+  for (const distance of [home.distance, home.distance * 1.12]) {
+    for (let sample = 0; sample < 36; sample++) {
+      const time = sample * cycle / 18
+      const points = paths.map(path => path.positionAt(time))
+      for (const pitch of [home.pitch, 0.42, 0.54]) {
+        for (let turn = 0; turn < 12; turn++) {
+          const yaw = home.yaw + turn * Math.PI / 6
+          const view = poseView({ yaw, pitch, reach: distance, target: [0, 0, 0] }, VIEW_TAN)
+          const disks = points.map((point, i) => {
+            const delta = sub(point, view.eye)
+            const depth = dot(delta, view.forward)
+            const scale = half / (Math.max(0.001, depth) * VIEW_TAN)
+            return { x: half + dot(delta, view.right) * scale, y: height / 2 - dot(delta, view.up) * scale,
+              radius: paths[i].radius * scale, depth }
+          })
+          let edge = Infinity, separation = Infinity
+          for (const [i, disk] of disks.entries()) {
+            const { x, y, radius, depth } = disk
+            edge = Math.min(edge, x - radius, width - x - radius,
+              y - radius - height / 4 - width * 0.12, height - y - radius - 44)
+            if (depth <= 0) edge = -Infinity
+            separation = Math.min(separation, Math.hypot(x - half, y - height / 2) - radius - 8)
+            for (let j = 0; j < i; j++) {
+              const other = disks[j]
+              separation = Math.min(separation, Math.hypot(x - other.x, y - other.y) - radius - other.radius)
+            }
+          }
+          const score = Math.min(edge - 12, separation - 8)
+          if (score > bestScore) {
+            bestScore = score
+            best = { yaw, pitch, distance, time }
+            if (bestScore >= 8) return best
+          }
+        }
+      }
+    }
+    if (bestScore >= 0) break
+  }
+  return best
+}
 /** Milliseconds returnHome takes back to the fresh-load view. */
 const RETURN_MS = RETURN_VIEW_SECONDS * 1000
 /** Extra headroom above the Mira mark's top box edge for aimLift (star tip sits inside WORDMARK_HEIGHT). */
@@ -2100,7 +2150,12 @@ export class Galaxy {
       // The first view is the arrival view for this screen (arrivalPose).
       if (!this.framed) {
         this.framed = true
-        this.applyPose(this.freshPose()); this.reach = this.distance
+        const { width, height } = this.host.getBoundingClientRect()
+        const pose = width <= 650 && width > 0 && height > width * 1.2
+          ? portraitLobbyArrival(this.options.worlds.map(bodyOf), width, height)
+          : undefined
+        if (pose && !this.clockHold) this.orbitClock = pose.time
+        this.applyPose(pose ?? this.freshPose()); this.reach = this.distance
       }
       this.show()
       flushWarmed(gl)
@@ -2408,7 +2463,7 @@ export class Galaxy {
     this.motionScale = this.reduced.matches ? motion : stepMotionScale(this.motionScale, motion, elapsed)
     this.motionEasing = this.motionScale !== motion
     if (this.clockHold) this.orbitClock = this.clock
-    else this.orbitClock += Math.max(0, Math.min(0.25, elapsed)) * this.motionScale
+    else if (!still) this.orbitClock += Math.max(0, Math.min(0.25, elapsed)) * this.motionScale
     const time = this.orbitClock; this.holding = still
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
@@ -2424,11 +2479,15 @@ export class Galaxy {
     const frame = this.options.frame?.() ?? [0.5, baseFrameY, 1 - inset]
     const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
     const bannerTop = this.options.bannerTop?.()
+    const compactLandscape = shortLobbyLandscape(this.hostWidth, this.hostHeight)
+    const fitBottom = compactLandscape ? this.hostHeight - 16 : bannerTop
     const fitBanner = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving &&
-      bannerTop !== undefined && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
+      fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
     const sunSlope = -dot(view.eye, view.up) / sunDepth
-    const portrait = fitBanner ? this.frameForBanner(frame, places, view, usableTop, bannerTop, sunSlope) : undefined
+    // Reserve the ordinary update-notice height in the short sky before the notice appears.
+    const fitTop = compactLandscape ? Math.max(72, usableTop) : usableTop
+    const portrait = fitBanner ? this.frameForBanner(frame, places, view, fitTop, fitBottom, sunSlope) : undefined
     const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
     const compressionGoal = portrait?.compression ?? 1
     const framingMoves = !behindVeil && !this.reduced.matches && (Math.abs(this.orbitCompression - compressionGoal) > 0.001 ||

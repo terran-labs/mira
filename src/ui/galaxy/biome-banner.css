@@ -108,3 +108,14 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
   .biome-banner-worlds { padding: 0; border: 0; }
   .biome-banner-scroll { max-height: min(102px, 27dvh); }
 }
+
+
+@media (orientation: landscape) and (max-height: 320px) and (max-width: 900px) {
+  .mira-shell .biome-banner.modal-card:not([hidden]) {
+    grid-template-rows: auto auto;
+    align-content: start;
+  }
+  .biome-banner-facts { max-height: 58px; }
+  /* At this height the whole banner scrolls. No separate world viewport can clip a row. */
+  .biome-banner-scroll { max-height: none; overflow: visible; }
+}
