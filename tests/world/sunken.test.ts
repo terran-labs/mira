@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SUNKEN_HEADROOM, SUNKEN_KIND, SUNKEN_KIND_COUNT, SUNKEN_KIND_HEIGHT, SUNKEN_KIND_RADIUS,
-  biomeSunkenKinds, buildSunkenLayout, buildSunkenShape, sunkenGateForceAt,
+  biomeSunkenKinds, buildDistantStarship, buildSunkenLayout, buildSunkenShape, sunkenGateForceAt,
 } from '../../src/world/terrain/sunkenStructures'
 import { BENTHIC_STRIDE, buildBenthicLayout } from '../../src/world/terrain/benthic'
 import { applyPlanet } from '../../src/world/planets'
@@ -27,6 +27,17 @@ describe('sunken structures on ocean beds (issue #145)', () => {
         let reach = 0
         for (let i = 0; i < shape.position.length; i += 3) reach = Math.max(reach, Math.hypot(shape.position[i], shape.position[i + 2]))
         expect(reach, where).toBeLessThanOrEqual(SUNKEN_KIND_RADIUS[kind])
+      }
+    }
+  })
+
+  it('keeps the distant starship closed and inside its placement envelope', () => {
+    for (const seed of SEEDS) {
+      const shape = buildDistantStarship(seed)
+      expectSolid(shape, `distant starship seed ${seed}`)
+      expect(shape.top).toBeLessThanOrEqual(SUNKEN_KIND_HEIGHT[SUNKEN_KIND.starship])
+      for (let i = 0; i < shape.position.length; i += 3) {
+        expect(Math.hypot(shape.position[i], shape.position[i + 2])).toBeLessThanOrEqual(SUNKEN_KIND_RADIUS[SUNKEN_KIND.starship])
       }
     }
   })
