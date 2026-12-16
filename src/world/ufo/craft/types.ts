@@ -34,8 +34,6 @@ export type CraftClassId =
   | 'lens'
   /** A rounded bell trailing slow tendrils, lit from inside. */
   | 'jellyfish'
-  /** A dark cube held inside a clear spherical shell. */
-  | 'cube-sphere'
   /** A vast body whose edges hide in its own lit cloud bank. Fiction. */
   | 'cloudship'
   /** Mira's own: a vast slow halo ring whose opening holds a soft interior light. */
@@ -43,7 +41,7 @@ export type CraftClassId =
 
 export const CRAFT_CLASS_IDS: readonly CraftClassId[] = [
   'orb', 'saucer', 'lens', 'pyramid', 'monolith', 'capsule', 'triangle', 'cigar',
-  'jellyfish', 'cube-sphere', 'cloudship', 'corona',
+  'jellyfish', 'cloudship', 'corona',
 ] as const
 
 /**
@@ -60,7 +58,6 @@ export const CRAFT_FORMS: Readonly<Record<CraftClassId, readonly string[]>> = {
   triangle: ['black-triangle', 'chevron', 'boomerang'],
   cigar: ['cigar', 'cylinder', 'banded'],
   jellyfish: ['bell'],
-  'cube-sphere': ['cube-sphere'],
   cloudship: ['cloudship'],
   corona: ['ring', 'double-ring'],
 }
@@ -141,7 +138,7 @@ export interface CraftAnchors {
 
 /** One drawable part of a craft. `role` says what it is so a style can be swapped live. */
 export interface CraftPart {
-  /** hull: the body; trim: a second surface (a shell, tendrils); glow: lit seams and cores;
+  /** hull: the main body; trim: a complementary finish for ribs, inlays or tendrils; glow: lit seams and cores;
    * halo: soft added light around lights; veil: soft cloud or aura belonging to the form. */
   readonly role: 'hull' | 'trim' | 'glow' | 'halo' | 'veil'
   readonly mesh: THREE.Mesh
@@ -200,7 +197,6 @@ export const CRAFT_SCALE_RANGE: Readonly<Record<CraftClassId, readonly [number, 
   triangle: [40, 900],
   cigar: [30, 2200],
   jellyfish: [6, 160],
-  'cube-sphere': [4, 60],
   cloudship: [600, 4000],
   corona: [80, 3000],
 }

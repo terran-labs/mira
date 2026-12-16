@@ -212,7 +212,7 @@ export function generateCraft(options: CraftOptions): Craft {
   const { classId } = options
   const seed = options.seed | 0
   const lod = options.lod ?? 0
-  let style: CraftStyleId = options.style ?? 'obsidian-mirror'
+  const style: CraftStyleId = options.style ?? 'obsidian-mirror'
   const { form, scale } = craftChoices(options)
   const rng = archRng(Math.imul(seed, 0x9e3779b1) ^ hashClass(classId))
   const meshes = new CraftMeshes()
@@ -268,18 +268,17 @@ export function generateCraft(options: CraftOptions): Craft {
   object.add(body)
   const parts: CraftPart[] = []
   const shared = sharedMaterials()
-  const surfaceFor = (role: 'hull' | 'trim') => role === 'trim' && classId === 'cube-sphere' ? shared.shell : styleMaterials(style).hull
+  const surfaces = styleMaterials(style)
   let swayBase: Float32Array | undefined
   let swayMesh: THREE.Mesh | undefined
   for (const role of ['hull', 'trim', 'glow'] as const) {
     const data = meshes.parts[role]
     if (!data.indices.length) continue
     const g = geometryOf(data, inv, role === 'glow' ? result.glowColour : undefined)
-    const mesh = new THREE.Mesh(g, role === 'glow' ? shared.glow : surfaceFor(role))
+    const mesh = new THREE.Mesh(g, role === 'glow' ? shared.glow : surfaces[role])
     mesh.name = `${object.name}-${role}`
     mesh.castShadow = role === 'hull'
     mesh.receiveShadow = role === 'hull'
-    if (role === 'trim' && classId === 'cube-sphere') mesh.renderOrder = 1
     body.add(mesh)
     parts.push({ role, mesh })
     if (data.sway.length) {
@@ -356,9 +355,9 @@ export function generateCraft(options: CraftOptions): Craft {
       if (glowPos) { glowPos.needsUpdate = true; glowPart!.mesh.geometry.computeBoundingSphere() }
     },
     setStyle(next) {
-      style = next
       ;(this as { style: CraftStyleId }).style = next
-      for (const p of parts) if (p.role === 'hull' || (p.role === 'trim' && classId !== 'cube-sphere')) p.mesh.material = styleMaterials(next).hull
+      const nextSurfaces = styleMaterials(next)
+      for (const p of parts) if (p.role === 'hull' || p.role === 'trim') p.mesh.material = nextSurfaces[p.role]
     },
     update(dt) {
       clock += dt
