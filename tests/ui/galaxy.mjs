@@ -229,11 +229,28 @@ async function verifyPublicBiomeEntry() {
       await ready(page)
       await holdGalaxyAt(page)
       await page.waitForFunction(() => !window.mira.shell.deferEntry)
+      if (target.slot === 1) {
+        const title = await page.evaluate(() => {
+          const invite = window.mira.shell.invite
+          const room = 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d'
+          const url = new URL(location.href)
+          url.searchParams.set('room', room)
+          url.searchParams.set('world', 'alpine.390~world.nameSeed=621')
+          const roomLine = invite.element.querySelector('.join-room')
+          const qr = () => invite.element.querySelector('.invite-qr svg')
+          invite.update(url.href, room, 1, 'Atlas')
+          const originalQr = qr()
+          const first = roomLine.textContent
+          invite.update(url.href, room, 1, 'Atlas <Rim>')
+          return { first, updated: roomLine.textContent, children: roomLine.children.length, qrKept: !!originalQr && originalQr === qr() }
+        })
+        assert.deepEqual(title, { first: 'Atlas', updated: 'Atlas <Rim>', children: 0, qrKept: true })
+      }
       const labels = await page.evaluate(rows => {
         const { shell } = window.mira
         window.biomeEntry = { entered: [], proposed: [] }
         shell.play = () => { window.biomeEntry.entered.push(shell.room) }
-        shell.onNewWorldForMe = (recipe, proposal) => {
+        shell.onNewWorldForMe = async (recipe, proposal) => {
           window.biomeEntry.proposed.push({ recipe, proposal })
           return false
         }
@@ -242,14 +259,14 @@ async function verifyPublicBiomeEntry() {
       await tabThroughWorlds(page, ['alpine'], async () => { await page.keyboard.press('Enter') })
       await page.getByRole('button', { name: /New World for Me/i }).click()
       const choices = await page.evaluate(() => ({
-        privateWorld: window.biomeEntry.proposed[0],
+        creation: window.biomeEntry.proposed[0],
         entered: window.biomeEntry.entered,
         preview: window.mira.shell.galaxyWorlds.find(world => world.id === 'alpine').seed,
         orbitIds: window.mira.shell.galaxyWorlds.map(world => world.id),
       }))
       assert.deepEqual(choices.entered, [], 'opening a biome does not enter a public room')
-      assert.equal(choices.privateWorld.recipe, 'alpine')
-      assert.notEqual(choices.privateWorld.proposal.seed, choices.preview)
+      assert.equal(choices.creation.recipe, 'alpine')
+      assert.notEqual(choices.creation.proposal.seed, choices.preview)
       assert.equal(choices.orbitIds.some(id => id.startsWith('public-')), false, 'directory rows do not add orbiting globes')
       assert.equal(await page.getByRole('button', { name: new RegExp(labels[2]) }).isDisabled(), true)
       await page.getByRole('button', { name: new RegExp(labels[target.slot - 1]) }).click()

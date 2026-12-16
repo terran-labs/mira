@@ -54,8 +54,9 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { proposeNewWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -310,7 +311,7 @@ export class Shell implements System {
   onPreconnect?: (galaxyId: string) => void
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
-  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string) => boolean
+  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
@@ -1188,7 +1189,7 @@ export class Shell implements System {
   private updateInvite(): void {
     const room = this.inviteRoom(), world = encodeWorld()
     const url = this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world)
-    this.invite.update(url, room, this.playerCount)
+    this.invite.update(url, room, this.playerCount, createdPublicRoom(room) ? currentWorldName() : undefined)
   }
   private inviteRoom(): string {
     const net = this.sessionNet(), actual = net?.actualRoomName
@@ -3082,6 +3083,7 @@ export class Shell implements System {
   }
 
   private publicPlanetName(room: PublicRoomRow): string {
+    if (createdPublicRoom(room.room) && room.name) return room.name
     const named = publicPlanetIdentity(room.recipeId, room.slot)
     if (named) return named.name
     const anchor = this.galaxyWorlds.find(world => world.id === room.recipeId)
@@ -3094,25 +3096,44 @@ export class Shell implements System {
       !this.lobbySettings.isOpen && !this.lobbySheets.some(sheet => sheet.isOpen)
   }
 
-  private enterPublicInstance(row: PublicRoomRow): boolean {
+  private async enterPublicInstance(row: PublicRoomRow): Promise<boolean> {
     const selected = this.selectedBiome
-    if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible()) return false
+    if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
-    if (!address || row.room !== publicRoomId(publicRoomFor(row.recipeId), row.slot) || !row.joinable) {
+    const created = createdPublicRoom(address)
+    const valid = created
+      ? created.recipeId === row.recipeId && created.slot === row.slot
+      : row.room === publicRoomId(publicRoomFor(row.recipeId), row.slot)
+    if (!address || !valid || !row.joinable) {
       this.say('That public planet is full or unavailable.'); return false
     }
     const { recipeId } = row
     if (this.deferEntry?.(() => {
-      if (this.selectedBiome === selected) this.enterPublicInstance(row)
+      if (this.selectedBiome === selected) void this.enterPublicInstance(row)
     })) return true
+    if (this.started && this.sessionNet()?.actualRoomName === row.room) {
+      this.biomeBanner.close(false); this.closeMenu(); return true
+    }
+    let preset = { seed: canonicalSeed(recipeId), nameSeed: canonicalNameSeed(recipeId) }
+    if (created) {
+      const request = this.biomeEntryPending = new AbortController()
+      try {
+        preset = await lookupPublicWorld(address, request.signal)
+      } catch {
+        if (!request.signal.aborted) this.say('That public planet is no longer available. Try refreshing the list.')
+        return false
+      } finally {
+        if (this.biomeEntryPending === request) this.biomeEntryPending = undefined
+      }
+      if (this.selectedBiome !== selected || !this.biomeBanner.open || !this.publicDirectoryVisible()) return false
+    }
     const timeOfDay = this.lobbySolarHour(recipeId)
     if (this.started) {
-      if (this.sessionNet()?.actualRoomName === row.room) { this.biomeBanner.close(false); this.closeMenu(); return true }
+      this.biomeBanner.close(false)
       void this.enterWithoutFlight(() => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, address)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, address, created ? preset : undefined)) {
           this.say('This session cannot switch public planets.'); return false
         }
-        this.biomeBanner?.close(false)
         this.galaxy?.setSurfaceWorld(recipeId)
         return true
       })
@@ -3120,10 +3141,13 @@ export class Shell implements System {
     }
     this.biomeBanner.close(false)
     this.roomInput.value = address
-    applyPlanet(recipeId, canonicalSeed(recipeId), { nameSeed: canonicalNameSeed(recipeId), timeOfDay, source: 'preset' })
+    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
     this.play(false, false, timeOfDay, recipeId)
     return true
   }
+
+  private biomeEntryPending?: AbortController
+  private openingPublicWorld = false
 
   private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement): void {
     const recipe = cleanRecipeId(world.recipe)
@@ -3146,6 +3170,7 @@ export class Shell implements System {
 
   private trackBiomeSelection(): void {
     const selected = this.selectedBiome?.recipe
+    this.element.classList.toggle('biome-banner-open', selected !== undefined)
     for (const controls of [this.galaxyChips, this.galaxyWorldKeys]) {
       for (const [id, control] of controls) {
         if (!cleanRecipeId(id)) continue
@@ -3522,20 +3547,34 @@ export class Shell implements System {
     }
     const banner = this.biomeBanner = new BiomeBanner(this.overlay, this.abort.signal, {
       name: row => this.publicPlanetName(row),
-      enter: row => this.enterPublicInstance(row),
+      enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
         const selected = this.selectedBiome
-        if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible()) return false
-        try {
-          const opened = this.onNewWorldForMe?.(recipe, selected.proposal) ?? false
+        if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible() ||
+          !this.onNewWorldForMe || this.openingPublicWorld || this.biomeEntryPending) return
+        const stillSelected = () => this.selectedBiome === selected && banner.open && this.publicDirectoryVisible()
+        this.openingPublicWorld = true
+        void this.onNewWorldForMe(recipe, selected.proposal, stillSelected).then(opened => {
           if (opened) banner.close(false)
-          return opened
-        } catch {
-          this.say('The new world could not open. Try again.')
-          return false
-        }
+        }).catch(error => {
+          if (!stillSelected()) return
+          if (error instanceof PublicWorldError && (error.code === 'proposal-conflict' || error.code === 'attempt-mismatch')) {
+            const preview = worlds.find(world => world.id === recipe)
+            if (preview) {
+              selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
+              banner.show(recipe, undefined, selected.proposal.name)
+              this.say('That suggestion is already in use. A new one is ready.')
+              return
+            }
+          }
+          this.say(error instanceof PublicWorldError && error.code === 'capacity'
+            ? 'This biome has no room for a new public world right now.'
+            : 'The new public world could not open. Try again.')
+        }).finally(() => { this.openingPublicWorld = false })
       },
       close: () => {
+        this.biomeEntryPending?.abort()
+        this.biomeEntryPending = undefined
         this.selectedBiome = undefined
         this.galaxy?.selectBiome(undefined)
         this.trackBiomeSelection()
