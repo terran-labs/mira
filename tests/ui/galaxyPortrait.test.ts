@@ -1,7 +1,7 @@
 import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFrameY, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -38,12 +38,15 @@ describe('lobby portrait framing and subtle orbital traces', () => {
   })
 
 
-  it.each([[390, 844, 360], [375, 667, 275], [289, 625, 240]])('moves the sun only as far as the banner needs at %i by %i', (width, height, bannerTop) => {
-    const frame = lobbyBannerFrameY(0.5, width, height, 12, bannerTop)
-    const sun = height * (1 - frame)
-    expect(sun).toBeCloseTo(bannerTop - Math.max(52, width * 0.16))
-    expect(lobbyWordmarkCenter(12, sun)).toBeCloseTo((12 + sun) / 2)
-    expect(lobbyBannerFrameY(0.5, width, height, 12, height - 62)).toBe(0.5)
+  it.each([[390, 844, 385], [375, 667, 253], [289, 625, 233]])('fits the phone scene between the notice and banner at %i by %i', (width, height, bannerTop) => {
+    const top = 72, above = 105, below = 116, markHalf = 28, sunSlope = 0.1
+    const start: [number, number, number] = [0.5, 0.5, 1]
+    const frame = lobbyBannerFrame(start, width, height, top, bannerTop, sunSlope, above, below, markHalf)
+    const sun = height * (1 - frame[1]) - sunSlope * width * frame[2] / 2
+    expect(sun - above * frame[2]).toBeGreaterThan(lobbyWordmarkCenter(top, sun) + markHalf)
+    expect(sun + Math.max(22, below * frame[2])).toBeLessThan(bannerTop)
+    expect(lobbyBannerFrame(start, width, height, top, undefined, sunSlope, above, below, markHalf)).toBe(start)
+    expect(lobbyBannerFrame(start, 1440, 900, top, bannerTop, sunSlope, above, below, markHalf)).toBe(start)
   })
 
   it.each([1, 7])('aligns placement %i to the midpoint in the projected live camera', mode => {

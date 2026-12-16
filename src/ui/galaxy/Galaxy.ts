@@ -157,13 +157,54 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
   return (usableTop + sunY) / 2
 }
 
-/** Preserve the phone's zoom while reserving the center and a touch target above the banner. */
-export function lobbyBannerFrameY(frameY: number, width: number, height: number, usableTop: number, bannerTop?: number): number {
-  if (bannerTop === undefined || width > 650 || height <= width) return frameY
-  const sunY = height * (1 - frameY)
-  const clearance = Math.max(52, width * 0.16)
-  const shiftedSunY = Math.max(usableTop + clearance, Math.min(sunY, bannerTop - clearance))
-  return Math.max(frameY, 1 - shiftedSunY / height)
+/** Fit the orbit band below the midpoint wordmark and above the banner. Extents are CSS pixels at unit scale. */
+export function lobbyBannerFrame(
+  frame: Vec, width: number, height: number, top: number, bannerTop: number | undefined,
+  sunSlope: number, above: number, below: number, markHalf: number,
+): Vec {
+  if (bannerTop === undefined || width > 650 || height <= width) return frame
+  const pad = 6
+  const bottom = bannerTop - pad
+  const logoClearance = 2 * (markHalf + pad)
+  const range = bottom - top - logoClearance
+  const scale = Math.max(0.01, Math.min(frame[2], range / Math.max(1, 2 * above + below),
+    (range - 22) / Math.max(1, 2 * above)))
+  const offset = sunSlope * Math.min(width, height) * scale / 2
+  const lowest = bottom - Math.max(22, below * scale)
+  const highest = top + logoClearance + 2 * above * scale
+  const sun = Math.min(lowest, Math.max(highest, height * (1 - frame[1]) - offset))
+  return [frame[0], 1 - (sun + offset) / height, scale]
+}
+
+/** Bound the perspective silhouette of each orbit at any phase, including its moons. */
+export function lobbyOrbitVerticalExtent(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, halfShort: number): [number, number] {
+  const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
+  const sunSlope = -dot(view.eye, view.up) / sunDepth
+  const extent = (sign: number) => {
+    let lo = 0, hi = 8
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2
+      const slope = sunSlope + sign * mid
+      const x = view.up[0] - slope * view.forward[0]
+      const y = view.up[1] - slope * view.forward[1]
+      const z = view.up[2] - slope * view.forward[2]
+      const lengthSq = x * x + y * y + z * z
+      const length = Math.sqrt(lengthSq)
+      const outside = places.some(place => {
+        if (!place.path) return false
+        const n = place.path.normal
+        const normal = n[0] * x + n[1] * y + n[2] * z
+        const apoapsis = place.orbit * (1 + place.path.eccentricity)
+        // The apoapsis disc bounds the orbit; the remaining reach covers the globe and any moons.
+        const reach = apoapsis * Math.sqrt(Math.max(0, lengthSq - normal * normal)) + (place.reach - apoapsis) * length
+        return reach > mid * sunDepth
+      })
+      if (outside) lo = mid
+      else hi = mid
+    }
+    return hi * halfShort / view.tan
+  }
+  return [extent(1), extent(-1)]
 }
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
@@ -2361,11 +2402,14 @@ export class Galaxy {
     const usableTop = Math.max(this.options.safeTop?.() ?? 0, topInset)
     // The short landscape layout (Shell, SHORT_LANDSCAPE) supplies its own frame.
     const frame = this.options.frame?.() ?? [0.5, baseFrameY, 1 - inset]
-    const bannerY = lobbyBannerFrameY(frame[1], this.hostWidth, this.hostHeight, usableTop, this.options.bannerTop?.())
-    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : [frame[0], bannerY, frame[2]]
+    const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
+    const bannerTop = this.options.bannerTop?.()
+    const fitBanner = !behindVeil && !this.editing && this.chosen < 0 && !this.flight && !this.diving &&
+      bannerTop !== undefined && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
+    const portrait = fitBanner ? this.frameForBanner(frame, places, view, usableTop, bannerTop) : frame
+    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : portrait
     const framingMoves = !behindVeil && !this.reduced.matches && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
     this.framing = this.framing.map((v, i) => framingMoves ? mix(v, frameGoal[i], perFrame(0.18, elapsed)) : frameGoal[i]) as Vec
-    const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
     if (still && this.opening && this.openingAt === null) { this.opening = null; this.chrome(null) }
@@ -2765,6 +2809,12 @@ export class Galaxy {
   /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */
   private markStart: number | null = null
   private markMode = 0
+  private frameForBanner(frame: Vec, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, top: number, bannerTop: number): Vec {
+    const sunSlope = -dot(view.eye, view.up) / (Math.max(0.001, -dot(view.eye, view.forward)) * view.tan)
+    const [above, below] = lobbyOrbitVerticalExtent(places, view, Math.min(this.hostWidth, this.hostHeight) / 2)
+    const markHalf = (this.options.logo?.()?.box.height ?? 0) / 2
+    return lobbyBannerFrame(frame, this.hostWidth, this.hostHeight, top, bannerTop, sunSlope, above, below, markHalf)
+  }
   private overviewMarkRise = 0
   private markBox: PixelRect | null | undefined
   private readonly markSamples = new Float64Array(36)

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, fitDistance, GALAXY_MAX, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, fitDistance, GALAXY_MAX, lobbyOrbitVerticalExtent, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -52,6 +53,25 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it('bounds rotating planet and moon silhouettes across their orbits', () => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const pose = arrivalPose(bodies, 375, 667)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const half = 375 / 2
+    const sun = dot(view.eye, view.up) / dot(view.eye, view.forward) * half / view.tan
+    const [above, below] = lobbyOrbitVerticalExtent(orbitLayout(bodies, 0), view, half)
+    for (let time = 0; time < 720; time += 7) {
+      for (const body of orbitLayout(bodies, time)) {
+        const delta = body.position.map((value, i) => value - view.eye[i])
+        const scale = half / (dot(delta, view.forward) * view.tan)
+        const y = dot(delta, view.up) * scale - sun
+        expect(y + body.radius * scale).toBeLessThan(above)
+        expect(-y + body.radius * scale).toBeLessThan(below)
+      }
+    }
+  })
+
   it('keeps the tuned physical gap between lane envelopes at the tuning extremes', () => {
     const originalRadius = orbitInnerRadius.value, originalTaper = orbitGapTaper.value, originalGap = orbitMinGap.value
     const originalTightness = orbitOuterTightness.value
