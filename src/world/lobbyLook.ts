@@ -6,7 +6,7 @@
 import { params } from '../../shared/params'
 import { PLANETS, planetById, type PlanetRecipe } from './planets'
 import { paletteFor } from './terrain/palettes'
-import { defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
+import { defaultTerrainSettings, hasMarsOceans, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
 
 function applyTerrainSettings(s: TerrainSettings, values: PlanetRecipe['values']): void {
   for (const id in values) {
@@ -60,6 +60,7 @@ export function lobbyLook(recipeId: string, overrides?: PlanetRecipe['values']):
   const pal = paletteFor(settings.look)
   const lava = num('world.seaKind') === 0
   const dry = settings.dry > 0
+  const volcanicGlow = settings.kind === KIND_VOLCANIC && !dry && !hasMarsOceans(settings)
   const air = num('world.atmosphere') * Math.min(1.6, num('sky.rayleigh'))
   // Rayleigh scattering is strongest in the colours with the largest coefficients: the sky's
   // own colour, normalised. Haze (turbidity and the weather's tint) greys and warms it.
@@ -89,7 +90,7 @@ export function lobbyLook(recipeId: string, overrides?: PlanetRecipe['values']):
       (0.97 * omM6 + hB * m6) * dim,
     ],
     gloss: Math.min(1, pal.gloss * 3.5),
-    night: lava || settings.kind === KIND_VOLCANIC && !dry ? 1 : settings.look === 8 ? 2 : 0,
+    night: lava || volcanicGlow ? 1 : settings.look === 8 ? 2 : 0,
   }
 }
 

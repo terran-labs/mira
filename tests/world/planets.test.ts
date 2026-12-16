@@ -4,7 +4,7 @@ import { defineParam, params, worldSeed } from '../../shared/params'
 import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { currentTerrainSettings, hasMarsOceans, KIND_VOLCANIC, worldSeaKind } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
 
 defineParam<number>(previewFixture)
@@ -35,7 +35,8 @@ describe('planet recipes', () => {
     for (const seed of [1, 7, 4242]) {
       applyPlanet(p.id, seed)
       expect(currentPlanet().id).toBe(p.id)
-      const d = sharedTerrain(seed, currentTerrainSettings())
+      const settings = currentTerrainSettings()
+      const d = sharedTerrain(seed, settings)
       const s = new HeightSampler(d)
       // Flat spawn pads above the sea.
       for (let i = 0; i < 8; i++) {
@@ -54,11 +55,11 @@ describe('planet recipes', () => {
         if (ds > 0.5) worst = Math.max(worst, Math.abs(b.y - a.y) / ds)
       }
       expect(worst, `${p.id} ${seed} grade`).toBeLessThan(0.21)
-      // Fire only on the volcanic world; forest only where the recipe asks for it.
-      const dry = (p.values['terrain.dry'] ?? 0) === 1
-      expect(d.vents.length > 0).toBe(p.values['terrain.kind'] === 0 && !dry)
+      // Mars fills low basins with sea water while keeping its inland terrain dry.
+      const inlandDry = settings.dry > 0 || hasMarsOceans(settings)
+      expect(d.vents.length > 0).toBe(settings.kind === KIND_VOLCANIC && !inlandDry)
       expect(d.trees.length > 0).toBe((p.values['terrain.treeCover'] as number) > 0)
-      expect(d.lava.lake === null).toBe(dry)
+      expect(d.lava.lake === null).toBe(inlandDry)
     }
     applyPlanet('volcanic', 1)
   })
