@@ -1,32 +1,31 @@
 /**
- * Procedural Beach Space Crabs (#707).
+ * Procedural beach space crabs (#707).
  *
- * 100% procedural geometry, single-draw instancing, zero bitmaps, zero baked GLBs, zero Rapier
- * colliders, and strict non-violence:
- *   - Cute stylized alien beach crabs (rounded glossy carapace, glowing stalked eyes, oversized
- *     expressive claws, 6 articulated sideways-scuttling legs, and a built-in sand burrow dimple
- *     + radial sand-clod puff burst) all animated in one single `InstancedMesh` draw call using
- *     exactly 6 vertex buffers (`position`, `normal`, `crabPart`, `crabState`, `instanceMatrix`,
- *     `instanceColor`).
- *   - Deterministic beach colony placement strictly on gentle dry ocean beaches (`sea + 0.20 m`
- *     to `sea + 3.2 m`, gentle slope, clear of roads, pads, structures, caverns, inland water,
- *     barren Moon, and lava-only seas).
- *   - Expressive zero-allocation sideways state machine:
- *       FORAGE (0) -> sideways beach wander parallel to shoreline
- *       FEISTY (1) -> faces incoming vehicle at mid-range, raises claws in a cute defensive shimmy,
- *                     and sidesteps sideways
- *       FLEE   (2) -> dashes sideways away from close vehicles
- *       BURROW (3) -> instant fast dive straight down into the sand (~0.18..0.22 s, with emergency
- *                     predictive reflex speed) whenever a vehicle approaches closely, lies on a
- *                     high-speed collision corridor (up to 80+ m/s), or ANY laser/tag beam sweeps
- *                     toward the crab; guarantees `burrowProgress === 1` BEFORE arrival!
- *       PEEK   (4) -> cautiously pokes stalked eyes above the sand mound before popping back out.
+ * Generated bodies (crabShape.ts), two instanced draws (near and far shapes), no bitmaps, no models,
+ * no physics bodies, and strict non-violence: nothing a player drives or fires ever reaches a crab
+ * that is above the sand.
+ *
+ *   - Placed by a pure function of the world on gentle dry ocean beaches (`sea + 0.20 m` to
+ *     `sea + 3.2 m`, gentle slope, clear of roads, pads, structures, caverns and inland water; none on
+ *     the Moon or lava seas), in colonies of two to four, each with a route along its own beach.
+ *   - Their walks and dances are a plan on the room's clock (crabPlan.ts): rests, ambles, dashes and
+ *     long journeys along curves, and now and then a colony's square, line, circle or do-si-do dance on
+ *     a shared beat, the same for every player. They always walk sideways.
+ *   - What vehicles and beams do overrides the plan, as before:
+ *       FORAGE (0) -> following the plan
+ *       FEISTY (1) -> faces an approaching vehicle at mid range, raises its claws and sidesteps
+ *       FLEE   (2) -> dashes sideways away from a close vehicle
+ *       BURROW (3) -> dives into the sand in a fraction of a second when a vehicle comes close, lies on a
+ *                     fast collision course (to 80 m/s and more) or a beam sweeps toward it, fully under
+ *                     before anything arrives, leaving a shaded mark in the sand that fades
+ *       PEEK   (4) -> its eyes come up out of the sand, lit at night, before it climbs out
+ *   - At night their eyes and a seam round the shell glow, in the language of the world's other living
+ *     light (bioGlow.ts).
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, abs, attribute, cameraPosition, cos, float, instanceColor, max, mix, normalView,
-  positionLocal, positionViewDirection, positionWorld, pow, renderGroup, sin, smoothstep,
-  time, uniform, vec3,
+  Fn, abs, attribute, cameraViewMatrix, cos, float, max, mix, normalize, renderGroup, sin, smoothstep,
+  uniform, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
@@ -39,7 +38,10 @@ import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { hash2, subSeed } from './noise'
-import { paletteFor } from './palettes'
+import { DANCE_WINDOW_S, buildCrabRoute, danceAt, danceFloor, dancePose, walkPlan, type CrabPlanPoint, type CrabRoute } from './crabPlan'
+import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
+import { nightVisNode } from './bioGlow'
+import { ScorchMarks } from '../../weapons/impact/ScorchMarks'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { seaFrozen } from './seaIce'
@@ -95,6 +97,8 @@ export const CRAB_UNBURROW_RATE = 2.6
 export const CRAB_HOLD_MIN_S = 2.0
 export const CRAB_PEEK_DURATION_S = 1.1
 export const CRAB_SAFE_CLEAR_R = 14.0
+/** Fastest a crab walks to catch up with its plan (after hiding, or coming into a dance), m/s. */
+export const CRAB_CATCH_UP_SPEED = 3.2
 
 export interface CrabVehicleThreat {
   x: number
@@ -123,6 +127,17 @@ export interface SpaceCrabSeed {
   scale: number
   hueIndex: number
   seed: number
+  /** Which colony (index into the colonies' routes) and which member of it. */
+  colony?: number
+  member?: number
+}
+
+/** A world's crab colonies: every crab, and each colony's beach route, seed and size. */
+export interface SpaceCrabColonies {
+  seeds: SpaceCrabSeed[]
+  routes: CrabRoute[]
+  colonySeeds: number[]
+  members: number[]
 }
 
 export interface SpaceCrabAgent {
@@ -152,6 +167,15 @@ export interface SpaceCrabAgent {
   g: number
   b: number
   seed: number
+  /** Colony index (-1 for none) and place in it; the palette slot and tint the shader colours it by. */
+  colony: number
+  member: number
+  hueIndex: number
+  tint: number
+  /** Whether the crab was simulated last frame (a crab coming back into range starts where its plan has it). */
+  live: boolean
+  /** Whether this dive has already left its burrow mark. */
+  marked: boolean
 }
 
 interface PaletteRGB { r: number; g: number; b: number }
@@ -206,13 +230,27 @@ export function buildSpaceCrabLayout(
   seaKind: number,
   maxCrabs: number = MAX_SPACE_CRABS,
 ): SpaceCrabSeed[] {
+  return buildSpaceCrabColonies(data, sea, seaKind, maxCrabs).seeds
+}
+
+/** Route points each way from a colony's home (about `ROUTE_STEP` m apart): up to 60 m of beach. */
+export const CRAB_ROUTE_STEPS = 20
+
+/** The crabs and their colonies, with each colony's route along its own beach (#707). */
+export function buildSpaceCrabColonies(
+  data: TerrainData,
+  sea: number,
+  seaKind: number,
+  maxCrabs: number = MAX_SPACE_CRABS,
+): SpaceCrabColonies {
+  const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   if (
     data.settings.dry > 0 ||
     seaKind !== 1 ||
     !Number.isFinite(sea) ||
     maxCrabs <= 0
   ) {
-    return []
+    return none
   }
 
   const sampler = new HeightSampler(data)
@@ -250,6 +288,12 @@ export function buildSpaceCrabLayout(
   const colonySpacingSq = 72 * 72
   const crabSpacingSq = 3.2 * 3.2
   const colonies: { x: number; z: number }[] = []
+  const routes: CrabRoute[] = [], colonySeeds: number[] = [], members: number[] = []
+  // A route point must be the same good beach a crab may be placed on; its seaward direction from the slope.
+  const routeBeach = (x: number, z: number): { seaX: number; seaZ: number } | null => {
+    const b = isBeachSpot(x, z)
+    return b ? { seaX: Math.sin(b.yaw), seaZ: Math.cos(b.yaw) } : null
+  }
 
   // Scan candidate shoreline coves deterministically across the world tile.
   for (let i = 0; i < 3600 && out.length < maxCrabs; i++) {
@@ -265,10 +309,16 @@ export function buildSpaceCrabLayout(
       if (dx * dx + dz * dz < colonySpacingSq) { farEnough = false; break }
     }
     if (!farEnough) continue
+    const tangentX = Math.cos(spot.yaw), tangentZ = -Math.sin(spot.yaw)
+    const route = buildCrabRoute(wrapCoord(x, size), wrapCoord(z, size), tangentX, tangentZ, CRAB_ROUTE_STEPS, routeBeach)
+    if (!route) continue
+    const colony = colonies.length
     colonies.push({ x, z })
+    routes.push(route)
+    colonySeeds.push(subSeed(seed, 50000 + i))
+    members.push(0)
 
     const groupCount = 2 + (hash2(i, 2, seed) % 3) // 2..4 crabs per beach cove
-    const tangentX = Math.cos(spot.yaw), tangentZ = -Math.sin(spot.yaw)
     for (let k = 0; k < groupCount && out.length < maxCrabs; k++) {
       let cx: number
       let cz: number
@@ -303,11 +353,13 @@ export function buildSpaceCrabLayout(
         scale: 0.58 + 0.28 * unit(hash2(i, 30 + k, seed)),
         hueIndex: hash2(i, 40 + k, seed) % 3,
         seed: crabSeed,
+        colony,
+        member: members[colony]++,
       })
     }
   }
 
-  return out
+  return { seeds: out, routes, colonySeeds, members }
 }
 
 /** Create initialized mutable crab agents from a deterministic beach layout. */
@@ -340,6 +392,12 @@ export function createSpaceCrabAgents(seeds: readonly SpaceCrabSeed[], look: num
       g: Math.min(1.15, col.g * tint),
       b: Math.min(1.15, col.b * tint),
       seed: s.seed,
+      colony: s.colony ?? -1,
+      member: s.member ?? 0,
+      hueIndex: s.hueIndex % palette.length,
+      tint,
+      live: false,
+      marked: false,
     }
   }
   return agents
@@ -370,6 +428,7 @@ export function stepSpaceCrabAgent(
   ground: CrabGroundQuery,
   vehicles: readonly CrabVehicleThreat[],
   lasers: readonly CrabLaserThreat[],
+  plan: CrabPlanPoint | null = null,
 ): void {
   if (!(dt > 0) || !Number.isFinite(dt)) return
   const stepDt = dt > 0.1 ? 0.1 : dt
@@ -529,7 +588,36 @@ export function stepSpaceCrabAgent(
   }
 
   let speed = 0
-  if (agent.state === CRAB_FORAGE) {
+  let followingPlan = false
+  if (agent.state === CRAB_FORAGE && plan) {
+    // Walk to where the plan has the crab now: toward the planned point, at the planned pace plus a
+    // catch-up, always sideways. The crab turns so its right or left side leads along the way it must
+    // go and only ever moves along that sideways axis (the sideways invariant holds while it turns).
+    followingPlan = true
+    const px = size > 0 ? nearestImage(plan.x, agent.x, size) : plan.x
+    const pz = size > 0 ? nearestImage(plan.z, agent.z, size) : plan.z
+    const dx = px - agent.x, dz = pz - agent.z
+    const wantX = plan.vx + dx * 1.5, wantZ = plan.vz + dz * 1.5
+    const want = Math.min(CRAB_CATCH_UP_SPEED, Math.hypot(wantX, wantZ))
+    // In a dance the claws pump on the shared beat; on a walk they rest.
+    const clawTarget = plan.dance > 0.01 ? plan.dance * (0.3 + 0.45 * (1 - plan.beat) * (1 - plan.beat)) : 0
+    agent.feistyAmount += (clawTarget - agent.feistyAmount) * Math.min(1, 10 * stepDt)
+    if (want > 0.04) {
+      const dirX = wantX / Math.hypot(wantX, wantZ), dirZ = wantZ / Math.hypot(wantX, wantZ)
+      const rightX = Math.cos(agent.yaw), rightZ = -Math.sin(agent.yaw)
+      // Lead with whichever side already points nearer the way to go.
+      if (rightX * dirX + rightZ * dirZ < -0.2) agent.sideDir = -1
+      else if (rightX * dirX + rightZ * dirZ > 0.2) agent.sideDir = 1
+      const targetYaw = normalizeAngle(Math.atan2(dirX, dirZ) - agent.sideDir * (Math.PI * 0.5))
+      agent.yaw = approachAngle(agent.yaw, targetYaw, 4.5 * stepDt)
+      const r2x = Math.cos(agent.yaw) * agent.sideDir, r2z = -Math.sin(agent.yaw) * agent.sideDir
+      speed = want * Math.max(0, r2x * dirX + r2z * dirZ)
+    } else if (Number.isFinite(plan.danceYaw)) {
+      agent.yaw = approachAngle(agent.yaw, plan.danceYaw, 3 * stepDt)
+    }
+    // Dancers step together: their legs keep the shared beat.
+    if (plan.dance > 0.5) agent.scuttlePhase = plan.beat * Math.PI * 2
+  } else if (agent.state === CRAB_FORAGE) {
     agent.feistyAmount = Math.max(0, agent.feistyAmount - 3.5 * stepDt)
     agent.stateTimer -= stepDt
     if (agent.pauseTimer > 0) {
@@ -579,7 +667,8 @@ export function stepSpaceCrabAgent(
     const nextNy = ground.normalYAt ? ground.normalYAt(nextX, nextZ) : 1
     const homeDx = size > 0 ? wrapDelta(nextX, agent.homeX, size) : nextX - agent.homeX
     const homeDz = size > 0 ? wrapDelta(nextZ, agent.homeZ, size) : nextZ - agent.homeZ
-    const withinCove = agent.state === CRAB_FLEE || (homeDx * homeDx + homeDz * homeDz <= 18 * 18)
+    // A planned walk keeps to its route, which is checked beach end to end; a free forage keeps near home.
+    const withinCove = agent.state === CRAB_FLEE || followingPlan || (homeDx * homeDx + homeDz * homeDz <= 18 * 18)
     const validSand = nextY >= sea + 0.14 && nextY <= sea + 3.6 && nextNy >= 0.82 && withinCove
 
     if (validSand) {
@@ -588,7 +677,10 @@ export function stepSpaceCrabAgent(
       agent.z = nextZ
       agent.moveVx = vx
       agent.moveVz = vz
-      agent.scuttlePhase += stepDt * (speed * 7.5)
+      if (!(followingPlan && plan && plan.dance > 0.5)) agent.scuttlePhase += stepDt * (speed * 7.5)
+    } else if (followingPlan) {
+      // The plan's point is good beach but this step is not (a curve's edge): wait for the plan to move on.
+      agent.y = ground.heightAt(agent.x, agent.z)
     } else if (agent.state === CRAB_FLEE) {
       // Cornered near surf or cliff while fleeing: burrow straight into the sand immediately!
       agent.state = CRAB_BURROW
@@ -605,277 +697,170 @@ export function stepSpaceCrabAgent(
   }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Body, light and drawing (#707, rebuilt 15 December 2026)
+// ---------------------------------------------------------------------------------------------
+//
+// What went wrong the first time, so it does not happen to the next creature:
+//   - The first crab was an InstancedMesh whose material moved its parts from `positionLocal`.
+//     Three applies the instance matrix to `positionLocal` before a material's positionNode runs,
+//     so every "local" offset worked on world coordinates: `p.x += p.x * puff` flung the burrow's
+//     sand pellets hundreds of metres (the long rods the owner saw while a crab burrowed), and every
+//     other offset ignored the crab's turn and size. Here the crab is a plain mesh over instanced
+//     geometry, as the mantas are, and its shader builds the world position itself from the
+//     untransformed vertex and the crab's own position, yaw and scale.
+//   - An InstancedMesh with instance colours also has its colour node multiplied by them, so a
+//     colour node that used the instance colour too applied it twice (the burrow's salmon disc).
+//     Here the crab's colour comes from its own instance data and nothing else.
+//   - The burrow was sand built into the crab. It is now a mark on the ground, drawn the way a
+//     laser scorch is: a shaded dent in the sand that fades.
+
+/** Metres from the camera past which a crab is drawn with its far shape. */
+export const CRAB_FAR_FROM = 30
+/** Seconds a burrow mark lasts, fading over its last half. */
+export const CRAB_MARK_LIFE_S = 9
+/** A burrow mark's width, in crab sizes (its shaded middle is about 0.42 of that). */
+export const CRAB_MARK_SIZE = 3.4
+
+/** How brightly the crabs glow at night: their eyes and the seam round the shell. */
+export const worldCrabGlow = defineParam<number>({
+  id: 'world.crabGlow', label: 'Beach crabs: glow at night', group: 'World', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
+/** How dark a burrow mark is in the sand. */
+export const worldCrabBurrowMark = defineParam<number>({
+  id: 'world.crabBurrowMark', label: 'Beach crabs: burrow mark darkness', group: 'World', scope: 'client', default: 0.9, min: 0, max: 1, step: 0.05,
+})
+
+/** The crab's light, one colour for the whole kind: sea-glass green, warmed a little by the colony's shell. */
+const CRAB_LIGHT = new THREE.Color(0.12, 0.85, 0.55)
+
 /**
- * Build the 100% procedural cute alien beach space-crab geometry:
- *   - Exactly 3 static geometry attributes (`position`, `normal`, `crabPart`), plus 3 instanced
- *     attributes (`crabState`, `instanceMatrix`, `instanceColor`) = 6 vertex buffers total (`<= 6`).
- *   - Local frame: `+Z` front (eyes & big claws), `±X` sideways scuttle legs, `+Y` up (`y = 0` sand).
- *   - `crabPart = vec4(partId, sideSign, phaseOrDetail, flexWeight)`:
- *       partId 0 = rounded alien carapace dome + dorsal bumps
- *       partId 1 = cute stalked periscope eyes (flexWeight > 0.65 = glossy glowing pupil)
- *       partId 2 = two oversized expressive front pincer claws
- *       partId 3 = 6 articulated sideways-scuttling walking legs (3 left, 3 right)
- *       partId 4 = built-in sand burrow dimple mound + radial sand-clod puff burst (zero extra draw!)
+ * The crab's instanced geometry at one level of detail (`crabShape.ts`), with its three
+ * instance attributes: `crabAt` (x, y, z, yaw), `crabState` (gait phase, feisty, burrow, peek)
+ * and `crabLook` (palette slot, tint, glow, scale). With `position`, `normal` and `crabPart` that
+ * is six vertex buffers.
  */
-export function buildSpaceCrabGeometry(): THREE.BufferGeometry {
-  const pos: number[] = []
-  const nor: number[] = []
-  const part: number[] = []
-  const idx: number[] = []
-
-  const addTri = (
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    partId: number, side: number, phase: number,
-    wA: number, wB: number, wC: number,
-  ): void => {
-    const e1x = bx - ax, e1y = by - ay, e1z = bz - az
-    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az
-    let nx = e1y * e2z - e1z * e2y
-    let ny = e1z * e2x - e1x * e2z
-    let nz = e1x * e2y - e1y * e2x
-    const len = Math.hypot(nx, ny, nz)
-    if (len < 1e-8) return
-    nx /= len; ny /= len; nz /= len
-    const base = pos.length / 3
-    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz)
-    nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
-    part.push(partId, side, phase, wA, partId, side, phase, wB, partId, side, phase, wC)
-    idx.push(base, base + 1, base + 2)
+export function buildSpaceCrabGeometry(detail: CrabDetail = CRAB_NEAR, capacity = MAX_SPACE_CRABS): THREE.InstancedBufferGeometry {
+  const s = crabShape(detail)
+  const g = new THREE.InstancedBufferGeometry()
+  g.name = detail === CRAB_FAR ? 'space-crab-far' : 'space-crab'
+  g.setAttribute('position', new THREE.Float32BufferAttribute(s.position, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(s.normal, 3))
+  g.setAttribute('crabPart', new THREE.Float32BufferAttribute(s.part, 4))
+  g.setIndex(s.index)
+  for (const name of ['crabAt', 'crabState', 'crabLook']) {
+    g.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.StreamDrawUsage))
   }
-
-  const addEllipsoid = (
-    cx: number, cy: number, cz: number,
-    rx: number, ry: number, rz: number,
-    partId: number, side: number, phase: number, flex: number,
-    segU = 10, segV = 6,
-  ): void => {
-    const pt = (u: number, v: number): [number, number, number] => {
-      const phi = (v / segV) * Math.PI
-      const theta = (u / segU) * Math.PI * 2
-      const sp = Math.sin(phi), cp = Math.cos(phi)
-      return [cx + Math.cos(theta) * sp * rx, cy + cp * ry, cz + Math.sin(theta) * sp * rz]
-    }
-    for (let v = 0; v < segV; v++) {
-      for (let u = 0; u < segU; u++) {
-        const p00 = pt(u, v)
-        const p10 = pt(u + 1, v)
-        const p11 = pt(u + 1, v + 1)
-        const p01 = pt(u, v + 1)
-        const w0 = flex * (0.4 + 0.6 * (1 - v / segV))
-        const w1 = flex * (0.4 + 0.6 * (1 - (v + 1) / segV))
-        if (v > 0) addTri(p00[0], p00[1], p00[2], p10[0], p10[1], p10[2], p11[0], p11[1], p11[2], partId, side, phase, w0, w0, w1)
-        if (v < segV - 1) addTri(p00[0], p00[1], p00[2], p11[0], p11[1], p11[2], p01[0], p01[1], p01[2], partId, side, phase, w0, w1, w1)
-      }
-    }
-  }
-
-  const addLimbSegment = (
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    rA: number, rB: number,
-    partId: number, side: number, phase: number, wA: number, wB: number,
-    sides = 5,
-  ): void => {
-    const dx = bx - ax, dy = by - ay, dz = bz - az
-    const len = Math.hypot(dx, dy, dz)
-    if (len < 1e-5) return
-    const ndx = dx / len, ndy = dy / len, ndz = dz / len
-    let px = ndz, py = 0, pz = -ndx
-    const pl = Math.hypot(px, py, pz)
-    if (pl < 1e-4) { px = 1; py = 0; pz = 0 } else { px /= pl; pz /= pl }
-    const ux = ndy * pz - ndz * py
-    const uy = ndz * px - ndx * pz
-    const uz = ndx * py - ndy * px
-    const r0x = new Float64Array(sides), r0y = new Float64Array(sides), r0z = new Float64Array(sides)
-    const r1x = new Float64Array(sides), r1y = new Float64Array(sides), r1z = new Float64Array(sides)
-    for (let s = 0; s < sides; s++) {
-      const a = (s / sides) * Math.PI * 2
-      const ca = Math.cos(a), sa = Math.sin(a)
-      const rx = px * ca + ux * sa, ry = py * ca + uy * sa, rz = pz * ca + uz * sa
-      r0x[s] = ax + rx * rA; r0y[s] = ay + ry * rA; r0z[s] = az + rz * rA
-      r1x[s] = bx + rx * rB; r1y[s] = by + ry * rB; r1z[s] = bz + rz * rB
-    }
-    for (let s = 0; s < sides; s++) {
-      const sn = (s + 1) % sides
-      addTri(r0x[s], r0y[s], r0z[s], r0x[sn], r0y[sn], r0z[sn], r1x[sn], r1y[sn], r1z[sn], partId, side, phase, wA, wA, wB)
-      addTri(r0x[s], r0y[s], r0z[s], r1x[sn], r1y[sn], r1z[sn], r1x[s], r1y[s], r1z[s], partId, side, phase, wA, wB, wB)
-    }
-  }
-
-  // 1. Cute rounded alien carapace (wider across X than Z for classic unmistakable crab silhouette).
-  addEllipsoid(0, 0.30, -0.02, 0.56, 0.23, 0.40, 0, 0, 0, 0.9, 12, 7)
-  // Cute dorsal shell crests / alien spots on top of the carapace.
-  addEllipsoid(0, 0.49, -0.06, 0.24, 0.08, 0.18, 0, 0, 0.5, 1.0, 8, 4)
-  addEllipsoid(-0.24, 0.44, 0.06, 0.12, 0.07, 0.11, 0, -1, 0.5, 1.0, 6, 4)
-  addEllipsoid(0.24, 0.44, 0.06, 0.12, 0.07, 0.11, 0, 1, 0.5, 1.0, 6, 4)
-
-  // 2. Two cute periscope stalked eyes on the front brow (+Z).
-  for (const side of [-1, 1] as const) {
-    addLimbSegment(side * 0.16, 0.44, 0.26, side * 0.21, 0.68, 0.31, 0.045, 0.038, 1, side, side * 0.4, 0.2, 0.5, 5)
-    // Glossy bulbous alien eye orb (flexWeight = 0.92 triggers glossy pupil & subtle night eye sparkle).
-    addEllipsoid(side * 0.22, 0.72, 0.33, 0.095, 0.095, 0.095, 1, side, side * 0.4, 0.92, 8, 5)
-  }
-
-  // 3. Two oversized expressive front claws (+Z, curved arms + chunky chelae + open pincer tips).
-  for (const side of [-1, 1] as const) {
-    // Upper arm extending forward-outward from carapace shoulder.
-    addLimbSegment(side * 0.40, 0.28, 0.22, side * 0.62, 0.34, 0.48, 0.075, 0.068, 2, side, side * 0.7, 0.2, 0.55, 5)
-    // Big rounded chunky crab claw palm.
-    addEllipsoid(side * 0.56, 0.39, 0.64, 0.18, 0.14, 0.21, 2, side, side * 0.7, 0.85, 8, 5)
-    // Upper & lower curved pincer jaws (angled inward so they frame the cute face!).
-    addLimbSegment(side * 0.52, 0.43, 0.76, side * 0.32, 0.46, 0.92, 0.072, 0.025, 2, side, side * 0.7, 0.85, 1.0, 5)
-    addLimbSegment(side * 0.52, 0.34, 0.76, side * 0.34, 0.31, 0.89, 0.062, 0.022, 2, side, side * 0.7, 0.85, 1.0, 5)
-  }
-
-  // 4. Six articulated walking legs (3 left -X, 3 right +X) with tripod phase offsets for crisp sideways scuttle!
-  const legZ = [0.14, -0.06, -0.25] as const
-  const legPhase = [0.0, 2.094, 4.189] as const
-  for (const side of [-1, 1] as const) {
-    for (let li = 0; li < 3; li++) {
-      const z0 = legZ[li]
-      const ph = legPhase[li] + (side < 0 ? Math.PI : 0)
-      const hipX = side * 0.46
-      const kneeX = side * 0.76
-      const kneeY = 0.34
-      const kneeZ = z0 + (li === 0 ? 0.08 : li === 2 ? -0.10 : 0)
-      const footX = side * 0.94
-      const footZ = kneeZ * 1.15
-      addLimbSegment(hipX, 0.25, z0, kneeX, kneeY, kneeZ, 0.052, 0.042, 3, side, ph, 0.15, 0.62, 5)
-      addLimbSegment(kneeX, kneeY, kneeZ, footX, 0.01, footZ, 0.042, 0.018, 3, side, ph, 0.62, 1.0, 5)
-    }
-  }
-
-  // 5. Built-in sand burrow dimple mound (`flexWeight <= 0.4`) + 6 radial sand-clod puff pellets (`flexWeight >= 0.8`).
-  // Stays tucked below sand when crab is walking (`burrow = 0`), bursts upward during burrow, settles into a cute mound!
-  addEllipsoid(0, 0.02, 0, 0.78, 0.14, 0.72, 4, 0, 0, 0.3, 10, 4)
-  for (let p = 0; p < 6; p++) {
-    const a = (p / 6) * Math.PI * 2 + 0.3
-    addEllipsoid(Math.cos(a) * 0.45, 0.04, Math.sin(a) * 0.45, 0.14, 0.12, 0.14, 4, p % 2 === 0 ? 1 : -1, a, 0.95, 5, 3)
-  }
-
-  const g = new THREE.BufferGeometry()
-  g.name = 'space-crab'
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3))
-  g.setAttribute('crabPart', new THREE.BufferAttribute(new Float32Array(part), 4))
-  g.setIndex(new THREE.BufferAttribute(new Uint16Array(idx), 1))
-  g.computeBoundingBox()
+  g.instanceCount = 0
   g.computeBoundingSphere()
   return g
 }
 
-/**
- * Shared procedural TSL material for all beach space crabs (1 pipeline total, 6 vertex buffers).
- * Drives sideways leg scuttle, feisty raised-claw shimmy, eyestalk bob & peek, fast sand burrow
- * sink, and radial sand-clod burst directly in the vertex shader.
- */
+/** The crabs' one material: shape, colour and light from each crab's own instance data. */
 export function createSpaceCrabMaterial(): {
   material: THREE.MeshStandardNodeMaterial
-  shoreSandColor: { value: THREE.Color }
+  palette: THREE.Vector3[]
 } {
-  const shoreSandColor = uniform(new THREE.Color(0xc8b48c)).setGroup(renderGroup)
-  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.34, metalness: 0.08 })
+  const palette = [new THREE.Vector3(1, 0.4, 0.3), new THREE.Vector3(0.2, 0.8, 0.75), new THREE.Vector3(1, 0.6, 0.25)]
+  const pal = palette.map(v => uniform(v).setGroup(renderGroup))
+  const glowScale = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, worldCrabGlow.value)))
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0.04 })
   mat.name = 'space-crabs'
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.85)
 
-  const cPart = attribute('crabPart', 'vec4') // (partId, side, phase, flexWeight)
-  const cState = attribute('crabState', 'vec4') // (scuttlePhase, feistyAmount, burrowProgress, peekAmount)
-  const instCol = vec3(instanceColor)
+  const cPart = attribute('crabPart', 'vec4') // (part, side, detail, flex)
+  const at = attribute('crabAt', 'vec4') // (x, y, z, yaw)
+  const st = attribute('crabState', 'vec4') // (gait phase, feisty, burrow, peek)
+  const look = attribute('crabLook', 'vec4') // (palette slot, tint, glow, scale)
+  const local = attribute('position', 'vec3')
 
-  // Algebraic part masks (zero branching scope issues across WGSL f16/f32 and GLSL ES 3.00).
+  // Part masks: whole numbers per part, so a mask is exact.
   const isEye = smoothstep(0.5, 0.9, cPart.x).mul(float(1).sub(smoothstep(1.1, 1.5, cPart.x)))
   const isClaw = smoothstep(1.5, 1.9, cPart.x).mul(float(1).sub(smoothstep(2.1, 2.5, cPart.x)))
-  const isLeg = smoothstep(2.5, 2.9, cPart.x).mul(float(1).sub(smoothstep(3.1, 3.5, cPart.x)))
-  const isSand = smoothstep(3.5, 3.9, cPart.x)
-  const isCrab = float(1).sub(isSand)
-  const isPuffClod = isSand.mul(smoothstep(0.55, 0.85, cPart.w))
-  const isMound = isSand.mul(float(1).sub(isPuffClod))
+  const isLeg = smoothstep(2.5, 2.9, cPart.x)
+  const isShell = float(1).sub(smoothstep(0.1, 0.5, cPart.x))
+  const isBall = isEye.mul(smoothstep(0.65, 0.85, cPart.w))
 
-  // Vertex animation: scuttle gait, feisty claw wave, burrow vertical dive, eye peek, and sand puff burst!
+  // Shape, in the crab's own frame and size: legs step, claws lift, eyes bob and peek, the body sinks
+  // into the sand as it burrows. Then turned by its yaw, sized and placed: nothing here reads a
+  // position three has already placed.
+  const yaw = at.w, cy = cos(yaw), sy = sin(yaw), size = look.w
   mat.positionNode = Fn(() => {
-    const p = positionLocal.toVar()
-    const phase = cState.x
-    const feisty = cState.y
-    const burrow = cState.z
-    const peek = cState.w
-    const flex = cPart.w
-    const side = cPart.y
-    const partPhase = cPart.z
-
-    // 1. Crisp sideways tripod leg scuttle (`isLeg`).
-    const legCycle = phase.add(partPhase)
-    const legStride = sin(legCycle).mul(0.11).mul(flex).mul(isLeg)
-    const legLift = max(float(0), cos(legCycle)).mul(0.14).mul(flex).mul(isLeg)
-
-    // 2. Cute feisty claw raise & defensive snap shimmy (`isClaw`).
-    const clawWave = sin(time.mul(11.0).add(side.mul(1.8))).mul(0.08).mul(feisty)
-    const clawLift = feisty.mul(0.32).add(clawWave).mul(flex).mul(isClaw)
-    const clawSpread = feisty.mul(0.10).mul(side).mul(flex).mul(isClaw)
-
-    // 3. Cute body sway & eyestalk bob while scuttling or shimmies.
-    const bodyBob = abs(sin(phase)).mul(0.045).add(feisty.mul(0.05)).mul(isCrab)
-    const eyeBob = sin(time.mul(5.0).add(partPhase)).mul(0.03).mul(flex).mul(isEye)
-
-    // 4. Fast vertical burrow dive straight into the beach sand (eyes peek up slightly during PEEK!).
-    const eyePeekLift = peek.mul(0.46).mul(isEye)
-    const burrowSink = burrow.mul(1.05).sub(eyePeekLift).mul(isCrab)
-
-    // 5. Built-in sand burrow dimple mound & radial sand-clod puff burst (`isSand`).
-    // Mound hides underground while crab is above ground, swells cleanly to sand surface when burrowed.
-    const moundVis = smoothstep(0.12, 0.55, burrow)
-    const moundY = mix(float(-0.45), float(0.03), moundVis).mul(isMound)
-    // Puff clods explode outward & upward mid-burrow (`sin(burrow * PI)`) and tuck away at rest!
-    const burst = sin(burrow.clamp(0, 1).mul(Math.PI))
-    const puffUp = mix(float(-0.45), burst.mul(0.44), smoothstep(0.05, 0.25, burst)).mul(isPuffClod)
-    const puffOut = burst.mul(0.55).mul(isPuffClod)
-
-    p.x.addAssign(legStride.add(clawSpread).add(p.x.mul(puffOut)))
-    p.y.addAssign(legLift.add(clawLift).add(bodyBob).add(eyeBob).sub(burrowSink).add(moundY).add(puffUp))
-    p.z.addAssign(p.z.mul(puffOut))
-    return p
+    const phase = st.x, feisty = st.y, burrow = st.z, peek = st.w, flex = cPart.w, side = cPart.y
+    const legCycle = phase.add(cPart.z)
+    const stride = sin(legCycle).mul(0.09).mul(flex).mul(isLeg)
+    const lift = max(float(0), cos(legCycle)).mul(0.12).mul(flex).mul(isLeg)
+    const clawLift = feisty.mul(0.3).add(sin(phase.mul(0.5).add(side)).mul(0.03)).mul(flex).mul(isClaw)
+    const clawSpread = feisty.mul(0.08).mul(side).mul(flex).mul(isClaw)
+    const bob = abs(sin(phase)).mul(0.035).add(feisty.mul(0.04))
+    const eyeBob = sin(phase.mul(0.37).add(cPart.z.mul(3))).mul(0.025).mul(flex).mul(isEye)
+    // Under the sand: the whole crab sinks by more than its height; while peeking only the eyes come back up.
+    const sink = burrow.mul(1.15).sub(peek.mul(0.5).mul(isEye))
+    const lx = local.x.add(stride).add(clawSpread)
+    const ly = local.y.add(lift).add(clawLift).add(bob).add(eyeBob).sub(sink)
+    const lz = local.z
+    return vec3(
+      at.x.add(lx.mul(cy).add(lz.mul(sy)).mul(size)),
+      at.y.add(ly.mul(size)),
+      at.z.add(lz.mul(cy).sub(lx.mul(sy)).mul(size)),
+    )
   })()
+  // The normal turned by the same yaw, handed to the lighting in view space.
+  const n = attribute('normal', 'vec3')
+  const worldNormal = vec3(n.x.mul(cy).add(n.z.mul(sy)), n.y, n.z.mul(cy).sub(n.x.mul(sy))).toVarying('vCrabNormal')
+  const viewNormal = normalize(cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz)
+  mat.normalNode = viewNormal
 
+  // Colour: the colony palette's slot, tinted. The shell is darker toward its rim and pale underneath,
+  // as a crab's is; claws a shade brighter with dark tips; legs a shade darker; eyes dark and wet.
+  const slot = look.x
+  const base = mix(mix(pal[0], pal[1], smoothstep(0.5, 0.6, slot)), pal[2], smoothstep(1.5, 1.6, slot)).mul(look.y).toVarying('vCrabBase')
+  const vLook = vec4(look.z, st.z, st.w, 0).toVarying('vCrabLife')
   mat.colorNode = skipInNormalsPrePass(Fn(() => {
-    const carapaceCol = instCol.mul(float(0.88).add(cPart.w.mul(0.24)))
-    const clawCol = instCol.mul(vec3(1.18, 0.94, 0.86)).mul(float(0.85).add(cPart.w.mul(0.32)))
-    const legCol = instCol.mul(0.70)
-    const pupilMask = smoothstep(0.65, 0.85, cPart.w)
-    const eyeCol = mix(instCol.mul(0.82), vec3(0.04, 0.06, 0.09), pupilMask)
-    const sandCol = shoreSandColor.mul(float(0.92).add(cPart.w.mul(0.12)))
-
-    let col = carapaceCol
-    col = mix(col, eyeCol, isEye)
-    col = mix(col, clawCol, isClaw)
-    col = mix(col, legCol, isLeg)
-    col = mix(col, sandCol, isSand)
+    const lat = cPart.z
+    const belly = float(1).sub(smoothstep(-0.7, 0.0, lat)).mul(isShell)
+    const shell = mix(base.mul(float(0.78).add(lat.max(0).mul(0.3))), vec3(0.92, 0.86, 0.74), belly.mul(0.55))
+    const claw = mix(base.mul(1.1), base.mul(0.32), smoothstep(0.93, 1.0, cPart.w))
+    const leg = mix(base.mul(0.72), base.mul(0.4), smoothstep(0.85, 1.0, cPart.w))
+    const eye = mix(base.mul(0.85), vec3(0.025, 0.03, 0.04), smoothstep(0.65, 0.85, cPart.w))
+    let col = shell
+    col = mix(col, eye, isEye)
+    col = mix(col, claw, isClaw)
+    col = mix(col, leg, isLeg)
     return col
   })(), vec3(0.5))
-
   mat.roughnessNode = skipInNormalsPrePass(Fn(() => {
-    const pupilMask = smoothstep(0.65, 0.85, cPart.w)
-    let r = mix(float(0.28), mix(float(0.36), float(0.08), pupilMask), isEye)
-    r = mix(r, float(0.22), isClaw)
-    r = mix(r, float(0.44), isLeg)
-    r = mix(r, float(0.94), isSand)
+    let r = mix(float(0.34), float(0.55), float(1).sub(smoothstep(-0.7, 0.0, cPart.z)).mul(isShell))
+    r = mix(r, mix(float(0.4), float(0.07), smoothstep(0.65, 0.85, cPart.w)), isEye)
+    r = mix(r, float(0.3), isClaw)
+    r = mix(r, float(0.52), isLeg)
     return r
-  })(), float(0.6))
+  })(), float(0.5))
 
-  // Subtle bioluminescent eye glint & carapace Fresnel sparkle so crabs read cleanly at dusk/night.
-  const ndotv = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
-  const fresnel = pow(max(float(1).sub(ndotv), float(1e-5)), float(3))
+  // Light at night, in the bioluminescent language of the world's living things (bioGlow.ts): faint by
+  // day, alive from dusk. The eyes are the crab's lamp; a thin seam round the shell's rim breathes with
+  // them. Each crab's glow (vCrabLife.x) is worked out on the CPU from its own tempo, what it is doing
+  // and the dance's beat. Under the sand the seam goes out; the eyes keep their light while they peek.
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
-    const dCam = positionWorld.sub(cameraPosition)
-    const nearFade = float(1).sub(smoothstep(45, 95, dCam.length()))
-    const eyeSparkle = isEye.mul(smoothstep(0.65, 0.85, cPart.w)).mul(fresnel.mul(0.9).add(0.28))
-    const shellRim = isCrab.mul(float(1).sub(isEye)).mul(fresnel).mul(0.12)
-    return instCol.mul(eyeSparkle.add(shellRim)).mul(nearFade)
+    const glow = vLook.x, burrow = vLook.y, peek = vLook.z
+    const light = mix(vec3(CRAB_LIGHT.r, CRAB_LIGHT.g, CRAB_LIGHT.b), base, 0.15)
+    // A thin line of light round the shell's rim, just above its widest point.
+    const seam = float(1).sub(smoothstep(0.0, 0.07, abs(cPart.z.sub(0.06)))).mul(isShell)
+    // The eye is a soft orb: brightest where it faces the camera, dimmer toward its rim, never a flat disc.
+    const facing = viewNormal.z.clamp(0, 1)
+    const orb = facing.mul(facing).mul(0.75).add(0.25)
+    const eyes = isBall.mul(float(1).sub(burrow).max(peek)).mul(orb)
+    // Night alone (no extra bloom gain): a little light goes a long way in the dark.
+    const night = nightVisNode
+    // A glint of the light even by day in the eyes, so a crab looks back at you.
+    const day = isBall.mul(orb).mul(0.03)
+    return light.mul(eyes.mul(0.42).add(seam.mul(float(1).sub(burrow)).mul(0.16)).mul(glow).mul(night).mul(glowScale).add(day))
   })(), vec3(0))
 
   applyCurve(mat)
-  return { material: mat, shoreSandColor }
+  return { material: mat, palette }
 }
 
 export interface SpaceCrabsTerrain {
@@ -883,11 +868,11 @@ export interface SpaceCrabsTerrain {
   readonly size?: number
   heightAt(x: number, z: number): number
   normalAt?(x: number, z: number, out?: THREE.Vector3): THREE.Vector3
-  onRegenerate?(listener: () => void): () => void
+  onRegenerate?(cb: () => void): () => void
 }
 
 export interface SpaceCrabsLaserSource {
-  forEachActiveShot(fn: (x: number, y: number, z: number, vx: number, vy: number, vz: number) => void): void
+  forEachActiveShot(visit: (x: number, y: number, z: number, vx: number, vy: number, vz: number) => void): void
 }
 
 export interface SpaceCrabsHooks {
@@ -895,31 +880,36 @@ export interface SpaceCrabsHooks {
   fillVehicles(out: CrabVehicleThreat[]): void
   /** Optional read-only laser source (`Lasers`) so active tag/thunder beams make crabs burrow instantly. */
   lasers?(): SpaceCrabsLaserSource | undefined
+  /**
+   * The room's clock in seconds, once synced (`Network.onRoomClock`), so every player sees the same
+   * walks and dances. Undefined until then and in single player: the crabs run on their own time.
+   */
+  roomTime?(): number | undefined
 }
 
 const QUALITY_CAPS: readonly number[] = [0, 24, 24, 48, 48, 48]
+/** Burrow marks kept at once per quality level. */
+const MARK_CAPS: readonly number[] = [0, 6, 8, 12, 16, 16]
+
+type CrabBatch = THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshStandardNodeMaterial>
 
 /**
- * Single-draw instanced Space Crabs world system (#707).
- * Zero Rapier colliders, zero per-frame allocations, seamless toroidal tile wrapping.
+ * Single-material instanced beach crabs (#707): two draws (near and far shapes), no colliders and
+ * no allocation per frame. Seamless across the world's wrap.
  */
 export class SpaceCrabs implements System {
-  private readonly geometry: THREE.BufferGeometry
   private readonly material: THREE.MeshStandardNodeMaterial
-  private readonly shoreSandColor: { value: THREE.Color }
-  private readonly stateArray = new Float32Array(MAX_SPACE_CRABS * 4)
-  private readonly stateAttr: THREE.InstancedBufferAttribute
-  private readonly mesh: THREE.InstancedMesh
-  private readonly unregisterPrepassSkip: () => void
+  private readonly palette: THREE.Vector3[]
+  private readonly near: CrabBatch
+  private readonly far: CrabBatch
+  private readonly marks = new ScorchMarks({ dark: worldCrabBurrowMark, name: 'crab burrow' })
+  private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
-  private readonly dummyPos = new THREE.Vector3()
-  private readonly dummyQuat = new THREE.Quaternion()
-  private readonly dummyScale = new THREE.Vector3()
-  private readonly dummyMat = new THREE.Matrix4()
-  private readonly dummyUp = new THREE.Vector3(0, 1, 0)
-  private readonly dummyCol = new THREE.Color()
   private readonly dummyNormal = new THREE.Vector3()
+  private readonly markAt = new THREE.Vector3()
+  private readonly markNormal = new THREE.Vector3()
+  private readonly black = new THREE.Color(0, 0, 0)
   private readonly vehicleThreats: CrabVehicleThreat[] = []
   private readonly laserThreats: CrabLaserThreat[] = []
   private readonly laserPool: CrabLaserThreat[] = []
@@ -936,34 +926,43 @@ export class SpaceCrabs implements System {
     this.laserThreats.push(slot)
   }
   private readonly groundQuery: CrabGroundQuery
+  private readonly plan: CrabPlanPoint = { x: 0, z: 0, vx: 0, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
+  private readonly dancer: CrabPlanPoint = { x: 0, z: 0, vx: 0, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
   private agents: SpaceCrabAgent[] = []
+  private memberSeeds: number[][] = []
+  /** Each colony's dance floor for the current window. */
+  private floors: ({ window: number; ok: boolean; x: number; z: number } | undefined)[] = []
+  private colonies: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   private builtSeaKind = -1
   private builtEnabled = -1
+  /** The crabs' own time, used until the room's clock is shared, and the burrow marks' clock. */
+  private ownTime = 0
 
   constructor(
     private readonly game: Game,
     private readonly terrain: SpaceCrabsTerrain,
     private readonly hooks: SpaceCrabsHooks,
   ) {
-    this.geometry = buildSpaceCrabGeometry()
-    this.stateAttr = new THREE.InstancedBufferAttribute(this.stateArray, 4)
-    this.stateAttr.setUsage(THREE.StreamDrawUsage)
-    this.geometry.setAttribute('crabState', this.stateAttr)
-
-    const matBundle = createSpaceCrabMaterial()
-    this.material = matBundle.material
-    this.shoreSandColor = matBundle.shoreSandColor
-
-    this.mesh = new THREE.InstancedMesh(this.geometry, this.material, MAX_SPACE_CRABS)
-    this.mesh.name = 'space-crabs'
-    this.mesh.count = 0
-    this.mesh.castShadow = resolvedQualityProfile() !== 'mobile'
-    this.mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
-    this.mesh.frustumCulled = false
-    for (let i = 0; i < MAX_SPACE_CRABS; i++) this.mesh.setColorAt(i, this.dummyCol.setRGB(1, 0.5, 0.4))
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
-    game.scene.add(this.mesh)
-    this.unregisterPrepassSkip = registerPrePassSkip(game.scene, this.mesh)
+    const bundle = createSpaceCrabMaterial()
+    this.material = bundle.material
+    this.palette = bundle.palette
+    const mobile = resolvedQualityProfile() === 'mobile'
+    const batch = (detail: CrabDetail, name: string): CrabBatch => {
+      const mesh = new THREE.Mesh(buildSpaceCrabGeometry(detail), this.material) as CrabBatch
+      mesh.name = name
+      // Placed by the shader anywhere round the camera: no fixed box to cull by.
+      mesh.frustumCulled = false
+      mesh.matrixAutoUpdate = false
+      mesh.castShadow = !mobile
+      mesh.receiveShadow = !mobile
+      mesh.visible = false
+      game.scene.add(mesh)
+      this.unregisterPrepassSkip.push(registerPrePassSkip(game.scene, mesh))
+      return mesh
+    }
+    this.near = batch(CRAB_NEAR, 'space-crabs')
+    this.far = batch(CRAB_FAR, 'space-crabs-far')
+    game.scene.add(this.marks.mesh, this.marks.beyond)
 
     this.groundQuery = {
       size: terrain.data?.size ?? terrain.size ?? 2048,
@@ -983,6 +982,11 @@ export class SpaceCrabs implements System {
     return this.agents
   }
 
+  /** The two crab draws, near shape and far (for diagnostics and tests). */
+  get meshes(): readonly CrabBatch[] {
+    return [this.near, this.far]
+  }
+
   rebuild(): void {
     const data = this.terrain.data
     const sea = seaLevel()
@@ -990,23 +994,73 @@ export class SpaceCrabs implements System {
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
     this.builtSeaKind = seaKind
     this.builtEnabled = enabled
+    this.near.geometry.instanceCount = 0
+    this.far.geometry.instanceCount = 0
     if (!data || !enabled) {
       this.agents = []
-      this.mesh.count = 0
-      this.mesh.visible = false
+      this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
+      this.near.visible = this.far.visible = false
       return
     }
     this.groundQuery.size = data.size
-    const pal = paletteFor(data.settings.look)
-    this.shoreSandColor.value.setHex(pal.shore)
-    const seeds = buildSpaceCrabLayout(data, sea, seaKind, MAX_SPACE_CRABS)
-    this.agents = createSpaceCrabAgents(seeds, data.settings.look)
-    this.mesh.count = 0
-    this.mesh.visible = this.agents.length > 0
+    const look = data.settings.look
+    const pal = CRAB_BIOME_PALETTES[look] ?? DEFAULT_CRAB_PALETTE
+    // The colour the owner was shown and liked ("super cute") was the palette's linear colour squared: the
+    // first material applied it twice by accident. Kept on purpose, applied once.
+    for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r * c.r, c.g * c.g, c.b * c.b) }
+    this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS)
+    this.agents = createSpaceCrabAgents(this.colonies.seeds, look)
+    // Each colony's members' seeds in member order, for the dance floor.
+    this.memberSeeds = this.colonies.members.map(() => [])
+    for (const sd of this.colonies.seeds) if (sd.colony != null && sd.colony >= 0) this.memberSeeds[sd.colony][sd.member ?? 0] = sd.seed
+    this.floors = []
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    yield this.mesh
+    yield this.near
+    yield this.far
+  }
+
+  /** Where a crab means to be now: its walk, and its colony's dance when one is on (eased). */
+  private planFor(a: SpaceCrabAgent, t: number): CrabPlanPoint | null {
+    const c = a.colony
+    if (c < 0 || c >= this.colonies.routes.length) return null
+    const route = this.colonies.routes[c], p = this.plan
+    walkPlan(route, a.seed, a.member, t, p)
+    const members = this.colonies.members[c]
+    const dance = danceAt(this.colonies.colonySeeds[c], members, t)
+    // The floor: the middle of the members as the window opened, if they were all close enough to gather.
+    const window = Math.floor(t / DANCE_WINDOW_S)
+    let floor = this.floors[c]
+    if (dance && (!floor || floor.window !== window)) {
+      floor = { window, ok: false, x: 0, z: 0 }
+      floor.ok = danceFloor(route, this.memberSeeds[c], t, floor)
+      this.floors[c] = floor
+    }
+    if (dance && dance.share > 0 && floor?.ok) {
+      const h = route.home, n = route.xs.length
+      const i0 = Math.max(0, h - 1), i1 = Math.min(n - 1, h + 1)
+      let tx = route.xs[i1] - route.xs[i0], tz = route.zs[i1] - route.zs[i0]
+      const tl = Math.hypot(tx, tz) || 1
+      tx /= tl; tz /= tl
+      const d = this.dancer
+      dancePose(dance.figure, a.member, members, dance.into, floor.x, floor.z, tx, tz, route.seaX[h], route.seaZ[h], d)
+      const s = dance.share
+      p.x += (d.x - p.x) * s; p.z += (d.z - p.z) * s
+      p.vx += (d.vx - p.vx) * s; p.vz += (d.vz - p.vz) * s
+      p.dance = s; p.figure = d.figure; p.beat = d.beat; p.danceYaw = d.danceYaw
+    }
+    return p
+  }
+
+  /** A crab's light this frame, 0..1: its own slow breath, quicker when alarmed, on the beat in a dance. */
+  private glowFor(a: SpaceCrabAgent, t: number, plan: CrabPlanPoint | null): number {
+    const own = (a.seed >>> 3) % 1000 / 1000
+    const breath = 0.5 + 0.5 * Math.sin(t * (0.55 + own * 0.5) + own * 40)
+    let g = 0.35 + 0.45 * breath * breath
+    if (a.state === CRAB_FEISTY || a.state === CRAB_FLEE) g = 0.75 + 0.25 * Math.sin(t * 9 + own * 13)
+    if (plan && plan.dance > 0.01) g += (0.35 + 0.65 * (1 - plan.beat) * (1 - plan.beat) - g) * plan.dance
+    return Math.max(0, Math.min(1, g))
   }
 
   update(dt: number): void {
@@ -1014,17 +1068,25 @@ export class SpaceCrabs implements System {
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
     if (seaKind !== this.builtSeaKind || enabled !== this.builtEnabled) this.rebuild()
 
-    const cap = QUALITY_CAPS[levelNumber(qualityLevel.value)] ?? 0
+    const level = levelNumber(qualityLevel.value)
+    const cap = QUALITY_CAPS[level] ?? 0
+    this.ownTime += Math.max(0, Math.min(0.25, dt))
+    this.marks.limit = MARK_CAPS[level] ?? 0
+    this.marks.update(this.ownTime)
     if (!enabled || cap <= 0 || this.agents.length === 0 || seaFrozen()) {
-      this.mesh.count = 0
-      this.mesh.visible = false
+      this.near.geometry.instanceCount = 0
+      this.far.geometry.instanceCount = 0
+      this.near.visible = this.far.visible = false
+      for (const a of this.agents) a.live = false
       return
     }
 
+    const t = this.hooks.roomTime?.() ?? this.ownTime
     const cam = this.game.camera.position
     const sea = seaLevel()
     const size = this.groundQuery.size
     const drawDistSq = CRAB_DRAW_DIST * CRAB_DRAW_DIST
+    const farSq = CRAB_FAR_FROM * CRAB_FAR_FROM
 
     // Collect vehicles and active lasers once per frame (zero allocations via reused pools).
     this.vehicleThreats.length = 0
@@ -1033,49 +1095,77 @@ export class SpaceCrabs implements System {
     const laserSrc = this.hooks.lasers?.()
     if (laserSrc) laserSrc.forEachActiveShot(this.pushLaser)
 
-    let drawn = 0
-    for (let i = 0; i < this.agents.length && drawn < cap; i++) {
+    const nearAt = this.near.geometry.getAttribute('crabAt').array as Float32Array
+    const nearState = this.near.geometry.getAttribute('crabState').array as Float32Array
+    const nearLook = this.near.geometry.getAttribute('crabLook').array as Float32Array
+    const farAt = this.far.geometry.getAttribute('crabAt').array as Float32Array
+    const farState = this.far.geometry.getAttribute('crabState').array as Float32Array
+    const farLook = this.far.geometry.getAttribute('crabLook').array as Float32Array
+    let nNear = 0, nFar = 0
+    for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i]
       const wx = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
       const wz = size > 0 ? nearestImage(a.z, cam.z, size) : a.z
       const dx = wx - cam.x
       const dz = wz - cam.z
-      if (dx * dx + dz * dz > drawDistSq) continue
+      const d2 = dx * dx + dz * dz
+      if (d2 > drawDistSq || nNear + nFar >= cap) { a.live = false; continue }
 
-      stepSpaceCrabAgent(a, dt, sea, this.groundQuery, this.vehicleThreats, this.laserThreats)
+      const plan = this.planFor(a, t)
+      // A crab coming into range is already where its plan has it, unless it is hiding or busy.
+      if (!a.live && plan && a.state === CRAB_FORAGE && a.burrowProgress === 0) {
+        a.x = size > 0 ? wrapCoord(plan.x, size) : plan.x
+        a.z = size > 0 ? wrapCoord(plan.z, size) : plan.z
+        a.y = this.groundQuery.heightAt(a.x, a.z)
+      }
+      a.live = true
+      stepSpaceCrabAgent(a, dt, sea, this.groundQuery, this.vehicleThreats, this.laserThreats, plan)
 
       const drawX = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
       const drawZ = size > 0 ? nearestImage(a.z, cam.z, size) : a.z
-      this.dummyPos.set(drawX, a.y, drawZ)
-      this.dummyQuat.setFromAxisAngle(this.dummyUp, a.yaw)
-      this.dummyScale.setScalar(a.scale)
-      this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale)
-      this.mesh.setMatrixAt(drawn, this.dummyMat)
-      this.mesh.setColorAt(drawn, this.dummyCol.setRGB(a.r, a.g, a.b))
-      const o = drawn * 4
-      this.stateArray[o] = a.scuttlePhase
-      this.stateArray[o + 1] = a.feistyAmount
-      this.stateArray[o + 2] = a.burrowProgress
-      this.stateArray[o + 3] = a.peekAmount
-      drawn++
+      // The burrow's mark, once per dive, as the crab goes under: a shaded dent in the sand.
+      if (a.burrowProgress > 0.5 && !a.marked) {
+        a.marked = true
+        if (this.marks.limit > 0) {
+          this.markAt.set(drawX, a.y, drawZ)
+          if (this.terrain.normalAt) this.terrain.normalAt(a.x, a.z, this.markNormal)
+          else this.markNormal.set(0, 1, 0)
+          this.marks.emit(this.markAt, this.markNormal, CRAB_MARK_SIZE * a.scale, CRAB_MARK_LIFE_S, this.black, 1, (a.seed >>> 7) % 997 / 997)
+        }
+      } else if (a.burrowProgress === 0) a.marked = false
+
+      const farShape = (drawX - cam.x) ** 2 + (drawZ - cam.z) ** 2 > farSq
+      const at = farShape ? farAt : nearAt, st = farShape ? farState : nearState, lk = farShape ? farLook : nearLook
+      const o = (farShape ? nFar++ : nNear++) * 4
+      at[o] = drawX; at[o + 1] = a.y; at[o + 2] = drawZ; at[o + 3] = a.yaw
+      st[o] = a.scuttlePhase; st[o + 1] = a.feistyAmount; st[o + 2] = a.burrowProgress; st[o + 3] = a.peekAmount
+      lk[o] = a.hueIndex; lk[o + 1] = a.tint; lk[o + 2] = this.glowFor(a, t, plan); lk[o + 3] = a.scale
     }
 
-    this.mesh.count = drawn
-    this.mesh.visible = drawn > 0
-    if (drawn > 0) {
-      this.mesh.instanceMatrix.needsUpdate = true
-      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
-      this.stateAttr.needsUpdate = true
+    for (const [mesh, count] of [[this.near, nNear], [this.far, nFar]] as const) {
+      const g = mesh.geometry
+      g.instanceCount = count
+      mesh.visible = count > 0
+      if (count > 0) {
+        for (const name of ['crabAt', 'crabState', 'crabLook']) {
+          const attr = g.getAttribute(name) as THREE.InstancedBufferAttribute
+          attr.clearUpdateRanges()
+          attr.addUpdateRange(0, count * 4)
+          attr.needsUpdate = true
+        }
+      }
     }
   }
 
   dispose(): void {
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
-    this.unregisterPrepassSkip()
-    this.game.scene.remove(this.mesh)
-    this.mesh.dispose()
-    this.geometry.dispose()
+    for (const u of this.unregisterPrepassSkip) u()
+    for (const mesh of [this.near, this.far]) {
+      this.game.scene.remove(mesh)
+      mesh.geometry.dispose()
+    }
+    this.marks.dispose()
     this.material.dispose()
   }
 }

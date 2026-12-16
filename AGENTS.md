@@ -525,6 +525,18 @@ Set by the owner on 3 December 2026:
 - Fire, lava surface, heat shimmer, smoke, cockpit geometry, and major visual FX reworks must follow the volumetric soft-wisp rules and cutout bans in `docs/ART-STYLE.md` Section 7 and ship 3 visual previews (`publish_preview` with `variantSet`) for owner sign-off before merging.
 
 
+## Creature and character standard: the mantas are the bar
+
+Set by the owner on 15 December 2026, reviewing the first beach crabs (`#707`): "Our art style is whimsical, photorealistic, performant on low-end hardware and artistic as we possibly can given these constraints." "Our mantas are the gold standard. They're absolutely gorgeous. These crabs do not currently live up to that standard." He asked for the standard to be written into the documentation, the agent instructions and the skills, so that future creatures and characters are consistent.
+
+The standard is `docs/ART-STYLE.md`, section 4, "The creature and character standard", mirrored in the `mira-art-style` skill. Every creature or character meets it before it is accepted:
+
+- **Smooth form** at a modest triangle count: no flat facets, with a discrete far shape when the creature is seen in numbers.
+- **Place and colour it yourself.** On a three `InstancedMesh`, displacement from `positionLocal` works on world coordinates, and a colour node that reads `instanceColor` is multiplied by it again. Both faults reached beta in the first crabs.
+- **Light in the world's bioluminescent language:** one light per kind, alive at night, each creature's own tempo.
+- **Motion with variety and intent,** the same for every player in a room, and never harmed by anything a player does.
+- **Shown before acceptance:** eye-level frames by day, at dusk and at night, at desktop and phone size; a clip of each behaviour; a frame beside a manta under the same light; counts and frame cost.
+
 ## Filming principle: vehicles are already living in the scene
 
 Set by the owner on 11 December 2026, after telling the weekly video's agents several times: "when
