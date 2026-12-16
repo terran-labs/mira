@@ -16,6 +16,8 @@ import { applyFireBlend, dustSprite } from '../../src/vehicles/effects/sprites'
 import { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
+import { DETAIL_HYSTERESIS, detailDistances, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
+import { roleOf, showroomSourcesOf } from '../../src/vehicles/skins/showroom'
 import { heightFog, leanAirTransmittance, shortFxAirTransmittance, weatherFog } from '../../src/world/weather/fog'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { HORIZON_BALANCED_A, horizonBlendWeight } from '../../src/world/weather/horizonBlend'
@@ -224,16 +226,33 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
   })
 
   it('transmits near and far Buggy bodies, pooled smoke, and additive vehicle trails through shared air', async () => {
+    const detailCallbacks = new Set<VehicleDetail>()
+    const owner = new T.Group()
+    owner.userData.registerVehicleDetail = (callback: VehicleDetail) => {
+      detailCallbacks.add(callback)
+      return () => detailCallbacks.delete(callback)
+    }
     const buggy = new MiraBuggySkin()
+    owner.add(buggy.object)
     const smoke = new ParticleBatch(4, dustSprite)
     const trail = new RibbonBatch(4, undefined, true, 1, { facing: true, keepLive: true })
     try {
       await buggy.ready
-      const near = buggy.object.getObjectByName('Merged static surfaces')
-      const far = buggy.object.getObjectByName('Box arm silhouette')?.getObjectByName('Merged static surfaces')
-      if (!(near instanceof T.Mesh) || !(far instanceof T.Mesh) || near === far) {
-        throw new Error('Expected separate near and far Buggy body draws')
+      const paintedBodyAt = (distance: number, label: string): T.Mesh => {
+        for (const callback of detailCallbacks) callback(distance, true, 2)
+        const bodies: T.Mesh[] = []
+        buggy.object.traverseVisible(object => {
+          if (object instanceof T.Mesh && showroomSourcesOf(object)?.some(source => roleOf(source) === 'paint')) {
+            bodies.push(object)
+          }
+        })
+        expect(bodies, label).toHaveLength(1)
+        return bodies[0]!
       }
+      const near = paintedBodyAt(0, 'near painted Buggy body')
+      const far = paintedBodyAt(detailDistances().far * (1 + DETAIL_HYSTERESIS) + 1, 'far painted Buggy body')
+      expect(far).not.toBe(near)
+      expect(far.geometry).not.toBe(near.geometry)
       const draws = {
         'near Buggy': near, 'far Buggy': far, 'pooled smoke': smoke.mesh, 'additive trail': trail.mesh,
       }
