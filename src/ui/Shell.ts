@@ -3610,6 +3610,7 @@ export class Shell implements System {
       nav.append(enter)
       nav.hidden = false
     }
+    const coarsePointer = matchMedia('(pointer: coarse)')
     const controls = [this.lobbySettings.dock, this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
@@ -3622,7 +3623,8 @@ export class Shell implements System {
         measureFrame = 0
         const layer = labels.getBoundingClientRect()
         if (!layer.width || !layer.height) { space = undefined; return }
-        const compactLandscape = this.mqShortLandscape.matches && layer.width <= 900
+        const compactLandscape = this.mqShortLandscape.matches && (layer.width <= 900 ||
+          banner.open && layer.width <= 1024 && coarsePointer.matches)
         if (compactLandscape) {
           const clearTop = Math.max(safeTop() + 10, this.updateBand())
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
@@ -3884,7 +3886,6 @@ export class Shell implements System {
       if (focusedKey || pointingSun) updateRing()
     }
     // Hover previews the planet. Selection holds the same card open with entry controls.
-    const coarsePointer = matchMedia('(pointer: coarse)')
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
     let lobbyDock: HTMLElement | null = null
     let lobbyVersionDock: HTMLElement | null = null
@@ -4018,8 +4019,9 @@ export class Shell implements System {
       // Compact landscape already reserves space for the notice in its sky column.
       // Wider windows keep the short landscape inset around the ordinary centered scene.
       frame: () => {
+        if (!this.mqShortLandscape.matches) return undefined
         const frame = this.galaxyFrame
-        if (!frame || innerWidth <= 900) return frame
+        if (!frame || landscapeSkyWidth !== undefined) return frame
         const inset = Math.min(0.3, this.updateBand() / Math.max(1, innerHeight))
         return inset > 0 ? [frame[0], frame[1] - inset / 2, frame[2] * (1 - inset)] as const : frame
       },

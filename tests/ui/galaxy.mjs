@@ -275,6 +275,57 @@ async function verifyPublicBiomeEntry() {
   } finally { await context.close() }
 }
 
+async function verifyLandscapeBiomeRail() {
+  for (const viewport of [{ width: 625, height: 289 }, { width: 932, height: 430 }]) {
+    const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+    try {
+      const page = await context.newPage()
+      await page.route('**/presence', route => route.fulfill({ json: {
+        version: 1, generatedAt: Date.now(), ttlMs: 90_000, byRecipe: [], population: { online: 3, today: 4 },
+      } }))
+      await page.goto(base)
+      await ready(page)
+      const panel = page.locator('.biome-banner')
+      const dock = page.locator('.galaxy-ui > .lobby-gear-dock')
+      const notice = page.locator('.galaxy-ui > .update-banner')
+      const totals = page.locator('.galaxy-totals-footer')
+      await dock.waitFor({ state: 'visible' })
+      await page.evaluate(async () => {
+        const { shell } = window.mira
+        shell.lobbyTotals.setPopulation({ online: 1, today: 2 })
+        shell.galaxy.activate('alpine')
+        await shell.updateNotice.show('')
+        shell.lobbyTotals.setPopulation({ online: 3, today: 4 })
+      })
+      await panel.waitFor({ state: 'visible' })
+      for (const control of [dock, totals, notice]) await control.waitFor({ state: 'hidden' })
+      const state = await page.evaluate(() => {
+        const { shell } = window.mira
+        const box = shell.biomeBanner.element.getBoundingClientRect()
+        return { noticePending: !shell.updateNotice.banner.hidden, inset: shell.updateBand(),
+          top: box.top, bottom: innerHeight - box.bottom }
+      })
+      assert.equal(state.noticePending, true, 'a notice arriving during selection stays pending')
+      assert.equal(state.inset, 0, 'the hidden notice is outside the sky framing')
+      assert.ok(state.top <= 12 && state.bottom <= 12, 'the card uses the safe rail height')
+      await page.setViewportSize({ width: viewport.height, height: viewport.width })
+      await notice.waitFor({ state: 'visible' })
+      await totals.waitFor({ state: 'visible' })
+      assert.match(await totals.textContent(), /3 players online/)
+      assert.match(await totals.textContent(), /4 players today/)
+      await page.setViewportSize(viewport)
+      await notice.waitFor({ state: 'hidden' })
+      await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'hidden' })
+      await notice.waitFor({ state: 'visible' })
+      await dock.waitFor({ state: 'visible' })
+      await totals.waitFor({ state: 'visible' })
+    } finally {
+      await context.close()
+    }
+  }
+}
+
 try {
   for (const view of views) {
     const context = await browser.newContext(view), page = await context.newPage()
@@ -531,6 +582,7 @@ try {
     await page.close()
   }
   await verifyPublicBiomeEntry()
+  await verifyLandscapeBiomeRail()
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
   // as a row of buttons and still opens the planet card.
   const flat = await browser.newPage({ viewport: { width: 390, height: 844 } })

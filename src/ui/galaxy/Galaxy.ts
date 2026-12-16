@@ -175,7 +175,8 @@ export function lobbyBannerFrame(
   frame: Readonly<Vec>, width: number, height: number, top: number, bannerTop: number | undefined,
   sunSlope: number, above: number, below: number, markHalf: number, globeRadius: number,
 ): { frame: Readonly<Vec>; compression: number } {
-  if (bannerTop === undefined || (!(width <= 650 && height > width) && !shortLobbyLandscape(width, height))) return { frame, compression: 1 }
+  const landscapeRail = width > height && height <= 480 && width <= 1024
+  if (bannerTop === undefined || (!(width <= 650 && height > width) && !landscapeRail)) return { frame, compression: 1 }
   const pad = 6
   const scale = frame[2]
   const bottom = bannerTop - pad
@@ -2541,7 +2542,9 @@ export class Galaxy {
     const places = this.places(time), worlds = this.options.worlds
     const liveView = this.camera(places)
     const bannerTop = this.options.bannerTop?.()
-    const compactLandscape = shortLobbyLandscape(this.hostWidth, this.hostHeight)
+    const landscapeSky = this.options.landscapeSkyWidth?.()
+    const compactLandscape = shortLobbyLandscape(this.hostWidth, this.hostHeight) ||
+      (landscapeSky !== undefined && this.hostWidth > this.hostHeight && this.hostWidth <= 1024 && this.hostHeight <= 480)
     const landscapeOverview = compactLandscape && !behindVeil && !this.opening && !this.editing &&
       this.chosen < 0 && !this.flight && !this.diving
     const lensGoal = landscapeOverview ? 1 : 0
@@ -2556,8 +2559,9 @@ export class Galaxy {
       fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
     const sunSlope = -dot(view.eye, view.up) / sunDepth
-    // Reserve the ordinary update-notice height in the short sky before the notice appears.
-    const fitTop = compactLandscape ? Math.max(72, usableTop) : usableTop
+    // The closed sky can reserve the notice band. When the landscape rail is open,
+    // the notice is out of layout and the fit starts at the actual usable top.
+    const fitTop = compactLandscape && this.selectedBiome === undefined ? Math.max(72, usableTop) : usableTop
     const portrait = fitBanner ? this.frameForBanner(frame, places, view, fitTop, fitBottom, sunSlope) : undefined
     const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
     const compressionGoal = portrait?.compression ?? 1
@@ -2566,7 +2570,7 @@ export class Galaxy {
     const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
-    const skyWidth = fitBanner && compactLandscape ? this.options.landscapeSkyWidth?.() : undefined
+    const skyWidth = fitBanner && compactLandscape ? landscapeSky : undefined
     const sunSlopeX = -dot(view.eye, view.right) / sunDepth
     let horizontalCompression = 1
     if (skyWidth !== undefined) {

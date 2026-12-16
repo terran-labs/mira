@@ -92,29 +92,18 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
 }
 
 
-@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
+  (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
   .mira-shell .biome-banner.modal-card:not([hidden]) {
-    inset: var(--lobby-compact-clear-top, max(10px, env(safe-area-inset-top))) max(10px, env(safe-area-inset-right))
-      calc(var(--lobby-phone-footer-bottom) + 52px) auto;
+    inset: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom)) auto;
     width: clamp(220px, 44vw, 360px);
     max-height: none;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(36px, 1fr) auto;
-    gap: 6px;
-    padding: 10px 12px;
-  }
-  .biome-banner-facts { min-height: 0; overflow-y: auto; }
-  .biome-banner-facts h2 { padding-inline-end: 44px; }
-  .biome-banner-worlds { padding: 0; border: 0; }
-  .biome-banner-scroll { max-height: min(102px, 27dvh); }
-}
-
-
-@media (orientation: landscape) and (max-height: 320px) and (max-width: 900px) {
-  .mira-shell .biome-banner.modal-card:not([hidden]) {
     grid-template-columns: minmax(0, 1fr) 48px;
     grid-template-rows: max-content max-content;
     align-content: start;
+    gap: 6px;
+    padding: 10px 12px;
     overflow-y: auto;
   }
   .biome-banner > .card-close {
@@ -125,6 +114,6 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
   }
   .biome-banner-facts { grid-area: 1 / 1; max-height: none; overflow: visible; }
   .biome-banner-facts h2 { padding-inline-end: 0; }
-  .biome-banner-worlds { grid-area: 2 / 1; }
+  .biome-banner-worlds { grid-area: 2 / 1; padding: 0; border: 0; }
   .biome-banner-scroll { max-height: none; overflow: visible; }
 }

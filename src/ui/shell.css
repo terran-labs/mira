@@ -681,10 +681,15 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
   .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
 }
 
-@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
+  (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
   .galaxy-open .shell-logo {
     left: 50%;
-    translate: calc(var(--lobby-landscape-sky-x, 27vw) - 50vw - 50%) -50%;
+    translate: calc(var(--lobby-landscape-sky-x, 50vw) - 50vw - 50%) -50%;
+  }
+  /* The underlying controls keep their current state while the world card owns the rail. */
+  .mira-shell.galaxy-open.biome-banner-open .galaxy-ui > :is(.galaxy-totals-footer, .lobby-gear-dock, .update-banner) {
+    display: none;
   }
 }
 
