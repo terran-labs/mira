@@ -19,6 +19,7 @@ it('ignores the selector used to locate a setting', () => {
 })
 
 class SpotlightElement extends EventTarget {
+  dataset: Record<string, string> = {}
   value = ''
   open = false
   hidden = false
@@ -28,6 +29,9 @@ class SpotlightElement extends EventTarget {
   setAttribute() {}
   removeAttribute() {}
   remove() {}
+  replaceWith = vi.fn()
+  matches() { return false }
+  querySelectorAll() { return this.children.filter(child => 'directory' in child.dataset) }
   showModal() { this.open = true }
   close() { this.open = false }
   append(...children: SpotlightElement[]) { this.children.push(...children) }
@@ -42,19 +46,45 @@ class SpotlightElement extends EventTarget {
 
 function openSpotlight() {
   const dialog = new SpotlightElement(), opener = new SpotlightElement()
-  vi.stubGlobal('document', { createElement: (tag: string) => tag === 'dialog' ? dialog : new SpotlightElement() })
+  const control = new SpotlightElement(), slot = new SpotlightElement()
+  vi.stubGlobal('document', {
+    createElement: (tag: string) => tag === 'dialog' ? dialog : new SpotlightElement(),
+    createComment: () => slot,
+  })
   const abort = new AbortController(), closed = vi.fn()
   const spotlight = new LobbySpotlight(new SpotlightElement() as unknown as HTMLElement, abort.signal, {
-    settings: () => [{ kind: 'setting', id: 'fps', label: 'Frame rate cap', detail: 'Graphics', activate: vi.fn() }],
+    settings: () => [{ kind: 'setting', id: 'fps', label: 'Frame rate cap', detail: 'Graphics',
+      control: control as unknown as HTMLElement, activate: control.focus }],
     savedWorlds: () => [],
     publicResults: async () => [],
     closed,
   })
   spotlight.show(opener as unknown as HTMLElement)
-  return { spotlight, dialog, opener, input: dialog.querySelector('input'), abort, closed }
+  return { spotlight, dialog, opener, input: dialog.querySelector('input'), abort, closed, control, slot }
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps the active editor in place when directory results arrive and returns it on close', async () => {
+  vi.useFakeTimers()
+  const f = openSpotlight()
+  try {
+    f.input.value = 'frame rate'
+    f.input.dispatchEvent(new Event('input'))
+    expect(f.control.replaceWith).toHaveBeenCalledWith(f.slot)
+    f.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }))
+    expect(f.control.focus).toHaveBeenCalledOnce()
+    await vi.runAllTimersAsync()
+    expect(f.spotlight.open).toBe(true)
+    expect(f.slot.replaceWith).not.toHaveBeenCalled()
+    expect(f.control.replaceWith).toHaveBeenCalledOnce()
+    f.spotlight.close()
+    expect(f.slot.replaceWith).toHaveBeenCalledWith(f.control)
+  } finally {
+    f.abort.abort()
+    vi.useRealTimers()
+  }
+})
 
 it.each(['', 'frame rate'])('closes Spotlight and restores focus on the first Escape (%s)', query => {
   const f = openSpotlight()
