@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { RECIPE_IDS, biomeName } from '../../shared/recipes'
 import { paintPlanetMap, planetCard, settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS, planetName } from '../../src/world/planets'
 import { SEA_ICE, paletteFor } from '../../src/world/terrain/palettes'
@@ -84,9 +85,17 @@ describe('planet maps', () => {
     expect(ms).toBeLessThan(15000)
   })
 
-  it('builds a lobby card', () => {
-    const card = planetCard('volcanic', 4821)
-    expect(card).toMatchObject({ id: 'volcanic', label: 'Volcanic', name: planetName(4821), seed: 4821, sea: 'lava' })
-    expect(planetCard('desert', 3).sea).toBe('water')
+  it.each([
+    ['volcanic', 4821, 'lava'],
+    ['archipelago', 4821, 'water'],
+    ['desert', 3, 'water'],
+  ] as const)('builds a %s lobby card with its public biome name', (id, seed, sea) => {
+    expect(planetCard(id, seed)).toMatchObject({
+      id,
+      label: biomeName(RECIPE_IDS.indexOf(id)),
+      name: planetName(seed),
+      seed,
+      sea,
+    })
   })
 })
