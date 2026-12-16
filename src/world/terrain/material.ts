@@ -12,7 +12,7 @@ import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
@@ -45,7 +45,7 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
 import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
-import { caveInside, caveMinimumRadiance, openGroundMinimumRadiance } from './caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, nightGroundLightU, openGroundMinimumRadiance } from './caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from './caves/skyAccessParams'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -2668,8 +2668,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = caveInside(caveAccessAt(positionWorld)).toVar()
-    const facing = normalView.dot(positionViewDirection).clamp(0, 1)
-    out.assign(mix(openGroundMinimumRadiance, caveMinimumRadiance, within).mul(facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)))
+    const form = normalView.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
+    // Open ground: a floor, not a lift. Only the shortfall between the minimum and what the night sky
+    // already shows this ground (its albedo times the sky's light) is added, so grass the night lights is
+    // left alone and black basalt or glass is filled up to the minimum (#715, "keep his night").
+    const open = openGroundMinimumRadiance.mul(form).toVar()
+    const already = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).mul(nightGroundLightU)
+    const openLum = dot(open, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
+    const openFloor = open.mul(float(1).sub(already.div(openLum)).clamp(0, 1))
+    out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith): GroundNode => {

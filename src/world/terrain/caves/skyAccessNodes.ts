@@ -281,6 +281,12 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0 }
+export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0 }
+/**
+ * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
+ * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
+ * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
+ */
+export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
 /** 1 while the directional light is the starlight key, 0 while it is the sun. */
 export const keyIsSkyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.keyIsSky)
