@@ -149,15 +149,15 @@ export function voiceProfile(
       out.airPulseDepth = 0
       return out
     case 'hovercraft':
-      // Preserve signature sub-bass repulsor throb in mid-air while warming tone & duct air rush (#670).
+      // The jump cue supplies the repulsor pulse; ordinary travel has a steady motor and duct rush.
       out.pitch = mix(62 + load * 44 + speed * 20, 56 + load * 36 + speed * 16)
       out.tone = mix(.65, .39)
       out.toneCutoff = mix(620 + speed * 180, 320 + load * 100)
       out.roar = mix(.35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) * 0.125)), .38 + load * .24 + speed * .14)
       out.cutoff = mix(500 + speed * 850, 350 + load * 220 + speed * 180)
-      out.pulse = mix(32 + load * 15, 26 + load * 14)
-      out.depth = .18
-      out.airPulseDepth = air * (.10 + .04 * load)
+      out.pulse = 0
+      out.depth = 0
+      out.airPulseDepth = 0
       return out
     case 'tank':
       out.pitch = 27 + load * 18 + speed * 22

@@ -5,8 +5,8 @@
  * 1. Harsh high-pitched airborne buzzing/whining when holding throttle in midair on Buggy,
  *    Cyber, Hovercraft, Jet, or Omega.
  * 2. Airborne wheeled motor gain failing to duck noticeably below grounded full throttle (<= 0.65x).
- * 3. Hovercraft losing its signature sub-bass repulsor throb when leaving the ground, or Jet's
- *    repulsor field beating statically at 147 Hz against its turbine fundamental.
+ * 3. Hovercraft pulsing during ordinary driving (#741), or Jet's repulsor field beating
+ *    statically at 147 Hz against its turbine fundamental.
  * 4. Cyber cold-gas Q/E thrusters reverting to a piercing 1.8 to 3.3 kHz hiss.
  * 5. Single-frame audio snaps when transitioning between ground and air.
  */
@@ -147,17 +147,13 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
     expect(cyberAir.pitch).toBeLessThanOrEqual(165)
     expect(cyberAir.toneCutoff).toBeLessThanOrEqual(480)
 
-    // Hovercraft airborne specifics: preserves signature repulsor throb 0.10..0.14 at 26..40 Hz, warm <= 420 Hz tone, 350..750 Hz duct rush.
+    // Hovercraft airborne specifics: warm tone and duct rush.
     const hoverGround = voiceProfile({ kind: 'hovercraft', speed: 40, throttle: 1, airborne: false })
     const hoverAir = voiceProfile({ kind: 'hovercraft', speed: 40, throttle: 1, airborne: true })
     expect(hoverAir.tone / hoverGround.tone).toBeLessThanOrEqual(0.65)
     expect(hoverAir.toneCutoff).toBeLessThanOrEqual(420)
     expect(hoverAir.cutoff).toBeGreaterThanOrEqual(350)
     expect(hoverAir.cutoff).toBeLessThanOrEqual(750)
-    expect(hoverAir.pulse).toBeGreaterThanOrEqual(26)
-    expect(hoverAir.pulse).toBeLessThanOrEqual(40)
-    expect(hoverAir.airPulseDepth).toBeGreaterThanOrEqual(0.10)
-    expect(hoverAir.airPulseDepth).toBeLessThanOrEqual(0.14)
 
     // Jet specifics: warm <= 380 Hz tone filter.
     const jetAir = voiceProfile({ kind: 'jet', speed: 55, throttle: 1, airborne: true, wings: true })
@@ -196,7 +192,7 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
     voice.dispose()
   })
 
-  it('glides airborne transitions smoothly in Engine, tracks Jet sub-hum at 0.5x pitch, keeps Hovercraft air throb, and softens Cyber thrusters', () => {
+  it('glides airborne transitions smoothly in Engine, tracks Jet sub-hum at 0.5x pitch, keeps Hovercraft motor and duct rush steady, and softens Cyber thrusters', () => {
     const { context, output, filters, oscillators, gains } = fakeEngineContext()
     const engine = new Engine(context, output)
     try {
@@ -222,13 +218,15 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
       expect(oscillators[0].frequency.value).toBeLessThan(groundPitch)
       expect(oscillators[0].frequency.value).toBeLessThanOrEqual(215)
 
-      // Hovercraft airborne keeps non-zero pulseDepth repulsor throb even with dirt = 0.
-      const pulseDepthGain = gains[9] // vehicleGain(0), tone(1), roar(2), dirt(3), wind(4), field(5), scrub(6), osc0g(7), osc1g(8), pulseDepth(9)
-      for (let t = 2.25; t <= 3.2; t += 0.05) {
-        engine.update({ kind: 'hovercraft', speed: 35, throttle: 1, airborne: true }, true, t)
+      // The shared oscillator must stop modulating both supported hover and flight.
+      const toneGain = gains[1], roarGain = gains[2], pulseDepthGain = gains[9]
+      expect(pulseDepthGain.gain.value).toBeGreaterThan(0)
+      for (const [airborne, now] of [[false, 2.25], [true, 3.2]] as const) {
+        engine.update({ kind: 'hovercraft', speed: 55, throttle: 1, airborne }, true, now)
+        expect(pulseDepthGain.gain.value).toBe(0)
+        expect(toneGain.gain.value).toBeGreaterThan(0)
+        expect(roarGain.gain.value).toBeGreaterThan(0)
       }
-      expect(pulseDepthGain.gain.value).toBeGreaterThan(0.005)
-      expect(toneFilter.frequency.value).toBeLessThanOrEqual(425)
 
       // Cyber Q/E cold-gas thruster band stays warm (900..1700 Hz instead of 1800..3300 Hz).
       const thrusterBand = filters.find(f => f.type === 'bandpass' && f.Q.value === 0.85)!
