@@ -86,7 +86,7 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
 @media (max-width: 650px) and (max-height: 740px) {
   .mira-shell .biome-banner.modal-card:not([hidden]) {
     grid-template-rows: minmax(0, 1fr) auto;
-    max-height: 49dvh;
+    max-height: 45dvh;
   }
   .biome-banner-facts { min-height: 0; overflow-y: auto; }
 }

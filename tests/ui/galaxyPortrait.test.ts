@@ -39,14 +39,17 @@ describe('lobby portrait framing and subtle orbital traces', () => {
 
 
   it.each([[390, 844, 385], [375, 667, 253], [289, 625, 233]])('fits the phone scene between the notice and banner at %i by %i', (width, height, bannerTop) => {
-    const top = 72, above = 105, below = 116, markHalf = 28, sunSlope = 0.1
-    const start: [number, number, number] = [0.5, 0.5, 1]
-    const frame = lobbyBannerFrame(start, width, height, top, bannerTop, sunSlope, above, below, markHalf)
+    const top = 72, above = 105, below = 116, markHalf = 28, sunSlope = 0.1, globeRadius = 18
+    const start: [number, number, number] = [0.5, 0.5, 0.89]
+    const fit = (w: number, h: number, banner?: number) =>
+      lobbyBannerFrame(start, w, h, top, banner, sunSlope, above, below, markHalf, globeRadius)
+    const { frame, compression } = fit(width, height, bannerTop)
     const sun = height * (1 - frame[1]) - sunSlope * width * frame[2] / 2
-    expect(sun - above * frame[2]).toBeGreaterThan(lobbyWordmarkCenter(top, sun) + markHalf)
-    expect(sun + Math.max(22, below * frame[2])).toBeLessThan(bannerTop)
-    expect(lobbyBannerFrame(start, width, height, top, undefined, sunSlope, above, below, markHalf)).toBe(start)
-    expect(lobbyBannerFrame(start, 1440, 900, top, bannerTop, sunSlope, above, below, markHalf)).toBe(start)
+    expect(frame[2]).toBe(start[2])
+    expect(sun - (above * compression + globeRadius) * frame[2]).toBeGreaterThan(lobbyWordmarkCenter(top, sun) + markHalf)
+    expect(sun + below * compression * frame[2] + Math.max(22, globeRadius * frame[2])).toBeLessThan(bannerTop)
+    expect(fit(width, height).frame).toBe(start)
+    expect(fit(1440, 900, bannerTop).frame).toBe(start)
   })
 
   it.each([1, 7])('aligns placement %i to the midpoint in the projected live camera', mode => {

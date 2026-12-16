@@ -3,7 +3,7 @@ import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, fitDistance, GALAXY_MAX, lobbyOrbitVerticalExtent, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyOrbitVerticalExtent, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -53,6 +53,24 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it('compresses vertical planet centres while preserving horizontal position and projected radius', () => {
+    const view = poseView({ yaw: 0.48, pitch: 0.29, reach: 40, target: [1, 2, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const sunSlope = dot(view.eye, view.up) / dot(view.eye, view.forward)
+    const axis: [number, number, number] = [
+      view.up[0] - sunSlope * view.forward[0],
+      view.up[1] - sunSlope * view.forward[1],
+      view.up[2] - sunSlope * view.forward[2],
+    ]
+    const point: [number, number, number] = [7, 2, -4]
+    const flattened = compressLobbyOrbitPoint(point, axis, view.up, 0.35)
+    expect(dot(flattened, view.forward)).toBeCloseTo(dot(point, view.forward), 12)
+    expect(dot(flattened, view.right)).toBeCloseTo(dot(point, view.right), 12)
+    expect(dot(flattened, axis)).toBeCloseTo(dot(point, axis) * 0.35, 12)
+    const restored = compressLobbyOrbitPoint(flattened, axis, view.up, 1 / 0.35)
+    restored.forEach((value, i) => expect(value).toBeCloseTo(point[i], 12))
+  })
+
   it('bounds rotating planet and moon silhouettes across their orbits', () => {
     const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const pose = arrivalPose(bodies, 375, 667)
@@ -60,12 +78,13 @@ describe('galaxy layout', () => {
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const half = 375 / 2
     const sun = dot(view.eye, view.up) / dot(view.eye, view.forward) * half / view.tan
-    const [above, below] = lobbyOrbitVerticalExtent(orbitLayout(bodies, 0), view, half)
+    const [above, below, radius] = lobbyOrbitVerticalExtent(orbitLayout(bodies, 0), view, half)
     for (let time = 0; time < 720; time += 7) {
       for (const body of orbitLayout(bodies, time)) {
         const delta = body.position.map((value, i) => value - view.eye[i])
         const scale = half / (dot(delta, view.forward) * view.tan)
         const y = dot(delta, view.up) * scale - sun
+        expect(body.radius * scale).toBeLessThanOrEqual(radius + 1e-9)
         expect(y + body.radius * scale).toBeLessThan(above)
         expect(-y + body.radius * scale).toBeLessThan(below)
       }

@@ -157,27 +157,34 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
   return (usableTop + sunY) / 2
 }
 
-/** Fit the orbit band below the midpoint wordmark and above the banner. Extents are CSS pixels at unit scale. */
+/** Reserve room for full-size globes, then fit the vertical travel of their centres. */
 export function lobbyBannerFrame(
   frame: Readonly<Vec>, width: number, height: number, top: number, bannerTop: number | undefined,
-  sunSlope: number, above: number, below: number, markHalf: number,
-): Readonly<Vec> {
-  if (bannerTop === undefined || width > 650 || height <= width) return frame
+  sunSlope: number, above: number, below: number, markHalf: number, globeRadius: number,
+): { frame: Readonly<Vec>; compression: number } {
+  if (bannerTop === undefined || width > 650 || height <= width) return { frame, compression: 1 }
   const pad = 6
+  const scale = frame[2]
   const bottom = bannerTop - pad
-  const logoClearance = 2 * (markHalf + pad)
-  const range = bottom - top - logoClearance
-  const scale = Math.max(0.01, Math.min(frame[2], range / Math.max(1, 2 * above + below),
-    (range - 22) / Math.max(1, 2 * above)))
+  const topClearance = 2 * (markHalf + globeRadius * scale + pad)
+  const bottomClearance = Math.max(22, globeRadius * scale)
+  const range = bottom - top - topClearance - bottomClearance
+  const compression = Math.max(0.06, Math.min(1, range / Math.max(1, (2 * above + below) * scale)))
   const offset = sunSlope * Math.min(width, height) * scale / 2
-  const lowest = bottom - Math.max(22, below * scale)
-  const highest = top + logoClearance + 2 * above * scale
-  const sun = Math.min(lowest, Math.max(highest, height * (1 - frame[1]) - offset))
-  return [frame[0], 1 - (sun + offset) / height, scale]
+  const lowestSun = bottom - bottomClearance - below * scale * compression
+  const highestSun = top + topClearance + 2 * above * scale * compression
+  const sun = Math.min(lowestSun, Math.max(highestSun, height * (1 - frame[1]) - offset))
+  return { frame: [frame[0], 1 - (sun + offset) / height, scale], compression }
+}
+
+/** Compress vertical centre positions around the sun's sightline, preserving horizontal position and depth. */
+export function compressLobbyOrbitPoint(point: Vec, axis: Vec, up: Vec, compression: number): Vec {
+  const delta = dot(point, axis) * (1 - compression)
+  return [point[0] - up[0] * delta, point[1] - up[1] * delta, point[2] - up[2] * delta]
 }
 
 /** Bound the perspective silhouette of each orbit at any phase, including its moons. */
-export function lobbyOrbitVerticalExtent(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, halfShort: number): [number, number] {
+export function lobbyOrbitVerticalExtent(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, halfShort: number): [number, number, number] {
   const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
   const sunSlope = -dot(view.eye, view.up) / sunDepth
   const extent = (sign: number) => {
@@ -204,7 +211,17 @@ export function lobbyOrbitVerticalExtent(places: readonly OrbitPlace[], view: Re
     }
     return hi * halfShort / view.tan
   }
-  return [extent(1), extent(-1)]
+  let radius = 0
+  for (const place of places) {
+    const orbit = place.parent === undefined ? place : places[place.parent]
+    if (!orbit.path) continue
+    const apoapsis = orbit.orbit * (1 + orbit.path.eccentricity)
+    const normal = dot(orbit.path.normal, view.forward)
+    const excursion = place.parent === undefined ? 0 : orbit.reach - apoapsis
+    const near = sunDepth - apoapsis * Math.sqrt(Math.max(0, 1 - normal * normal)) - excursion
+    radius = Math.max(radius, place.radius * halfShort / (Math.max(0.001, near) * view.tan))
+  }
+  return [extent(1), extent(-1), radius]
 }
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
@@ -804,6 +821,7 @@ uniform float uRevealMark;          // the opening: how far the wordmark's revea
 uniform float uSunPoint;            // the opening: the sun's size as the point of light it starts as
 uniform float uArrive[${MAX}];      // the opening: each world's arrival, 0 to 1
 uniform vec3 uEye, uRight, uUp, uForward; uniform float uTan;
+uniform vec3 uOrbitStretch;
 uniform int uCount; uniform int uOnly;
 uniform float uPopulation[${MAX}];
 uniform vec4 uWorld[${MAX}];        // xyz position, w radius
@@ -876,14 +894,16 @@ void main() {
   float trace = 0.0, traceT = 1e9;
   float nearest = 1e9; int found = -1; vec3 normal = vec3(0.0); float halo = 0.0; vec3 haloTint = vec3(0.0); float haloNear = 1e9; vec3 haloFront = vec3(0.0);
   float eyeAz = atan(-uEye.z, -uEye.x);
+  // Undo the centre compression for tracing the orbit. The transform leaves the eye fixed.
+  vec3 orbitRay = ray + uUp * dot(ray, uOrbitStretch);
   for (int i = 0; i < ${MAX}; i++) {
     if (i >= uCount) break;
     if (uOnly >= 0 && i != uOnly) continue;
     vec3 oc = uEye - uWorld[i].xyz; float r = uWorld[i].w;
     if (uPathN[i].w > 0.0) {
-      float pd = dot(ray, uPathN[i].xyz);
+      float pd = dot(orbitRay, uPathN[i].xyz);
       float pt = -dot(uEye, uPathN[i].xyz) / (abs(pd) > 1e-4 ? pd : (pd < 0.0 ? -1e-4 : 1e-4));
-      vec3 pp = uEye + ray * pt; float pr = length(pp), pw = fwidth(pr), e = uPathP[i].w;
+      vec3 pp = uEye + orbitRay * pt; float pr = length(pp), pw = fwidth(pr), e = uPathP[i].w;
       // Convert radial derivative to CSS-pixel space so trace lines hold steady across DPR and
       // low render scales without over-thickening delicate Retina hairlines.
       float pwCss = pw * max(uScale, 0.25);
@@ -1442,7 +1462,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -2404,12 +2424,23 @@ export class Galaxy {
     const frame = this.options.frame?.() ?? [0.5, baseFrameY, 1 - inset]
     const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
     const bannerTop = this.options.bannerTop?.()
-    const fitBanner = !behindVeil && !this.editing && this.chosen < 0 && !this.flight && !this.diving &&
+    const fitBanner = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving &&
       bannerTop !== undefined && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
-    const portrait = fitBanner ? this.frameForBanner(frame, places, view, usableTop, bannerTop) : frame
-    const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : portrait
-    const framingMoves = !behindVeil && !this.reduced.matches && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
-    this.framing = this.framing.map((v, i) => framingMoves ? mix(v, frameGoal[i], perFrame(0.18, elapsed)) : frameGoal[i]) as Vec
+    const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
+    const sunSlope = -dot(view.eye, view.up) / sunDepth
+    const portrait = fitBanner ? this.frameForBanner(frame, places, view, usableTop, bannerTop, sunSlope) : undefined
+    const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
+    const compressionGoal = portrait?.compression ?? 1
+    const framingMoves = !behindVeil && !this.reduced.matches && (Math.abs(this.orbitCompression - compressionGoal) > 0.001 ||
+      this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001))
+    const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
+    this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
+    this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
+    const orbitAxis: Vec = [
+      view.up[0] - view.forward[0] * sunSlope,
+      view.up[1] - view.forward[1] * sunSlope,
+      view.up[2] - view.forward[2] * sunSlope,
+    ]
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
     if (still && this.opening && this.openingAt === null) { this.opening = null; this.chrome(null) }
@@ -2473,6 +2504,9 @@ export class Galaxy {
         const p = places[i].position, o = i * 4
         trailBuf[o] = p[0]; trailBuf[o + 1] = p[1]; trailBuf[o + 2] = p[2]; trailBuf[o + 3] = 0
       }
+    }
+    if (this.orbitCompression < 1) {
+      for (const place of places) place.position = compressLobbyOrbitPoint(place.position, orbitAxis, view.up, this.orbitCompression)
     }
     const mark = this.stepMark(elapsed, still, view, usableTop)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = undefined
@@ -2568,6 +2602,7 @@ export class Galaxy {
         else { pcBuf[o3] = 0; pcBuf[o3 + 1] = 0; pcBuf[o3 + 2] = 0 }
       }
     }
+    const orbitStretch = 1 / this.orbitCompression - 1
     const activeDiveLook = this.diveLook ?? (this.chosen >= 0 && worlds[this.chosen] ? this.lookOf(worlds[this.chosen]) : { air: [0.62, 0.8, 1.0] as [number, number, number], airDepth: 1 })
     const diveTint = diveWarpColours(activeDiveLook)
     const glowAt = this.glow.id ? worlds.findIndex(w => w.id === this.glow.id) : -1, glowWorld = worlds[glowAt]
@@ -2606,6 +2641,7 @@ export class Galaxy {
       gl.uniform3f(u.uFrame, this.framing[0], this.framing[1], this.framing[2])
       gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, this.present.now / 1000); gl.uniform1f(u.uScale, width / Math.max(1, this.hostWidth))
       gl.uniform3f(u.uEye, view.eye[0], view.eye[1], view.eye[2]); gl.uniform3f(u.uRight, view.right[0], view.right[1], view.right[2]); gl.uniform3f(u.uUp, view.up[0], view.up[1], view.up[2]); gl.uniform3f(u.uForward, view.forward[0], view.forward[1], view.forward[2]); gl.uniform1f(u.uTan, view.tan)
+      gl.uniform3f(u.uOrbitStretch, orbitAxis[0] * orbitStretch, orbitAxis[1] * orbitStretch, orbitAxis[2] * orbitStretch)
       gl.uniform2f(u.uShed, shed2, shed3); gl.uniform1f(u.uAmbience, 1 - shed1); gl.uniform1f(u.uDive, this.dive); gl.uniform3f(u.uDiveVeil, diveTint.veil[0], diveTint.veil[1], diveTint.veil[2]); gl.uniform3f(u.uDiveStreak, diveTint.streak[0], diveTint.streak[1], diveTint.streak[2]); gl.uniform1f(u.uDim, this.dim); gl.uniform1f(u.uWorlds, this.worldsShown)
       gl.uniform1i(u.uOnly, this.editing ? this.chosen : -1)
       if (nWorlds > 0) gl.uniform1fv(u.uPopulation, popView)
@@ -2809,11 +2845,13 @@ export class Galaxy {
   /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */
   private markStart: number | null = null
   private markMode = 0
-  private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, top: number, bannerTop: number): Readonly<Vec> {
-    const sunSlope = -dot(view.eye, view.up) / (Math.max(0.001, -dot(view.eye, view.forward)) * view.tan)
-    const [above, below] = lobbyOrbitVerticalExtent(places, view, Math.min(this.hostWidth, this.hostHeight) / 2)
+  private orbitCompression = 1
+  private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
+    top: number, bannerTop: number, sunSlope: number,
+  ): ReturnType<typeof lobbyBannerFrame> {
+    const [above, below, globeRadius] = lobbyOrbitVerticalExtent(places, view, Math.min(this.hostWidth, this.hostHeight) / 2)
     const markHalf = (this.options.logo?.()?.box.height ?? 0) / 2
-    return lobbyBannerFrame(frame, this.hostWidth, this.hostHeight, top, bannerTop, sunSlope, above, below, markHalf)
+    return lobbyBannerFrame(frame, this.hostWidth, this.hostHeight, top, bannerTop, sunSlope / view.tan, above, below, markHalf, globeRadius)
   }
   private overviewMarkRise = 0
   private markBox: PixelRect | null | undefined
