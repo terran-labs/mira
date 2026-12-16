@@ -53,7 +53,8 @@ import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
 import { PublicDirectoryFeed } from './galaxy/publicDirectory'
 import { PublicPlanetList } from './galaxy/PublicPlanetList'
-import { exactPublicRoom, publicRoomAddress, type PublicRoomRow } from '../../shared/publicRooms'
+import { exactPublicRoom, publicRoomAddress, type PublicRoomPage, type PublicRoomRow } from '../../shared/publicRooms'
+import { observeNewWorldOccupancy, type createNewWorldForMe, type NewWorldSelection } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
@@ -407,21 +408,43 @@ export class Shell implements System {
   private hostThermal: number | null = thermalStatus()
   private readonly isMobileDevice = deviceClassSync() !== 'desktop'
   private planetCards?: PlanetTooltip
-  private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
+  private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement; publicWorld?: NewWorldSelection }
+  private planetOccupancy?: AbortController
+  private planetOccupancyPage: PublicRoomPage | null = null
+  onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
+
+  private resetPlanetOccupancy(): void {
+    this.planetOccupancy?.abort()
+    this.planetOccupancy = undefined
+    this.planetOccupancyPage = null
+    this.planetCards?.setNewWorldAvailable(false)
+  }
 
   private showPlanetDetails(entry: NonNullable<Shell['planetCardEntry']>): void {
     if (!this.galaxy || !this.menuVisible || this.overlay.inert || this.transitioning || this.creationOpen ||
         this.lobbySettings.isOpen || this.lobbySheets.some(sheet => sheet.isOpen)) return
     if (this.galaxy.pinnedWorld === entry.id) return
+    this.resetPlanetOccupancy()
     this.planetCardEntry = entry
     this.galaxy.pin(entry.id)
     this.planetCards?.point(entry.id)
     if (!this.galaxy.live || this.panels.active !== 'index') this.planetCards?.layout([])
+    if (!entry.publicWorld || !this.onNewWorldForMe || !this.publicDirectoryVisible()) return
+    const request = this.planetOccupancy = new AbortController()
+    const signal = AbortSignal.any([this.abort.signal, request.signal])
+    void observeNewWorldOccupancy(entry.publicWorld.address, signal, page => {
+      if (this.planetCardEntry !== entry || signal.aborted || (page && !this.publicDirectoryVisible())) return
+      this.planetOccupancyPage = page
+      this.planetCards?.setNewWorldAvailable(page !== null)
+      if (this.galaxy?.live) this.galaxy.refreshCaptions()
+      else this.planetCards?.layout([])
+    })
   }
 
   private closePlanetDetails(restoreFocus = false): void {
     const entry = this.planetCardEntry
     this.planetCardEntry = undefined
+    this.resetPlanetOccupancy()
     this.galaxy?.unpin()
     this.planetCards?.point(undefined)
     if (!restoreFocus || !entry) return
@@ -3109,9 +3132,12 @@ export class Shell implements System {
   }
 
   private showPublicPlanetDetails(row: PublicRoomRow, opener?: HTMLElement, latest = () => row): void {
+    const preview = this.galaxyWorlds.find(world => world.id === (row.slot === 1 ? row.recipeId : row.room))
+    const address = publicRoomAddress(row.room)
     this.showPlanetDetails({
       id: row.room, recipe: row.recipeId, name: this.publicPlanetName(row), opener,
       enter: () => this.enterPublicInstance(latest()),
+      publicWorld: address ? { address, seed: preview?.seed ?? canonicalSeed(row.recipeId), nameSeed: preview?.nameSeed ?? canonicalNameSeed(row.recipeId) } : undefined,
     })
   }
 
@@ -3904,6 +3930,16 @@ export class Shell implements System {
       reducedMotion: () => reducedMotion.matches || !this.galaxy?.live || this.panels.active !== 'index',
       pinned: () => this.galaxy?.pinnedWorld,
       onClose: () => this.closePlanetDetails(true),
+      onNewWorld: id => {
+        const entry = this.planetCardEntry
+        if (entry?.id !== id || !entry.publicWorld || this.galaxy?.pinnedWorld !== id || !this.publicDirectoryVisible()) return
+        try {
+          if (this.onNewWorldForMe?.(entry.publicWorld, this.planetOccupancyPage)) this.closePlanetDetails()
+          else this.resetPlanetOccupancy()
+        } catch {
+          this.say('The new world could not open. Try again.')
+        }
+      },
       onEnter: id => {
         const entry = this.planetCardEntry
         if (!entry || entry.id !== id || this.galaxy?.pinnedWorld !== id) return
@@ -3964,6 +4000,7 @@ export class Shell implements System {
         else this.showPlanetDetails({
           id: chosen, recipe: world.recipe ?? world.id, name: planetLabelText(world).name, opener,
           enter: () => { this.tapWorld(chosen) },
+          publicWorld: chosen === world.recipe ? { address: publicRoomFor(chosen), seed: world.seed, nameSeed: world.nameSeed } : undefined,
         })
         return true
       },
@@ -3979,7 +4016,10 @@ export class Shell implements System {
           syncSunHover()
         }
         for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
-        if (this.planetCardEntry && !this.galaxy?.pinnedWorld) this.planetCardEntry = undefined
+        if (this.planetCardEntry && !this.galaxy?.pinnedWorld) {
+          this.planetCardEntry = undefined
+          this.resetPlanetOccupancy()
+        }
         planetCards.point(id)
       },
       // The lobby at rest: a planet breathing its glow lifts its caption the same way a hover does,

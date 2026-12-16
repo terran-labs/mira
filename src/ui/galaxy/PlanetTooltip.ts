@@ -219,6 +219,7 @@ export interface PlanetTooltipOptions {
   pinned?(): string | undefined
   /** The Enter World button was pressed for this world. */
   onEnter?(worldId: string): void
+  onNewWorld?(worldId: string): void
   onClose?(): void
   /** Where the lobby's own buttons stand, in the host's CSS pixels: a held card keeps clear of them when it can. */
   avoid?(): Rect | undefined
@@ -236,10 +237,11 @@ interface CardSlot {
   readonly history: HTMLElement
   readonly facts: HTMLElement
   readonly enter: HTMLButtonElement
+  readonly newWorld: HTMLButtonElement
   readonly close: HTMLButtonElement
 }
 
-const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter World</button>`
+const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
 
 export class PlanetTooltip {
   readonly element: HTMLElement
@@ -272,10 +274,14 @@ export class PlanetTooltip {
   constructor(private readonly host: HTMLElement, private readonly options: PlanetTooltipOptions) {
     this.active = this.makeSlot(false)
     this.element = this.active.el
-    this.active.enter.addEventListener('click', event => {
+    const choose = (event: MouseEvent, action?: (id: string) => void) => {
       event.stopPropagation()
       const id = this.options.pinned?.()
-      if (this.shown && this.held && id !== undefined && id === this.renderedWorld && id === this.pointed) this.options.onEnter?.(id)
+      if (this.shown && this.held && id !== undefined && id === this.renderedWorld && id === this.pointed) action?.(id)
+    }
+    this.active.enter.addEventListener('click', event => choose(event, this.options.onEnter))
+    this.active.newWorld.addEventListener('click', event => {
+      if (!this.active.newWorld.hidden) choose(event, this.options.onNewWorld)
     })
     this.active.enter.addEventListener('keydown', event => {
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
@@ -307,11 +313,20 @@ export class PlanetTooltip {
       history: el.querySelector('.pc-history')!,
       facts: el.querySelector('.pc-facts')!,
       enter: el.querySelector('.pc-enter')!,
+      newWorld: el.querySelector('.pc-new-world')!,
       close: el.querySelector('.card-close')!,
     }
   }
   private readonly reduced: () => boolean
   private readonly clock: () => number
+
+  setNewWorldAvailable(available: boolean): void {
+    if (this.active.newWorld.hidden === !available) return
+    const restoreFocus = !available && this.active.newWorld === document.activeElement
+    this.active.newWorld.hidden = !available
+    if (restoreFocus && this.pinnedOpen) this.active.enter.focus({ preventScroll: true })
+    this.measured = false
+  }
   /** Fade progress for active and outgoing slots, 0 hidden to 1 settled, and last clock timestamp. */
   private wipe = 0
   private retiringWipe = 0
