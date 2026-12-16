@@ -3042,7 +3042,7 @@ export class Shell implements System {
   private publicDirectoryVisible(): boolean {
     return this.lobbyPresenceVisible() && !document.hidden && this.element.classList.contains('galaxy-open') &&
       !this.overlay.inert && this.isPublicSession && (this.started || !this.invited && isDefaultRoom(this.room)) &&
-      !this.lobbySheets.some(sheet => sheet.isOpen)
+      !this.lobbySettings.isOpen && !this.lobbySheets.some(sheet => sheet.isOpen)
   }
 
   private enterPublicInstance(row: PublicRoomRow): void {
@@ -3417,6 +3417,14 @@ export class Shell implements System {
     directoryDock.className = 'galaxy-public-directories'
     directoryDock.setAttribute('aria-label', 'Public planet directories')
     labels.before(directoryDock)
+    let directoryBounds: ScreenBox | undefined
+    const observeDirectory = new ResizeObserver(() => {
+      const { left, right, top, bottom, width, height } = directoryDock.getBoundingClientRect()
+      directoryBounds = width && height ? { left, right, top, bottom } : undefined
+      this.galaxy?.refreshCaptions()
+    })
+    observeDirectory.observe(directoryDock)
+    this.abort.signal.addEventListener('abort', () => observeDirectory.disconnect(), { once: true })
     const directoryButtons = new Map<string, HTMLButtonElement>()
     const directoryTotals = new Map<string, number>()
     let lastPopulations: Populations | undefined
@@ -3673,6 +3681,7 @@ export class Shell implements System {
       const visible = new Set<string>()
       const now = performance.now(), still = this.mqReduced.matches || levelNumber(graphicsLevel.value) === 0
       const reserved = this.drawnReservations(now)
+      if (directoryBounds) reserved.set('public-directory', directoryBounds)
       const byId = new Map(places.map(place => [place.id, place]))
       const roomClearance = new Set<string>()
       if (roomRows.size && sun) {
