@@ -1484,7 +1484,9 @@ float invHermite(float x, float e1, float invSpan) { float t = clamp((e1 - x) * 
 #ifndef MARK_ONLY
 // Use the same twilight response on both sides of the visible limb.
 float airGlow(float sunFacing, float depth) {
-  return mix(0.022, 0.70, smoothstep(-0.18, 0.34, sunFacing)) * min(depth, 1.5);
+  float daylight = 0.14 * smoothstep(0.08, 0.56, sunFacing);
+  // Cap the extra light separately so the lift stays modest on thick atmospheres.
+  return mix(0.022, 0.70, smoothstep(-0.18, 0.34, sunFacing)) * min(depth, 1.5) + daylight * min(depth, 1.0);
 }
 #endif
 void main() {
