@@ -12,6 +12,7 @@ import {
 import { resolvedQualityProfile } from '../../../core/quality'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { applyCurve } from '../../curve'
+import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import { waterSeaCaveGlow } from './seaCaveLayout'
 
@@ -58,7 +59,8 @@ export function createCavernCrystalMaterial(): THREE.MeshStandardNodeMaterial {
     const coreGrad = smoothstep(0.14, 0.96, cryAttr.x)
     const pulse = sin(time.mul(0.55).add(positionWorld.x.mul(0.31)).add(positionWorld.z.mul(0.27))).mul(0.14).add(0.92)
     const rim = fresnel.mul(0.62).add(coreGrad.mul(0.38)).add(cryAttr.y.mul(0.22))
-    return instCol.mul(rim).mul(pulse).mul(isCrystal).mul(distFade).mul(seaGlow).mul(1.05)
+    // Never fully black in the dark (#715): the same least light as the rock round it.
+    return instCol.mul(rim).mul(pulse).mul(isCrystal).mul(distFade).mul(seaGlow).mul(1.05).add(caveSurfaceMinimumAt(positionWorld))
   })(), vec3(0))
 
   applyCurve(mat)

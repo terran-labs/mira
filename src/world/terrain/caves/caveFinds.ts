@@ -36,6 +36,7 @@ import {
   smoothstep, time, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
@@ -686,7 +687,8 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
     // Each find breathes on its own slow rhythm (art guide 4: a staggered symphony, never in step).
     const breathe = sin(time.mul(0.35).add(phase.mul(6.2832))).mul(0.25).add(0.75)
     const held = inner.mul(0.05).add(0.012).mul(breathe).add(grazing.mul(0.05))
-    return col.mul(held).mul(crystal).mul(fade)
+    // Never fully black in the dark (#715): the same least light as the rock it is set in.
+    return col.mul(held).mul(crystal).mul(fade).add(caveSurfaceMinimumAt(positionWorld))
   })(), vec3(0))
   applyCurve(mat)
   return mat

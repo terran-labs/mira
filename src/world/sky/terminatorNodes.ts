@@ -16,13 +16,14 @@
  */
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 
 type N = any // TSL node
 
@@ -354,6 +355,25 @@ class CaveFogFloorNode extends ThreeNode {
  */
 export function caveFogFloorAt(world: N): N {
   return nodeObject(new CaveFogFloorNode(world))
+}
+
+class CaveSurfaceMinimumNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'vec3' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    const within = caveInside(caveAccessHere(builder, this.world)) as N
+    const facing = (normalView as N).dot(positionViewDirection).clamp(0, 1)
+    return (caveMinimumRadiance as N).mul(facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)).mul(within) as ThreeNode
+  }
+}
+/**
+ * The least light a surface inside a cave shows (#715, light.caveMinimum), as the cave rock and the
+ * cave floor add it: strongest facing the eye, gone in open air. For other things set in a cave's
+ * walls (the cave finds and sanctums, #724), so they never go fully black either. Add it to the
+ * emissive; it reuses this shader's own sky access lookup.
+ */
+export function caveSurfaceMinimumAt(world: N): N {
+  return nodeObject(new CaveSurfaceMinimumNode(world))
 }
 
 /**
