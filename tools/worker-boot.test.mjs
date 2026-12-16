@@ -35,6 +35,9 @@ test('the Worker entry loads in workerd and answers /status and /presence', asyn
     const presence = await mf.dispatchFetch('http://localhost/presence')
     assert.equal(presence.status, 200)
     assert.equal((await presence.json()).version, 1)
+    const directory = await mf.dispatchFetch('http://localhost/public-rooms')
+    assert.equal(directory.status, 200)
+    assert.deepEqual((await directory.json()).byRecipe, [])
     // No switch secret configured: the switch does not exist.
     assert.equal((await mf.dispatchFetch('http://localhost/overflow')).status, 404)
   } finally {
