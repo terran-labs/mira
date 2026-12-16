@@ -1,5 +1,5 @@
 import type { RecipeId } from '../../../shared/recipes'
-import { MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, publicRoomId, type PublicRankedRoomPage, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary } from '../../../shared/publicRooms'
+import { MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, publicRoomAddress, publicRoomId, type PublicRankedRoomPage, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary } from '../../../shared/publicRooms'
 
 const POLL_MS = 30_000
 const TIMEOUT_MS = 10_000
@@ -86,9 +86,13 @@ export async function fetchRecommendedPublicRooms(recipe: RecipeId, cursor: stri
   if (!Array.isArray(page.rows) || (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || !page.nextCursor || page.nextCursor === cursor))) {
     throw new Error('Invalid public room page')
   }
+  const base = `public-${recipe}`
+  const matchesAddress = (room: RankedPublicRoom) => room.slot <= MAX_PUBLIC_ROOMS
+    ? room.room === publicRoomId(base, room.slot)
+    : room.room.startsWith(`${base}#${room.slot}~`) && publicRoomAddress(room.room) === room.room
   const rows = page.rows.slice(0, PUBLIC_ROOM_PAGE_SIZE).filter(room => room && room.recipeId === recipe &&
-    Number.isSafeInteger(room.slot) && room.slot >= 1 && room.slot <= MAX_PUBLIC_ROOMS &&
-    room.room === publicRoomId(`public-${recipe}`, room.slot) && typeof room.joinable === 'boolean' &&
+    Number.isSafeInteger(room.slot) && room.slot >= 1 && typeof room.room === 'string' &&
+    matchesAddress(room) && typeof room.joinable === 'boolean' &&
     [room.active, room.players, room.held, room.availableSeats, room.capacity].every(value => Number.isSafeInteger(value) && value >= 0) &&
     room.active <= room.players && room.capacity > 0 && room.availableSeats <= room.capacity)
   return { ...page, rows }

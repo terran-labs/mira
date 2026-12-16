@@ -25,7 +25,8 @@ describe('biome banner directory', () => {
   it('keeps opaque pagination and drops rows outside their exact public identities', async () => {
     const fetcher = vi.fn().mockResolvedValue(Response.json({
       version: 1, generatedAt: Date.now(), ttlMs: 45_000, total: 2, next: null, nextCursor: 'another-page',
-      rows: [row(2), row(3, { room: 'public-alpine#9' }), row(4, { room: 'private' }), row(5, { recipeId: 'desert' })],
+      rows: [row(2), row(3, { room: 'public-alpine#9' }), row(4, { room: 'private' }),
+        row(5, { recipeId: 'desert' }), row(1025, { room: 'public-alpine#1025~not-a-room-id' })],
     }))
     vi.stubGlobal('fetch', fetcher)
     const result = await fetchRecommendedPublicRooms('alpine', 'page+/?', new AbortController().signal)

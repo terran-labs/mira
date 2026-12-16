@@ -83,6 +83,10 @@ export class BiomeBanner {
     this.more = banner.querySelector('.biome-banner-more')!
     const listeners = { signal }
     banner.querySelector('.card-close')!.addEventListener('click', () => this.close(), listeners)
+    banner.addEventListener('keydown', event => {
+      // Opening with Enter can focus the first action while that same key is still held.
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+    }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
     this.more.addEventListener('click', () => {
       if (this.request) return
