@@ -673,7 +673,8 @@ export class LobbyOrbitMotion {
     })
     if (reset || (held && delta !== 0) || delta < 0) {
       // A capture changing its supplied clock is an explicit seek, unlike a fit change at that clock.
-      this.phases = paths.map(path => path.phaseAt?.(time) ?? 0)
+      // Reduce the epoch angle before adding the first small frame step after a seek or hold.
+      this.phases = paths.map(path => (path.phaseAt?.(time) ?? 0) % (2 * Math.PI))
     } else if (delta !== 0) {
       for (const [i, band] of bands.entries()) {
         if (band) this.phases[i] = (this.phases[i] + delta * (this.rates[i] + band.rate) / 2) % (2 * Math.PI)
