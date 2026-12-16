@@ -343,7 +343,7 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
     const ms = Date.now() - started
     if ((outcome !== 'ok' && outcome !== 'full') || ms > ASSIGN_SLOW_MS) logEvent('assign_slow', { ms, outcome })
   }
-  if (returning) return null
+  if (returning || full === base) return null
   const on = flag !== null && flag.on && Date.now() - flag.at < FLAG_TRUST_MS
   return on ? null : base
 }
