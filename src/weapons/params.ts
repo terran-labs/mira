@@ -39,3 +39,31 @@ export function laserLifetime(speed: number): number {
   const t = Math.min(1, Math.max(0, speed * 0.003))
   return 13 + (5 - 13) * t
 }
+
+/**
+ * Under water (#733, the owner, 15 December 2026: "Lasers should be much, much more gentler
+ * underwater. More like little glowing clouds... Slower."). A shot that goes into water slows to
+ * this speed, metres a second, and drifts on as a soft glowing puff until it has run
+ * `laser.waterRange` metres under the surface. World scope: every client flies every shot from the
+ * same origin, direction and fire time, so the speed under water must be the same for all of them.
+ */
+export const laserWaterSpeed = defineParam({
+  id: 'laser.waterSpeed', label: 'Plasma Tag speed under water', group: 'Tag beams', scope: 'world',
+  default: 10, min: 1, max: 60, step: 0.5,
+})
+
+/** Metres a shot (tag or Thunder) runs under water before it fades away. */
+export const laserWaterRange = defineParam({
+  id: 'laser.waterRange', label: 'Beam reach under water', group: 'Tag beams', scope: 'world',
+  default: 30, min: 2, max: 120, step: 1,
+})
+
+/**
+ * The longest a shot can spend under water, seconds: its whole underwater reach at the slower of
+ * the two underwater speeds. The room adds it to a shot's lifetime when it judges whether a hit
+ * came in time, so a slow hit under water still counts.
+ */
+export function underwaterSeconds(range: number, tagSpeed: number, thunderSpeed: number): number {
+  const slowest = Math.max(0.5, Math.min(tagSpeed, thunderSpeed))
+  return Math.max(0, range) / slowest
+}
