@@ -55,7 +55,6 @@ export const mapLandmarks = {
   spring: layer(places, 'Springs', 'Hot springs'),
   ramp: layer(places, 'Ramps', 'Launch ramps'),
   minor: layer(places, 'Structures', 'Other structures'),
-  cavern: layer(caves, 'Entrances', 'Cave entrance marks'),
   inland: layer(caves, 'Inland', 'Inland caves'),
   'through-tunnel': layer(caves, 'Tunnels', 'Through tunnels'),
   burrow: layer(caves, 'Burrows', 'Hillside burrows'),
@@ -65,10 +64,11 @@ export const mapLandmarks = {
   'spring-outlet': layer(caves, 'Outlets', 'Spring outlets'),
   'volcano-chamber': layer(caves, 'Chambers', 'Volcano chambers'),
   'lava-tube': layer(caves, 'Tubes', 'Lava tubes'),
-} satisfies Record<LandmarkKind | NonNullable<TerrainLandmark['feature']>, Param<boolean>>
+} satisfies Record<Exclude<LandmarkKind, 'cavern'> | NonNullable<TerrainLandmark['feature']>, Param<boolean>>
 
 export function showLandmark(kind: LandmarkKind, feature?: TerrainLandmark['feature']): boolean {
-  if (kind === 'cavern' && !mapLandmarks.cavern.value) return false
+  // Only the cutaway shows passages. Never reserve space for an entrance or rim arrow.
+  if (kind === 'cavern') return false
   return mapLandmarks[feature ?? kind].value
 }
 

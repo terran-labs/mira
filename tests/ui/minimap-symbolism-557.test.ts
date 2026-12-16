@@ -25,7 +25,7 @@ import {
   landmarkRimFade,
   type MapEntity,
 } from '../../src/ui/Minimap'
-import { mapLandmarks as personal, mapRim, mapSelf, mapSurface, mapVisible } from '../../src/ui/minimapLayers'
+import { mapCutaway, mapLandmarks as personal, mapRim, mapSelf, mapSurface, mapVisible } from '../../src/ui/minimapLayers'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
 import { buildTree, type PropertyDef } from '../../src/ui/inspector/model'
 import { hasCreatorAccess, setCreatorSession } from '../../src/vehicles/available'
@@ -170,7 +170,7 @@ describe('minimap 3-tier landmark classification and rim clamping (#557)', () =>
 
   it('applies personal filters to both the map and rim without hiding a sibling with the same icon', () => {
     const { minimap, marksOps, cleanup } = createMinimapHarness()
-    const saved = [mapSelf, mapRim, personal.arch, personal.monument, personal.cavern, personal.sea, mapSurface.roads]
+    const saved = [mapSelf, mapRim, personal.arch, personal.monument, mapCutaway, personal.sea, mapSurface.roads]
     const previous = saved.map(p => p.value)
     try {
       params.set(mapSelf.def.id, false)
@@ -188,17 +188,19 @@ describe('minimap 3-tier landmark classification and rim clamping (#557)', () =>
         expect(draws(x, 'monument', 'arch')).toBe(false)
         expect(draws(x, 'monument')).toBe(true)
       }
+      // Even a stale cavern entity must never add an entrance icon or a distant arrow.
+      const revision = minimap.element.dataset.revision
+      params.set(personal.sea.def.id, true)
+      for (const enabled of [true, false]) {
+        params.set(mapCutaway.def.id, enabled)
+        for (const x of [0, 490]) {
+          expect(draws(x, 'cavern')).toBe(false)
+          expect(draws(x, 'cavern', 'sea')).toBe(false)
+        }
+      }
       params.set(mapRim.def.id, false)
       expect(draws(490, 'monument')).toBe(false)
       expect(draws(0, 'monument')).toBe(true)
-      params.set(personal.cavern.def.id, false)
-      params.set(personal.sea.def.id, true)
-      expect(draws(0, 'cavern', 'sea')).toBe(false)
-      params.set(personal.cavern.def.id, true)
-      expect(draws(0, 'cavern', 'sea')).toBe(true)
-      const revision = minimap.element.dataset.revision
-      params.set(personal.sea.def.id, false)
-      expect(draws(0, 'cavern', 'sea')).toBe(false)
       expect(minimap.element.dataset.revision).toBe(revision)
       params.set(mapSurface.roads.def.id, !mapSurface.roads.value)
       expect(minimap.needsTerrainBake).toBe(true)
@@ -243,31 +245,26 @@ describe('minimap 3-tier landmark classification and rim clamping (#557)', () =>
         return `a=${arcs}|l=${lines}|f=${fills}|s=${strokes}`
       }
 
-      // Inside rim: every subtype renders a real vector glyph with distinct structural signature.
+      const iconKinds = ALL_KINDS.filter(kind => kind !== 'cavern')
       const insideSigs = new Map<LandmarkKind, string>()
-      for (const kind of ALL_KINDS) {
+      for (const kind of iconKinds) {
         insideSigs.set(kind, signature({
           x: 60, z: -40, heading: 0.4, color: LANDMARK_DEFAULT_COLORS[kind], kind: 'landmark', landmark: kind,
         }))
       }
-      // Every subtype must have its own distinct draw signature inside the map.
-      expect(new Set(insideSigs.values()).size).toBe(ALL_KINDS.length)
-      // Cavern portal arch specifically includes the dark cavern mouth cutout.
-      expect(insideSigs.get('cavern')).toContain('#0d0a1a')
+      expect(new Set(insideSigs.values()).size).toBe(iconKinds.length)
 
       // Rim arrows at far planetary distance (x = 400, z = 380 on a 1000 m world: dist = 551.5 m,
       // rimDistance = 385 m, TIER3_RIM_RANGE * rimDistance = 508.2 m).
       // Tier 1 & Tier 2 all render distinct rim pointers across the planet.
       const rimFarSigs = new Map<LandmarkKind, string>()
-      for (const kind of ['base', 'sanctuary', 'shipwreck', 'monument', 'grove', 'cavern'] as const) {
+      for (const kind of ['base', 'sanctuary', 'shipwreck', 'monument', 'grove'] as const) {
         rimFarSigs.set(kind, signature({
           x: 400, z: 380, heading: 0, color: LANDMARK_DEFAULT_COLORS[kind], kind: 'landmark', landmark: kind,
         }))
       }
-      // Tier 2 subtypes all have distinct rim arrow shapes/colors (shipwreck, monument, grove, cavern).
-      const tier2RimSet = new Set(['shipwreck', 'monument', 'grove', 'cavern'].map(k => rimFarSigs.get(k as LandmarkKind)))
-      expect(tier2RimSet.size).toBe(4)
-      expect(rimFarSigs.get('cavern')).toContain('#0d0a1a')
+      const tier2 = iconKinds.filter(kind => landmarkTier(kind) === 2)
+      expect(new Set(tier2.map(k => rimFarSigs.get(k))).size).toBe(tier2.length)
       // Tier 1 base/sanctuary draws its bold double-chevron pointer (more polygon vertices than Tier 2 single arrows).
       marksOps.length = 0
       minimap.setEntities([{ x: 400, z: 380, heading: 0, color: LANDMARK_DEFAULT_COLORS.base, kind: 'landmark', landmark: 'base' }])

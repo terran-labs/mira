@@ -865,7 +865,7 @@ export class Minimap {
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
     const me = this.self
     if (mapSelf.value && me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
-      const underground = mapUnderground.value && me.y !== undefined && this.terrain.isInsideCavernAt?.(me.x, me.y, me.z)
+      const underground = mapCutaway.value && mapUnderground.value && me.y !== undefined && this.terrain.isInsideCavernAt?.(me.x, me.y, me.z)
       if (underground) {
         const circle = me.zorbed && mapZorb.value
         const length = (circle ? ZORB_DOT.self : ARROW.self) * m
@@ -1107,7 +1107,7 @@ export class Minimap {
   /**
    * 3-tier procedural landmark icons inside the minimap (#557), strictly zero allocations:
    *   Tier 1 (`base`, `sanctuary`): ~1.35x architectural 8-point citadel / girih star beacon.
-   *   Tier 2 (`shipwreck`, `monument`, `grove`, `cavern`): medium subtype-specific exploration glyphs.
+   *   Tier 2 (`shipwreck`, `monument`, `grove`): medium subtype-specific exploration glyphs.
    *   Tier 3 (`spring`, `ramp`, `minor`): ~0.7x compact local pips (ripple ring, directional chevron, diamond).
    */
   private drawLandmarkIcon(ctx: CanvasRenderingContext2D, s: Slot, x: number, y: number, alpha: number, m: number): void {
@@ -1207,28 +1207,6 @@ export class Minimap {
       ctx.globalAlpha = 1
       return
     }
-    if (kind === 'cavern') {
-      // Tier 2: Cavern / Secret Spring Cave dark-core portal-arch glyph.
-      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 9 * m, y - 9 * m, 18 * m, 18 * m)
-      ctx.globalAlpha = alpha; ctx.fillStyle = color
-      ctx.beginPath()
-      ctx.arc(x, y - .5 * m, 5.6 * m, Math.PI, Math.PI * 2)
-      ctx.lineTo(x + 5.6 * m, y + 4.4 * m)
-      ctx.lineTo(x - 5.6 * m, y + 4.4 * m)
-      ctx.closePath(); ctx.fill()
-      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
-      // Dark cavern portal mouth cutout + subtle luminous inner glint.
-      ctx.globalAlpha = alpha * .96; ctx.fillStyle = '#0d0a1a'
-      ctx.beginPath()
-      ctx.arc(x, y + .9 * m, 2.7 * m, Math.PI, Math.PI * 2)
-      ctx.lineTo(x + 2.7 * m, y + 4.4 * m)
-      ctx.lineTo(x - 2.7 * m, y + 4.4 * m)
-      ctx.closePath(); ctx.fill()
-      ctx.globalAlpha = alpha * .85; ctx.fillStyle = '#f2e8ff'
-      ctx.beginPath(); ctx.arc(x, y + 1.8 * m, 1.0 * m, 0, Math.PI * 2); ctx.fill()
-      ctx.globalAlpha = 1
-      return
-    }
     if (kind === 'spring') {
       // Tier 3 (~0.7x): Hot Spring / Oasis concentric glowing ripple ring.
       ctx.globalAlpha = alpha * .34; ctx.drawImage(this.glow(color), x - 6.5 * m, y - 6.5 * m, 13 * m, 13 * m)
@@ -1293,7 +1271,7 @@ export class Minimap {
   /**
    * 3-tier off-map rim pointers (#557), strictly zero allocations:
    *   Tier 1 (`base`, `sanctuary`): bold double-chevron / flared beacon pointer (planet-wide).
-   *   Tier 2 (`shipwreck`, `monument`, `grove`, `cavern`): distinct medium single rim arrows (planet-wide).
+   *   Tier 2 (`shipwreck`, `monument`, `grove`): distinct medium single rim arrows (planet-wide).
    *   Tier 3 (`spring`, `ramp`, `minor`): subtle compact local rim ticks (clamped by TIER3_RIM_RANGE).
    */
   private drawLandmarkRimArrow(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
@@ -1376,30 +1354,6 @@ export class Minimap {
       ctx.globalAlpha = alpha * .86; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
       ctx.globalAlpha = alpha * .82; ctx.strokeStyle = '#e4ffef'; ctx.lineWidth = 1.1 * this.px
       ctx.beginPath(); ctx.moveTo(dx * (base + len * .16), dy * (base + len * .16)); ctx.lineTo(dx * (base + len * .8), dy * (base + len * .8)); ctx.stroke()
-      ctx.globalAlpha = 1
-      return
-    }
-    if (kind === 'cavern') {
-      // Tier 2: Cavern / Spring Cave hollow-center pointer.
-      const len = Math.min(13.2 * m, maxLen)
-      const midX = dx * (base + len * .5), midY = dy * (base + len * .5), ah = len * .72
-      ctx.globalAlpha = alpha * .26; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
-      const w = 4.3 * m, r0 = base, r100 = base + len
-      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
-      ctx.beginPath()
-      ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
-      ctx.lineTo(dx * r100, dy * r100)
-      ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
-      ctx.closePath(); ctx.fill()
-      ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
-      // Dark hollow portal center cutout.
-      const wi = 1.9 * m, ri0 = base + len * .18, ri1 = base + len * .68
-      ctx.globalAlpha = alpha * .95; ctx.fillStyle = '#0d0a1a'
-      ctx.beginPath()
-      ctx.moveTo(dx * ri0 + dy * wi, dy * ri0 - dx * wi)
-      ctx.lineTo(dx * ri1, dy * ri1)
-      ctx.lineTo(dx * ri0 - dy * wi, dy * ri0 + dx * wi)
-      ctx.closePath(); ctx.fill()
       ctx.globalAlpha = 1
       return
     }
@@ -1518,7 +1472,7 @@ export class Minimap {
       return
     }
     if (s.kind === 'landmark') {
-      if (inside > .01) this.drawLandmarkIcon(ctx, s, x, y, inside, s.landmark === 'cavern' && mapCutaway.value ? m * .65 : m)
+      if (inside > .01) this.drawLandmarkIcon(ctx, s, x, y, inside, m)
       if (outside > .01) this.drawLandmarkRimArrow(ctx, s, outside, m)
       return
     }
