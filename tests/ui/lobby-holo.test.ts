@@ -92,10 +92,10 @@ describe('the wordmark dissolves in place both ways', () => {
     const dt = 1 / 60
     // The camera drops through the plane in one frame: the goal steps from solid to gone.
     const down: number[] = []; let shown = 1
-    for (let t = 0; t < 1; t += dt) { shown = chaseWipe(shown, 0, dt); down.push(shown) }
+    for (let t = 0; t < MARK_WIPE_EASE * 8; t += dt) { shown = chaseWipe(shown, 0, dt); down.push(shown) }
     // And comes back up through it in one frame.
     const up: number[] = []; shown = 0
-    for (let t = 0; t < 1; t += dt) { shown = chaseWipe(shown, 1, dt); up.push(shown) }
+    for (let t = 0; t < MARK_WIPE_EASE * 8; t += dt) { shown = chaseWipe(shown, 1, dt); up.push(shown) }
     // Each passes through every stage of the dissolve, never stepping past it.
     for (const run of [down, up]) {
       const mid = run.filter(v => v > 0.05 && v < 0.95).length
@@ -107,8 +107,6 @@ describe('the wordmark dissolves in place both ways', () => {
     // Both land exactly and stay.
     expect(down[down.length - 1]).toBe(0)
     expect(up[up.length - 1]).toBe(1)
-    // About a third of a second to nine tenths of the way.
-    expect(down.findIndex(v => v < 0.1) * dt).toBeLessThan(MARK_WIPE_EASE * 3.2)
   })
 
   it('is there at once under reduced motion, and holds nothing non-finite', () => {

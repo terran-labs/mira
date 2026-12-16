@@ -1,9 +1,10 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
 import { planetCardById } from '../../world/planetFacts'
+import { BANNER_RETIRE_MS, BANNER_REVEAL_EASE, BANNER_REVEAL_MS, bannerHologramImages, hologramMaskPosition } from '../brand/hologramReveal'
 import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
-import { CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, FACT_ICONS } from './PlanetTooltip'
+import { FACT_ICONS } from './PlanetTooltip'
 import { activePlayersLabel } from './presence'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
@@ -28,8 +29,16 @@ interface RoomControl {
 
 const REFRESH_MS = 20_000
 const MIN_SCROLL_REFRESH_MS = 1000
-// Same smoothstep opacity envelope as PlanetTooltip.cardScan, expressed in CSS time.
-const PANE_FADE = 'cubic-bezier(.333333, 0, .666667, 1)'
+const REVEAL_POSITION = '--biome-hologram-position'
+
+function applyBannerMask(pane: HTMLElement): boolean {
+  const images = bannerHologramImages()
+  if (!images) return false
+  pane.style.setProperty('--biome-hologram-mask', images.mask)
+  pane.style.setProperty('--biome-hologram-light', images.seam)
+  pane.classList.add('is-hologram-revealing')
+  return true
+}
 
 /** The non-modal world picker. Shell owns the selected biome and both entry actions. */
 export class BiomeBanner {
@@ -82,6 +91,7 @@ export class BiomeBanner {
     banner.hidden = true
     banner.setAttribute('aria-labelledby', 'biome-banner-title')
     banner.innerHTML = `<span class="pc-sheen" aria-hidden="true"></span>
+      <span class="biome-hologram-seam" aria-hidden="true"></span>
       <div class="biome-pane-content">
         <button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
         <section class="biome-banner-facts">
@@ -217,16 +227,32 @@ export class BiomeBanner {
     this.element.hidden = false
     this.scrollBody.scrollTop = 0
     this.facts.parentElement!.scrollTop = 0
-    if (!this.reducedMotion.matches) {
-      this.fade = this.element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_DISSOLVE_IN_MS, easing: PANE_FADE })
-    }
+    if (!this.reducedMotion.matches) this.revealPane()
     this.newWorld.focus({ preventScroll: true })
     void this.load(null)
   }
 
-  private clearFade(): void {
+  private revealPane(): void {
+    const pane = this.element
+    const keyframes = applyBannerMask(pane)
+      ? [0, 1].map(progress => ({ [REVEAL_POSITION]: `${hologramMaskPosition(progress)}%` }))
+      : [{ opacity: 0 }, { opacity: 1 }]
+    const animation = this.fade = pane.animate(keyframes, { duration: BANNER_REVEAL_MS, easing: BANNER_REVEAL_EASE, fill: 'both' })
+    void animation.finished.then(() => {
+      if (this.fade === animation) this.clearReveal()
+    }, () => {})
+  }
+
+  private clearReveal(): void {
     this.fade?.cancel()
     this.fade = undefined
+    this.element.classList.remove('is-hologram-revealing')
+    this.element.style.removeProperty('--biome-hologram-mask')
+    this.element.style.removeProperty('--biome-hologram-light')
+  }
+
+  private clearFade(): void {
+    this.clearReveal()
     this.retireFade?.cancel()
     this.retireFade = undefined
     this.retiring?.remove()
@@ -234,13 +260,17 @@ export class BiomeBanner {
   }
 
   private retirePane(): void {
-    const opacity = this.open && !this.reducedMotion.matches ? Number(getComputedStyle(this.element).opacity) : 0
+    const style = this.open && !this.reducedMotion.matches ? getComputedStyle(this.element) : undefined
+    const opacity = style ? Number(style.opacity) : 0
+    const position = this.element.classList.contains('is-hologram-revealing') ? style?.getPropertyValue(REVEAL_POSITION) : undefined
     this.clearFade()
     if (!(opacity > 0)) return
     // Keep the outgoing pane at its old anchor with its scroll position and palette.
     const pane = this.element.cloneNode(true) as HTMLElement
     pane.classList.remove('biome-banner')
     pane.classList.add('is-retiring')
+    // A fast switch keeps the exiting pane's currently visible frontier as it fades out.
+    if (position && applyBannerMask(pane)) pane.style.setProperty(REVEAL_POSITION, position)
     pane.inert = true
     pane.setAttribute('aria-hidden', 'true')
     pane.removeAttribute('aria-labelledby')
@@ -253,7 +283,7 @@ export class BiomeBanner {
     ] as const
     for (const [selector, source] of scroll) pane.querySelector<HTMLElement>(selector)!.scrollTop = source.scrollTop
     this.retiring = pane
-    this.retireFade = pane.animate([{ opacity }, { opacity: 0 }], { duration: CARD_DISSOLVE_OUT_MS, easing: PANE_FADE })
+    this.retireFade = pane.animate([{ opacity }, { opacity: 0 }], { duration: BANNER_RETIRE_MS, easing: BANNER_REVEAL_EASE })
     void this.retireFade.finished.then(() => {
       if (this.retiring !== pane) return
       pane.remove()

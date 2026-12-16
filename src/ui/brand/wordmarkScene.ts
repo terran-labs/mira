@@ -26,6 +26,8 @@
  * against the sun and worlds by its real depth, then drifts back to its place.
  */
 import { defineParam } from '../../../shared/params'
+import { hologramCoverage, hologramFront } from './hologramReveal'
+import { HOLOGRAM_CLEAR as MARK_PLANE_DISSOLVE_CLEAR, HOLOGRAM_TOP as MARK_PLANE_DISSOLVE_TOP } from './hologramReveal'
 import { FIELD_BOUNDS, FIELD_GLSL } from './wordmarkField'
 import { wordmarkContours } from './wordmarkMesh'
 
@@ -144,10 +146,8 @@ export const MARK_PLANE_FEATHER = 0.015
  *     transition through the glowing holographic frontier and dissolve cleanly to 0 by
  *     MARK_PLANE_DISSOLVE_CLEAR, staying locked 1:1 to the plane as the camera pitches vertically.
  */
-export const MARK_PLANE_DISSOLVE_TOP = 0.015
-export const MARK_PLANE_DISSOLVE_BOT = -0.095
-export const MARK_PLANE_DISSOLVE_NOISE = 0.055
-export const MARK_PLANE_DISSOLVE_CLEAR = -0.14
+export { HOLOGRAM_TOP as MARK_PLANE_DISSOLVE_TOP, HOLOGRAM_BOTTOM as MARK_PLANE_DISSOLVE_BOT,
+  HOLOGRAM_CLEAR as MARK_PLANE_DISSOLVE_CLEAR } from './hologramReveal'
 /** The raised lobby mark begins dissolving before it reaches the projected orbit plane. */
 export const LOBBY_MARK_PLANE_APPROACH = 0.35
 export const LOBBY_MARK_LIMB_FEATHER = 1.6
@@ -183,12 +183,7 @@ function hermiteJs(x: number, e0: number, invSpan: number): number {
  * `abovePlane` (wordmark units) above the projected galactic plane line, matching Galaxy.ts GLSL.
  */
 export function planeDissolveAtHeight(abovePlane: number, noise01 = 0.5): number {
-  if (!Number.isFinite(abovePlane)) return 0
-  if (abovePlane >= MARK_PLANE_DISSOLVE_TOP) return 1
-  if (abovePlane <= MARK_PLANE_DISSOLVE_CLEAR) return 0
-  const noiseRamp = hermiteJs(MARK_PLANE_DISSOLVE_TOP - abovePlane, 0, 1 / 0.03)
-  const pDist = abovePlane + (noise01 - 0.5) * MARK_PLANE_DISSOLVE_NOISE * noiseRamp
-  return hermiteJs(pDist, MARK_PLANE_DISSOLVE_BOT, 1 / (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_BOT - 0.005))
+  return hologramCoverage(abovePlane, noise01)
 }
 
 /**
@@ -211,7 +206,7 @@ export function lobbyWordmarkWipe(p: Placement, view: View, sunScreenY: number):
   if (!wordmarkVisibleAbovePlane(p, view, sunScreenY)) return 0
   const elevation = view.eye[1] / Math.max(1e-6, len3(view.eye))
   // Finish above the orbital plane and leave the resting 20° overview fully legible.
-  const full = Math.sin(12 * Math.PI / 180)
+  const full = Math.sin(19 * Math.PI / 180)
   const clear = Math.min(logoPlaneFade.value, full / 2)
   return hermiteJs(elevation, clear, 1 / (full - clear))
 }
@@ -244,9 +239,7 @@ export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDis
 
 /** Local Y of the original plane dissolve's frontier, including the field's outer glow. */
 export function wordmarkDissolveFront(wipe: number): number {
-  const below = FIELD_BOUNDS[1] - MARK_PLANE_DISSOLVE_TOP
-  const above = FIELD_BOUNDS[1] + FIELD_BOUNDS[3] - MARK_PLANE_DISSOLVE_CLEAR
-  return above + wipe * (below - above)
+  return hologramFront(wipe, FIELD_BOUNDS[1], FIELD_BOUNDS[1] + FIELD_BOUNDS[3])
 }
 
 export function planeCutAtHeight(worldY: number, size: number): number {
