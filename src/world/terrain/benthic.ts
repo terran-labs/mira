@@ -14,6 +14,7 @@ import { buildSunkenLayout } from './sunkenStructures'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { reefCatalog } from './sceneryCatalog'
 import { nearCavern } from './caves/cavernLayout'
+import { hasMarsOceans } from './settings'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -178,7 +179,7 @@ export function buildBenthicLayout(
 ): BenthicLayout {
   const shapeSeed = subSeed(data.seed, 88)
   const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
-  if (data.settings.dry > 0 || !(densityScale > 0) || !Number.isFinite(sea)) {
+  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
     return { instances: new Float32Array(0), colliders: [], shapeSeed, look }
   }
   const s = new HeightSampler(data)

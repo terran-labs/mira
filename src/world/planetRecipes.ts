@@ -1,5 +1,5 @@
 /** Renderer-independent planet presets shared by the room and the lobby. */
-import type { ParamValue } from '../../shared/params'
+import { worldGravity, type ParamValue } from '../../shared/params'
 import { BIOME_NAMES } from '../../shared/recipes'
 import { SKY_PRESETS } from './sky/presets'
 import { planetWeather } from './weather/planetWeather'
@@ -211,19 +211,18 @@ export const PLANETS: readonly PlanetRecipe[] = [
     // Mars (issue 449, #485, graduated to first-class orbiting planet in #698; recipe id stays 'ares'
     // for backward-compatible links): a small cold barren rust desert under thin dusty air. A broad
     // shield volcano with a wide caldera, rift canyons between mesas, old craters softened by dust,
-    // frost on the heights, no open liquid, no flora or mushrooms, and zero puffy cumulus clouds.
-    // Gravity is 0.38 of the usual; the sunsets are blue.
+    // frost on the heights, small seas, no rivers, and zero puffy cumulus clouds.
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
-    blurb: 'Barren rust dust, rift canyons and old craters under thin butterscotch air, in 0.38 of the gravity. The sunsets are blue.',
+    blurb: 'Rust dust, rift canyons, old craters and small seas under thin butterscotch air. The sunsets are blue.',
     // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
     swatch: [0xc77a44, 0x4a2c20], body: { size: 0.65, heat: 0.25, density: 3.93, moonlets: 2 },
     values: {
       ...planetWeather('ares'),
       ...SKY_PRESETS['Mars blue'], 'sky.aurora': 0.2, 'sky.meteors': 1.4,
       'weather.cloudCoverage': 0,
-      'world.gravity': 3.72, 'world.atmosphere': 0.32, 'world.grottos': 0,
-      'terrain.kind': 0, 'terrain.look': 9, 'terrain.dry': 1, 'terrain.craters': 0.55,
-      'world.seaKind': 1, 'world.lavaAltitude': -80,
+      'world.gravity': worldGravity.def.default, 'world.atmosphere': 0.32, 'world.grottos': 0,
+      'terrain.kind': 0, 'terrain.look': 9, 'terrain.dry': 0, 'terrain.marsOceans': 1, 'terrain.craters': 0.55,
+      'world.seaKind': 1, 'world.lavaAltitude': -65,
       'terrain.landShare': 0.75,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.22,
       // The shield: low for its width (the widest the terrain allows), with a caldera a quarter of its radius across.

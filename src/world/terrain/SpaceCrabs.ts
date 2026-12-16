@@ -45,7 +45,7 @@ import { ScorchMarks } from '../../weapons/impact/ScorchMarks'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { seaFrozen } from './seaIce'
-import { worldSeaKind } from './settings'
+import { hasMarsOceans, worldSeaKind } from './settings'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
@@ -246,6 +246,7 @@ export function buildSpaceCrabColonies(
   const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   if (
     data.settings.dry > 0 ||
+    hasMarsOceans(data.settings) ||
     seaKind !== 1 ||
     !Number.isFinite(sea) ||
     maxCrabs <= 0
