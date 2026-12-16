@@ -79,6 +79,7 @@ const CAPS_THR = ['THR +', 'THR −'] as const
 const CAPS_DOWN_S = ['↓', 'S'] as const
 const CAPS_STICK_DOWN = ['Stick ↓'] as const
 const CAPS_SPACE = ['Space'] as const
+const CAPS_SP = ['SP'] as const
 const CAPS_MODE = ['MODE'] as const
 const CAPS_UP = [UP] as const
 const CAPS_THR_PLUS = ['THR +'] as const
@@ -143,8 +144,8 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
-    out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 31, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
-    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
+    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 31, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
+    out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 32, caps: s.touch ? CAPS_MODE : CAPS_SP, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
   }
   if (hasFly) {
     for (let i = 0; i < out.length; i++) {
@@ -155,7 +156,8 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.performed?.size) {
     for (let i = 0; i < out.length; i++) {
       const row = out[i]
-      // Keep the desktop submerged Surface / dive key hint visible directly above Esc Unlock controls (#676).
+      // Entering sub mode demonstrates the switch, but the return instruction still applies.
+      if (s.subMode === 'sub' && row.id === 'hovercraft.mode') continue
       if (row.id === 'hovercraft.trim' && !s.touch) continue
       const action = pilotingAction(row.id, s.flight)
       if (action && s.performed.has(action)) out[i] = { ...row, learned: true }

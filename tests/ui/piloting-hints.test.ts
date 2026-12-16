@@ -44,20 +44,31 @@ describe('piloting hints for one ride', () => {
     expect(learned(ride)).toEqual([])
     expect(learned(ride, { flight: true })).toEqual([])
   })
-  it('requires an accepted sub transition and learns trim only while submerged (keeping desktop hint visible)', () => {
+  it('learns accepted sub controls while keeping the return hint visible', () => {
     const ride = new PilotingHints(), input = emptyInput(), sub = { kind: 'hovercraft', subMode: 'sub' } as const
     ride.observe('hovercraft', input, null, false)
     ride.observe('hovercraft', { ...input, special: true, z: 1 }, null, false)
     expect(learned(ride, sub)).toEqual([])
     ride.observe('hovercraft', input, null, true)
-    expect(learned(ride, sub)).toEqual(['hovercraft.mode'])
+    expect(learned(ride, { ...sub, subMode: 'dive' })).toEqual(['hovercraft.mode'])
     ride.observe('hovercraft', { ...input, z: -1 }, null, true)
     expect(ride.performed.has('trim')).toBe(true)
     // Touch hides the redundant key hint once demonstrated (touch shows on-screen arrow buttons);
-    // desktop keeps E Q Surface / dive visible directly above Esc Unlock controls (#676).
-    expect(learned(ride, { ...sub, touch: true })).toEqual(['hovercraft.mode', 'hovercraft.trim'])
-    expect(learned(ride, sub)).toEqual(['hovercraft.mode'])
-    const desktopIds = rows(ride, sub).map(r => r.id)
-    expect(desktopIds.indexOf('hovercraft.trim')).toBe(desktopIds.indexOf('unlock') - 1)
+    // desktop keeps Surface / dive, and both devices keep the return instruction.
+    expect(learned(ride, { ...sub, touch: true })).toEqual(['hovercraft.trim'])
+    expect(learned(ride, sub)).toEqual([])
+    expect(rows(ride, sub)).toMatchObject([
+      { caps: ['E', 'Q'], text: 'Surface / dive' },
+      { caps: ['SP'], text: 'Switch to hover', action: 'flight' },
+      { caps: ['Esc'], text: 'Unlock controls' },
+    ])
+    expect(rows(ride, { ...sub, touch: true, locked: false })[1]).toMatchObject({
+      caps: ['MODE'], text: 'Switch to hover', action: 'flight',
+    })
+    expect(rows(ride, { ...sub, subMode: null, flight: true }).map(r => r.id)).toEqual(['unlock'])
+    expect(rows(ride, { ...sub, subMode: 'dive' })).toMatchObject([
+      { caps: ['SP'], text: 'Switch to sub' },
+      { caps: ['Esc'], text: 'Unlock controls' },
+    ])
   })
 })
