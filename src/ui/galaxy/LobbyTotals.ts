@@ -1,0 +1,29 @@
+import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
+import './lobbyTotals.css'
+
+export function lobbyTotalsText(population: LobbyPopulationSnapshot | null, format = new Intl.NumberFormat()) {
+  if (!population) return { online: '', today: 'Player totals unavailable' }
+  const players = (count: number) => `${format.format(count)} ${count === 1 ? 'player' : 'players'}`
+  return {
+    online: population.online > 0 ? `${players(population.online)} online` : '',
+    today: `${players(population.today)} today`,
+  }
+}
+
+export function mountLobbyTotals(host: HTMLElement) {
+  const totals = host.ownerDocument.createElement('div')
+  totals.className = 'lobby-totals'
+  const online = host.ownerDocument.createElement('span')
+  const today = host.ownerDocument.createElement('span')
+  totals.append(online, today)
+  host.append(totals)
+  const format = new Intl.NumberFormat()
+
+  const setPopulation = (population: LobbyPopulationSnapshot | null): void => {
+    const text = lobbyTotalsText(population, format)
+    online.textContent = text.online
+    today.textContent = text.today
+  }
+  setPopulation(null)
+  return { setPopulation, dispose: () => totals.remove() }
+}
