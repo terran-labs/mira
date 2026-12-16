@@ -251,9 +251,10 @@ export function planetById(id: string | null | undefined): PlanetRecipe | undefi
 
 /**
  * Retired lobby destinations. Their recipes still resolve for saves, links and rooms.
- * Karaith (`obsidian`) merged into Kalraith (#690), and Badlands into Mars (#746).
+ * Karaith merged into Kalraith (#690), and Badlands into Mars (#746). The private
+ * playtest omits Mars from selection while the Desert prototype is in progress.
  */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands'])
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands', 'ares'])
 
 /** The destinations offered in the lobby galaxy and flat selector. */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {

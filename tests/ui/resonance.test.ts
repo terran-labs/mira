@@ -11,13 +11,15 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewParams'
-import { orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
 import { OUTER_TURNS, TURNS_MOST, bunching, laplaceAngles, laplaceHeld, laplaceTriple, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
 import * as resonance from '../../src/ui/galaxy/resonance'
 import { orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import { dayFloor } from '../../src/world/sky/dayParams'
 import { planetDayLength } from '../../src/world/sky/dayCycle'
+import * as ephemeris from '../../src/world/sky/ephemeris'
+import { lobbyLook } from '../../src/world/lobbyLook'
 import { MAX_CELESTIAL_BODIES, celestialSystem, projectCelestials, surfaceSky } from '../../src/world/sky/ephemeris'
 
 const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
@@ -55,6 +57,23 @@ describe('the preview', () => {
   })
 })
 
+it('keeps the same in-world ephemeris after hiding the Mars lobby globe', () => {
+  const worlds = PLANETS.filter(recipe => recipe.id !== 'obsidian' && recipe.id !== 'badlands')
+    .map(recipe => ({ id: recipe.id, recipe: recipe.id, label: recipe.label, land: recipe.swatch[0], sea: recipe.swatch[1], glow: false, seed: 1 }))
+  const sky = vi.spyOn(ephemeris, 'enterCelestialSystem').mockImplementation(() => {})
+  try {
+    const enterMars = (roster: typeof worlds) => Galaxy.prototype.setSurfaceWorld.call({
+      options: { worlds: roster }, lookOf: (world: typeof worlds[number]) => lobbyLook(world.recipe),
+    }, 'ares')
+    enterMars(worlds)
+    enterMars(worlds.filter(world => world.id !== 'ares'))
+    expect(sky.mock.calls).toHaveLength(2)
+    expect(sky.mock.calls[1]).toEqual(sky.mock.calls[0])
+  } finally {
+    sky.mockRestore()
+  }
+})
+
 describe('the resonant lobby envelope', () => {
   it('reduces both outer reaches without moving the inner planets or changing the sky or resonant clock', () => {
     const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
@@ -65,7 +84,7 @@ describe('the resonant lobby envelope', () => {
       const wide = orbitalPaths(live, false, 'lobby')
       const outer = wide.map((path, index) => ({ path, index })).filter(({ path }) => path.parent === undefined)
         .sort((a, b) => b.path.orbit - a.path.orbit).slice(0, 2).map(({ index }) => index)
-      expect(outer.map(index => live[index].id)).toEqual(['ice', 'ares'])
+      expect(outer.map(index => live[index].id)).toEqual(['ice', 'alpine'])
       set(orbitOuterTightness, orbitOuterTightness.def.default)
       const tight = orbitalPaths(live, false, 'lobby')
       const sky = orbitalPaths(live)
@@ -91,6 +110,14 @@ describe('the resonant lobby envelope', () => {
           direction(after.positionAt(time)).forEach((value, j) => {
             expect(value).toBeCloseTo(direction(before.positionAt(time))[j], 12)
           })
+        } else if (before.parent !== undefined && outer.includes(before.parent)) {
+          // The moon follows its tighter parent without moving closer to the parent.
+          const offset = (paths: Path[]) => {
+            const parent = paths[before.parent!].positionAt(time)
+            return Math.hypot(...paths[i].positionAt(time).map((position, axis) => position - parent[axis]))
+          }
+          expect(after.reach).toBe(tight[before.parent].reach)
+          expect(offset(tight)).toBeCloseTo(offset(wide), 12)
         } else {
           expect(after.reach).toBe(before.reach)
           expect(after.positionAt(time)).toEqual(before.positionAt(time))

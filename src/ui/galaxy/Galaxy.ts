@@ -2021,7 +2021,18 @@ export class Galaxy {
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
   setSurfaceWorld(id: string): void {
-    enterCelestialSystem(this.options.worlds.filter(world => world.roomPhase === undefined).map(world => ({ ...bodyOf(world), color: this.lookOf(world).land })), id)
+    const worlds = this.options.worlds.filter(world => world.roomPhase === undefined)
+    const bodies = worlds.map(world => ({ ...bodyOf(world), color: this.lookOf(world).land }))
+    const mars = planetById('ares')
+    if (mars?.body && !worlds.some(world => world.id === mars.id)) {
+      // Preserve the surface system when the preview hides Mars from the selectable galaxy.
+      // Mars was the last primary catalog entry, before any rehearsal copies or Custom.
+      const extra = worlds.findIndex(world => world.id.includes('~') || world.forming)
+      bodies.splice(extra < 0 ? bodies.length : extra, 0, {
+        ...mars.body, id: mars.id, color: lobbyLook(mars.id).land,
+      })
+    }
+    enterCelestialSystem(bodies, id)
   }
   /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
   descend(id: string, quick = false): Promise<boolean> {

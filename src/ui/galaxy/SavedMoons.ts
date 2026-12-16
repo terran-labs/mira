@@ -53,9 +53,9 @@ export class SavedMoons {
     for (let i = 0; i < entryCount; i++) {
       const entry = this.entries[i]
       const button = this.buttons[i]
-      const legacy = entry.recipeId === 'badlands'
+      const legacy = entry.recipeId === 'badlands' || entry.recipeId === 'ares'
       // The orbit is a display anchor. The button still opens the original saved record.
-      const anchorId = legacy ? 'ares' : entry.recipeId
+      const anchorId = legacy ? 'desert' : entry.recipeId
       const anchor = places.find(place => place.id === anchorId && place.visible)
       const parents = legacy
         ? [...(anchor ? [anchor] : []), ...places.filter(place => place.visible && place !== anchor)]
