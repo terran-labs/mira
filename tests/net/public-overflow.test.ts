@@ -485,6 +485,15 @@ describe('public overflow in the Worker', () => {
     expect(rest.next).toBeNull()
     const search = await directory('?recipe=alpine&q=alw') as { rows: { slot: number }[] }
     expect(search.rows.map(row => row.slot)).toEqual([32])
+    const availability = '?recipe=alpine&order=availability&room=public-alpine%231&room=public-alpine%2333'
+    const batch = await worker.fetch(new Request(`https://mira.cc/public-rooms${availability}`), env as never)
+    expect(batch.status).toBe(200)
+    expect(batch.headers.get('cache-control')).toBe('no-store')
+    expect(await batch.json()).toMatchObject({
+      kind: 'availability', addresses: ['public-alpine#1', 'public-alpine#33'], rows: [{ room: 'public-alpine', players: 1 }],
+    })
+    const foreign = new Request('https://mira.cc/public-rooms?recipe=alpine&order=availability&room=public-desert%231')
+    expect((await worker.fetch(foreign, env as never)).status).toBe(400)
   })
 
   it('loads a legacy snapshot and keeps a departure removed across registry wakes', async () => {

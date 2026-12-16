@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchRecommendedPublicRooms, mergeRankedPublicRooms, PublicDirectoryCursorExpired, rankedRoomJoinable, type RankedPublicRoom } from '../../src/ui/galaxy/publicDirectory'
+import {
+  applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
+  PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
+} from '../../src/ui/galaxy/publicDirectory'
 
 function row(slot: number, patch: Partial<RankedPublicRoom> = {}): RankedPublicRoom {
   return {
@@ -39,5 +42,76 @@ describe('biome banner directory', () => {
   it('identifies an expired continuation so the UI can restart at page one', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 409 })))
     await expect(fetchRecommendedPublicRooms('alpine', 'expired', new AbortController().signal)).rejects.toBeInstanceOf(PublicDirectoryCursorExpired)
+  })
+
+  it('reconciles changed page-one rooms without replaying the first page or changing the cursor', async () => {
+    const controller = new AbortController()
+    const first = Array.from({ length: 24 }, (_, index) => row(index + 1))
+    const full = row(1, { players: 12, held: 0, availableSeats: 0, joinable: false })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ version: 1, generatedAt: Date.now(), ttlMs: 30_000,
+        total: 25, rows: [row(25), row(26)], next: null, nextCursor: null }))
+      .mockResolvedValueOnce(Response.json({ version: 1, kind: 'availability', recipeId: 'alpine',
+        generatedAt: Date.now(), ttlMs: 30_000, addresses: ['public-alpine#1', 'public-alpine#2'], rows: [full] }))
+    vi.stubGlobal('fetch', fetcher)
+
+    const page = await fetchRecommendedPublicRooms('alpine', 'alpine:original:24', controller.signal)
+    const reached = mergeRankedPublicRooms(first, page.rows)
+    const batch = await fetchPublicRoomAvailability('alpine', ['public-alpine', 'public-alpine#2'], controller.signal)
+    const updated = applyPublicRoomAvailability(reached, batch)
+    expect(fetcher.mock.calls.map(([path]) => new URL(path, 'https://local.test').searchParams.get('cursor')))
+      .toEqual(['alpine:original:24', null])
+    expect(updated.map(r => r.slot)).toEqual([...Array.from({ length: 24 }, (_, index) => index + 3), 1])
+    expect(updated.at(-1)).toEqual(full)
+    expect(rankedRoomJoinable(updated.at(-1)!)).toBe(false)
+  })
+
+  it('rejects invalid requests locally and caps the window with focus first', async () => {
+    const visible = Array.from({ length: 30 }, (_, index) => `public-alpine#${index + 2}`)
+    const targets = publicRoomRefreshTargets('public-alpine', visible, ['public-alpine#99'])
+    expect(targets).toEqual(['public-alpine', ...visible.slice(0, 23)])
+    expect(publicRoomRefreshTargets(visible[0], visible.slice(0, 2), ['public-alpine#99']))
+      .toEqual([...visible.slice(0, 2), 'public-alpine#99'])
+    const signal = new AbortController().signal
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    for (const rooms of [visible, ['private-room'], ['public-desert'], ['public-alpine#1'], ['public-alpine', 'public-alpine']]) {
+      await expect(fetchPublicRoomAvailability('alpine', rooms, signal)).rejects.toThrow('Invalid availability')
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes a confirmed absence from transient, legacy, stale and mismatched replies', async () => {
+    const signal = new AbortController().signal
+    const old = [row(1), row(2)]
+    const data = {
+      version: 1, kind: 'availability', recipeId: 'alpine', generatedAt: Date.now(),
+      ttlMs: 30_000, addresses: ['public-alpine#1'], rows: [],
+    }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ ...data, kind: undefined, next: null, total: 0 }))
+      .mockResolvedValueOnce(Response.json({ ...data, generatedAt: Date.now() - 10_000 }))
+      .mockResolvedValueOnce(Response.json({ ...data, addresses: ['public-alpine#2'] }))
+      .mockResolvedValueOnce(Response.json({ ...data, rows: [row(2)] }))
+      .mockResolvedValueOnce(Response.json({ ...data, rows: [row(1, { availableSeats: 8 })] }))
+      .mockResolvedValueOnce(Response.json(data))
+    vi.stubGlobal('fetch', fetcher)
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await expect(fetchPublicRoomAvailability('alpine', ['public-alpine'], signal)).rejects.toThrow()
+    }
+    const confirmed = await fetchPublicRoomAvailability('alpine', ['public-alpine'], signal)
+    expect(applyPublicRoomAvailability(old, confirmed)).toEqual([row(2)])
+  })
+
+  it('rejects a delayed reply even when the fetch implementation delivers after cancellation', async () => {
+    const controller = new AbortController()
+    let deliver!: (response: Response) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { deliver = resolve })))
+    const pending = fetchPublicRoomAvailability('alpine', ['public-alpine'], controller.signal)
+    controller.abort()
+    deliver(Response.json({ version: 1, kind: 'availability', recipeId: 'alpine', generatedAt: Date.now(),
+      ttlMs: 30_000, addresses: ['public-alpine#1'], rows: [] }))
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   })
 })
