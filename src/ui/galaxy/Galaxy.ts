@@ -18,6 +18,7 @@ import { enterCelestialSystem, spinForSolarHour } from '../../world/sky/ephemeri
 import { liquidSelected } from '../glassMaterial'
 import { createGalaxyGlass, type GalaxyGlass } from './glassAdapter'
 import { PresenceFeed, type Populations } from './presence'
+import { PUBLIC_ORBIT_EXTRAS } from './publicDirectory'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
@@ -1660,7 +1661,15 @@ export class Galaxy {
   private fittingPublicRooms = new Set<string>()
   setFittingPublicRooms(ids: Set<string>): void {
     if (ids.size === this.fittingPublicRooms.size && [...ids].every(id => this.fittingPublicRooms.has(id))) return
-    this.fittingPublicRooms = ids
+    const perRecipe = new Map<string, number>()
+    this.fittingPublicRooms = new Set<string>()
+    for (const world of this.options.worlds) {
+      if (world.roomPhase === undefined || !world.recipe || !ids.has(world.id)) continue
+      const count = perRecipe.get(world.recipe) ?? 0
+      if (count >= PUBLIC_ORBIT_EXTRAS) continue
+      perRecipe.set(world.recipe, count + 1)
+      this.fittingPublicRooms.add(world.id)
+    }
     this.wake = 2
   }
   private mapKey(world: GalaxyWorld, size: readonly [number, number]): string { return `${this.mapWorldId(world)}:${world.recipe ?? world.id}:${world.seed}:${world.mapVariant ?? ''}:${size[0]}` }

@@ -51,7 +51,7 @@ import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, re
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
-import { PublicDirectoryFeed } from './galaxy/publicDirectory'
+import { PublicDirectoryFeed, samplePublicOrbits } from './galaxy/publicDirectory'
 import { PublicPlanetList } from './galaxy/PublicPlanetList'
 import { exactPublicRoom, publicRoomAddress, type PublicRoomRow } from '../../shared/publicRooms'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
@@ -3502,14 +3502,12 @@ export class Shell implements System {
       const active = document.activeElement
       const selected = previous.find(world => active === chips.get(world.id) || active === keys.get(world.id) || this.galaxy?.pinnedWorld === world.id)
       const capacity = this.galaxy?.live ? GALAXY_MAX - anchorCount : 0
-      const next = previous.filter(world => samples.has(world.id)).slice(0, capacity)
-      // Keep the surviving planets at their phase. New rows fill only unused slots.
-      for (const room of samples.values()) {
-        if (next.length >= capacity) break
-        if (next.some(world => world.id === room.room)) continue
+      const next: GalaxyWorld[] = []
+      for (const { room, phase: roomPhase } of samplePublicOrbits(samples, previous, capacity)) {
+        const surviving = previous.find(world => world.id === room.room)
+        if (surviving) { next.push(surviving); continue }
         const anchor = worlds.find(world => world.id === room.recipeId)
-        const roomPhase = [72, -72].find(phase => !next.some(world => world.recipe === room.recipeId && world.roomPhase === phase))
-        if (!anchor || roomPhase === undefined) continue
+        if (!anchor) continue
         const world: GalaxyWorld = { id: room.room, recipe: room.recipeId, label: this.publicPlanetName(room), roomPhase,
           land: anchor.land, sea: anchor.sea, glow: anchor.glow, seed: canonicalSeed(room.recipeId), nameSeed: canonicalNameSeed(room.recipeId) }
         next.push(world)

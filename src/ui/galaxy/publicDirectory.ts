@@ -1,7 +1,49 @@
-import type { PublicRoomPage, PublicRoomSummary } from '../../../shared/publicRooms'
+import type { PublicRoomPage, PublicRoomRow, PublicRoomSummary } from '../../../shared/publicRooms'
 
 const POLL_MS = 30_000
 const TIMEOUT_MS = 10_000
+
+const ORBIT_PHASES = [72, -72] as const
+export const PUBLIC_ORBIT_EXTRAS = ORBIT_PHASES.length
+
+/** The directory can have a thousand rooms per biome. This selects only the render sample. */
+export function samplePublicOrbits(samples: ReadonlyMap<string, PublicRoomRow>,
+  previous: readonly { id: string; roomPhase?: number }[], capacity: number) {
+  const placements: { room: PublicRoomRow; phase: number }[] = []
+  const phasesByRecipe = new Map<string, Set<number>>()
+  const rooms = new Set<string>()
+  const place = (room: PublicRoomRow, phase: number) => {
+    const phases = phasesByRecipe.get(room.recipeId) ?? new Set<number>()
+    phases.add(phase)
+    phasesByRecipe.set(room.recipeId, phases)
+    placements.push({ room, phase })
+    rooms.add(room.room)
+  }
+  // Keep the phase and order of surviving rooms so refreshes do not move their planets.
+  for (const world of previous) {
+    if (placements.length >= capacity) return placements
+    const room = samples.get(world.id), phase = world.roomPhase
+    if (room && room.slot > 1 && phase !== undefined && ORBIT_PHASES.some(value => value === phase) &&
+      !rooms.has(room.room) && !phasesByRecipe.get(room.recipeId)?.has(phase)) place(room, phase)
+  }
+  const byRecipe = new Map<string, PublicRoomRow[]>()
+  for (const room of samples.values()) {
+    if (room.slot <= 1 || rooms.has(room.room)) continue
+    if (!byRecipe.has(room.recipeId)) byRecipe.set(room.recipeId, [])
+    byRecipe.get(room.recipeId)!.push(room)
+  }
+  // Offer each biome one space before offering any biome its second.
+  for (let count = 0; count < PUBLIC_ORBIT_EXTRAS; count++) {
+    for (const [recipe, candidates] of byRecipe) {
+      if (placements.length >= capacity) return placements
+      const phases = phasesByRecipe.get(recipe)
+      if ((phases?.size ?? 0) !== count) continue
+      const room = candidates.shift(), phase = ORBIT_PHASES.find(value => !phases?.has(value))
+      if (room && phase !== undefined) place(room, phase)
+    }
+  }
+  return placements
+}
 
 export async function fetchPublicDirectory<T extends PublicRoomSummary | PublicRoomPage>(query: URLSearchParams, signal: AbortSignal): Promise<T> {
   const response = await fetch(`/public-rooms?${query}`, {
