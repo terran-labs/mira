@@ -366,6 +366,25 @@ function lantern(m: CraftMeshes, rng: Rng, S: number, d: Detail, glowColour: V3)
       rad.push(tall * 0.023 * Math.sin((i / n) * Math.PI) ** 0.5)
     }
     if (path.length > 1) outerTube(m, 'glow', path, rad, d.tube)
+    // Two polished rails frame the slot. Short baffles follow the hull
+    // into its recess, letting the light show through between them.
+    if (d.level === 0) {
+      const shoulder = (station: Station, angle: number, offset: number): V3 => {
+        const [x, y, z] = monolithPoint(station, Math.PI / 2 + angle)
+        return [y, -x, z + offset * L]
+      }
+      for (const side of [-1, 1]) {
+        const rail = sections.map(s => shoulder(s, side * .48, .001))
+        outerTube(m, 'trim', rail, rail.map((_, i) => .006 * L * Math.sin(i * Math.PI / n)), 6)
+        const rim = sections.map(s => shoulder(s, side * .435, .002))
+        outerTube(m, 'glow', rim, rim.map((_, i) => .0015 * L * Math.sin(i * Math.PI / n)), 5)
+        for (let i = 6; i < n - 5; i += 2) {
+          const louvre = Array.from({ length: 11 }, (_, j) =>
+            shoulder(sections[i], side * (.025 + j * .04), .003))
+          outerTube(m, 'trim', louvre, louvre.map(() => .002 * L), 5)
+        }
+      }
+    }
   }
   // Small lamps at the mouth of the slot, just proud of the hull, so their halos sit in front
   // of it as soft points rather than being cut into wedges by the shade around them.
@@ -373,7 +392,7 @@ function lantern(m: CraftMeshes, rng: Rng, S: number, d: Detail, glowColour: V3)
   for (let k = 0; k < lamps; k++) {
     const t = (k + 0.5) / lamps * 0.8 + 0.1
     const w = Math.sin(t * Math.PI) ** 0.55 * (1 + asym * (t - 0.5)) * (1 - 0.16 * Math.exp(-((t - 0.40) ** 2) * 34))
-    lights.push(light([(t - 0.5) * L, arch * Math.sin(t * Math.PI), deep * w * 1.02], glowColour, tall * 0.045, 'core', k / lamps))
+    lights.push(light([(t - 0.5) * L, arch * Math.sin(t * Math.PI), deep * w * .57], glowColour, tall * 0.029, 'core', k / lamps))
   }
   return { variant: 'Lantern', lights, glowColour, veils: [], emitter: { position: [0, -tall + arch, 0], normal: [0, -1, 0], radius: deep * 0.6 } }
 }

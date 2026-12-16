@@ -78,6 +78,22 @@ export const capsule: ClassBuilder = (m, rng, form, _scale, d) => {
       }), .003, 4)
     }
     if (d.level === 0) {
+      // An inset under the white lip sweeps down towards the stern. Follow
+      // the shell's local section as the oval narrows at both ends.
+      const cheek = (v: number, f: number, rho: number) => {
+        const t = .18 + v * .64
+        const halfWidth = .039 * Math.sin(v * PI) ** .65
+        const u = .426 - .085 * v * v + f * halfWidth
+        return section(t, 1, .5 - side * u, rho)
+      }
+      const ridge = [-1, -.8, -.22, .45, .82, 1]
+      m.ringGrid('trim', Array.from({ length: 53 }, (_, i) => ridge.map(f =>
+        cheek(i / 52, -side * f, 1.024 - .028 * f * f))), false)
+      filament(m, 'glow', steps(32, v => cheek(.10 + .48 * v, .62, 1.017)), .0017)
+      for (let i = 0; i < 9; i++) {
+        filament(m, 'glow', steps(6, v => cheek(.63 + i * .023 + v * .013,
+          -.55 + v * 1.1, 1.026)), .0015)
+      }
       for (const at of [.245, .72, .745]) {
         filament(m, 'trim', steps(32, u => section(at + .043 * Math.cos(u * PI), 0,
           .5 + side * (.015 + .46 * u), 1.001)), .0013)
@@ -166,7 +182,19 @@ export const triangle: ClassBuilder = (m, rng, form, _scale, d) => {
     const [x, y, z] = deck(v, !v && delta ? .29 : .53, -.44)
     const size = delta ? (v === 0 ? .054 : .046) : .024
     iris(m, d, x, y, z, size)
-    lights.push(lamp([x, y - .16 * size, z], lightColour, size * .64, .5 + v * .6))
+    lights.push(lamp([x, y - .12 * size, z], lightColour, size * .24, .5 + v * .6))
+    if (d.level === 0) {
+      // Concentric sockets and a break in each quarter of the dial make
+      // the underside readable even when the halo faces the observer.
+      for (let q = 0; q < 4; q++) {
+        const arc = (t: number, r: number): V3 => {
+          const a = (q + .08 + .84 * t) * PI * .5
+          return [x + size * r * Math.cos(a), y - .002, z + size * r * Math.sin(a)]
+        }
+        filament(m, 'trim', steps(17, t => arc(t, 1.14)), size * .065)
+        filament(m, 'glow', steps(10, t => arc(t, 1.29)), size * .018)
+      }
+    }
   }
   if (d.level !== 2) for (const side of [-1, 1]) {
     const rail = (role: PartRole, start: number, end: number, u: number, h: number, width: number) =>
@@ -177,6 +205,18 @@ export const triangle: ClassBuilder = (m, rng, form, _scale, d) => {
     if (d.level === 0) {
       rail('trim', .07, .89, .19, .89, .0015)
       rail('trim', 0, .85, .10, -.39, .0014)
+      if (delta) {
+        // Shallow swept channels join the three sockets across the belly.
+        for (const offset of [0, .018]) {
+          const route = (t: number) => deck(side * (.125 + t * .393),
+            .285 + offset + .21 * t * t, -.455)
+          filament(m, 'trim', steps(24, route), .0025)
+          if (!offset) filament(m, 'glow', steps(12, t => {
+            const [x, y, z] = route(.14 + .62 * t)
+            return [x, y - .0025, z]
+          }), .0011)
+        }
+      }
       for (let j = 0; j < 8; j++) {
         const z = .14 + .035 * j
         filament(m, 'trim', steps(10, t => deck(side * (z + .041 * t), .56 + t * .28, .68 - .4 * t)), .0022)
