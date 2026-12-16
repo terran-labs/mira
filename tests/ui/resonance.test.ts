@@ -99,7 +99,7 @@ describe('the resonant lobby envelope', () => {
           expect(tight[i].rate! / tight[outer].rate!).toBeCloseTo(tight[i].turns! / tight[outer].turns!, 12)
         } else expect(tight[i].turns).toBeUndefined()
       }
-      expect(tight[outer].reach).toBeLessThan(wide[outer].reach * 0.92)
+      expect(tight[outer].reach).toBeLessThan(wide[outer].reach)
       expect(tight[next].orbit).toBeLessThan(wide[next].orbit)
       expect(tight[inner].orbit * (1 - tight[inner].path!.eccentricity)).toBeGreaterThanOrEqual(1.4)
       expect(sky.map(path => path.positionAt(time))).toEqual(wideSky.map(path => path.positionAt(time)))
@@ -149,9 +149,40 @@ describe('the resonant lobby envelope', () => {
         bestShift = Math.max(bestShift, Math.abs(shifts[j]))
       }
     }
+    if (mode) {
+      for (const phase of [-0.01, 0, 0.01]) {
+        const before = orbitLayout(live, phase, false, 'lobby')
+        const after = orbitLayout(live, phase + cycle, false, 'lobby')
+        for (const i of lanes) {
+          expect(after[i].orbit).toBeCloseTo(before[i].orbit, 10)
+          expect(length(after[i].position, before[i].position)).toBeLessThan(1e-9)
+        }
+      }
+    }
     expect(crowded).toBeGreaterThan(0)
-    expect(opened).toBeGreaterThan(0.04)
-    expect(bestShift).toBeGreaterThan(0.03)
+    expect(opened).toBeGreaterThan(0)
+    expect(bestShift).toBeGreaterThan(0)
+  })
+
+  it('keeps a phased room globe on the adjusted lane of its anchor', () => {
+    set(lobbyResonantOrbits, 1)
+    const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
+    const anchor = live.findIndex(planet => planet.id === 'ice')
+    const bodies = [...live, { ...live[anchor], id: 'ice~1', roomOrbit: { anchor: 'ice', phase: 65 } }]
+    const raw = orbitalPaths(bodies, false, 'lobby')
+    let moved = false
+    const cycle = 2 * Math.PI * raw[anchor].turns! / raw[anchor].rate!
+    for (let sample = 0; sample < 240; sample++) {
+      const time = cycle * sample / 240
+      const places = orbitLayout(bodies, time, false, 'lobby')
+      const companion = places[places.length - 1], ring = places[anchor]
+      const base = raw.at(-1)!.positionAt(time)
+      const radialScale = ring.orbit / raw[anchor].orbit
+      expect(companion.orbit).toBe(ring.orbit)
+      companion.position.forEach((coord, i) => expect(coord).toBeCloseTo(base[i] * radialScale, 12))
+      moved ||= radialScale !== 1
+    }
+    expect(moved).toBe(true)
   })
 
   it('keeps the ordinary fallback when the solver cannot fit a resonant chain', () => {

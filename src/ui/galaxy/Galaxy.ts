@@ -360,6 +360,8 @@ export interface OrbitPlace {
   orbit: number
   /** Largest semimajor axis allowed during a lobby close pass. */
   sweepOrbit?: number
+  /** A lobby room companion inherits the size change of its anchor's lane. */
+  followsOrbit?: number
   /** The farthest the world goes from the sun, its moon's swing included. */
   reach: number
   /** A moon's planet, as an index into the bodies; absent for a planet. */
@@ -396,7 +398,7 @@ function lobbyOrbitShape(lane: number): ReturnType<typeof orbitShape> {
   const shape = orbitShape(lane)
   return { ...shape, inclination: shape.inclination * 2.4, eccentricity: shape.eccentricity * 1.45 }
 }
-const LOBBY_PASS_SHIFT = 0.075
+const LOBBY_PASS_SHIFT = 0.065
 
 /** Pack the whole globe and moon envelopes around the compact lobby's ellipses. */
 function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], wide: readonly number[],
@@ -507,13 +509,23 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
  */
 const chains = new Map<string, { orbits: number[]; turns: number[]; phases: readonly number[] } | null>()
 function resonantChain(lanes: readonly OrbitLane[], eccentricities: readonly number[], outerOrbit: number,
-  clearance = CLEAR, innerLeast = INNER) {
+  clearance = CLEAR, innerLeast = INNER, maxOuterOrbit = outerOrbit) {
   if (!(lobbyResonantOrbits.value > 0) || lanes.length < 2) return null
-  const key = `${outerOrbit.toFixed(5)}|${clearance}|${innerLeast}|${lanes.map((l, i) => `${l.span.toFixed(5)}:${eccentricities[i].toFixed(5)}`).join(',')}`
+  const key = `${outerOrbit.toFixed(5)}|${maxOuterOrbit.toFixed(5)}|${clearance}|${innerLeast}|${lanes.map((l, i) => `${l.span.toFixed(5)}:${eccentricities[i].toFixed(5)}`).join(',')}`
   let chain = chains.get(key)
   if (chain === undefined) {
-    const turns = resonantTurns(lanes.map((l, i) => ({ span: l.span, eccentricity: eccentricities[i] })), outerOrbit, clearance, innerLeast)
-    chain = turns ? { turns, orbits: turns.map(t => resonantOrbit(outerOrbit, turns[turns.length - 1], t)), phases: spreadPhases(turns) } : null
+    const bands = lanes.map((l, i) => ({ span: l.span, eccentricity: eccentricities[i] }))
+    const steps = maxOuterOrbit > outerOrbit ? 8 : 0
+    chain = null
+    // Integer turns may not fit the exact compact envelope. Try the smallest
+    // increase first and keep the wider limit bounded by the original lobby.
+    for (let step = 0; step <= steps; step++) {
+      const outer = steps ? mix(outerOrbit, maxOuterOrbit, step / steps) : outerOrbit
+      const turns = resonantTurns(bands, outer, clearance, innerLeast)
+      if (!turns) continue
+      chain = { turns, orbits: turns.map(t => resonantOrbit(outer, turns[turns.length - 1], t)), phases: spreadPhases(turns) }
+      break
+    }
     if (chains.size > 64) chains.clear()
     chains.set(key, chain)
   }
@@ -564,6 +576,15 @@ function placesAt(paths: readonly OrbitPath[], time: number): OrbitPlace[] {
     offsets.set(place, sub(place.position, original))
   }
   for (const place of places) {
+    if (place.followsOrbit !== undefined) {
+      const anchor = places[place.followsOrbit]
+      if (anchor.parent === undefined) {
+        const scale = anchor.orbit / paths[place.followsOrbit].orbit
+        place.orbit = anchor.orbit
+        place.position = [place.position[0] * scale, place.position[1] * scale, place.position[2] * scale]
+        continue
+      }
+    }
     if (place.parent === undefined) continue
     const parent = places[place.parent], offset = offsets.get(parent)
     if (offset) {
@@ -613,7 +634,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const ordinaryTightness = lobbyResonantOrbits.value > 0 ? 0 : requestedTightness
   const eccentricities = lanes.map(({ eccentricity }, i) => {
     if (!lobby) return i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
-    const trim = 0.3 + 0.48 * i / Math.max(1, outer)
+    const trim = 0.42 + 0.36 * i / Math.max(1, outer)
     return eccentricity * (1 - trim * requestedTightness)
   })
   const passShift = lobby ? LOBBY_PASS_SHIFT * requestedTightness : 0
@@ -627,10 +648,10 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     ? compactLobbyOrbits(lanes, eccentricities, wide, requestedTightness, passShift, clearance) : wide
   const chain = lobby && passShift > 0
     ? resonantChain(lanes, eccentricities, spaced[outer], mix(CLEAR, orbitMinGap.value, requestedTightness) + reserve,
-      (INNER + passShift) / (1 - eccentricities[0]))
+      (INNER + passShift) / (1 - eccentricities[0]), wide[outer])
     : resonantChain(lanes, eccentricities, spaced[outer])
   const orbits = chain?.orbits ?? spaced
-  const outerRate = chain ? RATE * Math.pow(INNER / spaced[outer], 1.5) : 0
+  const outerRate = chain ? RATE * Math.pow(INNER / orbits[outer], 1.5) : 0
   order.forEach((index, lane) => {
     const radius = radiusAt(index), shape = lanes[lane]
     const e = eccentricities[lane] * (!lobby && lane >= outer - 1 ? 1 - ordinaryTightness : 1)
@@ -681,7 +702,8 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     const anchor = anchorIndex === undefined ? undefined : places[anchorIndex]
     if (!anchor) throw new Error('Public room orbit requires its recipe anchor')
     const phase = room.phase / 360
-    places[i] = { ...anchor, radius: anchor.radius * 0.72, path: undefined, positionAt(time, orbitTime = time) {
+    places[i] = { ...anchor, radius: anchor.radius * 0.72, path: undefined,
+      ...(passShift > 0 ? { followsOrbit: anchorIndex } : {}), positionAt(time, orbitTime = time) {
       if (anchor.rate) return anchor.positionAt(time, orbitTime + phase * 2 * Math.PI / anchor.rate)
       return anchor.positionAt(time + phase * planetDayLength(room.anchor), orbitTime)
     } }
