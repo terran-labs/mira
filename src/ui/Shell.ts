@@ -3614,6 +3614,7 @@ export class Shell implements System {
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
     let bannerTop: number | undefined
+    let landscapeSkyWidth: number | undefined
     let wordmarkAnchor: number | undefined
     const measure = () => {
       if (measureFrame) return
@@ -3628,11 +3629,16 @@ export class Shell implements System {
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
         const blockers: ScreenBox[] = []
         bannerTop = undefined
+        let bannerLeft: number | undefined
+        landscapeSkyWidth = undefined
         for (const control of settings ? [...controls, settings] : controls) {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element) bannerTop = top - layer.top
+          if (control === banner.element) {
+            bannerTop = top - layer.top
+            bannerLeft = left - layer.left
+          }
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3655,7 +3661,8 @@ export class Shell implements System {
           if (compactLandscape) {
             // Reserve the banner's CSS column even when it is closed, keeping the sky in place.
             const bannerWidth = Math.min(360, Math.max(220, layer.width * 0.44))
-            const skyWidth = layer.width - bannerWidth - 18
+            const reservedSky = layer.width - bannerWidth - 18
+            const skyWidth = landscapeSkyWidth = Math.min(reservedSky, bannerLeft ?? reservedSky)
             const skyCenter = skyWidth / 2
             this.overlay.style.setProperty('--lobby-landscape-sky-x', `${skyCenter}px`)
             this.galaxyFrame = [skyCenter / layer.width, 0.5, Math.min(scale, skyWidth / layer.height * 0.85)]
@@ -3943,6 +3950,7 @@ export class Shell implements System {
       // safe area) on every viewport so the sheet contents scroll freely below it.
       safeTop,
       bannerTop: () => bannerTop,
+      landscapeSkyWidth: () => landscapeSkyWidth,
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
         if (next === wordmarkAnchor) return

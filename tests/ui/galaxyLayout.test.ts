@@ -3,7 +3,7 @@ import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyOrbitVerticalExtent, openingDistance, orbitLayout, orbitShape, portraitLobbyArrival, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, portraitLobbyArrival, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -100,7 +100,7 @@ describe('galaxy layout', () => {
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const half = 375 / 2
     const sun = dot(view.eye, view.up) / dot(view.eye, view.forward) * half / view.tan
-    const [above, below, radius] = lobbyOrbitVerticalExtent(orbitLayout(bodies, 0), view, half)
+    const [above, below, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0), view, half)
     for (let time = 0; time < 720; time += 7) {
       for (const body of orbitLayout(bodies, time)) {
         const delta = body.position.map((value, i) => value - view.eye[i])
@@ -109,6 +109,27 @@ describe('galaxy layout', () => {
         expect(body.radius * scale).toBeLessThanOrEqual(radius + 1e-9)
         expect(y + body.radius * scale).toBeLessThan(above)
         expect(-y + body.radius * scale).toBeLessThan(below)
+      }
+    }
+  })
+
+  it.each([[625, 289], [667, 375]])('keeps the round globe silhouettes inside the landscape sky at %i by %i', (width, height) => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const pose = arrivalPose(bodies, width, height)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const half = height / 2
+    const skyWidth = width - width * 0.44 - 18, sunX = skyWidth / 2
+    const frameScale = skyWidth / height * 0.85
+    const [right, left, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0), view, half, view.right)
+    const compression = lobbyOrbitWidthCompression(skyWidth, sunX, frameScale, right, left, radius)
+    for (let time = 0; time < 720; time += 7) {
+      for (const body of orbitLayout(bodies, time)) {
+        const delta = body.position.map((value, i) => value - view.eye[i])
+        const scale = half / (dot(delta, view.forward) * view.tan) * frameScale
+        const x = sunX + dot(delta, view.right) * scale * compression
+        expect(x - body.radius * scale).toBeGreaterThan(0)
+        expect(x + body.radius * scale).toBeLessThan(skyWidth)
       }
     }
   })

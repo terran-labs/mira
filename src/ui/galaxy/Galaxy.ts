@@ -136,6 +136,7 @@ export interface GalaxyOptions {
   safeTop?(): number
   /** Top of the visible biome banner, in host CSS pixels. */
   bannerTop?(): number | undefined
+  landscapeSkyWidth?(): number | undefined
   onWordmarkAnchor?(y: number): void
   liftTop?(): number | undefined
   onPresence?(values: Populations, total: LobbyPopulationSnapshot | null): void
@@ -179,24 +180,26 @@ export function lobbyBannerFrame(
   return { frame: [frame[0], 1 - (sun + offset) / height, scale], compression }
 }
 
-/** Compress vertical centre positions around the sun's sightline, preserving horizontal position and depth. */
-export function compressLobbyOrbitPoint(point: Vec, axis: Vec, up: Vec, compression: number): Vec {
+/** Compress centre positions along one screen axis, preserving their depth and radius. */
+export function compressLobbyOrbitPoint(point: Vec, axis: Vec, direction: Vec, compression: number): Vec {
   const delta = dot(point, axis) * (1 - compression)
-  return [point[0] - up[0] * delta, point[1] - up[1] * delta, point[2] - up[2] * delta]
+  return [point[0] - direction[0] * delta, point[1] - direction[1] * delta, point[2] - direction[2] * delta]
 }
 
 /** Bound the perspective silhouette of each orbit at any phase, including its moons. */
-export function lobbyOrbitVerticalExtent(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, halfShort: number): [number, number, number] {
+export function lobbyOrbitExtent(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, halfShort: number,
+  direction = view.up,
+): [number, number, number] {
   const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
-  const sunSlope = -dot(view.eye, view.up) / sunDepth
+  const sunSlope = -dot(view.eye, direction) / sunDepth
   const extent = (sign: number) => {
     let lo = 0, hi = 8
     for (let i = 0; i < 12; i++) {
       const mid = (lo + hi) / 2
       const slope = sunSlope + sign * mid
-      const x = view.up[0] - slope * view.forward[0]
-      const y = view.up[1] - slope * view.forward[1]
-      const z = view.up[2] - slope * view.forward[2]
+      const x = direction[0] - slope * view.forward[0]
+      const y = direction[1] - slope * view.forward[1]
+      const z = direction[2] - slope * view.forward[2]
       const lengthSq = x * x + y * y + z * z
       const length = Math.sqrt(lengthSq)
       const outside = places.some(place => {
@@ -225,6 +228,16 @@ export function lobbyOrbitVerticalExtent(places: readonly OrbitPlace[], view: Re
   }
   return [extent(1), extent(-1), radius]
 }
+/** Reserve the full globe radius and a gap on both sides of the short landscape sky. */
+export function lobbyOrbitWidthCompression(width: number, sunX: number, scale: number,
+  right: number, left: number, radius: number,
+): number {
+  const clearance = radius * scale + 8
+  return Math.max(0.01, Math.min(1,
+    (sunX - clearance) / Math.max(1, left * scale),
+    (width - sunX - clearance) / Math.max(1, right * scale)))
+}
+
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
 const ZERO_VEC4 = new Float32Array(4)
@@ -823,7 +836,7 @@ uniform float uRevealMark;          // the opening: how far the wordmark's revea
 uniform float uSunPoint;            // the opening: the sun's size as the point of light it starts as
 uniform float uArrive[${MAX}];      // the opening: each world's arrival, 0 to 1
 uniform vec3 uEye, uRight, uUp, uForward; uniform float uTan;
-uniform vec3 uOrbitStretch;
+uniform vec3 uOrbitStretch, uOrbitStretchX;
 uniform int uCount; uniform int uOnly;
 uniform float uPopulation[${MAX}];
 uniform vec4 uWorld[${MAX}];        // xyz position, w radius
@@ -897,7 +910,7 @@ void main() {
   float nearest = 1e9; int found = -1; vec3 normal = vec3(0.0); float halo = 0.0; vec3 haloTint = vec3(0.0); float haloNear = 1e9; vec3 haloFront = vec3(0.0);
   float eyeAz = atan(-uEye.z, -uEye.x);
   // Undo the centre compression for tracing the orbit. The transform leaves the eye fixed.
-  vec3 orbitRay = ray + uUp * dot(ray, uOrbitStretch);
+  vec3 orbitRay = ray + uUp * dot(ray, uOrbitStretch) + uRight * dot(ray, uOrbitStretchX);
   for (int i = 0; i < ${MAX}; i++) {
     if (i >= uCount) break;
     if (uOnly >= 0 && i != uOnly) continue;
@@ -1464,7 +1477,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -2495,6 +2508,21 @@ export class Galaxy {
     const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
+    const skyWidth = fitBanner && compactLandscape ? this.options.landscapeSkyWidth?.() : undefined
+    const sunSlopeX = -dot(view.eye, view.right) / sunDepth
+    let horizontalCompression = 1
+    if (skyWidth !== undefined) {
+      const half = Math.min(this.hostWidth, this.hostHeight) / 2
+      const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
+      const scale = this.framing[2]
+      const sunX = this.hostWidth * this.framing[0] + sunSlopeX * half * scale / view.tan
+      horizontalCompression = lobbyOrbitWidthCompression(skyWidth, sunX, scale, right, left, radius)
+    }
+    const orbitAxisX: Vec = [
+      view.right[0] - view.forward[0] * sunSlopeX,
+      view.right[1] - view.forward[1] * sunSlopeX,
+      view.right[2] - view.forward[2] * sunSlopeX,
+    ]
     const orbitAxis: Vec = [
       view.up[0] - view.forward[0] * sunSlope,
       view.up[1] - view.forward[1] * sunSlope,
@@ -2566,6 +2594,9 @@ export class Galaxy {
     }
     if (this.orbitCompression < 1) {
       for (const place of places) place.position = compressLobbyOrbitPoint(place.position, orbitAxis, view.up, this.orbitCompression)
+    }
+    if (horizontalCompression < 1) {
+      for (const place of places) place.position = compressLobbyOrbitPoint(place.position, orbitAxisX, view.right, horizontalCompression)
     }
     const mark = this.stepMark(elapsed, still, view, usableTop)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = undefined
@@ -2662,6 +2693,7 @@ export class Galaxy {
       }
     }
     const orbitStretch = 1 / this.orbitCompression - 1
+    const orbitStretchX = 1 / horizontalCompression - 1
     const activeDiveLook = this.diveLook ?? (this.chosen >= 0 && worlds[this.chosen] ? this.lookOf(worlds[this.chosen]) : { air: [0.62, 0.8, 1.0] as [number, number, number], airDepth: 1 })
     const diveTint = diveWarpColours(activeDiveLook)
     const glowAt = this.glow.id ? worlds.findIndex(w => w.id === this.glow.id) : -1, glowWorld = worlds[glowAt]
@@ -2701,6 +2733,7 @@ export class Galaxy {
       gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, this.present.now / 1000); gl.uniform1f(u.uScale, width / Math.max(1, this.hostWidth))
       gl.uniform3f(u.uEye, view.eye[0], view.eye[1], view.eye[2]); gl.uniform3f(u.uRight, view.right[0], view.right[1], view.right[2]); gl.uniform3f(u.uUp, view.up[0], view.up[1], view.up[2]); gl.uniform3f(u.uForward, view.forward[0], view.forward[1], view.forward[2]); gl.uniform1f(u.uTan, view.tan)
       gl.uniform3f(u.uOrbitStretch, orbitAxis[0] * orbitStretch, orbitAxis[1] * orbitStretch, orbitAxis[2] * orbitStretch)
+      gl.uniform3f(u.uOrbitStretchX, orbitAxisX[0] * orbitStretchX, orbitAxisX[1] * orbitStretchX, orbitAxisX[2] * orbitStretchX)
       gl.uniform2f(u.uShed, shed2, shed3); gl.uniform1f(u.uAmbience, 1 - shed1); gl.uniform1f(u.uDive, this.dive); gl.uniform3f(u.uDiveVeil, diveTint.veil[0], diveTint.veil[1], diveTint.veil[2]); gl.uniform3f(u.uDiveStreak, diveTint.streak[0], diveTint.streak[1], diveTint.streak[2]); gl.uniform1f(u.uDim, this.dim); gl.uniform1f(u.uWorlds, this.worldsShown)
       gl.uniform1i(u.uOnly, this.editing ? this.chosen : -1)
       if (nWorlds > 0) gl.uniform1fv(u.uPopulation, popView)
@@ -2908,7 +2941,7 @@ export class Galaxy {
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
     top: number, bannerTop: number, sunSlope: number,
   ): ReturnType<typeof lobbyBannerFrame> {
-    const [above, below, globeRadius] = lobbyOrbitVerticalExtent(places, view, Math.min(this.hostWidth, this.hostHeight) / 2)
+    const [above, below, globeRadius] = lobbyOrbitExtent(places, view, Math.min(this.hostWidth, this.hostHeight) / 2)
     const markHalf = (this.options.logo?.()?.box.height ?? 0) / 2
     return lobbyBannerFrame(frame, this.hostWidth, this.hostHeight, top, bannerTop, sunSlope / view.tan, above, below, markHalf, globeRadius)
   }

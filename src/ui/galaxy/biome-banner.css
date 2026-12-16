@@ -112,10 +112,19 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
 
 @media (orientation: landscape) and (max-height: 320px) and (max-width: 900px) {
   .mira-shell .biome-banner.modal-card:not([hidden]) {
-    grid-template-rows: auto auto;
+    grid-template-columns: minmax(0, 1fr) 48px;
+    grid-template-rows: max-content max-content;
     align-content: start;
+    overflow-y: auto;
   }
-  .biome-banner-facts { max-height: 58px; }
-  /* At this height the whole banner scrolls. No separate world viewport can clip a row. */
+  .biome-banner > .card-close {
+    position: sticky;
+    inset: 0 auto auto auto;
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: start;
+  }
+  .biome-banner-facts { grid-area: 1 / 1; max-height: none; overflow: visible; }
+  .biome-banner-facts h2 { padding-inline-end: 0; }
+  .biome-banner-worlds { grid-area: 2 / 1; }
   .biome-banner-scroll { max-height: none; overflow: visible; }
 }
