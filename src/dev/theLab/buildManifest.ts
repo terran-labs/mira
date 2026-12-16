@@ -92,10 +92,14 @@ export const buildManifest: readonly BuildFeature[] = [
     actions: [study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'lantern-shroud', morph: '100', env: 'underwater' }, 'Compare Lantern variants')],
   },
   {
-    id: 'jet-headlights', title: 'Jet leading-edge headlights', issues: [380], status: 'Revision Requested', category: 'Vehicles', print: 'hull',
-    working: 'Open the current Wing-root leading-edge bays study. The next variants should keep glass on the primary inner wing and leave the outer torpedo pods solid.',
-    lookFor: ['Look along the inner leading edge to judge where the glass should end.', 'Compare how the outer pods read against the wing from the front.'],
-    actions: [study('Vehicles', { vehicle: 'jet-headlights', scheme: 'wing-root', angle: 'front' }, 'Inspect current leading-edge bays')],
+    id: 'jet-headlights', title: 'Jet leading-edge headlights', issues: [380], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
+    working: 'Choose between one swept ribbon and two projector windows per wing. Both designs keep the glass on the primary inner leading edge and leave the outer torpedo pods solid.',
+    lookFor: ['Check where the glass ends and the solid pod begins.', 'Compare the continuous ribbon with the painted rib between the paired windows.'],
+    actions: [
+      study('Vehicles', { vehicle: 'jet-headlights', design: 'wing-root-ribbon', angle: 'front' }, 'Inspect inner-wing ribbon'),
+      study('Vehicles', { vehicle: 'jet-headlights', design: 'wing-root-paired', angle: 'front' }, 'Inspect paired projectors'),
+      study('Vehicles', { vehicle: 'jet-headlights', scheme: 'wing-root', angle: 'front' }, 'Compare original wing-root bays'),
+    ],
   },
   {
     id: 'omega-review', title: 'Omega sculpt, roof and tires', issues: [451], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
@@ -147,6 +151,12 @@ export const buildManifest: readonly BuildFeature[] = [
     working: 'Compare the current lobby and biome arrangements in Solar Audio. The mix choices are still open.',
     lookFor: ['Compare the four lobby variations and listen for an intrusive hum.', 'Switch a biome between flight, submerged and landmark states to hear how its mix responds.'],
     actions: [study('Audio', { world: 'lobby', variation: '0' }, 'Open Solar Audio')],
+  },
+  {
+    id: 'ufo-studies', title: 'UFO Studies observatory', issues: [630], status: 'Needs Sign-Off', category: 'Exploration', print: 'orb',
+    working: 'Review the redesigned private observatory, which opens on the Lantern with mist pouring over its hull. The fleet includes new capsule, cigar, triangle and pyramid designs.',
+    lookFor: ['Use Close and Underside to judge how the hulls read from different angles.', 'Watch the Lantern mist where it spills past the hull.'],
+    actions: [study('UFO Studies', { 'u.mist': 'lantern' }, 'Open the observatory')],
   },
   {
     id: 'space-bases-lab', title: 'Space Bases design and driving', issues: [665, 552], status: 'Needs Sign-Off', category: 'Architecture', print: 'orb',

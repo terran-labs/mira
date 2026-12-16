@@ -11,6 +11,7 @@ import { sectionFromQuery, sectionLink, sections } from '../../src/dev/theLab/ro
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { SPACE_BASE_DESIGN_IDS } from '../../src/dev/theLab/spaceBasesState'
 import { archetypes } from '../../src/dev/theLab/volcanoArchetypes'
+import { selectionFromSearch } from '../../src/dev/vehicleLab/tree'
 import { exhibits as vehicleExhibits } from '../../src/dev/vehicleLab/registry'
 import { SUB_SCHEMES } from '../../src/dev/vehicleLab/hoverSub/rig'
 import { isParallelRoom } from '../../src/net/parallel'
@@ -57,6 +58,10 @@ describe('In This Build', () => {
         expect(exhibit, `${f.id}: ${a.query.vehicle}`).toBeDefined()
         if (a.query.design) expect((await exhibit?.designs())?.some(design => design.id === a.query.design), f.id).toBe(true)
         if (a.query.vehicle === 'hover-sub-morph') expect(SUB_SCHEMES.some(scheme => scheme.id === a.query.scheme), f.id).toBe(true)
+      } else if (a.section === 'UFO Studies') {
+        const query = new URLSearchParams(sectionLink(a.section, new URLSearchParams(), a.query))
+        expect(sectionFromQuery(query)).toBe('UFO Studies')
+        expect(query.get('u.mist')).toBe('lantern')
       } else if (a.section === 'Audio') {
         expect(SOUNDSCAPE_TARGETS).toContain(a.query.world ?? 'lobby')
       } else if (a.section === 'Space Bases') {
@@ -91,7 +96,6 @@ describe('In This Build', () => {
   it.each([
     ['buggy-headlights', 'Needs Sign-Off', { vehicle: 'buggy-headlights', design: 'nacelle-2', view: 'pair', lights: '0' }],
     ['hover-sub', 'Needs Sign-Off', { vehicle: 'hover-sub-morph', scheme: 'lantern-shroud', morph: '100', env: 'underwater' }],
-    ['jet-headlights', 'Revision Requested', { vehicle: 'jet-headlights', scheme: 'wing-root', angle: 'front' }],
   ] as const)('links the pending %s card to its current study', (id, status, query) => {
     const card = buildManifest.find(f => f.id === id)
     expect(card?.status).toBe(status)
@@ -101,6 +105,31 @@ describe('In This Build', () => {
     expect(action.query).toEqual(query)
     const route = forgeRoute(new URLSearchParams({ forge: query.vehicle, ...action.query }))
     expect(Object.fromEntries(route)).toEqual({ section: 'vehicles', ...query })
+  })
+
+  it('opens both new Jet designs and retains the original comparison', () => {
+    const card = buildManifest.find(f => f.id === 'jet-headlights')
+    expect(card?.status).toBe('Needs Sign-Off')
+    const actions = card?.actions ?? []
+    expect(actions).toHaveLength(3)
+    const designs = actions.map(action => {
+      expect(action).toMatchObject({ kind: 'inspect', section: 'Vehicles' })
+      if (action.kind !== 'inspect') return undefined
+      const link = sectionLink(action.section, new URLSearchParams(), action.query)
+      expect(sectionFromQuery(new URLSearchParams(link))).toBe('Vehicles')
+      const selected = selectionFromSearch(link)
+      expect(selected.vehicle).toBe('jet-headlights')
+      return selected.design
+    })
+    expect(designs).toEqual(['wing-root-ribbon', 'wing-root-paired', 'wing-root'])
+  })
+
+  it('asks for review of the private UFO Studies observatory', () => {
+    expect(buildManifest.find(f => f.id === 'ufo-studies')).toMatchObject({
+      issues: [630],
+      status: 'Needs Sign-Off',
+      actions: [{ kind: 'inspect', section: 'UFO Studies', query: { 'u.mist': 'lantern' } }],
+    })
   })
 
   it.each([
