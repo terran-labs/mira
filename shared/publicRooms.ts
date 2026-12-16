@@ -1,6 +1,8 @@
 import { cleanRecipeId, type RecipeId } from './recipes'
 
 export const MAX_PUBLIC_ROOMS = 1024
+export const MAX_CREATED_PUBLIC_ROOMS = 1024
+export const MAX_PUBLIC_DIRECTORY_SLOT = MAX_PUBLIC_ROOMS + MAX_CREATED_PUBLIC_ROOMS
 export const PUBLIC_ROOM_PAGE_SIZE = 24
 export const PUBLIC_ROOM_TTL_MS = 45_000
 
@@ -13,6 +15,40 @@ export interface PublicRoomRow {
   held: number
   capacity: number
   joinable: boolean
+  /** The displayed name of a player-created public instance. */
+  name?: string
+}
+
+export interface PublicWorldProposal {
+  recipeId: RecipeId
+  seed: number
+  nameSeed: number
+  attempt: string
+}
+
+export interface CreatedPublicWorld {
+  room: string
+  recipeId: RecipeId
+  seed: number
+  nameSeed: number
+  expiresAt: number
+}
+
+export type PublicWorldCreationError = 'invalid-proposal' | 'proposal-conflict' | 'attempt-mismatch' | 'capacity'
+
+const WORLD_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+export function isPublicWorldAttempt(value: unknown): value is string {
+  return typeof value === 'string' && WORLD_UUID.test(value)
+}
+
+export function createdPublicRoom(room: string | null | undefined): { recipeId: RecipeId; slot: number } | null {
+  if (typeof room !== 'string') return null
+  const match = /^public-([a-z0-9]+)#([1-9][0-9]{3})~([0-9a-f-]+)$/.exec(room)
+  if (!match || !WORLD_UUID.test(match[3])) return null
+  const recipeId = cleanRecipeId(match[1])
+  const slot = Number(match[2])
+  return recipeId === match[1] && slot > MAX_PUBLIC_ROOMS && slot <= MAX_PUBLIC_DIRECTORY_SLOT ? { recipeId, slot } : null
 }
 
 export interface PublicRoomPage {
@@ -44,6 +80,12 @@ export function publicSlot(value: string | null): number | null {
   return slot <= MAX_PUBLIC_ROOMS ? slot : null
 }
 
+export function publicDirectorySlot(value: string | null): number | null {
+  if (value === null || !/^[1-9][0-9]{0,3}$/.test(value)) return null
+  const slot = Number(value)
+  return slot <= MAX_PUBLIC_DIRECTORY_SLOT ? slot : null
+}
+
 export function publicRoomId(base: string, slot: number): string {
   return slot === 1 ? base : `${base}#${slot}`
 }
@@ -59,6 +101,7 @@ export function exactPublicBase(address: string): string | null {
 
 /** Converts a player's exact public address to the Durable Object room ID. */
 export function exactPublicRoom(address: string): string | null {
+  if (createdPublicRoom(address)) return address
   const base = exactPublicBase(address)
   const slot = base && publicSlot(address.slice(base.length + 1))
   return base && slot ? publicRoomId(base, slot) : null

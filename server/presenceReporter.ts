@@ -10,6 +10,8 @@ export interface RoomPresenceReport {
   recipeId: RecipeId | null
   channel?: string
   populationKeys?: readonly string[]
+  seed?: number
+  nameSeed?: number
 }
 interface Pending { report: RoomPresenceReport; core: string; active: string }
 

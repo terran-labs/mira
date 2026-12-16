@@ -7,6 +7,7 @@
  * client says (parameter changes, shots, hits, rams) is validated against what the room
  * already knows before it changes shared state.
  */
+import type { CreatedPublicWorld } from '../shared/publicRooms'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
   NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
@@ -113,6 +114,7 @@ export interface Peer {
 
 export interface RoomOptions {
   channel?: Channel
+  createdWorld?: CreatedPublicWorld
   /** Milliseconds. Injected so tests can control time. */
   now?: () => number
   maxPlayers?: number
@@ -148,6 +150,7 @@ export interface RoomOptions {
 export interface RoomSnapshot {
   /** Defaults for the current world, even if a socket joins through a different hostname. */
   channel?: Channel
+  createdWorld?: CreatedPublicWorld
   /** Bots' personality overrides by bot id (onBotTraits). */
   botTraits?: Record<number, BotTraits>
   /** Bots' vehicle overrides by bot id (onBotKindChange). */
@@ -458,6 +461,7 @@ export class Room {
   /** Reset for idleness: the next hello brings its world, as into an empty room. */
   private vacant = false
   private readonly publicPlanet: PlanetRecipe | undefined
+  private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
   private readonly creatorHash: string | null
   private readonly reserved: string[]
@@ -465,6 +469,7 @@ export class Room {
 
   constructor(name: string, opts: RoomOptions = {}) {
     this.name = name
+    this.createdWorld = opts.createdWorld
     this.publicPlanet = planetById(publicRecipeOf(name.split('#')[0]))
     this.tag = roomTag(name)
     this.worldChannel = opts.channel ?? 'production'
@@ -547,6 +552,10 @@ export class Room {
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
       recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
       ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}) }
+  }
+
+  get worldNameSeed(): number | boolean {
+    return this.values.get('world.nameSeed') ?? 0
   }
 
   get playerCount(): number {
@@ -713,6 +722,7 @@ export class Room {
         break
       case 'reset':
         // Same permission as moving a shared slider.
+        if (this.createdWorld && this.players.size > 1) break
         if (!this.locked || player.info.id === this.host) this.resetWorld('host', player.info.id)
         break
       case 'bot':
@@ -961,6 +971,7 @@ export class Room {
   snapshot(): RoomSnapshot {
     return {
       channel: this.worldChannel,
+      ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
       host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
@@ -1269,7 +1280,7 @@ export class Room {
     const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
     const freshChannel = bringsWorld && peerChannel !== this.worldChannel
     const incoming = msg.params && typeof msg.params === 'object' ? msg.params : null
-    if (bringsWorld && (incoming || freshChannel)) {
+    if (bringsWorld && (incoming || freshChannel || this.createdWorld)) {
       this.worldChannel = peerChannel
       if (freshChannel || msg.sparseWorld === true) {
         this.resetParamValues()
@@ -1282,6 +1293,7 @@ export class Room {
         || (incoming['world.nameSeed'] !== undefined && incoming['world.nameSeed'] !== canonicalNameSeed(planet.id))
       )
       for (const id in incoming ?? {}) {
+        if (this.createdWorld && (id === 'world.seed' || id === 'world.nameSeed' || id === 'terrain.look' || recipeKeys.has(id))) continue
         if (wrongPlanet && (recipeKeys.has(id) || id === 'world.seed' || id === 'world.nameSeed')) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
@@ -1662,8 +1674,10 @@ export class Room {
 
   private onParam(player: Player, id: unknown, raw: unknown): void {
     if (typeof id !== 'string') return
-    const hostOnly = id === voiceOn.def.id || HOST_ONLY_PARAMS.has(id)
-    if ((this.locked || hostOnly) && player.info.id !== this.host) {
+    const hostOnly = id === voiceOn.def.id || HOST_ONLY_PARAMS.has(id) || Boolean(this.createdWorld && id === 'world.nameSeed')
+    const pinned = this.createdWorld && (id === 'world.seed' || id === 'terrain.look'
+      || (id === 'world.nameSeed' && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 999999999)))
+    if (pinned || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
       const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
       const peer = this.peerOf(player)
@@ -2665,7 +2679,7 @@ export class Room {
       if (now - this.activePersistedAt > ACTIVE_PERSIST_MS) this.persist()
       return
     }
-    if (this.vacant) return
+    if (this.vacant || this.createdWorld) return
     const limit = this.activeLeft ? LEFT_RESET_MS : IDLE_RESET_MS
     if (now - this.activeAt >= limit) this.resetWorld('idle', 0)
   }
@@ -2681,8 +2695,8 @@ export class Room {
     const recipe = this.publicPlanet
     if (!recipe) return
     for (const [id, value] of Object.entries(recipe.values)) this.storeParam(id, value)
-    this.storeParam('world.seed', canonicalSeed(recipe.id))
-    this.storeParam('world.nameSeed', canonicalNameSeed(recipe.id))
+    this.storeParam('world.seed', this.createdWorld?.seed ?? canonicalSeed(recipe.id))
+    this.storeParam('world.nameSeed', this.createdWorld?.nameSeed ?? canonicalNameSeed(recipe.id))
   }
 
   private resetParamValues(): void {
