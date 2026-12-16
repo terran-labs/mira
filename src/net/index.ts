@@ -16,10 +16,11 @@ import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
+import { exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
 import {
   BOT_ID_BASE,
-  CLOSE_BUSY,
+  CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE,
   type ClientMessage,
   type DropReport,
   DEFAULT_COLORS,
@@ -768,7 +769,7 @@ export class NetClient implements System {
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
       this.send({
         type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: world,
-        kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
+        kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(exactPublicBase(this.ctx.room) ?? canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
         // quality and the entry campaign tag. An older room ignores them.
         ...safe(() => clientFacts(this.ctx.game.backend), { device: 'desktop', quality: 0 }),
@@ -804,6 +805,7 @@ export class NetClient implements System {
     this.conn.onClose = (code) => {
       if (code === CLOSE_REPLACED) this.onReplaced()
       else if (code === CLOSE_EJECTED) { this.conn.close(); try { this.onDisconnect(false) } finally { this.stoppedHere('You were ejected from this world.') } }
+      else if (code === CLOSE_ROOM_UNAVAILABLE) this.stopExactJoin('This public planet is no longer available.')
       else if (code === CLOSE_BUSY) {
         this.refusedRoom = null
         this.busyRetries++
@@ -860,6 +862,11 @@ export class NetClient implements System {
 
   get room(): string {
     return this.ctx.room
+  }
+
+  /** The server's confirmed public destination for this visit. */
+  get actualRoomName(): string | null {
+    return this.connected ? this.assignedRoom : null
   }
 
   private outsideWorld = false
@@ -2640,9 +2647,9 @@ export class NetClient implements System {
         this.overflowRetries = 0
         this.busyRetries = 0
         this.refusedRoom = null
-        if (isDefaultRoom(this.ctx.room) && typeof msg.room === 'string' && msg.room) {
+        if (typeof msg.room === 'string' && (isDefaultRoom(this.ctx.room) || exactPublicRoom(this.ctx.room) === msg.room)) {
           this.assignedRoom = msg.room
-          this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
+          if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
         }
         this.id = msg.id
         this.slot = msg.slot
@@ -2839,7 +2846,7 @@ export class NetClient implements System {
         break
       }
       case 'error':
-        if (msg.message === 'busy') break
+        if (msg.message === 'busy' || msg.message === 'room unavailable') break
         if (msg.message === 'room is full') {
           if (isDefaultRoom(this.ctx.room) && this.overflowRetries < 2) {
             const base = canonicalRoom(this.ctx.room)
@@ -2850,7 +2857,8 @@ export class NetClient implements System {
             this.conn.reconnectSoon(150)
             break
           }
-          this.onRoomFull()
+          if (exactPublicBase(this.ctx.room)) this.stopExactJoin('This public planet is full. Choose another planet in the galaxy.')
+          else this.onRoomFull()
           break
         }
         this.event(`Server: ${msg.message}`)
@@ -3147,6 +3155,12 @@ export class NetClient implements System {
   private onRoomFull(): void {
     this.conn.close()
     try { this.onDisconnect(false) } finally { this.stoppedHere(ROOM_FULL_STATUS) }
+  }
+
+  private stopExactJoin(status: string): void {
+    this.conn.close()
+    this.assignedRoom = null
+    try { this.onDisconnect(false) } finally { this.stoppedHere(status) }
   }
 
   private nameOf(id: number): string {

@@ -23,6 +23,7 @@ import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed }
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
+import { exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
@@ -794,10 +795,12 @@ async function main(): Promise<void> {
     preconnectRoom(target.room)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
-    if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
-    const next = joinRoom(DEFAULT_ROOM, recipe)
+  shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number, address?: string): boolean => {
+    if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
+    const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
+    if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
     if (next.room === joinedRoom && currentPlanet().id === recipe) return false
+    if (address && sessionNetwork.actualRoomName && publicRoomAddress(sessionNetwork.actualRoomName) === address) return false
     joinedRoom = next.room
     lobbyAddress.showPlay(joinedRoom)
     sessionNetwork.switchRoom(next.room, () => {

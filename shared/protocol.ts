@@ -27,6 +27,8 @@ export const CLOSE_REPLACED = 4003
 export const CLOSE_BUSY = 4005
 /** The room closes an ejected player's socket with this code, after sending 'ejected'. */
 export const CLOSE_EJECTED = 4006
+/** An exact public destination emptied or its address could not be resolved. */
+export const CLOSE_ROOM_UNAVAILABLE = 4007
 /** How long an eject keeps someone out of that one world (server/banish.ts). */
 export type BanishChoice = 'none' | '5m' | '30m' | '24h' | 'permanent'
 

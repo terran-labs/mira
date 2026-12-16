@@ -8,17 +8,21 @@
  * room keeps ?room=<name>, which is what makes it joinable.
  */
 
-/** The public room's internal name. Protocol only; never shown or written into an address. */
+import { exactPublicBase, publicRoomAddress } from '../../shared/publicRooms'
+
+/** The former shared lobby's internal name. */
 export const DEFAULT_ROOM = 'lobby'
 
 const NON_ROOM_RE = /[^a-z0-9_-]+/g
 const TRIM_DASH_RE = /^-+|-+$/g
-const PUBLIC_ROOM_RE = /^public-[a-z0-9]+$/
 const PARALLEL_ROOM_RE = /^p-[a-z0-9]{22}$/
 
 /** The server's room name rules (server/util.ts roomName): one room, however it is typed. */
-export const canonicalRoom = (room: string): string =>
-  room.trim().toLowerCase().replace(NON_ROOM_RE, '-').replace(TRIM_DASH_RE, '').slice(0, 32) || DEFAULT_ROOM
+export function canonicalRoom(room: string): string {
+  const address = room.trim().toLowerCase()
+  if (exactPublicBase(address)) return address
+  return address.replace(NON_ROOM_RE, '-').replace(TRIM_DASH_RE, '').slice(0, 32) || DEFAULT_ROOM
+}
 
 /**
  * True for a public room: no room at all, old links that said ?room=lobby, and a planet's public
@@ -28,7 +32,7 @@ export const canonicalRoom = (room: string): string =>
 export function isDefaultRoom(room: string | null | undefined): boolean {
   if (!room || !room.trim()) return true
   const canonical = canonicalRoom(room)
-  return canonical === DEFAULT_ROOM || PUBLIC_ROOM_RE.test(canonical)
+  return canonical === DEFAULT_ROOM || (!canonical.includes('#') && publicRoomAddress(canonical) !== null)
 }
 
 /** The room an address asks for. No ?room= means the public room. */
@@ -38,7 +42,8 @@ export function roomFromQuery(query: URLSearchParams): string {
 
 /** Write `room` into `url`: the public room is written as no parameter. Returns `url`. */
 export function writeRoom(url: URL, room: string): URL {
-  if (isDefaultRoom(room)) url.searchParams.delete('room'); else url.searchParams.set('room', room)
+  if (isDefaultRoom(room)) url.searchParams.delete('room')
+  else url.searchParams.set('room', room)
   return url
 }
 
@@ -47,6 +52,6 @@ export function writeRoom(url: URL, room: string): URL {
 export function roomLabel(room: string): string {
   if (!room.trim()) return 'Public room'
   const canonical = canonicalRoom(room)
-  if (canonical === DEFAULT_ROOM || PUBLIC_ROOM_RE.test(canonical)) return 'Public room'
+  if (isDefaultRoom(canonical) || exactPublicBase(canonical)) return 'Public room'
   return PARALLEL_ROOM_RE.test(canonical) ? 'Parallel universe' : room
 }
