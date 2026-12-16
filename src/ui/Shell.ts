@@ -3537,6 +3537,7 @@ export class Shell implements System {
       this.galaxy?.refreshPublicRooms()
     })
     document.addEventListener('visibilitychange', () => this.publicDirectory?.setActive(this.publicDirectoryVisible()), { signal: this.abort.signal })
+    this.abort.signal.addEventListener('abort', () => this.publicDirectory?.setActive(false), { once: true })
     if (!supported) {
       this.galaxyFor(this.panels.active || 'index')
       this.syncTwinLobby()
