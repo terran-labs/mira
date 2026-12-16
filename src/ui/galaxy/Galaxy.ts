@@ -43,7 +43,7 @@ import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
-import { getMotionStudy, hasMotionStudy, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
+import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
@@ -3094,9 +3094,11 @@ export class Galaxy {
   /** Each world's slow turn on its axis. Nothing else turns a world. */
   private departure = { longitude: 0, latitude: 0 }
   private roomPlanet: string | undefined
+  private readonly lobbySpin = {
+    angles: new MotionStudyAngles(), hours: new Map<string, number>(), at: undefined as number | undefined, roster: '',
+  }
   private readonly lobbyMotionStudy = import.meta.env.DEV ? {
-    orbit: new MotionStudyAngles(), spin: new MotionStudyAngles(), hours: new Map<string, number>(),
-    orbitAt: undefined as number | undefined, spinAt: undefined as number | undefined, roster: '',
+    orbit: new MotionStudyAngles(), orbitAt: undefined as number | undefined,
     sky: undefined as { key: string; paths: OrbitPath[]; byId: Map<string, OrbitPath> } | undefined,
   } : undefined
 
@@ -3131,34 +3133,36 @@ export class Galaxy {
     return { paths: sky.byId, primaryTime }
   }
 
-  private stepMotionStudySpin(): void {
-    const study = this.lobbyMotionStudy
-    if (!study) return
-    const elapsed = study.spinAt === undefined ? 0 : Math.max(0, this.spinClock - study.spinAt)
-    study.spinAt = this.spinClock
+  private stepLobbySpin(): void {
+    const spin = this.lobbySpin
+    const elapsed = spin.at === undefined ? 0 : Math.max(0, this.spinClock - spin.at)
+    spin.at = this.spinClock
+    spin.hours.clear()
+    if (this.clockHold) { spin.angles.clear(); return }
     const worlds = this.options.worlds
-    if (this.clockHold) { study.spin.clear(); study.hours.clear(); return }
-    if (!hasMotionStudy() && !study.spin.active && !study.orbit.active) { study.hours.clear(); return }
     const roster = worlds.map(world => world.id).join('|')
-    if (roster !== study.roster) {
+    if (roster !== spin.roster) {
       const ids = new Set(worlds.map(world => world.id))
-      study.spin.retain(ids); study.orbit.retain(ids)
-      study.roster = roster
+      spin.angles.retain(ids)
+      this.lobbyMotionStudy?.orbit.retain(ids)
+      spin.roster = roster
     }
     const weight = this.motionStudyWeight(), radiansPerHour = Math.PI / 12
-    study.hours.clear()
     for (const world of worlds) {
-      const setting = getMotionStudy(world.id, 'spin')
+      const recipe = world.recipe ?? world.id.split('~')[0]
+      const period = lobbyWhimsySpinPeriod(recipe)
+      const setting = lobbySpinSetting(recipe, getMotionStudy(world.id, 'spin'))
       const baseline = this.worldHour(world, this.spinClock) * radiansPerHour
       const expected = setting?.mode === 'world-clock' ? this.worldHour(world, this.clock) * radiansPerHour : baseline
-      const angle = study.spin.sample(world.id, setting, baseline, expected, PLANET_SPIN_RATE, elapsed, weight)
-      study.hours.set(world.id, angle / radiansPerHour)
+      const rate = period === undefined ? PLANET_SPIN_RATE : 2 * Math.PI / period
+      const angle = spin.angles.sample(world.id, setting, baseline, expected, rate, elapsed, weight)
+      spin.hours.set(world.id, angle / radiansPerHour)
     }
   }
 
   private spin(i: number, position: readonly [number, number, number]): number {
     const world = this.options.worlds[i]
-    const hour = this.lobbyMotionStudy?.hours.get(world.id) ?? this.worldHour(world, this.spinClock)
+    const hour = this.lobbySpin.hours.get(world.id) ?? this.worldHour(world, this.spinClock)
     return spinForSolarHour(position, hour)
   }
   /**
@@ -3232,7 +3236,7 @@ export class Galaxy {
       this.orbitClock += step * this.motionScale
     }
     const time = this.orbitClock; this.holding = still
-    this.stepMotionStudySpin()
+    this.stepLobbySpin()
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
     // from a world eases to, and the drift and the resting tilt take over only once it has.

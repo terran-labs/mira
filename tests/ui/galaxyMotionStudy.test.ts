@@ -1,15 +1,49 @@
 import { describe, expect, it } from 'vitest'
 import { LobbyOrbitMotion, orbitalPaths, planetSolarHour } from '../../src/ui/galaxy/Galaxy'
 import {
-  getMotionStudy, motionArc, MotionStudyAngles, resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
+  getMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, motionArc, MotionStudyAngles,
+  resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
   type MotionStudySetting,
 } from '../../src/ui/galaxy/motionStudy'
 import { spinForSolarHour } from '../../src/world/sky/ephemeris'
+import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 
 const whimsy: MotionStudySetting = { mode: 'whimsy', rate: 2 }
 const clock: MotionStudySetting = { mode: 'world-clock', rate: 1 }
 
 describe('development lobby motion comparison', () => {
+  it('gives every lobby primary a distinct default spin and leaves the Moon on its clock', () => {
+    const primaries = lobbyOrbitPlanets().filter(planet => !planet.body?.parent)
+    const periods = primaries.map(planet => lobbyWhimsySpinPeriod(planet.id))
+    expect(periods.every(period => period !== undefined && Number.isFinite(period) && period > 0)).toBe(true)
+    expect(new Set(periods).size).toBe(primaries.length)
+    for (const planet of primaries) expect(lobbySpinSetting(planet.id, null)).toEqual({ mode: 'whimsy', rate: 1 })
+    expect(lobbySpinSetting('moon', null)).toBeNull()
+    expect(lobbyWhimsySpinPeriod('moon')).toBeUndefined()
+  })
+
+  it('keeps phase on reset and restores the primary’s own default pace', () => {
+    const id = 'archipelago', display = new MotionStudyAngles()
+    const pace = 2 * Math.PI / lobbyWhimsySpinPeriod(id)!
+    const baseline = 0.2, physical = 0.4, step = 1 / 60
+    expect(lobbySpinSetting(id, clock)).toBe(clock)
+    let angle = display.sample(id, lobbySpinSetting(id, clock), baseline, physical, pace, 0)
+    for (let i = 0; i < 300; i++) angle = display.sample(id, clock, baseline, physical, pace, step)
+    expect(motionArc(angle, physical)).toBeCloseTo(0, 3)
+
+    const reset = lobbySpinSetting(id, null)
+    expect(display.sample(id, reset, baseline, physical, pace, 0)).toBe(angle)
+    let previous = angle
+    for (let i = 0; i < 120; i++) {
+      angle = display.sample(id, reset, baseline, physical, pace, step)
+      expect(Math.abs(motionArc(previous, angle))).toBeLessThanOrEqual(pace * step + 1e-12)
+      previous = angle
+    }
+    const next = display.sample(id, reset, baseline, physical, pace, step)
+    expect(motionArc(angle, next) / step).toBeCloseTo(pace, 3)
+    expect(display.sample(id, reset, baseline, physical, pace, 0, 0)).toBe(baseline)
+  })
+
   it('applies and restores an axis across the chosen bodies independently', () => {
     resetMotionStudy()
     let changes = 0

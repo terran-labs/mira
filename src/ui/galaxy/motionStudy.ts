@@ -4,6 +4,21 @@ export type MotionStudyMode = 'world-clock' | 'whimsy'
 export interface MotionStudySetting { readonly mode: MotionStudyMode; readonly rate: number }
 
 export const MOTION_STUDY_RATE = { min: 0.25, max: 4, step: 0.05 } as const
+const WHIMSY_SPIN_SECONDS = new Map<string, number>([
+  ['volcanic', 48], ['desert', 75], ['alpine', 60],
+  ['archipelago', 38], ['ice', 112], ['swamp', 92],
+])
+const DEFAULT_WHIMSY_SPIN: MotionStudySetting = Object.freeze({ mode: 'whimsy', rate: 1 })
+
+/** Seconds per displayed solar turn at 1×. Moons keep their clock by default. */
+export function lobbyWhimsySpinPeriod(recipe: string): number | undefined {
+  return WHIMSY_SPIN_SECONDS.get(recipe)
+}
+
+export function lobbySpinSetting(recipe: string, override: MotionStudySetting | null): MotionStudySetting | null {
+  return override ?? (WHIMSY_SPIN_SECONDS.has(recipe) ? DEFAULT_WHIMSY_SPIN : null)
+}
+
 const settings = new Map<string, Partial<Record<MotionStudyAxis, MotionStudySetting>>>()
 const listeners = new Set<() => void>()
 

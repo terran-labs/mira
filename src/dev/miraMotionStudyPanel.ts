@@ -1,5 +1,5 @@
 import {
-  getMotionStudy, MOTION_STUDY_RATE, resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
+  getMotionStudy, lobbyWhimsySpinPeriod, MOTION_STUDY_RATE, resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
   type MotionStudyAxis, type MotionStudyMode,
 } from '../ui/galaxy/motionStudy'
 import { lobbyOrbitPlanets } from '../world/planetRecipes'
@@ -25,13 +25,15 @@ function axisControls(axis: MotionStudyAxis): string {
   </fieldset>`
 }
 
-function motionNote(axis: MotionStudyAxis, mode: MotionStudyMode | undefined, moon: boolean): string {
-  if (mode === undefined) return 'Lobby default'
+function motionNote(axis: MotionStudyAxis, mode: MotionStudyMode | undefined, recipe: string): string {
+  const moon = recipe === 'moon'
+  const period = axis === 'spin' ? lobbyWhimsySpinPeriod(recipe) : undefined
+  if (mode === undefined) return period === undefined ? 'Lobby default' : `Default Whimsy, ${period} seconds per turn`
   if (mode === 'world-clock') {
     if (axis === 'spin') return 'Mira solar hour'
     return moon ? 'Mira’s sky path and lunar month' : 'Mira’s sky path on the lobby guide'
   }
-  if (axis === 'spin') return 'At 1×, one turn in about 90 seconds'
+  if (axis === 'spin') return `At 1×, one turn in ${period ?? 'about 90'} seconds`
   return moon ? 'Multiplier on the lobby’s lunar month' : 'Multiplier on the current lobby lane speed'
 }
 
@@ -81,7 +83,7 @@ export function mountMiraMotionStudyPanel(host: HTMLElement, signal: AbortSignal
       rate.disabled = setting?.mode !== 'whimsy'
       rate.setAttribute('aria-valuetext', `${value.toFixed(2)} times`)
       readout.value = `${value.toFixed(2)}×`
-      note.textContent = motionNote(axis, setting?.mode, select.value === 'moon')
+      note.textContent = motionNote(axis, setting?.mode, select.value)
       for (const { mode, button } of modes) button.setAttribute('aria-pressed', String(mode === setting?.mode))
       active ||= setting !== null
     }
