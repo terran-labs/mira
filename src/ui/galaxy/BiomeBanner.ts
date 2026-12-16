@@ -4,6 +4,7 @@ import { planetCardById } from '../../world/planetFacts'
 import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
 import { CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, FACT_ICONS } from './PlanetTooltip'
+import { biomeGlyph } from './biomeGlyphs'
 import { activePlayersLabel } from './presence'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
@@ -85,7 +86,10 @@ export class BiomeBanner {
       <div class="biome-pane-content">
         <button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
         <section class="biome-banner-facts">
-          <h2 id="biome-banner-title" class="pc-name"></h2>
+          <div class="biome-banner-title">
+            <span class="biome-banner-title-glyph" aria-hidden="true"></span>
+            <h2 id="biome-banner-title" class="pc-name"></h2>
+          </div>
           <p class="pc-history"></p>
           <dl class="pc-facts"></dl>
         </section>
@@ -195,6 +199,8 @@ export class BiomeBanner {
     this.opener = opener
     const card = planetCardById(recipe)
     this.title.textContent = card?.name ?? recipe
+    const titleGlyph = this.title.previousElementSibling
+    if (titleGlyph) titleGlyph.innerHTML = biomeGlyph(recipe)
     this.story.textContent = card?.history ?? ''
     if (card) {
       const [land, sea] = card.swatch
