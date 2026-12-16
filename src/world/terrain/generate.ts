@@ -1494,7 +1494,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const timings: Record<string, number> = {}
   let t = now()
   // Small Martian seas fill low ground after generation. Build the same shield, craters,
-  // roads and landmarks as on dry Mars, with no summit lake, spillway or rivers.
+  // roads and landmarks as on dry Mars, with no summit lake or flowing rivers.
   const terrainSettings = { ...settings, dry: hasMarsOceans(settings) ? 1 : settings.dry }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
