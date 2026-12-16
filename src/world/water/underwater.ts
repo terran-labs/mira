@@ -549,11 +549,10 @@ export class Underwater {
       if (leanLiquid) {
         const source = vec4(output).toVar()
         const weather = fogLayersOf(this.savedFog)
-        const liquidHere = mediumHere(blend, undefined, true).toVar()
         return scaleSourceFog(source, mat, () => {
           const wet = waterSurfaceMaterials.has(mat)
             ? select(faceDirection.greaterThan(0), blend, float(1))
-            : includeLava && lavaSurfaceMaterials.has(mat) ? liquidHere : blend
+            : mediumHere(blend).toVar()
           const result = vec4(source).toVar()
           If(wet.lessThan(1), () => {
             result.assign(weather?.airAt ? fogSource(source, airAtFragment(weather, mat), mat) : air)

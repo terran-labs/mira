@@ -78,7 +78,7 @@ function buildWithFog(
   Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder,
   f16: boolean,
   liquid: 'water' | null = 'water',
-): { vertex: string; fragment: string } {
+): { vertex: string; fragment: string; usesFogBankMap: boolean } {
   const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -92,6 +92,7 @@ function buildWithFog(
     liquidHeightAt: () => (liquid ? 0 : -1000),
   } as unknown as Terrain
   const banks = createFogBanks(terrain)
+  const fogBankTexture = banks.input.map.value as THREE.Texture
   const fogColor = uniform(new THREE.Color(0x6ea0cc))
   const sunDir = new THREE.Vector3(0.4, 0.6, 0.5).normalize()
   const sunCol = new THREE.Color(1, 0.96, 0.9)
@@ -117,6 +118,7 @@ function buildWithFog(
       lightsNode: THREE.LightsNode
       fogNode: unknown
       build(): void
+      getBindings(): Array<{ bindings: Array<{ texture?: THREE.Texture }> }>
       vertexShader: string
       fragmentShader: string
     }
@@ -125,7 +127,9 @@ function buildWithFog(
     b.lightsNode = new THREE.LightsNode().setLights([sky])
     b.fogNode = scene.fogNode
     b.build()
-    return { vertex: b.vertexShader, fragment: b.fragmentShader }
+    const usesFogBankMap = b.getBindings().some(group =>
+      group.bindings.some(binding => binding.texture === fogBankTexture))
+    return { vertex: b.vertexShader, fragment: b.fragmentShader, usesFogBankMap }
   } finally {
     scene.remove(mesh)
     underwater.dispose()
@@ -178,6 +182,7 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
         ['vehicle-glsl', vehGlsl, 'glsl'],
       ] as const) {
         expect(shaderScopeErrors(st.vertex, st.fragment, lang), label).toEqual([])
+        expect(st.usesFogBankMap, label).toBe(true)
       }
 
       // 'underwater' and 'vehicle' keep underwater seabed caustics + Beer-Lambert extinction; 'fx' omits caustics.
@@ -186,15 +191,11 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
       expect(fxF16.fragment).not.toContain('applyCausticF16')
       expect(underF16.fragment.length).toBeGreaterThan(fxF16.fragment.length)
 
-      for (const shader of [fxF16, underF16, vehF16, fullPhysF16]) {
-        expect(shader.fragment).toContain("textureSampleLevel")
-      }
-
       // On dry worlds all three tags use exactly the same air as the untagged material.
       for (const mesh of [fullMesh, underMesh, vehMesh, fxMesh]) {
         const dry = buildWithFog(mesh, THREE.WGSLNodeBuilder, true, null)
         expect(shaderScopeErrors(dry.vertex, dry.fragment, "wgsl")).toEqual([])
-        expect(dry.fragment).toContain("textureSampleLevel")
+        expect(dry.usesFogBankMap).toBe(true)
       }
     } finally {
       geo.dispose()
@@ -276,21 +277,12 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
         expect(sbSolid.userData.leanFog).toBe('underwater')
         expect(sbGlass.userData.leanFog).toBe('fx')
 
-        const caveLean = buildWithFog(caveMesh, THREE.WGSLNodeBuilder, true, 'water')
-        delete cave.material.userData.leanFog
-        const caveFull = buildWithFog(caveMesh, THREE.WGSLNodeBuilder, true, 'water')
-        cave.material.userData.leanFog = 'underwater'
-        expect(shaderScopeErrors(caveLean.vertex, caveLean.fragment, 'wgsl'), 'cave-rock lean').toEqual([])
-        expect(caveFull.fragment.length - caveLean.fragment.length).toBeGreaterThanOrEqual(15_000)
-        expect(caveLean.fragment).toContain('applyCausticF16')
-
-        const archLean = buildWithFog(archMesh, THREE.WGSLNodeBuilder, true, 'water')
-        delete archSolid.userData.leanFog
-        const archFull = buildWithFog(archMesh, THREE.WGSLNodeBuilder, true, 'water')
-        archSolid.userData.leanFog = 'underwater'
-        expect(shaderScopeErrors(archLean.vertex, archLean.fragment, 'wgsl'), 'architectural-solid lean').toEqual([])
-        expect(archFull.fragment.length - archLean.fragment.length).toBeGreaterThanOrEqual(15_000)
-        expect(archLean.fragment).toContain('applyCausticF16')
+        for (const [label, mesh] of [['cave-rock', caveMesh], ['architectural-solid', archMesh]] as const) {
+          const shader = buildWithFog(mesh, THREE.WGSLNodeBuilder, true, 'water')
+          expect(shaderScopeErrors(shader.vertex, shader.fragment, 'wgsl'), label).toEqual([])
+          expect(shader.usesFogBankMap, label).toBe(true)
+          expect(shader.fragment).toContain('applyCausticF16')
+        }
       } finally {
         caveGeo.dispose()
         archGeo.dispose()

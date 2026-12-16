@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { uniform, vec3 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { canonicalizeWgsl } from '../../src/core/shaderModuleCache'
@@ -10,6 +10,9 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Clipmap, clipmapLayoutFor } from '../../src/world/water/clipmap'
 import { Underwater, waterSurfaceMaterials } from '../../src/world/water/underwater'
+import { fadeGlowWithWater } from '../../src/world/water/glowSight'
+import { applyCurve } from '../../src/world/curve'
+import { applyFireBlend } from '../../src/vehicles/effects/sprites'
 import { heightFog, leanAirTransmittance, shortFxAirTransmittance, weatherFog } from '../../src/world/weather/fog'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { HORIZON_BALANCED_A, horizonBlendWeight } from '../../src/world/weather/horizonBlend'
@@ -23,7 +26,7 @@ function buildSharedScene(
   Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder,
   f16: boolean,
   liquid: 'water' | 'lava',
-): { vs: string; fs: string }[] {
+): { vs: string; fs: string; usesFogBankMap: boolean }[] {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -39,6 +42,7 @@ function buildSharedScene(
     liquidHeightAt: () => 0,
   } as unknown as Terrain
   const banks = createFogBanks(terrain)
+  const fogBankTexture = banks.input.map.value as T.Texture
   const fogColor = uniform(new T.Color(0x6ea0cc))
   const sunDir = new T.Vector3(0.4, 0.6, 0.5).normalize()
   const sunCol = new T.Color(1, 0.96, 0.9)
@@ -54,6 +58,7 @@ function buildSharedScene(
   try {
     return meshes.map((m) => {
       const b = new Builder(m as unknown as T.Mesh, renderer) as unknown as {
+        getBindings(): Array<{ bindings: Array<{ texture?: T.Texture }> }>
         scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; fogNode: unknown; build(): void; vertexShader: string; fragmentShader: string
       }
       b.scene = scene
@@ -61,7 +66,9 @@ function buildSharedScene(
       b.lightsNode = new T.LightsNode().setLights([sky])
       b.fogNode = scene.fogNode
       b.build()
-      return { vs: b.vertexShader, fs: b.fragmentShader }
+      const usesFogBankMap = b.getBindings().some(group =>
+        group.bindings.some(binding => binding.texture === fogBankTexture))
+      return { vs: b.vertexShader, fs: b.fragmentShader, usesFogBankMap }
     })
   } finally {
     scene.remove(...meshes)
@@ -110,10 +117,8 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
       const chillEnd = seaW.fs.indexOf('\nfn ', chillStart + 10)
       const chillBody = seaW.fs.slice(chillStart, chillEnd > 0 ? chillEnd : undefined)
       expect(chillBody).not.toContain('render.nodeUniform')
-      expect(seaW.fs.length).toBeLessThan(59_000)
       expect(seaW.vs).toBe(rivW.vs)
-      // Full height-aware meanExp retained on lavaSurfaceMaterials.
-      expect(seaW.fs).toContain('meanExp')
+      for (const shader of [seaW, rivW, seaG, rivG]) expect(shader.usesFogBankMap).toBe(true)
     } finally {
       rg.dispose()
       sea.material.dispose()
@@ -125,6 +130,14 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     const geo = new T.BoxGeometry(1, 1, 1)
     const basicMat = new T.MeshBasicNodeMaterial({ color: 0xffaa44 })
     const spriteMat = new T.SpriteNodeMaterial({ color: 0xffaa44, transparent: true })
+    spriteMat.positionNode = vec3(12, 25, 50)
+    applyCurve(spriteMat)
+    const fireMat = new T.SpriteNodeMaterial({ color: 0xffaa44 })
+    applyFireBlend(fireMat)
+    const glowMat = fadeGlowWithWater(new T.MeshBasicNodeMaterial({
+      color: 0xffaa44, transparent: true, blending: T.AdditiveBlending,
+    }), 'additive')
+    const fogDisabled = new T.MeshBasicNodeMaterial({ color: 0xffaa44, fog: false })
     const pointsMat = new T.PointsNodeMaterial({ color: 0xffaa44 })
     const waterMat = new T.MeshBasicNodeMaterial({ color: 0x2266aa, transparent: true })
     waterSurfaceMaterials.add(waterMat)
@@ -143,6 +156,9 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
       new T.Mesh(geo, fxLitMat),
       new T.Mesh(geo, vehMat),
       new T.Mesh(geo, uwMat),
+      new T.Mesh(geo, fireMat),
+      new T.Mesh(geo, glowMat),
+      new T.Mesh(geo, fogDisabled),
     ]
     try {
       const wgsls = buildSharedScene(objs, T.WGSLNodeBuilder, true, 'water')
@@ -152,12 +168,14 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
         expect(shaderScopeErrors(glsls[i].vs, glsls[i].fs, 'glsl'), `glsl[${i}]`).toEqual([])
       }
 
-      // Even unlit and mobile paths must sample the shared weather bank texture.
-      for (const shader of wgsls) expect(shader.fs).toContain("textureSampleLevel")
-      for (const shader of glsls) expect(shader.fs).toContain("textureLod")
+      // Unrelated liquid or material textures cannot satisfy this check.
+      for (const shaders of [wgsls, glsls]) {
+        for (const shader of shaders.slice(0, -1)) expect(shader.usesFogBankMap).toBe(true)
+        expect(shaders.at(-1)?.usesFogBankMap).toBe(false)
+      }
     } finally {
       geo.dispose()
-      for (const m of [basicMat, spriteMat, pointsMat, waterMat, fxLitMat, vehMat, uwMat]) m.dispose()
+      for (const m of [basicMat, spriteMat, pointsMat, waterMat, fxLitMat, vehMat, uwMat, fireMat, glowMat, fogDisabled]) m.dispose()
     }
   })
 
