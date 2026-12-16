@@ -689,7 +689,6 @@ export class RoomDO {
   /** Only on the registry instance: the counts, loaded from storage on first use. */
   private registryReady: Promise<RoomRegistry> | null = null
   private population: LobbyPopulation | null = null
-  private populationUnavailableUntil = 0
   private populationStoreFailed = false
 
   private populationStore(): LobbyPopulationStore | null {
@@ -706,13 +705,10 @@ export class RoomDO {
   }
 
   private async recordPopulation(room: string, active: number, keys: unknown, now: number): Promise<void> {
-    if (!Array.isArray(keys) || keys.length > MAX_ROOM_PLAYERS || keys.length > active
-      || (active > 0 && keys.length === 0)
-      || !keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key))) {
-      // A legacy or incomplete room report cannot confirm a global zero.
-      this.populationUnavailableUntil = now + PRESENCE_TTL_MS
-      return
-    }
+    // A live room with a legacy or incomplete report cannot confirm a global zero.
+    const members = active === 0 ? [] : Array.isArray(keys) && keys.length > 0
+      && keys.length <= MAX_ROOM_PLAYERS && keys.length <= active
+      && keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key)) ? keys : null
     const storage = this.state.storage
     const store = this.populationStore()
     if (!store || !storage.transactionSync) return
@@ -722,8 +718,9 @@ export class RoomDO {
         if (!store.exists()) storage.transactionSync(() => store.create())
         this.population = store.load(now)
       }
-      storage.transactionSync(() => store.report(roomKey, keys, now))
-      this.population.report(roomKey, keys, now)
+      storage.transactionSync(() => store.report(roomKey, members, now))
+      if (members) this.population.report(roomKey, members, now)
+      else this.population.awaitReport(roomKey, now)
       await this.schedulePopulationExpiry(store)
       this.populationStoreFailed = false
     } catch {
@@ -734,18 +731,19 @@ export class RoomDO {
     }
   }
 
-  private populationSnapshot(now: number) {
-    if (this.populationStoreFailed || now < this.populationUnavailableUntil) return undefined
+  private populationSnapshot(now: number, hasKnownRooms: boolean) {
+    if (this.populationStoreFailed) return undefined
     if (!this.population) {
       try {
         const store = this.populationStore()
-        if (!store?.exists()) return undefined
+        if (!store) return undefined
+        if (!store.exists()) return hasKnownRooms ? undefined : { online: 0, today: 0 }
         this.population = store.load(now)
       } catch {
         return undefined
       }
     }
-    return this.population.snapshot(now)
+    return this.population.ready(now) ? this.population.snapshot(now) : undefined
   }
   /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
   private overflowReady: Promise<boolean> | null = null
@@ -891,8 +889,9 @@ export class RoomDO {
       return new Response(null, { status: 204 })
     }
     const now = Date.now()
-    return new Response(JSON.stringify(path === '/presence'
-      ? { ...registry.presence(now), population: this.populationSnapshot(now) }
+    const presence = path === '/presence' ? registry.presence(now) : null
+    return new Response(JSON.stringify(presence
+      ? { ...presence, population: this.populationSnapshot(now, presence.byRecipe.length > 0) }
       : registry.totals(now)), {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })

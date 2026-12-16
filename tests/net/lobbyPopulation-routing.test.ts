@@ -56,7 +56,7 @@ describe('room population plumbing', () => {
     const fixture = storageFixture()
     try {
       const registry = fixture.room('#status')
-      expect(await populationOf(registry)).toBeUndefined()
+      expect(await populationOf(registry)).toEqual({ online: 0, today: 0 })
       await registry.fetch(new Request('https://registry/report', {
         method: 'POST',
         body: JSON.stringify({ room: 'private-test-world', players: 1, active: 1, populationKeys: ['a'.repeat(64)] }),
@@ -64,10 +64,11 @@ describe('room population plumbing', () => {
       expect(fixture.setAlarm).toHaveBeenLastCalledWith(start + PRESENCE_TTL_MS)
 
       const restarted = fixture.room('#status')
-      expect(await populationOf(restarted)).toEqual({ online: 1, today: 1 })
+      expect(await populationOf(restarted)).toBeUndefined()
       clock.mockReturnValue(start + PRESENCE_TTL_MS)
       await restarted.alarm()
       expect(fixture.setAlarm).toHaveBeenLastCalledWith(start + LOBBY_POPULATION_DAY_MS)
+      expect(await populationOf(restarted)).toEqual({ online: 0, today: 1 })
 
       clock.mockReturnValue(start + LOBBY_POPULATION_DAY_MS - 1)
       expect(await populationOf(restarted)).toEqual({ online: 0, today: 1 })
@@ -79,6 +80,27 @@ describe('room population plumbing', () => {
     } finally {
       fixture.database.close()
     }
+  })
+
+  it('keeps an active legacy lease without browser keys unavailable', async () => {
+    const fixture = storageFixture()
+    try {
+      const registry = fixture.room('#status')
+      await registry.fetch(new Request('https://registry/report', {
+        method: 'POST',
+        body: JSON.stringify({ room: 'legacy-room', players: 1, active: 1 }),
+      }))
+      expect(await populationOf(registry)).toBeUndefined()
+      expect(await populationOf(fixture.room('#status'))).toBeUndefined()
+    } finally {
+      fixture.database.close()
+    }
+  })
+
+  it('keeps storage errors unavailable instead of showing a confirmed zero', async () => {
+    const fixture = storageFixture()
+    fixture.database.close()
+    expect(await populationOf(fixture.room('#status'))).toBeUndefined()
   })
 
   it('leaves normal room cleanup alarms on the ordinary room path', async () => {

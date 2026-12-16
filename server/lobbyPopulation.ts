@@ -8,25 +8,29 @@ interface RoomLease {
 }
 
 interface SavedPopulation {
-  rooms: { room: string; active: string[]; expiresAt: number }[]
+  rooms: { room: string; expiresAt: number }[]
   seen: { key: string; expiresAt: number }[]
 }
 
 /** In-memory aggregate for trusted room reports. Player keys must already be derived server-side. */
 export class LobbyPopulation {
   private readonly rooms = new Map<string, RoomLease>()
+  private readonly awaitingReports = new Map<string, number>()
   private readonly activeRoomsByPlayer = new Map<string, number>()
   private readonly seenUntil = new Map<string, number>()
   private now = -Infinity
 
   constructor(private readonly roomTtlMs: number, saved?: SavedPopulation) {
-    for (const row of saved?.rooms ?? []) this.addRoom(row.room, new Set(row.active), row.expiresAt)
+    // A full runtime restart can disconnect rooms. A persisted lease alone proves only
+    // that the room used to be active, so wait for a fresh report or the lease deadline.
+    for (const row of saved?.rooms ?? []) this.awaitingReports.set(row.room, row.expiresAt)
     for (const row of saved?.seen ?? []) this.seenUntil.set(row.key, row.expiresAt)
   }
 
   /** The room supplies its complete set of active humans, including an empty set on pause or exit. */
   report(room: string, activePlayerKeys: Iterable<string>, now: number): void {
     this.expire(now)
+    this.awaitingReports.delete(room)
     this.removeRoom(room)
     const active = new Set(activePlayerKeys)
     if (active.size === 0) return
@@ -41,6 +45,18 @@ export class LobbyPopulation {
   snapshot(now: number): LobbyPopulationSnapshot {
     this.expire(now)
     return { online: this.activeRoomsByPlayer.size, today: this.seenUntil.size }
+  }
+
+  ready(now: number): boolean {
+    this.expire(now)
+    return this.awaitingReports.size === 0
+  }
+
+  awaitReport(room: string, now: number): void {
+    this.expire(now)
+    this.removeRoom(room)
+    this.awaitingReports.delete(room)
+    this.awaitingReports.set(room, this.now + this.roomTtlMs)
   }
 
   private addRoom(room: string, active: Set<string>, expiresAt: number): void {
@@ -66,6 +82,10 @@ export class LobbyPopulation {
       if (lease.expiresAt > this.now) break
       this.removeRoom(room)
     }
+    for (const [room, expiresAt] of this.awaitingReports) {
+      if (expiresAt > this.now) break
+      this.awaitingReports.delete(room)
+    }
     for (const [key, expiresAt] of this.seenUntil) {
       if (expiresAt > this.now) break
       this.seenUntil.delete(key)
@@ -87,7 +107,7 @@ export class LobbyPopulationStore {
 
   create(): void {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS lobby_population_rooms (
-      room TEXT PRIMARY KEY, members TEXT NOT NULL, expires_at INTEGER NOT NULL
+      room TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
     )`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS lobby_population_seen (
       player_key TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
@@ -97,9 +117,9 @@ export class LobbyPopulationStore {
   }
 
   load(now: number): LobbyPopulation {
-    const rooms = [...this.sql.exec<{ room: string; members: string; expiresAt: number }>(
-      'SELECT room, members, expires_at AS expiresAt FROM lobby_population_rooms WHERE expires_at > ? ORDER BY expires_at', now,
-    )].map(({ room, members, expiresAt }) => ({ room, active: JSON.parse(members) as string[], expiresAt }))
+    const rooms = [...this.sql.exec<{ room: string; expiresAt: number }>(
+      'SELECT room, expires_at AS expiresAt FROM lobby_population_rooms WHERE expires_at > ? ORDER BY expires_at', now,
+    )]
     const seen = [...this.sql.exec<{ key: string; expiresAt: number }>(
       'SELECT player_key AS key, expires_at AS expiresAt FROM lobby_population_seen WHERE expires_at > ? ORDER BY expires_at', now,
     )]
@@ -107,17 +127,17 @@ export class LobbyPopulationStore {
   }
 
   /** Call in a synchronous storage transaction so the room lease and day history commit together. */
-  report(room: string, active: readonly string[], now: number): void {
-    if (active.length === 0) {
+  report(room: string, active: readonly string[] | null, now: number): void {
+    if (active?.length === 0) {
       this.sql.exec('DELETE FROM lobby_population_rooms WHERE room = ?', room)
       return
     }
-    const members = JSON.stringify(active)
-    this.sql.exec(`INSERT INTO lobby_population_rooms (room, members, expires_at) VALUES (?, ?, ?)
-      ON CONFLICT(room) DO UPDATE SET members = excluded.members, expires_at = excluded.expires_at`, room, members, now + this.roomTtlMs)
+    this.sql.exec(`INSERT INTO lobby_population_rooms (room, expires_at) VALUES (?, ?)
+      ON CONFLICT(room) DO UPDATE SET expires_at = excluded.expires_at`, room, now + this.roomTtlMs)
+    if (!active) return
     this.sql.exec(`INSERT INTO lobby_population_seen (player_key, expires_at)
       SELECT value, ? FROM json_each(?) WHERE true
-      ON CONFLICT(player_key) DO UPDATE SET expires_at = MAX(expires_at, excluded.expires_at)`, now + LOBBY_POPULATION_DAY_MS, members)
+      ON CONFLICT(player_key) DO UPDATE SET expires_at = MAX(expires_at, excluded.expires_at)`, now + LOBBY_POPULATION_DAY_MS, JSON.stringify(active))
   }
 
   nextExpiry(): number | null {
