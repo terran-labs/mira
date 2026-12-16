@@ -1,7 +1,6 @@
 /**
- * Hover to submarine study (issue #373, second pass): the game's own hovercraft, with four ways
- * of dressing it in Spirula's underwater fins, lights, tail and drive, to choose between before
- * the game's hovercraft is changed.
+ * Hover to submarine study (issue #373, Lantern pass): the game's hovercraft with the earlier
+ * Spirula schemes and three single-propeller Lantern comparisons.
  *
  * Vehicle lab only. The game's hovercraft is not touched: every variation draws the live body
  * (vehicles/hover/HoverBody.ts) and adds its parts round it in hoverSub/rig.ts, with its
@@ -10,9 +9,9 @@
  * The controls sit over the view (LabModel.overlay), so they are in reach on a phone with the
  * sheet closed and while orbiting; the same panel is in the sidebar under Submarine.
  *
- *   vehicle-lab.html?vehicle=hover-sub-morph&scheme=mantle|dive|veil|lantern&morph=0..100&env=surface|underwater&auto=1
+ *   vehicle-lab.html?vehicle=hover-sub-morph&scheme=lantern-shroud|lantern-venturi|lantern-keel&morph=0..100&env=surface|underwater&auto=1
  *
- * For scripted frames: vehicleLab.control('sub.scheme', 0..3), control('sub.morph', 0..100),
+ * For scripted frames: vehicleLab.control('sub.scheme', 0..6), control('sub.morph', 0..100),
  * control('sub.sub', true|false) to play, control('sub.auto', true|false),
  * control('sub.underwater', true|false).
  */
@@ -28,6 +27,7 @@ const REST = 1.6
 /** Height of the hull over the floor: riding its cushion, and swimming over the seabed. */
 const GAP = { hover: .3, sub: .7 }
 const DEG = Math.PI / 180
+const LANTERN_INDEX = SUB_SCHEMES.findIndex(scheme => scheme.id === 'lantern')
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 const smooth = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
@@ -43,7 +43,7 @@ export const hoverSubMorph: LabExhibit = {
   async designs() {
     return [{
       id: 'organic-sub', name: 'Hovercraft: hover to submarine',
-      notes: ['The game’s hovercraft, with four ways of becoming a Spirula submarine. Pick one over the view, then press Sub or drag Morph. Underwater shows it where it would be used.', 'At 0 % every variation is the live hovercraft; two of them add a low fin root on the rear deck. Lab study for issue #373. The game’s hovercraft is unchanged.'],
+      notes: ['Compare 04 Lantern with Shroud, Venturi and Keel at the same morph position. Each new variant starts with the live hull at 0%, then deploys smaller forefins, one extending propeller, and a pair of swept tails.'],
     }]
   },
   async build(_info, ctx) {
@@ -101,7 +101,11 @@ export const hoverSubMorph: LabExhibit = {
 
     const panel = (compact: boolean) => {
       const root = ui.el('div', 'submorph')
-      const pick = ui.segmented('Submarine scheme', SUB_SCHEMES.map(s => s.short), scheme, setScheme)
+      const comparing = SUB_SCHEMES.slice(LANTERN_INDEX)
+      const pick = ui.segmented('Compare Lantern', comparing.map(s => s.short), scheme - LANTERN_INDEX,
+        index => setScheme(index + LANTERN_INDEX))
+      const earlier = ui.choice('Earlier studies', ['Lantern comparison', ...SUB_SCHEMES.slice(0, LANTERN_INDEX).map(s => s.short)],
+        scheme < LANTERN_INDEX ? scheme + 1 : 0, index => setScheme(index === 0 ? LANTERN_INDEX : index - 1))
       const tagline = ui.el('div', 'note submorph-tagline')
       // What moves, and how it would handle, in full. Closed over the view, where it would cover the craft.
       const about = ui.el('details', 'submorph-about')
@@ -124,14 +128,15 @@ export const hoverSubMorph: LabExhibit = {
       row.append(hover, sub, loop, out, range)
       const water = ui.segmented('Lighting', ['Surface', 'Underwater'], underwater ? 1 : 0, i => setUnderwater(i === 1))
       water.root.classList.add('inline')
-      root.append(pick.root, tagline, row, water.root, about)
+      root.append(pick.root, tagline, row, water.root, earlier.root, about)
       let shown = -1, percent = -1
       const one = {
         root,
         sync() {
           if (shown !== scheme) {
             shown = scheme
-            pick.set(scheme)
+            pick.set(scheme - LANTERN_INDEX)
+            earlier.set(scheme < LANTERN_INDEX ? scheme + 1 : 0)
             const s = SUB_SCHEMES[scheme]
             tagline.textContent = `${s.name}. ${s.tagline}`
             name.textContent = 'What moves, and how it swims'

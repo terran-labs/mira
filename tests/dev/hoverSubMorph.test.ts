@@ -44,10 +44,11 @@ describe('hover to submarine study', () => {
     return out
   }
 
-  it('has four variations, all in the hovercraft’s own paint, that differ in fins, lights, tail or drive', () => {
-    expect(SUB_SCHEMES.map(s => s.id)).toEqual(['mantle', 'dive', 'veil', 'lantern'])
+  it('preserves the original scheme links and gives every study a distinct shape', () => {
+    expect(SUB_SCHEMES.map(s => s.id)).toEqual(['mantle', 'dive', 'veil', 'lantern',
+      'lantern-shroud', 'lantern-venturi', 'lantern-keel'])
     for (const s of SUB_SCHEMES) { expect(s.paint).toBe(LOWWING.paint); expect(s.accent).toBe(LOWWING.accent) }
-    const signature = (s: typeof SUB_SCHEMES[number]) => JSON.stringify([s.fins.map(f => [f.kind, f.z0, f.z1]), s.lines, s.tail, s.drive, s.bowplanes])
+    const signature = (s: typeof SUB_SCHEMES[number]) => JSON.stringify([s.fins.map(f => [f.kind, f.z0, f.z1]), s.lines, s.tail, s.drive, s.bowplanes, s.lantern])
     expect(new Set(SUB_SCHEMES.map(signature)).size).toBe(SUB_SCHEMES.length)
   })
 
@@ -71,11 +72,41 @@ describe('hover to submarine study', () => {
     const allowed = rig.allowedAtSurface()
     expect(rig.surfaceParts(), id).toEqual(allowed)
     // Only a variation with its own tail has anything to show, and it is a fin root and its capped stage.
-    expect(allowed).toEqual(SUB_SCHEMES[scheme].tail === 'torpedo' ? [] : ['tail-fin-root', 'tail-fin-stage'])
+    expect(allowed).toEqual(SUB_SCHEMES[scheme].tail === 'torpedo' || SUB_SCHEMES[scheme].lantern ? [] : ['tail-fin-root', 'tail-fin-stage'])
     // As a submarine it shows its fins.
     rig.pose(scheme, 1, 0)
     expect(rig.surfaceParts().some(name => name.endsWith('-fin'))).toBe(true)
   })
+
+  it.each(schemes.filter(([, scheme]) => SUB_SCHEMES[scheme].lantern))(
+    '%s keeps one rotor and its swept tips extend outward throughout entry', (id, scheme) => {
+      rig.setHelm(0)
+      rig.pose(scheme, 0)
+      const right = rig.body.object.getObjectByName('wing-R')!
+      const stand = rig.body.object.getObjectByName('lantern-wing-stand')!
+      expect(stand).toBeDefined()
+      const rest = new THREE.Box3().setFromObject(right, true)
+      let tip = rest.max.x
+      for (const fraction of [.30, .40, .50, .60, .70, .80, .90, 1]) {
+        rig.pose(scheme, fraction)
+        const live = new THREE.Box3().setFromObject(right, true)
+        expect(live.max.x, `${id} outward reach at ${fraction}`).toBeGreaterThanOrEqual(tip - .0001)
+        tip = live.max.x
+        const support = new THREE.Box3().setFromObject(stand, true)
+        expect(support.min.z).toBeGreaterThan(live.min.z)
+      }
+      const tail = rig.object.getObjectByName('tail-propulsor')!
+      const rotors = tail.children.filter(child => child.name === 'propulsor-rotor')
+      expect(rotors).toHaveLength(1)
+      expect(tail.position.z).toBeGreaterThan(2.66)
+      expect(tip).toBeGreaterThan(rest.max.x)
+      expect(new THREE.Box3().setFromObject(right, true).max.z).toBeGreaterThan(rest.max.z)
+      expect(SUB_SCHEMES[scheme].fins[0].width).toBeLessThan(SUB_SCHEMES[3].fins[0].width)
+      const before = rotors[0].rotation.z
+      rig.spin(.1, .5)
+      expect(rotors[0].rotation.z).not.toBe(before)
+    },
+  )
 
   it.each(schemes)('%s stays finite and moves smoothly from hover to submarine', (id, scheme) => {
     let last: Map<THREE.Mesh, Float32Array> | null = null
