@@ -479,6 +479,8 @@ export class Jet extends Vehicle {
   private tailFold = NaN
   private readonly tailQuery: TailFoldQuery = { hover: true, zorbed: false, speed: 0, stall: 0, gearDown: false, submerged: false, stowed: true }
   /** The tail ring's fold as drawn, 0 flight to 1 stowed; 0 on a jet built without the fold. */
+  setHeadlampLevel(level: number): void { this.model.setHeadlampLevel(level) }
+
   get tailFoldAmount(): number { return this.model.foldable && Number.isFinite(this.tailFold) ? this.tailFold : 0 }
   /**
    * Ease the tail ring toward where the mode, speed, gear and liquid put it (tailFoldState.ts).

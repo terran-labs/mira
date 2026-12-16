@@ -1,4 +1,5 @@
 import { NextJet } from '../../../vehicles/jetgen/NextJet'
+import { JET_HEADLIGHT_DEFAULT } from '../../../vehicles/jetgen/headlightBay'
 import { SHIPPED_JET } from '../../../vehicles/jetgen/shipped'
 import { GROUND_Y } from '../../../vehicles/jetgen/shapes'
 import { bays, fitOptics, type Scheme } from '../headlights/optics'
@@ -11,10 +12,11 @@ export const jetHeadlights: LabExhibit = {
   section: 'Optical studies',
   family: 'jet',
   paramGroups: [],
+  defaultDesign: () => JET_HEADLIGHT_DEFAULT,
   async designs() {
     return [
       ...Object.entries(bays).map(([id, b]) => ({ id, name: b.title, notes: 'notes' in b ? [b.notes] : [] })),
-      { id: 'stock', name: 'Stock protruding pods', notes: ['The current twin pods on the nose flanks.'] },
+      { id: 'stock', name: 'Stock protruding pods', notes: ['The former twin pods on the nose flanks.'] },
     ]
   },
   async build(info) {

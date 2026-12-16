@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { isSharedGeometry } from '../../../vehicles/skins/mergeStatic'
+import { isSharedGeometry } from '../skins/mergeStatic'
 
 /** An opening as seen looking along the aircraft's longitudinal axis.
  * The slope follows the host chine, the exponent rounds the corners. */

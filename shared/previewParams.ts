@@ -788,7 +788,7 @@ export const vegSeat = defineParam<number>({
  * Issue 304. Physical headlamps on every vehicle (src/vehicles/effects/headlampOptics.ts): a
  * chrome bezel and fluted reflector under a domed lens when off, a lit projector that the bloom
  * picks up and a soft glare at the lens when on. 0 is the lamp faces as shipped. A world setting:
- * how vehicles look to everyone, and with it on the jet's beam leaves its new lamp pods.
+ * how vehicles look to everyone, and with it on the Jet's beams leave its wing-root ribbon.
  */
 export const headlampOptics = defineParam<number>({
   id: 'light.headlampOptics', label: 'Chrome headlamps with lenses and glare',

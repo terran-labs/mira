@@ -21,7 +21,7 @@
  * Draws: the lamps of all vehicles are one instanced opaque draw; the glare is one more, and a
  * third for its half beyond the water while a water surface is live (sideOfSurface.ts
  * attachWaterHalf: the water then refracts and tints a submerged lamp's glare as it does the bed
- * the lamp lights). The jet's pods add one draw while a jet is in the world. Nothing is loaded.
+ * the lamp lights). The Jet draws its own ribbon housing in the wing. Nothing is loaded.
  *
  * Brightness is the lamp's own (light.headlampGlow): the player's ground beam setting
  * (light.headlightBrightness) dims the road, not the lens. Under water it rises with the beam
@@ -40,7 +40,7 @@ import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { hotExposureNode } from '../skins/hotExposure'
-import type { LampPose } from './lamps'
+import { JET_POD_POSE, type LampPose } from './lamps'
 import { headlightFadeIn, headlightFadeOut } from './headlights'
 import { uploadChanged } from '../../fx/updateRanges'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -120,7 +120,7 @@ export interface HeadlampFit {
  *     little larger so the bezel covers the old lens's edge;
  *   - hovercraft: the Lowwing's visor band at its beam origins (hover/lowwing.ts): the band is
  *     about 5 cm tall there, so the unit is a slim capsule lying along it;
- *   - jet: a pod on each flank of the nose (lamps.ts JET_POD_POSE), facing down the road.
+ *   - jet: the former nose pods used by the Forge comparison. The fitted ribbon owns its housing.
  */
 export const HEADLAMP_FITS: Readonly<Record<'buggy' | 'hovercraft' | 'jet', HeadlampFit>> = {
   buggy: { rx: .105, ry: .092, depth: .1, face: [.7439, .0838, -.663], proud: .024, pod: false },
@@ -144,6 +144,7 @@ export interface HeadlampMount {
   /** The centre of the lens in the vehicle's frame, metres. */
   readonly at: T.Vector3
   readonly pod: boolean
+  readonly glareOnly?: boolean
 }
 
 const UP = new T.Vector3(0, 1, 0)
@@ -154,6 +155,7 @@ const UP = new T.Vector3(0, 1, 0)
 export function headlampMounts(kind: string, pose: LampPose, size = 1): HeadlampMount[] | null {
   const fit = headlampFitFor(kind)
   if (!fit) return null
+  const glareOnly = kind === 'jet' && pose !== JET_POD_POSE
   return [-1, 1].map(side => {
     const face = new T.Vector3(fit.face[0] * side, fit.face[1], fit.face[2]).normalize()
     // The unit faces -Z: its +Z is the way into the body.
@@ -162,7 +164,7 @@ export function headlampMounts(kind: string, pose: LampPose, size = 1): Headlamp
     const quatConj = quat.clone().conjugate()
     const at = new T.Vector3(pose.x * side, pose.y, pose.z).multiplyScalar(size).addScaledVector(face, fit.proud * size)
     const local = new T.Matrix4().compose(at, quat, new T.Vector3(fit.rx * size, fit.ry * size, fit.depth * size))
-    return { local, quat, quatConj, at, pod: fit.pod }
+    return { local, quat, quatConj, at, pod: fit.pod && !glareOnly, glareOnly }
   })
 }
 
@@ -717,7 +719,7 @@ export class HeadlampBatch {
       at.copy(mount.at).applyMatrix4(vehicle)
       toEye.copy(this.eye).sub(at)
       const distSq = toEye.lengthSq()
-      if (distSq < detailFarSq && this.lamp < this.housing.count) {
+      if (!mount.glareOnly && distSq < detailFarSq && this.lamp < this.housing.count) {
         const i = this.lamp++
         world.multiplyMatrices(vehicle, mount.local)
         this.housing.setMatrixAt(i, world)
