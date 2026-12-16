@@ -13,18 +13,20 @@
 .public-planet-list li button { width: 100%; min-height: 44px; text-align: left; white-space: normal; }
 .public-planet-list li small { display: block; }
 .galaxy-public-directories { display: none; }
-.galaxy-open .galaxy-public-directories {
+.galaxy-open .galaxy-public-directories:has(button:not([hidden])) {
   position: absolute;
   left: max(12px, env(safe-area-inset-left));
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 88px);
   z-index: 2;
   display: flex;
-  flex-wrap: wrap;
   gap: 4px;
-  max-width: min(44vw, 420px);
-  pointer-events: none;
+  max-width: calc(100% - 184px);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  padding: 3px;
 }
-.galaxy-public-directories button { min-height: 44px; pointer-events: auto; }
+.galaxy-public-directories button { flex: none; min-height: 44px; white-space: nowrap; }
 .galaxy-public-directories button[hidden] { display: none; }
 .mira-shell.public-planet-list-open > :is(.world-inspector, .wi-tooltip, .fps-meter) {
   opacity: 0;
