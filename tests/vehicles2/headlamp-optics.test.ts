@@ -18,6 +18,8 @@ import { buildParts } from '../../src/vehicles/buggygen/parts'
 import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
 import { GameJet } from '../../src/vehicles/jetgen/GameJet'
 import { jetScale } from '../../src/vehicles/jetgen/size'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { roleOf } from '../../src/vehicles/skins/showroom'
 import { REST_HEIGHT } from '../../src/vehicles/Vehicle'
 import { JET_RIBBON_POSE, LAMP_POSES, lampAxis, lampPoseFor } from '../../src/vehicles/effects/lamps'
 import {
@@ -102,7 +104,6 @@ describe('each lamp is seated on its body, at the origin of its beam', () => {
       jet.setLevel(0)
       jet.object.updateMatrixWorld(true)
       const windows = jet.object.getObjectByName('Jet ribbon windows') as T.Mesh
-      const lens = jet.object.getObjectByName('Jet ribbon light guides') as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>
       const pose = lampPoseFor('jet')
       const ray = new T.Raycaster()
       for (const mount of headlampMounts('jet', pose, jetScale())!) {
@@ -113,11 +114,18 @@ describe('each lamp is seated on its body, at the origin of its beam', () => {
         expect(ray.intersectObject(windows, false)).toHaveLength(0)
       }
       expect(Math.abs(pose.restHeight - (REST_HEIGHT.jet + pose.y * jetScale()))).toBeLessThan(.03)
-      expect(lens.material.emissiveIntensity).toBe(0)
+      const packed = jet.near.object.children
+        .filter((child): child is T.Mesh<T.BufferGeometry, T.Material> => child instanceof T.Mesh && !Array.isArray(child.material))
+        .map(mesh => ({ mesh, sources: mergedSurfaces.get(mesh.material) ?? [] }))
+        .find(({ sources }) => sources.some(material => roleOf(material) === 'lamp'))!
+      const slot = packed.sources.findIndex(material => roleOf(material) === 'lamp')
+      expect(Array.from(packed.mesh.geometry.getAttribute('surfaceId').array)).toContain(slot)
+      const guide = packed.sources[slot]
+      expect(guide.emissive.getHex()).toBe(0)
       jet.setHeadlampLevel(.5)
-      expect(lens.material.emissiveIntensity).toBeGreaterThan(0)
+      expect(guide.emissive.r).toBeGreaterThan(0)
       jet.setHeadlampLevel(0)
-      expect(lens.material.emissiveIntensity).toBe(0)
+      expect(guide.emissive.getHex()).toBe(0)
     } finally {
       jet.dispose()
     }
