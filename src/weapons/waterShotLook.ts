@@ -11,21 +11,27 @@ import { defineParam } from '../../shared/params'
 
 const group = 'Tag beams under water'
 
-/** Radius of a tag shot's glowing puff under water, metres. A Thunder puff is RED_PUFF times this. */
+/** Maximum radius of the comet's head, in metres. Thunder is RED_PUFF times this. */
 export const waterPuffSize = defineParam({
-  id: 'laser.waterPuff', label: 'Puff size', group, scope: 'client',
+  id: 'laser.waterPuff', label: 'Comet radius', group, scope: 'client',
   default: 0.7, min: 0.1, max: 3, step: 0.05,
 })
 
-/** Brightness of the puff and its trail, relative to the beam's halo in air. */
+/** Brightness of the comet and soft impact, relative to the beam's halo in air. */
 export const waterPuffGlow = defineParam({
-  id: 'laser.waterGlow', label: 'Puff glow', group, scope: 'client',
+  id: 'laser.waterGlow', label: 'Underwater glow', group, scope: 'client',
   default: 1, min: 0, max: 4, step: 0.05,
 })
 
-/** Seconds a mote of the trail a puff leaves behind it hangs in the water before it has faded. */
-export const waterTrailLife = defineParam({
-  id: 'laser.waterTrail', label: 'Trail hang time (s)', group, scope: 'client',
+/** Length of the tag comet behind its moving head, in metres. Thunder scales with RED_PUFF. */
+export const waterCometLength = defineParam({
+  id: 'laser.waterCometLength', label: 'Comet tail length', group, scope: 'client',
+  default: 4.25, min: 0.5, max: 8, step: 0.05,
+})
+
+/** Lifetime of the soft flecks around the impact bloom. Keep the saved parameter ID. */
+export const waterImpactMoteLife = defineParam({
+  id: 'laser.waterTrail', label: 'Impact glow linger (s)', group, scope: 'client',
   default: 1.6, min: 0, max: 6, step: 0.1,
 })
 

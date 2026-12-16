@@ -55,6 +55,8 @@ export interface PulseOptions {
   color: THREE.Color
   /** 0 to 1: how far inside the local player's headlight beam it is (an edge is drawn there at night). */
   beam?: number
+  /** Draw the contrasting outline used by dry impact rings. Surface light can opt out. */
+  darkEdge?: boolean
 }
 
 /** Ring edges drawn at once for the whole game: the impact rings', the Yoink's gust rings' and the Chasers' outlines. */
@@ -236,7 +238,7 @@ export class ImpactPulses {
   private readonly mesh: THREE.InstancedMesh
   private readonly beyond: THREE.InstancedMesh
   private readonly detachHalf: () => void
-  private readonly entries = Array.from({ length: CAPACITY }, () => ({ age: Infinity, seconds: 1, radius: 1, at: new THREE.Vector3(), rotation: new THREE.Quaternion(), color: new THREE.Color(), beam: 0, zeroed: true }))
+  private readonly entries = Array.from({ length: CAPACITY }, () => ({ age: Infinity, seconds: 1, radius: 1, at: new THREE.Vector3(), rotation: new THREE.Quaternion(), color: new THREE.Color(), beam: 0, darkEdge: true, zeroed: true }))
   private cursor = 0
   private warming = 0
   private readonly transform = new THREE.Object3D()
@@ -296,6 +298,7 @@ export class ImpactPulses {
     e.rotation.setFromUnitVectors(UP, tmpNorm.copy(normal).normalize())
     e.color.copy(options.color)
     e.beam = Math.max(0, Math.min(1, options.beam ?? 0))
+    e.darkEdge = options.darkEdge ?? true
     e.zeroed = false
     this.hasLive = true
   }
@@ -338,7 +341,7 @@ export class ImpactPulses {
       this.transform.updateMatrix()
       this.mesh.setMatrixAt(i, this.transform.matrix)
       this.mesh.setColorAt(i, this.color.copy(e.color).multiplyScalar(this.kind === 'glow' ? rem ** 1.6 : rem2))
-      if (this.edges) {
+      if (this.edges && e.darkEdge) {
         // The band's width on screen: never thinner than EDGE_MIN_PX (at 40 m it was about two
         // pixels and barely read) nor thicker than EDGE_MAX_PX (a ring bursting on your own car,
         // metres from the lens, would grow a thick black hoop). In quad radii, just outside the
@@ -356,6 +359,9 @@ export class ImpactPulses {
         const lit = Math.max(day, e.beam * EDGE_NIGHT_ALPHA)
         if (day < 1 && e.beam > day) { half *= 0.6 + 0.4 * day; at = 0.94 + half }
         this.edges.look.set(this.edgeFirst + i, this.transform.matrix, rem2 * lit, at, half)
+      } else {
+        // A water contact can overwrite a live dry ring in this shared pool.
+        this.edges?.look.set(this.edgeFirst + i, null, 0)
       }
       active = true
     }

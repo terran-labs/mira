@@ -22,12 +22,14 @@ import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { muzzleWorld } from './cockpit'
 import { laserGravity, laserLifetime, laserRicochet, laserSpeed, laserWaterRange, laserWaterSpeed } from './params'
 import { bigRedRadius, bigRedSpeed, bigRedWaterSpeed } from './bigRedParams'
-import { RED_PUFF, waterImpactSize, waterMuzzle, waterPuffGlow, waterPuffSize, waterSurfaceRing, waterTrailLife } from './waterShotLook'
+import { RED_PUFF, waterCometLength, waterImpactMoteLife, waterImpactSize, waterMuzzle, waterPuffGlow, waterPuffSize, waterSurfaceRing } from './waterShotLook'
+import { WaterComet, type WaterCometMesh } from './waterComet'
 import { warmGear } from './warm'
 import { ImpactPulses } from './pulse'
 import { ImpactFx, viewHeight, type ImpactTerrain } from './impact/ImpactFx'
 import { CLIMB_SECONDS, Fireworks } from './fireworks/Fireworks'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
+import type { LiquidBody } from '../world/water/liquidWaves'
 import { isWhaleSharkCollider } from '../world/water/whaleSharks/bodies'
 import { thunderFlareHeight, thunderFuseAir, thunderFuseAirHeight, thunderFuseArm, thunderFuseGround, thunderSkipAngle, thunderSkipBounce, thunderSkipGravity, thunderSkipKeep, thunderSkipPush, thunderSkips, thunderLife as thunderLifeParam } from './thunderParams'
 import { QUENCH_LENGTH, burstKept, thunderLife, fireworkSeed, fuseArmed, fuseRadius, fuseSenses, nearestOnSegment, skipOff, submergedAt, surfacedAt, type ThunderCause, type V3 } from './thunderRules'
@@ -78,7 +80,7 @@ export interface LaserHooks {
    */
   centreOf?(playerId: number, alpha: number, out: THREE.Vector3): boolean
   /** The world's terrain, for impacts that look like what they struck (impact/ImpactFx.ts). */
-  terrain?(): ImpactTerrain | undefined
+  terrain?(): (ImpactTerrain & { liquidBodyAt?(x: number, z: number): LiquidBody | null }) | undefined
 }
 
 interface Projectile {
@@ -110,21 +112,21 @@ interface Projectile {
   wetRun: number
   /** Seconds flown above water: its lifetime counts these, so time spent drifting under water does not age it. */
   dryAge: number
-  /** The glowing puff drawn under water in place of the beam, once it has been under. */
-  puff?: THREE.Mesh
-  /** Seconds the puff has been drawn, for its swell and breathing. */
+  /** The single glowing mesh drawn while the shot is under water. */
+  comet?: WaterCometMesh
+  /** Seconds the comet has been drawn, for its swell and breathing. */
   puffAge: number
-  /** Seconds toward the next mote of its hanging trail. */
-  trailClock: number
+  /** Total wet travel at the last entry, so the tail grows only along this submerged leg. */
+  wetStart: number
 }
 
-/** A mote of a puff's hanging trail, or the soft bloom where a shot ends under water (#733). */
+/** The soft bloom or a drifting fleck where a shot ends under water (#733). */
 interface Mote {
   mesh: THREE.Mesh
   age: number
   life: number
   size: number
-  /** A bloom swells, then fades; a trail mote only shrinks and fades. */
+  /** A bloom swells, then fades; a fleck only shrinks and fades. */
   bloom: boolean
   base: THREE.Color
   color: THREE.Color
@@ -142,9 +144,7 @@ interface Glow {
   scale: number
 }
 
-/** Seconds between the motes a puff leaves behind it. */
-const TRAIL_GAP = 0.12
-/** The most motes (trails and blooms) drawn at once; the oldest goes first. */
+/** The most impact motes drawn at once; the oldest goes first. */
 const MAX_MOTES = 128
 /** Seconds a bloom where a shot ends under water lasts. */
 const BLOOM_SECONDS = 0.9
@@ -242,6 +242,8 @@ export class Lasers implements System {
    * around the body and never through hills. Sized, not faded: the material is shared.
    */
   private readonly glowGeo = new THREE.SphereGeometry(1, 20, 14)
+  private readonly cometLook = new WaterComet()
+  private readonly up = new THREE.Vector3(0, 1, 0)
   private readonly glowColor = new THREE.Color(...HALO_RGB)
   private readonly redGlowColor = new THREE.Color(...RED_HALO_RGB)
   private readonly glowMat = Lasers.glowMaterial('gear beam glow', this.glowColor)
@@ -300,6 +302,7 @@ export class Lasers implements System {
       [this.coreGeo, this.coreMat], [this.haloGeo, this.tintMat], [this.haloGeo, this.haloMat],
       [this.coreGeo, this.redCoreMat], [this.haloGeo, this.redTintMat], [this.haloGeo, this.redHaloMat],
       [this.glowGeo, this.glowMat],
+      [this.cometLook.geometry, this.cometLook.material],
     ])
   }
 
@@ -368,7 +371,7 @@ export class Lasers implements System {
       wetRun: 0,
       dryAge: 0,
       puffAge: 0,
-      trailClock: 0,
+      wetStart: 0,
     }
     if (under) p.tied = false
     p.mesh.userData.rigidCurveRoot = true
@@ -423,6 +426,7 @@ export class Lasers implements System {
     for (const p of this.shots) {
       p.origin.x += dx; p.origin.z += dz; p.pos.x += dx; p.pos.z += dz; p.prev.x += dx; p.prev.z += dz
       p.mesh.position.x += dx; p.mesh.position.z += dz
+      if (p.comet) { p.comet.position.x += dx; p.comet.position.z += dz }
       if (p.launchPivot) { p.launchPivot.x += dx; p.launchPivot.z += dz }
     }
     for (const w of this.waiting.values()) { w.at.x += dx; w.at.z += dz }
@@ -532,8 +536,8 @@ export class Lasers implements System {
    * same front, so it grows out of the vehicle. It lets go once a full span is out.
    */
   private place(p: Projectile, dt: number, alpha: number): void {
-    if (p.under) { this.placePuff(p, dt, alpha); return }
-    if (p.puff) p.puff.visible = false
+    if (p.under) { this.placeComet(p, dt, alpha); return }
+    this.dropComet(p)
     const mesh = p.mesh
     mesh.visible = true
     p.shown = p.shown < 0 ? 0 : p.shown + dt
@@ -608,6 +612,7 @@ export class Lasers implements System {
     while (this.glows.length) this.dropGlow(this.glows.length - 1)
     while (this.motes.length) this.dropMote(this.motes.length - 1)
     this.glowGeo.dispose(); this.glowMat.dispose()
+    this.cometLook.dispose()
     this.effects?.dispose()
     this.pulses.dispose()
     this.fx.dispose()
@@ -993,6 +998,7 @@ export class Lasers implements System {
     p.under = true
     p.tied = false
     p.puffAge = 0
+    p.wetStart = p.wetRun
     p.vel.copy(dir).multiplyScalar(this.waterSpeedOf(p.red))
     this.surfaceRing(p.pos, p.red)
   }
@@ -1070,7 +1076,7 @@ export class Lasers implements System {
     const k = waterSurfaceRing.value
     if (!(k > 0)) return
     this.ringColour.copy(red ? RED_SHOCK : TAG_SHOCK).multiplyScalar(k)
-    this.pulses.emit(at, UP_NORMAL, { radius: red ? 2.6 : 1.6, seconds: 0.8, color: this.ringColour, beam: 0 })
+    this.pulses.emit(at, UP_NORMAL, { radius: red ? 2.6 : 1.6, seconds: 0.8, color: this.ringColour, darkEdge: false })
   }
 
   /**
@@ -1087,7 +1093,7 @@ export class Lasers implements System {
     const glow = waterPuffGlow.value * this.dimNow()
     const size = waterImpactSize.value * k * (faded ? 0.5 : 1)
     if (size > 0) this.addMote(at, size, BLOOM_SECONDS, rgb, glow * (faded ? 0.6 : 1), true, 0, 0.05, 0)
-    const life = waterTrailLife.value
+    const life = waterImpactMoteLife.value
     if (faded || !(life > 0)) return
     for (let i = 0; i < 5; i++) {
       const a = Math.random() * Math.PI * 2, s = 0.25 + Math.random() * 0.35
@@ -1100,23 +1106,21 @@ export class Lasers implements System {
     return Number.isFinite(this.lastDim) ? this.lastDim : hotExposureDim(this.game.renderer.toneMappingExposure)
   }
 
-  /**
-   * Draw a puff in place of the beam: the soft glow sphere, swelling as it goes under and breathing
-   * a little as it drifts, leaving a trail of motes that hang and fade behind it.
-   */
-  private placePuff(p: Projectile, dt: number, alpha: number): void {
+  /** Draw the continuous comet instead of the air beam. */
+  private placeComet(p: Projectile, dt: number, alpha: number): void {
     p.mesh.visible = false
-    if (!p.puff) {
-      const puff = new THREE.Mesh(this.glowGeo, this.glowMat)
-      puff.renderOrder = 1
-      puff.userData.rigidCurveRoot = true
-      puff.userData.glowColor = new THREE.Color()
-      registerAcrossWater(puff, 'auto')
-      this.game.scene.add(puff)
-      p.puff = puff
+    if (!p.comet) {
+      p.comet = this.cometLook.createMesh()
+      registerAcrossWater(p.comet, 'below')
+      this.game.scene.add(p.comet)
     }
     p.puffAge += dt
     const at = this.tmp.lerpVectors(p.prev, p.pos, alpha)
+    const axis = this.axis.copy(p.vel).normalize()
+    const leg = p.wetRun - p.wetStart
+    // Interpolation can still point to the air segment on the frame the shot enters.
+    const lag = Math.min(leg, at.distanceTo(p.pos))
+    at.copy(p.pos).addScaledVector(axis, -lag)
     const k = p.red ? RED_PUFF : 1
     const grow = Math.min(1, 0.35 + p.puffAge / 0.25)
     const breathe = 1 + 0.1 * Math.sin(p.puffAge * 7 + p.id)
@@ -1125,18 +1129,26 @@ export class Lasers implements System {
     const fade = 1 - THREE.MathUtils.smoothstep(p.wetRun, range - 4, range)
     const rgb = p.red ? RED_HALO_RGB : HALO_RGB
     const glow = waterPuffGlow.value * this.dimNow() * fade
-    const puff = p.puff
-    puff.position.copy(at)
-    puff.scale.setScalar(Math.max(1e-3, size))
-    puff.visible = size > 0 && glow > 0
-    ;(puff.userData.glowColor as THREE.Color).setRGB(rgb[0] * glow, rgb[1] * glow, rgb[2] * glow)
-    const life = waterTrailLife.value
-    if (!(life > 0) || !puff.visible) return
-    p.trailClock += dt
-    while (p.trailClock >= TRAIL_GAP) {
-      p.trailClock -= TRAIL_GAP
-      this.addMote(at, size * 0.55, life, rgb, glow * 0.55, false, (Math.random() - 0.5) * 0.15, 0.08 + Math.random() * 0.1, (Math.random() - 0.5) * 0.15)
-    }
+    const comet = p.comet
+    comet.position.copy(at)
+    comet.quaternion.setFromUnitVectors(this.up, axis)
+    // Begin as a compact glow, then extend the tail as the submerged path grows.
+    const tail = Math.min(waterCometLength.value * k, Math.max(size, leg - lag))
+    this.cometLook.setSize(comet, size, tail)
+    comet.visible = size > 0 && glow > 0
+    ;(comet.userData.glowColor as THREE.Color).setRGB(rgb[0] * glow, rgb[1] * glow, rgb[2] * glow)
+    const terrain = this.hooks.terrain?.()
+    const level = terrain?.liquidHeightAt?.(at.x, at.z)
+    const sea = terrain?.liquidBodyAt?.(at.x, at.z)?.kind !== 'inland'
+    ;(comet.userData.cometSurface as THREE.Vector2).set(level !== undefined && Number.isFinite(level) ? level : 1e6, Number(sea))
+  }
+
+  private dropComet(p: Projectile): void {
+    const comet = p.comet
+    if (!comet) return
+    unregisterAcrossWater(comet)
+    this.game.scene.remove(comet)
+    p.comet = undefined
   }
 
   private readonly motes: Mote[] = []
@@ -1176,7 +1188,7 @@ export class Lasers implements System {
     this.motes.splice(i, 1)
   }
 
-  /** Motes drawn now (trails and blooms), for checks. */
+  /** Impact motes drawn now, for checks. */
   get moteCount(): number { return this.motes.length }
 
   /** Whether a shot is flying as a puff under water, and its velocity, for checks. Null when gone. */
@@ -1187,10 +1199,10 @@ export class Lasers implements System {
 
   private kill(i: number): void {
     if (i < 0) return
-    const puff = this.shots[i].puff
-    if (puff) { unregisterAcrossWater(puff); this.game.scene.remove(puff) }
-    unregisterAcrossWater(this.shots[i].mesh)
-    this.game.scene.remove(this.shots[i].mesh)
+    const shot = this.shots[i]
+    this.dropComet(shot)
+    unregisterAcrossWater(shot.mesh)
+    this.game.scene.remove(shot.mesh)
     this.shots.splice(i, 1)
   }
 }
