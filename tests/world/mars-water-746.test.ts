@@ -29,7 +29,6 @@ describe('Mars oceans', () => {
     expect(submergedRoadCells).toBe(0)
     for (const pad of data.layout.spawns) expect(sampler.heightAt(pad.x, pad.z)).toBeGreaterThan(sea)
     expect(data.lava).toEqual({ lake: null, rivers: [], pools: [] })
-    expect(data.layout.spillway).toBeNull()
     expect(data.settings.dry).toBe(0)
   })
 
@@ -38,6 +37,8 @@ describe('Mars oceans', () => {
     const dry = generateTerrain(4, { ...settings, marsOceans: 0, dry: 1 })
     expect(terrainChecksum(wet)).toBe(terrainChecksum(dry))
     expect(wet.roads).toEqual(dry.roads)
+    // The shield road layout retains its dry outlet direction without filling it with water.
+    expect(wet.layout.spillway).toEqual(dry.layout.spillway)
     expect(wet.monument).toEqual(dry.monument)
   })
 
