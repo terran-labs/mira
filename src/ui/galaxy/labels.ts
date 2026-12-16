@@ -440,6 +440,23 @@ export function preferPrevious(captions: readonly CaptionCandidate[], previous: 
   })
 }
 
+/** A compact return can use a legible slot clear of the final and still-drawn captions. */
+export function compactCaptionReturn(
+  id: string, options: readonly CaptionOption[], planned: ReadonlyMap<string, CaptionOption>, drawnBlocked: (box: ScreenBox) => boolean,
+): CaptionOption | undefined {
+  return options.find(option => {
+    if (option.content !== 'name' || option.inGlare) return false
+    const box = option.box
+    for (const [other, slot] of planned) {
+      if (other !== id && boxesOverlap(box, slot.box, CAPTION_SEPARATION)) return false
+    }
+    return !drawnBlocked({
+      left: box.left - CAPTION_SEPARATION, top: box.top - CAPTION_SEPARATION,
+      right: box.right + CAPTION_SEPARATION, bottom: box.bottom + CAPTION_SEPARATION,
+    })
+  })
+}
+
 /**
  * Keep priority order for unavoidable suppression. Before giving up, try moving up to three
  * other names. Every successful branch keeps all the earlier names, even if one loses a line.
