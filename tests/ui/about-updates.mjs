@@ -38,7 +38,8 @@ for (const pinned of [false, true]) {
     const banner = page.locator('.update-banner')
     const sheet = page.locator('dialog.lobby-sheet-updates[open]')
     if (pinned) {
-      await page.locator('[data-lobby-version]').tap()
+      await page.getByRole('button', { name: 'Menu', exact: true }).tap()
+      await page.locator('#lobby-menu-panel [data-lobby-version]').tap()
       const latestLink = sheet.locator('.updates-pinned a')
       await latestLink.waitFor({ state: 'visible' })
       assert.equal(new URL(await latestLink.getAttribute('href'), url).href, new URL('/', base).href)
