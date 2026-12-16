@@ -1139,7 +1139,7 @@ interface OverviewViewport {
 }
 
 type OverviewView = ReturnType<typeof poseView>
-type OverviewPose = { yaw: number; pitch: number; distance: number }
+export type OverviewPose = { yaw: number; pitch: number; distance: number }
 
 export function overviewProjection(view: OverviewView, viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame'>) {
   const { width, height, frame } = viewport
@@ -2558,6 +2558,22 @@ export class Galaxy {
   }
   /** True while frameName's ease runs: a sheet over the galaxy follows the name until it ends. */
   get framingName(): boolean { return !!this.returnTo?.framing }
+  /** Snapshot the framing on screen, including the visible zoom while it eases. */
+  captureOverviewPose(): OverviewPose | undefined {
+    if (!this.live || this.chosen >= 0 || this.flight || this.returnTo && !this.returnTo.framing) return
+    return { yaw: this.yaw, pitch: this.pitch, distance: this.reach }
+  }
+  restoreOverviewPose(pose: OverviewPose): void {
+    this.opening = null
+    this.chrome(null)
+    this.returnTo = null
+    this.returning = null
+    this.applyPose(pose)
+    this.target = [0, 0, 0]
+    this.reach = pose.distance
+    this.overviewInput = this.handled = performance.now()
+    this.wake = 2
+  }
   private applyPose(p: { yaw: number; pitch: number; distance: number }): void {
     this.yaw = p.yaw; this.pitch = p.pitch; this.distance = p.distance
     this.swingYaw = { aim: p.yaw, aimSpeed: 0, view: p.yaw, viewSpeed: 0 }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { consumeUpdateReload, openUpdatesWhenReady, reloadForUpdate } from '../../src/ui/updates/updateReload'
+import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady, reloadForUpdate, rememberLocalReloadView } from '../../src/ui/updates/updateReload'
 import { UpdateNotice } from '../../src/ui/updates/UpdateNotice'
 
 class NoticeElement extends EventTarget {
@@ -14,9 +14,10 @@ class NoticeElement extends EventTarget {
   }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 it('offers one lobby action and the in-play reload chip while release notes are unavailable', async () => {
+  vi.stubEnv('DEV', false)
   vi.stubGlobal('document', { createElement: () => new NoticeElement() })
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')))
@@ -36,6 +37,42 @@ it('offers one lobby action and the in-play reload chip while release notes are 
   expect(reload).toHaveBeenCalledTimes(2)
   await notice.show('')
   expect(notice.chip.querySelector('.rail-update-version')?.textContent).toBe('')
+})
+
+it('reloads a Vite rebuild from either control without queuing the published changelog', () => {
+  vi.stubEnv('DEV', true)
+  vi.stubGlobal('document', { createElement: () => new NoticeElement() })
+  const window = new EventTarget()
+  vi.stubGlobal('window', window)
+  const setItem = vi.fn()
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem })
+  const reload = vi.fn()
+  const notice = new UpdateNotice(new AbortController().signal, undefined, reload)
+  window.dispatchEvent(new Event('mira:new-build'))
+  expect(notice.banner.hidden).toBe(false)
+  notice.banner.querySelector('.update-reload').dispatchEvent(new Event('click'))
+  notice.chip.dispatchEvent(new Event('click'))
+  expect(reload).toHaveBeenCalledTimes(2)
+  expect(setItem).not.toHaveBeenCalled()
+})
+
+it('restores the exact lobby selection and framing only once on a reload of the same address', () => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    setItem: values.set.bind(values), getItem: values.get.bind(values), removeItem: values.delete.bind(values),
+  })
+  const href = 'https://local.test/'
+  const view = { destination: 'ice', pose: { yaw: 0.7, pitch: -0.25, distance: 13 } }
+  rememberLocalReloadView(href, view)
+  expect(consumeLocalReloadView(href, true)).toEqual(view)
+  expect(consumeLocalReloadView(href, true)).toBeUndefined()
+  rememberLocalReloadView(href, view)
+  expect(consumeLocalReloadView(href, false)).toBeUndefined()
+  rememberLocalReloadView(href, view)
+  expect(consumeLocalReloadView(`${href}?other=1`, true)).toBeUndefined()
+  reloadForUpdate(vi.fn())
+  expect(consumeLocalReloadView(href, true)).toBeUndefined()
+  expect(consumeUpdateReload()).toBe(false)
 })
 
 it.each([false, true])('opens once after reload with a pending world entry of %s', entering => {

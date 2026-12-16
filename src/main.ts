@@ -88,10 +88,9 @@ import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
 
-import { consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
+import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 
 async function main(): Promise<void> {
-  const showUpdates = consumeUpdateReload()
   initializeFrozenResources(location.href)
   pwaInstall.init()
   restoreHeadlightPreferences()
@@ -102,6 +101,9 @@ async function main(): Promise<void> {
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  const reloaded = navigation?.type === 'reload'
+  const localView = import.meta.env.DEV ? consumeLocalReloadView(location.href, reloaded) : undefined
+  const showUpdates = !import.meta.env.DEV && consumeUpdateReload()
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''
   const returnLobbyURL = () => {
     const url = new URL(location.href)
@@ -132,7 +134,7 @@ async function main(): Promise<void> {
       return
     }
   }
-  const { saved } = applyStartWorld(query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null,
+  const { saved } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld)
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
@@ -865,7 +867,7 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && !localView && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
@@ -906,6 +908,7 @@ async function main(): Promise<void> {
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
   shell.setLobbyAddress(lobbyAddress)
+  if (localView && !forgeVisit) shell.restoreLocalReloadView(localView)
   game.start()
   if (showUpdates && !forgeVisit) openUpdatesWhenReady(shell)
 }

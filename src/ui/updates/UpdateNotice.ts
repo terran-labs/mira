@@ -33,7 +33,10 @@ export class UpdateNotice {
     this.labelEl = this.banner.querySelector<HTMLElement>('.update-banner-label')!
     this.versionEl = this.banner.querySelector<HTMLElement>('.update-banner-version')!
     this.summaryEl = this.banner.querySelector<HTMLElement>('.update-banner-summary')!
-    const update = () => reloadForUpdate(reload)
+    const update = () => {
+      if (import.meta.env.DEV || !this.version) reload()
+      else reloadForUpdate(reload)
+    }
     this.banner.querySelector('.update-reload')!.addEventListener('click', update, { signal })
     this.banner.querySelector('.update-dismiss')!.addEventListener('click', () => this.dismiss(), { signal })
     this.chip.type = 'button'; this.chip.className = 'rail-update liquid-glass'; this.chip.hidden = true
