@@ -14,7 +14,45 @@
   color: #f9f5ed;
 }
 
-@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+.mira-shell .galaxy-ui > .galaxy-totals-footer {
+  transition: opacity .25s ease-out, visibility 0s;
+}
+
+.mira-shell.galaxy-open.biome-banner-open .galaxy-ui > .galaxy-totals-footer {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, .25s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mira-shell .galaxy-ui > .galaxy-totals-footer { transition: none; }
+}
+
+/* Align to the two text rows inside the lower-left dock's padded hit areas. */
+@media (width > 640px) {
+  .mira-shell .galaxy-ui:not(:has(> .galaxy-links > .galaxy-linked-entry)) > .galaxy-totals-footer {
+    bottom: calc(var(--lobby-version-dock-bottom) + 16px);
+  }
+  .mira-shell .galaxy-ui:not(:has(> .galaxy-links > .galaxy-linked-entry)) > .galaxy-totals-footer .lobby-totals {
+    grid-template-rows: repeat(2, minmax(28px, auto));
+    align-items: center;
+    gap: 0;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
+  (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
+  .mira-shell .galaxy-ui:not(:has(> .galaxy-links > .galaxy-linked-entry)) > .galaxy-totals-footer {
+    bottom: calc(var(--lobby-phone-footer-bottom) + 22px);
+  }
+  .mira-shell .galaxy-ui:not(:has(> .galaxy-links > .galaxy-linked-entry)) > .galaxy-totals-footer .lobby-totals {
+    grid-template-rows: repeat(2, minmax(1lh, auto));
+    gap: 3px;
+  }
+}
+
+@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
+  (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
   .lobby-totals {
     font-size: 10.5px;
     letter-spacing: .035em;
