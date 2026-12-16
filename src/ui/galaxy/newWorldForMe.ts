@@ -29,10 +29,16 @@ export function proposeNewWorld(
   return { seed, nameSeed, name }
 }
 
+export interface ClaimedPublicWorld {
+  room: string
+  seed: number
+  nameSeed: number
+}
+
 interface NewWorldNavigation {
   roomURL(room: string): URL
   navigate(url: URL): void
-  claim(recipe: RecipeId, proposal: NewWorldProposal, attempt: string): Promise<{ room: string; seed: number; nameSeed: number }>
+  claim(recipe: RecipeId, proposal: NewWorldProposal, attempt: string): Promise<ClaimedPublicWorld>
   newAttempt?: () => string
 }
 
@@ -40,7 +46,12 @@ interface NewWorldNavigation {
 export function createNewWorldForMe({ roomURL, navigate, claim, newAttempt = () => crypto.randomUUID() }: NewWorldNavigation) {
   const attempts = new WeakMap<NewWorldProposal, string>()
   let busy = false
-  return async (recipe: RecipeId, proposal: NewWorldProposal, stillSelected: () => boolean): Promise<boolean> => {
+  return async (
+    recipe: RecipeId,
+    proposal: NewWorldProposal,
+    stillSelected: () => boolean,
+    enter?: (world: ClaimedPublicWorld) => Promise<boolean>,
+  ): Promise<boolean> => {
     if (busy || !stillSelected()) return false
     busy = true
     let navigated = false
@@ -49,6 +60,7 @@ export function createNewWorldForMe({ roomURL, navigate, claim, newAttempt = () 
       attempts.set(proposal, attempt)
       const world = await claim(recipe, proposal, attempt)
       if (!stillSelected()) return false
+      if (enter) return await enter(world)
       const url = roomURL(world.room)
       url.searchParams.set('world', twinWorldCode(recipe, world.seed, world.nameSeed))
       navigate(url)

@@ -408,7 +408,18 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
       }
     }
   }
+  // Keep glare avoidance and collision rules. Prefer a centered vertical relationship even
+  // when it needs a shorter caption, with off-axis placements still available in tight scenes.
+  if (!moon && !twinOf) {
+    clear.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
+    bright.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
+  }
   return [...clear, ...bright]
+}
+
+function captionAnchorRank(option: CaptionOption): number {
+  return option.anchor === 'above' || option.anchor === 'below' ? 0
+    : /^(above|below)-shift-/.test(option.anchor ?? '') ? 1 : 2
 }
 
 export interface CaptionCandidate {
@@ -424,8 +435,8 @@ const overlaps = (a: CaptionOption, b: CaptionOption): boolean => boxesOverlap(a
 export const captionKey = (option: CaptionOption): string => `${option.content}|${option.anchor ?? ''}|${option.inline ?? ''}|${option.blockEnd ? 1 : 0}`
 
 /**
- * Put each caption's previous decision first among its options, so a name keeps its side and
- * lines for as long as they remain valid (the owner, 26 November 2026: "graceful motion only").
+ * Keep a caption's previous decision first within its anchor preference, so a name keeps its side
+ * and lines while they remain valid (the owner, 26 November 2026: "graceful motion only").
  * Without this the first free option in a fixed order wins every frame, and a name at the edge
  * of a rule flips between sides as the planets orbit. An option it left becomes its first
  * choice again only once the one it holds stops working: that is the hysteresis.
@@ -436,7 +447,12 @@ export function preferPrevious(captions: readonly CaptionCandidate[], previous: 
     const index = key === undefined ? -1 : caption.options.findIndex(option => captionKey(option) === key)
     if (index <= 0) return caption
     const options = [...caption.options]; const [kept] = options.splice(index, 1)
-    return { ...caption, options: [kept, ...options] }
+    if (caption.moon || caption.id.endsWith(':private')) return { ...caption, options: [kept, ...options] }
+    // Keep the current side while viable, but let a recovered vertical anchor outrank a fallback.
+    const rank = captionAnchorRank(kept)
+    const insertion = options.findIndex(option => !!option.inGlare === !!kept.inGlare && captionAnchorRank(option) >= rank)
+    options.splice(insertion < 0 ? options.length : insertion, 0, kept)
+    return { ...caption, options }
   })
 }
 
