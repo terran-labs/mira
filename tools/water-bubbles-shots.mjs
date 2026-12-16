@@ -53,11 +53,17 @@ try {
       s.player.wingsOpen = true
     })
     await ticks(240)
-    const seen = await page.evaluate(() => {
+    await page.evaluate(() => {
       const s = window.mira, V = s.game.camera.position.constructor
       const eye = new V(-1012.6, 8.6, -109.6), yaw = -0.46, pitch = -1.5
       const look = new V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
       s.camera.setCinematicPose(eye, eye.clone().addScaledVector(look, 20), 55)
+    })
+    // A frame from the new eye first: the water sorts against where the camera is now.
+    await ticks(60)
+    const seen = await page.evaluate(() => {
+      const s = window.mira, V = s.game.camera.position.constructor
+      const eye = new V(-1012.6, 8.6, -109.6)
       const found = []
       s.game.scene.traverseVisible(o => {
         const m = o.material
@@ -69,7 +75,6 @@ try {
       })
       return found
     })
-    await ticks(60)
     await page.evaluate(() => window.mira.game.pause?.())
     const drawn = await page.evaluate(() => window.mira.game.drawnPostTier ?? 'unknown')
     const renderer = webgl ? 'webgl' : 'webgpu'
