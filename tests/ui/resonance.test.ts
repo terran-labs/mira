@@ -62,9 +62,12 @@ it('keeps the same in-world ephemeris after hiding the Mars lobby globe', () => 
     .map(recipe => ({ id: recipe.id, recipe: recipe.id, label: recipe.label, land: recipe.swatch[0], sea: recipe.swatch[1], glow: false, seed: 1 }))
   const sky = vi.spyOn(ephemeris, 'enterCelestialSystem').mockImplementation(() => {})
   try {
-    const enterMars = (roster: typeof worlds) => Galaxy.prototype.setSurfaceWorld.call({
-      options: { worlds: roster }, lookOf: (world: typeof worlds[number]) => lobbyLook(world.recipe),
-    }, 'ares')
+    const enterMars = (roster: typeof worlds) => {
+      const galaxy: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
+        options: { worlds: roster }, lookOf: (world: typeof worlds[number]) => lobbyLook(world.recipe),
+      })
+      galaxy.setSurfaceWorld('ares')
+    }
     enterMars(worlds)
     enterMars(worlds.filter(world => world.id !== 'ares'))
     expect(sky.mock.calls).toHaveLength(2)
