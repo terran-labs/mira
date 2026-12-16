@@ -12,8 +12,15 @@ const INV_55 = 1 / 55
 const INV_600 = 1 / 600
 const INV_30 = 1 / 30
 const INV_25 = 1 / 25
-const throttleLoad = (m: Pick<MotionAudio, 'kind' | 'throttle'>) =>
-  m.kind === 'jet' ? unit(m.throttle) : unit(Math.abs(m.throttle))
+/** Shape the motor spool with the same smooth ramp as the wheel gyro. */
+export function airMotorLoad(spool = 0): number {
+  const s = unit(spool)
+  return s * s * (3 - 2 * s)
+}
+function throttleLoad(m: MotionAudio): number {
+  if (m.airborne && m.airSpool !== undefined) return airMotorLoad(m.airSpool)
+  return m.kind === 'jet' ? unit(m.throttle) : unit(Math.abs(m.throttle))
+}
 export interface MotionMixOut { pitch: number; engine: number; dirt: number; wind: number }
 export function motionMix(motion: MotionAudio, out: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }): MotionMixOut {
   const speed = unit(Math.abs(motion.speed) * INV_55), load = throttleLoad(motion)
@@ -136,6 +143,10 @@ export function voiceProfile(
 ): VoiceProfileOut {
   const speed = unit(Math.abs(m.speed) * INV_55), load = throttleLoad(m), flight = m.wings ? 1 : 0
   const air = unit(airOverride ?? (m.airborne ? 1 : 0))
+  const wheelSpeed = unit(Math.abs(m.wheelSpeed ?? 0) * INV_55)
+  const spin = m.airborne && m.airSpool !== undefined
+    ? speed + Math.max(0, wheelSpeed - speed) * load
+    : speed
   const mix = (a: number, b: number) => a + (b - a) * air
   switch (m.kind) {
     case 'jet':
@@ -171,7 +182,8 @@ export function voiceProfile(
       return out
     case 'buggy-classic': {
       const groundPitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
-      out.pitch = mix(groundPitch, Math.min(groundPitch * .86, 78 + load * 75 + speed * 42))
+      const freePitch = engineIdle.value + engineRange.value * (spin * .72 + load * .28)
+      out.pitch = mix(groundPitch, Math.min(freePitch * .86, 78 + load * 75 + spin * 42))
       out.tone = mix(1, .46)
       out.toneCutoff = mix(760 + speed * 240, 420 + load * 100)
       out.roar = mix(.45, .24 + load * .14)
@@ -183,7 +195,7 @@ export function voiceProfile(
     }
     case 'cyber':
       // Deeper airborne turbine/servo hum (~60..165 Hz) with warm lowpass rolloff (#670).
-      out.pitch = mix(72 + load * 95 + speed * 165, 60 + load * 65 + speed * 40)
+      out.pitch = mix(72 + load * 95 + speed * 165, 60 + load * 65 + spin * 40)
       out.tone = mix(.82, .37)
       out.toneCutoff = mix(740 + speed * 240, 360 + load * 120)
       out.roar = mix(.16 + speed * .14, .20 + load * .14 + speed * .10)
@@ -199,7 +211,7 @@ export function voiceProfile(
       return out
     default:
       // Buggy airborne (wings folded): warm lower fundamental (~80..210 Hz), gentle flywheel wobble + air rush (#670).
-      out.pitch = mix(95 + load * 110 + speed * 210, 80 + load * 85 + speed * 45)
+      out.pitch = mix(95 + load * 110 + speed * 210, 80 + load * 85 + spin * 45)
       out.tone = mix(.75, .34)
       out.toneCutoff = mix(820 + speed * 260, 420 + load * 100)
       out.roar = mix(.14 + speed * .15, .18 + load * .14 + speed * .12)

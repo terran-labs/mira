@@ -23,7 +23,7 @@
  * Audio computes only what the destination pulls: a truck that is parked and quiet, or not in
  * play, costs the audio thread nothing.
  */
-import { IdlePlug, unit } from './Engine'
+import { airMotorLoad, IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
 import { engineVolume, omegaAirWhine, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from './params'
 
@@ -94,30 +94,19 @@ const num = (v: number, fallback = 0): number => Number.isFinite(v) ? v : fallba
  */
 export function omegaMix(m: OmegaMotion, roofRate: number, enabled: boolean, level = 1, out: OmegaMix = { hum: 0, pitch: HUM_BASE_DEFAULT, humCutoff: 135, humQ: 1.9, whine: 0, whinePitch: HUM_BASE_DEFAULT * WHINE_HARMONIC, roof: 0, roofPitch: ROOF_LOW, servo: 0, cutoff: OPEN_HZ }): OmegaMix {
   const top = Math.max(5, num(m.topSpeed ?? 42, 42))
-  const pace = unit(Math.abs(num(m.speed)) / top), torque = unit(Math.abs(num(m.throttle)))
+  const pace = unit(Math.abs(num(m.speed)) / top)
   const wet = unit(num(m.submerged)), volume = enabled ? Math.max(0, num(engineVolume.value)) * Math.max(0, num(level, 1)) : 0
   const baseHz = Math.max(12, Math.min(200, num(omegaBaseHz.value, HUM_BASE_DEFAULT)))
   const spanHz = Math.max(10, Math.min(400, num(omegaSpanHz.value, HUM_SPAN_DEFAULT)))
   const shimmer = Math.max(0, Math.min(1, num(omegaShimmer.value, 0.055)))
   const baseQ = Math.max(0.5, Math.min(6, num(omegaResonance.value, 1.9)))
   const airWhineScale = Math.max(0, Math.min(2, num(omegaAirWhine.value, 0)))
-  // Airborne unloaded drivetrain spool (#555, re-voiced warmly for #670): strictly 0 when
-  // grounded or coasting, ramps smoothly into a deep electric-spacecraft turbine swell under
-  // throttle/reverse while keeping Q, shimmer pitch, and airborne loudness noticeably gentler
-  // than loaded ground drive.
-  let airRev = 0
-  let effectivePace = pace
-  if (!m.grounded && torque > 0 && airWhineScale > 0) {
-    const rawSpool = m.airSpool !== undefined ? unit(num(m.airSpool)) : 0
-    const spoolSmooth = rawSpool * rawSpool * (3 - 2 * rawSpool)
-    const wheelPace = m.wheelSpeed !== undefined ? unit(Math.abs(num(m.wheelSpeed)) / top) : 0
-    const envelope = m.airSpool !== undefined
-      ? spoolSmooth * (0.45 + 0.55 * Math.max(wheelPace, torque))
-      : wheelPace * torque
-    airRev = unit(envelope * torque)
-    const freeRevPace = Math.max(pace, Math.min(1.05, wheelPace * 0.92), 0.72 + 0.23 * torque)
-    effectivePace = pace + (freeRevPace - pace) * airRev * Math.min(1, airWhineScale)
-  }
+  // In flight the gyro's motor spool carries the load, including its decay after release.
+  // Wheel speed raises the rev pitch above the glide only while the motor is spooled.
+  const airRev = !m.grounded && airWhineScale > 0 ? airMotorLoad(m.airSpool) : 0
+  const torque = m.grounded ? unit(Math.abs(num(m.throttle))) : airRev
+  const wheelPace = unit(Math.abs(num(m.wheelSpeed ?? 0)) / top)
+  const effectivePace = pace + Math.max(0, wheelPace * 0.92 - pace) * airRev * Math.min(1, airWhineScale)
   // Heavier electric glide (pace^0.78): cruises around ~70 Hz instead of a 133 Hz insect buzz.
   const glide = Math.pow(Math.max(0, effectivePace), 0.78)
   out.pitch = Math.min(480, baseHz + spanHz * glide)

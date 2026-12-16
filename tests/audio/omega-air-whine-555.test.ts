@@ -97,9 +97,13 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     const fullSpool = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 1 }), 0, true)
     const revSpool = omegaMix(motion({ grounded: false, speed: 14, throttle: -1, wheelSpeed: -42, airSpool: 1 }), 0, true)
 
-    // Inside grace window (airSpool = 0): pitch and Q stay at baseline (no bump spike).
-    expect(graceAir.pitch).toBeCloseTo(coastAir.pitch, 6)
-    expect(graceAir.humQ).toBeCloseTo(coastAir.humQ, 6)
+    // Held input and wheel speed alone must leave the entire airborne motor mix coasting.
+    expect(graceAir).toEqual(coastAir)
+
+    const releasing = omegaMix(motion({ grounded: false, throttle: 0, wheelSpeed: 30, airSpool: 0.5 }), 0, true)
+    expect(releasing.pitch).toBeGreaterThan(coastAir.pitch)
+    expect(releasing.pitch).toBeLessThan(fullSpool.pitch)
+    expect(releasing.whine).toBeGreaterThan(coastAir.whine)
 
     // Smooth monotonic spool-up from grace -> mid -> full.
     expect(midSpool.pitch).toBeGreaterThan(graceAir.pitch)
@@ -184,7 +188,7 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     voice.dispose()
   })
 
-  it('live Omega reports airSpool and unloadedWheelSpeed while airborne under throttle, suppresses them under airborne brakes, and resets both on touchdown', () => {
+  it('live Omega spools after a retap, loses wheel rev pitch under brakes, and resets on touchdown', () => {
     omegaAirWhine.value = omegaAirWhine.def.default
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const scene = new THREE.Scene()
@@ -244,17 +248,16 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     expect(airMix.pitch).toBeGreaterThan(groundMix.pitch)
     expect(airMix.humQ).toBeGreaterThan(groundMix.humQ)
 
-    // Holding brakes + throttle while airborne stops hanging wheels and prevents free-rev whine spool.
+    // Braking arrests the wheels but can still command the gyro. The remaining spool cannot invent rim speed.
     truck.input.brakes = true
     step(10)
     expect(truck.unloadedWheelSpeed).toBe(0)
     const brakedAirMix = omegaMix(motion({
       grounded: false, speed: 12, throttle: 1,
-      wheelSpeed: truck.input.brakes ? 0 : truck.unloadedWheelSpeed,
-      airSpool: truck.input.brakes ? 0 : truck.airSpool,
+      wheelSpeed: truck.unloadedWheelSpeed, airSpool: truck.airSpool,
     }), 0, true)
     expect(brakedAirMix.pitch).toBeCloseTo(groundMix.pitch, 6)
-    expect(brakedAirMix.humQ).toBeCloseTo(groundMix.humQ, 6)
+    expect(brakedAirMix.humQ).toBeGreaterThan(groundMix.humQ)
     truck.input.brakes = false
 
     // Place back on ground: both reset cleanly to 0.
