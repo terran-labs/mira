@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
 import { createdPublicRoom, exactPublicRoom, MAX_PUBLIC_ROOMS, publicRoomAddress, type CreatedPublicWorld } from '../../shared/publicRooms'
 import { REJOIN_GRACE } from '../../src/modes/params'
-import { PublicWorldClaims, type PublicWorldClaim } from '../../server/publicWorldCreation'
+import { PublicWorldClaims, publicWorldReservation, type PublicWorldClaim } from '../../server/publicWorldCreation'
 import { RoomRegistry } from '../../server/registry'
 import { Room } from '../../server/room'
 import worker, { RoomDO } from '../../server/worker'
@@ -65,6 +65,8 @@ describe('player-created public worlds', () => {
     expect(worlds.canReport(created.room, 1, 0, now)).toBe(false)
     worlds = wake()
     expect(await worlds.reserve(proposal, now)).toEqual(created)
+    expect(publicWorldReservation(created, created.expiresAt - 10_000).ttlMs).toBe(10_000)
+    expect(publicWorldReservation(created, created.expiresAt + 1000).ttlMs).toBe(0)
     expect(await worlds.reserve({ ...proposal, seed: proposal.seed + 1 }, now)).toBe('attempt-mismatch')
     expect(await worlds.consume(created.room, attempt(2), now)).toBe(false)
     expect(await Promise.all([
@@ -193,7 +195,9 @@ describe('player-created public worlds', () => {
     }), env)
     expect(createdResponse.status).toBe(200)
     expect(createdResponse.headers.get('content-type')).toContain('application/json')
-    const created = await createdResponse.json() as CreatedPublicWorld
+    const { ttlMs, ...created } = await createdResponse.json() as CreatedPublicWorld & { ttlMs: number }
+    expect(ttlMs).toBeGreaterThan(0)
+    expect(ttlMs).toBeLessThanOrEqual(90_000)
     expect(created).not.toHaveProperty('attempt')
     const room = encodeURIComponent(created.room)
     const lookup = () => worker.fetch(new Request(`${endpoint}?room=${room}`), env)

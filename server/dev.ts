@@ -16,7 +16,7 @@ import { logError, logEvent } from './log'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { isPublicBase, RoomRegistry } from './registry'
 import { PresenceReporter } from './presenceReporter'
-import { cleanPublicWorldProposal, PublicWorldClaims } from './publicWorldCreation'
+import { cleanPublicWorldProposal, PublicWorldClaims, publicWorldReservation } from './publicWorldCreation'
 
 const port = Number(process.env.PORT ?? 8787)
 const channel: Channel = process.env.MIRA_CHANNEL === 'beta' ? 'beta' : 'production'
@@ -150,7 +150,7 @@ async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): P
   try { body = JSON.parse(Buffer.concat(chunks).toString()) } catch { /* Invalid JSON is a bad proposal. */ }
   const proposal = cleanPublicWorldProposal(body)
   const result = proposal ? await publicWorlds.reserve(proposal, Date.now()) : 'invalid-proposal'
-  if (typeof result !== 'string') send(200, result)
+  if (typeof result !== 'string') send(200, publicWorldReservation(result))
   else send(result === 'capacity' ? 503 : result === 'invalid-proposal' ? 400 : 409, { code: result })
 }
 

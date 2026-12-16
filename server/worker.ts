@@ -30,7 +30,7 @@ import { createReportSender, type SendEmailBinding } from './report'
 import { roomName } from './util'
 import { channelOf, type Channel } from '../shared/channel'
 import { logError, logEvent } from './log'
-import { cleanPublicWorldProposal, PUBLIC_WORLD_HEADER, PUBLIC_WORLD_STORAGE_PREFIX, PublicWorldClaims, readPublicWorldHeader, type PublicWorldClaim } from './publicWorldCreation'
+import { cleanPublicWorldProposal, PUBLIC_WORLD_HEADER, PUBLIC_WORLD_STORAGE_PREFIX, PublicWorldClaims, publicWorldReservation, readPublicWorldHeader, type PublicWorldClaim } from './publicWorldCreation'
 
 interface DurableObjectId {}
 interface DurableObjectStub {
@@ -866,7 +866,7 @@ export class RoomDO {
       }
       const proposal = cleanPublicWorldProposal(await req.json().catch(() => null))
       const result = proposal ? await worlds.reserve(proposal, Date.now()) : 'invalid-proposal'
-      if (typeof result !== 'string') return Response.json(result, { headers })
+      if (typeof result !== 'string') return Response.json(publicWorldReservation(result), { headers })
       return Response.json({ code: result }, { status: result === 'capacity' ? 503 : result === 'invalid-proposal' ? 400 : 409, headers })
     }
     if (path === '/public-rooms') {

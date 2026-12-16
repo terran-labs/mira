@@ -38,6 +38,11 @@ export function publicWorldMetadata({ room, recipeId, seed, nameSeed, expiresAt 
   return { room, recipeId, seed, nameSeed, expiresAt }
 }
 
+/** The creator uses a relative deadline locally. Only the server's expiry authorizes hello. */
+export function publicWorldReservation(world: CreatedPublicWorld, now = Date.now()): CreatedPublicWorld & { ttlMs: number } {
+  return { ...world, ttlMs: Math.max(0, Math.min(CLAIM_MS, world.expiresAt - now)) }
+}
+
 export function readPublicWorldHeader(raw: string | null | undefined, room: string): CreatedPublicWorld | undefined {
   if (!raw) return
   try {
