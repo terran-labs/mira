@@ -1,0 +1,158 @@
+import { CARD_CLOSE } from '../ui/cardClose'
+import {
+  getWordmarkStudy, setWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_DEPTH,
+  WORDMARK_STUDY_PRESETS, type WordmarkStudyOptions,
+} from '../ui/brand/wordmarkStudy'
+import './miraLogoStudyPanel.css'
+
+type Point = { x: number; y: number }
+type Size = { width: number; height: number }
+
+export function clampLogoPanelPosition(point: Point, area: Size, panel: Size): Point {
+  return {
+    x: Math.max(0, Math.min(point.x, area.width - panel.width)),
+    y: Math.max(0, Math.min(point.y, area.height - panel.height)),
+  }
+}
+
+const MOVE_KEYS: Partial<Record<string, Point>> = {
+  ArrowLeft: { x: -16, y: 0 },
+  ArrowRight: { x: 16, y: 0 },
+  ArrowUp: { x: 0, y: -16 },
+  ArrowDown: { x: 0, y: 16 },
+}
+
+export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal): void {
+  if (!import.meta.env.DEV || signal.aborted) return
+  const area = document.createElement('div')
+  area.className = 'mira-logo-study-area'
+  area.innerHTML = `
+    <div class="mira-logo-study">
+      <button class="mira-logo-study-launch liquid-glass" type="button" aria-expanded="false" aria-controls="mira-logo-study-panel"
+        title="Drag or use the arrow keys to move">Mira logo</button>
+      <section class="mira-logo-study-panel modal-card" id="mira-logo-study-panel" aria-labelledby="mira-logo-study-title" hidden>
+        <header>
+          <h2 id="mira-logo-study-title">Mira logo</h2>
+          <button class="mira-logo-study-move liquid-glass" type="button" aria-label="Move panel with arrow keys">Move</button>
+          <button class="card-close" type="button" aria-label="Close Mira logo panel">${CARD_CLOSE}</button>
+        </header>
+        <div class="mira-logo-study-presets" role="group" aria-label="Logo treatment">
+          <button class="liquid-glass" type="button" data-preset="hologram" aria-pressed="false">Hologram</button>
+          <button class="liquid-glass" type="button" data-preset="far" aria-pressed="false">Distant</button>
+        </div>
+        <label class="mira-logo-study-depth">
+          <span>Distance</span>
+          <output aria-hidden="true"></output>
+          <input type="range" min="${WORDMARK_STUDY_DEPTH.min}" max="${WORDMARK_STUDY_DEPTH.max}" step="${WORDMARK_STUDY_DEPTH.step}">
+        </label>
+        <label class="mira-logo-study-option"><span>Face camera vertically</span><input type="checkbox" name="facing"></label>
+        <label class="mira-logo-study-option"><span>Holographic dissolve</span><input type="checkbox" name="dissolve"></label>
+        <button class="mira-logo-study-reset liquid-glass" type="button">Reset to standard</button>
+      </section>
+    </div>`
+  const widget = area.querySelector<HTMLElement>('.mira-logo-study')!
+  const launcher = area.querySelector<HTMLButtonElement>('.mira-logo-study-launch')!
+  const panel = area.querySelector<HTMLElement>('.mira-logo-study-panel')!
+  const move = area.querySelector<HTMLButtonElement>('.mira-logo-study-move')!
+  const dismiss = area.querySelector<HTMLButtonElement>('.card-close')!
+  const reset = area.querySelector<HTMLButtonElement>('.mira-logo-study-reset')!
+  const presets = [...area.querySelectorAll<HTMLButtonElement>('[data-preset]')]
+  const distance = area.querySelector<HTMLInputElement>('input[type="range"]')!
+  const output = area.querySelector<HTMLOutputElement>('output')!
+  const facing = area.querySelector<HTMLInputElement>('[name="facing"]')!
+  const dissolve = area.querySelector<HTMLInputElement>('[name="dissolve"]')!
+  parent.append(area)
+
+  let position: Point = { x: 0, y: 0 }
+  function place(point: Point) {
+    if (area.clientWidth <= 0 || area.clientHeight <= 0) return
+    position = clampLogoPanelPosition(point, { width: area.clientWidth, height: area.clientHeight },
+      { width: widget.offsetWidth, height: widget.offsetHeight })
+    widget.style.left = `${position.x}px`
+    widget.style.top = `${position.y}px`
+  }
+
+  function open(shown: boolean) {
+    panel.hidden = !shown
+    launcher.hidden = shown
+    launcher.setAttribute('aria-expanded', String(shown))
+    place(position)
+    const target = shown ? presets[0] : launcher
+    target.focus({ preventScroll: true })
+  }
+
+  const current = () => getWordmarkStudy() ?? WORDMARK_STUDY_PRESETS.hologram
+  function sync() {
+    const selected = getWordmarkStudy(), options = current()
+    distance.value = String(options.depth)
+    distance.setAttribute('aria-valuetext', `${options.depth.toFixed(2)} times`)
+    output.value = `${options.depth.toFixed(2)}×`
+    facing.checked = options.verticalFacing
+    dissolve.checked = options.dissolve
+    for (const button of presets) {
+      const preset = WORDMARK_STUDY_PRESETS[button.dataset.preset as keyof typeof WORDMARK_STUDY_PRESETS]
+      button.setAttribute('aria-pressed', String(!!selected && selected.depth === preset.depth
+        && selected.verticalFacing === preset.verticalFacing && selected.dissolve === preset.dissolve))
+    }
+    reset.disabled = selected === null
+  }
+
+  let launcherDragged = false
+  for (const handle of [launcher, move]) {
+    let drag: { pointer: number; x: number; y: number; origin: Point } | undefined
+    handle.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return
+      if (handle === launcher) launcherDragged = false
+      drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, origin: position }
+      handle.setPointerCapture(event.pointerId)
+    }, { signal })
+    handle.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.pointer) return
+      const x = event.clientX - drag.x, y = event.clientY - drag.y
+      if (handle === launcher && !launcherDragged) {
+        if (Math.hypot(x, y) < 4) return
+        launcherDragged = true
+      }
+      place({ x: drag.origin.x + x, y: drag.origin.y + y })
+    }, { signal })
+    handle.addEventListener('lostpointercapture', () => { drag = undefined }, { signal })
+    handle.addEventListener('keydown', event => {
+      const delta = MOVE_KEYS[event.key]
+      if (!delta) return
+      event.preventDefault()
+      place({ x: position.x + delta.x, y: position.y + delta.y })
+    }, { signal })
+  }
+
+  launcher.addEventListener('click', event => { if (!launcherDragged || event.detail === 0) open(true) }, { signal })
+  dismiss.addEventListener('click', () => open(false), { signal })
+  reset.addEventListener('click', () => {
+    setWordmarkStudy(null)
+    presets[0].focus({ preventScroll: true })
+  }, { signal })
+  for (const button of presets) button.addEventListener('click', () => {
+    setWordmarkStudy({ ...WORDMARK_STUDY_PRESETS[button.dataset.preset as keyof typeof WORDMARK_STUDY_PRESETS] })
+  }, { signal })
+  const edit = (change: Partial<WordmarkStudyOptions>) => setWordmarkStudy({ ...current(), ...change })
+  distance.addEventListener('input', () => edit({ depth: distance.valueAsNumber }), { signal })
+  facing.addEventListener('change', () => edit({ verticalFacing: facing.checked }), { signal })
+  dissolve.addEventListener('change', () => edit({ dissolve: dissolve.checked }), { signal })
+
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || panel.hidden || !area.getClientRects().length) return
+    event.preventDefault()
+    event.stopPropagation()
+    open(false)
+  }
+  window.addEventListener('keydown', escape, { signal })
+  widget.addEventListener('keydown', event => { escape(event); event.stopPropagation() }, { signal })
+  for (const event of ['click', 'dblclick', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel']) {
+    widget.addEventListener(event, event => event.stopPropagation(), { signal })
+  }
+  const observer = new ResizeObserver(() => place(position))
+  observer.observe(area)
+  observer.observe(widget)
+  const unsubscribe = subscribeWordmarkStudy(sync)
+  signal.addEventListener('abort', () => { observer.disconnect(); unsubscribe(); area.remove() }, { once: true })
+  sync()
+}

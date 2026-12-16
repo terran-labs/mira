@@ -1083,6 +1083,9 @@ export class Shell implements System {
       nearInput: this.element.querySelector<HTMLInputElement>('#bots-near')!,
     }
     this.startGalaxy()
+    if (import.meta.env.DEV) {
+      void import('../dev/miraLogoStudyPanel').then(({ mountMiraLogoStudyPanel }) => mountMiraLogoStudyPanel(this.element, signal))
+    }
     this.mountSavedWorlds()
     window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
     const unsubscribeWorld = params.onChange(id => { if (params.get(id)?.def.scope === 'world') { this.worldDirty = true; this.refreshCustomPlanet() } })

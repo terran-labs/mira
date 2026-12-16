@@ -1,0 +1,58 @@
+.mira-logo-study-area {
+  position: fixed;
+  z-index: 8;
+  inset: max(78px, calc(env(safe-area-inset-top) + 56px)) max(12px, env(safe-area-inset-right))
+    max(100px, calc(env(safe-area-inset-bottom) + 88px)) max(12px, env(safe-area-inset-left));
+  container-type: size;
+  pointer-events: none;
+}
+
+.mira-shell:is(:not(.galaxy-open), .is-playing, .is-descending, .biome-banner-open) > .mira-logo-study-area,
+.mira-shell:has(.lobby-gear-dock.is-open, .planet-card.is-pinned.is-shown, .lobby-menu-panel:not([hidden]), dialog[open],
+  .exit-confirm:not([hidden])) > .mira-logo-study-area {
+  display: none;
+}
+
+.mira-logo-study {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  max-height: 100%;
+  pointer-events: auto;
+  color: var(--s3-ink, #fff);
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+.mira-logo-study :is(button, input) { font: inherit; }
+.mira-logo-study :is(button, input):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mira-logo-study [hidden] { display: none !important; }
+.mira-logo-study .liquid-glass { min-height: 44px; padding-inline: 12px; }
+.mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { cursor: grab; touch-action: none; }
+.mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move):active { cursor: grabbing; }
+
+.mira-logo-study-panel {
+  box-sizing: border-box;
+  display: grid;
+  gap: 9px;
+  width: min(256px, 100cqw);
+  max-height: 100cqh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px 12px;
+}
+
+.mira-logo-study-panel > header { display: flex; align-items: center; gap: 4px; }
+.mira-logo-study-panel h2 { margin: 0 auto 0 0; font-size: 14px; font-weight: 600; }
+.mira-logo-study-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mira-logo-study-presets button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
+.mira-logo-study-depth { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.mira-logo-study-depth input { grid-column: 1 / -1; width: 100%; min-height: 36px; margin: 0; }
+.mira-logo-study-depth output { font-variant-numeric: tabular-nums; }
+.mira-logo-study-option { display: flex; justify-content: space-between; align-items: center; min-height: 36px; }
+.mira-logo-study-option input { width: 18px; height: 18px; }
+
+@media (max-width: 600px) {
+  .mira-logo-study-area { inset-block-start: max(28dvh, calc(env(safe-area-inset-top) + 56px)); }
+  .mira-logo-study :is(.mira-logo-study-depth input, .mira-logo-study-option) { min-height: 44px; }
+}
