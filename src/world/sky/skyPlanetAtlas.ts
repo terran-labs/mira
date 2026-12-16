@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
+import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { qualityLevel } from '../../core/quality'
 import { paintPlanetMap } from '../planetMap'
 import { planetById } from '../planets'
@@ -73,7 +74,9 @@ export function skyBodyStyleForId(id: string | undefined): SkyBodyStyle {
 export function buildSkyPlanetTile(baseId: string): Uint8Array | null {
   const recipe = planetById(baseId)
   if (!recipe) return null
-  const map = paintPlanetMap(recipe.id, seedForRecipe(recipe.id), SKY_TILE_W, SKY_TILE_H, {}, SKY_TILE_TERRAIN_RES)
+  // The visible Glacial is the canonical world, so show the same glacier fields as its lobby globe.
+  const seed = recipe.id === 'ice' ? canonicalSeed(recipe.id) : seedForRecipe(recipe.id)
+  const map = paintPlanetMap(recipe.id, seed, SKY_TILE_W, SKY_TILE_H, {}, SKY_TILE_TERRAIN_RES)
   const out = new Uint8Array(SKY_TILE_W * SKY_TILE_H * 4)
   const src = map.data
   const isLava = recipe.values['world.seaKind'] === 0

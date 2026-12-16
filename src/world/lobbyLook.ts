@@ -5,7 +5,8 @@
  */
 import { params } from '../../shared/params'
 import { PLANETS, planetById, type PlanetRecipe } from './planets'
-import { paletteFor } from './terrain/palettes'
+import { LOOK_GLACIAL } from './terrain/glacialFields'
+import { paletteFor, SEA_ICE } from './terrain/palettes'
 import { defaultTerrainSettings, hasMarsOceans, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
 
 function applyTerrainSettings(s: TerrainSettings, values: PlanetRecipe['values']): void {
@@ -58,6 +59,8 @@ export function lobbyLook(recipeId: string, overrides?: PlanetRecipe['values']):
   applyTerrainSettings(settings, baseValues)
   if (overrides) applyTerrainSettings(settings, overrides)
   const pal = paletteFor(settings.look)
+  const glacial = base.id === 'ice' && settings.look === LOOK_GLACIAL
+  const groundPal = glacial ? paletteFor(7) : pal
   const lava = num('world.seaKind') === 0
   const dry = settings.dry > 0
   const volcanicGlow = settings.kind === KIND_VOLCANIC && !dry && !hasMarsOceans(settings)
@@ -76,10 +79,13 @@ export function lobbyLook(recipeId: string, overrides?: PlanetRecipe['values']):
     ((0.25 + 0.75 * bB * invTop) * omMurk + hB * murk) * 0.67 + 0.22,
   ]
   const ground = mixHex(pal.groundDark, pal.groundLight, 0.5)
+  const land = glacial ? mixHex(mixHex(groundPal.groundDark, groundPal.groundLight, 0.5), ground, 0.5)
+    : settings.snowLine < 0.2 ? mixHex(ground, pal.snow, 0.7) : ground
   const m6 = murk * 0.6, omM6 = 1 - m6, dim = 1 - murk * 0.55
   return {
-    land: settings.snowLine < 0.2 ? mixHex(ground, pal.snow, 0.7) : ground,
-    sea: dry ? mixHex(pal.groundDark, pal.darkRockA, 0.5) : lava ? 0x5a1406 : mixHex(pal.seaDeep, pal.seaShallow, 0.3),
+    land,
+    sea: dry ? mixHex(groundPal.groundDark, groundPal.darkRockA, 0.5) : lava ? 0x5a1406
+      : glacial && num('world.seaFrozen') ? SEA_ICE.scour : mixHex(pal.seaDeep, pal.seaShallow, 0.3),
     landShare: dry ? 1 : settings.landShare,
     air: tint, airDepth: air,
     cloud: air > 0 ? Math.min(1, num('weather.cloudCoverage')) : 0,
@@ -89,7 +95,8 @@ export function lobbyLook(recipeId: string, overrides?: PlanetRecipe['values']):
       (0.95 * omM6 + hG * m6) * dim,
       (0.97 * omM6 + hB * m6) * dim,
     ],
-    gloss: Math.min(1, pal.gloss * 3.5),
+    // Glacial's dry-land gloss is shared by the globe shader, including over matte regolith.
+    gloss: Math.min(1, pal.gloss * (glacial ? 1.75 : 3.5)),
     night: lava || volcanicGlow ? 1 : settings.look === 8 ? 2 : 0,
   }
 }
