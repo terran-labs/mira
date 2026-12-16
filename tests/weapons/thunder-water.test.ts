@@ -1,6 +1,7 @@
 /**
  * Plasma Thunder never detonates under water or lava (the owner, 26 November 2026: "The red laser
- * should not detonate underwater"). Bugs these catch: a bolt that goes off on the seabed, by its
+ * should not detonate underwater"). Under water it flies on as a slow soft puff (#733, held in
+ * underwater-shots-733.test.ts); under lava it is quenched as before. Bugs these catch: a bolt that goes off on the seabed, by its
  * fuse beside a submerged vehicle, or at the nose when fired submerged; a burst the room reports
  * from under the sea drawn for everyone; and, the other way, a bolt that no longer bursts on a
  * vehicle floating with its hull above the water, a burst at the waterline that vanishes for some
@@ -70,19 +71,19 @@ const SHOOTER = 7
 /** The sea begins 40 m out along -z, 1 m deep over ground at 0. */
 const SEA = (_x: number, z: number) => (z < -40 ? 1 : -Infinity)
 
-interface Log { detonations: { cause: string; victim?: number }[]; pushes: number; quenches: { at: THREE.Vector3; nose: boolean }[]; hits: { victim: number; red: boolean }[]; bursts: number }
+interface Log { detonations: { cause: string; victim?: number }[]; pushes: number; quenches: { at: THREE.Vector3; nose: boolean }[]; hits: { victim: number; red: boolean; soft?: boolean }[]; bursts: number }
 
-function world(hooks: Partial<LaserHooks> = {}, sea = SEA) {
+function world(hooks: Partial<LaserHooks> = {}, sea = SEA, kind: 'water' | 'lava' = 'water') {
   const physics = createWorld(0)
   vi.stubGlobal('window', { performance })
   vi.stubGlobal('document', { pointerLockElement: null })
   physics.createCollider(RAPIER.ColliderDesc.cuboid(2000, 0.5, 2000).setTranslation(0, -0.5, 0))
   const game = { world: physics, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), canvas: {}, time: 0, renderer: { toneMappingExposure: 1 } } as unknown as Game
   const log: Log = { detonations: [], pushes: 0, quenches: [], hits: [], bursts: 0 }
-  const terrain = { liquidHeightAt: sea, liquidLevelAt: sea, liquidKindAt: (x: number, z: number) => (Number.isFinite(sea(x, z)) ? 'water' as const : null), heightAt: () => 0, surfaceAt: () => 'rock' as const }
+  const terrain = { liquidHeightAt: sea, liquidLevelAt: sea, liquidKindAt: (x: number, z: number) => (Number.isFinite(sea(x, z)) ? kind : null), heightAt: () => 0, surfaceAt: () => 'rock' as const }
   const lasers = new Lasers(game, {
     bodyOf: () => undefined, judgedId: () => null, isVehicleBody: () => false,
-    onHit: (_s, _shot, victim, _at, _dir, red) => log.hits.push({ victim, red }),
+    onHit: (_s, _shot, victim, _at, _dir, red, soft) => log.hits.push(soft ? { victim, red, soft } : { victim, red }),
     onImpact: (_at, red, share = 1) => { if (red && share >= 1) log.pushes++ },
     onDetonate: (_s, _shot, cause, _at, victim) => log.detonations.push({ cause, victim }),
     onQuench: (_s, at, nose) => log.quenches.push({ at: at.clone(), nose }),
@@ -99,18 +100,18 @@ function world(hooks: Partial<LaserHooks> = {}, sea = SEA) {
 const shot = (o: V3 = [0, 3, 0], d: V3 = [0, -0.04, -1]): ShotInfo => ({ id: 1, o, d, boost: 0, t: 0, k: 'red' })
 
 describe('Plasma Tag meeting a submerged cliff', () => {
-  it.each([0, -0.03])('keeps a submerged shot with vertical direction %s at the cliff', dy => {
+  it.each([0, -0.03])('stops a submerged shot with vertical direction %s at the cliff, in a soft bloom with no burst', dy => {
     const w = world({}, () => 12)
     w.physics.createCollider(RAPIER.ColliderDesc.cuboid(10, 5, 1).setTranslation(0, 5, -12))
     w.physics.step()
     const impact = vi.spyOn(w.lasers.fx, 'impact')
     try {
       w.lasers.spawn(SHOOTER, { ...shot([0, 6, 0], [0, dy, -1]), k: undefined })
-      w.run(120)
-      expect(impact).toHaveBeenCalledTimes(1)
-      expect(impact.mock.calls[0][0].y).toBeLessThan(12)
-      expect(impact.mock.calls[0][0].z).toBeCloseTo(-11)
-      expect(w.lasers.fx.stats.last).toBe('rock')
+      w.run(240)
+      // Gone at the cliff (it would have run 30 m without it), and no flash, spark or splash.
+      expect(w.lasers.shotState(SHOOTER, 1)).toBeNull()
+      expect(impact).not.toHaveBeenCalled()
+      expect(w.log.pushes).toBe(0)
     } finally {
       w.lasers.dispose()
       w.physics.free()
@@ -118,9 +119,9 @@ describe('Plasma Tag meeting a submerged cliff', () => {
   })
 })
 
-describe('Plasma Thunder meeting the sea', () => {
+describe('Plasma Thunder meeting lava', () => {
   it('goes under quietly from above: one splash and fizz, no burst, no push, no report; shooter and onlooker agree', () => {
-    const shooter = world(), onlooker = world({ ownsShot: () => false })
+    const shooter = world({}, SEA, 'lava'), onlooker = world({ ownsShot: () => false }, SEA, 'lava')
     shooter.lasers.spawn(SHOOTER, shot()); onlooker.lasers.spawn(SHOOTER, shot())
     shooter.run(300); onlooker.run(300)
     for (const w of [shooter, onlooker]) {
@@ -138,8 +139,8 @@ describe('Plasma Thunder meeting the sea', () => {
     expect(onlooker.lasers.drawnSpan(SHOOTER, 1)).toBeNull()
   })
 
-  it('fizzles at the nose when fired under water', () => {
-    const w = world({}, () => 1)
+  it('fizzles at the nose when fired under lava', () => {
+    const w = world({}, () => 1, 'lava')
     w.lasers.spawn(SHOOTER, shot([0, 0.5, 0], [0, 0, -1]))
     w.run(5)
     expect(w.log.quenches).toEqual([{ at: expect.anything(), nose: true }])
@@ -147,27 +148,42 @@ describe('Plasma Thunder meeting the sea', () => {
     expect(w.log.bursts).toBe(0)
   })
 
-  it('does not go off by its fuse beside a submerged vehicle; on dry ground the same pass does', () => {
-    // 2 m beyond where it goes under, a little to the side, under the water.
-    const judged = () => [{ id: 22, x: 1, y: 0.4, z: -52, clearance: 0.4 }]
-    const wet = world({ judged })
-    wet.lasers.spawn(SHOOTER, shot()); wet.run(300)
-    expect(wet.log.detonations).toEqual([])
-    expect(wet.log.quenches).toHaveLength(1)
-    const dry = world({ judged }, () => -Infinity)
-    dry.lasers.spawn(SHOOTER, shot()); dry.run(300)
-    expect(dry.log.detonations[0]).toMatchObject({ cause: 'fuse', victim: 22 })
-  })
-
-  it('still tags a vehicle it meets under water before it is quenched, with no burst and no Thunder shove', () => {
+  it('still tags a vehicle it meets under lava before it is quenched, with no burst and no Thunder shove', () => {
     let handle = -1
-    const w = world({ judgedId: (h) => (h === handle ? 41 : null) })
+    const w = world({ judgedId: (h) => (h === handle ? 41 : null) }, SEA, 'lava')
     const body = w.physics.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, 0.9, -51.5))
     w.physics.createCollider(RAPIER.ColliderDesc.cuboid(0.6, 0.4, 0.4), body)
     handle = body.handle
     expect(QUENCH_LENGTH).toBeGreaterThan(1.5)
     w.lasers.spawn(SHOOTER, shot()); w.run(300)
     expect(w.log.hits).toEqual([{ victim: 41, red: false }])
+    expect(w.log.detonations).toEqual([])
+    expect(w.log.bursts).toBe(0)
+  })
+})
+
+describe('Plasma Thunder meeting the sea', () => {
+  it('does not go off by its fuse beside a submerged vehicle; on dry ground the same pass does', () => {
+    // 2 m beyond where it goes under, a little to the side, under the water.
+    const judged = () => [{ id: 22, x: 1, y: 0.4, z: -52, clearance: 0.4 }]
+    const wet = world({ judged })
+    wet.lasers.spawn(SHOOTER, shot()); wet.run(300)
+    expect(wet.log.detonations).toEqual([])
+    expect(wet.log.bursts).toBe(0)
+    const dry = world({ judged }, () => -Infinity)
+    dry.lasers.spawn(SHOOTER, shot()); dry.run(300)
+    expect(dry.log.detonations[0]).toMatchObject({ cause: 'fuse', victim: 22 })
+  })
+
+  it('tags a vehicle it meets under water, softly: no burst and no shove of any kind', () => {
+    let handle = -1
+    const w = world({ judgedId: (h) => (h === handle ? 41 : null) })
+    const body = w.physics.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, 0.9, -51.5))
+    w.physics.createCollider(RAPIER.ColliderDesc.cuboid(0.6, 0.4, 0.4), body)
+    handle = body.handle
+    w.lasers.spawn(SHOOTER, shot()); w.run(300)
+    expect(w.log.hits).toEqual([{ victim: 41, red: false, soft: true }])
+    expect(w.log.pushes).toBe(0)
     expect(w.log.detonations).toEqual([])
     expect(w.log.bursts).toBe(0)
   })

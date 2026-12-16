@@ -23,6 +23,16 @@ export const bigRedSpeed = defineParam({
   default: 110, min: 20, max: 340, step: 1,
 })
 
+/**
+ * Speed under water, metres a second (#733): a slow soft red puff, which never detonates there
+ * (the owner, 26 November 2026: "The red laser should not detonate underwater"). World scope, as
+ * `bigRed.speed`. Its reach under water is `laser.waterRange`.
+ */
+export const bigRedWaterSpeed = defineParam({
+  id: 'bigRed.waterSpeed', label: 'Plasma Thunder speed under water', group, scope: 'world',
+  default: 7, min: 1, max: 60, step: 0.5,
+})
+
 /** Velocity change it gives a vehicle it touches, m/s, along the beam with some lift. */
 export const bigRedPush = defineParam({
   id: 'bigRed.push', label: 'Plasma Thunder shove', group, scope: 'world',

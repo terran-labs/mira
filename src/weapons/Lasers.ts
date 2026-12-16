@@ -20,8 +20,9 @@ import { FIXED_DT, GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, RAPIER, groups } f
 import { createWeaponEffects } from '../vehicles/effects'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { muzzleWorld } from './cockpit'
-import { laserGravity, laserLifetime, laserRicochet, laserSpeed } from './params'
-import { bigRedRadius, bigRedSpeed } from './bigRedParams'
+import { laserGravity, laserLifetime, laserRicochet, laserSpeed, laserWaterRange, laserWaterSpeed } from './params'
+import { bigRedRadius, bigRedSpeed, bigRedWaterSpeed } from './bigRedParams'
+import { RED_PUFF, waterImpactSize, waterMuzzle, waterPuffGlow, waterPuffSize, waterSurfaceRing, waterTrailLife } from './waterShotLook'
 import { warmGear } from './warm'
 import { ImpactPulses } from './pulse'
 import { ImpactFx, viewHeight, type ImpactTerrain } from './impact/ImpactFx'
@@ -29,7 +30,7 @@ import { CLIMB_SECONDS, Fireworks } from './fireworks/Fireworks'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import { isWhaleSharkCollider } from '../world/water/whaleSharks/bodies'
 import { thunderFlareHeight, thunderFuseAir, thunderFuseAirHeight, thunderFuseArm, thunderFuseGround, thunderSkipAngle, thunderSkipBounce, thunderSkipGravity, thunderSkipKeep, thunderSkipPush, thunderSkips, thunderLife as thunderLifeParam } from './thunderParams'
-import { QUENCH_LENGTH, burstKept, thunderLife, fireworkSeed, fuseArmed, fuseRadius, fuseSenses, nearestOnSegment, skipOff, submergedAt, type ThunderCause, type V3 } from './thunderRules'
+import { QUENCH_LENGTH, burstKept, thunderLife, fireworkSeed, fuseArmed, fuseRadius, fuseSenses, nearestOnSegment, skipOff, submergedAt, surfacedAt, type ThunderCause, type V3 } from './thunderRules'
 import { thunderBlastRadius } from './blastParams'
 
 export interface LaserHooks {
@@ -46,8 +47,11 @@ export interface LaserHooks {
   isFloraBody?(handle: number): boolean
   /** A shot struck a non-fixed physics body (e.g. a springy flora hinge). */
   onWorldHit?(bodyHandle: number, at: THREE.Vector3, dir: THREE.Vector3, red: boolean): void
-  /** A shot hit a vehicle this client judges. `dir` is the shot's unit direction; `red` for Big Red. */
-  onHit(shooter: number, shot: number, victim: number, at: THREE.Vector3, dir: THREE.Vector3, red: boolean): void
+  /**
+   * A shot hit a vehicle this client judges. `dir` is the shot's unit direction; `red` for Big Red.
+   * `soft` for a shot under water (#733): it tags, and shoves nothing at all.
+   */
+  onHit(shooter: number, shot: number, victim: number, at: THREE.Vector3, dir: THREE.Vector3, red: boolean, soft?: boolean): void
   /** Optional velocity-scaled personal shield interception (Rey #459): returns deflected velocity if blocked. */
   interceptShot?(victim: number, at: THREE.Vector3, vel: THREE.Vector3, red: boolean): { deflected: boolean; newVel: [number, number, number]; normal: [number, number, number] } | null
   /**
@@ -98,8 +102,35 @@ interface Projectile {
   reach: number
   /** Plasma Thunder: skips off the ground so far. */
   skips: number
-  /** Plasma Thunder under water or lava: metres run since it went under, fading; -1 above the surface. */
+  /** Plasma Thunder under lava: metres run since it went under, fading; -1 above the surface. */
   quench: number
+  /** Under water (#733): a slow soft puff, at the underwater speed, that shoves nothing. */
+  under: boolean
+  /** Metres run under water so far, over all its time there; it fades away at `laser.waterRange`. */
+  wetRun: number
+  /** Seconds flown above water: its lifetime counts these, so time spent drifting under water does not age it. */
+  dryAge: number
+  /** The glowing puff drawn under water in place of the beam, once it has been under. */
+  puff?: THREE.Mesh
+  /** Seconds the puff has been drawn, for its swell and breathing. */
+  puffAge: number
+  /** Seconds toward the next mote of its hanging trail. */
+  trailClock: number
+}
+
+/** A mote of a puff's hanging trail, or the soft bloom where a shot ends under water (#733). */
+interface Mote {
+  mesh: THREE.Mesh
+  age: number
+  life: number
+  size: number
+  /** A bloom swells, then fades; a trail mote only shrinks and fades. */
+  bloom: boolean
+  base: THREE.Color
+  color: THREE.Color
+  vx: number
+  vy: number
+  vz: number
 }
 
 interface Glow {
@@ -107,7 +138,16 @@ interface Glow {
   age: number
   red: boolean
   mesh: THREE.Mesh
+  /** Its size as a share of the full firing glow: less under water (`laser.waterMuzzle`). */
+  scale: number
 }
+
+/** Seconds between the motes a puff leaves behind it. */
+const TRAIL_GAP = 0.12
+/** The most motes (trails and blooms) drawn at once; the oldest goes first. */
+const MAX_MOTES = 128
+/** Seconds a bloom where a shot ends under water lasts. */
+const BLOOM_SECONDS = 0.9
 
 /** The longest a late shot is replayed; older ones are mostly gone anyway. */
 const MAX_CATCH_UP = 2
@@ -304,7 +344,9 @@ export class Lasers implements System {
   /** Start a shot. `age` is how long ago it was fired, in seconds; that much is replayed. */
   spawn(shooter: number, shot: ShotInfo, age = 0): void {
     const red = shot.k === 'red'
-    const speed = red ? bigRedSpeed.value : laserSpeed.value
+    // Fired under water (#733), it leaves the muzzle as a slow puff; above, at its air speed.
+    const under = this.inWater(shot.o[0], shot.o[1], shot.o[2])
+    const speed = under ? this.waterSpeedOf(red) : red ? bigRedSpeed.value : laserSpeed.value
     const p: Projectile = {
       shooter,
       id: shot.id,
@@ -322,7 +364,13 @@ export class Lasers implements System {
       reach: 0,
       skips: 0,
       quench: -1,
+      under,
+      wetRun: 0,
+      dryAge: 0,
+      puffAge: 0,
+      trailClock: 0,
     }
+    if (under) p.tied = false
     p.mesh.userData.rigidCurveRoot = true
     const body = age < FRESH ? this.hooks.bodyOf(shooter) : undefined
     if (body) {
@@ -334,7 +382,10 @@ export class Lasers implements System {
     p.mesh.add(new THREE.Mesh(this.coreGeo, red ? this.redCoreMat : this.coreMat), tint, new THREE.Mesh(this.haloGeo, red ? this.redHaloMat : this.haloMat))
     if (red) p.mesh.scale.set(...RED_SCALE)
     else p.mesh.scale.set(0.5, 0.5, 1)
-    if (age < FRESH) {
+    if (age < FRESH && under) {
+      // Under water, only a small soft swell of the vehicle's light: no sparks, no flash.
+      if (this.hooks.centreOf) this.addGlow(shooter, red, waterMuzzle.value)
+    } else if (age < FRESH) {
       // The vehicle's own light swells as it fires. Without a vehicle to centre it on, the
       // old sparks at the muzzle stand in.
       if (this.hooks.centreOf) this.addGlow(shooter, red)
@@ -375,6 +426,7 @@ export class Lasers implements System {
       if (p.launchPivot) { p.launchPivot.x += dx; p.launchPivot.z += dz }
     }
     for (const w of this.waiting.values()) { w.at.x += dx; w.at.z += dz }
+    for (const m of this.motes) { m.mesh.position.x += dx; m.mesh.position.z += dz }
     this.pulses.shift(dx, dz); this.fx.shift(dx, dz); this.fireworks.shift(dx, dz)
   }
 
@@ -382,6 +434,7 @@ export class Lasers implements System {
   reset(): void {
     while (this.shots.length) this.kill(this.shots.length - 1)
     while (this.glows.length) this.dropGlow(this.glows.length - 1)
+    while (this.motes.length) this.dropMote(this.motes.length - 1)
     this.pulses.reset()
     this.fx.reset()
     this.fireworks.reset()
@@ -427,6 +480,7 @@ export class Lasers implements System {
     this.pulses.update(dt)
     this.fx.update(dt)
     this.fireworks.update(dt)
+    if (this.motes.length) this.updateMotes(dt)
     // A shot another client spoke for, whose word never came: burst where it ended, no push.
     if (this.waiting.size) {
       for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
@@ -460,7 +514,7 @@ export class Lasers implements System {
         continue
       }
       // Swells fast, then sinks back into the vehicle; hidden at cockpit camera distance.
-      const r = (red ? RED_GLOW_RADIUS : GLOW_RADIUS) * Math.sin(Math.PI * Math.sqrt(t))
+      const r = (red ? RED_GLOW_RADIUS : GLOW_RADIUS) * g.scale * Math.sin(Math.PI * Math.sqrt(t))
       g.mesh.position.copy(this.centre).y += GLOW_LIFT
       g.mesh.scale.setScalar(Math.max(1e-3, r))
       if (!camPos) { g.mesh.visible = true }
@@ -478,6 +532,8 @@ export class Lasers implements System {
    * same front, so it grows out of the vehicle. It lets go once a full span is out.
    */
   private place(p: Projectile, dt: number, alpha: number): void {
+    if (p.under) { this.placePuff(p, dt, alpha); return }
+    if (p.puff) p.puff.visible = false
     const mesh = p.mesh
     mesh.visible = true
     p.shown = p.shown < 0 ? 0 : p.shown + dt
@@ -526,7 +582,8 @@ export class Lasers implements System {
     }
   }
 
-  private addGlow(shooter: number, red: boolean): void {
+  private addGlow(shooter: number, red: boolean, scale = 1): void {
+    if (!(scale > 0)) return
     // One glow per vehicle: a new shot restarts it rather than stacking light.
     const i = this.glows.findIndex((g) => g.shooter === shooter)
     if (i >= 0) this.dropGlow(i)
@@ -537,7 +594,7 @@ export class Lasers implements System {
     mesh.userData.glowColor = red ? this.redGlowColor : this.glowColor
     registerAcrossWater(mesh, 'auto')
     this.game.scene.add(mesh)
-    this.glows.push({ shooter, age: 0, red, mesh })
+    this.glows.push({ shooter, age: 0, red, mesh, scale })
   }
 
   private dropGlow(i: number): void {
@@ -549,6 +606,7 @@ export class Lasers implements System {
   dispose(): void {
     while (this.shots.length) this.kill(this.shots.length - 1)
     while (this.glows.length) this.dropGlow(this.glows.length - 1)
+    while (this.motes.length) this.dropMote(this.motes.length - 1)
     this.glowGeo.dispose(); this.glowMat.dispose()
     this.effects?.dispose()
     this.pulses.dispose()
@@ -561,7 +619,9 @@ export class Lasers implements System {
 
   private step(p: Projectile, dt: number): void {
     p.age += dt
-    if (p.age > p.life) {
+    if (p.under) { this.stepUnder(p, dt); return }
+    p.dryAge += dt
+    if (p.dryAge > p.life) {
       // Plasma Thunder goes off where it is when its life runs out: a burst in the air.
       if (p.red && p.quench < 0) this.detonate(p, p.pos.clone(), UP_NORMAL, 'end')
       else this.kill(this.shots.indexOf(p))
@@ -592,16 +652,24 @@ export class Lasers implements System {
     // quenched; above, it is judged as always, up to where this step's flight goes under.
     if (p.red && p.quench >= 0) { this.underway(p, dir, dist, hit, shooterBody); return }
     let crossAt = Infinity
+    let intoWater = false
     const level = this.liquidLevel()
     if (level) {
       const reachAll = hit ? hit.timeOfImpact : dist
       this.stepFrom[0] = p.pos.x; this.stepFrom[1] = p.pos.y; this.stepFrom[2] = p.pos.z
       this.stepTo[0] = p.pos.x + dir.x * reachAll; this.stepTo[1] = p.pos.y + dir.y * reachAll; this.stepTo[2] = p.pos.z + dir.z * reachAll
       const t = submergedAt(this.stepFrom, this.stepTo, level)
-      if (t !== null && p.red) crossAt = t * reachAll
-      if (!p.red && t !== null && t > 0) {
-        const entry = p.pos.clone().addScaledVector(dir, t * reachAll)
-        this.fx.impact(entry, UP_NORMAL, dir, false, TAG_IMPACT, false, true)
+      if (t !== null && this.liquidKind(p.pos.x + dir.x * t * reachAll, p.pos.z + dir.z * t * reachAll) !== 'lava') {
+        // Into water, tag or Thunder (#733): judged as always up to the surface, then a slow puff.
+        crossAt = t * reachAll
+        intoWater = true
+      } else {
+        // Into lava, unchanged: Thunder quenches; a tag beam splashes and flies on.
+        if (t !== null && p.red) crossAt = t * reachAll
+        if (!p.red && t !== null && t > 0) {
+          const entry = p.pos.clone().addScaledVector(dir, t * reachAll)
+          this.fx.impact(entry, UP_NORMAL, dir, false, TAG_IMPACT, false, true)
+        }
       }
     }
     const parent0 = hit?.collider.parent()
@@ -661,7 +729,7 @@ export class Lasers implements System {
         }
       }
     }
-    if (crossAt < Infinity) { this.quench(p, dir, crossAt); return }
+    if (crossAt < Infinity) { if (intoWater) this.enterWater(p, dir, crossAt); else this.quench(p, dir, crossAt); return }
     if (!hit) {
       p.pos.addScaledVector(dir, dist)
       return
@@ -871,6 +939,8 @@ export class Lasers implements System {
    * that moves); `dir` the shot's own direction where known, else straight into the surface.
    */
   private impact(shooter: number, shot: number, at: THREE.Vector3, normal?: THREE.Vector3, red = false, onVehicle = false, dir?: THREE.Vector3, push = true): void {
+    // Under water a shot ends in a soft bloom that pushes nothing (#733), however it got there.
+    if (this.inWater(at.x, at.y, at.z)) { this.softImpact(shooter, shot, at, red, false); return }
     const key = `${shooter}:${shot}`
     if (this.impacted.has(key)) return
     this.impacted.add(key)
@@ -896,8 +966,229 @@ export class Lasers implements System {
     if (!red && push) this.hooks.onImpact?.(at, red)
   }
 
+  // ---- Under water (#733): slow soft puffs that shove nothing --------------------------------
+
+  /** Whether `x, y, z` is under water (not lava), by the shared wave height every client reads. */
+  private inWater(x: number, y: number, z: number): boolean {
+    const level = this.liquidLevel()
+    if (!level) return false
+    const l = level(x, z)
+    return Number.isFinite(l) && y < l && this.liquidKind(x, z) !== 'lava'
+  }
+
+  private liquidKind(x: number, z: number): 'lava' | 'water' | null {
+    return this.hooks.terrain?.()?.liquidKindAt?.(x, z) ?? 'water'
+  }
+
+  private waterSpeedOf(red: boolean): number {
+    return Math.max(0.1, red ? bigRedWaterSpeed.value : laserWaterSpeed.value)
+  }
+
+  /**
+   * A shot goes into water `reach` metres along `dir`: it slows to its underwater speed there and
+   * flies on as a puff. No splash: a faint ring of light on the surface where it went in.
+   */
+  private enterWater(p: Projectile, dir: THREE.Vector3, reach: number): void {
+    p.pos.set(p.pos.x + dir.x * reach, p.pos.y + dir.y * reach, p.pos.z + dir.z * reach)
+    p.under = true
+    p.tied = false
+    p.puffAge = 0
+    p.vel.copy(dir).multiplyScalar(this.waterSpeedOf(p.red))
+    this.surfaceRing(p.pos, p.red)
+  }
+
+  /**
+   * One step of a puff under water, at its slow speed and with no drop. A vehicle it meets is
+   * tagged (soft: no shove, and Thunder never goes off under water); anything else it meets ends
+   * it in a soft bloom. It picks up its air speed where it leaves the water, and fades away once
+   * it has run `laser.waterRange` metres under the surface.
+   */
+  private stepUnder(p: Projectile, dt: number): void {
+    const dir = this.tmp.copy(p.vel)
+    if (dir.lengthSq() < 1e-12) dir.set(0, 0, -1)
+    dir.normalize()
+    const speed = this.waterSpeedOf(p.red)
+    p.vel.copy(dir).multiplyScalar(speed)
+    const dist = speed * dt
+    const level = this.liquidLevel()
+    let upAt = Infinity
+    if (!level) upAt = 0
+    else {
+      this.stepFrom[0] = p.pos.x; this.stepFrom[1] = p.pos.y; this.stepFrom[2] = p.pos.z
+      this.stepTo[0] = p.pos.x + dir.x * dist; this.stepTo[1] = p.pos.y + dir.y * dist; this.stepTo[2] = p.pos.z + dir.z * dist
+      const t = surfacedAt(this.stepFrom, this.stepTo, level)
+      if (t !== null) upAt = t * dist
+    }
+    const reach = Math.max(0, Math.min(dist, upAt, laserWaterRange.value - p.wetRun))
+    const ro = this.ray.origin, rd = this.ray.dir
+    ro.x = p.pos.x; ro.y = p.pos.y; ro.z = p.pos.z
+    rd.x = dir.x; rd.y = dir.y; rd.z = dir.z
+    const shooterBody = this.hooks.bodyOf(p.shooter)
+    this.rayShooter = p.shooter
+    this.rayShooterHandle = shooterBody ? shooterBody.handle : -1
+    const hit = reach > 0 ? this.game.world.castRayAndGetNormal(
+      this.ray, reach, true, undefined, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
+      undefined, shooterBody, this.rayFilter,
+    ) : null
+    const parent = hit?.collider.parent()
+    let victim = parent ? this.hooks.judgedId(parent.handle) : null
+    let point = hit ? new THREE.Vector3(p.pos.x + dir.x * hit.timeOfImpact, p.pos.y + dir.y * hit.timeOfImpact, p.pos.z + dir.z * hit.timeOfImpact) : null
+    if (victim === null && p.red) {
+      const wide = this.wideCatch(p, dir, hit ? hit.timeOfImpact : reach, shooterBody)
+      if (wide) { victim = wide.victim; point = wide.point }
+    }
+    if (victim !== null && point) {
+      // Tagged, as a tag beam's hit tags: Thunder's shove and burst never happen under water.
+      this.hooks.onHit(p.shooter, p.id, victim, point, dir.clone(), false, true)
+      this.softImpact(p.shooter, p.id, point, p.red, false)
+      this.kill(this.shots.indexOf(p))
+      return
+    }
+    if (hit && point) {
+      this.softImpact(p.shooter, p.id, point, p.red, false)
+      this.kill(this.shots.indexOf(p))
+      return
+    }
+    p.pos.addScaledVector(dir, reach)
+    p.wetRun += reach
+    if (upAt <= dist && reach >= upAt) {
+      // Out of the water: a beam again, at its air speed, with its air rules from here on.
+      p.under = false
+      p.vel.copy(dir).multiplyScalar(p.red ? bigRedSpeed.value : laserSpeed.value)
+      this.surfaceRing(p.pos, p.red)
+      return
+    }
+    if (p.wetRun >= laserWaterRange.value - 1e-6) {
+      this.softImpact(p.shooter, p.id, p.pos.clone(), p.red, true)
+      this.kill(this.shots.indexOf(p))
+    }
+  }
+
+  private readonly ringColour = new THREE.Color()
+  /** A faint ring of light where a shot crosses the water's surface, either way. */
+  private surfaceRing(at: THREE.Vector3, red: boolean): void {
+    const k = waterSurfaceRing.value
+    if (!(k > 0)) return
+    this.ringColour.copy(red ? RED_SHOCK : TAG_SHOCK).multiplyScalar(k)
+    this.pulses.emit(at, UP_NORMAL, { radius: red ? 2.6 : 1.6, seconds: 0.8, color: this.ringColour, beam: 0 })
+  }
+
+  /**
+   * Where a shot ends under water: a soft bloom of its own light and a few motes drifting up. No
+   * flash, sparks, debris, scorch, ring or push. `faded` for one that ran out of reach: smaller.
+   */
+  private softImpact(shooter: number, shot: number, at: THREE.Vector3, red: boolean, faded: boolean): void {
+    const key = `${shooter}:${shot}`
+    if (this.impacted.has(key)) return
+    this.impacted.add(key)
+    if (this.impacted.size > 256) this.impacted.delete(this.impacted.values().next().value as string)
+    const rgb = red ? RED_HALO_RGB : HALO_RGB
+    const k = red ? RED_PUFF : 1
+    const glow = waterPuffGlow.value * this.dimNow()
+    const size = waterImpactSize.value * k * (faded ? 0.5 : 1)
+    if (size > 0) this.addMote(at, size, BLOOM_SECONDS, rgb, glow * (faded ? 0.6 : 1), true, 0, 0.05, 0)
+    const life = waterTrailLife.value
+    if (faded || !(life > 0)) return
+    for (let i = 0; i < 5; i++) {
+      const a = Math.random() * Math.PI * 2, s = 0.25 + Math.random() * 0.35
+      this.addMote(at, waterPuffSize.value * k * 0.45, life, rgb, glow * 0.7, false, Math.cos(a) * s, 0.12 + Math.random() * 0.2, Math.sin(a) * s)
+    }
+  }
+
+  /** The exposure dim the beam colours use now (update keeps it). */
+  private dimNow(): number {
+    return Number.isFinite(this.lastDim) ? this.lastDim : hotExposureDim(this.game.renderer.toneMappingExposure)
+  }
+
+  /**
+   * Draw a puff in place of the beam: the soft glow sphere, swelling as it goes under and breathing
+   * a little as it drifts, leaving a trail of motes that hang and fade behind it.
+   */
+  private placePuff(p: Projectile, dt: number, alpha: number): void {
+    p.mesh.visible = false
+    if (!p.puff) {
+      const puff = new THREE.Mesh(this.glowGeo, this.glowMat)
+      puff.renderOrder = 1
+      puff.userData.rigidCurveRoot = true
+      puff.userData.glowColor = new THREE.Color()
+      registerAcrossWater(puff, 'auto')
+      this.game.scene.add(puff)
+      p.puff = puff
+    }
+    p.puffAge += dt
+    const at = this.tmp.lerpVectors(p.prev, p.pos, alpha)
+    const k = p.red ? RED_PUFF : 1
+    const grow = Math.min(1, 0.35 + p.puffAge / 0.25)
+    const breathe = 1 + 0.1 * Math.sin(p.puffAge * 7 + p.id)
+    const size = waterPuffSize.value * k * grow * breathe
+    const range = laserWaterRange.value
+    const fade = 1 - THREE.MathUtils.smoothstep(p.wetRun, range - 4, range)
+    const rgb = p.red ? RED_HALO_RGB : HALO_RGB
+    const glow = waterPuffGlow.value * this.dimNow() * fade
+    const puff = p.puff
+    puff.position.copy(at)
+    puff.scale.setScalar(Math.max(1e-3, size))
+    puff.visible = size > 0 && glow > 0
+    ;(puff.userData.glowColor as THREE.Color).setRGB(rgb[0] * glow, rgb[1] * glow, rgb[2] * glow)
+    const life = waterTrailLife.value
+    if (!(life > 0) || !puff.visible) return
+    p.trailClock += dt
+    while (p.trailClock >= TRAIL_GAP) {
+      p.trailClock -= TRAIL_GAP
+      this.addMote(at, size * 0.55, life, rgb, glow * 0.55, false, (Math.random() - 0.5) * 0.15, 0.08 + Math.random() * 0.1, (Math.random() - 0.5) * 0.15)
+    }
+  }
+
+  private readonly motes: Mote[] = []
+  private addMote(at: THREE.Vector3, size: number, life: number, rgb: readonly [number, number, number], strength: number, bloom: boolean, vx: number, vy: number, vz: number): void {
+    if (!(size > 0) || !(life > 0) || !(strength > 0)) return
+    if (this.motes.length >= MAX_MOTES) this.dropMote(0)
+    const color = new THREE.Color()
+    const mesh = new THREE.Mesh(this.glowGeo, this.glowMat)
+    mesh.renderOrder = 1
+    mesh.userData.rigidCurveRoot = true
+    mesh.userData.glowColor = color
+    mesh.position.copy(at)
+    mesh.scale.setScalar(1e-3)
+    registerAcrossWater(mesh, 'auto')
+    this.game.scene.add(mesh)
+    this.motes.push({ mesh, age: 0, life, size, bloom, base: new THREE.Color(rgb[0] * strength, rgb[1] * strength, rgb[2] * strength), color, vx, vy, vz })
+  }
+
+  private updateMotes(dt: number): void {
+    for (let i = this.motes.length - 1; i >= 0; i--) {
+      const m = this.motes[i]
+      m.age += dt
+      const t = m.age / m.life
+      if (t >= 1) { this.dropMote(i); continue }
+      const r = m.bloom ? m.size * Math.sin(Math.PI * Math.min(1, Math.sqrt(t) * 0.9 + 0.1)) : m.size * (1 - 0.5 * t)
+      const f = m.bloom ? 1 - t : (1 - t) * Math.sqrt(1 - t)
+      m.mesh.scale.setScalar(Math.max(1e-3, r))
+      m.color.copy(m.base).multiplyScalar(f)
+      m.mesh.position.x += m.vx * dt; m.mesh.position.y += m.vy * dt; m.mesh.position.z += m.vz * dt
+    }
+  }
+
+  private dropMote(i: number): void {
+    const m = this.motes[i]
+    unregisterAcrossWater(m.mesh)
+    this.game.scene.remove(m.mesh)
+    this.motes.splice(i, 1)
+  }
+
+  /** Motes drawn now (trails and blooms), for checks. */
+  get moteCount(): number { return this.motes.length }
+
+  /** Whether a shot is flying as a puff under water, and its velocity, for checks. Null when gone. */
+  shotState(shooter: number, shot: number): { under: boolean; pos: THREE.Vector3; vel: THREE.Vector3 } | null {
+    const p = this.shots.find((s) => s.shooter === shooter && s.id === shot)
+    return p ? { under: p.under, pos: p.pos.clone(), vel: p.vel.clone() } : null
+  }
+
   private kill(i: number): void {
     if (i < 0) return
+    const puff = this.shots[i].puff
+    if (puff) { unregisterAcrossWater(puff); this.game.scene.remove(puff) }
     unregisterAcrossWater(this.shots[i].mesh)
     this.game.scene.remove(this.shots[i].mesh)
     this.shots.splice(i, 1)

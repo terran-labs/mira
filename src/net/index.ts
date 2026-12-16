@@ -67,6 +67,7 @@ import { ChargeAimReporter } from '../../shared/chargeAim'
 import { Pesters } from '../weapons/pester/Pesters'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../weapons/pester/params'
 import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../weapons/bigRedParams'
+import { waterSound } from '../weapons/waterShotLook'
 import { thunderMapPing } from '../weapons/thunderParams'
 import { aimError as botAimError, fireRate as botFireRate, gameGear, grappleRate as botGrappleRate, skill as botSkill, thunderShare as botThunderShare } from '../bots/skills'
 import { aimDirection } from '../bots/tactics'
@@ -122,7 +123,7 @@ export interface NetAudio {
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
   onLoadingAudioChange?: GameAudio['onLoadingAudioChange']
-  play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }): void
+  play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }, options?: { level?: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
    * The player's vehicle running into another (src/audio/Impacts.ts); `speed` when already
@@ -598,11 +599,13 @@ export class NetClient implements System {
         const v = this.vehicleOf(victim) as (Vehicle & { interceptProjectile?(at: THREE.Vector3, vel: THREE.Vector3, red: boolean): { deflected: boolean; newVel: [number, number, number]; normal: [number, number, number] } }) | undefined
         return v?.interceptProjectile ? v.interceptProjectile(at, vel, red) : null
       },
-      onHit: (shooter, shot, victim, at, dir, red) => {
+      onHit: (shooter, shot, victim, at, dir, red, soft) => {
         if (materializing(this.vehicleOf(shooter)) || materializing(this.vehicleOf(victim))) return
         if (victim === this.id) this.stats.hitsTaken++
+        // Under water a shot tags and shoves nothing at all (#733).
+        if (soft) { /* no shove */ }
         // Big Red shoves in every mode, with some lift. The judging client owns the victim.
-        if (red && bigRedPush.value > 0) {
+        else if (red && bigRedPush.value > 0) {
           const body = this.vehicleOf(victim)?.body
           if (body) {
             const m = body.mass() * bigRedPush.value
@@ -619,7 +622,7 @@ export class NetClient implements System {
         }
         this.stats.hitsJudged++
         this.hitAt.set(victim, this.ctx.game.time)
-        this.ctx.audio?.play('laserHit', at)
+        this.ctx.audio?.play('laserHit', at, soft ? { level: waterSound.value } : undefined)
         // Plasma Thunder's contact goes to the room as its detonation (onDetonate), which counts as the hit.
         if (!this.connected || red) return
         this.send(victim === this.id ? { type: 'hit', shooter, shot } : { type: 'hit', shooter, shot, victim })
@@ -1296,6 +1299,21 @@ export class NetClient implements System {
     return true
   }
 
+  /**
+   * The sound of a shot leaving its muzzle at `o`: under water (not lava) a quieter tag shot for
+   * either gear (#733: no Thunder crack under water); above, the gear's own. `thunder` for the
+   * shooter's own Thunder, whose crack plays above water.
+   */
+  private shotSound(o: readonly [number, number, number] | number[], thunder: boolean): void {
+    const at = { x: o[0], y: o[1], z: o[2] }
+    const t = this.ctx.terrain
+    const level = t.liquidHeightAt?.(at.x, at.z)
+    const under = typeof level === 'number' && Number.isFinite(level) && at.y < level && t.liquidKindAt?.(at.x, at.z) !== 'lava'
+    if (under) this.ctx.audio?.play('laserShot', at, { level: waterSound.value })
+    else if (thunder) this.gearCue('thunderFire', at)
+    else this.ctx.audio?.play('laserShot', at)
+  }
+
   fire(direction?: [number, number, number], target?: { x: number; y: number; z: number }, kind?: 'red'): void {
     if (materializing(this.ctx.player) || (kind === 'red' && !bigRedAllowed.value)) return
     const shot = this.lasers.aim(this.ctx.player.body, this.clock.now())
@@ -1307,8 +1325,7 @@ export class NetClient implements System {
       shot.d = [dx * invLen, dy * invLen, dz * invLen]
     }
     this.lasers.spawn(this.id, shot)
-    if (kind === 'red') this.gearCue('thunderFire', { x: shot.o[0], y: shot.o[1], z: shot.o[2] })
-    else this.ctx.audio?.play('laserShot', { x: shot.o[0], y: shot.o[1], z: shot.o[2] })
+    this.shotSound(shot.o, kind === 'red')
     this.stats.shotsFired++
     if (this.connected) this.send({ type: 'fire', shot: { ...shot, o: this.canonical(shot.o) } })
   }
@@ -1721,7 +1738,7 @@ export class NetClient implements System {
       if (kind === 'beam') {
         if (!lasersAllowed.value) return false
         this.lasers.spawn(bot, shot)
-        this.ctx.audio?.play('laserShot', { x: shot.o[0], y: shot.o[1], z: shot.o[2] })
+        this.shotSound(shot.o, false)
         this.send({ type: 'fire', bot, shot: { ...shot, o: this.canonical(shot.o) } })
         return true
       }
@@ -1737,7 +1754,8 @@ export class NetClient implements System {
       shot.k = 'red'
       this.lasers.spawn(bot, shot)
     }
-    this.ctx.audio?.play('laserShot', { x: shot.o[0], y: shot.o[1], z: shot.o[2] })
+    if (shot.k === 'pester') this.ctx.audio?.play('laserShot', { x: shot.o[0], y: shot.o[1], z: shot.o[2] })
+    else this.shotSound(shot.o, false)
     this.send({ type: 'fire', bot, shot: { ...shot, o: this.canonical(shot.o) } })
     return true
   }
@@ -2715,8 +2733,8 @@ export class NetClient implements System {
         if (this.players.has(msg.from)) {
           if (msg.shot.k === 'pester') this.pesters.spawn(msg.from, this.nearShot(msg.shot), this.clock.now() - msg.shot.t)
           else this.lasers.spawn(msg.from, this.nearShot(msg.shot), this.clock.now() - msg.shot.t)
-          const [x, y, z] = msg.shot.o
-          this.ctx.audio?.play('laserShot', { x, y, z })
+          if (msg.shot.k === 'pester') { const [x, y, z] = msg.shot.o; this.ctx.audio?.play('laserShot', { x, y, z }) }
+          else this.shotSound(msg.shot.o, false)
           // The bolt is away: its charge is over, whether or not its "ended" has arrived yet.
           if (msg.shot.k === 'red') this.remoteCharges.end(msg.from)
         }

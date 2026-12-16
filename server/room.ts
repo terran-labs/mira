@@ -79,9 +79,9 @@ import { logError, logEvent, roomTag } from './log'
 import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parseReservedNames, stripBadgeLookalikes } from './creator'
 import { TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
-import { laserInterval, laserLifetime, laserSpeed, lasersAllowed } from '../src/weapons/params'
+import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/weapons/params'
 import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/weapons/bungee/params'
-import { bigRedAllowed, bigRedCooldown, bigRedSpeed } from '../src/weapons/bigRedParams'
+import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '../src/weapons/bigRedParams'
 import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/weapons/thunderParams'
 import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/weapons/thunderRules'
 import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/weapons/pester/params'
@@ -2056,7 +2056,9 @@ export class Room {
     if (firedAt === undefined) return
     const now = this.now()
     const pester = shooter.pesters.has(shotId)
-    const lifetime = pester ? this.paramNumber(pesterLife.def) : laserLifetime(this.paramNumber(laserSpeed.def))
+    // A shot's life counts only its time above water; under water it drifts slowly (#733), so the
+    // longest it can spend there is added, or a fair slow hit under water would be refused.
+    const lifetime = pester ? this.paramNumber(pesterLife.def) : laserLifetime(this.paramNumber(laserSpeed.def)) + this.underwaterSeconds()
     if (now - firedAt > (lifetime + 1) * 1000) return
     // A Pester catches only the vehicle it was sent after.
     if (pester && shooter.pesterTargets.get(shotId) !== victim.info.id) return
@@ -2086,7 +2088,7 @@ export class Room {
     const firedAt = shooter.shots.get(shotId)
     if (firedAt === undefined) return
     const now = this.now()
-    if (now - firedAt > (laserLifetime(this.paramNumber(laserSpeed.def)) + 1) * 1000) return
+    if (now - firedAt > (laserLifetime(this.paramNumber(laserSpeed.def)) + this.underwaterSeconds() + 1) * 1000) return
     let victim: Player | undefined
     if (cause !== 'end') {
       victim = typeof victimId === 'number' && victimId !== reporter.info.id ? this.bots.get(victimId) : reporter
@@ -2466,6 +2468,11 @@ export class Room {
   private paramDefault(id: string): ParamWireValue | undefined {
     const def = registry.get(id)?.def
     return def && defaultForChannel(def, this.worldChannel)
+  }
+
+  /** The longest a shot can drift under water, seconds, from this room's world parameters (#733). */
+  private underwaterSeconds(): number {
+    return underwaterSeconds(this.paramNumber(laserWaterRange.def), this.paramNumber(laserWaterSpeed.def), this.paramNumber(bigRedWaterSpeed.def))
   }
 
   private paramNumber(def: ParamDef): number {

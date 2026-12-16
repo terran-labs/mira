@@ -154,7 +154,7 @@ export function burstPointPlausible(at: V3, size: number, flareHeight: number, r
  * bolt's position and the shared wave height (terrain.liquidHeightAt, the function the impact
  * splash and the floating code read), so every client and the host's bots agree.
  */
-/** Metres a quenched bolt runs on under the surface while it fades out. */
+/** Metres a quenched bolt runs on under lava while it fades out. Under water it flies on slowly (#733). */
 export const QUENCH_LENGTH = 3
 
 /** Below a liquid surface `level` (the shared wave height there; -Infinity where dry) by more than `margin` metres. */
@@ -183,6 +183,31 @@ export function submergedAt(a: Readonly<V3>, b: Readonly<V3>, level: (x: number,
         const mlv = level(ax + dx * mid, az + dz * mid)
         if (Number.isFinite(mlv) && ay + dy * mid < mlv) hi = mid; else lo = mid
       }
+      return hi
+    }
+    prev = t
+  }
+  return null
+}
+
+/**
+ * Where a shot's flight from `a` to `b`, starting under a liquid surface, first comes up through
+ * it, as the fraction (0 to 1) of the segment, or null if it stays under (#733: a shot fired from
+ * below picks up its air speed where it leaves the water). The mirror of submergedAt: sampled at
+ * `samples` points, then narrowed by bisection, from the shared wave height, so every client finds
+ * the same point.
+ */
+export function surfacedAt(a: Readonly<V3>, b: Readonly<V3>, level: (x: number, z: number) => number, samples = 4): number | null {
+  const ax = a[0], ay = a[1], az = a[2]
+  const dx = b[0] - ax, dy = b[1] - ay, dz = b[2] - az
+  const above = (t: number): boolean => { const lv = level(ax + dx * t, az + dz * t); return !Number.isFinite(lv) || ay + dy * t >= lv }
+  if (above(0)) return 0
+  let prev = 0
+  for (let i = 1; i <= samples; i++) {
+    const t = i / samples
+    if (above(t)) {
+      let lo = prev, hi = t
+      for (let k = 0; k < 10; k++) { const mid = (lo + hi) * 0.5; if (above(mid)) hi = mid; else lo = mid }
       return hi
     }
     prev = t
