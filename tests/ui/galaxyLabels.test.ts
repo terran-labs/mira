@@ -233,6 +233,23 @@ describe('caption placement', () => {
     expect(captionOptions(world, { ...metrics, moon: true }, space, [world], sun)).toEqual([])
   })
 
+  it('unions DOMRect-like button edges without sending invalid dock coordinates to projection', () => {
+    const rect = (left: number, top: number, right: number, bottom: number) => Object.create({
+      get left() { return left },
+      get top() { return top },
+      get right() { return right },
+      get bottom() { return bottom },
+    })
+    const empty = rect(0, 0, 0, 0)
+    const invalid = rect(Number.NaN, 687, 1424, Number.POSITIVE_INFINITY)
+    const search = rect(1336, 687, 1380, 733)
+    const settings = rect(1276, 736, 1424, 780)
+
+    expect(dockButtonBounds([empty, invalid])).toBeUndefined()
+    expect(dockButtonBounds([search])).toEqual({ left: 1336, top: 687, right: 1380, bottom: 733 })
+    expect(dockButtonBounds([empty, search, invalid, settings])).toEqual({ left: 1276, top: 687, right: 1424, bottom: 780 })
+  })
+
   it('keeps the recorded desktop Glacial name out of the occupied dock', () => {
     const dock = dockButtonBounds([
       { left: 1336, top: 687, right: 1380, bottom: 733 },
