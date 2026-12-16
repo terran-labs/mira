@@ -544,14 +544,30 @@ async function verifyLobbySpotlight(view) {
   const context = await browser.newContext({ ...view, reducedMotion: 'reduce' })
   try {
     const page = await context.newPage()
+    const bookmark = {
+      id: '8c378f18-14eb-4567-997d-35f1590884c4', savedAt: 1, recipeId: 'alpine', seed: 42,
+      world: { mira: 'world', version: 1, values: { 'world.seed': 42, 'world.nameSeed': 77, 'terrain.look': 2 } },
+    }
+    await page.addInitScript(entry => localStorage.setItem('mira.savedWorlds.v1', JSON.stringify({ version: 1, entries: [entry] })), bookmark)
+    let rechecks = 0
+    const requestBodies = []
     await page.route('**/public-rooms', route => {
       if (route.request().method() !== 'POST') return route.continue()
-      const { query } = route.request().postDataJSON()
+      const body = route.request().postDataJSON()
+      requestBodies.push(body)
+      const { query } = body
+      if (query === 'frame rate cap') return route.fulfill({ status: 503 })
       const room = { room: 'public-alpine#2', recipeId: 'alpine', slot: 2, joinable: true }
-      return route.fulfill({ json: { hits: query === 'north' ? [
+      const hits = query === 'north' ? [
         { kind: 'world', label: 'North Table', world: 'North Table', room },
         { kind: 'player', label: 'Northstar', world: 'North Table', room },
-      ] : [] } })
+      ] : []
+      if (query === 'northstar') {
+        // The first recheck finds the same name elsewhere. Only the second confirms this room.
+        const destination = ++rechecks === 1 ? { ...room, room: 'public-alpine#3', slot: 3 } : room
+        hits.push({ kind: 'player', label: 'Northstar', world: 'North Table', room: destination })
+      }
+      return route.fulfill({ json: { hits } })
     })
     await page.goto(base)
     await ready(page)
@@ -561,7 +577,9 @@ async function verifyLobbySpotlight(view) {
     const open = () => view.hasTouch ? trigger.tap() : trigger.click()
     await open()
     await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
+    assert.equal(await input.getAttribute('maxlength'), '64')
     await input.fill('frame rate cap')
+    await dialog.getByRole('status').filter({ hasText: 'Public search is unavailable.' }).waitFor()
     await dialog.getByRole('option', { name: /Frame rate cap/ }).waitFor()
     assert.equal(await page.locator('#lobby-settings').count(), 0, 'typing leaves Settings closed')
     await input.press('Enter')
@@ -580,14 +598,36 @@ async function verifyLobbySpotlight(view) {
       return { started: shell.started, room: shell.roomInput.value, selected: shell.selectedBiome?.recipe }
     })
     assert.deepEqual(before, { started: false, room: '', selected: undefined }, 'typing does not select or join a destination')
-    if (view.hasTouch) await player.tap()
-    else { await input.press('ArrowDown'); await input.press('Enter') }
+    const inspectPlayer = async () => {
+      if (view.hasTouch) await player.tap()
+      else { await input.press('ArrowDown'); await input.press('Enter') }
+    }
+    await inspectPlayer()
+    const refresh = dialog.getByRole('button', { name: 'Refresh results' })
+    await refresh.waitFor({ state: 'visible' })
+    assert.equal(rechecks, 1, 'selecting a player checks the exact room once')
+    assert.equal(await page.locator('.planet-card.is-pinned.is-shown').count(), 0, 'the same player name in another room opens no card')
+    await refresh.click()
+    await player.waitFor()
+    await inspectPlayer()
     await page.locator('.planet-card.is-pinned.is-shown').waitFor()
     const inspected = await page.evaluate(() => {
       const { shell } = window.mira
       return { id: shell.planetCardEntry?.id, started: shell.started, room: shell.roomInput.value }
     })
     assert.deepEqual(inspected, { id: 'public-alpine#2', started: false, room: '' }, 'a result inspects the exact public room and leaves entry explicit')
+    assert.equal(rechecks, 2, 'refresh and selection perform one additional player recheck')
+    await page.keyboard.press('Escape')
+    await open()
+    const title = await page.locator(`.saved-world-moon[data-saved-world="${bookmark.id}"]`).getAttribute('title')
+    await input.fill(title.split(' · ')[0])
+    await dialog.getByRole('group', { name: 'Saved worlds' }).getByRole('option').click()
+    assert.deepEqual(await page.evaluate(() => {
+      const { shell } = window.mira
+      return { id: shell.planetCardEntry?.id, started: shell.started }
+    }), { id: `saved:${bookmark.id}`, started: false }, 'a local result opens the existing saved world details')
+    assert.ok(requestBodies.every(body => Object.keys(body).length === 1 && !body.query.includes(bookmark.id)),
+      'public lookup receives only the typed query, without bookmark metadata')
     await page.keyboard.press('Escape')
     await open()
     await input.press('Escape')

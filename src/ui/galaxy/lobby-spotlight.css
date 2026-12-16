@@ -21,6 +21,8 @@
 .lobby-spotlight-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 10px; }
 .lobby-spotlight-status { margin: 6px 8px; font-size: 13px; }
 .lobby-spotlight-status:empty { display: none; }
+.lobby-spotlight-refresh { margin: 4px 8px; min-height: 44px; }
+.lobby-spotlight-refresh[hidden] { display: none; }
 .lobby-spotlight-group h3 { margin: 8px 8px 4px; color: var(--s3-ink-dim, inherit); font: 500 12px/1.4 system-ui, sans-serif; }
 .lobby-spotlight-group button {
   display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 6px 8px;

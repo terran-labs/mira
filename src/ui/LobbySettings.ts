@@ -503,7 +503,7 @@ export class LobbySettings {
     }
     if (this.options.inRoom?.()) settings.push(result('#host-lock', 'Lock shared sliders', 'Room'))
     for (const row of panel.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
-      if (row.hidden || row.closest('.is-absent, .lobby-liquid-wrap[hidden]')) continue
+      if (row.hidden || row.closest('.is-absent, .lobby-liquid-wrap:is([hidden], [inert])')) continue
       const id = row.dataset.id!, def = params.get(id)?.def
       const label = row.querySelector('.wi-label')?.textContent?.trim() || def?.label
       const detail = row.closest('[data-section]')?.querySelector('h3')?.textContent?.trim() || 'Settings'
