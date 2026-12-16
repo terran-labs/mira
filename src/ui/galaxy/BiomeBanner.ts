@@ -3,7 +3,7 @@ import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE
 import { planetCardById } from '../../world/planetFacts'
 import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
-import { FACT_ICONS } from './PlanetTooltip'
+import { CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, FACT_ICONS } from './PlanetTooltip'
 import { activePlayersLabel } from './presence'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
@@ -28,6 +28,8 @@ interface RoomControl {
 
 const REFRESH_MS = 20_000
 const MIN_SCROLL_REFRESH_MS = 1000
+// Same smoothstep opacity envelope as PlanetTooltip.cardScan, expressed in CSS time.
+const PANE_FADE = 'cubic-bezier(.333333, 0, .666667, 1)'
 
 /** The non-modal world picker. Shell owns the selected biome and both entry actions. */
 export class BiomeBanner {
@@ -35,8 +37,10 @@ export class BiomeBanner {
   private readonly title: HTMLElement
   private readonly facts: HTMLElement
   private readonly story: HTMLElement
-  private readonly scanSurface: HTMLElement
-  private scan?: Animation
+  private readonly scrollBody: HTMLElement
+  private fade?: Animation
+  private retiring?: HTMLElement
+  private retireFade?: Animation
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly worldsTitle: HTMLElement
   private readonly newWorld: HTMLButtonElement
@@ -74,30 +78,32 @@ export class BiomeBanner {
 
   constructor(host: HTMLElement, signal: AbortSignal, private readonly options: BiomeBannerOptions) {
     const banner = this.element
-    banner.className = 'biome-banner modal-card wi-glass'
+    banner.className = 'biome-banner biome-pane planet-card is-pinned is-drawn'
     banner.hidden = true
     banner.setAttribute('aria-labelledby', 'biome-banner-title')
-    banner.innerHTML = `<button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
-      <span class="biome-banner-scan" aria-hidden="true"></span>
-      <section class="biome-banner-facts">
-        <h2 id="biome-banner-title"></h2>
-        <dl></dl>
-        <p></p>
-      </section>
-      <section class="biome-banner-worlds" aria-label="Worlds">
-        <button type="button" class="panel-action biome-banner-new"><span aria-hidden="true">+</span><span><strong>New World for Me</strong><small></small></span></button>
-        <header data-scroll-header-rule hidden><h3>Worlds</h3></header>
-        <div class="biome-banner-scroll" data-scroll-header-body hidden>
-          <ul></ul>
-          <button type="button" class="panel-action biome-banner-more" hidden>More worlds</button>
-        </div>
-        <p class="biome-banner-status" role="status"></p>
-        <div class="biome-banner-entry-notice">
-          <p role="status"></p>
-          <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>Dismiss</button>
-        </div>
-      </section>`
-    this.scanSurface = banner.querySelector('.biome-banner-scan')!
+    banner.innerHTML = `<span class="pc-sheen" aria-hidden="true"></span>
+      <div class="biome-pane-content">
+        <button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
+        <section class="biome-banner-facts">
+          <h2 id="biome-banner-title" class="pc-name"></h2>
+          <p class="pc-history"></p>
+          <dl class="pc-facts"></dl>
+        </section>
+        <section class="biome-banner-worlds" aria-label="Worlds">
+          <button type="button" class="pc-enter biome-banner-new"><span aria-hidden="true">+</span><span><strong>New World for Me</strong><small></small></span></button>
+          <header data-scroll-header-rule hidden><h3>Worlds</h3></header>
+          <div class="biome-banner-scroll" data-scroll-header-body hidden>
+            <ul></ul>
+            <button type="button" class="panel-action biome-banner-more" hidden>More worlds</button>
+          </div>
+          <p class="biome-banner-status" role="status"></p>
+          <div class="biome-banner-entry-notice">
+            <p role="status"></p>
+            <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>Dismiss</button>
+          </div>
+        </section>
+      </div>`
+    this.scrollBody = banner.querySelector('.biome-pane-content')!
     this.title = banner.querySelector('#biome-banner-title')!
     this.facts = banner.querySelector('dl')!
     this.story = banner.querySelector('.biome-banner-facts p')!
@@ -167,6 +173,9 @@ export class BiomeBanner {
         }
       }
     }, listeners)
+    this.reducedMotion.addEventListener('change', () => {
+      if (this.reducedMotion.matches) this.clearFade()
+    }, listeners)
     signal.addEventListener('abort', () => this.close(false), { once: true })
     host.append(banner)
   }
@@ -174,11 +183,13 @@ export class BiomeBanner {
   get open(): boolean { return !this.element.hidden }
 
   show(recipe: RecipeId, opener?: HTMLElement, suggestedName?: string): void {
-    this.suggestion.textContent = suggestedName ?? ''
     if (this.open && this.recipe === recipe) {
+      this.suggestion.textContent = suggestedName ?? ''
       this.opener = opener ?? this.opener
       return
     }
+    this.retirePane()
+    this.suggestion.textContent = suggestedName ?? ''
     this.resetDirectory()
     this.recipe = recipe
     this.opener = opener
@@ -187,13 +198,14 @@ export class BiomeBanner {
     this.story.textContent = card?.history ?? ''
     if (card) {
       const [land, sea] = card.swatch
-      this.element.style.setProperty('--biome-land', `#${land.toString(16).padStart(6, '0')}`)
-      this.element.style.setProperty('--biome-sea', `#${sea.toString(16).padStart(6, '0')}`)
+      this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
+      this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
     }
     this.facts.replaceChildren()
     for (const fact of card?.facts ?? []) {
       const item = document.createElement('div')
-      item.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${FACT_ICONS[fact.key]}"/></svg><dt></dt><dd><span></span><small></small></dd>`
+      item.className = 'pc-fact'
+      item.innerHTML = `<svg class="pc-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${FACT_ICONS[fact.key]}"/></svg><dt></dt><dd><span></span><small></small></dd>`
       const label = item.querySelector('dt')!, value = item.querySelector('dd span')!
       label.textContent = fact.label
       value.textContent = fact.key === 'gravity'
@@ -203,17 +215,51 @@ export class BiomeBanner {
       this.facts.append(item)
     }
     this.element.hidden = false
-    this.element.scrollTop = 0
+    this.scrollBody.scrollTop = 0
     this.facts.parentElement!.scrollTop = 0
-    this.scan?.cancel()
-    this.scan = this.reducedMotion.matches ? undefined : this.scanSurface.animate([
-      { clipPath: 'inset(0 0 100% 0)', opacity: 0 },
-      { clipPath: 'inset(0 0 77% 0)', opacity: 0.8, offset: 0.18 },
-      { clipPath: 'inset(78% 0 0 0)', opacity: 0.7, offset: 0.8 },
-      { clipPath: 'inset(100% 0 0 0)', opacity: 0 },
-    ], { duration: 430, easing: 'ease-out' })
+    if (!this.reducedMotion.matches) {
+      this.fade = this.element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_DISSOLVE_IN_MS, easing: PANE_FADE })
+    }
     this.newWorld.focus({ preventScroll: true })
     void this.load(null)
+  }
+
+  private clearFade(): void {
+    this.fade?.cancel()
+    this.fade = undefined
+    this.retireFade?.cancel()
+    this.retireFade = undefined
+    this.retiring?.remove()
+    this.retiring = undefined
+  }
+
+  private retirePane(): void {
+    const opacity = this.open && !this.reducedMotion.matches ? Number(getComputedStyle(this.element).opacity) : 0
+    this.clearFade()
+    if (!(opacity > 0)) return
+    // Keep the outgoing pane at its old anchor with its scroll position and palette.
+    const pane = this.element.cloneNode(true) as HTMLElement
+    pane.classList.remove('biome-banner')
+    pane.classList.add('is-retiring')
+    pane.inert = true
+    pane.setAttribute('aria-hidden', 'true')
+    pane.removeAttribute('aria-labelledby')
+    for (const item of pane.querySelectorAll('[id]')) item.removeAttribute('id')
+    this.element.before(pane)
+    const scroll = [
+      ['.biome-pane-content', this.scrollBody],
+      ['.biome-banner-facts', this.facts.parentElement!],
+      ['.biome-banner-scroll', this.scroller],
+    ] as const
+    for (const [selector, source] of scroll) pane.querySelector<HTMLElement>(selector)!.scrollTop = source.scrollTop
+    this.retiring = pane
+    this.retireFade = pane.animate([{ opacity }, { opacity: 0 }], { duration: CARD_DISSOLVE_OUT_MS, easing: PANE_FADE })
+    void this.retireFade.finished.then(() => {
+      if (this.retiring !== pane) return
+      pane.remove()
+      this.retiring = undefined
+      this.retireFade = undefined
+    }, () => {})
   }
 
   showEntryNotice(room: string, message: string): boolean {
@@ -235,8 +281,7 @@ export class BiomeBanner {
     if (!this.open) return
     const opener = this.opener
     this.element.hidden = true
-    this.scan?.cancel()
-    this.scan = undefined
+    this.clearFade()
     this.recipe = undefined
     this.opener = undefined
     this.resetDirectory()
@@ -395,7 +440,7 @@ export class BiomeBanner {
     const item = document.createElement('li')
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = 'panel-action biome-banner-room'
+    button.className = 'pc-enter biome-banner-room'
     button.dataset.room = room
     button.innerHTML = '<span><strong></strong><small></small></span><span class="biome-banner-seats"></span>'
     button.onclick = () => {
@@ -418,7 +463,7 @@ export class BiomeBanner {
     const active = document.activeElement
     const focused = active instanceof HTMLButtonElement && this.list.contains(active) ? active : undefined
     const focusedRoom = focused?.dataset.room
-    const scrollBox = this.landscapeRail.matches ? this.element : this.scroller
+    const scrollBox = this.landscapeRail.matches ? this.scrollBody : this.scroller
     const oldTop = scrollBox.scrollTop
     const boxTop = scrollBox.getBoundingClientRect().top
     const anchors: { id: string; delta: number }[] = []
