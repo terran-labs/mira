@@ -5,10 +5,10 @@
  *   PORT=8787 npm run server
  *   MIRA_CHANNEL=beta npm run server  // use beta world defaults in local rooms
  */
-import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, maxClientFrameBytes } from '../shared/protocol'
-import { exactPublicBase, exactPublicRoom } from '../shared/publicRooms'
+import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, maxClientFrameBytes, parseJson } from '../shared/protocol'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, type CreatedPublicWorld } from '../shared/publicRooms'
 import type { Channel } from '../shared/channel'
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { CLOCK_MS, type Peer, Room } from './room'
 import { roomName } from './util'
@@ -16,6 +16,7 @@ import { logError, logEvent } from './log'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { isPublicBase, RoomRegistry } from './registry'
 import { PresenceReporter } from './presenceReporter'
+import { cleanPublicWorldProposal, PublicWorldClaims } from './publicWorldCreation'
 
 const port = Number(process.env.PORT ?? 8787)
 const channel: Channel = process.env.MIRA_CHANNEL === 'beta' ? 'beta' : 'production'
@@ -24,15 +25,25 @@ const rooms = new Map<string, Room>()
 const devVoiceConfig = voiceConfig(process.env)
 const devVoice = devVoiceConfig ? new CloudflareRealtime(devVoiceConfig) : null
 const registry = new RoomRegistry()
+const publicWorlds = new PublicWorldClaims(room => registry.entry(room), (room, now) => registry.publicInUse(room, now),
+  (recipe, now) => registry.publicWorldsInBiome(recipe, now))
 const reporters = new Map<string, PresenceReporter>()
 function report(room: Room): void {
   let reporter = reporters.get(room.name)
   if (!reporter) {
-    reporter = new PresenceReporter(async r => { registry.report(r.room, r.players, Date.now(), r.recipeId, r.active, r.held) })
+    reporter = new PresenceReporter(async r => {
+      const now = Date.now()
+      const created = createdPublicRoom(r.room)
+      if (created && !publicWorlds.canReport(r.room, r.players, r.held ?? 0, now)) return
+      const metadata = r as typeof r & { seed?: unknown; nameSeed?: unknown }
+      registry.report(r.room, r.players, now, r.recipeId, r.active, r.held, metadata.seed, metadata.nameSeed)
+      if (created && !registry.entry(r.room)) await publicWorlds.retire(r.room)
+    })
     reporters.set(room.name, reporter)
   }
-  const { seed, ...presence } = room.presence()
-  void reporter.report({ room: room.name, ...presence }, seed)
+  const presence = room.presence()
+  const value = { room: room.name, ...presence, nameSeed: room.worldNameSeed }
+  void reporter.report(value, [presence.seed, value.nameSeed])
 }
 
 /**
@@ -40,6 +51,7 @@ function report(room: Room): void {
  * CLOCK_MS while the room needs one, and nothing otherwise.
  */
 const clocks = new Map<Room, ReturnType<typeof setTimeout>>()
+const holds = new Map<Room, ReturnType<typeof setTimeout>>()
 /** Rooms whose clock is running, for the clock_start and clock_stop lines. */
 const clockOn = new Set<Room>()
 function keepClock(room: Room): void {
@@ -65,6 +77,10 @@ function stopClock(room: Room, reason: string): void {
 
 const http = createServer((req, res) => {
   const path = (req.url ?? '').split('?')[0]
+  if (path === '/public-worlds') {
+    void publicWorldsRequest(req, res).catch(() => { if (!res.headersSent) res.writeHead(503); res.end() })
+    return
+  }
   if (path === '/presence' || path === '/status' || path === '/public-rooms') {
     if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end('GET only'); return }
   }
@@ -109,6 +125,35 @@ function allowedDevOrigin(origin: string | undefined): boolean {
   }
 }
 
+async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const send = (status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(body))
+  }
+  if (req.method === 'GET') {
+    const room = new URL(req.url ?? '/', 'http://localhost').searchParams.get('room') ?? ''
+    const world = publicWorlds.forGuest(room, Date.now())
+    send(world ? 200 : 404, world)
+    return
+  }
+  if (req.method !== 'POST') { res.writeHead(405, { allow: 'GET, POST' }); res.end(); return }
+  if (!allowedDevOrigin(req.headers.origin)) { res.writeHead(403); res.end(); return }
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const data of req) {
+    const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
+    size += chunk.byteLength
+    if (size > 512) { send(400, { code: 'invalid-proposal' }); return }
+    chunks.push(chunk)
+  }
+  let body: unknown
+  try { body = JSON.parse(Buffer.concat(chunks).toString()) } catch { /* Invalid JSON is a bad proposal. */ }
+  const proposal = cleanPublicWorldProposal(body)
+  const result = proposal ? await publicWorlds.reserve(proposal, Date.now()) : 'invalid-proposal'
+  if (typeof result !== 'string') send(200, result)
+  else send(result === 'capacity' ? 503 : result === 'invalid-proposal' ? 400 : 409, { code: result })
+}
+
 http.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
   if (url.pathname !== '/ws' || !allowedDevOrigin(req.headers.origin)) {
@@ -120,6 +165,13 @@ http.on('upgrade', (req, socket, head) => {
     const base = exactPublicBase(asked)
     if (base) {
       const exact = exactPublicRoom(asked)
+      if (exact && createdPublicRoom(exact)) {
+        const target = publicWorlds.forSocket(exact, Date.now())
+        if (target === 'joining') ws.close(CLOSE_BUSY, 'busy')
+        else if (!target) ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        else attach(ws, exact, true, target)
+        return
+      }
       if (!exact || (exact !== base && !registry.publicInUse(exact, Date.now()))) {
         ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
         return
@@ -136,12 +188,12 @@ http.on('upgrade', (req, socket, head) => {
   })
 })
 
-function attach(ws: WebSocket, name: string, requireOccupied = false): void {
+function attach(ws: WebSocket, name: string, requireOccupied = false, created?: { world: CreatedPublicWorld; pending: boolean }): void {
   let room = rooms.get(name)
   if (!room) {
     room = new Room(name, {
       channel, creatorKeySha256: process.env.CREATOR_KEY_SHA256,
-      reservedNames: process.env.CREATOR_RESERVED_NAMES, voice: devVoice,
+      reservedNames: process.env.CREATOR_RESERVED_NAMES, voice: devVoice, createdWorld: created?.world,
     })
     rooms.set(name, room)
   }
@@ -157,15 +209,32 @@ function attach(ws: WebSocket, name: string, requireOccupied = false): void {
   r.connect(peer)
   const openedAt = Date.now()
   logEvent('socket_open', { room: r.tag, sockets: wss.clients.size })
-  ws.on('message', (data, isBinary) => {
+  let pendingWorld = created?.pending === true
+  let openingWorld = false
+  ws.on('message', async (data, isBinary) => {
     try {
-      if (isBinary) {
+      if (pendingWorld) {
+        if (openingWorld) return
+        const hello = isBinary ? null : parseJson<{ type?: unknown; v?: unknown; claim?: unknown }>(data.toString(), 'hello')
+        if (hello?.type !== 'hello' || hello.v !== PROTOCOL_VERSION) { ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable'); return }
+        openingWorld = true
+        const allowed = await publicWorlds.consume(name, hello.claim, Date.now())
+        openingWorld = false
+        if (ws.readyState !== ws.OPEN) return
+        if (!allowed || !created || Date.now() >= created.world.expiresAt) { ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable'); return }
+        pendingWorld = false
+        r.receive(peer, data.toString())
+      } else if (isBinary) {
         const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data)
         r.receive(peer, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
       } else {
         r.receive(peer, data.toString(), requireOccupied)
       }
       report(r)
+      if (r.info(peer)) {
+        clearTimeout(holds.get(r))
+        holds.delete(r)
+      }
       keepClock(r)
     } catch (error) {
       logError('error', error, { where: 'message', room: r.tag })
@@ -179,9 +248,23 @@ function attach(ws: WebSocket, name: string, requireOccupied = false): void {
     report(r)
     if (r.connectionCount === 0 && rooms.get(name) === r) {
       rooms.delete(name)
+      if (created) reporters.delete(name)
       stopClock(r, 'empty')
       logEvent('room_cleanup', { room: r.tag, reason: 'empty' })
-    } else if (r.heldCount === r.connectionCount) stopClock(r, 'only_held')
+    } else if (r.heldCount === r.connectionCount) {
+      stopClock(r, 'only_held')
+      if (created && !holds.has(r)) {
+        holds.set(r, setTimeout(() => {
+          holds.delete(r)
+          r.tick()
+          report(r)
+          if (r.connectionCount === 0 && rooms.get(name) === r) {
+            rooms.delete(name)
+            reporters.delete(name)
+          }
+        }, Math.max(1, r.holdDeadline - Date.now() + 1)))
+      }
+    }
   })
   ws.on('error', (error) => {
     logError('socket_error', error, { room: r.tag, player: r.info(peer)?.id ?? null })
