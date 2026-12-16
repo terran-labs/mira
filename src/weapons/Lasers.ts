@@ -23,7 +23,7 @@ import { muzzleWorld } from './cockpit'
 import { laserGravity, laserLifetime, laserRicochet, laserSpeed, laserWaterRange, laserWaterSpeed } from './params'
 import { bigRedRadius, bigRedSpeed, bigRedWaterSpeed } from './bigRedParams'
 import { RED_PUFF, waterCometLength, waterImpactMoteLife, waterImpactSize, waterMuzzle, waterPuffGlow, waterPuffSize, waterSurfaceRing } from './waterShotLook'
-import { WaterComet } from './waterComet'
+import { WaterComet, type WaterCometMesh } from './waterComet'
 import { warmGear } from './warm'
 import { ImpactPulses } from './pulse'
 import { ImpactFx, viewHeight, type ImpactTerrain } from './impact/ImpactFx'
@@ -113,7 +113,7 @@ interface Projectile {
   /** Seconds flown above water: its lifetime counts these, so time spent drifting under water does not age it. */
   dryAge: number
   /** The single glowing mesh drawn while the shot is under water. */
-  comet?: THREE.Mesh
+  comet?: WaterCometMesh
   /** Seconds the comet has been drawn, for its swell and breathing. */
   puffAge: number
   /** Total wet travel at the last entry, so the tail grows only along this submerged leg. */
@@ -1134,7 +1134,7 @@ export class Lasers implements System {
     comet.quaternion.setFromUnitVectors(this.up, axis)
     // Begin as a compact glow, then extend the tail as the submerged path grows.
     const tail = Math.min(waterCometLength.value * k, Math.max(size, leg - lag))
-    comet.scale.set(size, tail, size)
+    this.cometLook.setSize(comet, size, tail)
     comet.visible = size > 0 && glow > 0
     ;(comet.userData.glowColor as THREE.Color).setRGB(rgb[0] * glow, rgb[1] * glow, rgb[2] * glow)
     const terrain = this.hooks.terrain?.()
