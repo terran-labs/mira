@@ -343,7 +343,7 @@ async function verifyLandscapeBiomeRail() {
       assert.match(await totals.textContent(), /3 players online/)
       assert.match(await totals.textContent(), /4 players today/)
       if (viewport.width === 625) {
-        const close = panel.getByRole('button', { name: 'Close', exact: true })
+        const close = panel.getByRole('button', { name: 'Close biome details', exact: true })
         await close.evaluate(button => {
           const { shell, planets } = window.mira
           const { galaxy } = shell
