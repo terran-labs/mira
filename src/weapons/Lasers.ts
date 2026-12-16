@@ -1070,7 +1070,7 @@ export class Lasers implements System {
     const k = waterSurfaceRing.value
     if (!(k > 0)) return
     this.ringColour.copy(red ? RED_SHOCK : TAG_SHOCK).multiplyScalar(k)
-    this.pulses.emit(at, UP_NORMAL, { radius: red ? 2.6 : 1.6, seconds: 0.8, color: this.ringColour, beam: 0 })
+    this.pulses.emit(at, UP_NORMAL, { radius: red ? 2.6 : 1.6, seconds: 0.8, color: this.ringColour, darkEdge: false })
   }
 
   /**

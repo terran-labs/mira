@@ -43,6 +43,43 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     resetWaterSplitSurface()
   })
 
+  it('keeps a water-contact pulse bright and clears a reused dry outline slot', () => {
+    const scene = new THREE.Scene()
+    const pulses = new ImpactPulses({ scene } as Game)
+    const at = new THREE.Vector3()
+    const up = new THREE.Vector3(0, 1, 0)
+    const batch = (name: string) => scene.children.find(child =>
+      (child as THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>).material?.name === name
+    ) as THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>
+    const light = batch('gear impact ring')
+    const edge = batch('gear ring edge')
+    const outline = edge.geometry.getAttribute('edgeLook')
+    const dry = { radius: 2, seconds: 0.8, color: new THREE.Color(0, 1, 0) }
+    const wet = { ...dry, darkEdge: false }
+    const rendered = new THREE.Color()
+    try {
+      for (let i = 0; i < light.count; i++) pulses.emit(at, up, dry)
+      pulses.update(0.1)
+      expect(edge.visible).toBe(true)
+      expect(outline.getX(0)).toBeGreaterThan(0)
+
+      pulses.emit(at, up, wet)
+      pulses.emit(at, up, { ...wet, color: new THREE.Color(1, 0, 0) })
+      pulses.update(0)
+      expect(outline.getX(0)).toBe(0)
+      expect(outline.getX(1)).toBe(0)
+      expect(outline.getX(2)).toBeGreaterThan(0)
+      expect(light.visible).toBe(true)
+      expect(light.material.blending).toBe(THREE.AdditiveBlending)
+      light.getColorAt(0, rendered)
+      expect(rendered.g).toBeGreaterThan(0)
+      light.getColorAt(1, rendered)
+      expect(rendered.r).toBeGreaterThan(0)
+    } finally {
+      pulses.dispose()
+    }
+  })
+
   it('sorts submerged fauna and motes as underwater batches until disposal', () => {
     const scene = new THREE.Scene()
     const fauna = new AbyssalFauna(scene, { heightAt: () => -20 }, new THREE.PerspectiveCamera())
