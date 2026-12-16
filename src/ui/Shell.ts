@@ -65,7 +65,7 @@ import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour,
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -3750,7 +3750,9 @@ export class Shell implements System {
       nav.hidden = false
     }
     const coarsePointer = this.mqCoarse
-    const controls = [this.lobbySettings.dock, this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
+    const dock = this.lobbySettings.dock
+    const dockUI = labels.parentElement
+    const controls = [this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined, overviewDock: ScreenBox | undefined
     let bannerTop: number | undefined
@@ -3769,7 +3771,17 @@ export class Shell implements System {
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
         const blockers: ScreenBox[] = []
-        overviewDock = undefined
+        // Both the caption planner and GPU avoidance use the same occupied dock.
+        // Measure the actual controls, including the quick controls above the stack.
+        const dockButtons = banner.open || dock.parentElement !== dockUI
+          ? [] : Array.from(dock.querySelectorAll('button')).filter(button =>
+            !button.closest('.lobby-menu-panel') && getComputedStyle(button).visibility === 'visible')
+        const occupied = dockButtonBounds(dockButtons.map(button => button.getBoundingClientRect()))
+        overviewDock = occupied && {
+          left: occupied.left - layer.left, top: occupied.top - layer.top,
+          right: occupied.right - layer.left, bottom: occupied.bottom - layer.top,
+        }
+        if (overviewDock) blockers.push(overviewDock)
         bannerTop = undefined
         for (const control of settings ? [...controls, settings] : controls) {
           if (banner.open && control.closest(BIOME_LOWER_CONTROLS)) continue
@@ -3790,7 +3802,6 @@ export class Shell implements System {
             }
           }
           const box = { left: left - layer.left, top: top - layer.top, right: left + width - layer.left, bottom: top + height - layer.top }
-          if (control === this.lobbySettings.dock) overviewDock = box
           blockers.push(box)
         }
         space = { width: layer.width, height: layer.height, blockers }
@@ -3862,7 +3873,7 @@ export class Shell implements System {
       if (banner.open && entries.some(entry => entry.target === banner.element)) this.refreshOpenBiomeBanner?.()
       else measure()
     })
-    for (const element of [labels, brand, logoMark, this.overlay, ...controls]) captionSpace.observe(element)
+    for (const element of [labels, brand, logoMark, this.overlay, dock, ...controls]) captionSpace.observe(element)
     const captionControls = new MutationObserver(() => {
       const next = this.element.querySelector<HTMLElement>('#lobby-settings')
       if (settings !== next) {
@@ -3873,10 +3884,20 @@ export class Shell implements System {
       measure()
     })
     captionControls.observe(this.element, { childList: true })
+    // Visibility and reparenting can change occupied bounds without resizing the dock.
+    const dockVisibilityClasses = ['galaxy-open', 'biome-banner-open', 'card-over-dock']
+    const dockVisibility = new MutationObserver(records => {
+      if (records.some(record => record.target !== this.element || dockVisibilityClasses.some(name =>
+        this.element.classList.contains(name) !== (record.oldValue ?? '').split(/\s+/).includes(name)))) measure()
+    })
+    dockVisibility.observe(this.element, { attributes: true, attributeFilter: ['class'], attributeOldValue: true })
+    dockVisibility.observe(dock, { attributes: true, attributeFilter: ['class', 'hidden'], childList: true })
+    if (dockUI) dockVisibility.observe(dockUI, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true })
+    dock.addEventListener('transitionend', event => { if (event.propertyName === 'visibility') measure() }, { signal: this.abort.signal })
     addEventListener('resize', () => measure(), { signal: this.abort.signal })
     coarsePointer.addEventListener('change', () => measure(), { signal: this.abort.signal })
     this.abort.signal.addEventListener('abort', () => {
-      cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect()
+      cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect(); dockVisibility.disconnect()
     }, { once: true })
     measure()
     type WorldPlaces = Parameters<NonNullable<GalaxyOptions['onLayout']>>[0]

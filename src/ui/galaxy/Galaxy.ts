@@ -353,6 +353,7 @@ export function worldSpinAt(index: number, clockSeconds: number, spinBase = 0): 
  * The view's half angle on the short side of the screen, as a tangent.
  */
 const VIEW_TAN = 0.62
+const LOBBY_AIR_SHELL = 0.14
 /**
  * The strength of the sun's god rays in the lobby. 0.95 until the owner asked for them at about
  * half (16 November 2026). The opening grows them to this; the in-scene name keeps the light it
@@ -1097,7 +1098,7 @@ export function overviewProjection(view: OverviewView, viewport: OverviewViewpor
   const { width, height, frame } = viewport
   const half = Math.min(width, height) * frame[2] / 2
   const cx = width * frame[0], cy = height * (1 - frame[1])
-  const project = (point: Vec, radius: number) => {
+  const project = (point: Vec, radius: number, airDepth = 0) => {
     const d = sub(point, view.eye), depth = dot(d, view.forward)
     const scale = half / (Math.max(0.001, depth) * view.tan)
     const x = dot(d, view.right), y = dot(d, view.up)
@@ -1105,8 +1106,9 @@ export function overviewProjection(view: OverviewView, viewport: OverviewViewpor
     // The maximum silhouette extent from the projected center points away
     // from the optical axis. Near the edge it exceeds the picking radius.
     const slope = Math.hypot(x, y) / Math.max(0.001, depth)
-    const ratio = Math.min(0.99, radius / Math.max(0.001, depth))
-    const limb = normalRadius * (Math.sqrt(1 + slope * slope - ratio * ratio) + slope * ratio) / (1 - ratio * ratio)
+    const shell = airDepth > 0 ? radius * (1 + LOBBY_AIR_SHELL * Math.sqrt(airDepth)) + 1e-5 : radius
+    const ratio = Math.min(0.99, shell / Math.max(0.001, depth))
+    const limb = shell * scale * (Math.sqrt(1 + slope * slope - ratio * ratio) + slope * ratio) / (1 - ratio * ratio)
     return { x: cx + x * scale, y: cy - y * scale, radius: normalRadius, limb, depth, visible: depth > 0 }
   }
   const sun = { ...project([0, 0, 0], 0), radius: Math.max(6, half * 0.04) }
@@ -1521,7 +1523,7 @@ void main() {
     else if (b < 0.0 && uAir[i].w > 0.0) {
       // Just outside the limb: a thin shell of air, brighter toward the sun.
       // Reject rays outside the 14% limb shell using squared distance before 3x sqrt and 2x normalize (~98% of screen).
-      float shellW = r * 0.14 * sqrt(uAir[i].w) + 1e-5;
+      float shellW = r * ${LOBBY_AIR_SHELL} * sqrt(uAir[i].w) + 1e-5;
       float outerR = r + shellW;
       float miss2 = max(0.0, r * r - disc);
       if (miss2 < outerR * outerR) {
@@ -3281,7 +3283,9 @@ export class Galaxy {
         const reservedMarkBottom = lobbyWordmarkCenter(fitTop, sun.y) + markHalf
         viewport.bounds.top = Math.max(fitTop, reservedMarkBottom + 4, wordmark ? wordmark.y + wordmark.height + 4 : 0)
       }
-      const disks = places.map((place, i) => ({ id: worlds[i].id, ...project(place.position, place.radius) }))
+      const disks = places.map((place, i) => ({
+        id: worlds[i].id, ...project(place.position, place.radius, dock ? this.lookOf(worlds[i]).airDepth : 0),
+      }))
       const before = disks.map(({ x, y }) => [x, y])
       this.overviewOffsets.step(disks, viewport, sun, elapsed, avoid, snapBannerFit || captureSeek || this.frames === 0)
       for (let i = 0; i < disks.length; i++) {

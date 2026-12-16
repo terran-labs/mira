@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionBlocked, captionBox, captionClearance, captionHidden, captionNeedsSnap, captionLayout, captionOptions, captionRows, covered, discClearance, type CaptionOption, type LabelPlace, type ScreenDisc } from '../../src/ui/galaxy/labels'
+import { captionBlocked, captionBox, captionClearance, captionHidden, captionNeedsSnap, captionLayout, captionOptions, captionRows, covered, discClearance, dockButtonBounds, type CaptionOption, type LabelPlace, type ScreenDisc } from '../../src/ui/galaxy/labels'
 
 const place = (id: string, x: number, y: number, radius: number, depth: number): LabelPlace => ({ id, x, y, radius, visible: true, depth })
 
@@ -231,6 +231,30 @@ describe('caption placement', () => {
     const metrics = { scale: 1, name: { width: 50, height: 12 }, biome: { width: 40, height: 10 } }
     expect(captionOptions(world, metrics, space, [world], sun).some(option => option.inGlare)).toBe(true)
     expect(captionOptions(world, { ...metrics, moon: true }, space, [world], sun)).toEqual([])
+  })
+
+  it('keeps the recorded desktop Glacial name out of the occupied dock', () => {
+    const dock = dockButtonBounds([
+      { left: 1336, top: 687, right: 1380, bottom: 733 },
+      { left: 1380, top: 687, right: 1424, bottom: 733 },
+      { left: 1276, top: 736, right: 1424, bottom: 780 },
+      { left: 1276, top: 788, right: 1424, bottom: 832 },
+      { left: 1276, top: 840, right: 1424, bottom: 884 },
+      { left: 0, top: 0, right: 0, bottom: 0 }, // hidden compact controls
+    ])!
+    expect(dock).toEqual({ left: 1276, top: 687, right: 1424, bottom: 884 })
+    const held = place('ice', 1248.1, 673.7, 59.3, 6.12)
+    const sun = { x: 720, y: 450, radius: 18, depth: 12.5 }
+    const metrics = { scale: 1.9, name: { width: 63.1, height: 14 }, biome: { width: 0, height: 0 } }
+    const space = { width: 1440, height: 900, blockers: [dock] }
+    const captured = { left: 1188.2, top: 742.4, right: 1308, bottom: 803.2 }
+    expect(captionBlocked(captured, space.blockers)).toBe(true)
+    const [caption] = captionOptions(held, metrics, space, [held], sun)
+    expect(caption).toBeDefined()
+    expect(captionBlocked(caption.box, space.blockers)).toBe(false)
+    const [ink] = captionRows(caption.box, [{ width: metrics.name.width * metrics.scale, height: metrics.name.height * metrics.scale }],
+      caption.inline, caption.blockEnd)
+    expect(discClearance(ink, held)).toBeLessThan(metrics.name.height * metrics.scale)
   })
 
   it('keeps the full caption above its disc if the dock takes the preferred place below', () => {

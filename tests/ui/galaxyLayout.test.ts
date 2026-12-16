@@ -106,7 +106,10 @@ describe('galaxy layout', () => {
     const worldPerPixel = depth * view.tan / half
     const position = view.eye.map((value, i) => value + view.forward[i] * depth +
       (view.right[i] * (x - width / 2) + view.up[i] * (height / 2 - y)) * worldPerPixel) as OrbitPlace['position']
-    const glacial = { id: 'ice', ...project(position, 0.5) }
+    const bare = project(position, 0.5)
+    const glacial = { id: 'ice', ...project(position, 0.5, 0.5) }
+    expect(glacial.radius).toBe(bare.radius)
+    expect(glacial.limb).toBeGreaterThan(bare.limb)
     expect(glacial.x).toBeLessThan(dock.left)
     expect(glacial.x + glacial.limb).toBeGreaterThan(dock.left)
     expect(glacial.limb).toBeGreaterThan(glacial.radius)
@@ -114,7 +117,8 @@ describe('galaxy layout', () => {
 
     // The ordinary rest pass may be suspended while the player adjusts the view.
     new LobbyOverviewOffsets().step([glacial], viewport, sun, 1 / 60, false, false)
-    expect(glacial.x + glacial.limb).toBeLessThan(dock.left)
+    const gap = Math.hypot(Math.max(0, dock.left - glacial.x), Math.max(0, dock.top - glacial.y))
+    expect(gap).toBeGreaterThan(glacial.limb)
     expect(pickLobbyTarget([glacial], sun, glacial.x, glacial.y, 0)).toBe('ice')
     const options = captionOptions(glacial, {
       scale: 1, name: { width: 116, height: 24 }, biome: { width: 0, height: 0 },
