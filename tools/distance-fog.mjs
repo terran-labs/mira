@@ -73,6 +73,12 @@ function place({ shot, start }) {
   if (shot.eye) {
     eye.fromArray(shot.eye)
     turn.setFromEuler(view.rotation.clone().set(shot.pitch, shot.yaw, 0))
+    // The chase pitch can pass vertical. Keep the recorded sight line and the camera's
+    // world-up convention, as the depth-isolation capture does.
+    target.set(0, 0, -1).applyQuaternion(turn).add(eye)
+    view.position.copy(eye)
+    view.lookAt(target)
+    turn.copy(view.quaternion)
   } else {
     // Track the real moving Buggy from a fixed distance and look towards its trail.
     const updateTrackingPose = () => {
