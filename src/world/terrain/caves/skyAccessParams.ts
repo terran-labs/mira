@@ -143,11 +143,13 @@ export interface AccessGrid {
   d: Float32Array
   /** The hill's height over each cell, relative to `baseY`. */
   roof: Float32Array
+  /** The spring vault's local crown and covered passage footprint, used only by terrain. */
+  terrain?: { crown: Float32Array; passage: Uint8Array }
 }
 
 
 /** Bilinear read of a grid layer at fractional cell (fi, fj), clamped to the grid. */
-export function sampleGrid(g: AccessGrid, layer: Float32Array, fi: number, fj: number): number {
+export function sampleGrid(g: AccessGrid, layer: ArrayLike<number>, fi: number, fj: number): number {
   fi = fi < 0 ? 0 : fi > g.ns - 1 ? g.ns - 1 : fi
   fj = fj < 0 ? 0 : fj > g.nt - 1 ? g.nt - 1 : fj
   const i0 = Math.min(Math.floor(fi), g.ns - 2 < 0 ? 0 : g.ns - 2), j0 = Math.min(Math.floor(fj), g.nt - 2 < 0 ? 0 : g.nt - 2)
@@ -160,16 +162,20 @@ export function sampleGrid(g: AccessGrid, layer: Float32Array, fi: number, fj: n
 const _l = { s: 0, t: 0 }
 /**
  * Passage distance at a point in tile metres, by one grid, as the shader reads it: 0 outside the
- * grid's plan or above the hill. Callers handle world wrap before this.
+ * grid's plan or above the hill. For terrain, the native surface must also be below the roof.
+ * Callers handle world wrap before this.
  */
-export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number): number {
+export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number, nativeTerrainY?: number): number {
   const dx = x - g.x, dz = z - g.z
   _l.s = dx * g.dirX + dz * g.dirZ
   _l.t = -dx * g.dirZ + dz * g.dirX
   const fi = (_l.s - g.s0) / ACCESS_CELL, fj = (_l.t - g.t0) / ACCESS_CELL
   if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) return 0
-  const roof = sampleGrid(g, g.roof, fi, fj) + g.baseY
-  if (y > roof - ROOF_SKIN) return 0
+  const vault = nativeTerrainY === undefined ? undefined : g.terrain
+  const passage = vault ? sampleGrid(g, vault.passage, fi, fj) : 1
+  if (passage <= 0.5) return 0
+  const roof = g.baseY + (vault ? sampleGrid(g, vault.crown, fi, fj) / passage : sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN)
+  if (Math.max(y, nativeTerrainY ?? y) >= roof) return 0
   return sampleGrid(g, g.d, fi, fj)
 }
 

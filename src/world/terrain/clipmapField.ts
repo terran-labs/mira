@@ -504,6 +504,20 @@ export class ClipmapField {
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
+      // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
+      // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
+      nativeHeight: (xz: GroundNode): GroundNode => {
+        const at = xz.mul(this.invCell).add(this.halfPeriod).toVar()
+        const ij = at.floor().toVar(), f = at.fract().toVar()
+        const low = f.x.add(f.y).lessThanEqual(1).toFloat().toVar()
+        const b = mix(float(1).sub(f.y), f.x, low).toVar()
+        const c = mix(float(1).sub(f.x), f.y, low).toVar()
+        const readHeight = (offset: GroundNode) =>
+          texture(this.atlas, ij.add(offset).add(0.5).mul(this.invPeriod)).level(float(0)).r
+        const corner = readHeight(float(1).sub(low))
+        return corner.mul(float(1).sub(b).sub(c))
+          .add(readHeight(vec2(1, 0)).mul(b)).add(readHeight(vec2(0, 1)).mul(c))
+      },
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }

@@ -2,8 +2,8 @@
  * Sky access (#715, skyAccess.ts) in the shaders: one small texture holding every cavern's plan
  * grid, and the few caverns nearest the camera as uniforms.
  *
- * The texture is two half floats a cell (passage distance, the hill's height over the cell), all
- * of a world's grids packed in rows. It is built once when a world is built, under the entry
+ * Four half floats per cell hold passage distance, hill roof, terrain crown and terrain passage mask.
+ * A world's grids are packed in rows and built under the entry
  * cover, and swapped in by value: a texture node's value changing is a bind group change, never a
  * shader or pipeline build. With no cavern near the camera the slot count is 0 and every lit pixel
  * skips the whole lookup on a uniform branch; the same shader runs either way, on WebGPU and on
@@ -14,8 +14,8 @@
  * Evaluated once per pixel and shared by the sky light, the sky reflection, the night key and the
  * fog (terminatorNodes.ts caches it per shader build).
  */
-import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping } from 'three/webgpu'
-import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
+import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
+import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
 import { wrapDelta } from '../../../../shared/wrap'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
@@ -30,7 +30,7 @@ const ATLAS_WIDTH = 1024
 /** Empty texels between grids so filtering never reads a neighbour's cells. */
 const PAD = 1
 
-const blank = new DataTexture(new Uint16Array(2), 1, 1, RGFormat, HalfFloatType)
+const blank = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blank.name = 'Cave sky access (none)'
 // The same sampling as the real texture: three picks a filtered read or a plain texel load from the
 // texture a shader is built with, so a nearest stand-in would build every lit shader with unfiltered
@@ -100,10 +100,10 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
     shelf = Math.max(shelf, f.nt + PAD)
   }
   const height = y + shelf
-  atlasData = new Uint16Array(width * height * 2)
+  atlasData = new Uint16Array(width * height * 4)
   atlasWidth = width
   for (let i = 0; i < frames.length; i++) placed.push({ frame: frames[i], u0: at[i].u0, v0: at[i].v0, readyAt: -1 })
-  const tex = new DataTexture(atlasData, width, height, RGFormat, HalfFloatType)
+  const tex = new DataTexture(atlasData, width, height, RGBAFormat, HalfFloatType)
   tex.name = 'Cave sky access'
   tex.magFilter = LinearFilter
   tex.minFilter = LinearFilter
@@ -123,9 +123,11 @@ export function fillSkyAccess(index: number, grid: AccessGrid, now = performance
   if (!p || !atlasData || !atlasTex) return
   const h = DataUtils.toHalfFloat
   for (let j = 0; j < grid.nt; j++) for (let k = 0; k < grid.ns; k++) {
-    const src = j * grid.ns + k, dst = ((p.v0 + j) * atlasWidth + p.u0 + k) * 2
+    const src = j * grid.ns + k, dst = ((p.v0 + j) * atlasWidth + p.u0 + k) * 4
     atlasData[dst] = h(grid.d[src])
     atlasData[dst + 1] = h(grid.roof[src])
+    atlasData[dst + 2] = h(grid.terrain?.crown[src] ?? grid.roof[src] - ROOF_SKIN)
+    atlasData[dst + 3] = h(grid.terrain?.passage[src] ?? 1)
   }
   atlasTex.needsUpdate = true
   p.readyAt = now
@@ -208,6 +210,12 @@ export function skyAccessHere(x: number, y: number, z: number, now = performance
 export function skyAccessSlotsInUse(): number { return live.count }
 
 const INV_CELL = 1 / ACCESS_CELL
+const terrainSkyHeight = new WeakMap<Material, (xz: N) => N>()
+
+/** The clipmap's source surface keeps its identity when coarse triangles dip below a cave roof. */
+export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) => N): void {
+  terrainSkyHeight.set(material, nativeHeight)
+}
 
 /**
  * Sky access at a world position (flat world, before curve.ts bends it), 0 to 1. Exactly 1 with no
@@ -217,9 +225,12 @@ const INV_CELL = 1 / ACCESS_CELL
  * body once and reuses it in later materials, with the uniform and texture names of the first, which
  * the later ones never declare (WebGPU "struct member not found", WebGL a name clash with a matrix).
  */
-export const caveSkyAccess = (world: N): N => Fn(() => {
+export const caveSkyAccess = (world: N): N => Fn((_: unknown[], builder: NodeBuilder) => {
   const out = float(1).toVar()
   If(countU.greaterThan(0.5), () => {
+    const sampleNative = terrainSkyHeight.get(builder.material)
+    const nativeY = sampleNative ? float(0).toVar() : null
+    const sampled = sampleNative ? bool(false).toVar() : null
     for (let k = 0; k < ACCESS_SLOTS; k++) {
       If(countU.greaterThan(k + 0.5), () => {
         const a = aU[k], b = bU[k], c = cU[k]
@@ -232,8 +243,23 @@ export const caveSkyAccess = (world: N): N => Fn(() => {
           // Texel centres sit at (u0 + i + 0.5): reading at the cell's fraction filters between cells.
           const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(invSizeU)
           // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
-          const cell = atlasNode.sample(uv).level(0)
-          If(world.y.lessThan(cell.y.add(b.z).sub(ROOF_SKIN)), () => {
+          const cell = atlasNode.sample(uv).level(0).toVar()
+          // Crown samples are zero off the passage. Divide by the covered weight so filtering
+          // across a wall does not pull the interpolated crown down toward the floor.
+          const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toVar()
+          const belowRoof = sampleNative
+            ? world.y.lessThan(roof).and(cell.w.greaterThan(0.5))
+            : world.y.lessThan(roof)
+          if (sampleNative && nativeY && sampled) {
+            // Only sample once, when the drawn point could be under a roof. Both the visible
+            // triangle and the native surface must be inside. Other materials use their own Y.
+            If(sampled.not().and(belowRoof), () => {
+              nativeY.assign(sampleNative(world.xz))
+              sampled.assign(true)
+            })
+          }
+          const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
+          If(insideRoof, () => {
             const access = floorU.add(float(1).sub(floorU).mul(exp(max(cell.x, 0).negate().div(max(falloffU, 1e-3)))))
             // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
             out.assign(min(out, mix(float(1), access, b.w)))

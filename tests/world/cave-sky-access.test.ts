@@ -28,7 +28,7 @@ import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
-import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 
@@ -44,6 +44,28 @@ function world(planet: string, seed: number) {
 }
 
 describe('the sky access curve', () => {
+  it('does not darken a coarse exterior terrain triangle below the vault crown (#740)', () => {
+    const roof = 12, crown = 10, floor = 2
+    const grid: AccessGrid = {
+      x: 0, z: 0, dirX: 1, dirZ: 0, s0: 0, t0: 0, baseY: 0,
+      ns: 2, nt: 2, centreX: 0.5, centreZ: 0.5, radius: 1,
+      d: new Float32Array([0, 20, 0, 20]),
+      roof: new Float32Array(4).fill(roof),
+      terrain: { crown: new Float32Array([0, crown, 0, crown]), passage: new Uint8Array([0, 1, 0, 1]) },
+    }
+    const x = 1, z = 0.5
+    expect(gridDistanceAt(grid, x, roof, z, roof)).toBe(0)
+    expect(gridDistanceAt(grid, x, crown - 1, z, roof)).toBe(0)
+    expect(gridDistanceAt(grid, x, crown - 1, z, (roof + crown) / 2)).toBe(0)
+    expect(gridDistanceAt(grid, x, (roof + crown) / 2, z, (roof + crown) / 2)).toBe(0)
+    expect(gridDistanceAt(grid, x, floor, z, floor)).toBeGreaterThan(0)
+    expect(gridDistanceAt(grid, x, crown, z)).toBeGreaterThan(0)
+    expect(gridDistanceAt(grid, 0, floor, z, floor)).toBe(0)
+    expect(gridDistanceAt(grid, 0.5, floor, z, floor)).toBe(0)
+    expect(gridDistanceAt(grid, 0.75, crown - 0.5, z, floor)).toBeGreaterThan(0)
+    expect(gridDistanceAt(grid, 0.5, floor, z)).toBeGreaterThan(0)
+  })
+
   it('is exactly 1 at or outside an opening and never rises with depth', () => {
     for (const falloff of [1, 6, 10, 24, 60]) for (const floor of [0, 0.03, 0.2, 1]) {
       expect(skyAccess(0, falloff, floor)).toBe(1)
