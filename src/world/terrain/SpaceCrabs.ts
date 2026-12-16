@@ -867,8 +867,8 @@ export function createSpaceCrabMaterial(): {
     // The catchlight: a small soft spot high on the eye, toward the camera and up, fixed in view space
     // as a photographer's key light reflects. Strongest by day; at night it yields to the eye's own light.
     const keyDir = vec3(-0.36, 0.48, 0.8).normalize()
-    const spot = smoothstep(0.93, 0.975, dot(viewNormal, keyDir)).mul(isBall).mul(float(1).sub(burrow).max(peek))
-    const catchlight = vec3(1, 0.97, 0.92).mul(spot).mul(catchScale).mul(float(1).sub(night.mul(0.7))).mul(0.7)
+    const spot = smoothstep(0.962, 0.985, dot(viewNormal, keyDir)).mul(isBall).mul(float(1).sub(burrow).max(peek))
+    const catchlight = vec3(1, 0.97, 0.92).mul(spot).mul(catchScale).mul(float(1).sub(night.mul(0.7))).mul(2.2)
     return light.mul(eyes.mul(0.42).add(seam.mul(float(1).sub(burrow)).mul(0.16)).mul(glow).mul(night).mul(glowScale).add(day)).add(catchlight)
   })(), vec3(0))
 
