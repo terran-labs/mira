@@ -93,23 +93,23 @@ function boxClearance(a: ScreenBox, b: ScreenBox): number {
   return m
 }
 
-/** Signed distance from the printed caption box to the closest foreground limb. */
+/** Signed distance from the caption to the closest planet limb or the sun. */
 export function captionClearance(box: ScreenBox, place: LabelPlace, places: readonly LabelPlace[], sun?: ScreenDisc): number {
   let gap = Infinity
   for (let i = 0; i < places.length; i++) {
     const disc = places[i]
-    if (!disc.visible || disc.depth >= place.depth) continue
+    if (!disc.visible || disc.id === place.id) continue
     const g = discClearance(box, disc)
     if (g < gap) gap = g
   }
-  if (sun && sun.depth !== undefined && sun.depth < place.depth) {
+  if (sun) {
     const g = discClearance(box, sun)
     if (g < gap) gap = g
   }
   return gap
 }
 
-function discClearance(box: ScreenBox, disc: ScreenDisc): number {
+export function discClearance(box: ScreenBox, disc: ScreenDisc): number {
   let dx = box.left - disc.x
   const dx2 = disc.x - box.right
   if (dx2 > dx) dx = dx2
@@ -236,13 +236,12 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
   const { width, height, blockers } = space
   const { scale, name, biome, count, moon, twinOf } = metrics
   if (screenDiscClearance(width, height, place) >= 0) return []
-  const foreground: LabelPlace[] = []
+  const otherBodies: LabelPlace[] = []
   for (let i = 0; i < places.length; i++) {
     const other = places[i]
-    if (other.visible && other.depth < place.depth) {
-      if (coversDisc(other, place)) return []
-      foreground.push(other)
-    }
+    if (!other.visible || other.id === place.id) continue
+    if (other.depth < place.depth && coversDisc(other, place)) return []
+    otherBodies.push(other)
   }
   if (sun?.depth !== undefined && sun.depth < place.depth && coversDisc(sun, place)) return []
 
@@ -259,7 +258,6 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     return Math.min(discClearance(box, glare), boxClearance(ink, streak))
   }
   const clear: CaptionOption[] = [], bright: CaptionOption[] = []
-  const otherBodies = moon ? places.filter(other => other.visible && other.id !== place.id) : foreground
   const bodyGap = moon ? MOON_CLEARANCE : 1
   const alternatives: { content: CaptionContent; rows: CaptionSize[] }[] = [
     { content: 'full', rows: count ? [name, biome, count] : [name, biome] },
@@ -354,9 +352,9 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
       return out
     }
     const choices = build(anchors)
-    // A dock corner can cover the space directly below and to one side.
-    // Try the corners before suppressing the planet's name.
-    if (content === 'name' && blockers.length && !choices.length) {
+    // Compact diagonal positions can fit when the cardinal placements are tied up by
+    // another label or globe, especially for close pairs on portrait screens.
+    if (content === 'name') {
       const corner = (place.radius + gap) / Math.SQRT2
       choices.push(...build([
         [place.x - corner - size.width / 2, place.y - corner - size.height, 'upper-left'],

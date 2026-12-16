@@ -23,13 +23,21 @@ describe('planet captions: depth', () => {
 })
 
 describe('planet captions: occlusion', () => {
-  it('measures whole-caption clearance against nearer globes and the sun', () => {
+  it('keeps the whole caption clear of globes and the sun at any depth', () => {
     const far = place('far', 300, 300, 20, 20), near = place('near', 310, 335, 18, 10)
     const box = { left: 280, top: 325, right: 305, bottom: 350 }
     expect(captionClearance(box, far, [near])).toBeLessThan(0)
-    expect(captionClearance(box, far, [{ ...near, depth: 30 }])).toBe(Infinity)
+    expect(captionClearance(box, far, [{ ...near, depth: 30 }])).toBeLessThan(0)
     expect(captionClearance(box, far, [], { ...near })).toBeLessThan(0)
     expect(captionClearance({ ...box, right: 290 }, far, [near])).toBeGreaterThan(0)
+  })
+
+  it('places the name beside its own globe when a farther globe sits behind the usual caption', () => {
+    const world = place('world', 100, 110, 15, 10), other = place('behind', 100, 145, 17, 20)
+    const metrics = { scale: 1, name: { width: 65, height: 14 }, biome: { width: 55, height: 11 } }
+    const options = captionOptions(world, metrics, { width: 220, height: 200, blockers: [] }, [world, other])
+    expect(options.length).toBeGreaterThan(0)
+    expect(options.every(({ box }) => captionClearance(box, world, [other]) > 1)).toBe(true)
   })
 })
 

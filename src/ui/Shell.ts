@@ -62,7 +62,7 @@ import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, 
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionOptions, discClearance, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -3675,26 +3675,11 @@ export class Shell implements System {
         if (p.depth > far) far = p.depth
       }
       const sun = this.galaxy?.sunScreen
-      const candidates = []
       const visible = new Set<string>()
       const now = performance.now(), still = this.mqReduced.matches || levelNumber(graphicsLevel.value) === 0
       const reserved = this.drawnReservations(now)
       if (directoryBounds) reserved.set('public-directory', directoryBounds)
       const byId = new Map(places.map(place => [place.id, place]))
-      const roomClearance = new Set<string>()
-      if (roomRows.size && sun) {
-        const fixed = places.filter(place => place.visible && !roomRows.has(place.id))
-        const targets = [...fixed, { ...sun, visible: true }]
-        for (const place of places) {
-          if (!roomRows.has(place.id) || !place.visible || place.labelled === false) continue
-          const radius = Math.max(22, place.radius)
-          if (place.x < radius || place.x > viewW - radius || place.y < radius || place.y > viewH - radius) continue
-          if (targets.some(target => Math.hypot(place.x - target.x, place.y - target.y) < radius + Math.max(22, target.radius))) continue
-          roomClearance.add(place.id)
-          targets.push(place)
-        }
-      }
-      const captionObstacles = roomRows.size ? places.filter(place => !roomRows.has(place.id) || roomClearance.has(place.id)) : places
       // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
       // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
       const leapt = new Set<string>()
@@ -3709,33 +3694,68 @@ export class Shell implements System {
           this.planetDrawn.set(place.id, { x: place.x, y: place.y })
         }
       }
-      for (const place of places) {
+      const activeSpace = directoryBounds ? { ...space, blockers: [...space.blockers, directoryBounds] } : space
+      const candidateFor = (place: WorldPlaces[number], obstacles: WorldPlaces): CaptionCandidate | undefined => {
         const chip = chips.get(place.id)!
         if (place.visible) visible.add(place.id)
         chip.classList.toggle('is-chosen', place.id === chosen)
         if (place.labelled === false) this.captionUnlabelled.add(place.id)
-        if (!place.visible || (chosen && place.id !== chosen) || place.labelled === false) continue
-        const instance = roomRows.has(place.id)
-        if (instance && !roomClearance.has(place.id)) continue
+        if (!place.visible || (chosen && place.id !== chosen) || place.labelled === false) return
         const depth = far > near ? (place.depth - near) / (far - near) : 0
         const strength = (1 - 0.25 * depth + (place.id === current ? 0.2 : 0)).toFixed(2)
         if (chipStrength.get(chip) !== strength) { chipStrength.set(chip, strength); chip.style.setProperty('--caption-strength', strength) }
-        const scale = captionScale(place.radius, short)
-        const cssScale = scale.toFixed(2)
+        const cssScale = captionScale(place.radius, short).toFixed(2)
+        const scale = Number(cssScale)
         if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         const row = rows.get(place.id)!
         const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
-        if (!name?.width || !name.height || !biome?.width || !biome.height) continue
+        if (!name?.width || !name.height || !biome?.width || !biome.height) return
         const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
         const baseId = this.twins && place.id.endsWith(':private') ? place.id.slice(0, -8) : undefined
         const twinOf = baseId ? byId.get(baseId) : undefined
-        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf }, space, captionObstacles, sun)
-        if (!options.length) continue
-        const priority = instance ? -1 : place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current || baseId === current ? 1 : 0
-        candidates.push({ id: place.id, options, priority, moon: row.moon })
+        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf }, activeSpace, obstacles, sun)
+        if (!options.length) return
+        const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current || baseId === current ? 1 : 0
+        return { id: place.id, options, priority, moon: row.moon }
       }
-      // A name keeps its side and lines while they still work (labels.ts preferPrevious).
-      const layout = captionLayout(preferPrevious(candidates, this.captionKeys), reserved)
+      const anchors = roomRows.size ? places.filter(place => !roomRows.has(place.id)) : places
+      const anchorCandidates = anchors.flatMap(place => candidateFor(place, anchors) ?? [])
+      const anchorReservations = roomRows.size ? new Map([...reserved].filter(([id]) => !roomRows.has(id))) : reserved
+      const layout = captionLayout(preferPrevious(anchorCandidates, this.captionKeys), anchorReservations)
+      const captionObstacles = [...anchors]
+      if (roomRows.size && sun && !chosen) {
+        // A room must fit its globe, its tap target and its name around the original system.
+        // Reserve the original names before placing extras so a crowded orbit cannot evict them.
+        const roomReservations = new Map(reserved)
+        for (const [id, placement] of layout) roomReservations.set(id, placement.box)
+        const protectedBoxes = [...activeSpace.blockers, ...anchorReservations.values()]
+        for (const place of anchors) {
+          const option = layout.get(place.id)
+          if (option) protectedBoxes.push(option.box)
+          const chip = chips.get(place.id)
+          if (chip && !chip.disabled) {
+            const drawn = this.drawnBox(place.id, chip)
+            if (drawn) protectedBoxes.push(drawn)
+          }
+        }
+        for (const place of places) {
+          if (!roomRows.has(place.id) || !place.visible || place.labelled === false) continue
+          const radius = Math.max(22, place.radius)
+          if (place.x < radius || place.x > viewW - radius || place.y < radius || place.y > viewH - radius) continue
+          if (Math.hypot(place.x - sun.x, place.y - sun.y) < radius + Math.max(22, sun.radius)) continue
+          if (captionObstacles.some(target => target.visible && Math.hypot(place.x - target.x, place.y - target.y) < radius + Math.max(22, target.radius))) continue
+          const target = { x: place.x, y: place.y, radius }
+          if (protectedBoxes.some(box => discClearance(box, target) < 4)) continue
+          const candidate = candidateFor(place, captionObstacles)
+          if (!candidate) continue
+          const option = captionLayout(preferPrevious([candidate], this.captionKeys), roomReservations).get(place.id)
+          if (!option) continue
+          layout.set(place.id, option)
+          roomReservations.set(place.id, option.box)
+          protectedBoxes.push(option.box)
+          captionObstacles.push(place)
+        }
+      }
       const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
       const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
@@ -3783,9 +3803,10 @@ export class Shell implements System {
         const tabIndex = suppressed || useKey ? -1 : 0
         if (chip.tabIndex !== tabIndex) chip.tabIndex = tabIndex
         if (!placement) continue
-        // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
+        // A held or gliding name goes straight to its new place if the path hits a globe or control.
         const own = byId.get(id)
-        const clear = (box: ScreenBox) => !own || captionClearance(box, own, captionObstacles, sun) >= 0
+        const clear = (box: ScreenBox) => !captionBlocked(box, activeSpace.blockers) &&
+          (!own || (discClearance(box, own) >= 0 && captionClearance(box, own, captionObstacles, sun) >= 0))
         const anchor = computeAt(placement, 0, 0)
         const snap = captionNeedsSnap(returning, this.chipDrawn.get(chip), anchor, short)
         placement = this.captionMotion(id, chip, placement, now, dt, still, snap || leapt.has(id) || fromOpening, clear, layout)
@@ -4059,7 +4080,7 @@ export class Shell implements System {
     }
     return out
   }
-  /** Whether every step of a straight glide between two boxes passes `clear` (no nearer globe or the sun). */
+  /** Whether every step of a straight glide between two boxes clears the scene. */
   private pathClear(from: ScreenBox, to: ScreenBox, clear: (box: ScreenBox) => boolean): boolean {
     for (let i = 1; i <= 8; i++) {
       const t = i / 8, dx = (to.left - from.left) * t, dy = (to.top - from.top) * t
