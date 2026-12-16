@@ -211,7 +211,7 @@ describe('galaxy layout', () => {
       for (const place of orbitLayout(bodies, 7)) expect(Math.hypot(...place.position) + place.radius).toBeLessThan(reach)
     }
   })
-  it('places the live 9-world lobby galaxy (including graduated Mars, excluding merged Obsidian) cleanly with zero lane overlap', () => {
+  it('places the current lobby destinations cleanly with zero lane overlap', () => {
     const liveRecipes = lobbyOrbitPlanets()
     expect(liveRecipes.map(r => r.id)).toContain('ares')
     expect(liveRecipes.map(r => r.id)).not.toContain('obsidian')
@@ -222,7 +222,7 @@ describe('galaxy layout', () => {
       .filter(l => l.place.parent === undefined)
       .sort((a, b) => a.place.orbit - b.place.orbit)
       .map(l => l.id)
-    expect(lanes).toEqual(['volcanic', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    expect(lanes).toEqual(['volcanic', 'desert', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
     for (const gap of laneGaps(liveBodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
     // Desktop and portrait phone opening distances remain finite and frame the graduated system cleanly.
     const reach = fitDistance(liveBodies) * 0.62

@@ -251,14 +251,12 @@ export function planetById(id: string | null | undefined): PlanetRecipe | undefi
 }
 
 /**
- * Worlds excluded from the primary orbiting lobby ring:
- * - `obsidian`: Karaith merged with Volfana into Kalraith (`volcanic`, #690); legacy `obsidian`
- *   saves, URLs, and recipes still resolve cleanly via `PLANETS` / `RECIPE_IDS`.
- * Mars (`ares`) graduated from the Solar Laboratory into the primary lobby galaxy (#698).
+ * Retired lobby destinations. Their recipes still resolve for saves, links and rooms.
+ * Karaith (`obsidian`) merged into Kalraith (#690), and Badlands into Mars (#746).
  */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian'])
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands'])
 
-/** The worlds that orbit in the primary lobby galaxy (9 worlds: 8 planets including Mars + Alpine's Moon, #698; Kalraith merged, #690). */
+/** The destinations offered in the lobby galaxy and flat selector. */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
   return PLANETS.filter(planet => !LOBBY_ORBIT_HIDDEN.has(planet.id))
 }

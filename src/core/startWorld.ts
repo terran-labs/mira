@@ -11,7 +11,7 @@
  * So the fresh seed only matters when this tab is first in.
  */
 import { params, worldSeed } from '../../shared/params'
-import { applyPlanet, applyWorldLink, randomSeed } from '../world/planets'
+import { applyPlanet, applyWorldLink, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
 import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from './publicWorlds'
@@ -25,10 +25,14 @@ export function applyStartWorld(
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
   // fresh seed). Both go through the parameter registry, so the room shares them.
   const shared = query.get('world')
+  const roomRecipe = publicRecipeOf(query.get('room'))
   const linkedPreviewValues = shared ? applyWorldLink(shared) : null
   if (linkedPreviewValues) { /* applied */ }
   else if (query.has('planet')) applyPlanet(query.get('planet')!, query.has('seed') ? Number(query.get('seed')) : random(), { source: 'preset' })
   else if (query.has('seed')) params.set(worldSeed.def.id, query.get('seed'), 'preset')
+  else if (roomRecipe && LOBBY_ORBIT_HIDDEN.has(roomRecipe)) {
+    applyPlanet(roomRecipe, canonicalSeed(roomRecipe), { nameSeed: canonicalNameSeed(roomRecipe), source: 'preset' })
+  }
   else {
     source = 'fresh'
     params.set(worldSeed.def.id, random(), 'preset')

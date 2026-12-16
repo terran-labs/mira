@@ -60,7 +60,7 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
   if (!saved) return null
   // An explicit ?planet=<id> invite points at that planet's public world: never let a prior
   // public session on another planet overwrite it. Reloading the same planet still resumes.
-  const linkPlanet = query.get('planet')?.trim().toLowerCase()
+  const linkPlanet = publicRecipeOf(query.get('room')) ?? query.get('planet')?.trim().toLowerCase()
   if (linkPlanet && publicRecipeOf(saved.room) !== linkPlanet) return null
   // The unchanged URL can still contain the seed from before a host edited it. A link to a
   // different seed (?seed= or ?world=recipe.seed) is a new destination and wins.
