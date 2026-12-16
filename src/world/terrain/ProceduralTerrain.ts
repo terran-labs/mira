@@ -43,6 +43,7 @@ import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
+import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
 import { cavernRoofAt } from './caves/cavernVolume'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
@@ -1521,6 +1522,10 @@ export class ProceduralTerrain implements Terrain {
     return caverns.filter(isSeaCavern)
   }
 
+  mapSanctum(cave: CavernPlacement): { x: number; z: number } | null {
+    return grottoEasterEggPlacement(cave)
+  }
+
   landmarks(): readonly TerrainLandmark[] {
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
@@ -1563,11 +1568,11 @@ export class ProceduralTerrain implements Terrain {
             : LANDMARK_DEFAULT_COLORS.cavern
         const feature = isSubmergedCavern(c) ? 'sea' : isCoastalGrotto(c) ? 'grotto'
           : c.kind && c.kind !== 'cavern' ? c.kind : c.through ? 'through-tunnel' : 'inland'
-        out.push({ x: c.x, z: c.z, kind: 'cavern', feature, color })
+        out.push({ x: c.x, z: c.z, kind: 'cavern', feature, passage: c, color })
       }
     }
     if (cavesOn && this.data.caves) {
-      for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', feature: 'spring-cave', color: '#b494ff' })
+      for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', feature: 'spring-cave', passage: c, color: '#b494ff' })
     }
     // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
     for (const p of this.data.lava.pools) {

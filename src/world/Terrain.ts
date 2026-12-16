@@ -10,7 +10,8 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
-import type { CavernKind } from './terrain/caves/cavernShape'
+import type { SpringCavePlacement } from './terrain/springCaveLayout'
+import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
@@ -29,6 +30,8 @@ export interface TerrainLandmark {
   kind?: LandmarkKind
   /** Personal map layer for places sharing a host category and icon. */
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | 'spring-cave' | Exclude<CavernKind, 'cavern'>
+  /** Local references only. The map reads the same plans that carved these entrances. */
+  passage?: CavernPlacement | SpringCavePlacement
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
   heading?: number
 }
@@ -223,6 +226,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Exact chamber landmark, queried only for a room-confirmed creator. */
+  mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
   staticObstacles?(): readonly TerrainStaticObstacle[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */

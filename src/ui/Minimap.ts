@@ -6,10 +6,11 @@ import { params } from '../../shared/params'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
 import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
 import {
-  mapBots, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf,
+  mapBots, mapCutaway, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
   mapSurfBreaks, mapTag, mapWhaleSharks, mapZorb, showLandmark, surfaceIds, surfaceSelection,
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
+import { MapCutaways } from './mapCutaways'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
 
@@ -18,6 +19,8 @@ export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type Landmark
 export type MapKind = 'person' | 'bot' | 'zone' | 'flare' | 'landmark' | 'surf'
 export interface MapEntity {
   x: number; z: number; heading: number
+  /** Only the driver's own mark needs an altitude for the roof check. */
+  y?: number
   /** The vehicle's own tint, '#rrggbb'. Colour on the map means identity, never kind. */
   color: string
   /** The vehicle's secondary paint: the ridge of a person's mark, to tell similar paints apart. */
@@ -448,6 +451,7 @@ export const FORMS: Record<'dart' | 'kite' | 'bot', Form> = {
 
 export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
+  private readonly cutaways = new MapCutaways()
   private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build the side profile once with the map, before play.
   private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
@@ -541,6 +545,7 @@ export class Minimap {
       const label = north.getBoundingClientRect(), k = UNITS / width
       north.style.translate = translated
       this.width = width
+      if (!this.terrainDirty) this.cutaways.prepare(this.terrain, width)
       this.labelY = label.top + label.height / 2 - box.top - box.height / 2
       this.labelX = label.left + label.width / 2 - box.left - width / 2
       this.labelRadius = Math.hypot(this.labelX, this.labelY)
@@ -563,6 +568,7 @@ export class Minimap {
     this.terrainDirty = true
     this.element.dataset.ring = mapRing.value ? 'on' : 'off'
     this.stopWatchingLayers = params.onChange(id => {
+      if (id === 'world.springCaves' && !this.terrainDirty) this.cutaways.prepare(this.terrain, this.width)
       if (!id.startsWith('hud.map')) return
       if (surfaceIds.has(id)) this.terrainDirty = true
       this.describe()
@@ -574,6 +580,11 @@ export class Minimap {
   private lastRx = NaN
   private lastRz = NaN
   private terrainDirty = true
+  refreshMapAccess(): void {
+    this.cutaways.refreshAccess(this.terrain)
+    this.lastDraw = -Infinity
+    if (this.visible && !this.terrainDirty) this.draw()
+  }
   /** True when the offscreen terrain texture still needs baking for the current terrain state. */
   get needsTerrainBake(): boolean { return this.terrainDirty }
   /** Bake the offscreen terrain map ahead of first display (e.g. during async shader warm-up). */
@@ -586,6 +597,7 @@ export class Minimap {
     this.bakedKey = this.colourKey(); this.baked = performance.now()
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
+    this.cutaways.prepare(this.terrain, this.width)
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
     data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection())); ctx.putImageData(data, 0, 0)
@@ -661,6 +673,7 @@ export class Minimap {
   private describe(): void {
     const labels = ['Minimap centred on your vehicle.', this.northUp ? 'North is up.' : 'The map turns with the camera.']
     if (mapSelf.value) labels.push('Your marker is white.')
+    if (mapCutaway.value) labels.push('Dark channels trace underground passages.')
     if (mapZorb.value) labels.push('Circles mark vehicles in Zorb mode.')
     if (mapRim.value) labels.push('Indicators at the edge point to distant markers.')
     if (mapNorth.value) labels.push('N on the ring marks north.')
@@ -788,6 +801,7 @@ export class Minimap {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
     ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
     if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
+    this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
@@ -851,7 +865,18 @@ export class Minimap {
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
     const me = this.self
     if (mapSelf.value && me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
-      if (me.zorbed && mapZorb.value) {
+      const underground = mapUnderground.value && me.y !== undefined && this.terrain.isInsideCavernAt?.(me.x, me.y, me.z)
+      if (underground) {
+        const circle = me.zorbed && mapZorb.value
+        const length = (circle ? ZORB_DOT.self : ARROW.self) * m
+        ctx.save()
+        if (circle) { ctx.beginPath(); ctx.arc(0, 0, length, 0, Math.PI * 2) }
+        else { ctx.rotate(this.turn - me.heading); this.path(ctx, FORMS[Minimap.markStyle].outline, length) }
+        ctx.fillStyle = 'rgba(22,17,31,.65)'; ctx.fill()
+        ctx.lineWidth = 2 * m; ctx.strokeStyle = '#ffffff'; ctx.stroke()
+        ctx.restore()
+        if (me.it && mapTag.value) this.itMark(ctx, 0, 0, length + 5 * m, 1)
+      } else if (me.zorbed && mapZorb.value) {
         this.dot(ctx, 0, 0, ZORB_DOT.self * m, '#ffffff', 1, 1)
         if (me.it && mapTag.value) this.itMark(ctx, 0, 0, (ZORB_DOT.self + 5) * m, 1)
       } else {
@@ -1493,7 +1518,7 @@ export class Minimap {
       return
     }
     if (s.kind === 'landmark') {
-      if (inside > .01) this.drawLandmarkIcon(ctx, s, x, y, inside, m)
+      if (inside > .01) this.drawLandmarkIcon(ctx, s, x, y, inside, s.landmark === 'cavern' && mapCutaway.value ? m * .65 : m)
       if (outside > .01) this.drawLandmarkRimArrow(ctx, s, outside, m)
       return
     }

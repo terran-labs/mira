@@ -124,7 +124,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     {
       title: 'Minimap', aliases: 'map radar landmarks caves whale sharks',
       groups: ['Map navigation', 'Map places', 'Map entrances', 'Map vehicles', 'Map surface'],
-      titles: { 'Map navigation': 'Navigation', 'Map places': 'Places and wildlife', 'Map entrances': 'Cave entrances', 'Map vehicles': 'Vehicles and games', 'Map surface': 'Surface' },
+      titles: { 'Map navigation': 'Navigation', 'Map places': 'Places and wildlife', 'Map entrances': 'Caves and tunnels', 'Map vehicles': 'Vehicles and games', 'Map surface': 'Surface' },
     },
     // Sound, Camera and Controls live here, in the renamed card (the owner, 25 November 2026).
     { title: 'Sound', groups: ['Audio', 'Adaptive score'] },
