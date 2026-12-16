@@ -486,50 +486,43 @@ export class LobbySettings {
 
   spotlightSettings(): SpotlightResult[] {
     // The inspector owns the definitions and labels. Build its detached rows once at search
-    // entry so typing never opens or edits Settings or traverses the inspector.
+    // entry. Collect only the live controls available for this world and glass style.
     if (this.spotlightSettingsCount !== params.count) {
       this.inspector.rebuild()
       this.spotlightSettingsCount = params.count
     }
     const panel = this.inspector.element
-    const result = (selector: string, label: string, detail: string, keywords?: string): SpotlightResult => ({
-      id: selector, kind: 'setting', label, detail, keywords, activate: () => this.revealSpotlightSetting(selector),
-    })
-    const settings = [result('.lobby-player-name input', 'Player Name', 'Settings', 'rename identity')]
-    for (const [selector, label] of [
-      ['.wi-level-select', 'Quality level'], ['.wi-framecap-select', 'Frame rate cap'], ['.wi-resolution input', 'Render resolution'],
-    ]) {
-      if (panel.querySelector(selector)) settings.push(result(selector, label, 'Graphics'))
+    const settings: SpotlightResult[] = []
+    const add = (control: HTMLElement | null, id: string, label: string, detail: string, keywords?: string) => {
+      if (!control || control.hidden || control.closest('.is-absent, .lobby-liquid-wrap:is([hidden], [inert])')) return
+      settings.push({ id, kind: 'setting', label, detail, keywords, control,
+        activate: () => {
+          const focusable = 'input:enabled, select:enabled, button:enabled'
+          const target = control.matches(focusable) ? control : control.querySelector<HTMLElement>(focusable)
+          target?.focus({ preventScroll: true })
+        },
+      })
     }
-    if (this.options.inRoom?.()) settings.push(result('#host-lock', 'Lock shared sliders', 'Room'))
+    // Borrow the real inputs from the detached panel, including its quality controller,
+    // conversion rules, room permissions and reset buttons.
+    add(this.nameInput, 'player-name', 'Player Name', 'Settings', 'rename identity')
+    add(panel.querySelector('.wi-level-select'), 'quality', 'Quality level', 'Graphics')
+    add(panel.querySelector('.wi-framecap-select'), 'frame-cap', 'Frame rate cap', 'Graphics', 'fps')
+    add(panel.querySelector('.wi-resolution'), 'resolution', 'Render resolution', 'Graphics')
+    if (this.options.inRoom?.()) add(panel.querySelector('.host-lock'), 'host-lock', 'Lock shared sliders', 'Room')
     for (const row of panel.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
-      if (row.hidden || row.closest('.is-absent, .lobby-liquid-wrap:is([hidden], [inert])')) continue
       const id = row.dataset.id!, def = params.get(id)?.def
       const label = row.querySelector('.wi-label')?.textContent?.trim() || def?.label
       const detail = row.closest('[data-section]')?.querySelector('h3')?.textContent?.trim() || 'Settings'
-      if (label && def && !def.hidden) settings.push(result(`.wi-row[data-id="${CSS.escape(id)}"]`, label, detail,
-        `${def.group} ${def.lobbyGroup ?? ''} ${describe(def as PropertyDef)}`))
+      if (label && def && !def.hidden) add(row, id, label, detail,
+        `${def.group} ${def.lobbyGroup ?? ''} ${describe(def as PropertyDef)}`)
     }
     return settings
   }
 
-  private revealSpotlightSetting(selector: string): void {
-    this.open()
-    const target = this.inspector.element.querySelector<HTMLElement>(selector)
-    if (!target) return
-    const card = target.closest<HTMLElement>('[data-section]')
-    if (card?.dataset.section) this.inspector.revealCard(card.dataset.section)
-    for (let fold = target.closest('details'); fold; fold = fold.parentElement?.closest('details') ?? null) fold.open = true
-    // The row is the scroll target even for composite controls. Focus its first usable input.
-    const scroll = () => target.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-    scroll()
-    const focusable = 'input:not(:disabled), select:not(:disabled), button:not(:disabled)'
-    const control = target.matches(focusable) ? target : target.querySelector<HTMLElement>(focusable)
-    control?.focus({ preventScroll: true })
-    const motion = card?.getAnimations() ?? []
-    if (motion.length) void Promise.allSettled(motion.map(animation => animation.finished)).then(() => {
-      requestAnimationFrame(() => { if (this.shown && document.activeElement === control) scroll() })
-    })
+  syncSearchControls(): void {
+    this.performance.flush()
+    this.inspector.refreshResets()
   }
 
   get isOpen(): boolean { return this.shown }
