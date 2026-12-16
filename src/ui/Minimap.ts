@@ -4,7 +4,6 @@ import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
-import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
 import {
   mapBots, mapCutaway, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
   mapSurfBreaks, mapTag, mapWhaleSharks, mapZorb, showLandmark, surfaceIds, surfaceSelection,
@@ -828,7 +827,8 @@ export class Minimap {
         if (!free) { s.place.x = x0; s.place.y = y0 }
       }
     }
-    this.sharkMarks.update(activeWhaleSharks, mapWhaleSharks.value && whaleSharkDrawn.value > 0)
+    // The live world plan supplies the map even when this device draws no shark meshes.
+    this.sharkMarks.update(activeWhaleSharks, mapWhaleSharks.value)
     for (let i = 0; i < this.sharkMarks.count; i++) {
       const p = this.sharkMarks.points[i]
       const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
