@@ -15,6 +15,7 @@ import { applyPlanet, applyWorldLink, randomSeed } from '../world/planets'
 import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from './publicWorlds'
+import { exactPublicRoom } from '../../shared/publicRooms'
 
 export type StartSource = 'link' | 'resume' | 'fresh'
 
@@ -41,7 +42,9 @@ export function applyStartWorld(
   if (saved) source = 'resume'
   // A reload in a planet's public room: the clean address names no planet, the saved room does
   // (core/publicWorlds.ts). Its canonical world; the room's own world still comes with welcome.
-  const recipe = publicRecipeOf(saved?.room)
+  const asked = query.get('room') ?? ''
+  const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null
+  const recipe = publicRecipeOf(saved?.room ?? exact)
   if (recipe) applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
   // A link's explicit preview settings win even when its seed matches a saved session.
   if (saved && linkedPreviewValues) params.applySnapshot(linkedPreviewValues, 'preset')

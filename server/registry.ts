@@ -1,5 +1,7 @@
 import { cleanRecipeId, type RecipeId } from '../shared/recipes'
 import { publicPlanetIdentity } from '../shared/publicPlanetNames'
+import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
+import { worldName } from '../src/world/worldName'
 import type { PresenceSnapshot } from '../shared/presence'
 import { REJOIN_GRACE } from '../src/modes/params'
 import {
@@ -38,6 +40,7 @@ export const PRESENCE_REFRESH_MS = 30_000
 /** What a report means for the stored counts: write now, defer to refresh, or nothing. */
 export type Durability = 'save' | 'later' | 'none'
 export const PRESENCE_TTL_MS = 90_000
+const DIRECTORY_CACHE_MS = 5000
 export interface RegistryEntry {
   players: number
   at: number
@@ -189,7 +192,7 @@ export class RoomRegistry {
   }
 
   publicSummary(now: number, capacity: number): PublicRoomSummary {
-    if (this.directory && now - this.directory.generatedAt < PUBLIC_ROOM_TTL_MS) return this.directory
+    if (this.directory && now - this.directory.generatedAt < DIRECTORY_CACHE_MS) return this.directory
     const byRecipe: PublicRoomSummary['byRecipe'] = []
     for (const [recipeId, rooms] of this.publicEntries) {
       let total = 0
@@ -235,7 +238,8 @@ export class RoomRegistry {
         if (!row) continue
         if (search) {
           const identity = publicPlanetIdentity(recipe, index)
-          if (!identity || (!identity.name.toLowerCase().includes(search) && !identity.code.toLowerCase().includes(search))) continue
+          const name = identity?.name ?? worldName(canonicalNameSeed(recipe), canonicalSeed(recipe))
+          if (!name.toLowerCase().includes(search) && !identity?.code.toLowerCase().includes(search)) continue
           total++
           if (index <= after || rows.length > PUBLIC_ROOM_PAGE_SIZE) continue
         }

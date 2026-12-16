@@ -2,7 +2,7 @@ import { cleanRecipeId, type RecipeId } from './recipes'
 
 export const MAX_PUBLIC_ROOMS = 1024
 export const PUBLIC_ROOM_PAGE_SIZE = 24
-export const PUBLIC_ROOM_TTL_MS = 5000
+export const PUBLIC_ROOM_TTL_MS = 45_000
 
 export interface PublicRoomRow {
   room: string
