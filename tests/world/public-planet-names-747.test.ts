@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest'
+import { PUBLIC_PLANET_NAME_MAX_SLOT, publicPlanetIdentity } from '../../shared/publicPlanetNames'
+import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
+import { BIOME_NAMES, RECIPE_IDS } from '../../shared/recipes'
+import { worldName } from '../../src/world/worldName'
+
+describe('public overflow planet identity', () => {
+  it('gives every addressable overflow room a searchable, distinct name and code', () => {
+    expect(PUBLIC_PLANET_NAME_MAX_SLOT).toBeGreaterThanOrEqual(1024)
+    const names = new Set(BIOME_NAMES.map(name => name.toLowerCase()))
+    for (const recipe of RECIPE_IDS) {
+      names.add(worldName(canonicalNameSeed(recipe), canonicalSeed(recipe)).toLowerCase())
+    }
+    const anchors = names.size
+    const codes = new Set<string>()
+    const objectionable = /anal|anus|arse|ass|cunt|damn|dick|dildo|dyke|fag|fuck|nazi|piss|poop|porn|rape|scum|shit|slut|turd|twat/i
+    const badIdentities: string[] = []
+
+    for (const recipe of RECIPE_IDS) {
+      for (let slot = 2; slot <= PUBLIC_PLANET_NAME_MAX_SLOT; slot++) {
+        const display = publicPlanetIdentity(recipe, slot)
+        if (!display) {
+          badIdentities.push(`${recipe}#${slot} has no name`)
+          continue
+        }
+        const { name, code } = display
+        const key = name.toLowerCase()
+        if (names.has(key) || codes.has(code) || !/^[A-Z][a-z]{6,9}$/.test(name)
+          || !/^[A-Z]{2}[0-9A-Z]{1,3}$/.test(code) || objectionable.test(name)) {
+          badIdentities.push(`${recipe}#${slot}: ${name} (${code})`)
+        }
+        names.add(key)
+        codes.add(code)
+      }
+    }
+    const capacity = RECIPE_IDS.length * (PUBLIC_PLANET_NAME_MAX_SLOT - 1)
+    expect(badIdentities).toEqual([])
+    expect(names.size - anchors).toBe(capacity)
+    expect(codes.size).toBe(capacity)
+  })
+
+  it('keeps existing room labels stable regardless of lookup order', () => {
+    expect(publicPlanetIdentity('ares', 4096)).toEqual({ name: 'Nyrivoth', code: 'AR35S' })
+    expect(publicPlanetIdentity('volcanic', 2)).toEqual({ name: 'Dalilath', code: 'VO2' })
+    expect(publicPlanetIdentity('ares', 67)).toEqual({ name: 'Lanyalyor', code: 'AR1V' })
+    expect(publicPlanetIdentity('ares', 4096)).toEqual({ name: 'Nyrivoth', code: 'AR35S' })
+  })
+
+  it('leaves anchor names and invalid identities to the caller', () => {
+    for (const recipe of RECIPE_IDS) expect(publicPlanetIdentity(recipe, 1)).toBeNull()
+    for (const recipe of ['unknown', 'public-ares', 'ARES', '__proto__', 'constructor']) {
+      expect(publicPlanetIdentity(recipe, 2)).toBeNull()
+    }
+    for (const slot of [-1, 0, 2.5, Infinity, NaN, PUBLIC_PLANET_NAME_MAX_SLOT + 1]) {
+      expect(publicPlanetIdentity('ares', slot)).toBeNull()
+    }
+  })
+})
