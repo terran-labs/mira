@@ -104,6 +104,8 @@ export interface BungeeMovers {
 export interface BungeeHooks {
   /** Whale sharks and any other moving creature the hook may hold (#717). */
   movers?(): BungeeMovers | undefined
+  /** A specific moving anchor is required for this shot. A miss takes no other anchor. */
+  requiredMover?(): number | undefined
   /** Local visual surface only; never changes the anchor or spring force. */
   surface?: CordSurface
   /** World terrain, for springy flora grapple anchors and live tension bending. */
@@ -882,6 +884,8 @@ export class Bungee implements System {
     h.pos.copy(hit.point)
     // A whale shark (#717): tie to the animal itself, which carries on with its own course.
     const mover = this.hooks.movers?.()?.catch(hit.collider, h.pos) ?? null
+    const required = this.hooks.requiredMover?.()
+    if (required !== undefined && mover?.key !== required) { this.letGo('released'); return }
     if (mover) { this.tieToMover(c, mover, hit.normal); return }
     const victim = hit.handle !== null ? this.hooks.idOfBody(hit.handle) : null
     // A loose physics body that is not a vehicle anchors where it was touched, like ground.

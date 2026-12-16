@@ -90,3 +90,9 @@ export const whaleSharkTowPull = defineParam<number>({
 export const whaleSharkTowStiffness = defineParam<number>({
   ...W, id: 'water.whaleSharkTowStiffness', label: 'Whale shark tow: cord stiffness (rad/s)', default: 3, min: 0.5, max: 4, step: 0.05,
 })
+
+/** Room-wide frequency, shared with the room's parameter registry. */
+export const botsCreatureTrips = defineParam({
+  id: 'bots.creatureTrips', label: 'Bot creature trips per hour', group: 'Bots', scope: 'world',
+  default: 12, min: 0, max: 60, step: 1,
+})
