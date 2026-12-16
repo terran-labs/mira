@@ -123,6 +123,7 @@ function surfaceFact(recipe: PlanetRecipe): PlanetFact {
   const land = num(recipe, 'terrain.landShare', 0.5), sea = Math.round((1 - land) * 100)
   const dry = num(recipe, 'terrain.dry', 0) > 0, lava = num(recipe, 'world.seaKind', 1) === 0, frozen = recipe.values['world.seaFrozen'] === true
   if (dry) return { key: 'surface', label: 'Surface', value: 'Dust and craters', detail: `${Math.round(num(recipe, 'terrain.craters', 0) * 100)}% cratered` }
+  if (recipe.id === 'ares' && num(recipe, 'terrain.marsOceans', 0) > 0) return { key: 'surface', label: 'Surface', value: 'Dust, craters and small seas', detail: recipe.centre }
   if (lava) return { key: 'surface', label: 'Surface', value: `${sea}% lava sea`, detail: 'Molten at the shore' }
   if (frozen) return { key: 'surface', label: 'Surface', value: `${sea}% frozen sea`, detail: 'Thick enough to drive on' }
   return { key: 'surface', label: 'Surface', value: `${sea}% sea`, detail: recipe.centre }

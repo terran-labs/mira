@@ -119,6 +119,7 @@ import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
+import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
 import { cameraInWaterNode, liquidDaylight } from './daylight'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
@@ -1231,6 +1232,7 @@ export class AbyssalFauna {
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
+    if (hasMarsOceans({ look: this.lastLookIdx, marsOceans: terrainMarsOceans.value })) return false
     return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
   }
 
@@ -1246,7 +1248,8 @@ export class AbyssalFauna {
     if (this.sinceKey > 0) this.sinceKey -= Math.max(0, dt)
     // Minimal draws none; Low half. Above that the slider alone decides.
     const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]
-    const share = this.sinceKey > 0 ? 0 : Math.max(0, Math.min(2, waterAbyssalFauna.value)) * 0.6 * quality
+    const barrenSea = hasMarsOceans({ look: lookIdx, marsOceans: terrainMarsOceans.value })
+    const share = this.sinceKey > 0 || barrenSea ? 0 : Math.max(0, Math.min(2, waterAbyssalFauna.value)) * 0.6 * quality
     if (share <= 0 && this.field.jellyCount === 0 && this.field.mantaCount === 0) {
       if (this.jelliesWarmed) this.jellies.visible = false
       if (this.mantasWarmed) this.mantas.visible = false

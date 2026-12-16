@@ -18,6 +18,7 @@ import {
 import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
+import { hasMarsOceans } from '../../terrain/settings'
 import { buildSeabedLifeLayout } from '../../terrain/SeabedLife'
 import { isSeaCavern } from '../../terrain/caves/seaCaveLayout'
 import { lavaSurfaceAt } from '../../terrain/lava'
@@ -83,7 +84,7 @@ class Obstacles {
 export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSharkWorld {
   const size = data.size
   const sea = s.sea
-  const liquid = data.settings.dry <= 0 && s.seaKind === 1 && !s.frozen && Number.isFinite(sea)
+  const liquid = data.settings.dry <= 0 && !hasMarsOceans(data.settings) && s.seaKind === 1 && !s.frozen && Number.isFinite(sea)
   if (!liquid) return { seed: data.seed, size, sea, oceanDepthAt: () => 0, sites: [] }
   const sampler = new HeightSampler(data)
   const obstacles = new Obstacles(size)

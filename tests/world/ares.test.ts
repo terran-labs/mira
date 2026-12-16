@@ -1,8 +1,7 @@
 /**
  * Ares IV (issue 449), what must stay true:
  *
- *  - It is the tenth world, a dry one with 0.38 of the usual gravity, thin air and frost on its
- *    heights. A player who picks it gets that, not another planet's leftovers.
+ *  - It is the tenth world, with Badlands gravity, thin air and frost on its heights.
  *  - Its sunsets are blue and every other world's are as they were.
  *  - Two quick moonlets cross its sky.
  */
@@ -15,7 +14,7 @@ import { PLANET_LORE } from '../../src/world/planetFacts'
 import { LOOK_NAMES, PALETTES, paletteFor } from '../../src/world/terrain/palettes'
 import { applySkyPreset, SKY_PRESETS, SKY_PRESET_NAMES } from '../../src/world/sky/presets'
 import { currentSkyParams, skyBlueSunset } from '../../src/world/sky/skyParams'
-import { params } from '../../shared/params'
+import { params, worldGravity } from '../../shared/params'
 import { ICE_BLUE, blueShare, glowTint, luminance, twilightTint, type SkyParams } from '../../src/world/sky/skyMath'
 import { CAPTURED_MOONLETS, moonletCount } from '../../src/world/sky/ephemeris'
 import { BIOME_LOOKS } from '../../src/fx/post/looks'
@@ -47,13 +46,15 @@ describe('the tenth world', () => {
     expect(PLANET_LORE.ares.temperature).toEqual([-125, 20])
   })
 
-  it('has 0.38 of the usual gravity, thin air, barren ground, no cumulus clouds, and no open liquid', () => {
-    expect(Number(ares.values['world.gravity']) / 9.81).toBeCloseTo(0.38, 2)
+  it('uses Badlands gravity and has thin air, barren ground and no cumulus clouds', () => {
+    const badlandsGravity = planetById('badlands')?.values['world.gravity'] ?? worldGravity.def.default
+    expect(ares.values['world.gravity']).toBe(badlandsGravity)
     expect(ares.values['world.atmosphere']).toBeGreaterThan(0.2); expect(ares.values['world.atmosphere']).toBeLessThan(0.45)
-    expect(ares.values['terrain.dry']).toBe(1)
-    // The lava level sits far under the ground, as on the Moon: none shows.
-    expect(ares.values['world.lavaAltitude']).toBeLessThan(-40)
+    expect(ares.values['world.seaKind']).toBe(1)
+    expect(ares.values['terrain.dry']).toBe(0)
+    expect(ares.values['terrain.marsOceans']).toBe(1)
     expect(ares.values['terrain.treeCover']).toBe(0)
+    expect(ares.values['terrain.groundCover']).toBe(0)
     expect(ares.values['world.grottos']).toBe(0)
     expect(ares.values['weather.cloudCoverage']).toBe(0)
     // Thin Martian sky: zero puffy Earth cumulus or mid decks, only faint high ice wisps (#485).
