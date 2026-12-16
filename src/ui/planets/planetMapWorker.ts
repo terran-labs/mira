@@ -5,12 +5,18 @@
  */
 import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
-import { paintPlanetMap } from '../../world/planetMap'
+import { DESERT_STUDY_TERRAIN } from '../../core/desertStudy'
+import { paintCombinedDesertMap, paintPlanetMap } from '../../world/planetMap'
 
-interface Request { key: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue> }
+interface Request { key: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue>; terrainMode?: typeof DESERT_STUDY_TERRAIN }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: unknown, transfer: Transferable[]): void }
 scope.onmessage = event => {
-  const { key, id, seed, width, height, overrides } = event.data
-  const map = paintPlanetMap(id, seed, width, height, overrides)
+  const { key, id, seed, width, height, overrides, terrainMode } = event.data
+  if (terrainMode !== undefined && (!import.meta.env.DEV || terrainMode !== DESERT_STUDY_TERRAIN)) {
+    throw new Error('The requested map mode is unavailable.')
+  }
+  const map = import.meta.env.DEV && terrainMode === DESERT_STUDY_TERRAIN
+    ? paintCombinedDesertMap(seed, width, height)
+    : paintPlanetMap(id, seed, width, height, overrides)
   scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data }, [map.data.buffer])
 }

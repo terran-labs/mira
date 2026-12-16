@@ -94,6 +94,7 @@ import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
+import { DESERT_STUDY_GLOBE, DESERT_STUDY_RECIPE, DESERT_STUDY_TERRAIN, type DesertStudy } from '../core/desertStudy'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
 import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
@@ -313,7 +314,7 @@ export class Shell implements System {
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
-  private readonly twins = lobbyTwinsEnabled()
+  private readonly twins: boolean
   private twinChooser?: HTMLDialogElement
   private twinChooserWorld?: string
   private twinChooserOpener?: HTMLElement
@@ -481,7 +482,8 @@ export class Shell implements System {
     speed: 0, speedScale: 1, heightScale: 1, altitude: 0, thrust: undefined, thrustHeld: undefined, heading: 0, world: '', hour: 0,
   }
 
-  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
+  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null, private readonly desertStudy?: DesertStudy | null) {
+    this.twins = !desertStudy && lobbyTwinsEnabled()
     game.onCoveredClimb = (level, job) => this.showCoveredClimb(level, job)
     this.previousSuspended = game.input.suspended; game.input.suspended = true
     this.element.className = 'mira-shell exploration-ui'
@@ -1083,12 +1085,18 @@ export class Shell implements System {
       nearInput: this.element.querySelector<HTMLInputElement>('#bots-near')!,
     }
     this.startGalaxy()
-    this.mountSavedWorlds()
-    window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
+    if (!desertStudy) {
+      this.mountSavedWorlds()
+      window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
+    } else {
+      for (const control of this.element.querySelectorAll<HTMLElement>('label[for="shell-room"], .shell-invite, .rail-invite')) control.hidden = true
+      this.roomInput.hidden = true
+      this.roomInput.disabled = true
+    }
     const unsubscribeWorld = params.onChange(id => { if (params.get(id)?.def.scope === 'world') { this.worldDirty = true; this.refreshCustomPlanet() } })
     signal.addEventListener('abort', unsubscribeWorld)
     // Saved as it is typed, so a reload before Play keeps it (an empty field saves nothing).
-    this.nameInput.addEventListener('input', () => { this.nameSource = 'typed'; savePlayerName(this.nameInput.value, 'typed') }, { signal })
+    this.nameInput.addEventListener('input', () => { this.nameSource = 'typed'; if (!this.desertStudy) savePlayerName(this.nameInput.value, 'typed') }, { signal })
     // The public room is an empty field (placeholder "Public room"), never its internal name.
     const entryRoom = roomFromQuery(new URL(location.href).searchParams)
     this.roomInput.value = isDefaultRoom(entryRoom) ? '' : entryRoom
@@ -1108,7 +1116,7 @@ export class Shell implements System {
     this.element.querySelector('#world-seed')!.setAttribute('value', String(worldSeed.value))
     this.element.querySelector('#world-seed')!.addEventListener('input', event => { (event.target as HTMLInputElement).dataset.dirty = 'true' }, { signal })
     this.element.querySelector('#new-world')!.addEventListener('click', () => {
-      if (!canEditWorld()) return
+      if (this.desertStudy || !canEditWorld()) return
       const input = this.element.querySelector<HTMLInputElement>('#world-seed')!
       const seed = Number(input.value)
       if (!Number.isInteger(seed) || seed < 1 || seed > 999999) { this.toast('Choose a seed from 1 to 999999.'); return }
@@ -1126,7 +1134,7 @@ export class Shell implements System {
     let resetArmed: ReturnType<typeof setTimeout> | undefined
     const disarm = () => { clearTimeout(resetArmed); resetArmed = undefined; reset.textContent = 'Reset world to defaults'; reset.classList.remove('is-confirming') }
     reset.addEventListener('click', () => {
-      if (!canEditWorld()) return
+      if (this.desertStudy || !canEditWorld()) return
       if (!resetArmed) {
         reset.textContent = hostControls() ? 'Press again to reset for everyone' : 'Press again to reset this world'
         reset.classList.add('is-confirming'); resetArmed = setTimeout(disarm, 4000); return
@@ -1186,6 +1194,7 @@ export class Shell implements System {
     this.updateInvite()
   }
   private updateInvite(): void {
+    if (this.desertStudy) return
     const room = this.inviteRoom(), world = encodeWorld()
     const url = this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world)
     this.invite.update(url, room, this.playerCount, createdPublicRoom(room) ? currentWorldName() : undefined)
@@ -1195,6 +1204,7 @@ export class Shell implements System {
     return (actual && publicRoomAddress(actual)) || net?.room || this.room
   }
   openJoin(): void {
+    if (this.desertStudy) return
     this.stopAttract()
     if (this.inviteOpen || this.aboutOpen) return
     this.inviteFromGame = this.started && !this.menuVisible
@@ -1381,7 +1391,7 @@ export class Shell implements System {
     const name = cleanPlayerName(raw)
     if (!name || name === this.playerName) return
     this.nameInput.value = name; this.nameSource = 'typed'
-    savePlayerName(name, 'typed')
+    if (!this.desertStudy) savePlayerName(name, 'typed')
     this.lobbySettings.setPlayerName(name)
     this.inspector.setPlayerName(name)
     this.onRename?.(name)
@@ -1548,7 +1558,7 @@ export class Shell implements System {
     const nextConfigs = { ...(this.choice.vehicleConfigs ?? {}) }
     if (config > 0) nextConfigs[kind] = config; else delete nextConfigs[kind]
     const savedConfigs = Object.keys(nextConfigs).length ? nextConfigs : undefined
-    saveVehicleChoice({ ...this.choice, vehicleKind: kind, ...(savedConfigs ? { vehicleConfigs: savedConfigs } : { vehicleConfigs: undefined }) })
+    if (!this.desertStudy) saveVehicleChoice({ ...this.choice, vehicleKind: kind, ...(savedConfigs ? { vehicleConfigs: savedConfigs } : { vehicleConfigs: undefined }) })
     if (this.vehicleSwap) {
       try {
         const next = config ? this.vehicleSwap(kind, config) : this.vehicleSwap(kind)
@@ -1578,6 +1588,10 @@ export class Shell implements System {
         }
       } catch (error) { console.warn('Vehicle swap failed; reloading instead', error) }
     }
+    if (this.desertStudy) {
+      this.toast('The study could not switch vehicles.')
+      return
+    }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
     const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
     if (typeof window !== 'undefined') window.addEventListener('pagehide', forget)
@@ -1600,6 +1614,7 @@ export class Shell implements System {
   setLoadingMessages(messages: string[]): void { bootLoading?.setMessages(messages) }
   setParamPanel(panel: ParamPanel): void { this.paramPanel = panel }
   showPanel(id: string): void {
+    if (this.desertStudy && id === 'advanced') return
     if(id!==this.panels.active)this.audio.cue('click')
     this.lastActivity = performance.now()
     if (id !== 'index') this.galaxyFor(id)
@@ -1639,6 +1654,10 @@ export class Shell implements System {
   deferEntry?: (enter: () => void) => boolean
 
   play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
+    if (this.desertStudy) {
+      galaxyId = DESERT_STUDY_GLOBE
+      descend = false
+    }
     if (this.dropping) return
     this.stopAttract()
     if (this.started) {
@@ -1671,7 +1690,7 @@ export class Shell implements System {
     // Play has begun: from here the cursor request made at the entering gesture (if any) is
     // judged like any other.
     this.enteringByGesture = false
-    if (this.nameSource !== 'link') savePlayerName(this.playerName, this.nameSource)
+    if (!this.desertStudy && this.nameSource !== 'link') savePlayerName(this.playerName, this.nameSource)
     this.started = true; this.worldDirty = true; this.nameInput.disabled = true; this.roomInput.disabled = true
     this.element.querySelector<HTMLButtonElement>('.shell-play')!.textContent = 'Return to Game ›'
     const linkedEntry = this.element.querySelector<HTMLButtonElement>('.galaxy-linked-entry')
@@ -1690,6 +1709,10 @@ export class Shell implements System {
    * Begin a drop after Enter World. Returns true when an entry starts or is refused.
    */
   private tapWorld(galaxyId: string): boolean {
+    if (this.desertStudy) {
+      if (galaxyId === DESERT_STUDY_GLOBE) this.play()
+      return true
+    }
     const id = galaxyId.split('~')[0], current = currentPlanet().id
     if (this.dropping) return true
     if (id === 'custom') return false
@@ -1714,6 +1737,10 @@ export class Shell implements System {
     return true
   }
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
+    if (this.desertStudy) {
+      this.tapWorld(galaxyId)
+      return
+    }
     if (this.dropping) return
     const id = galaxyId.split('~')[0]
     const changed = id !== currentPlanet().id
@@ -2334,7 +2361,7 @@ export class Shell implements System {
     this.onTint?.(this.bodyColor, this.accentColor, false, this.trimColor)
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
-    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true, this.trimColor) }, 200)
+    this.tintTimer = setTimeout(() => { if (!this.desertStudy) saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true, this.trimColor) }, 200)
   }
   /**
    * A new pleasing pair (src/vehicles/tints.ts). The vehicle, swatches and header dots ease to
@@ -2348,7 +2375,7 @@ export class Shell implements System {
     this.tintTransition.set({ body: pair.body, accent: pair.accent })
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
-    saveVehicleChoice(this.choice)
+    if (!this.desertStudy) saveVehicleChoice(this.choice)
     this.onTint?.(pair.body, pair.accent, true, this.trimColor)
     this.audio.cue('click')
   }
@@ -2364,7 +2391,7 @@ export class Shell implements System {
       : (() => { const pair = { body: body.toLowerCase(), accent: accent.toLowerCase(), trim: t }; setTintFor(this.choice, pair); return pair })()
     this.tintTransition.jump({ body: next.body, accent: next.accent })
     clearTimeout(this.tintTimer)
-    saveVehicleChoice(this.choice)
+    if (!this.desertStudy) saveVehicleChoice(this.choice)
     // Paint the live 3D vehicle immediately before announcing the settled profile to the room (#502).
     this.onTint?.(next.body, next.accent, false, next.trim)
     this.onTint?.(next.body, next.accent, true, next.trim)
@@ -2893,6 +2920,7 @@ export class Shell implements System {
     this.toastStack.show(text, { ...options, nodes: markedText(text, this.roster()) })
   }
   private async copyInvite(): Promise<void> {
+    if (this.desertStudy) return
     const room = this.inviteRoom(), world = encodeWorld()
     const url = new URL(this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world))
     try { await navigator.clipboard.writeText(url.href); this.toast('Invite link copied.'); this.invite.element.querySelector('.join-copy')!.textContent = 'Copied' }
@@ -2950,6 +2978,10 @@ export class Shell implements System {
   private savedMoons?: SavedMoons
   private savedList?: HTMLElement
   private saveWorld(): void {
+    if (this.desertStudy) {
+      this.inspector.setStatus('This offline study does not use saved worlds.')
+      return
+    }
     try {
       const result = this.savedWorlds.save(params.snapshot('world'))
       this.refreshSavedWorlds()
@@ -3074,7 +3106,7 @@ export class Shell implements System {
     this.abort.signal.addEventListener('abort', stop, { once: true })
   }
   private lobbyPresenceVisible(): boolean {
-    return this.menuVisible && !this.attracting && !this.inviteOpen && !this.dropping
+    return !this.desertStudy && this.menuVisible && !this.attracting && !this.inviteOpen && !this.dropping
   }
 
   private biomeBanner?: BiomeBanner
@@ -3082,6 +3114,7 @@ export class Shell implements System {
   private readonly inertForBiome = new Set<HTMLElement>()
 
   private get isPublicSession(): boolean {
+    if (this.desertStudy) return false
     const room = this.sessionNet()?.room ?? this.room
     return isDefaultRoom(room) || exactPublicRoom(room) !== null
   }
@@ -3420,10 +3453,21 @@ export class Shell implements System {
     // (core/publicWorlds.ts), so what the lobby shows is where a tap lands. The planet the player
     // is on in a private room (a parallel universe, a named room) shows that room's own world.
     const ownWorld = (recipe: string) => recipe === current && !isDefaultRoom(this.room)
-    const worlds: GalaxyWorld[] = recipes.map(({ recipe, copy }, i) => ({ id: copy ? `${recipe.id}~${copy}` : recipe.id, recipe: recipe.id, label: copy ? `${recipe.label} ${copy + 1}` : recipe.label, land: recipe.swatch[0], sea: recipe.swatch[1], glow: recipe.values['world.seaKind'] === 0, seed: copy ? randomSeed() : ownWorld(recipe.id) ? worldSeed.value : canonicalSeed(recipe.id), nameSeed: copy ? randomNameSeed() : ownWorld(recipe.id) ? worldNameSeed.value : canonicalNameSeed(recipe.id) }))
+    const studyRecipe = planetById(DESERT_STUDY_RECIPE)
+    if (this.desertStudy && !studyRecipe) throw new Error('The Desert study base recipe is unavailable.')
+    const worlds: GalaxyWorld[] = this.desertStudy && studyRecipe ? [{
+      id: DESERT_STUDY_GLOBE,
+      recipe: studyRecipe.id,
+      label: 'Desert study',
+      land: studyRecipe.swatch[0],
+      sea: studyRecipe.swatch[1],
+      glow: false,
+      seed: this.desertStudy.seed,
+      terrainMode: DESERT_STUDY_TERRAIN,
+    }] : recipes.map(({ recipe, copy }, i) => ({ id: copy ? `${recipe.id}~${copy}` : recipe.id, recipe: recipe.id, label: copy ? `${recipe.label} ${copy + 1}` : recipe.label, land: recipe.swatch[0], sea: recipe.swatch[1], glow: recipe.values['world.seaKind'] === 0, seed: copy ? randomSeed() : ownWorld(recipe.id) ? worldSeed.value : canonicalSeed(recipe.id), nameSeed: copy ? randomNameSeed() : ownWorld(recipe.id) ? worldNameSeed.value : canonicalNameSeed(recipe.id) }))
     // The custom planet is a world still forming: tap it to shape it with the sliders.
     // Hidden for now (see OFFER_CUSTOM_PLANET): the lobby offers planets only.
-    if (OFFER_CUSTOM_PLANET) worlds.push({ id: 'custom', label: 'Custom', land: 0x31507a, sea: 0x0a1630, glow: false, seed: 7, forming: true })
+    if (!this.desertStudy && OFFER_CUSTOM_PLANET) worlds.push({ id: 'custom', label: 'Custom', land: 0x31507a, sea: 0x0a1630, glow: false, seed: 7, forming: true })
     const chips = this.galaxyChips, keys = this.galaxyWorldKeys
     const ring = document.createElement('span')
     ring.className = 'galaxy-world-focus-ring'
@@ -4383,6 +4427,7 @@ export class Shell implements System {
     return true
   }
   private async enterSun(opener?: HTMLButtonElement, entry?: URL): Promise<void> {
+    if (this.desertStudy) return
     const galaxy = this.galaxy
     if (!sunPortal.value || (!entry && !galaxy?.live) || this.creationOpen || this.transitioning ||
       !this.menuVisible || this.overlay.inert || (!entry && !this.element.classList.contains('galaxy-open')) ||
@@ -5287,7 +5332,7 @@ export class Shell implements System {
       this.lastLobbyLocalMin = localMin
       setLiveText(dom.skyLocalValue, `${lh < 10 ? '0' : ''}${lh}:${lm < 10 ? '0' : ''}${lm}`)
     }
-    const editable = canEditWorld(), connection = hostControls()
+    const editable = !this.desertStudy && canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
     // A guest who came by an invite link is shown that world and no other until they are in
@@ -5352,9 +5397,9 @@ export interface EngineGate {
  * or shows the connection message after persistent failure, with Try again now. Nothing is lost
  * and the page never needs a reload.
  */
-export function createLobby(game: Game, gate: EngineGate, entryName?: string | null): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
+export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, desertStudy?: DesertStudy | null): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
   const audio = new GameAudio(game.camera)
-  const shell = new Shell(game, audio, entryName)
+  const shell = new Shell(game, audio, entryName, desertStudy)
   const stack = shell.bottomStack
   const line = document.createElement('div')
   line.className = 'entry-warm-progress entry-wait liquid-glass'

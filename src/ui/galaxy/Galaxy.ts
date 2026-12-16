@@ -48,6 +48,7 @@ import { lobbyResonantOrbits } from '../../../shared/previewParams'
 import { resonantOrbit, resonantTurns, spreadPhases } from './resonance'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
+import type { DESERT_STUDY_TERRAIN } from '../../core/desertStudy'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, type LobbyQualityPolicy } from './lobbyQuality'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -73,6 +74,7 @@ export interface GalaxyWorld {
   /** Sanitized registry snapshot for the live Custom map. */
   overrides?: Record<string, ParamValue>
   mapVariant?: string
+  terrainMode?: typeof DESERT_STUDY_TERRAIN
 }
 /** The painter wraps two tiles around the equator; the landed sky uses its own
  * longitude and latitude mapping. Rotate the painted map so both frames agree at
@@ -1951,7 +1953,7 @@ export class Galaxy {
   private target2: WebGLTexture | null = null
   private close: WebGLTexture | null = null
   private worker: Worker | null = null
-  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue> }[] = []
+  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue>; terrainMode?: GalaxyWorld['terrainMode'] }[] = []
   private painting = false
   private frame = 0
   private last = 0
@@ -2082,7 +2084,10 @@ export class Galaxy {
   /** Worlds whose painted maps have arrived. */
   get painted(): number { return this.options.worlds.filter(world => this.maps.has(this.mapKey(world, SMALL))).length }
 
-  private mapKey(world: GalaxyWorld, size: readonly [number, number]): string { return `${world.id}:${world.recipe ?? world.id}:${world.seed}:${world.mapVariant ?? ''}:${size[0]}` }
+  private mapKey(world: GalaxyWorld, size: readonly [number, number]): string {
+    const variant = world.terrainMode ? `terrain:${world.terrainMode}` : world.mapVariant ?? ''
+    return `${world.id}:${world.recipe ?? world.id}:${world.seed}:${variant}:${size[0]}`
+  }
   /** Snapshot values have already passed the parameter registry's sanitizers. */
   updateCustom(recipe: string, seed: number, values: Record<string, ParamValue>): void {
     const world = this.options.worlds.find(w => w.id === 'custom')
@@ -2555,7 +2560,7 @@ export class Galaxy {
   private request(world: GalaxyWorld, size: readonly [number, number], first = false): void {
     const key = this.mapKey(world, size)
     if (this.maps.has(key) || this.queue.some(job => job.key === key)) return
-    const job = { key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides }
+    const job = { key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, terrainMode: world.terrainMode }
     if (first) this.queue.unshift(job); else this.queue.push(job)
     this.next()
   }

@@ -18,6 +18,7 @@ import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
+import { DESERT_STUDY_RECIPE, readDesertStudy } from './core/desertStudy'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
 import { lobbyTwinsEnabled } from './core/twinPreview'
@@ -91,13 +92,31 @@ import { sessionStore } from './core/safeStorage'
 import { consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 
 async function main(): Promise<void> {
-  const showUpdates = consumeUpdateReload()
+  const entry = new URL(location.href)
+  let desertStudy: ReturnType<typeof readDesertStudy>
+  try {
+    desertStudy = readDesertStudy(entry, {
+      dev: import.meta.env.DEV,
+      secure: window.isSecureContext,
+      origin: import.meta.env.VITE_MIRA_DESERT_STUDY_ORIGIN,
+    })
+  } catch (error) {
+    showStartFailure({
+      kind: 'failed',
+      text: error instanceof Error ? error.message : 'The Desert study could not open.',
+      steps: [],
+      reload: false,
+      details: '',
+    })
+    return
+  }
+  const query = entry.searchParams
+  const showUpdates = !desertStudy && consumeUpdateReload()
   initializeFrozenResources(location.href)
-  pwaInstall.init()
+  if (!desertStudy) pwaInstall.init()
   restoreHeadlightPreferences()
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
-  const query = new URLSearchParams(location.search)
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -111,7 +130,7 @@ async function main(): Promise<void> {
   let publicWorld: PublicWorldPreset | undefined
   // A creator's first hello admits the world. Its sealed seed pair is already in the play URL.
   // Other exact links can be bare, stale, or edited. Ask the directory for the pinned pair.
-  if (createdPublicRoom(room) && !publicWorldClaim(room)) {
+  if (!desertStudy && createdPublicRoom(room) && !publicWorldClaim(room)) {
     try {
       publicWorld = await lookupPublicWorld(room)
     } catch (error) {
@@ -132,15 +151,20 @@ async function main(): Promise<void> {
       return
     }
   }
-  const { saved } = applyStartWorld(query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null,
-    navigator.webdriver ? () => 1 : randomSeed, publicWorld)
+  if (desertStudy) applyPlanet(DESERT_STUDY_RECIPE, desertStudy.seed, { source: 'preset' })
+  const saved = desertStudy ? null : applyStartWorld(
+    query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null,
+    navigator.webdriver ? () => 1 : randomSeed, publicWorld,
+  ).saved
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
   // page, posted to our own server only.
-  installCrashReporting()
-  physicsLoadEvents.retry = (attempt) => reportEvent('physics_retry', attempt)
-  physicsLoadEvents.failed = (error) => { reportEvent('physics_fail'); reportCrash('physics_wasm', new Error(error)) }
+  if (!desertStudy) {
+    installCrashReporting()
+    physicsLoadEvents.retry = (attempt) => reportEvent('physics_retry', attempt)
+    physicsLoadEvents.failed = (error) => { reportEvent('physics_fail'); reportCrash('physics_wasm', new Error(error)) }
+  }
   // A full room sends the player to a parallel universe of the world they were entering, and the
   // Players & session card offers one (ui/parallelUniverse.ts). Read at start: why this page is here.
   const navigateToUniverse = (url: URL, move?: Parameters<typeof moveVeilLine>[0]) => {
@@ -158,11 +182,11 @@ async function main(): Promise<void> {
     notice: (text, actions) => shell.showRoomNotice(text, actions),
     setUniverse: state => shell.setUniverse(state),
     copyLink: () => shell.copyRoomLink(),
-  })
+  }, desertStudy ? null : undefined)
   // Opened by a move: the veil stays up, saying why, until the game is on screen. Never the lobby between.
   // Also when the veil's inline script set the hold from a note this script now finds too old:
   // a ready game must never stay behind the veil (index.html owns the hold as well).
-  if (universes.arrived || document.documentElement.hasAttribute('data-room-move')) holdVeil(universes.arrived ? moveVeilLine(universes.arrived) : null, () => gameOnScreen())
+  if (!desertStudy && (universes.arrived || document.documentElement.hasAttribute('data-room-move'))) holdVeil(universes.arrived ? moveVeilLine(universes.arrived) : null, () => gameOnScreen())
   // The physics engine (a 3 MB WebAssembly file, its download started by index.html) is needed
   // only to enter a world. It is retried in place if it fails (physicsGate.ts + physicsWasm.ts),
   // and the lobby is built first, so it is drawn and usable while the engine, the renderer and
@@ -189,12 +213,14 @@ async function main(): Promise<void> {
   // and reads the material when it is built.
   const mode = query.get('glass')
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
-  const lobby = createLobby(game, physics, query.get('name'))
+  const lobby = createLobby(game, physics, query.get('name'), desertStudy)
   const { shell, audio } = lobby
-  const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
-  shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
-  if (lobbyTwinsEnabled()) {
-    shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
+  const forgeVisit = !desertStudy && query.has('forge') && shell.openForgeLink(lobbyAddress)
+  if (!desertStudy) {
+    shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
+    if (lobbyTwinsEnabled()) {
+      shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
+    }
   }
   // What exists in the lobby, for checks; replaced by the full set once the world is built.
   Object.assign(window, { mira: { planets, game, params, shell, audio, physics } })
@@ -274,7 +300,7 @@ async function main(): Promise<void> {
     {
       const onLost = game.renderer.onDeviceLost
       game.renderer.onDeviceLost = (info) => {
-        reportCrash('device_lost', new Error(`${info?.api ?? ''} device lost: ${info?.reason ?? ''} ${info?.message ?? ''}`.trim()))
+        if (!desertStudy) reportCrash('device_lost', new Error(`${info?.api ?? ''} device lost: ${info?.reason ?? ''} ${info?.message ?? ''}`.trim()))
         onLost.call(game.renderer, info)
       }
     }
@@ -284,7 +310,7 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
-    terrain = createTerrain(game, worldSeed.value)
+    terrain = createTerrain(game, worldSeed.value, desertStudy)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')
@@ -600,6 +626,11 @@ async function main(): Promise<void> {
   let shareTo: ((on: boolean) => void) | null = null
   let sessionResume: ResumeSession | undefined
   const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
+    if (desertStudy) {
+      slot.current.name = shell.playerName
+      slot.current.setColors?.(shell.bodyColor, shell.accentColor, shell.trimColor)
+      return
+    }
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
@@ -811,7 +842,7 @@ async function main(): Promise<void> {
     }), 'Session resume')
   }
   let preparedArrival = false
-  shell.onLeaveWorld = () => {
+  if (!desertStudy) shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
   }
   shell.onPrepareWorldArrival = () => {
@@ -825,7 +856,7 @@ async function main(): Promise<void> {
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
   shell.onPlay = join
-  shell.onPreconnect = (galaxyId: string) => {
+  if (!desertStudy) shell.onPreconnect = (galaxyId: string) => {
     if (joined) return
     const player = slot.current
     // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
@@ -837,8 +868,8 @@ async function main(): Promise<void> {
     const target = joinRoom(asked, planetId)
     preconnectRoom(target.room)
   }
-  shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
+  if (!desertStudy) shell.onCancelPreconnect = () => { closePreconnectedSocket() }
+  if (!desertStudy) shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
     if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
     const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
     if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
@@ -905,7 +936,7 @@ async function main(): Promise<void> {
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
-  shell.setLobbyAddress(lobbyAddress)
+  if (!desertStudy) shell.setLobbyAddress(lobbyAddress)
   game.start()
   if (showUpdates && !forgeVisit) openUpdatesWhenReady(shell)
 }
