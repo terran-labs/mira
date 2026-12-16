@@ -1430,7 +1430,6 @@ export class AlienSkyMesh extends Mesh {
       includeIceHalo: boolean,
       includeLegacyIceHalo: boolean,
       leanMilkyWay: boolean,
-      mobileDome: boolean,
     ) => Fn(() => {
       const hasLavaMedia = (skyLiquidMode & 1) !== 0
       const hasWaterMedia = (skyLiquidMode & 2) !== 0
@@ -1734,8 +1733,9 @@ export class AlienSkyMesh extends Mesh {
       })
 
       // Bracket just the stars, moons, planets and their aureoles. Keep the Sun's own
-      // extinction and the later aurora out of the correction.
-      const beforeBodies = mobileDome ? vec3(texColor).toVar() : null
+      // extinction and the later aurora out of the correction. Every profile draws the dome
+      // when the volume is off (desktop Minimal to Medium, phone up to High), so all take it (#742).
+      const beforeBodies = vec3(texColor).toVar()
       // Stars: one candidate per cell of a 3D grid over the view direction. Sinless hash so
       // every GPU agrees; the cell jitter hides the grid. Extinction dims them at the horizon.
       const stars = this.starBrightness as N
@@ -1868,7 +1868,7 @@ export class AlienSkyMesh extends Mesh {
         })
       })
 
-      const celestial = beforeBodies === null ? null : texColor.sub(beforeBodies).toVar()
+      const celestial = texColor.sub(beforeBodies).toVar()
       // Collapse aurora, comet, meteors, clouds, and horizon haze behind one outer skyNeed guard
       // (none use implicit derivatives) so underwater pixels outside Snell's window skip all of them at once.
       If(skyNeed, () => {
@@ -2368,8 +2368,6 @@ export class AlienSkyMesh extends Mesh {
         includeIceHalo,
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
-        // Auto can retain the full sky shader when it switches back to dome clouds.
-        mobileDome: profile === 'mobile',
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2387,7 +2385,6 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeIceHalo ? (1 << 17) : 0)
       | (f.includeLegacyIceHalo ? (1 << 18) : 0)
       | (f.leanMilkyWay ? (1 << 19) : 0)
-      | (f.mobileDome ? (1 << 20) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -2396,7 +2393,7 @@ export class AlienSkyMesh extends Mesh {
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.mobileDome,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay,
         )
         skyColorCache.set(key, cached)
       }
