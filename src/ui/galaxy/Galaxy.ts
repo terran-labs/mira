@@ -159,9 +159,9 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
 
 /** Fit the orbit band below the midpoint wordmark and above the banner. Extents are CSS pixels at unit scale. */
 export function lobbyBannerFrame(
-  frame: Vec, width: number, height: number, top: number, bannerTop: number | undefined,
+  frame: Readonly<Vec>, width: number, height: number, top: number, bannerTop: number | undefined,
   sunSlope: number, above: number, below: number, markHalf: number,
-): Vec {
+): Readonly<Vec> {
   if (bannerTop === undefined || width > 650 || height <= width) return frame
   const pad = 6
   const bottom = bannerTop - pad
@@ -2407,7 +2407,7 @@ export class Galaxy {
     const fitBanner = !behindVeil && !this.editing && this.chosen < 0 && !this.flight && !this.diving &&
       bannerTop !== undefined && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
     const portrait = fitBanner ? this.frameForBanner(frame, places, view, usableTop, bannerTop) : frame
-    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : portrait
+    const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : portrait
     const framingMoves = !behindVeil && !this.reduced.matches && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
     this.framing = this.framing.map((v, i) => framingMoves ? mix(v, frameGoal[i], perFrame(0.18, elapsed)) : frameGoal[i]) as Vec
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
@@ -2809,7 +2809,7 @@ export class Galaxy {
   /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */
   private markStart: number | null = null
   private markMode = 0
-  private frameForBanner(frame: Vec, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, top: number, bannerTop: number): Vec {
+  private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, top: number, bannerTop: number): Readonly<Vec> {
     const sunSlope = -dot(view.eye, view.up) / (Math.max(0.001, -dot(view.eye, view.forward)) * view.tan)
     const [above, below] = lobbyOrbitVerticalExtent(places, view, Math.min(this.hostWidth, this.hostHeight) / 2)
     const markHalf = (this.options.logo?.()?.box.height ?? 0) / 2
