@@ -7,6 +7,7 @@
  *  - crisp sci-fi composite roads (zero painted stripes) and parallel wheel tracks (zero grid diamonds)
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
+import { DESERT_SAND, DESERT_TURN, desertErgMask, type DesertProvinces } from './desertProvinces'
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
@@ -573,6 +574,7 @@ export interface TerrainMaterial {
   readonly roadField: RoadField
   readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
+  setDesertProvinces(field: DesertProvinces | undefined): void
   setSummit(height: number): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
@@ -853,7 +855,7 @@ fn terrainWettedRoughF16(rIn: f32, midIn: f32, shoreWetIn: f32) -> f32 {
 }
 `)
 
-export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
+export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField, withCombinedDesert = false): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
   const sea = uniform(0)
@@ -873,6 +875,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })
   const uWorldSize = uniform(2048)
   const uInvWorldSize = uniform(1 / 2048)
+  const desert = withCombinedDesert ? { active: uniform(0), phase: uniform(0), shieldZ: uniform(0), shieldEdge: uniform(0) } : undefined
+  const ergAt = (at: GroundNode): GroundNode => {
+    if (!desert) return float(0)
+    const angularScale = uInvWorldSize.mul(DESERT_TURN)
+    return desertErgMask<GroundNode>({
+      add: (a, b) => a.add(b), scale: (a, value) => a.mul(value), sin, cos,
+      smooth: smoothstep, mul: (a, b) => a.mul(b), constant: float,
+    }, at.x.mul(angularScale), at.z.sub(desert.shieldZ).mul(angularScale),
+    desert.phase, desert.shieldEdge).mul(desert.active)
+  }
   const uPadCount = uniform(0)
   const padUniforms = Array.from({ length: MAX_PADS }, () => uniform(new THREE.Vector2(1e6, 1e6)))
 
@@ -2557,6 +2569,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
         })
       }
+      if (desert) {
+        const sand = mix(color(DESERT_SAND.dark), color(DESERT_SAND.light), mid.mul(0.22).add(0.58).clamp())
+        const mask = ergAt(p).mul(float(1).sub(paved)).mul(float(1).sub(curSnow))
+        out.assign(mix(out, sand, mask))
+      }
       if (withWetShore) {
         If(shoreWet.greaterThan(0.001), () => {
           out.assign(Fn((_: unknown[], builder: GroundNode) => {
@@ -3264,6 +3281,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   return {
     material, roadField,
     get coverShade() { return coverShade },
+    setDesertProvinces(field) {
+      if (!desert) return
+      desert.active.value = field ? 1 : 0
+      if (!field) return
+      desert.phase.value = field.phase
+      desert.shieldZ.value = field.shieldZ
+      desert.shieldEdge.value = field.shieldEdge
+    },
     setSummit(height) {
       summit.value = Math.max(20, height)
     },

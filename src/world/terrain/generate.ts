@@ -42,6 +42,7 @@ import { graniteBench } from './alpineGranite'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
+import { DESERT_PROTOTYPE, desertDuneHeight, desertErgAt, desertProvinces, type DesertProvinces } from './desertProvinces'
 
 /** Tile sides in metres for the old planet sizes 0 (small), 1 (medium) and 2 (large); see tileSize. */
 export const PLANET_SIZES = [1024, 2048, 4096] as const
@@ -267,6 +268,7 @@ function field(a: Float32Array): number {
 }
 
 export interface TerrainLayout {
+  desert?: DesertProvinces
   massif: number
   half: number
   volcano: Volcano
@@ -437,6 +439,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
     spillway: null,
     windX, windZ, fields, seeds,
   }
+  if (s.combinedDesert === 1) L.desert = desertProvinces(seed, north, R, size)
   L.peaks = placePeaks(seed, Math.round(s.landforms), size, s.look, s.mesaHeight, {
     // Clear of the central mountain, its ring road, and the massif-free band round it.
     centre: R * (1 + volcano.gentleStretch) * FOOT_RING + 60,
@@ -1127,6 +1130,8 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   const S = L.seeds
   const v = L.volcano
   const worldSize = ctx ? ctx.worldSize : L.half * 2
+  const desert = L.desert
+  const erg = desert ? desertErgAt(x, z, worldSize, desert) : 0
   const localZ = ctx ? ctx.localZ : wrapDelta(z, v.z, worldSize)
   const r = Math.sqrt(x * x + (ctx ? ctx.localZ2 : localZ * localZ))
   const inv = r > 1e-6 ? 1 / r : 0
@@ -1154,13 +1159,18 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   }
   const land = smoothstep(1.0, 0.7, rr)
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
+  // Keep the deepest Martian impact basins insulated from dune deposition.
+  const duneGround = erg > 0 ? smoothstep(DESERT_PROTOTYPE.sea + 5, -35, h) : 0
+  const exposedCrater = erg > 0 ? 1 - erg * smoothstep(DESERT_PROTOTYPE.sea + 5, -42, h) : 1
+  const duneRelief = desert && duneGround > 0 ? desertDuneHeight(x, z, worldSize, desert) * erg * duneGround : 0
   if (rr > 1.16) {
     shapeVolcanic = 0
-    if (s.craters > 0 && s.dry > 0) {
-      h += ctx && ctx.hasCraters
+    if (s.craters > 0 && s.dry > 0 && exposedCrater > 0) {
+      h += (ctx && ctx.hasCraters
         ? cratersWithTables(x, z, s.craters, ctx.craterT0, ctx.craterT1, ctx.craterT2)
-        : craters(x, z, S.spire + 77, s.craters)
+        : craters(x, z, S.spire + 77, s.craters)) * exposedCrater
     }
+    if (duneRelief > 0) h += duneRelief
     return h
   }
   let fine: number
@@ -1193,7 +1203,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     badlands = badlandsProvinces(x, z, worldSize, BADLANDS_SCRATCH)
   }
   const plainRollScale = badlands ? 1 - 0.68 * badlands.alkali : 1
-  h += (4 + 12 * s.roughness) * 2 * (roll - 0.35) * land * plainRollScale
+  h += (4 + 12 * s.roughness) * 2 * (roll - 0.35) * land * plainRollScale * (1 - 0.85 * erg)
 
   // --- Volcano ------------------------------------------------------------------------------
   let gentle = ux * v.gentleX + uz * v.gentleZ
@@ -1345,11 +1355,12 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     d *= d
     h += s.duneHeight * d * calm
   }
-  h += 0.9 * fine * (0.3 + 0.7 * land)
+  h += 0.9 * fine * (0.3 + 0.7 * land) * (1 - 0.8 * erg)
+  if (duneRelief > 0) h += duneRelief
 
   // --- Impact craters on open ground, clear of the centre feature and its ring road -------
-  if (s.craters > 0) {
-    const open = (s.dry > 0 ? 1 : land) * smoothstep(1.02, 1.3, t)
+  if (s.craters > 0 && exposedCrater > 0) {
+    const open = (s.dry > 0 ? 1 : land) * smoothstep(1.02, 1.3, t) * exposedCrater
     if (open > 0) {
       h += (ctx && ctx.hasCraters
         ? cratersWithTables(x, z, s.craters, ctx.craterT0, ctx.craterT1, ctx.craterT2)

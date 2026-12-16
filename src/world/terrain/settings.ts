@@ -164,6 +164,14 @@ export const terrainMarsOceans = defineParam({
   ...P, id: 'terrain.marsOceans', label: 'Mars: oceans without rivers', default: 0, min: 0, max: 1, step: 1,
 })
 
+/** Compose a private generation request from the Mars recipe's physical settings. */
+export function combinedDesertSettings(settings: TerrainSettings): TerrainSettings {
+  return {
+    ...settings, look: LOOK_MARS, massifStyle: 2, dry: 0, marsOceans: 1, duneHeight: 0,
+    mesaHeight: 0, cragDensity: 0, spireHeight: 0, landforms: 0, treeCover: 0, combinedDesert: 1,
+  }
+}
+
 export function hasMarsOceans(settings: Pick<TerrainSettings, 'look' | 'marsOceans'>): boolean {
   return settings.look === LOOK_MARS && (settings.marsOceans ?? 0) > 0
 }
@@ -181,8 +189,12 @@ export const KIND_ALPINE = 2
 /** The look whose ground carries alpine tundra and painted meadow flowers. */
 export const LOOK_ALPINE = 2
 
+export type PrivateTerrainPrototype = 'combined-desert'
+
 /** Everything generation depends on besides the seed. Plain data so tests need no registry. */
 export interface TerrainSettings {
+  /** Internal generation option supplied by the explicitly local terrain instance. */
+  combinedDesert?: number
   planetRouteStyles: number
   massifStyle: number
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
@@ -244,7 +256,7 @@ export interface TerrainSettings {
   arrivalCourt?: number
 }
 
-export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
+export const TERRAIN_PARAMS: Record<Exclude<keyof TerrainSettings, 'combinedDesert'>, Param<number>> = {
   planetRouteStyles,
   massifStyle,
   alpineGranite,
