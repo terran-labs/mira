@@ -70,6 +70,8 @@ import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
+import { LobbySpotlight } from './galaxy/LobbySpotlight'
+import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
 import { ColorPaletteModal } from './ColorPaletteModal'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
@@ -403,6 +405,7 @@ export class Shell implements System {
   private readonly vehicleToastState = { vehicle: null as Vehicle | null, wings: false, zorbed: false, hover: false, roofOpen: false }
   readonly touch: TouchControls
   private readonly lobbySettings: LobbySettings
+  private readonly lobbySpotlight: LobbySpotlight
   /** The presentation-mode switch field; its input is the switch. */
   private readonly presentationToggle: HTMLLabelElement
   private readonly switches = new Map<string, (on: boolean) => void>()
@@ -808,6 +811,32 @@ export class Shell implements System {
       hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return net?.connected === true && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
+      closed: () => { if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1 },
+      settings: () => this.lobbySettings.spotlightSettings(),
+      publicResults: async (query, request) => {
+        if (!this.galaxy || !this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+        const { searchPublicRooms } = await import('./galaxy/publicSearch')
+        request.throwIfAborted()
+        const results = await searchPublicRooms(query, request)
+        if (!this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+        return results.flatMap(result => {
+          const address = publicRoomAddress(result.room.room)
+          const world = this.galaxyWorlds.find(world => world.id === result.room.recipeId)
+          if (!address || !world) return []
+          return [{ ...result, activate: () => this.inspectSpotlightRoom(result, world, address) }]
+        })
+      },
+    })
+    this.lobbySettings.search.addEventListener('click', () => {
+      if (!this.menuVisible || this.transitioning || this.overlay.inert || this.creationOpen ||
+          this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen ||
+          this.element.querySelector('dialog[open]')) return
+      this.lobbySettings.closeMenu()
+      this.audio.cue('click')
+      this.lobbySpotlight.show(this.lobbySettings.search)
+      if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
+    }, { signal })
     window.addEventListener(PORTAL_OPENED, () => this.setPlayerName('Aubrey'), { signal })
     // The version beside the lobby's settings gear opens What's new.
     this.lobbySettings.version.addEventListener('click', () => { this.audio.cue('click'); this.showUpdates() }, { signal })
@@ -2080,6 +2109,7 @@ export class Shell implements System {
     // flipped to playing just before the ascent hid the game and reopened the lobby. Each
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
+    this.lobbySpotlight?.close(false)
     if (this.leftWorld) { void this.enterWithoutFlight(); return }
     this.lobbyAddress?.showPlay(this.sessionNet()?.room ?? this.room)
     this.sessionNet()?.returnToWorld()
@@ -2722,6 +2752,7 @@ export class Shell implements System {
   private shotReady: { file: File; copied: boolean } | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
+    if (this.lobbySpotlight?.open) return
     if (this.creationOpen) return
     if (event.target instanceof Element && event.target.closest('.creator-portal')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
@@ -3098,7 +3129,21 @@ export class Shell implements System {
       !this.lobbySettings.isOpen && !this.lobbySheets.some(sheet => sheet.isOpen)
   }
 
-  private async enterPublicInstance(row: PublicRoomRow): Promise<boolean> {
+  private inspectSpotlightRoom(result: PublicSearchResult, world: GalaxyWorld, address: string): void {
+    if (!this.publicDirectoryVisible()) return
+    const { room } = result
+    this.showPlanetDetails({
+      id: address, recipe: room.recipeId,
+      name: result.kind === 'world' ? result.label : result.detail,
+      opener: this.lobbySettings.search,
+      enter: () => {
+        this.activateGalaxyWorld(world, this.lobbySettings.search)
+        void this.enterPublicInstance(room)
+      },
+    })
+  }
+
+  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>): Promise<boolean> {
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)

@@ -31,7 +31,8 @@ import { params, type LobbySettingsGroup } from '../../shared/params'
 import type { QualitySource } from '../core/quality'
 import { createFrozenResourceResolver } from '../core/frozenResources'
 import { Inspector } from './inspector/Inspector'
-import type { PropertyDef } from './inspector/model'
+import { describe, type PropertyDef } from './inspector/model'
+import type { SpotlightResult } from './galaxy/LobbySpotlight'
 import { PerformancePanel } from './PerformancePanel'
 import { playWithMe } from '../bots/play/PlayDirector'
 import { SOUND_STARTED, soundWaiting } from '../audio/unlock'
@@ -177,6 +178,7 @@ export class LobbySettings {
    * Hidden, keeping its place, while Settings is open (lobby-settings.css), so nothing moves.
    */
   readonly mute = document.createElement('button')
+  readonly search = document.createElement('button')
   /** Holds the panel and its tooltip; attached to the page only while open. */
   private readonly host = document.createElement('div')
   private readonly inspector: Inspector
@@ -191,6 +193,7 @@ export class LobbySettings {
   private roomCard?: HTMLElement
   private readonly replay = document.createElement('button')
   private readonly closeBtn: HTMLButtonElement
+  private spotlightSettingsCount = -1
   private readonly glassParam = params.get('hud.glass')
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly compactMenu = matchMedia(`(max-width: 640px), ${COMPACT_LANDSCAPE}`)
@@ -235,7 +238,16 @@ export class LobbySettings {
     }, { signal })
     const unwatchMute = params.onChange(id => { if (id === mutedSetting.def.id) syncMute() })
     signal.addEventListener('abort', unwatchMute)
-    this.dock.append(this.mute, this.menu, this.menuPanel)
+    this.search.type = 'button'; this.search.className = 'lobby-search'
+    this.search.title = 'Search Mira'
+    this.search.setAttribute('aria-label', 'Search Mira')
+    this.search.setAttribute('aria-haspopup', 'dialog')
+    this.search.setAttribute('aria-controls', 'lobby-spotlight')
+    this.search.innerHTML = '<svg class="lobby-mute-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l4.5 4.5 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z"/></svg>'
+    const quick = document.createElement('div')
+    quick.className = 'lobby-quick-controls'
+    quick.append(this.search, this.mute)
+    this.dock.append(quick, this.menu, this.menuPanel)
 
     const nav = communityNav(this.version)
     this.versionDock.className = 'lobby-version-dock'
@@ -470,6 +482,54 @@ export class LobbySettings {
 
   private syncReplay(): void {
     this.replay.disabled = this.reducedMotion.matches || introMode.value < 0.5 || !this.options.canReplayOpening?.()
+  }
+
+  spotlightSettings(): SpotlightResult[] {
+    // The inspector owns the definitions and labels. Build its detached rows once at search
+    // entry so typing never opens or edits Settings or traverses the inspector.
+    if (this.spotlightSettingsCount !== params.count) {
+      this.inspector.rebuild()
+      this.spotlightSettingsCount = params.count
+    }
+    const panel = this.inspector.element
+    const result = (selector: string, label: string, detail: string, keywords?: string): SpotlightResult => ({
+      id: selector, kind: 'setting', label, detail, keywords, activate: () => this.revealSpotlightSetting(selector),
+    })
+    const settings = [result('.lobby-player-name input', 'Player Name', 'Settings', 'rename identity')]
+    for (const [selector, label] of [
+      ['.wi-level-select', 'Quality level'], ['.wi-framecap-select', 'Frame rate cap'], ['.wi-resolution input', 'Render resolution'],
+    ]) {
+      if (panel.querySelector(selector)) settings.push(result(selector, label, 'Graphics'))
+    }
+    if (this.options.inRoom?.()) settings.push(result('#host-lock', 'Lock shared sliders', 'Room'))
+    for (const row of panel.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
+      if (row.hidden || row.closest('.is-absent, .lobby-liquid-wrap[hidden]')) continue
+      const id = row.dataset.id!, def = params.get(id)?.def
+      const label = row.querySelector('.wi-label')?.textContent?.trim() || def?.label
+      const detail = row.closest('[data-section]')?.querySelector('h3')?.textContent?.trim() || 'Settings'
+      if (label && def && !def.hidden) settings.push(result(`.wi-row[data-id="${CSS.escape(id)}"]`, label, detail,
+        `${def.group} ${def.lobbyGroup ?? ''} ${describe(def as PropertyDef)}`))
+    }
+    return settings
+  }
+
+  private revealSpotlightSetting(selector: string): void {
+    this.open()
+    const target = this.inspector.element.querySelector<HTMLElement>(selector)
+    if (!target) return
+    const card = target.closest<HTMLElement>('[data-section]')
+    if (card?.dataset.section) this.inspector.revealCard(card.dataset.section)
+    for (let fold = target.closest('details'); fold; fold = fold.parentElement?.closest('details') ?? null) fold.open = true
+    // The row is the scroll target even for composite controls. Focus its first usable input.
+    const scroll = () => target.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    scroll()
+    const focusable = 'input:not(:disabled), select:not(:disabled), button:not(:disabled)'
+    const control = target.matches(focusable) ? target : target.querySelector<HTMLElement>(focusable)
+    control?.focus({ preventScroll: true })
+    const motion = card?.getAnimations() ?? []
+    if (motion.length) void Promise.allSettled(motion.map(animation => animation.finished)).then(() => {
+      requestAnimationFrame(() => { if (this.shown && document.activeElement === control) scroll() })
+    })
   }
 
   get isOpen(): boolean { return this.shown }

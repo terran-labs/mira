@@ -172,8 +172,13 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock .lobby-gear.is-under-card { visibility: hidden; }
 
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-mute {
+.lobby-gear-dock > .lobby-quick-controls {
+  display: flex;
   justify-self: end;
+  margin-bottom: -5px;
+  pointer-events: none;
+}
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button {
   display: grid;
   place-items: center;
   box-sizing: border-box;
@@ -188,14 +193,16 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   color: var(--s3-ink);
   opacity: .78;
   cursor: pointer;
+  pointer-events: auto;
 }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-mute:is(:hover, :focus-visible) { opacity: 1; }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-mute:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:hover, :focus-visible) { opacity: 1; }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .lobby-mute-icon { width: 20px; height: 20px; overflow: visible; }
 .lobby-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.lobby-gear-dock.is-open .lobby-mute,
-.mira-shell.biome-banner-open .lobby-gear-dock .lobby-mute { visibility: hidden; }
-.mira-shell.exploration-ui .lobby-gear-dock.is-beside-sheet .lobby-mute { display: none; }
+.lobby-gear-dock.is-open .lobby-quick-controls,
+.mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls,
+.mira-shell:has(.planet-card.is-pinned.is-shown) .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }
+.mira-shell.exploration-ui .lobby-gear-dock.is-beside-sheet .lobby-quick-controls { display: none; }
 
 /* Phones: one full-width card with its own close control, as the in-game panels are; the buttons
    step aside while it is open. It takes the height its rows need, up to the whole screen, and
@@ -239,7 +246,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     padding: 0;
     letter-spacing: .08em;
   }
-  .lobby-gear-dock:has(.lobby-menu-panel:not([hidden])) .lobby-mute { visibility: hidden; }
+  .lobby-gear-dock:has(.lobby-menu-panel:not([hidden])) .lobby-quick-controls { visibility: hidden; }
   .mira-shell.exploration-ui .lobby-menu-panel:not([hidden]) {
     position: absolute;
     right: 0;
