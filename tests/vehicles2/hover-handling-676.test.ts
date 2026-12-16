@@ -279,7 +279,7 @@ describe('Hovercraft submarine level plane, E/Q elevation/pitch, and physical up
 })
 
 describe('Submerged hovercraft HUD controls and hints (#676)', () => {
-  it('shows persistent E Q Surface / dive directly above Esc Unlock controls on desktop and arrow caps on touch', () => {
+  it('shows persistent E Q trim above Switch to hover and Unlock controls, with arrow caps on touch', () => {
     const base: HelpState = {
       kind: 'hovercraft', touch: false, locked: true, zorbed: false, flight: false,
       canFlip: false, sunk: null, liftOff: false, jetIntro: false, subMode: 'sub',
@@ -291,11 +291,14 @@ describe('Submerged hovercraft HUD controls and hints (#676)', () => {
 
     const desktop = helpEntries({ ...base, performed: ride.performed })
     const trimIdx = desktop.findIndex(r => r.id === 'hovercraft.trim')
+    const modeIdx = desktop.findIndex(r => r.id === 'hovercraft.mode')
     const unlockIdx = desktop.findIndex(r => r.id === 'unlock')
     expect(trimIdx).toBeGreaterThanOrEqual(0)
-    expect(trimIdx).toBe(unlockIdx - 1)
+    expect(trimIdx).toBe(modeIdx - 1)
+    expect(modeIdx).toBe(unlockIdx - 1)
     expect(desktop[trimIdx]).toMatchObject({ caps: ['E', 'Q'], text: 'Surface / dive' })
     expect(desktop[trimIdx].learned).toBeFalsy()
+    expect(desktop[modeIdx]).toMatchObject({ caps: ['SP'], text: 'Switch to hover' })
 
     const touch = helpEntries({ ...base, touch: true, locked: false })
     const touchTrim = touch.find(r => r.id === 'hovercraft.trim')
@@ -307,7 +310,8 @@ describe('Submerged hovercraft HUD controls and hints (#676)', () => {
 
     // Full vehicle/touch help strings match the new submerged arrow & surface/dive wording (#676).
     expect(vehicleHelp('hovercraft', true).join(' ')).toContain('surface / dive')
-    expect(touchHelp('hovercraft', true)).toContain('↑ surfaces and ↓ dives')
+    expect(touchHelp('hovercraft', true)).toContain('↑ surfaces')
+    expect(touchHelp('hovercraft', true)).toContain('↓ dives')
     expect(touchHelp('hovercraft', true)).not.toContain('THR +')
   })
 
