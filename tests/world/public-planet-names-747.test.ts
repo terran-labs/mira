@@ -13,7 +13,7 @@ describe('public overflow planet identity', () => {
     }
     const anchors = names.size
     const codes = new Set<string>()
-    const objectionable = /anal|anus|arse|ass|cunt|damn|dick|dildo|dyke|fag|fuck|nazi|piss|poop|porn|rape|scum|shit|slut|turd|twat/i
+    const objectionable = /anal|anus|arse|ass|barf|cunt|damn|dick|dildo|dorsal|dyke|fag|fuck|nazi|piss|poop|porn|rape|scum|sex|shit|slut|turd|twat/i
     const badIdentities: string[] = []
 
     for (const recipe of RECIPE_IDS) {
@@ -25,7 +25,7 @@ describe('public overflow planet identity', () => {
         }
         const { name, code } = display
         const key = name.toLowerCase()
-        if (names.has(key) || codes.has(code) || !/^[A-Z][a-z]{6,9}$/.test(name)
+        if (names.has(key) || codes.has(code) || !/^[BDFGHKLMNPRSTVWZ][aeio][nrlm][bdfkstvz][aeou](?:[tksrnldmz]|th)$/.test(name)
           || !/^[A-Z]{2}[0-9A-Z]{1,3}$/.test(code) || objectionable.test(name)) {
           badIdentities.push(`${recipe}#${slot}: ${name} (${code})`)
         }
@@ -40,10 +40,10 @@ describe('public overflow planet identity', () => {
   })
 
   it('keeps existing room labels stable regardless of lookup order', () => {
-    expect(publicPlanetIdentity('ares', 4096)).toEqual({ name: 'Nyrivoth', code: 'AR35S' })
-    expect(publicPlanetIdentity('volcanic', 2)).toEqual({ name: 'Dalilath', code: 'VO2' })
-    expect(publicPlanetIdentity('ares', 67)).toEqual({ name: 'Lanyalyor', code: 'AR1V' })
-    expect(publicPlanetIdentity('ares', 4096)).toEqual({ name: 'Nyrivoth', code: 'AR35S' })
+    expect(publicPlanetIdentity('ares', 4096)).toEqual({ name: 'Fordez', code: 'AR35S' })
+    expect(publicPlanetIdentity('volcanic', 2)).toEqual({ name: 'Vertak', code: 'VO2' })
+    expect(publicPlanetIdentity('ares', 261)).toEqual({ name: 'Vamsez', code: 'AR79' })
+    expect(publicPlanetIdentity('ares', 4096)).toEqual({ name: 'Fordez', code: 'AR35S' })
   })
 
   it('leaves anchor names and invalid identities to the caller', () => {
