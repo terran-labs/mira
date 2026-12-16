@@ -308,7 +308,36 @@ async function verifyLandscapeBiomeRail() {
       assert.equal(state.noticePending, true, 'a notice arriving during selection stays pending')
       assert.equal(state.inset, 0, 'the hidden notice is outside the sky framing')
       assert.ok(state.top <= 12 && state.bottom <= 12, 'the card uses the safe rail height')
+      if (viewport.width === 625) {
+        // Capture the first matching portrait draw before the orbit fit can settle.
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await page.evaluate(() => {
+          const { shell } = window.mira
+          const { galaxy } = shell
+          const canvas = document.querySelector('.galaxy-canvas')
+          const card = shell.biomeBanner.element
+          const onLayout = galaxy.options.onLayout
+          galaxy.options.onLayout = (places, chosen) => {
+            onLayout?.(places, chosen)
+            const rect = canvas.getBoundingClientRect()
+            if (rect.width >= rect.height || galaxy.hostWidth !== canvas.clientWidth || galaxy.hostHeight !== canvas.clientHeight) return
+            galaxy.options.onLayout = onLayout
+            const visible = places.filter(place => place.visible && place.radius > 0)
+            window.firstCardRotation = {
+              count: visible.length,
+              blocked: visible.filter(place => card.contains(document.elementFromPoint(rect.left + place.x, rect.top + place.y)))
+                .map(place => place.id),
+            }
+          }
+        })
+      }
       await page.setViewportSize({ width: viewport.height, height: viewport.width })
+      if (viewport.width === 625) {
+        const first = await (await page.waitForFunction(() => window.firstCardRotation)).jsonValue()
+        assert.ok(first.count > 0, 'the first portrait frame renders globe targets')
+        assert.deepEqual(first.blocked, [], 'the rotated card owns no globe center hits on the first portrait frame')
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+      }
       await notice.waitFor({ state: 'visible' })
       await totals.waitFor({ state: 'visible' })
       assert.match(await totals.textContent(), /3 players online/)

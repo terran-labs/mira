@@ -136,6 +136,8 @@ export interface GalaxyOptions {
   safeTop?(): number
   /** Top of the visible biome banner, in host CSS pixels. */
   bannerTop?(): number | undefined
+  /** Measure the new card layout synchronously. True when an open card needs the new fit immediately. */
+  measureOpenBannerOnRotation?(): boolean
   landscapeSky?(): ReturnType<typeof compactLandscapeSky>
   onWordmarkAnchor?(y: number): void
   liftTop?(): number | undefined
@@ -1811,9 +1813,15 @@ export class Galaxy {
       // Both absolute canvases are positioned in the host padding box.
       const w = this.host.clientWidth, h = this.host.clientHeight
       if (w <= 0 || h <= 0) return
+      const rotated = this.hostWidth > 1 && this.hostHeight > 1 &&
+        (this.hostWidth > this.hostHeight) !== (w > h)
       this.hostWidth = w
       this.hostHeight = h
-      if (this.resize() && this.active && !document.hidden) { cancelAnimationFrame(this.frame); this.loop(performance.now(), true) }
+      const snapBannerFit = rotated && this.options.measureOpenBannerOnRotation?.() === true
+      if ((this.resize() || snapBannerFit) && this.active && !document.hidden) {
+        cancelAnimationFrame(this.frame)
+        this.loop(performance.now(), true, snapBannerFit)
+      }
     }); this.resizeObserver.observe(host)
     document.addEventListener('visibilitychange', () => { this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
   }
@@ -2496,7 +2504,7 @@ export class Galaxy {
     return latitude
   }
   /** One animation frame; `now` draws it even inside the frame budget (a resize, see the constructor). */
-  private loop = (now: number, force = false): void => {
+  private loop = (now: number, force = false, snapBannerFit = false): void => {
     this.syncPresence()
     if (!this.active || document.hidden) return
     this.frame = requestAnimationFrame(this.loop)
@@ -2554,7 +2562,7 @@ export class Galaxy {
       this.chosen < 0 && !this.flight && !this.diving
     const lensGoal = landscapeOverview ? 1 : 0
     // The lens change belongs to opening/closing the overview, not to orbit speed.
-    const lensMoves = !this.reduced.matches && !behindVeil && Math.abs(this.landscapeLens - lensGoal) > 0.001
+    const lensMoves = !snapBannerFit && !this.reduced.matches && !behindVeil && Math.abs(this.landscapeLens - lensGoal) > 0.001
     this.landscapeLens = lensMoves ? mix(this.landscapeLens, lensGoal, perFrame(0.2, elapsed)) : lensGoal
     const view = this.landscapeLens > 0
       ? shortLandscapeOrbitView({ yaw: this.yaw, pitch: this.pitch, reach: this.reach, target: this.target }, this.landscapeLens)
@@ -2569,7 +2577,7 @@ export class Galaxy {
     const portrait = fitBanner ? this.frameForBanner(frame, places, view, fitTop, fitBottom, sunSlope) : undefined
     const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
     const compressionGoal = portrait?.compression ?? 1
-    const framingMoves = !behindVeil && !this.reduced.matches && (Math.abs(this.orbitCompression - compressionGoal) > 0.001 ||
+    const framingMoves = !snapBannerFit && !behindVeil && !this.reduced.matches && (Math.abs(this.orbitCompression - compressionGoal) > 0.001 ||
       this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001))
     const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec

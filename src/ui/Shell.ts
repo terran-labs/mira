@@ -3620,9 +3620,9 @@ export class Shell implements System {
     let bannerTop: number | undefined
     let landscapeSky: ReturnType<typeof compactLandscapeSky>
     let wordmarkAnchor: number | undefined
-    const measure = () => {
-      if (measureFrame) return
-      measureFrame = requestAnimationFrame(() => {
+    const measure = (immediate = false) => {
+      if (measureFrame && !immediate) return
+      const read = () => {
         measureFrame = 0
         const layer = labels.getBoundingClientRect()
         if (!layer.width || !layer.height) { space = undefined; return }
@@ -3676,7 +3676,11 @@ export class Shell implements System {
         this.element.style.setProperty('--lobby-footer-space', `${innerHeight - this.linksTop}px`)
         cachedLogoBox = null
         this.galaxy?.refreshCaptions()
-      })
+      }
+      if (immediate) {
+        cancelAnimationFrame(measureFrame)
+        read()
+      } else measureFrame = requestAnimationFrame(read)
     }
     const logoMark = this.element.querySelector<SVGElement>('.shell-logo')!
     let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
@@ -3688,7 +3692,7 @@ export class Shell implements System {
       }
       return cachedLogoBox
     }
-    const captionSpace = new ResizeObserver(measure)
+    const captionSpace = new ResizeObserver(() => measure())
     for (const element of [labels, brand, logoMark, this.overlay, ...controls]) captionSpace.observe(element)
     const captionControls = new MutationObserver(() => {
       const next = this.element.querySelector<HTMLElement>('#lobby-settings')
@@ -3700,8 +3704,8 @@ export class Shell implements System {
       measure()
     })
     captionControls.observe(this.element, { childList: true })
-    addEventListener('resize', measure, { signal: this.abort.signal })
-    coarsePointer.addEventListener('change', measure, { signal: this.abort.signal })
+    addEventListener('resize', () => measure(), { signal: this.abort.signal })
+    coarsePointer.addEventListener('change', () => measure(), { signal: this.abort.signal })
     this.abort.signal.addEventListener('abort', () => {
       cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect()
     }, { once: true })
@@ -3948,6 +3952,12 @@ export class Shell implements System {
       // safe area) on every viewport so the sheet contents scroll freely below it.
       safeTop,
       bannerTop: () => bannerTop,
+      measureOpenBannerOnRotation: () => {
+        if (!banner.open) return false
+        safeEdges = undefined
+        measure(true)
+        return true
+      },
       landscapeSky: () => landscapeSky,
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
