@@ -54,18 +54,17 @@ const INV_APPROACH_SPAN = 1 / (CONTROL_MARGIN * 3)
 /** The least gap between a caption and the screen's edge, px. */
 export const CAPTION_INSET = 6
 
-/** Only local placement adjustments can travel visibly beside a globe. */
+/** Only local projection changes can travel visibly with the globe. */
 export function captionNeedsSnap(returning: boolean, drawn: { x: number; y: number } | undefined, anchor: { x: number; y: number }, shortSide: number): boolean {
   if (returning || !drawn) return true
   const dx = drawn.x - anchor.x, dy = drawn.y - anchor.y
   const lim = Math.min(96, shortSide * .12)
   return dx * dx + dy * dy > lim * lim
 }
-/** Once a fade has begun, a newly clear path can place the caption directly. */
-export function captionMove(still: boolean, crossing: boolean, fading: boolean): 'snap' | 'fade' | 'glide' {
-  if (still) return 'snap'
-  if (crossing) return 'fade'
-  return fading ? 'snap' : 'glide'
+/** Finish an in-place fade before showing the latest anchor, even if it changed mid-fade. */
+export function captionMove(changed: boolean, oldSafe: boolean, fadeRemaining?: number): 'follow' | 'fade' | 'reanchor' {
+  if (fadeRemaining === undefined && !changed) return 'follow'
+  return oldSafe && (fadeRemaining ?? Infinity) > 0 ? 'fade' : 'reanchor'
 }
 
 const CAPTION_SEPARATION = 2
@@ -407,7 +406,9 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
           }
           if (!closeEnough) continue
           const solarGap = solarClearance(box, ink[0])
-          const option: Scored = { box, content, anchor, solarGap, ...alignment }
+          const centered = Math.abs((box.left + box.right) / 2 - place.x) <= 1
+          const side = !centered && (anchor === 'above' || anchor === 'below') ? `${anchor}-shifted` : anchor
+          const option: Scored = { box, content, anchor: side, solarGap, ...alignment }
           if (solarGap > 0) { out.push(option); pickedClear = true; break }
           brightOption ??= option
         }
@@ -498,8 +499,8 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
 }
 
 function captionAnchorRank(option: CaptionOption): number {
-  return option.anchor === 'above' || option.anchor === 'below' ? 0
-    : /^(above|below)-shift-/.test(option.anchor ?? '') ? 1 : 2
+  return option.anchor === 'below' ? 0 : option.anchor === 'above' ? 1
+    : /^(above|below)-shift/.test(option.anchor ?? '') ? 2 : 3
 }
 
 export interface CaptionCandidate {
@@ -533,7 +534,7 @@ export function preferPrevious(captions: readonly CaptionCandidate[], previous: 
       return { ...caption, options }
     }
     if (caption.moon || caption.id.endsWith(':private')) return { ...caption, options: [kept, ...options] }
-    // Keep the current side while viable, but let a recovered vertical anchor outrank a fallback.
+    // Keep the current side within its rank. A safe centered position below the globe comes first.
     const rank = captionAnchorRank(kept)
     const insertion = options.findIndex(option => option.fallback || (!!option.inGlare === !!kept.inGlare && captionAnchorRank(option) >= rank))
     options.splice(insertion < 0 ? options.length : insertion, 0, kept)
@@ -563,9 +564,9 @@ export function compactCaptionReturn(
  * other names. Every successful branch keeps all the earlier names, even if one loses a line.
  */
 export function captionLayout(captions: readonly CaptionCandidate[], reserved?: ReadonlyMap<string, ScreenBox>): Map<string, CaptionOption> {
-  const hitsReserved = (id: string, box: ScreenBox, sep: number): boolean => {
+  const hitsReserved = (id: string, box: ScreenBox, sep: number, moving?: string): boolean => {
     if (!reserved) return false
-    for (const [otherId, rbox] of reserved) if (otherId !== id && boxesOverlap(box, rbox, sep)) return true
+    for (const [otherId, rbox] of reserved) if (otherId !== id && otherId !== moving && boxesOverlap(box, rbox, sep)) return true
     return false
   }
   let placed = new Map<CaptionCandidate, CaptionOption>()
@@ -645,14 +646,30 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
   }
   const out = new Map<string, CaptionOption>()
   for (const [caption, option] of placed) out.set(caption.id, option)
-  // Fill remaining gaps without moving an ordinary placement or a still-drawn name.
+  // Fill a local gap. Rehome at most one neighbour if it can keep the same content
+  // and glare class. A reservation can remain until that neighbour's old name fades.
   for (const caption of sorted) {
     if (out.has(caption.id)) continue
-    const option = caption.options.find(option => option.fallback && !hitsReserved(caption.id, option.box, CAPTION_SEPARATION)
-      && !occupied.some(other => overlaps(option, other)))
-    if (!option) continue
-    out.set(caption.id, option)
-    occupied.push(option)
+    const options = caption.options.filter(option => option.fallback)
+    if (!options.length) continue
+    const free = options.find(option => !hitsReserved(caption.id, option.box, CAPTION_SEPARATION)
+      && ![...out.values()].some(other => overlaps(option, other)))
+    if (free) { out.set(caption.id, free); continue }
+    for (const option of options) {
+      const conflicts = [...out].filter(([, other]) => overlaps(option, other))
+      if (conflicts.length !== 1) continue
+      const [[neighborId, current]] = conflicts
+      const neighbor = sorted.find(other => other.id === neighborId)
+      if (!neighbor || neighbor.moon || current.fallback || hitsReserved(caption.id, option.box, CAPTION_SEPARATION, neighborId)) continue
+      const alternate = neighbor.options.find(alt => !alt.fallback && alt.content === current.content
+        && (!alt.inGlare || !!current.inGlare) && !overlaps(alt, option)
+        && !hitsReserved(neighborId, alt.box, CAPTION_SEPARATION)
+        && ![...out].some(([id, other]) => id !== neighborId && overlaps(alt, other)))
+      if (!alternate) continue
+      out.set(neighborId, alternate)
+      out.set(caption.id, option)
+      break
+    }
   }
   return out
 }

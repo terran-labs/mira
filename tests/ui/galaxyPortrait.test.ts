@@ -178,12 +178,12 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     }
   })
 
-  it('ends a caption fade when its route clears before the old anchor is released', () => {
-    const blocked = captionMove(false, true, false)
-    expect(blocked).toBe('fade')
-    expect(captionMove(false, true, blocked === 'fade')).toBe('fade')
-    expect(captionMove(false, false, blocked === 'fade')).toBe('snap')
-    expect(captionMove(false, false, false)).toBe('glide')
+  it('fades an anchor change in place even when the new choice changes mid-fade', () => {
+    expect(captionMove(false, true)).toBe('follow')
+    expect(captionMove(true, true)).toBe('fade')
+    expect(captionMove(false, true, 1)).toBe('fade')
+    expect(captionMove(true, true, 0)).toBe('reanchor')
+    expect(captionMove(true, false, 100)).toBe('reanchor')
   })
 
   it('restores the subtle original orbital trace opacity', () => {

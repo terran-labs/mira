@@ -148,6 +148,51 @@ describe('caption placement', () => {
     })), caption.inline, caption.blockEnd)
   }
 
+  it('returns Alpine to a clear centered position below its globe without crowding Moon', () => {
+    // These relative positions follow the owner's cropped Alpine and Moon view.
+    const alpine = place('alpine', 323, 181, 68, 10)
+    const moon = place('moon', 222, 140, 30, 11)
+    const places = [alpine, moon]
+    const metrics = { scale: 1.9, name: { width: 74, height: 14 }, biome: { width: 0, height: 0 } }
+    const space = { width: 566, height: 390, blockers: [] }
+    const options = captionOptions(alpine, metrics, space, places)
+    const previous = new Map([[alpine.id, captionKey(options.find(option => option.anchor === 'above')!)]])
+    const moonCaption = { id: moon.id, priority: 0, moon: true, options: captionOptions(moon,
+      { ...metrics, scale: 1.4, moon: true, name: { width: 61, height: 14 } }, space, places) }
+    const layout = captionLayout(preferPrevious([{ id: alpine.id, priority: 0, options }, moonCaption], previous))
+    const alpineBox = layout.get(alpine.id)!.box
+    expect(alpineBox.top).toBeGreaterThan(alpine.y + alpine.radius)
+    expect((alpineBox.left + alpineBox.right) / 2).toBeCloseTo(alpine.x)
+    expect(discClearance(alpineBox, moon)).toBeGreaterThan(1)
+    expect(captionBlocked(alpineBox, [layout.get(moon.id)!.box], 5)).toBe(false)
+    const dock = { left: 160, top: 255, right: 470, bottom: 385 }
+    const alternative = captionOptions(alpine, metrics, { ...space, blockers: [dock] }, places)[0]
+    expect(captionBlocked(alternative.box, [dock])).toBe(false)
+    expect(discClearance(alternative.box, moon)).toBeGreaterThan(1)
+  })
+
+  it('leaves room for both Desert and Fire in the measured desktop cluster while Fire fades', () => {
+    const fire = place('volcanic', 633.868, 453.613, 29.408, 12.34)
+    const desert = place('desert', 551.674, 454.354, 31.288, 11.599)
+    const places = [fire, desert, place('alpine', 270.615, 537.465, 35.308, 10.278),
+      place('archipelago', 519.921, 392.810, 22.992, 15.784), place('ice', 1215.731, 605.216, 61.014, 5.948),
+      place('moon', 331.222, 506.565, 15.793, 10.992), place('swamp', 479.084, 484.864, 29.451, 12.322)]
+    const sun = { x: 720, y: 450, radius: 18, depth: 12.502 }
+    const space = { width: 1440, height: 900, blockers: [] }
+    const metrics = { scale: 1.68, name: { width: 56.65625, height: 13.984375 }, biome: { width: 0, height: 0 } }
+    const fireOptions = captionOptions(fire, { ...metrics, scale: 1.6, name: { ...metrics.name, width: 32 } }, space, places, sun)
+    const desertOptions = captionOptions(desert, metrics, space, places, sun)
+    const currentFire = { left: 598.668, top: 491.021, right: 669.068, bottom: 542.221 }
+    const reserved = new Map([[fire.id, currentFire], ['swamp', { left: 443.88, top: 522.31, right: 514.28, bottom: 573.51 }]])
+    const layout = captionLayout([{ id: fire.id, priority: 1, options: fireOptions },
+      { id: desert.id, priority: 0, options: desertOptions }], reserved)
+    const fireCaption = layout.get(fire.id)!, desertCaption = layout.get(desert.id)!
+    expect(fireCaption.content).toBe(fireOptions[0].content)
+    expect(captionBlocked(desertCaption.box, [fireCaption.box, reserved.get('swamp')!], 2)).toBe(false)
+    expect(captionClearance(desertCaption.box, desert, places)).toBeGreaterThan(16)
+    expect(discClearance(desertCaption.box, glareBounds(sun).bloom)).toBeGreaterThan(0)
+  })
+
   it('recovers the missing Desert name in the recorded desktop crowd without stealing a globe pick', () => {
     // Desktop spin clip from bbc8e563. The report stored globe positions but no text metrics.
     const desert = place('desert', 552.09, 443.18, 29.88, 12.145)
