@@ -35,6 +35,14 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     })
     await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on')
     const tap = (locator) => touch ? locator.tap() : locator.click()
+    const menu = page.locator('.lobby-menu-button')
+    const compact = await menu.isVisible()
+    if (compact) {
+      const box = await menu.boundingBox()
+      assert.ok(box.width >= 44 && box.height >= 44, `${mode}: Menu is a 44 px target`)
+      assert.equal(await page.locator('.lobby-gear').isVisible(), false)
+      await tap(menu)
+    }
 
     // The gear and the version beside it, clear of the planet labels, the buttons and the hint.
     const gear = page.getByRole('button', { name: 'Settings', exact: true })
@@ -43,7 +51,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     assert.ok(gearBox.width >= 44 && gearBox.height >= 44, `${mode}: gear is a 44 px target`)
     assert.equal(await page.locator('.galaxy-links [data-goto=settings]').count(), 0, `${mode}: no SETTINGS text button`)
     // Settings above Welcome and Keep Mira (the owner, 20 November 2026), and no Updates button: the version opens it.
-    assert.deepEqual(await page.$$eval('.lobby-gear-dock .lobby-control', (bs) => bs.map((b) => b.textContent.trim())), ['Settings', 'Welcome', 'Keep Mira'], `${mode}: Settings above Welcome and Keep Mira, no Updates button`)
+    assert.deepEqual(await page.$$eval('.lobby-gear-dock .lobby-control:not(.lobby-menu-button)', (bs) => bs.map((b) => b.textContent.trim())), ['Settings', 'Welcome', 'Keep Mira'], `${mode}: Settings above Welcome and Keep Mira, no duplicate Updates button`)
     const keepLook = await page.evaluate(() => {
       const keepBtn = document.querySelector('.lobby-gear-dock .lobby-keep')
       const welcomeIcon = document.querySelector('.lobby-gear-dock .lobby-about .lobby-control-icon')
@@ -298,7 +306,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     if (touch) await tap(panel.locator('.lobby-settings-close'))
     else await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#lobby-settings'))
-    assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('lobby-gear')), `${mode}: focus back on the gear`)
+    assert.ok(await page.evaluate(compact => document.activeElement?.classList.contains(compact ? 'lobby-menu-button' : 'lobby-gear'), compact), `${mode}: focus back on the Settings entry point`)
     if (!touch) {
       // Tab stays inside while open; a click outside closes without reaching the galaxy.
       await gear.click(); await panel.waitFor({ state: 'visible' })
@@ -309,6 +317,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       assert.equal(await page.evaluate(() => document.querySelector('.shell-overlay .lobby-panels')?.hidden ?? true), true, 'desktop: outside click did not open a planet')
     }
     // The version beside the gear opens the Updates sheet.
+    if (compact) await tap(menu)
     await tap(page.locator('[data-lobby-version]'))
     await page.locator('.lobby-sheet-updates .about-updates').waitFor({ state: 'visible', timeout: 10000 })
     await page.keyboard.press('Escape'); await page.locator('.lobby-sheet-updates').waitFor({ state: 'hidden' })

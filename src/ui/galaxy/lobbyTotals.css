@@ -14,9 +14,10 @@
   color: #f9f5ed;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .lobby-totals {
     font-size: 10.5px;
     letter-spacing: .035em;
+    overflow-wrap: anywhere;
   }
 }
