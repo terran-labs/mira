@@ -3085,9 +3085,7 @@ export class Shell implements System {
   private publicPlanetName(room: PublicRoomRow): string {
     if (createdPublicRoom(room.room) && room.name) return room.name
     const named = publicPlanetIdentity(room.recipeId, room.slot)
-    if (named) return named.name
-    const anchor = this.galaxyWorlds.find(world => world.id === room.recipeId)
-    return anchor ? planetLabelText(anchor).name : room.recipeId
+    return named?.name ?? worldName(canonicalNameSeed(room.recipeId), canonicalSeed(room.recipeId))
   }
 
   private publicDirectoryVisible(): boolean {
