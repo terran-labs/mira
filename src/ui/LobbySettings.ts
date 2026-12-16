@@ -41,7 +41,7 @@ import { channel, type Channel } from '../core/channel'
 import { communityNav } from './communityLinks'
 import { PLACEMENTS, placementOf } from './brand/wordmarkScene'
 import { introMode } from './galaxy/opening'
-import { muted as audioMuted } from '../audio/params'
+import { muted as mutedSetting } from '../audio/params'
 
 const SCENE_GROUPS = ['Sun', 'Planets', 'Orbits', 'Camera', 'Mira name', 'Opening', 'Lobby music'] as const satisfies readonly LobbySettingsGroup[]
 
@@ -204,19 +204,19 @@ export class LobbySettings {
     this.mute.type = 'button'; this.mute.className = 'lobby-mute'
     this.mute.innerHTML = '<svg class="lobby-mute-icon" viewBox="0 0 24 24" aria-hidden="true"><path/></svg>'
     const syncMute = () => {
-      const state = muteButtonState(audioMuted.value)
+      const state = muteButtonState(mutedSetting.value)
       this.mute.querySelector('path')!.setAttribute('d', state.icon)
       this.mute.setAttribute('aria-label', state.label); this.mute.title = state.label
       this.mute.setAttribute('aria-pressed', state.pressed)
     }
     syncMute()
     this.mute.addEventListener('click', () => {
-      const next = !audioMuted.value
+      const next = !mutedSetting.value
       // The click cue sounds only when sound is coming back on.
-      params.set(audioMuted.def.id, next)
+      params.set(mutedSetting.def.id, next)
       if (!next) options.cue?.()
     }, { signal })
-    const unwatchMute = params.onChange(id => { if (id === audioMuted.def.id) syncMute() })
+    const unwatchMute = params.onChange(id => { if (id === mutedSetting.def.id) syncMute() })
     signal.addEventListener('abort', unwatchMute)
     this.dock.append(this.mute, this.gear, this.about, this.keep)
     // The version and community links share the lower-left dock.
