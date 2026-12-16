@@ -1,26 +1,54 @@
 import * as THREE from 'three/webgpu'
-import { color, mix, positionLocal, smoothstep, vec3 } from 'three/tsl'
+import { Fn, cameraPosition, color, hash, mix, positionLocal, positionWorld, smoothstep, vec2, vec3 } from 'three/tsl'
 import type { UfoViews } from './ufoStudiesViews'
+
+// Sharing this color by viewing ray lets the opaque grid plane disappear into the sky.
+const twilight = Fn(([ray]) => {
+  const sunward = ray.dot(vec3(-0.48, 0, -0.88)).mul(0.5).add(0.5).toVar()
+  const elevation = ray.y.abs().toVar()
+  const air = smoothstep(0.015, 0.28, elevation).oneMinus()
+  const limb = smoothstep(0, 0.042, elevation).oneMinus()
+  const sideLight = mix(color(0x162743), color(0x293c60), sunward)
+  const horizon = mix(color(0x446689), color(0xb28577), sunward.mul(sunward))
+  return mix(color(0x090f20), sideLight, air).add(horizon.mul(limb).mul(0.57))
+})
+
+const starlight = Fn(([ray]) => {
+  // Project onto an octahedron's upper half to avoid a longitude seam or polar bunching.
+  const p = ray.xz.div(ray.x.abs().add(ray.y.abs()).add(ray.z.abs())).mul(112).toVar()
+  const cell = p.floor().add(113)
+  const seed = cell.x.add(cell.y.mul(227)).toVar()
+  const strength = hash(seed).toVar()
+  const center = vec2(hash(seed.add(51971)), hash(seed.add(103967))).mul(0.52).add(0.24)
+  const delta = p.fract().sub(center)
+  const aa = p.fwidth().length().mul(0.58).clamp(0.025, 0.18).toVar()
+  const radius = mix(0.026, 0.09, strength).toVar()
+  const point = smoothstep(radius.sub(aa).max(0), radius.add(aa), delta.length()).oneMinus()
+  const coverage = radius.div(radius.add(aa)).pow(2)
+  const visible = smoothstep(0.88, 1, strength).mul(smoothstep(0.035, 0.22, ray.y))
+  return color(0xa9c6e6).mul(point).mul(coverage).mul(visible).mul(0.75)
+})
 
 /** The display stages share a sky and floor. The motion studies keep their own lighting. */
 export function observatoryScenery() {
   const skyGeometry = new THREE.SphereGeometry(1, 32, 16)
   const skyMaterial = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false })
-  const direction = positionLocal.normalize()
-  const horizon = direction.y.abs().mul(13).negate().exp()
-  const afterglow = smoothstep(-0.45, 1, direction.dot(vec3(-0.79, 0, 0.61)))
-  const blue = smoothstep(-0.7, 0.92, direction.dot(vec3(0.58, 0.16, -0.8)))
-  const sky = mix(color(0x0d1623), color(0x27455e), blue)
-  skyMaterial.colorNode = mix(sky, mix(color(0x35485d), color(0x986957), afterglow), horizon.mul(0.82))
+  const skyRay = positionWorld.sub(cameraPosition).normalize()
+  skyMaterial.colorNode = twilight(skyRay).add(starlight(skyRay))
 
   const floorGeometry = new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2)
   const floorMaterial = new THREE.MeshBasicNodeMaterial({ fog: false })
-  const local = positionLocal.xz
-  const grid = local.mul(22).fract().sub(0.5).abs()
-  const line = smoothstep(0.464, 0.495, grid.x.max(grid.y))
-  const gridFade = smoothstep(0.18, 0.7, local.length()).oneMinus()
-  floorMaterial.colorNode = mix(color(0x243747), color(0x0f1926), smoothstep(0.015, 0.8, local.length()))
-    .add(color(0x384d58).mul(line).mul(gridFade).mul(0.27))
+  floorMaterial.colorNode = Fn(() => {
+    const ray = positionWorld.sub(cameraPosition).normalize().toVar()
+    const local = positionLocal.xz
+    const p = local.mul(22).toVar()
+    const grid = p.fract().sub(0.5).abs()
+    const line = smoothstep(0.475, 0.497, grid.x.max(grid.y))
+    const stable = smoothstep(0.08, 0.28, p.fwidth().length()).oneMinus()
+    const near = smoothstep(0.12, 0.78, local.length()).oneMinus()
+    const floor = mix(twilight(ray), color(0x131f30), near.mul(0.72))
+    return floor.add(color(0x49647b).mul(line).mul(stable).mul(near).mul(0.38))
+  })()
 
   function makeScene(views: UfoViews) {
     const base = views.makeScene()
@@ -63,7 +91,8 @@ export function observatoryScenery() {
   return { makeScene, dispose }
 }
 
-export function hullAngle(classId: string) {
+export function hullAngle(classId: string, form?: string) {
+  if (classId === 'triangle' && form === 'black-triangle') return { yaw: 1.4, pitch: -1.02 }
   if (classId === 'triangle') return { yaw: 0.65, pitch: -0.55 }
   if (classId === 'cigar' || classId === 'capsule') return { yaw: -0.43, pitch: 0.09 }
   return { yaw: -0.57, pitch: 0.15 }
