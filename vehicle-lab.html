@@ -140,6 +140,9 @@ body.collapsed #hud{left:calc(var(--rail) + 12px)}
   body.collapsed #side{width:auto;height:calc(var(--head) + 8px + env(safe-area-inset-bottom))}
   body.collapsed .brand{display:block}
   body.collapsed .side-head{padding:8px 8px 0 4px}
+  body.collapsed:has(#hud > .lamp-study, #hud > .submorph > .seg.inline ~ .seg.inline) .brand{
+    font-size:14px;line-height:1.2;white-space:normal;text-wrap:balance
+  }
   #hud,body.collapsed #hud{left:8px;right:8px}
   #hud .submorph .seg-track label{font-size:12px;padding:0}
 }
@@ -150,6 +153,11 @@ body.still #side,body.still #status,body.still #hud{display:none}
 .lamp-study label:first-child{flex-grow:1.6}
 #hud .lamp-study{max-width:680px;padding:8px 12px}
 .lamp-study .btn{min-height:34px}
+/* Wide layout: allow space for the longest native Scheme option and its arrow. */
+@media (min-width:700px) and (orientation:landscape),(min-width:1101px){
+  #hud .lamp-study{max-width:740px}
+  #hud .lamp-study > label:first-child{flex-basis:240px}
+}
 @media (max-width:480px){
   /* The Buggy lamp panel has several inline groups. The morph panel has only one. */
   #hud .submorph:has(> .seg.inline ~ .seg.inline) .seg-track:has(> label:nth-of-type(3)) > label{
