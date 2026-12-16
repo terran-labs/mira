@@ -1378,6 +1378,8 @@ export function createEnvironment(
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
     skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
+    // How much of the night is in: the open ground's night minimum fades in with it (#715).
+    skyAccessLight.night = night
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)

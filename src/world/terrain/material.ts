@@ -45,7 +45,7 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
 import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
-import { caveInside, caveMinimumRadiance } from './caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, openGroundMinimumRadiance } from './caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from './caves/skyAccessParams'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -2665,11 +2665,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curKerbMarkerEmissive: GroundNode = vec3(0)
   const caveGroundMinimum: GroundNode = Fn(() => {
     const out = vec3(0).toVar()
+    // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
+    // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = caveInside(caveAccessAt(positionWorld)).toVar()
-    If(within.greaterThan(0.001), () => {
-      const facing = normalView.dot(positionViewDirection).clamp(0, 1)
-      out.assign(caveMinimumRadiance.mul(facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).mul(within)))
-    })
+    const facing = normalView.dot(positionViewDirection).clamp(0, 1)
+    out.assign(mix(openGroundMinimumRadiance, caveMinimumRadiance, within).mul(facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)))
     return out
   })()
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith): GroundNode => {
