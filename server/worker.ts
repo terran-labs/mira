@@ -786,6 +786,7 @@ export class RoomDO {
     const registry = await this.registryReady
     if (path === '/public-rooms') {
       const result = registry.publicDirectory(new URL(req.url).searchParams, Date.now(), MAX_ROOM_PLAYERS)
+      if (result === 'expired') return new Response('public room ranking expired', { status: 409, headers: { 'cache-control': 'no-store' } })
       if (!result) return new Response('invalid public room query', { status: 400 })
       return Response.json(result, { headers: { 'cache-control': 'no-store' } })
     }

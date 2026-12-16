@@ -24,6 +24,13 @@ export interface PublicRoomPage {
   next: number | null
 }
 
+export interface PublicRankedRoomPage extends PublicRoomPage {
+  rows: (PublicRoomRow & { availableSeats: number })[]
+  next: null
+  /** Continue the same ranking, or reload from the first page if this cursor expires. */
+  nextCursor: string | null
+}
+
 export interface PublicRoomSummary {
   version: 1
   generatedAt: number

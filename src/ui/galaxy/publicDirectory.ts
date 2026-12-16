@@ -1,7 +1,26 @@
-import type { PublicRoomPage, PublicRoomRow, PublicRoomSummary } from '../../../shared/publicRooms'
+import type { RecipeId } from '../../../shared/recipes'
+import { MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, publicRoomAddress, publicRoomId, type PublicRankedRoomPage, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary } from '../../../shared/publicRooms'
 
 const POLL_MS = 30_000
 const TIMEOUT_MS = 10_000
+
+export class PublicDirectoryCursorExpired extends Error {}
+
+export type RankedPublicRoom = PublicRankedRoomPage['rows'][number]
+
+export function rankedRoomJoinable(room: RankedPublicRoom): boolean {
+  return room.joinable && room.availableSeats > 0 && room.players + room.held < room.capacity
+}
+
+/** Follow the server order within each group. Occupancy can change while paging. */
+export function mergeRankedPublicRooms(previous: readonly RankedPublicRoom[], incoming: readonly RankedPublicRoom[]): RankedPublicRoom[] {
+  const rooms = new Map(previous.map(room => [room.room, room]))
+  for (const room of incoming) {
+    if (room.players > 0) rooms.set(room.room, room)
+    else rooms.delete(room.room)
+  }
+  return [...rooms.values()].sort((a, b) => Number(rankedRoomJoinable(b)) - Number(rankedRoomJoinable(a)))
+}
 
 const ORBIT_PHASES = [72, -72] as const
 export const PUBLIC_ORBIT_EXTRAS = ORBIT_PHASES.length
@@ -50,6 +69,7 @@ export async function fetchPublicDirectory<T extends PublicRoomSummary | PublicR
     cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer',
     signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
   })
+  if (response.status === 409 && query.has('cursor')) throw new PublicDirectoryCursorExpired('Public planet directory cursor expired')
   if (!response.ok) throw new Error('Public planets are unavailable')
   const result: T = await response.json()
   if (result.version !== 1 || !Number.isFinite(result.generatedAt) || result.generatedAt > Date.now() + 5000 ||
@@ -57,6 +77,25 @@ export async function fetchPublicDirectory<T extends PublicRoomSummary | PublicR
     throw new Error('Public planet directory has expired')
   }
   return result
+}
+
+export async function fetchRecommendedPublicRooms(recipe: RecipeId, cursor: string | null, signal: AbortSignal): Promise<PublicRankedRoomPage> {
+  const query = new URLSearchParams({ recipe, order: 'recommended' })
+  if (cursor !== null) query.set('cursor', cursor)
+  const page = await fetchPublicDirectory<PublicRankedRoomPage>(query, signal)
+  if (!Array.isArray(page.rows) || (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || !page.nextCursor || page.nextCursor === cursor))) {
+    throw new Error('Invalid public room page')
+  }
+  const base = `public-${recipe}`
+  const matchesAddress = (room: RankedPublicRoom) => room.slot <= MAX_PUBLIC_ROOMS
+    ? room.room === publicRoomId(base, room.slot)
+    : room.room.startsWith(`${base}#${room.slot}~`) && publicRoomAddress(room.room) === room.room
+  const rows = page.rows.slice(0, PUBLIC_ROOM_PAGE_SIZE).filter(room => room && room.recipeId === recipe &&
+    Number.isSafeInteger(room.slot) && room.slot >= 1 && typeof room.room === 'string' &&
+    matchesAddress(room) && typeof room.joinable === 'boolean' &&
+    [room.active, room.players, room.held, room.availableSeats, room.capacity].every(value => Number.isSafeInteger(value) && value >= 0) &&
+    room.active <= room.players && room.capacity > 0 && room.availableSeats <= room.capacity)
+  return { ...page, rows }
 }
 
 /** Summary polling follows the visible Galaxy. The list has its own on-demand page request. */

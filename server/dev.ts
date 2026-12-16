@@ -70,6 +70,7 @@ const http = createServer((req, res) => {
   }
   if (path === '/public-rooms') {
     const directory = registry.publicDirectory(new URL(req.url ?? '/', 'http://localhost').searchParams, Date.now(), MAX_ROOM_PLAYERS)
+    if (directory === 'expired') { res.writeHead(409, { 'cache-control': 'no-store' }); res.end('public room ranking expired'); return }
     if (!directory) { res.writeHead(400); res.end('invalid public room query'); return }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
     res.end(JSON.stringify(directory))
