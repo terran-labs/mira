@@ -85,8 +85,22 @@ try {
             const p = window.mira.player.body.translation(), v = window.placedAt
             return Math.hypot(p.x - v.x, p.z - v.z) < 4
           })
+          // A parked buggy on land may roll a little before it settles; it is still the place.
+          if (!placed && air) placed = await page.evaluate(() => {
+            const p = window.mira.player.body.translation(), v = window.placedAt
+            return Math.hypot(p.x - v.x, p.z - v.z) < 15
+          })
         }
         if (!placed) { console.log(`${kind} L${level} ${size}: placement did not hold, frame skipped`); continue }
+        // Frame where the vehicle settled: a vehicle that sinks to the bed (a buggy, an Omega) keeps
+        // the owner's camera offset from it instead of leaving the camera at his hovercraft's depth.
+        if (!air) await page.evaluate(({ V0, C0 }) => {
+          const s = window.mira, V = s.game.camera.position.constructor, p = s.player.body.translation()
+          const v = { x: p.x, y: p.y, z: p.z }, c = { x: p.x + C0.x - V0.x, y: p.y + C0.y - V0.y, z: p.z + C0.z - V0.z }
+          window.frameBeams = () => s.camera.setCinematicPose(new V(c.x, c.y, c.z), new V(v.x, v.y - 0.5, v.z - 6), 60)
+          window.frameBeams()
+        }, { V0: VEHICLE, C0: CAMERA })
+        await ticks(30)
         const probe = await page.evaluate(() => {
           const s = window.mira, found = {}
           s.game.scene.traverse(o => {
