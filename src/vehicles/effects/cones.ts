@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, inverseSqrt, max, mix, normalize, perspectiveDepthToViewZ,
+  Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, inverseSqrt, max, min, mix, normalize, perspectiveDepthToViewZ,
   positionGeometry, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
@@ -29,8 +29,18 @@ import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { lightTwilightReadability, underwaterReachScale } from '../../../shared/previewParams'
+import { waterClarity } from '../../world/water/params'
+import { toneMappingExposure } from 'three/tsl'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
 import { FROXEL_NO_WATER_CEIL, LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
+
+/**
+ * True while the froxel volume draws the dry-air beams (effects/index.ts): each cone then carries
+ * only the share of its lamp the volume does not, so a submerged lamp still throws its beam
+ * (#732: at Cinematic and Ultra every beam under water was lost between the two).
+ */
+let coneHandoff = false
+export function setConeHandoff(on: boolean): void { coneHandoff = on }
 
 /** Share of a lamp's beam injected into the dry-air froxel volume: 1 in air, smoothly 0 once >= 0.35 m under water (#508). */
 export function froxelLampDryShare(depth: number): number {
@@ -80,7 +90,20 @@ export const CONE_ROOT = 0.32
 /** Water extends the throw without pushing the visible start of the beam away from its lamp. */
 export const underwaterConeRoot = defineParam({ id: 'light.underwaterConeRoot', label: 'Underwater beam fade-in (m)', group: 'Light', scope: 'client', default: 3, min: .5, max: 10, step: .5 })
 /** Brightness of light scattered toward an immersed camera, before water sight attenuation. */
-export const underwaterConeScatterGain = defineParam({ id: 'light.underwaterConeScatterGain', label: 'Underwater beam scatter brightness', group: 'Light', scope: 'client', default: 5, min: 1, max: 8, step: .25 })
+/**
+ * How visible a headlight's shaft is in the water, as a share of its beam in haze (#732). The
+ * owner, 15 December 2026: "Maybe they should illuminate the terrain the same at night, but the
+ * beams should be less blinding themselves." What the lamps light under water (the spot light,
+ * light.underwaterBeamGain) is a separate control and unchanged; this is only the shaft.
+ */
+export const underwaterShaft = defineParam({ id: 'light.underwaterShaft', label: 'Underwater beam shaft visibility', group: 'Light', scope: 'client', default: 0.12, min: 0, max: 1, step: .01 })
+/**
+ * The most an underwater shaft may add to a pixel, as a share of white after exposure. At night
+ * under water the scene is near black and auto exposure climbs about sevenfold, which turned a
+ * beam tuned by day into a wash over half the frame; the shaft is divided by the exposure and
+ * held under this, whatever the hour.
+ */
+export const SHAFT_CAP = 0.28
 /** Metres over which a cone fades where it meets the scene behind it. */
 export const CONE_SOFT_DEPTH = 1.5
 /**
@@ -125,6 +148,11 @@ function coneGeometry(): T.BufferGeometry {
   // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
   // whether its beam meets the sea, the inland water ceiling, and its root fade as a share of length.
   g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
+  // Per cone: its colour, brightness and fade, applied once in the shader (#728). Not the mesh's
+  // instanceColor: three multiplies a material's colour by instanceColor on its own as well, so
+  // reading it here too squared every cone's brightness and fade.
+  // w: the cone's length in metres, for the shaft's absorption with distance through water.
+  g.setAttribute('coneColour', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
   return g
 }
 
@@ -154,13 +182,11 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   // The far half sorts below the water (acrossSurface.ts), so the water is blended over it.
   mesh.renderOrder = half === 'far' ? CONE_ORDER_BEYOND_WATER : CONE_ORDER
   if (share) {
-    // One set of instances for both halves: written once, drawn twice.
+    // One set of instances for both halves: written once, drawn twice (the geometry, and so its
+    // coneColour attribute, is shared too).
     mesh.instanceMatrix = share.instanceMatrix
-    mesh.instanceColor = share.instanceColor
   } else {
-    mesh.setColorAt(0, new T.Color(0, 0, 0))
     mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-    mesh.instanceColor?.setUsage(T.StreamDrawUsage)
   }
   return mesh
 }
@@ -174,10 +200,17 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
   const eye = attribute('lampEye', 'vec4')
   const water = attribute('lampWater', 'vec4') as N
-  const wetScatterGain = uniform(0).onRenderUpdate(() => underwaterConeScatterGain.value - 1)
-  const scatterGain = float(1).add(water.x.mul(cameraInWaterNode).mul(wetScatterGain))
-  // With the froxel volume drawing the beams (fx/post/froxelLamps.ts) the simulated cones are dark.
-  const vCone = vec4(vec3(instanceColor).mul(float(CONE_GAIN).mul(float(1).sub(froxelLampsActive)).mul(scatterGain)), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying('vCone')
+  // Under water the shaft is its own, much dimmer control (#732); in air the beam is as tuned.
+  const shaftU = uniform(0.12).onRenderUpdate(() => Math.max(0, underwaterShaft.value))
+  const scatterGain = mix(float(1), shaftU, water.x)
+  const colourIn = attribute('coneColour', 'vec4') as N
+  // A tenth of the light survives each clarity length of water (water.clarity), out to the eye.
+  const absorbPerMetre = uniform(0.15).onRenderUpdate(() => 2.3 / Math.max(1, waterClarity.value))
+  const coneMetres = colourIn.w.toVarying('vConeMetres')
+  // The cone's colour is applied here once (coneColour; #728). Where the froxel volume draws a dry
+  // lamp's beam, that lamp's cone carries only the rest of it, weighted on the CPU per lamp
+  // (writeVehicleCones, coneHandoff): a submerged lamp's cone stays whole (#732).
+  const vCone = vec4(colourIn.xyz.mul(float(CONE_GAIN).mul(scatterGain)), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying('vCone')
   const wetScatter = uniform(0).onRenderUpdate(() => Math.min(1, underwaterReachScale.value - 1))
   const airDustFloor = uniform(0).onRenderUpdate(() => (lightTwilightReadability.value > 0 ? CLEAR_AIR_CONE_DUST * lightTwilightReadability.value : 0))
   const isFar = uniform(0).onObjectUpdate(({ object }: { object?: T.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0)) as N
@@ -294,7 +327,13 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                 const density = max(max(height.add(bank), airDustFloor), waterDensity).toVar()
                 If(density.greaterThan(0.0001), () => {
                   const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
-                  out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))
+                  const lit = max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)).toVar() as N
+                  // Under water the shaft falls off as the water swallows it, metre by metre from the
+                  // lamp, and is held under SHAFT_CAP of white after exposure, so a midnight exposure
+                  // never turns it into a wash (#732).
+                  const absorbed = lit.mul(exp(along.mul(coneMetres).mul(absorbPerMetre).negate()))
+                  const capped = min(absorbed, vec3(float(SHAFT_CAP).div(max(toneMappingExposure as N, float(0.001)))))
+                  out.assign(mix(lit, capped, water.x))
                 })
               })
             })
@@ -325,13 +364,14 @@ let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
 export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[], depths?: readonly number[]): number {
   const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
   const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
+  const coneColour = mesh.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute | undefined
   const active = object.visible && brightness > 0
   if (!active) {
     for (let i = 0; i < points.length && index < MAX_CONES; i += 2, index++) {
       lampEye.setXYZW(index, 0, 0, 1, 0)
       if (lampWater) lampWater.setXYZW(index, 0, 0, 1e9, CONE_ROOT)
       mesh.setMatrixAt(index, hidden)
-      mesh.setColorAt(index, zeroColour)
+      coneColour?.setXYZW(index, zeroColour.r, zeroColour.g, zeroColour.b, 1)
     }
     // Uploaded by the caller once every vehicle's cones are written (effects/index.ts writeConeBatch).
     return index
@@ -369,6 +409,9 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     se[12] = pe[12]; se[13] = pe[13]; se[14] = pe[14]; se[15] = 1
     let fade = 1
     if (camera) fade = insideFadeOrthogonal(se, camera, radius, length)
+    // While the froxel volume draws the dry-air beams, this cone carries only what the volume
+    // does not: none of a lamp in the air, all of one under water, a blend in its first 0.35 m.
+    if (coneHandoff) fade *= 1 - froxelLampDryShare(depth)
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
     if (lampWater) {
       const sea = water?.[k * 2 + 1] ?? 0
@@ -379,7 +422,10 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)
-    mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
+    // The underwater boost brightens what the lamp lights (its spot light), never its shaft (#732):
+    // the cone takes the boost's spread and reach only; the shaft has its own control in the shader.
+    tmpColour.copy(colour).multiplyScalar(brightness * fade)
+    coneColour?.setXYZW(index, tmpColour.r, tmpColour.g, tmpColour.b, length)
     // The same lamp for the dry-air froxel volume: submerged lamps never receive the underwater
     // scatter boost in air and taper cleanly to zero once beneath the water surface (#508).
     const dryShare = froxelLampDryShare(depth)
