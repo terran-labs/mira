@@ -3,6 +3,7 @@
 // A fifth argument of "quick" takes just the full graph for shader troubleshooting.
 // "storm" looks down through a solid deck at sea and distant aircraft glass.
 // "water" compares the horizon, a submerged craft and a moving wake.
+// "splash" adds a controlled water entry next to the craft to isolate spray.
 // "offsets" checks wind positions when the original phase is unknown.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'vite'
@@ -108,7 +109,7 @@ try {
         eye.set(-1012.6, 8.6, -109.6)
         target.set(-1006.3, -10.5, -110.5)
         fov = 55
-      } else if (pose === 'wake') {
+      } else if (pose === 'wake' || pose === 'splash') {
         target.copy(player.body.translation())
         eye.copy(target).add(new V(-7, 2.5, 9))
       } else if (pose === 'far') {
@@ -147,7 +148,8 @@ try {
     }
   }, { subject, storm: mode === 'storm' })
   const report = []
-  const poses = mode === 'storm' ? ['deck', 'glass'] : mode === 'water' ? ['sea', 'under', 'wake']
+  const poses = mode === 'storm' ? ['deck', 'glass'] : mode === 'water' ? ['sea', 'under', 'wake', 'splash']
+    : mode === 'splash' ? ['splash']
     : mode === 'offsets' ? ['owner'] : subject === 'jet' ? ['owner', 'far'] : ['owner']
   for (const pose of poses) {
     await page.evaluate(({ pose, mode }) => {
@@ -155,18 +157,27 @@ try {
       const V = game.camera.position.constructor
       window.pose = pose
       if (pose === 'far') player.teleport(new V(198.7, 22.3, -786.3), 0)
-      if (mode === 'water') {
+      if (mode === 'water' || mode === 'splash') {
         // A half-world from the chase shot, use local daylight to see below the sea.
         window.mira.params.set('sun.spatialScale', 0)
         window.mira.params.set('sun.timeOfDay', 9)
         const wake = pose === 'wake'
         player.body.setBodyType(wake ? 0 : 1, true)
-        player.teleport(new V(-1006.3, wake ? 0.15 : -10.5, -110.5), 0)
+        player.teleport(new V(-1006.3, wake || pose === 'splash' ? 0.15 : -10.5, -110.5), 0)
         if (wake) player.body.setLinvel({ x: 0, y: 0, z: -27 }, true)
       }
       game.resume()
     }, { pose, mode })
     await settle(pose === 'wake' ? 34 : 120)
+    if (pose === 'splash') {
+      await page.evaluate(async () => {
+        const { game } = window.mira
+        const V = game.camera.position.constructor
+        const { bodySplash } = await import('/src/world/water/splash.ts')
+        bodySplash(game, new V(-1008, 0, -108), new V(0, -22, 0), 1.5, 1500)
+      })
+      await settle(12)
+    }
     // Advance render history with physics, particles, waves and camera stopped.
     await page.evaluate(() => window.mira.game.pause())
     const scan = mode === 'offsets'
