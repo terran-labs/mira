@@ -104,6 +104,15 @@ main:has(> #ufo-panel) {
   background: var(--ufo-light);
   color: #192431;
 }
+.ufo .ufo-mist-settings {
+  max-width: 1760px;
+  margin: 0 auto;
+  padding: 5px var(--ufo-gutter);
+  border-top: 0;
+  border-bottom: 1px solid var(--ufo-rule);
+}
+.ufo-mist-settings #ufo-mist-title { scroll-margin-top: clamp(210px, 57svh, 540px) }
+.ufo .ufo-mist-settings[open] { padding-bottom: 20px }
 .ufo-gallery { max-width: 1760px; margin-inline: auto; padding: 0 var(--ufo-gutter) 72px }
 .ufo-section { padding-top: clamp(46px, 8vw, 118px); scroll-margin-top: 12px }
 .ufo-section-head {
