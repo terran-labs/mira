@@ -43,7 +43,7 @@ export const SPECIMENS: readonly Specimen[] = [
     sources: [{ label: 'History.com on black triangles', href: 'https://www.history.com/articles/black-triangle-ufos-facts' }],
   },
   {
-    id: 'pyramid', name: 'Pyramid', classId: 'pyramid', form: 'square', seed: 6, style: 'weathered-stone', basis: 'Documented',
+    id: 'pyramid', name: 'Pyramid', classId: 'pyramid', form: 'square', seed: 6, style: 'obsidian-mirror', basis: 'Documented',
     line: 'Blinking triangles over a destroyer in 2019, footage the Pentagon said was real. A strong case exists that the shape is the camera\'s aperture.',
     sources: [{ label: 'Global News', href: 'https://globalnews.ca/news/7757069/ufo-pyramid-sphere-leaked-footage-pentagon-uap' }, { label: 'Metabunk analysis', href: 'https://www.metabunk.org/goto/post?id=247422' }],
   },
@@ -53,7 +53,7 @@ export const SPECIMENS: readonly Specimen[] = [
     sources: [{ label: 'Kenneth Arnold sighting (Wikipedia)', href: 'https://en.wikipedia.org/wiki/Kenneth_Arnold_UFO_sighting' }, { label: 'Smithsonian Air and Space', href: 'https://airandspace.si.edu/stories/editorial/1947-year-flying-saucer' }],
   },
   {
-    id: 'monolith', name: 'Lantern', classId: 'monolith', form: 'lantern', seed: 17, style: 'weathered-stone', basis: 'Fiction',
+    id: 'monolith', name: 'Lantern', classId: 'monolith', form: 'lantern', seed: 17, style: 'pearl-liquid-metal', basis: 'Fiction',
     line: 'A vast still body lying along the horizon, lit from inside through one long slot, hanging in mist for days. Mood from fiction; the form is our own.',
     sources: [],
   },
