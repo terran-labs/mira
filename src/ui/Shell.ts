@@ -814,6 +814,17 @@ export class Shell implements System {
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
       closed: () => { if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1 },
       settings: () => this.lobbySettings.spotlightSettings(),
+      savedWorlds: () => {
+        try {
+          return this.savedWorlds.read().entries.map(entry => ({
+            kind: 'saved', id: entry.id, label: savedName(entry),
+            detail: planetById(entry.recipeId)?.label ?? entry.recipeId,
+            activate: () => this.showSavedPlanetDetails(entry, this.lobbySettings.search),
+          }))
+        } catch {
+          return []
+        }
+      },
       publicResults: async (query, request) => {
         if (!this.galaxy || !this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
         const { searchPublicRooms } = await import('./galaxy/publicSearch')
@@ -824,7 +835,18 @@ export class Shell implements System {
           const address = publicRoomAddress(result.room.room)
           const world = this.galaxyWorlds.find(world => world.id === result.room.recipeId)
           if (!address || !world) return []
-          return [{ ...result, activate: () => this.inspectSpotlightRoom(result, world, address) }]
+          return [{
+            ...result,
+            activate: () => this.inspectSpotlightRoom(result, world, address),
+            confirm: result.kind === 'player' ? async (signal: AbortSignal) => {
+              if (!this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+              const fresh = await searchPublicRooms(result.label, signal)
+              if (!this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+              const match = fresh.find(hit => hit.kind === 'player' &&
+                hit.label === result.label && publicRoomAddress(hit.room.room) === address)
+              return match ? () => this.inspectSpotlightRoom(match, world, address) : undefined
+            } : undefined,
+          }]
         })
       },
     })
