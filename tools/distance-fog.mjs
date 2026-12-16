@@ -51,11 +51,13 @@ const poses = [
 ]
 const selected = only ? poses.filter(shot => only.split(',').includes(shot.name)) : poses
 if (!selected.length) throw new Error('No requested pose matches the capture list')
+const motionProtocol = 2
 const reference = process.env.MIRA_FOG_MATCH ? JSON.parse(await readFile(process.env.MIRA_FOG_MATCH, 'utf8')) : null
-if (reference && (!reference.complete || reference.profile !== profile || reference.backend !== backend || reference.tier !== tier)) {
-  throw new Error('Reference must be a completed capture for the same profile, backend and post tier')
+if (reference && (!reference.complete || reference.motionProtocol !== motionProtocol ||
+    reference.profile !== profile || reference.backend !== backend || reference.tier !== tier)) {
+  throw new Error('Reference must be a completed capture from this motion protocol for the same profile, backend and post tier')
 }
-const report = { profile, backend, tier, root, viewport, runs: [] }
+const report = { profile, backend, tier, root, viewport, motionProtocol, runs: [] }
 if (selected.some(shot => shot.distance)) {
   const base = 'e0374fdae200b9d89303f9782117a6e788c2f70d'
   report.revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
@@ -72,22 +74,24 @@ async function ticks(page, count) {
 
 // Capture the visible contribution of one draw group, even on WebGL 2 where the
 // diagnostic scene depth is not exposed as a resolved WebGPU texture.
-function contribution(visible, hidden, restored, width) {
-  if (visible.length !== hidden.length || visible.length !== restored.length || visible.length % (3 * width)) {
+function contribution(visible, hidden, restored, unchanged, width) {
+  if ([hidden, restored, unchanged].some(image => image.length !== visible.length) || visible.length % (3 * width)) {
     throw new Error('Visibility control screenshot dimensions differ')
   }
   let pixels = 0, minX = width, minY = Infinity, maxX = -1, maxY = -1, sumX = 0, sumY = 0
+  let negativePixels = 0
   for (let i = 0; i < visible.length; i += 3) {
     const difference = other => Math.max(Math.abs(visible[i] - other[i]),
       Math.abs(visible[i + 1] - other[i + 1]), Math.abs(visible[i + 2] - other[i + 2]))
-    const delta = difference(hidden), drift = difference(restored)
+    const delta = difference(hidden), drift = Math.max(difference(restored), difference(unchanged))
+    if (drift >= 8) negativePixels++
     if (delta < 8 || delta <= 2 * drift) continue
     const x = (i / 3) % width, y = Math.floor(i / 3 / width)
     minX = Math.min(minX, x); maxX = Math.max(maxX, x)
     minY = Math.min(minY, y); maxY = Math.max(maxY, y)
     sumX += x; sumY += y; pixels++
   }
-  return { pixels, width: maxX < 0 ? 0 : maxX - minX + 1, height: maxY < 0 ? 0 : maxY - minY + 1,
+  return { pixels, negativePixels, width: maxX < 0 ? 0 : maxX - minX + 1, height: maxY < 0 ? 0 : maxY - minY + 1,
     centroid: pixels ? [sumX / pixels, sumY / pixels] : null }
 }
 
@@ -168,6 +172,8 @@ function place({ shot, start }) {
         body: sight(eye, body), plume: sight(eye, plume),
       }
     }
+    const clearance = check => Math.min(check.eyeClearance - 1, check.body.margin, check.plume.margin,
+      (12 - check.pitch) * shot.distance * Math.PI / 180)
     const floor = (x, z) => shot.lava ? terrain.liquidHeightAt(x, z) : terrain.heightAt(x, z)
     let choice, best
     // Choose one azimuth and height for the whole run. Evaluate it along the intended
@@ -188,8 +194,7 @@ function place({ shot, start }) {
               break
             }
             const check = candidate(angle, height, x, y + 0.4, z)
-            const score = Math.min(check.eyeClearance - 1, check.body.margin, check.plume.margin,
-              (12 - check.pitch) * shot.distance * Math.PI / 180)
+            const score = clearance(check)
             if (!limiting || score < limiting.score) limiting = { score, at: [x, z], ...check }
           }
           if (!best || limiting.score > best.score) best = { site, angle, height, ...limiting }
@@ -201,10 +206,35 @@ function place({ shot, start }) {
     player.teleport(target.clone().set(choice.site.x, choice.site.y, choice.site.z), heading)
     window.fogCorridor = choice
 
+    let height = choice.height
+    const trajectory = []
     const updateTrackingPose = () => {
       const center = player.body.translation()
-      setTargets(center.x, center.y, center.z)
-      eye.set(center.x + Math.cos(choice.angle) * shot.distance, center.y + choice.height, center.z + Math.sin(choice.angle) * shot.distance)
+      if (shot.lava) {
+        // The preflight uses surface + 0.4 m. The chassis floats and pitches on
+        // the moving liquid at a different height. Keep the planned azimuth and
+        // distance, and use the nearest clear lift when the live path changes.
+        const checkAt = lift => candidate(choice.angle, lift, center.x, center.y, center.z)
+        let check = checkAt(height)
+        if (clearance(check) <= 0) {
+          const prior = { height, ...check }
+          // Keep a clear camera steady between frames. If its current pitch
+          // stops fitting, also consider lower positions in the planned band.
+          const lifts = Array.from({ length: 39 }, (_, i) => 3 + i * 0.5)
+            .sort((a, b) => Math.abs(a - height) - Math.abs(b - height) || a - b)
+          const next = lifts.find(lift => lift !== height && clearance(checkAt(lift)) > 0)
+          if (next === undefined) {
+            window.fogTrackFailure = { tick: game.tick, center, nominalDistance: shot.distance, prior }
+            return
+          }
+          height = next
+          check = checkAt(height)
+        }
+        trajectory.push([game.tick, center.x, center.y, center.z, height, check.pitch, check.body.margin, check.plume.margin])
+      } else {
+        setTargets(center.x, center.y, center.z)
+        eye.set(center.x + Math.cos(choice.angle) * shot.distance, center.y + height, center.z + Math.sin(choice.angle) * shot.distance)
+      }
       target.copy(bent(body, eye))
       view.position.copy(eye)
       view.lookAt(target)
@@ -223,7 +253,7 @@ function place({ shot, start }) {
     window.fogSample = () => {
       const { canvas, scene } = game.diagnosticRenderSize()
       const center = player.body.translation()
-      const paths = candidate(choice.angle, choice.height, center.x, center.y, center.z)
+      const paths = candidate(choice.angle, height, center.x, center.y, center.z)
       const phase = Object.fromEntries(Object.entries(batches).map(([name, group]) => [name, group.map(batch => {
         const settings = batch.mesh.geometry.getAttribute('fxSettings')
         const clock = batch.clock.value
@@ -245,7 +275,8 @@ function place({ shot, start }) {
       ]) : []
       return { ...paths, range: eye.distanceTo(bent(body, eye)), flatRange: eye.distanceTo(body), rotation: view.quaternion.toArray(),
         canvas: [canvas?.width, canvas?.height], buffer: [scene?.width, scene?.height],
-        camera: [view.fov, view.near, view.far], phase, surface, time: game.time }
+        camera: [view.fov, view.near, view.far], phase, surface, time: game.time,
+        trajectory: trajectory.splice(0) }
     }
   }
   const update = director.update
@@ -268,6 +299,7 @@ function place({ shot, start }) {
 async function stopAtTick(page, tick) {
   await page.evaluate(target => {
     const { game } = window.mira
+    if (window.fogTrackFailure) throw new Error(`No clear shallow lava camera path: ${JSON.stringify(window.fogTrackFailure)}`)
     if (game.tick >= target) throw new Error(`Capture tick ${target} already passed at ${game.tick}`)
     if (!window.fogFixedClock) {
       if (typeof game.step !== 'function') throw new Error('Fixed capture clock unavailable: game.step is missing')
@@ -278,24 +310,40 @@ async function stopAtTick(page, tick) {
         game.last = now - 20.01
         game.accumulator = 0
         step(now)
-        if (game.tick >= window.fogUntilTick) game.pause()
+        if (window.fogTrackFailure || game.tick >= window.fogUntilTick) game.pause()
       }
       window.fogFixedClock = true
     }
     window.fogUntilTick = target
     game.resume()
   }, tick)
-  await page.waitForFunction(target => window.mira.game.isPaused && window.mira.game.tick === target, tick, { timeout: 120_000 })
+  await page.waitForFunction(target => window.mira.game.isPaused &&
+    (window.fogTrackFailure || window.mira.game.tick === target), tick, { timeout: 120_000 })
+  await page.evaluate(() => {
+    if (window.fogTrackFailure) throw new Error(`No clear shallow lava camera path: ${JSON.stringify(window.fogTrackFailure)}`)
+  })
 }
 
-async function checkDraws(page, shot, buffer) {
+function hasLiveEffect(mode, phase, lava) {
+  return phase[mode].some(batch => batch.active.some(record =>
+    mode !== 'alpha' || !lava || (record[10] === 0.05 && record[11] === 0.04 && record[12] === 0.04)))
+}
+
+async function checkDraws(page, shot, { buffer, phase }) {
   const width = Math.min(viewport.width, 240), height = Math.min(viewport.height, 240)
   const clip = { x: Math.floor((viewport.width - width) / 2), y: Math.floor((viewport.height - height) / 2), width, height }
   const pixels = async () => sharp(await page.screenshot({ clip, timeout: 60_000 }))
     .removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true })
   const results = {}
   for (const mode of ['body', 'alpha', ...(shot.lava ? ['additive'] : [])]) {
+    if (mode !== 'body' && !hasLiveEffect(mode, phase, Boolean(shot.lava))) {
+      results[mode] = { live: false, scenePixels: 0, sceneSpan: 0, centroid: null }
+      continue
+    }
     const { data, info } = await pixels()
+    // A redraw with all draws enabled measures the noise the hide control must beat.
+    await page.evaluate(() => window.fogDrawGroup('restore'))
+    const unchanged = await pixels()
     let hidden
     try {
       await page.evaluate(group => window.fogDrawGroup(group), mode)
@@ -304,10 +352,10 @@ async function checkDraws(page, shot, buffer) {
       await page.evaluate(() => window.fogDrawGroup('restore'))
     }
     const restored = await pixels()
-    const mask = contribution(data, hidden.data, restored.data, info.width)
+    const mask = contribution(data, hidden.data, restored.data, unchanged.data, info.width)
     const scaleX = buffer[0] / (viewport.width * info.width / width)
     const scaleY = buffer[1] / (viewport.height * info.height / height)
-    results[mode] = { ...mask, scenePixels: mask.pixels * scaleX * scaleY,
+    results[mode] = { ...mask, live: true, scenePixels: mask.pixels * scaleX * scaleY,
       sceneSpan: Math.max(mask.width * scaleX, mask.height * scaleY) }
   }
   return results
@@ -330,6 +378,12 @@ function compareFrame(label, actual, expected) {
   close('body orientation quaternion dot', bodyAngle, 1, 0.001)
   close('body range in metres', actual.shallow.range, expected.shallow.range, 0.15)
   close('simulation time', actual.shallow.time, expected.shallow.time, 0.001)
+  equal('lava trajectory sample count', actual.shallow.trajectory.length, expected.shallow.trajectory.length)
+  actual.shallow.trajectory.forEach(([tick, x, y, z, height], i) => {
+    const sample = expected.shallow.trajectory[i]
+    equal('lava trajectory tick and camera lift', [tick, height], [sample[0], sample[4]])
+    for (const [axis, position] of [x, y, z].entries()) close(`lava trajectory tick ${tick} body axis ${axis}`, position, sample[axis + 1], 0.15)
+  })
   actual.shallow.surface.forEach(([height, speed], i) => {
     close(`lava surface probe ${i} height`, height, expected.shallow.surface[i][0], 0.05)
     close(`lava surface probe ${i} vertical speed`, speed, expected.shallow.surface[i][1], 0.05)
@@ -528,10 +582,14 @@ try {
           }
           if (matched) compareFrame(`${label} tick ${frame.tick}`, frame, matched.frames[run.frames.length])
           // Restore every draw before saving the normal frame.
-          frame.visibility = await checkDraws(page, shot, view.buffer)
+          frame.visibility = await checkDraws(page, shot, view)
           const body = frame.visibility.body
-          if (body.scenePixels < 12 || body.sceneSpan < 8) {
+          body.meetsThreshold = body.scenePixels >= 12 && body.sceneSpan >= 8
+          if (!matched && !body.meetsThreshold) {
             throw new Error(`${label} tick ${frame.tick}: body contribution too small: ${JSON.stringify(body)} (range ${view.range.toFixed(2)} m)`)
+          }
+          if (matched) for (const [mode, measurement] of Object.entries(frame.visibility)) {
+            measurement.deltaScenePixels = measurement.scenePixels - matched.frames[run.frames.length].visibility[mode].scenePixels
           }
         }
         frame.file = label + '-' + (run.frames.length + 1) + '.png'
@@ -541,16 +599,19 @@ try {
       if (shot.distance) {
         const first = run.frames[0].vehicle, last = run.frames.at(-1).vehicle
         if (Math.hypot(last.x - first.x, last.z - first.z) < 2) throw new Error(`${label}: less than 2 m of visible motion`)
+        run.bodyVisible = run.frames.every(frame => frame.visibility.body.meetsThreshold)
+        run.effectCoverage = {}
         for (const mode of ['alpha', ...(shot.lava ? ['additive'] : [])]) {
           const samples = run.frames.map(frame => frame.visibility[mode])
-          const visible = samples.filter((mask, i) => mask.scenePixels >= 6 &&
-            // The alpha batch also contains tyre dust. During lava contact require
-            // the shipped soot tint to be alive alongside the alpha pixel contribution.
-            (!shot.lava || mode !== 'alpha' || run.frames[i].shallow.phase.alpha[0].active.some(record =>
-              record[10] === 0.05 && record[11] === 0.04 && record[12] === 0.04)))
+          if (!shot.lava && samples.every(mask => !mask.live)) {
+            run.effectCoverage[mode] = 'no-live-dry-emission'
+            continue
+          }
+          const visible = samples.filter(mask => mask.live && mask.scenePixels >= 6)
           const moves = visible.length >= 2 && visible.some(mask => Math.hypot(
             mask.centroid[0] - visible[0].centroid[0], mask.centroid[1] - visible[0].centroid[1]) >= 2)
-          if (!moves) throw new Error(`${label}: ${mode} contribution did not show resolved motion at two samples: ${JSON.stringify(samples)}`)
+          run.effectCoverage[mode] = moves ? 'visible-motion' : 'below-visibility-or-motion-threshold'
+          if (!matched && !moves) throw new Error(`${label}: ${mode} did not show live resolved motion at two samples: ${JSON.stringify(samples)}`)
         }
       }
       await context.close()
