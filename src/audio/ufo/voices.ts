@@ -46,7 +46,7 @@ export const FAMILY_LABELS: Record<VoiceFamily, string> = {
 export function familyFor(classId: CraftClassId, scale: number, form?: string): VoiceFamily {
   if (classId === 'orb' && form === 'formation') return 'silent'
   if (classId === 'monolith' || classId === 'cloudship' || classId === 'corona' || scale >= 150) return 'hull'
-  if (classId === 'orb' || classId === 'lens' || classId === 'cube-sphere' || classId === 'jellyfish') return 'orb'
+  if (classId === 'orb' || classId === 'lens' || classId === 'jellyfish') return 'orb'
   return 'craft'
 }
 

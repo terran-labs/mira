@@ -106,18 +106,24 @@ describe('UFO craft generator', () => {
     expect(found.slice(0, 12)).toEqual([])
   })
 
-  it('changes the look when the style changes, without rebuilding the craft', () => {
-    for (const classId of ['saucer', 'cube-sphere', 'jellyfish'] as const) {
-      const c = generateCraft({ classId, seed: 3, scale: 250 })
-      const geometries = c.parts.map(p => p.mesh.geometry)
+  it('changes hull and trim together without rebuilding the craft or replacing its lights', () => {
+    const c = generateCraft({ classId: 'jellyfish', seed: 3, scale: 250 })
+    const geometries = c.parts.map(p => p.mesh.geometry)
+    const hull = c.parts.find(p => p.role === 'hull')!
+    const trim = c.parts.find(p => p.role === 'trim')!
+    const lights = c.parts.filter(p => p.role === 'glow' || p.role === 'halo')
+    const initialLights = lights.map(p => p.mesh.material)
+    try {
       for (const style of CRAFT_STYLE_IDS) {
         c.setStyle(style)
-        // The hull, and any second surface that is not the clear shell, wears that style's material.
-        const surfaces = c.parts.filter(p => p.role === 'hull' || (p.role === 'trim' && classId !== 'cube-sphere'))
-        expect(surfaces.length, classId).toBeGreaterThan(0)
-        for (const p of surfaces) expect(p.mesh.material, `${classId} ${style}`).toBe(styleMaterials(style).hull)
+        const surfaces = styleMaterials(style)
+        expect(hull.mesh.material, style).toBe(surfaces.hull)
+        expect(trim.mesh.material, style).toBe(surfaces.trim)
+        expect(trim.mesh.material, style).not.toBe(hull.mesh.material)
+        expect(lights.map(p => p.mesh.material)).toEqual(initialLights)
       }
       expect(c.parts.map(p => p.mesh.geometry)).toEqual(geometries)
+    } finally {
       c.dispose()
     }
   })

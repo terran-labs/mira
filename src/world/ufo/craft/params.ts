@@ -15,6 +15,7 @@ export const ufoParams = {
   glowIntensity: live('ufo.glowIntensity', 'Craft light brightness', 2.2, 0, 6, 0.05),
   haloReach: live('ufo.haloReach', 'Light halo reach (times core)', 6, 2, 14, 0.5),
   lightBrightness: live('ufo.lightBrightness', 'Pure light body brightness', 1, 0, 3, 0.05),
+  surfaceFinish: live('ufo.surfaceFinish', 'Surface grazing highlights and machining', 1, 0, 2, 0.05),
   stoneRelief: live('ufo.stoneRelief', 'Weathered stone relief', 1, 0, 3, 0.05),
   liquidRipple: live('ufo.liquidRipple', 'Liquid metal ripple', 1, 0, 3, 0.05),
   cloudDensity: live('ufo.cloudDensity', 'Cloud ship cloud density', 1, 0, 2, 0.05),
