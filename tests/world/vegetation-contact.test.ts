@@ -14,10 +14,15 @@
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { PlaceholderVehicle } from '../../src/vehicles/Vehicle'
+import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { FLORA } from '../../src/world/terrain/flora'
 import { MAX_PLANT_HEIGHT } from '../../src/world/terrain/groundcover'
+import { collectGroundCoverVehicles } from '../../src/world/terrain/ProceduralTerrain'
 import { TREE_MINERALS, treeContact, treeShape } from '../../src/world/terrain/trees'
 import { benthicSoft, benthicSolid, reefKindsGrown } from '../../src/world/terrain/benthic'
 import { REEF_KIND, REEF_KIND_HEIGHT, reefKindFamily } from '../../src/world/terrain/reefShapes'
@@ -35,6 +40,40 @@ const PASS_THROUGH_TALLEST = 1
 const REEF_MOST_SCALE = 2.4
 
 afterAll(() => applyPlanet('volcanic', 1))
+
+it('keeps a drawn but detached guest out of groundcover contacts', async () => {
+  await initPhysics()
+  const world = createWorld(9.81)
+  const scene = new THREE.Scene()
+  const otherScene = new THREE.Scene()
+  const terrain: Terrain = {
+    size: 200,
+    heightAt: () => 0,
+    normalAt: (_x, _z, out) => out.set(0, 1, 0),
+    spawnPoint: () => ({ position: new THREE.Vector3(), heading: 0 }),
+    dispose() {},
+  }
+  const game = { world, scene } as Game
+  const live = new PlaceholderVehicle(game, terrain, new THREE.Vector3())
+  const guest = new PlaceholderVehicle(game, terrain, new THREE.Vector3(5, 0, 0))
+  const elsewhere = new PlaceholderVehicle({ world, scene: otherScene } as Game, terrain, new THREE.Vector3())
+  const contacts: THREE.Object3D[] = []
+  guest.isLocal = false
+  try {
+    expect(collectGroundCoverVehicles(scene, contacts).map(object => object.id)).toEqual([live.object.id, guest.object.id])
+    const heat = guest.object.userData.vehicleHeat
+    guest.detach()
+
+    expect(guest.object.parent).toBe(scene)
+    expect(guest.object.userData.vehicleHeat).toBe(heat)
+    expect(collectGroundCoverVehicles(scene, contacts).map(object => object.id)).toEqual([live.object.id])
+  } finally {
+    elsewhere.dispose()
+    guest.dispose()
+    live.dispose()
+    world.free()
+  }
+})
 
 describe('every plant taller than grass meets a vehicle (issue 533)', () => {
   it('keeps the ground cover of every planet down to grass and flower height', () => {

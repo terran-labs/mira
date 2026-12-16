@@ -77,12 +77,22 @@ import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
+import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
 import { type AccessGrid } from './caves/skyAccessParams'
 import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
 import type { FloraWheel, FloraWheels } from './springFlora'
+
+/** Groundcover reads vehicle physics. A detached departure mesh can still be drawn. */
+export function collectGroundCoverVehicles(scene: THREE.Scene, out: THREE.Object3D[]): THREE.Object3D[] {
+  out.length = 0
+  for (const { object } of activeVehicles) {
+    if (object.parent === scene) out.push(object)
+  }
+  return out
+}
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
 export interface SeamVehicle {
@@ -397,19 +407,9 @@ export class ProceduralTerrain implements Terrain {
       coverMergeSupported(game.renderer),
     ), 'Ground cover')
     this.clip?.look.setCoverShade(this.look.coverShade)
-    // Every vehicle in the scene (the player, bots and other players) marks its object
-    // with its heat state; the grass bends under those.
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []
-    this.cover.setVehicles(() => {
-      coverVehicles.length = 0
-      const children = scene.children
-      for (let i = 0; i < children.length; i++) {
-        const o = children[i]
-        if (o.userData.vehicleHeat) coverVehicles.push(o)
-      }
-      return coverVehicles
-    })
+    this.cover.setVehicles(() => collectGroundCoverVehicles(scene, coverVehicles))
 
     this.unsubscribe = params.onChange((id) => {
       if (id === terrainClipmap.def.id) {
