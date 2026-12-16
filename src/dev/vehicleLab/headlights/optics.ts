@@ -8,6 +8,11 @@ interface Study extends Aperture {
   title: string
   elements: number
   shape: 'round' | 'slit' | 'bank'
+  /** Limit the host to the primary panel and use the swept leading-edge cut. */
+  innerWing?: boolean
+  /** Where separate windows sit along each wing. A single window uses its center. */
+  spans?: readonly number[]
+  notes?: string
 }
 export const bays = {
   'cheek-chin': {
@@ -61,6 +66,41 @@ export const bays = {
     recess: 0.135,
     elements: 4,
     shape: 'bank',
+  },
+  'wing-root-ribbon': {
+    title: 'Wing-root ribbon',
+    notes: 'A single swept window and recessed light guide in each inner leading edge. The outer booms keep their painted skin.',
+    // Shipped inner panel: zLeading = 0.2 * |x| - 0.5, y = -0.02 * (|x| - 0.5).
+    // Stop well inboard of the booms, whose widest inboard edge is at |x| = 1.22 m.
+    x: 0.98,
+    y: -0.0096,
+    width: 0.172,
+    height: 0.016,
+    slope: -0.02,
+    exponent: 3.6,
+    back: -0.174,
+    backSweep: 0.2,
+    recess: 0.082,
+    elements: 1,
+    shape: 'slit',
+    innerWing: true,
+  },
+  'wing-root-paired': {
+    title: 'Wing-root paired projectors',
+    notes: 'Two compact projector windows per leading edge, separated by a painted rib. The outer booms remain opaque.',
+    x: 0.98,
+    y: -0.0096,
+    width: 0.059,
+    height: 0.018,
+    slope: -0.02,
+    exponent: 2.5,
+    back: -0.174,
+    backSweep: 0.2,
+    recess: 0.082,
+    elements: 1,
+    shape: 'round',
+    innerWing: true,
+    spans: [-0.09, 0.09],
   },
   'nose-intake': {
     title: 'Nose-intake integrated projectors',
@@ -130,11 +170,16 @@ export function fitOptics(jet: T.Object3D, scheme: Scheme) {
       origins.push(seat.at.clone())
     }
   } else {
-    const a = bays[scheme]
-    const host = jet.children.filter(
-      (o): o is T.Mesh => o instanceof T.Mesh && ['jet-paint', 'jet-dark', 'jet-panel'].includes(o.name),
-    )
-    for (const side of [-1, 1]) {
+    const study: Study = bays[scheme]
+    const hosts = study.innerWing ? ['jet-panel'] : ['jet-paint', 'jet-dark', 'jet-panel']
+    const host = jet.children.filter((o): o is T.Mesh => o instanceof T.Mesh && hosts.includes(o.name))
+    for (const side of [-1, 1]) for (const span of study.spans ?? [0]) {
+      const a = {
+        ...study,
+        x: study.x + span,
+        y: study.y + study.slope * span,
+        back: study.back + (study.backSweep ?? 0) * span,
+      }
       const { glass: window, surface } = cutBay(host, a, side)
       mount(window, cover, 'Flush aero glass')
       // The clear fairing follows the skin. The optical bed is a separate bulkhead
