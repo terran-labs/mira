@@ -118,8 +118,18 @@ function place({ shot, start }) {
     view.lookAt(target)
     turn.copy(view.quaternion)
   } else {
-    const effects = game.systems.find(system => game.traceLabels.get(system)?.name === 'System: Vehicle effects')
-    if (!effects?.dust || typeof game.step !== 'function') throw new Error('Vehicle effects or fixed capture clock unavailable')
+    const stats = game.scene?.userData?.vehicleEffects
+    if (stats === null || typeof stats !== 'object') throw new Error('Vehicle effects scene stats unavailable')
+    const matches = game.systems.filter(system => system?.stats === stats)
+    if (matches.length !== 1) {
+      throw new Error(`Expected one registered vehicle effects system for the scene stats, found ${matches.length}`)
+    }
+    const [effects] = matches
+    const batches = { alpha: [effects.dust], additive: [effects.fire, effects.embers, effects.crustSparks] }
+    if (Object.values(batches).flat().some(batch =>
+      typeof batch?.mesh?.geometry?.getAttribute !== 'function' || !batch.beyond || !Number.isFinite(batch.clock?.value))) {
+      throw new Error('Registered vehicle effects system is missing usable capture batches')
+    }
     const radius = terrain.size / (2 * Math.sqrt(Math.PI) * Number(params.get('world.curve')?.value))
     const body = target.clone(), plume = target.clone()
     let aheadX, aheadZ
@@ -202,7 +212,6 @@ function place({ shot, start }) {
     }
     updateTrackingPose()
     window.trackFogBuggy = updateTrackingPose
-    const batches = { alpha: [effects.dust], additive: [effects.fire, effects.embers, effects.crustSparks] }
     window.fogDrawGroup = mode => {
       window.restoreFogDraw?.()
       const objects = mode === 'body' ? [player.object] : (batches[mode] ?? []).flatMap(batch => [batch.mesh, batch.beyond])
@@ -261,6 +270,7 @@ async function stopAtTick(page, tick) {
     const { game } = window.mira
     if (game.tick >= target) throw new Error(`Capture tick ${target} already passed at ${game.tick}`)
     if (!window.fogFixedClock) {
+      if (typeof game.step !== 'function') throw new Error('Fixed capture clock unavailable: game.step is missing')
       const step = game.step.bind(game)
       game.step = now => {
         // Give each logical frame one normal 20 ms physics tick. Pause after the
