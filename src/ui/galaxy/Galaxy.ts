@@ -2492,7 +2492,8 @@ export class Galaxy {
       airBuf[o4] = l.air[0]; airBuf[o4 + 1] = l.air[1]; airBuf[o4 + 2] = l.air[2]; airBuf[o4 + 3] = l.airDepth
       cloudBuf[o3] = l.cloudTint[0]; cloudBuf[o3 + 1] = l.cloudTint[1]; cloudBuf[o3 + 2] = l.cloudTint[2]
       lookBuf[o4] = l.cloud; lookBuf[o4 + 1] = l.gloss; lookBuf[o4 + 2] = l.night; lookBuf[o4 + 3] = l.landShare
-      const map = this.maps.get(this.layers[i] ?? '') ?? (i === this.closeIndex && this.closeKey ? this.maps.get(this.closeKey) : undefined)
+      const validLayer = w.roomPhase === undefined || this.layers[i] === this.mapKey(w, SMALL)
+      const map = (validLayer ? this.maps.get(this.layers[i] ?? '') : undefined) ?? (i === this.closeIndex && this.closeKey ? this.maps.get(this.closeKey) : undefined)
       if (!map || w.forming) {
         rotBuf[o4] = 0; rotBuf[o4 + 1] = 0; rotBuf[o4 + 2] = 0; rotBuf[o4 + 3] = 1
         siteBuf[o4] = 0; siteBuf[o4 + 1] = 0; siteBuf[o4 + 2] = 0; siteBuf[o4 + 3] = 0
@@ -2510,7 +2511,7 @@ export class Galaxy {
         siteBuf[o4] = map.site[0]; siteBuf[o4 + 1] = map.site[1]; siteBuf[o4 + 2] = map.site[2]; siteBuf[o4 + 3] = glowVal * fade
       }
       kindBuf[o4] = w.forming ? 2 : w.glow ? 1 : 0
-      kindBuf[o4 + 1] = (w.roomPhase === undefined ? !!this.layers[i] : this.layers[i] === this.mapKey(w, SMALL)) || i === this.closeIndex ? 1 : 0
+      kindBuf[o4 + 1] = (validLayer && this.layers[i]) || i === this.closeIndex ? 1 : 0
       kindBuf[o4 + 2] = this.spin(i, time, places[i].position)
       kindBuf[o4 + 3] = (w.seed % 97) + i * 3.1
     }

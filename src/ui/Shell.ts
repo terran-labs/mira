@@ -3518,7 +3518,9 @@ export class Shell implements System {
         this.labelCaption(chips.get(world.id)!, planetLabelText(world))
       }
       worlds.splice(anchorCount, worlds.length - anchorCount, ...next)
-      updateOverflow(new Set(next.filter(world => !chips.get(world.id)?.disabled).map(world => world.id)))
+      const fitting = new Set(next.filter(world => !chips.get(world.id)?.disabled).map(world => world.id))
+      this.galaxy?.setFittingPublicRooms(fitting)
+      updateOverflow(fitting)
       if (selected && !roomRows.has(selected.id)) {
         this.galaxy?.unpin()
         if (active === chips.get(selected.id) || active === keys.get(selected.id)) {

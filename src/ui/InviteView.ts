@@ -2,6 +2,8 @@ import { wordmarkSvg } from './brand/logo'
 import { qrSvg } from './QrCode'
 import { isDefaultRoom } from '../core/roomAddress'
 import { inviteAddress } from './LobbyAddress'
+import { exactPublicRoom } from '../../shared/publicRooms'
+import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 /** A link into a room (none named for the public room). With `world`, an empty room rebuilds that world. */
 export function inviteUrl(origin:string, room:string, world?:string):string { return inviteAddress(new URL('/',origin),room,world) }
 export class InviteView {
@@ -32,9 +34,15 @@ export class InviteView {
     // Called often; write the DOM only when the text changes.
     // The public room is described in words; its internal name is never shown.
     if(room!==this.room){
-      this.room=room;this.count=-1;const open=isDefaultRoom(room);this.roomIsDefault=open;const title=open?'Join this world':'Join this room'
+      this.room=room;this.count=-1
+      const exact = exactPublicRoom(room)
+      const [base, slot] = room.split('#')
+      const planet = exact && publicPlanetIdentity(base.slice('public-'.length), Number(slot))
+      const open = isDefaultRoom(room) || exact !== null
+      this.roomIsDefault=open
+      const title=open?'Join this world':'Join this room'
       this.titleEl.textContent=title;this.element.setAttribute('aria-label',title)
-      this.roomEl.textContent=open?'Public room':room
+      this.roomEl.textContent=planet ? planet.name : open ? 'Public room' : room
     }
     if(count!==this.count){this.count=count;this.countEl.textContent=`${count} ${count===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
   }
