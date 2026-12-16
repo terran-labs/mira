@@ -216,9 +216,10 @@ try {
           player.object.traverseVisible(node => {
             if (node.isMesh) surfaces.push({ name: node.name, material: node.material.name, instanced: Boolean(node.isInstancedMesh) })
           })
-          return { tick: game.tick, time: game.time, vehicle, speed: Math.hypot(speed.x, speed.y, speed.z),
+          return { tick: game.tick, time: game.time, tier: game.drawnPostTier, vehicle, speed: Math.hypot(speed.x, speed.y, speed.z),
             liquid: terrain.liquidKindAt(vehicle.x, vehicle.z), eye: game.camera.position.toArray(), surfaces }
         })
+        if (frame.tier !== tier) throw new Error('Requested ' + tier + ' post graph, drew ' + frame.tier)
         frame.file = label + '-' + (run.frames.length + 1) + '.png'
         await page.screenshot({ path: resolve(directory, frame.file), timeout: 60_000 })
         run.frames.push(frame)
