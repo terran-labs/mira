@@ -6,6 +6,7 @@ import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { Underwater } from '../../src/world/water/underwater'
 import {
+  fogSourceRgb,
   hazeDepth,
   hazeTintAmount,
   hazeTintB,
@@ -37,6 +38,40 @@ import { applyShowroom } from '../../src/vehicles/skins/showroom'
 import { params } from '../../shared/params'
 import { qualityProfile, vehicleShading } from '../../src/core/quality'
 import { shaderScopeErrors } from '../lib/shaderScope'
+
+describe('distance fog source blending', () => {
+  class Channel {
+    constructor(readonly value: number) {}
+    mul(other: Channel | number): Channel {
+      return new Channel(this.value * (typeof other === 'number' ? other : other.value))
+    }
+    add(other: Channel): Channel { return new Channel(this.value + other.value) }
+  }
+
+  it('adds the air once for the coverage replaced by each blend mode', () => {
+    const air = { transmit: new Channel(0.5), inscatter: new Channel(0.2) }
+    const material = new THREE.MeshBasicNodeMaterial({ transparent: true })
+    const coverage = 0.25
+    const clearSource = 0.8
+    const source = { rgb: new Channel(clearSource), a: coverage }
+    const background = 0.4 * 0.5 + 0.2
+    const mixedInAir = (clearSource * coverage + 0.4 * (1 - coverage)) * 0.5 + 0.2
+    const straight = fogSourceRgb(source, air, material).value * coverage + background * (1 - coverage)
+    expect(straight).toBeCloseTo(mixedInAir)
+
+    material.blending = THREE.CustomBlending
+    material.blendSrc = THREE.OneFactor
+    material.blendDst = THREE.OneMinusSrcAlphaFactor
+    const covered = fogSourceRgb({ rgb: new Channel(clearSource * coverage), a: coverage }, air, material).value
+    expect(covered + background * (1 - coverage)).toBeCloseTo(mixedInAir)
+    expect(fogSourceRgb({ rgb: new Channel(0), a: 0 }, air, material).value).toBe(0)
+
+    material.blending = THREE.AdditiveBlending
+    const additive = fogSourceRgb(source, air, material).value * coverage + background
+    expect(additive).toBeCloseTo((0.4 + clearSource * coverage) * 0.5 + 0.2)
+    material.dispose()
+  })
+})
 
 function buildWithFog(
   mesh: THREE.Mesh,
@@ -99,7 +134,7 @@ function buildWithFog(
 }
 
 describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
-  it('compiles fx, underwater, and vehicle tiers cleanly across WGSL f16/f32 and GLSL with large WGSL savings', () => {
+  it('uses shared air with the existing liquid branches across WGSL f16/f32 and GLSL', () => {
     const geo = new THREE.BoxGeometry(1, 1, 1)
     const make = (tier?: 'fx' | 'underwater' | 'vehicle', physical = false) => {
       const m = physical
@@ -145,33 +180,22 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
         expect(shaderScopeErrors(st.vertex, st.fragment, lang), label).toEqual([])
       }
 
-      // Every leanFog tier drops >= 15 KB (with fogBanks) and >= 28 KB on 'fx' of planetary weatherFog WGSL
-      // even after adding the ~1.4 KB height-aware closed-form meanExp haze helper (#681).
-      expect(fullF16.fragment.length - fxF16.fragment.length).toBeGreaterThanOrEqual(28_000)
-      expect(fullF16.fragment.length - underF16.fragment.length).toBeGreaterThanOrEqual(15_000)
-      expect(fullPhysF16.fragment.length - vehF16.fragment.length).toBeGreaterThanOrEqual(15_000)
-
       // 'underwater' and 'vehicle' keep underwater seabed caustics + Beer-Lambert extinction; 'fx' omits caustics.
       expect(underF16.fragment).toContain('applyCausticF16')
       expect(vehF16.fragment).toContain('applyCausticF16')
       expect(fxF16.fragment).not.toContain('applyCausticF16')
       expect(underF16.fragment.length).toBeGreaterThan(fxF16.fragment.length)
 
-      // Every leanFog tier evaluates height-aware closed-form meanExp + Balanced A damp (#681).
-      expect(fxF16.fragment).toContain('meanExp')
-      expect(underF16.fragment).toContain('meanExp')
-      expect(vehF16.fragment).toContain('meanExp')
+      for (const shader of [fxF16, underF16, vehF16, fullPhysF16]) {
+        expect(shader.fragment).toContain("textureSampleLevel")
+      }
 
-      // Dry-world (!includeWater && !includeLava) still applies lean air haze and drops full weatherFog.
-      const dryFull = buildWithFog(fullMesh, THREE.WGSLNodeBuilder, true, null)
-      const dryUnder = buildWithFog(underMesh, THREE.WGSLNodeBuilder, true, null)
-      const dryVeh = buildWithFog(vehMesh, THREE.WGSLNodeBuilder, true, null)
-      const dryFx = buildWithFog(fxMesh, THREE.WGSLNodeBuilder, true, null)
-      expect(shaderScopeErrors(dryUnder.vertex, dryUnder.fragment, 'wgsl'), 'dry-under').toEqual([])
-      expect(shaderScopeErrors(dryVeh.vertex, dryVeh.fragment, 'wgsl'), 'dry-veh').toEqual([])
-      expect(shaderScopeErrors(dryFx.vertex, dryFx.fragment, 'wgsl'), 'dry-fx').toEqual([])
-      expect(dryFull.fragment.length - dryUnder.fragment.length).toBeGreaterThanOrEqual(15_000)
-      expect(dryFull.fragment.length - dryFx.fragment.length).toBeGreaterThanOrEqual(15_000)
+      // On dry worlds all three tags use exactly the same air as the untagged material.
+      for (const mesh of [fullMesh, underMesh, vehMesh, fxMesh]) {
+        const dry = buildWithFog(mesh, THREE.WGSLNodeBuilder, true, null)
+        expect(shaderScopeErrors(dry.vertex, dry.fragment, "wgsl")).toEqual([])
+        expect(dry.fragment).toContain("textureSampleLevel")
+      }
     } finally {
       geo.dispose()
       for (const m of [fullMesh, fxMesh, underMesh, vehMesh, fullPhysMesh]) (m.material as THREE.Material).dispose()

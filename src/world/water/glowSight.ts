@@ -21,8 +21,8 @@
  *   of what is behind it, which is the water the body is dissolving into;
  * - alpha (SrcAlpha, OneMinusSrcAlpha): alpha only, so it thins into what is behind it.
  *
- * With the camera above the water the share is exactly 1: nothing changes in air, and a glow
- * under the surface seen from above is left to the drawn sea over it as before.
+ * The output wrapper also applies the shared air with the material's blend coverage. The
+ * liquid term stays neutral above the surface and leaves a submerged glow to the drawn sea.
  *
  * One shader term, driven by the uniforms `Underwater.update` writes once a frame (sight.ts),
  * and guarded by a uniform so a dry pixel spends one compare. Nothing is built at a crossing.
@@ -31,6 +31,8 @@ import type * as T from 'three/webgpu'
 import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, vec4 } from 'three/tsl'
 import { lensBlend, mediumHere } from './drawnSurface'
 import { sightNumbers as o, waterSightNodes } from './sight'
+import { airFogOf } from './underwater'
+import { airAtFragment, fogLayersOf, fogSource, scaleSourceFog } from '../weather/fog'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -92,19 +94,25 @@ const defaultFadedOutputs: Partial<Record<GlowBlend, N>> = {}
 
 function buildFadedOutput(base: N, blend: GlowBlend): N {
   const seen = lightSeenThroughWaterNode()
-  return Fn(() => {
+  return Fn(([], builder: N) => {
     const colour = vec4(base).toVar()
+    const layers = fogLayersOf(airFogOf(builder.fogNode))
+    const air = layers?.airAt
+      ? scaleSourceFog(colour, builder.material, () =>
+        fogSource(colour, airAtFragment(layers, builder.material), builder.material)).toVar()
+      : colour
     const share = float(seen).toVar()
-    if (blend === 'additive') return vec4(colour.rgb.mul(share), colour.a)
-    if (blend === 'premultiplied') return colour.mul(share)
-    return vec4(colour.rgb, colour.a.mul(share))
+    if (blend === 'additive') return vec4(air.rgb.mul(share), air.a)
+    if (blend === 'premultiplied') return air.mul(share)
+    return vec4(air.rgb, air.a.mul(share))
   })()
 }
 
 export function fadeGlowWithWater<M extends T.Material>(material: M, blend: GlowBlend): M {
-  const m = material as unknown as { isNodeMaterial?: boolean; outputNode: N | null }
+  const m = material as unknown as { isNodeMaterial?: boolean; fog: boolean; outputNode: N | null }
   if (!m.isNodeMaterial) throw new Error(`fadeGlowWithWater needs a node material: ${material.name || material.type}`)
   if (glowsFadedWithWater.has(material)) return material
+  m.fog = false // The final output wrapper owns air and liquid for these materials.
   if (!m.outputNode) {
     m.outputNode = defaultFadedOutputs[blend] ??= buildFadedOutput(output, blend)
   } else {

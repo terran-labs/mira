@@ -20,7 +20,7 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, modelWorldMatrix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
@@ -31,7 +31,7 @@ import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '../sky/aerialPerspective'
 import { HORIZON_BALANCED_A, horizonBlendWeight, horizonTerrainUniform, horizonWaterUniform, veilGrazing, veilGrazingNode } from './horizonBlend'
-import { horizonMeltWidth, horizonState } from '../curve'
+import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from '../curve'
 import { seaShieldLevel } from '../water/seaShield'
 
 type N = any // TSL node
@@ -642,9 +642,62 @@ export interface AirPoint { world: N; dist: N; dir?: N }
 /** A sight line from `cam` to the flat world place `pXZ` at height `y`, `L` metres long. */
 export interface BankRay { cam: N; pXZ: N; y: N; L: N }
 const layersByNode = new WeakMap<object, FogLayers>()
+
+/** SpriteNodeMaterial builds the billboard in view space, bypassing positionLocal. Recover
+ * the drawn world point and undo the same centre offset applyCurve used for all four vertices. */
+export function airAtFragment(layers: FogLayers, material: N): AirSample {
+  if (!material.isSpriteNodeMaterial) return layers.airAt!()
+  const drawn = cameraWorldMatrix.mul(vec4(positionView, 1)).xyz
+  const center = modelWorldMatrix.mul(vec4(vec3(material.positionNode ?? 0), 1)).xyz
+  const world = material.curved
+    ? drawn.sub(curveWorldOffset(center, curveStateNode).toVarying('vFogSpriteOffset'))
+    : drawn
+  return layers.airAt!({ world: world.toVar(), dist: fogLength, dir: fogDir })
+}
+
+/** Compose linear air with the source coverage that the blend actually replaces. */
+export function fogSource(source: N, air: AirSample, material: THREE.Material): N {
+  return vec4(fogSourceRgb(source, air, material), source.a)
+}
+
+export function fogSourceRgb(source: N, air: AirSample, material: THREE.Material): N {
+  const transmitted = source.rgb.mul(air.transmit)
+  if (material.blending === THREE.AdditiveBlending) return transmitted
+  // Custom One / OneMinusSrcAlpha materials already store covered (premultiplied) RGB.
+  // Three's premultipliedAlpha flag is handled later by setupOutput.
+  const covered = material.blending === THREE.CustomBlending
+    && material.blendSrc === THREE.OneFactor && material.blendDst === THREE.OneMinusSrcAlphaFactor
+  return transmitted.add(covered ? air.inscatter.mul(source.a) : air.inscatter)
+}
+
+/** Per-draw fog control for pooled materials, shared by air-only and liquid scenes. */
+export function scaleSourceFog(source: N, material: THREE.Material, fogged: () => N): N {
+  const scale = material.userData.fogScaleNode as N
+  if (!scale && !material.transparent) return fogged()
+  const result = vec4(source).toVar()
+  // A custom premultiplied blend can emit RGB independently of alpha.
+  const visible = material.transparent && material.blending !== THREE.CustomBlending
+    ? source.a.greaterThan(0)
+    : undefined
+  const enabled = scale ? scale.greaterThan(0) : undefined
+  const assign = () => {
+    const seen = fogged()
+    result.assign(scale ? mix(source, seen, scale) : seen)
+  }
+  if (visible || enabled) If(visible && enabled ? visible.and(enabled) : visible ?? enabled, assign)
+  else assign()
+  return result
+}
+
 /** The weather fog node for `layers`, remembered so fogLayersOf can find the layers again. */
 export function weatherFog(layers: FogLayers): N {
-  const node = layers.apply
+  const node = layers.airAt
+    ? Fn(([], builder: N) => {
+        const source = vec4(output).toVar()
+        return scaleSourceFog(source, builder.material, () =>
+          fogSource(source, airAtFragment(layers, builder.material), builder.material))
+      })()
+    : layers.apply
     ? Fn(() => vec4(layers.apply!((output as N).rgb), (output as N).a))()
     : weatherFogNode(layers.color, layers.factor)
   layersByNode.set(node, layers)

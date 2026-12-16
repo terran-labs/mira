@@ -121,7 +121,7 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     }
   })
 
-  it('uses lightweight CPU-hoisted camFog for short-range unlit FX while keeping full leanAirKeepFn on vehicle, underwater, water, and leanFog=fx', () => {
+  it('uses shared air for basic, sprite, water and lit materials on both renderers', () => {
     const geo = new T.BoxGeometry(1, 1, 1)
     const basicMat = new T.MeshBasicNodeMaterial({ color: 0xffaa44 })
     const spriteMat = new T.SpriteNodeMaterial({ color: 0xffaa44, transparent: true })
@@ -152,19 +152,9 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
         expect(shaderScopeErrors(glsls[i].vs, glsls[i].fs, 'glsl'), `glsl[${i}]`).toEqual([])
       }
 
-      // Short-range unlit FX/sprite/points omit meanExp and stay ultra-lean (< 4 KB WGSL FS).
-      expect(wgsls[0].fs).not.toContain('meanExp')
-      expect(wgsls[1].fs).not.toContain('meanExp')
-      expect(wgsls[2].fs).not.toContain('meanExp')
-      expect(wgsls[0].fs.length).toBeLessThan(4_200)
-      expect(wgsls[1].fs.length).toBeLessThan(2_600)
-      expect(wgsls[2].fs.length).toBeLessThan(2_600)
-
-      // Full height-aware leanAirKeepFn preserved on waterSurface, leanFog='fx', 'vehicle', 'underwater'.
-      expect(wgsls[3].fs).toContain('meanExp')
-      expect(wgsls[4].fs).toContain('meanExp')
-      expect(wgsls[5].fs).toContain('meanExp')
-      expect(wgsls[6].fs).toContain('meanExp')
+      // Even unlit and mobile paths must sample the shared weather bank texture.
+      for (const shader of wgsls) expect(shader.fs).toContain("textureSampleLevel")
+      for (const shader of glsls) expect(shader.fs).toContain("textureLod")
     } finally {
       geo.dispose()
       for (const m of [basicMat, spriteMat, pointsMat, waterMat, fxLitMat, vehMat, uwMat]) m.dispose()
