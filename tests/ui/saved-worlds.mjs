@@ -264,5 +264,36 @@ try {
       assert.deepEqual(await savedEntries(legacy), [bookmark])
     } finally { await legacy.close() }
 
+    const direct = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' })
+    try {
+      const link = new URL(origin)
+      link.searchParams.set('planet', 'badlands')
+      await direct.goto(link.href)
+      await readyPage(direct)
+      const enter = direct.getByRole('button', { name: 'Enter Badlands', exact: true })
+      const totals = direct.locator('.galaxy-totals-footer')
+      await enter.waitFor({ state: 'visible' })
+      for (const viewport of [{ width: 390, height: 844 }, { width: 625, height: 289 }, { width: 1280, height: 900 }]) {
+        await direct.setViewportSize(viewport)
+        for (const population of [null, { online: 0, today: 7 }, { online: 3, today: 12 }]) {
+          await direct.evaluate(snapshot => window.mira.shell.lobbyTotals.setPopulation(snapshot), population)
+          const action = await enter.boundingBox()
+          const footer = await totals.boundingBox()
+          assert.ok(action && footer && action.height >= 44 && action.y + action.height + 8 <= footer.y + 0.01,
+            `legacy entry clears the totals at ${viewport.width} × ${viewport.height}`)
+          assert.ok(footer.y + footer.height <= viewport.height - 12, 'totals clear the bottom edge')
+        }
+      }
+      await direct.setViewportSize({ width: 390, height: 844 })
+      const menu = direct.getByRole('button', { name: 'Menu', exact: true })
+      await menu.tap()
+      await enter.waitFor({ state: 'hidden' })
+      await menu.tap()
+      await enter.tap()
+      await waitForState(direct, 'direct entry into Badlands', () =>
+        window.mira.shell.playing && !window.mira.shell.transitioning && window.mira.planets.currentPlanet().id === 'badlands',
+      undefined, 120)
+    } finally { await direct.close() }
+
   } finally { await browser.close() }
 } finally { /* the runner stops its servers */ }
