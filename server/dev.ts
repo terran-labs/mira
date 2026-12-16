@@ -15,6 +15,8 @@ import { roomName } from './util'
 import { logError, logEvent } from './log'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { isPublicBase, PRESENCE_TTL_MS, RoomRegistry } from './registry'
+import { PUBLIC_SEARCH_BODY_MAX } from '../shared/publicSearch'
+import { allowPublicSearch, publicSearchResponse, readSearchQuery } from './publicSearch'
 import { PresenceReporter } from './presenceReporter'
 import { LobbyPopulation } from './lobbyPopulation'
 import { cleanPublicWorldProposal, PublicWorldClaims, publicWorldReservation } from './publicWorldCreation'
@@ -38,6 +40,7 @@ function report(room: Room): void {
       const created = createdPublicRoom(r.room)
       if (created && !publicWorlds.canReport(r.room, r.players, r.held ?? 0, now)) return
       registry.report(r.room, r.players, now, r.recipeId, r.active, r.held, r.seed, r.nameSeed)
+      registry.reportPublicSearch(r.room, r.searchPrefixes, now, MAX_ROOM_PLAYERS)
       if (created && !registry.entry(r.room)) await publicWorlds.retire(r.room)
       population.report(r.room, r.populationKeys ?? [], now)
     })
@@ -83,6 +86,10 @@ const http = createServer((req, res) => {
     void publicWorldsRequest(req, res).catch(() => { if (!res.headersSent) res.writeHead(503); res.end() })
     return
   }
+  if (path === '/public-rooms' && req.method === 'POST') {
+    void publicSearchRequest(req, res).catch(() => { if (!res.headersSent) res.writeHead(503); res.end() })
+    return
+  }
   if (path === '/presence' || path === '/status' || path === '/public-rooms') {
     if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end('GET only'); return }
   }
@@ -126,6 +133,28 @@ function allowedDevOrigin(origin: string | undefined): boolean {
   } catch {
     return false
   }
+}
+
+async function publicSearchRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowedDevOrigin(req.headers.origin)) { res.writeHead(403); res.end(); return }
+  if (!allowPublicSearch(req.headers['x-mira-search-key'])) { res.writeHead(429); res.end(); return }
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const data of req) {
+    const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
+    size += chunk.byteLength
+    if (size > PUBLIC_SEARCH_BODY_MAX) { res.writeHead(400); res.end(); return }
+    chunks.push(chunk)
+  }
+  const query = readSearchQuery(Buffer.concat(chunks).toString('utf8'))
+  if (query === null) { res.writeHead(400); res.end(); return }
+  if (res.destroyed) return
+  const now = Date.now()
+  const players = registry.publicPlayerCandidates(query, now, MAX_ROOM_PLAYERS).flatMap(room =>
+    registry.publicPlayerHits(room, query, rooms.get(room)?.matchPublicSearch(query), now, MAX_ROOM_PLAYERS))
+  const result = publicSearchResponse(registry.searchPublicWorlds(query, now, MAX_ROOM_PLAYERS), players)
+  res.writeHead(result.status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  res.end(await result.text())
 }
 
 async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {

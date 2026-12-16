@@ -7,7 +7,8 @@
  * client says (parameter changes, shots, hits, rams) is validated against what the room
  * already knows before it changes shared state.
  */
-import type { CreatedPublicWorld } from '../shared/publicRooms'
+import { publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
+import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery, publicSearchPrefix } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
   NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
@@ -535,9 +536,15 @@ export class Room {
     const value = (id: string) => this.values.get(id) ?? this.paramDefault(id)
     let active = 0
     const populationKeys = includePopulation ? new Set<string>() : undefined
+    const searchPrefixes = includePopulation && publicRoomAddress(this.name) ? new Set<string>() : undefined
+    const now = searchPrefixes ? this.now() : 0
     for (const p of this.players.values()) {
       if (p.heldUntil || this.isPaused(p)) continue
       active++
+      if (searchPrefixes) {
+        const name = this.publicSearchName(p, now)
+        if (name) searchPrefixes.add(publicSearchPrefix(foldPublicSearch(name)))
+      }
       if (populationKeys && !p.info.bot) {
         if (!p.populationKey) {
           const aid = p.aid ?? p.session?.facts.aid
@@ -551,7 +558,30 @@ export class Room {
     }
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
       recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
-      ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}) }
+      ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}),
+      ...(searchPrefixes ? { searchPrefixes: [...searchPrefixes].sort() } : {}) }
+  }
+
+  private publicSearchName(player: Player, now: number): string | null {
+    if (player.heldUntil || player.info.bot || !player.lastState || player.lastState.paused ||
+        now < player.lastStateAt || now - player.lastStateAt >= ACTIVE_STATE_MS) return null
+    const name = player.info.name
+    const folded = foldPublicSearch(name)
+    // The automatically assigned fallback embeds the room's numerical player ID.
+    return publicPlayerQuery(folded) && !/^player \d+(?: \d+)?$/u.test(folded) ? name : null
+  }
+
+  /** Inspect only this live room, and return only names that still match. */
+  matchPublicSearch(query: string): string[] {
+    if (!publicRoomAddress(this.name) || !publicPlayerQuery(query)) return []
+    const now = this.now()
+    const names = new Set<string>()
+    for (const player of this.players.values()) {
+      const name = this.publicSearchName(player, now)
+      if (name && foldPublicSearch(name).startsWith(query)) names.add(name)
+      if (names.size >= PUBLIC_SEARCH_LIMIT) break
+    }
+    return [...names]
   }
 
   get worldNameSeed(): number | boolean {
