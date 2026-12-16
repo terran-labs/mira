@@ -282,24 +282,10 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
 .welcome-author svg { width: 1em; height: 1em; fill: currentColor; }
 .welcome-credits-body h4 { display: flex; justify-content: space-between; }
 .welcome-modes dt span { display: block; font-size: 22px; }
-.mira-shell.exploration-ui .lobby-sheet.lobby-sheet-about .welcome-body { margin-top: 0; padding-top: 0; }
 @media (orientation: portrait) and (max-width: 600px) {
   .welcome-cards li, .welcome-modes > div { display: grid; grid-template-columns: minmax(82px, 1fr) 2fr; column-gap: 12px; }
   .welcome-cards li > span { grid-column: 2; grid-row: 1 / span 2; }
   .welcome-cards li svg { align-self: end; }
-}
-
-.mira-shell.exploration-ui .lobby-sheet-about[open] .lobby-sheet-panel {
-  top: max(env(safe-area-inset-top), clamp(54px, 9vmin, 80px)) !important;
-  height: auto !important;
-  bottom: max(12px, env(safe-area-inset-bottom));
-}
-.mira-shell.exploration-ui .lobby-sheet.lobby-sheet-about[open] .lobby-sheet-close {
-  top: -32px;
-  bottom: auto;
-}
-@media (max-width: 600px) and (orientation: portrait) {
-  .mira-shell.exploration-ui .lobby-sheet-about[open] .lobby-sheet-panel { bottom: max(60px, env(safe-area-inset-bottom)); }
 }
 
 /* Anchor navigation scrolls the reading column. Keep the full-screen dialog anchored. */

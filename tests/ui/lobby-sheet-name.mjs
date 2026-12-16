@@ -42,6 +42,21 @@ function whole(v, what) {
   assert.ok(v.shown > 0.99, `${what}: the name is lit ${tag}`)
   assert.ok(v.box && v.box.x >= 0 && v.box.y >= 0 && v.box.x + v.box.width <= v.w && v.box.y + v.box.height <= v.h, `${what}: the name is whole on screen ${tag}`)
 }
+async function centeredRows(page, selector, name) {
+  const rows = await page.locator(selector).evaluate(nav => {
+    const bounds = nav.getBoundingClientRect()
+    const center = (bounds.left + bounds.right) / 2
+    const rows = new Map()
+    for (const child of nav.children) {
+      const box = child.getBoundingClientRect()
+      const key = Math.round((box.top + box.bottom) / 2)
+      const row = rows.get(key)
+      rows.set(key, row ? [Math.min(row[0], box.left), Math.max(row[1], box.right)] : [box.left, box.right])
+    }
+    return [...rows.values()].map(([left, right]) => (left + right) / 2 - center)
+  })
+  assert.ok(rows.length && rows.every(offset => Math.abs(offset) < 2), `${name}: ${selector} rows are centered (${rows})`)
+}
 const browsers = new Map()
 try {
   for (const [name, engine, options] of sizes) {
@@ -63,6 +78,9 @@ try {
       whole(open, `${name}, ${sheet} open`)
       assert.ok(open.box.y <= 32, `${name}, ${sheet} open: the name sits at the full top of the screen (${JSON.stringify(open.box)})`)
       assert.ok(open.panelTop !== null && open.box.y + open.box.height <= open.panelTop + 1, `${name}, ${sheet} open: the name stands above the sheet ${JSON.stringify(open)}`)
+      const close = await rect('dialog.lobby-sheet[open] .lobby-sheet-close')(page)
+      inside(close, open.w, open.h, `${name}, ${sheet}: close`)
+      assert.ok(close.width >= 44 && close.height >= 44, `${name}, ${sheet}: close is a full touch target`)
       if (sheet === 'updatesSheet') {
         await page.locator('dialog.lobby-sheet-updates[open] .updates-days').waitFor({ state: 'visible', timeout: 15000 })
         const logoBottom = open.box.y + open.box.height
@@ -102,6 +120,21 @@ try {
           const closeAfter = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-close')(page)
           assert.ok(Math.abs(titleAfter.top - titleBefore.top) < 1 && Math.abs(githubAfter.top - githubBox.top) < 1 && Math.abs(closeAfter.top - closeBox.top) < 1, `${name}: Updates header stays fixed while contents scroll`)
         }
+      } else {
+        const body = page.locator('dialog.lobby-sheet[open] .lobby-sheet-body')
+        const before = await body.boundingBox()
+        assert.ok(close.top >= open.box.y + open.box.height - 1, `${name}, ${sheet}: close below the wordmark`)
+        assert.ok(close.bottom <= before.y + 1 && open.w - close.right <= close.width, `${name}, ${sheet}: close is above the scroller in the right gutter`)
+        if (sheet === 'keepSheet') {
+          await centeredRows(page, '.keep-actions', name)
+          await centeredRows(page, '.keep-newsletter-card .policy-links', name)
+        }
+        const scroll = await body.evaluate(el => {
+          el.scrollTop = el.scrollHeight
+          return { position: el.scrollTop, max: el.scrollHeight - el.clientHeight }
+        })
+        assert.ok(scroll.max < 1 || scroll.position >= scroll.max - 1, `${name}, ${sheet}: bottom remains reachable`)
+        assert.deepEqual(await rect('dialog.lobby-sheet[open] .lobby-sheet-close')(page), close, `${name}, ${sheet}: close stays pinned when scrolling`)
       }
       await page.keyboard.press('Escape'); await page.waitForTimeout(250)
       // Closed: the view is already there; only the name's own settle from over the sheet remains.

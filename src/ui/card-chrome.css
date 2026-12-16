@@ -22,24 +22,26 @@
   --rule-line: rgb(232 232 232 / .22);
   --rule: linear-gradient(90deg, transparent, var(--rule-line) 20%, var(--rule-line) 80%, transparent);
   --control-hover-outline: 1px solid rgb(255 255 255 / .68);
+  --card-close-size: 48px;
 }
 
 /* ---- Close: a bare, larger X (.card-close; markup CARD_CLOSE in cardClose.ts) ----
-   White, no fill and no edge at rest, a 44 px target and the shared keyboard ring. Under the
+   White, no fill and no edge at rest, a 48 px target and the shared keyboard ring. Under the
    pointer and when pressed the X itself grows bolder and brighter (the owner, 23 November 2026:
    "a bolder or generally more prominent X on hover rather than actually circling the full
    button"): a heavier stroke, full white, a touch larger, eased over 120 ms. The button's box never
    changes, so nothing moves. A soft shadow under the strokes keeps it legible over a bright sky. */
 html .mira-shell.exploration-ui button.card-close {
   display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box;
-  width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0; padding: 0;
+  width: var(--card-close-size); height: var(--card-close-size);
+  min-width: var(--card-close-size); min-height: var(--card-close-size); margin: 0; padding: 0;
   border: 0; border-radius: var(--glass-control-radius, 24px); background: transparent; box-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none; text-shadow: none;
   color: #fff; cursor: pointer; outline: 1px solid transparent; outline-offset: -1px;
   transition: outline-color .12s ease;
 }
 html .mira-shell.exploration-ui button.card-close::before, html .mira-shell.exploration-ui button.card-close::after { content: none; }
-html .mira-shell.exploration-ui button.card-close svg { width: 22px; height: 22px; flex: none; overflow: visible; color: rgb(255 255 255 / .86); filter: drop-shadow(0 0 3px rgb(0 0 0 / .45)); transition: color .12s ease, scale .12s ease; }
+html .mira-shell.exploration-ui button.card-close svg { width: 28px; height: 28px; flex: none; overflow: visible; color: rgb(255 255 255 / .86); filter: drop-shadow(0 0 3px rgb(0 0 0 / .45)); transition: color .12s ease, scale .12s ease; }
 html .mira-shell.exploration-ui button.card-close path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transition: stroke-width .12s ease; }
 html .mira-shell.exploration-ui button.card-close:is(:hover, :active) { outline-color: transparent; background: transparent; box-shadow: none; border-color: transparent; }
 html .mira-shell.exploration-ui button.card-close:is(:hover, :active) svg { color: #fff; scale: 1.08; }
@@ -59,13 +61,6 @@ html .mira-shell.exploration-ui .lobby-settings .lobby-settings-head .card-close
 
 /* A panel's own X shows only on a phone with that panel alone on screen (phone-panels.css). */
 html .mira-shell.exploration-ui .world-inspector .wi-card > button.wi-card-close { display: none; }
-/* Touch screens: a bigger X and a 48 px target (the owner, 22 November 2026). */
-html .mira-shell.exploration-ui.has-touch button.card-close { width: 48px; height: 48px; min-width: 48px; min-height: 48px; }
-html .mira-shell.exploration-ui.has-touch button.card-close svg { width: 28px; height: 28px; }
-@media (pointer: coarse) {
-  html .mira-shell.exploration-ui button.card-close { width: 48px; height: 48px; min-width: 48px; min-height: 48px; }
-  html .mira-shell.exploration-ui button.card-close svg { width: 28px; height: 28px; }
-}
 
 /* ---- The Glass section: Style and Tint, each label at the left and its control beside it ---- */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.glass-style-row, html .mira-shell .world-inspector .wi-row.glass-style-row {
