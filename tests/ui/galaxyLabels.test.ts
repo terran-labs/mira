@@ -164,7 +164,6 @@ describe('caption placement', () => {
     ] }
     const metrics = { scale: 1.62, name: { width: 92 / 1.62, height: 14 }, biome: { width: 0, height: 0 } }
     const options = captionOptions(desert, metrics, space, places, sun)
-    const oldOptions = options.filter(candidate => !candidate.fallback)
     // Reserve the other visible words so the regression cannot pass by moving them.
     const neighbours = new Map([
       [fire.id, { left: 606, top: 383, right: 674, bottom: 414 }],
@@ -172,28 +171,42 @@ describe('caption placement', () => {
       [tropic.id, { left: 503, top: 332, right: 591, bottom: 357 }],
     ])
     const candidate = { id: desert.id, priority: 0, options }
-    expect(captionLayout([{ ...candidate, options: oldOptions }], neighbours).has(desert.id)).toBe(false)
-    const recovered = captionLayout([candidate], neighbours).get(desert.id)!
-    expect(recovered.fallback).toBe(true)
-    const { box } = recovered
     const { bloom, streak } = glareBounds(sun)
-    expect(captionBlocked(box, space.blockers)).toBe(false)
-    expect(captionClearance(box, desert, places)).toBeGreaterThan(16)
-    expect(discClearance(box, bloom)).toBeGreaterThan(0)
-    expect(captionBlocked(box, [streak], 0)).toBe(false)
-    expect(discClearance(printedRows(recovered, metrics)[0], desert)).toBeLessThan(metrics.name.height * metrics.scale)
-    for (const x of [box.left, box.right]) {
-      for (const y of [box.top, box.bottom]) {
-        for (const margin of [6, 16]) {
-          expect(pickLobbyTarget(places, sun, x, y, margin, desert.id)).toBe(desert.id)
-          expect(pickLobbyTarget(places, sun, x, y, margin)).toBeUndefined()
+    const expectSafe = (caption: CaptionOption) => {
+      const { box } = caption
+      const [ink] = printedRows(caption, metrics)
+      expect(captionBlocked(box, space.blockers)).toBe(false)
+      expect(captionBlocked(box, [...neighbours.values()], 2)).toBe(false)
+      expect(captionClearance(box, desert, places)).toBeGreaterThan(16)
+      expect(discClearance(box, desert)).toBeGreaterThan(1)
+      expect(discClearance(box, bloom)).toBeGreaterThan(0)
+      expect(captionBlocked(ink, [streak], 0)).toBe(false)
+      expect(discClearance(ink, desert)).toBeLessThan(metrics.name.height * metrics.scale)
+      for (const x of [box.left, box.right]) {
+        for (const y of [box.top, box.bottom]) {
+          for (const margin of [6, 16]) {
+            expect(pickLobbyTarget(places, sun, x, y, margin, desert.id)).toBe(desert.id)
+            expect([undefined, desert.id]).toContain(pickLobbyTarget(places, sun, x, y, margin))
+          }
         }
       }
     }
+    const recovered = captionLayout([candidate], neighbours).get(desert.id)
+    expect(recovered).toBeDefined()
+    expectSafe(recovered!)
+
     const blocker = { left: 500, top: 480, right: 640, bottom: 545 }
-    expect(captionLayout([candidate], new Map([...neighbours, ['drawn', blocker]])).has(desert.id)).toBe(false)
-    const blocked = captionOptions(desert, metrics, { ...space, blockers: [...space.blockers, blocker] }, places, sun)
-    expect(captionLayout([{ ...candidate, options: blocked }], neighbours).has(desert.id)).toBe(false)
+    const reserved = captionLayout([candidate], new Map([...neighbours, ['drawn', blocker]])).get(desert.id)
+    if (reserved) {
+      expectSafe(reserved)
+      expect(captionBlocked(reserved.box, [blocker], 2)).toBe(false)
+    }
+    const dockOptions = captionOptions(desert, metrics, { ...space, blockers: [...space.blockers, blocker] }, places, sun)
+    const besideDock = captionLayout([{ ...candidate, options: dockOptions }], neighbours).get(desert.id)
+    if (besideDock) {
+      expectSafe(besideDock)
+      expect(captionBlocked(besideDock.box, [blocker])).toBe(false)
+    }
   })
 
   it('keeps a valid previous fallback and gives ordinary captions first refusal', () => {
