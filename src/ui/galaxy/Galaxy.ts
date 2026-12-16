@@ -97,6 +97,8 @@ export interface GalaxyOptions {
   onArrive(id: string): void
   /** A world was activated. Return true when the shell has handled the activation. */
   onTap?(id: string): boolean
+  /** A click or tap that ended on empty sky, separate from a swipe or a world pick. */
+  onEmptyTap?(): void
   /** Called every frame with where each world is on screen, for labels. depth is the distance along the view: smaller is nearer. */
   onLayout?(places: readonly { id: string; x: number; y: number; radius: number; visible: boolean; depth: number; /** False while the opening has not yet brought its label in. */ labelled?: boolean }[], chosen?: string): void
   /**
@@ -3500,6 +3502,7 @@ export class Galaxy {
     }
     else if (!drag.caption) {
       this.unpin()
+      this.options.onEmptyTap?.()
       if (this.chosen >= 0 && !this.flight) this.home()
     }
   }

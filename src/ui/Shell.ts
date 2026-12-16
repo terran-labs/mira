@@ -187,6 +187,7 @@ const CAPTION_TELEPORT_PX = 40
 const clampTo = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi))
 /** How bright the galaxy stays behind a lobby sheet: faintly there, and held still. */
 const SHEET_BACKDROP = 0.7
+const BIOME_LOWER_CONTROLS = '.lobby-gear-dock, .lobby-version-dock, .galaxy-links, .galaxy-totals-footer, .lobby-footer'
 /** Point the licence disclosures in `root` at the captured entry version's copies. Only those links, never invite or networking links. */
 function pinLicenses(root: ParentNode): void {
   for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href^="/brand/licenses/"]')) anchor.setAttribute('href', frozenResourceURL(anchor.getAttribute('href')!))
@@ -3078,6 +3079,7 @@ export class Shell implements System {
 
   private biomeBanner?: BiomeBanner
   private selectedBiome?: { recipe: RecipeId; proposal: NewWorldProposal }
+  private readonly inertForBiome = new Set<HTMLElement>()
 
   private get isPublicSession(): boolean {
     const room = this.sessionNet()?.room ?? this.room
@@ -3190,7 +3192,8 @@ export class Shell implements System {
     if (recipe && world.id === recipe && this.biomeBanner && this.publicDirectoryVisible()) {
       this.closePlanetDetails()
       if (this.selectedBiome?.recipe !== recipe) {
-        this.biomeBanner.close(false)
+        this.biomeEntryPending?.abort()
+        this.biomeEntryPending = undefined
         this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
       }
       this.galaxy?.selectBiome(recipe)
@@ -3207,6 +3210,16 @@ export class Shell implements System {
   private trackBiomeSelection(): void {
     const selected = this.selectedBiome?.recipe
     this.element.classList.toggle('biome-banner-open', selected !== undefined)
+    if (selected) {
+      for (const control of this.overlay.querySelectorAll<HTMLElement>(BIOME_LOWER_CONTROLS)) {
+        if (control.inert) continue
+        control.inert = true
+        this.inertForBiome.add(control)
+      }
+    } else {
+      for (const control of this.inertForBiome) control.inert = false
+      this.inertForBiome.clear()
+    }
     for (const controls of [this.galaxyChips, this.galaxyWorldKeys]) {
       for (const [id, control] of controls) {
         if (!cleanRecipeId(id)) continue
@@ -3680,6 +3693,9 @@ export class Shell implements System {
         const blockers: ScreenBox[] = []
         bannerTop = undefined
         for (const control of settings ? [...controls, settings] : controls) {
+          if (banner.open && control.closest(BIOME_LOWER_CONTROLS)) continue
+          const style = getComputedStyle(control)
+          if (style.visibility === 'hidden' || style.display === 'none') continue
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
@@ -3728,6 +3744,7 @@ export class Shell implements System {
       } else measureFrame = requestAnimationFrame(read)
     }
     redrawClosedBanner = () => {
+      measure()
       if (!this.mqReduced.matches || innerWidth > 650 || innerWidth >= innerHeight ||
           !this.galaxy?.live || document.hidden || this.overlay.inert || this.dropping) return
       measure(true)
@@ -4029,6 +4046,7 @@ export class Shell implements System {
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
+      onEmptyTap: () => { if (banner.open) banner.close() },
       onTap: chosen => {
         if (this.creationOpen) return true
         if (chosen === 'sun') { this.biomeBanner?.close(false); this.closePlanetDetails(); void this.enterSun(sunKey); return true }

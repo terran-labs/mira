@@ -2,7 +2,7 @@ import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '..
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
 import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
-import { captionBlocked, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, type CaptionOption } from '../../src/ui/galaxy/labels'
+import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -66,6 +66,21 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const top = Math.min(...galaxy['projectLine'](placed, view, 0.5, 8).map(point => point[1]))
     const bottom = Math.max(...galaxy['projectLine'](placed, view, -0.5, 8).map(point => point[1]))
     expect((top + bottom) / 2).toBeCloseTo(goal, 2)
+  })
+
+  it('returns an off-axis caption to a clear vertical anchor without suppressing the side fallback', () => {
+    const world = { id: 'alpine', x: 180, y: 190, radius: 24, visible: true, depth: 10 }
+    const metrics = { scale: 1, name: { width: 54, height: 18 }, biome: { width: 40, height: 9 } }
+    const options = captionOptions(world, metrics, { width: 360, height: 480, blockers: [] }, [world])
+    const previous = options.find(option => option.anchor === 'right')!
+    expect(previous).toBeDefined()
+    const slots = [{ id: world.id, options, priority: 0 }]
+    const preferred = preferPrevious(slots, new Map([[world.id, captionKey(previous)]]))
+    const positioned = captionLayout(preferred).get(world.id)!
+    expect(['above', 'below']).toContain(positioned.anchor)
+    const sideOnly = options.filter(option => option.anchor === 'left' || option.anchor === 'right')
+    const fallback = preferPrevious([{ ...slots[0], options: sideOnly }], new Map([[world.id, captionKey(previous)]]))
+    expect(captionLayout(fallback).get(world.id)?.anchor).toBe('right')
   })
 
   it('keeps a reachable Desert name beside the globe when neighboring discs block its usual anchors', () => {

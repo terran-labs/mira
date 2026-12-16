@@ -26,14 +26,14 @@ id, 120)
 
 // Sample a target the player can hit. Freeze orbital motion once it is found so
 // the sampled point and the physical input refer to the same world.
-async function reachableWorld(page, kind, preferred) {
-  const target = await page.waitForFunction(({ kind, preferred }) => {
+async function reachableWorld(page, kind, preferred, excluded) {
+  const target = await page.waitForFunction(({ kind, preferred, excluded }) => {
     const { shell, planets } = window.mira
     const galaxy = shell.galaxy, canvas = document.querySelector('.galaxy-canvas')
     if (!canvas || galaxy.opening) return
     if (kind === 'disc' && (!galaxy.controllable || galaxy.returningHome || galaxy.framingName || galaxy.worldsShown !== 1)) return
     const host = canvas.getBoundingClientRect()
-    const worlds = galaxy.screen.filter(place => place.visible && place.id !== planets.currentPlanet().id)
+    const worlds = galaxy.screen.filter(place => place.visible && place.id !== planets.currentPlanet().id && place.id !== excluded)
     worlds.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred) || b.radius - a.radius)
     for (const place of worlds) {
       if (kind === 'disc') {
@@ -62,7 +62,7 @@ async function reachableWorld(page, kind, preferred) {
       galaxy.clockHold = true
       return { id: place.id, x, y }
     }
-  }, { kind, preferred }, { timeout: 30000 })
+  }, { kind, preferred, excluded }, { timeout: 30000 })
   return target.jsonValue()
 }
 
@@ -262,6 +262,42 @@ async function verifyPublicBiomeEntry() {
         rows: query.get('recipe') === 'alpine' ? rows : [], next: null, nextCursor: null,
       } })
     })
+    const biome = page.locator('.biome-banner')
+    const lower = '.lobby-gear-dock, .lobby-version-dock, .galaxy-links, .galaxy-totals-footer'
+    const activate = point => page.mouse.click(point.x, point.y)
+    await page.goto(base)
+    await ready(page)
+    await holdGalaxyAt(page)
+    await tabThroughWorlds(page, ['alpine'], async () => { await page.keyboard.press('Enter') })
+    await biome.waitFor({ state: 'visible' })
+    assert.ok(await page.locator(lower).evaluateAll(controls => controls.every(control => control.inert)))
+    const distinct = await reachableWorld(page, 'disc', 'volcanic', 'alpine')
+    await activate(distinct)
+    assert.equal(await page.evaluate(() => window.mira.shell.selectedBiome?.recipe), distinct.id,
+      'one real outside tap selects another world while the details stay open')
+    const emptySky = () => page.evaluate(() => {
+      const { galaxy } = window.mira.shell
+      const canvas = galaxy.canvas
+      for (let y = 30; y < innerHeight - 30; y += 35) for (let x = 30; x < innerWidth - 30; x += 35) {
+        const pointer = { clientX: x, clientY: y, pointerType: 'mouse', pointerId: -1 }
+        if (document.elementFromPoint(x, y) === canvas && !galaxy.pointerTarget(pointer, 22) && !galaxy.twinTarget(pointer, 22))
+          return { x, y }
+      }
+      return null
+    })
+    const sky = await emptySky()
+    assert.ok(sky, 'real empty sky remains reachable')
+    await page.mouse.move(sky.x, sky.y)
+    await page.mouse.down()
+    await page.mouse.move(sky.x + 14, sky.y + 8, { steps: 5 })
+    await page.mouse.up()
+    assert.equal(await biome.isVisible(), true, 'a swipe outside the card leaves the card open')
+    const afterSwipe = await emptySky()
+    assert.ok(afterSwipe, 'empty sky remains reachable after the swipe')
+    await activate(afterSwipe)
+    await biome.waitFor({ state: 'hidden' })
+    assert.ok(await page.locator(lower).evaluateAll(controls => controls.every(control => !control.inert)))
+
     for (const target of rows.slice(0, 2)) {
       await page.goto(base)
       await ready(page)
@@ -311,6 +347,54 @@ async function verifyPublicBiomeEntry() {
       assert.deepEqual(await page.evaluate(() => window.biomeEntry.entered), [`public-alpine#${target.slot}`])
     }
   } finally { await context.close() }
+}
+
+async function verifyCreatedWorldFlightRouting() {
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    const context = await browser.newContext({ ...views[0], reducedMotion })
+    try {
+      const page = await context.newPage()
+      await page.goto(base)
+      await ready(page)
+      await holdGalaxyAt(page)
+      await page.waitForFunction(() => !window.mira.shell.deferEntry)
+      await page.evaluate(() => {
+        const { shell, params } = window.mira
+        const result = window.createdFlight = { claims: 0 }
+        const room = 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d'
+        shell.onNewWorldForMe = async (recipe, proposal, stillSelected, enter) => {
+          result.claims++
+          assertSelected(recipe, stillSelected)
+          result.proposal = { seed: proposal.seed, nameSeed: proposal.nameSeed }
+          return enter({ room, ...result.proposal })
+        }
+        function assertSelected(recipe, stillSelected) {
+          if (recipe !== 'alpine' || !stillSelected()) throw new Error('Expected the current Alpine proposal')
+        }
+        // Sample Shell's real dispatch and exact room/seed publication while leaving motion
+        // and network admission to the real browser playtest.
+        shell.descent = async (id, join, seed) => { result.flight = { id, seed }; join() }
+        shell.enterWithoutFlight = async join => { result.covered = true; join() }
+        shell.onPlay = () => {
+          result.room = shell.room
+          result.seeds = { seed: params.get('world.seed').value, nameSeed: params.get('world.nameSeed').value }
+        }
+      })
+      await tabThroughWorlds(page, ['alpine'], async () => { await page.keyboard.press('Enter') })
+      await page.getByRole('button', { name: /New World for Me/i }).click()
+      const state = await page.evaluate(() => window.createdFlight)
+      assert.equal(state.claims, 1)
+      assert.match(state.room, /^public-alpine#1025~/)
+      assert.deepEqual(state.seeds, state.proposal)
+      if (reducedMotion === 'reduce') {
+        assert.equal(state.covered, true)
+        assert.equal(state.flight, undefined)
+      } else {
+        assert.deepEqual(state.flight, { id: 'alpine', seed: state.seeds.seed })
+        assert.equal(state.covered, undefined)
+      }
+    } finally { await context.close() }
+  }
 }
 
 async function verifyLandscapeBiomeRail() {
@@ -684,6 +768,7 @@ try {
     await page.close()
   }
   await verifyPublicBiomeEntry()
+  await verifyCreatedWorldFlightRouting()
   await verifyLandscapeBiomeRail()
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
   // as a row of buttons and still opens the planet card.
