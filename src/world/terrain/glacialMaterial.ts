@@ -1,9 +1,8 @@
-import { Fn, If, color, float, max, min, mix, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, float, max, mix, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { GLACIAL_FIELD } from './glacialFields'
 import type { GroundNode } from './material'
 
 const footprint = (value: GroundNode) => value.dFdx().abs().add(value.dFdy().abs())
-const resolved = (phase: GroundNode) => float(1).sub(smoothstep(0.45, 1.4, footprint(phase)))
 
 // Stable in tile space. Wrap the cell before hashing but take derivatives on the unwrapped coordinates.
 const cellNoise = (cell: GroundNode, count: number, seed: GroundNode) =>
@@ -16,23 +15,26 @@ const impact = Fn(([uv, width, count, seed]: [GroundNode, GroundNode, GroundNode
   const center = vec2(id.mul(7.7).fract(), id.mul(13.9).fract()).mul(0.32).add(0.34)
   const radius = id.mul(19.4).fract().mul(0.08).add(0.11).toVar()
   const offset = grid.fract().sub(center).toVar()
-  const r = float(offset.length().div(radius)).toVar()
-  const visible = smoothstep(0.12, 0.32, id).mul(float(1).sub(smoothstep(0.03, 0.13, width.mul(count))))
-  // Shallow bowl, raised lip and a broken apron. Each has compact support inside its cell.
+  const cut = offset.dot(vec2(2.6, -2.1)).div(radius).add(id.mul(5)).toVar()
+  const erosion = cut.sin().mul(0.28).add(cut.mul(2.7).sin().mul(0.16)).add(0.52).toVar()
+  const skew = id.mul(29.2).fract().sub(0.5).mul(0.25)
+  const stretched = vec2(offset.x.add(offset.y.mul(skew)), offset.y.mul(id.mul(13.8).fract().mul(0.23).add(1)))
+  const r = float(stretched.length().div(radius.mul(erosion.mul(0.13).add(0.91)))).toVar()
+  const visible = smoothstep(0.15, 0.37, id).mul(float(1).sub(smoothstep(0.03, 0.13, width.mul(count))))
+  // Erosion changes the lip width and leaves discontinuous low ejecta around the shallow bowl.
   const floor = float(1).sub(r.mul(r)).max(0).toVar()
   const bowl = floor.mul(floor)
-  const rim = smoothstep(0.73, 0.94, r).mul(float(1).sub(smoothstep(1.01, 1.25, r)))
-  const apron = smoothstep(0.95, 1.11, r).mul(float(1).sub(smoothstep(1.13, 1.55, r)))
-  const direction = offset.dot(vec2(2.3, -1.8)).div(radius).add(id.mul(4))
-  const dust = float(direction.sin().mul(0.28).add(direction.mul(2.4).sin().mul(0.14)).add(0.58))
-  const wornRim = rim.mul(dust.mul(0.66).add(0.34))
-  return vec2(wornRim.mul(0.60).sub(bowl), wornRim.mul(0.18).add(apron.mul(dust).mul(0.105)).sub(bowl.mul(0.13))).mul(visible)
+  const rim = smoothstep(0.66, 0.94, r).mul(float(1).sub(smoothstep(1.02, 1.34, r)))
+  const ejecta = smoothstep(0.95, 1.16, r).mul(float(1).sub(smoothstep(1.19, 1.50, r)))
+  const wear = smoothstep(0.24, 0.71, erosion).toVar()
+  return vec2(rim.mul(wear).mul(0.31).sub(bowl.mul(0.68)),
+    rim.mul(wear).mul(0.088).add(ejecta.mul(erosion).mul(0.051)).sub(bowl.mul(0.115))).mul(visible)
 })
 
 /** Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps. */
 export function glacialSurface(
   uv: GroundNode, phases: GroundNode, normal: GroundNode, toEye: GroundNode,
-  sun: GroundNode, land: GroundNode, regolith: GroundNode, lean: boolean,
+  sun: GroundNode, land: GroundNode, regolith: GroundNode, distance: GroundNode, lean: boolean,
 ) {
   const field = GLACIAL_FIELD
   const signals = Fn(() => {
@@ -49,21 +51,28 @@ export function glacialSurface(
   })().toVar()
 
   const layers = Fn(() => {
-    // Flow folds bend and break into short shear marks where two oblique bands intersect.
-    // Integer harmonics of the shared axes retain periodicity without laying lines over the whole glacier.
-    const sweep = signals.w.mul(7).add(signals.z.mul(5)).toVar()
-    const cross = signals.w.mul(17).sub(signals.z.mul(7)).toVar()
-    const fold = signals.z.mul(22).add(sweep.sin().mul(2.7)).add(cross.sin().mul(0.7)).toVar()
-    const segment = smoothstep(0.36, 0.81, sweep.mul(2).sin())
-      .mul(smoothstep(0.09, 0.73, cross.mul(2).add(sweep.sin()).cos()))
-    const ridge = smoothstep(0.18, 0.92, fold.cos()).mul(segment).mul(resolved(fold)).toVar()
-    const fracture = fold.mul(2).add(sweep.mul(3).sin()).toVar()
-    const opening = fracture.cos().toVar()
-    const reach = smoothstep(0.44, 0.88, cross.mul(3).add(sweep.mul(4).sin()).cos())
-      .mul(resolved(fracture)).toVar()
-    const walls = smoothstep(0.76, 0.98, opening).mul(reach).toVar()
-    const throat = smoothstep(0.91, 0.999, opening).mul(reach).toVar()
-    return vec4(ridge, walls, throat, ridge.mul(0.16).sub(walls.mul(0.16)).sub(throat.mul(0.14)))
+    const flow = signals.w.mul(7).add(signals.z.mul(5)).toVar()
+    const shear = signals.w.mul(16).sub(signals.z.mul(8)).toVar()
+    const phase = signals.z.mul(19).add(flow.sin().mul(2.9)).add(shear.cos().mul(0.77)).div(field.tau).toVar()
+    const span = footprint(phase).toVar()
+    const resolved = float(1).sub(smoothstep(0.007, 0.047, span)).toVar()
+    // Taper a continuous fault along the flow. The side crack leaves the main fault from the
+    // same phase and fades out as it forks, so its ends never form isolated rectangular stamps.
+    const along = flow.mul(2).add(shear.sin()).toVar()
+    const run = smoothstep(-0.60, 0.48, along.sin().add(shear.mul(3).cos().mul(0.37))).toVar()
+    const width = run.mul(0.014).toVar()
+    const offset = phase.add(0.5).fract().sub(0.5).abs()
+    const primary = float(1).sub(smoothstep(width.mul(0.44), width.add(span.mul(0.50)).add(0.001), offset)).mul(run)
+    const fork = smoothstep(0.11, 0.93, shear.add(along.mul(3)).cos()).toVar()
+    const forkOffset = fork.mul(fork).mul(0.090)
+    const forkWidth = width.mul(float(1).sub(fork)).mul(0.66).toVar()
+    const forkDistance = phase.sub(forkOffset).add(0.5).fract().sub(0.5).abs()
+    const secondary = float(1).sub(smoothstep(forkWidth.mul(0.40), forkWidth.add(span.mul(0.42)).add(0.001), forkDistance))
+      .mul(run).mul(float(1).sub(fork))
+    const opening = max(primary, secondary).toVar()
+    const walls = opening.mul(resolved).toVar()
+    const throat = smoothstep(0.56, 0.96, opening).mul(resolved).toVar()
+    return vec3(walls, throat, walls.mul(-0.075).sub(throat.mul(0.095)))
   })().toVar()
 
   const rock = Fn(() => {
@@ -85,9 +94,8 @@ export function glacialSurface(
     const depth = color(0x63a6ae)
     const pearl = color(0xeae8de)
     const inhomogeneity = signals.z.mul(4).add(signals.w.mul(3)).cos().toVar()
-    const milky = mix(depth, pearl, inhomogeneity.mul(0.23).add(0.64).add(layers.x.mul(0.24)).clamp(0, 1))
-    const cleaved = mix(milky, color(0x278c98), layers.y.mul(0.83))
-    const out = mix(cleaved, color(0x164b63), layers.z.mul(0.85)).toVar()
+    const milky = mix(depth, pearl, inhomogeneity.mul(0.24).add(0.73))
+    const out = vec3(milky).toVar()
     const cellCount = 448
     const grid = uv.mul(cellCount).toVar()
     const fieldWidth = max(footprint(grid.x), footprint(grid.y)).toVar()
@@ -99,17 +107,18 @@ export function glacialSurface(
       const cosView = n.dot(view).clamp(0, 1).toVar()
       const lit = smoothstep(-0.04, 0.32, n.dot(sun)).toVar()
       const cool = color(0x72e5cd), violet = color(0xbc99fb)
-      const pearlescence = mix(cool, violet, inhomogeneity.mul(0.5).add(0.5))
-      const grazing = float(1).sub(smoothstep(0.06, 0.72, cosView))
-      out.assign(mix(out, pearlescence, grazing.mul(lit).mul(0.23)))
+      const grazing = float(1).sub(smoothstep(0.04, 0.78, cosView))
+      const interference = cosView.mul(4.8).add(inhomogeneity.mul(1.3)).cos()
+      const pearlTint = mix(color(0x98e1d4), color(0xd3baf4), smoothstep(-0.52, 0.64, interference))
+      out.assign(mix(out, pearlTint, grazing.mul(lit).mul(0.38)))
 
       If(fieldWidth.lessThan(0.49), () => {
         const id = cellNoise(grid.floor(), cellCount, phases.y.mul(7)).toVar()
         const center = vec2(id.mul(29.3).fract(), id.mul(61.1).fract()).mul(0.34).add(0.33)
         const local = grid.fract().sub(center).toVar()
         const skew = id.mul(7.7).fract().sub(0.5).mul(1.45)
-        const edge = max(local.x.add(local.y.mul(skew)).abs(), local.y.mul(1.55).sub(local.x.mul(0.35)).abs())
-        const shard = float(1).sub(smoothstep(0.06, 0.22, edge)).toVar()
+        const facet = vec2(local.x.add(local.y.mul(skew)), local.y.mul(1.65).sub(local.x.mul(0.30)))
+        const shard = float(1).sub(smoothstep(0.005, 0.038, facet.dot(facet))).toVar()
         const tilt = vec3(id.mul(31.2).fract().sub(0.5), 0, id.mul(17.9).fract().sub(0.5)).mul(0.94)
         const halfway = sun.add(view).toVar()
         const facing = n.add(tilt).normalize().dot(halfway.div(halfway.length().max(1e-4))).toVar()
@@ -122,23 +131,26 @@ export function glacialSurface(
         out.assign(mix(out, rimLight.mul(1.20).min(vec3(1)), amount))
       })
     })
-    return out
+    const cleaved = mix(out, color(0x31959e), layers.x.mul(0.66))
+    return mix(cleaved, color(0x1e5870), layers.y.mul(0.80))
   })()
 
   // The Moon palette still supplies the rock's base. Powder and darker exposed material vary
   // through the shared terrain noise, with a restrained warm albedo bias under the cold sky.
   const bare = signals.y
-  const ash = smoothstep(-0.60, 0.59, regolith.x.add(regolith.y.mul(0.57))).toVar()
-  const dryTone = ash.mul(0.32).add(0.43).add(regolith.y.mul(0.09))
-  const grainHeight = regolith.x.mul(0.27).add(regolith.y.mul(0.14)).mul(bare)
+  const ash = smoothstep(-0.54, 0.53, regolith.x.mul(0.85).add(regolith.y.mul(0.85))).toVar()
+  const dryTone = ash.mul(0.30).add(0.45).add(regolith.y.mul(0.12))
+  const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(bare)
+  const near = float(1).sub(smoothstep(20, 100, distance))
+  const mineralBalance = mix(vec3(1.04, 0.96, 0.80), vec3(1.17, 1.00, 0.65), near)
   return {
     ice: signals.x,
     iceColour,
-    relief: rock.x.add(grainHeight).add(layers.w.mul(signals.x)),
+    relief: rock.x.add(grainHeight).add(layers.z.mul(signals.x)),
     rockTint: float(1).add(bare.mul(dryTone.sub(1))).add(rock.y),
-    rockBalance: mix(vec3(1), vec3(1.04, 0.96, 0.80), bare),
+    rockBalance: mix(vec3(1), mineralBalance, bare),
     rockCoverage: bare,
     rockRoughness: float(0.84).add(ash.mul(0.11)),
-    iceRoughness: float(0.46).add(layers.y.mul(0.13)).sub(layers.x.mul(0.08)),
+    iceRoughness: float(0.46).add(layers.x.mul(0.11)),
   }
 }
