@@ -208,6 +208,56 @@ async function verifyWorldInput(view) {
   }
 }
 
+async function verifyPublicBiomeEntry() {
+  const context = await browser.newContext({ ...views[0], reducedMotion: 'reduce' })
+  try {
+    const page = await context.newPage()
+    const rows = [1, 2, 3].map(slot => ({
+      room: slot === 1 ? 'public-alpine' : `public-alpine#${slot}`,
+      recipeId: 'alpine', slot, players: slot === 3 ? 12 : 2, active: slot === 3 ? 12 : 2,
+      held: 0, capacity: 12, availableSeats: slot === 3 ? 0 : 10, joinable: slot !== 3,
+    }))
+    await page.route('**/public-rooms?*', async route => {
+      const query = new URL(route.request().url()).searchParams
+      await route.fulfill({ json: {
+        version: 1, generatedAt: Date.now(), ttlMs: 30_000, total: query.get('recipe') === 'alpine' ? rows.length : 0,
+        rows: query.get('recipe') === 'alpine' ? rows : [], next: null, nextCursor: null,
+      } })
+    })
+    for (const target of rows.slice(0, 2)) {
+      await page.goto(base)
+      await ready(page)
+      await holdGalaxyAt(page)
+      await page.waitForFunction(() => !window.mira.shell.deferEntry)
+      const labels = await page.evaluate(rows => {
+        const { shell } = window.mira
+        window.biomeEntry = { entered: [], proposed: [] }
+        shell.play = () => { window.biomeEntry.entered.push(shell.room) }
+        shell.onNewWorldForMe = (recipe, proposal) => {
+          window.biomeEntry.proposed.push({ recipe, proposal })
+          return false
+        }
+        return rows.map(row => shell.publicPlanetName(row))
+      }, rows)
+      await tabThroughWorlds(page, ['alpine'], async () => { await page.keyboard.press('Enter') })
+      await page.getByRole('button', { name: /New World for Me/i }).click()
+      const choices = await page.evaluate(() => ({
+        privateWorld: window.biomeEntry.proposed[0],
+        entered: window.biomeEntry.entered,
+        preview: window.mira.shell.galaxyWorlds.find(world => world.id === 'alpine').seed,
+        orbitIds: window.mira.shell.galaxyWorlds.map(world => world.id),
+      }))
+      assert.deepEqual(choices.entered, [], 'opening a biome does not enter a public room')
+      assert.equal(choices.privateWorld.recipe, 'alpine')
+      assert.notEqual(choices.privateWorld.proposal.seed, choices.preview)
+      assert.equal(choices.orbitIds.some(id => id.startsWith('public-')), false, 'directory rows do not add orbiting globes')
+      assert.equal(await page.getByRole('button', { name: new RegExp(labels[2]) }).isDisabled(), true)
+      await page.getByRole('button', { name: new RegExp(labels[target.slot - 1]) }).click()
+      assert.deepEqual(await page.evaluate(() => window.biomeEntry.entered), [`public-alpine#${target.slot}`])
+    }
+  } finally { await context.close() }
+}
+
 try {
   for (const view of views) {
     const context = await browser.newContext(view), page = await context.newPage()
@@ -463,6 +513,7 @@ try {
       'real graphics preparation finishes and the key skips the blurred fall')
     await page.close()
   }
+  await verifyPublicBiomeEntry()
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
   // as a row of buttons and still opens the planet card.
   const flat = await browser.newPage({ viewport: { width: 390, height: 844 } })

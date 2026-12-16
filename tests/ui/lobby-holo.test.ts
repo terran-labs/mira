@@ -23,6 +23,7 @@ describe('reading a planet holds the system still', () => {
     expect(motionGoal('alpine', undefined, true, -1)).toBe(1)
     expect(motionGoal(undefined, 'alpine', true, -1)).toBe(1)
     expect(motionGoal('alpine', 'alpine', false, 2)).toBe(1)
+    expect(motionGoal('alpine', undefined, false, -1, true)).toBe(1)
   })
 
   it('glides gracefully to a stop and back up over 0.5 s at any frame rate, with zero jerk at either end', () => {

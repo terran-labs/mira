@@ -51,10 +51,10 @@ import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, re
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
-import { PublicDirectoryFeed, samplePublicOrbits } from './galaxy/publicDirectory'
-import { PublicPlanetList } from './galaxy/PublicPlanetList'
-import { exactPublicRoom, publicRoomAddress, type PublicRoomPage, type PublicRoomRow } from '../../shared/publicRooms'
-import { observeNewWorldOccupancy, type createNewWorldForMe, type NewWorldSelection } from './galaxy/newWorldForMe'
+import { BiomeBanner } from './galaxy/BiomeBanner'
+import { exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { proposeNewWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
@@ -201,10 +201,10 @@ function pinLicenses(root: ParentNode): void {
  * over "alpine"). The name is the world's own setting (world.nameSeed, see worldName.ts), and
  * the biome is its recipe's label, so a renamed biome changes here with it.
  */
-export function planetLabelText(world: { id?: string; recipe?: string; label: string; seed: number; nameSeed?: number; forming?: boolean; roomPhase?: number }): { name: string; biome: string } {
+export function planetLabelText(world: { id?: string; recipe?: string; label: string; seed: number; nameSeed?: number; forming?: boolean }): { name: string; biome: string } {
   if (world.forming) return { name: world.label, biome: 'shape your own' }
   const recipe = planetById(world.recipe ?? world.id?.split('~')[0])
-  return { name: world.roomPhase === undefined ? worldName(world.nameSeed ?? 0, world.seed) : world.label, biome: recipe ? biomeLine(recipe) : world.label.toLowerCase() }
+  return { name: worldName(world.nameSeed ?? 0, world.seed), biome: recipe ? biomeLine(recipe) : world.label.toLowerCase() }
 }
 /**
  * A planet label's tint: the colour its world shows from space, lava's glow for a lava world,
@@ -408,43 +408,23 @@ export class Shell implements System {
   private hostThermal: number | null = thermalStatus()
   private readonly isMobileDevice = deviceClassSync() !== 'desktop'
   private planetCards?: PlanetTooltip
-  private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement; publicWorld?: NewWorldSelection }
-  private planetOccupancy?: AbortController
-  private planetOccupancyPage: PublicRoomPage | null = null
+  private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
-
-  private resetPlanetOccupancy(): void {
-    this.planetOccupancy?.abort()
-    this.planetOccupancy = undefined
-    this.planetOccupancyPage = null
-    this.planetCards?.setNewWorldAvailable(false)
-  }
 
   private showPlanetDetails(entry: NonNullable<Shell['planetCardEntry']>): void {
     if (!this.galaxy || !this.menuVisible || this.overlay.inert || this.transitioning || this.creationOpen ||
         this.lobbySettings.isOpen || this.lobbySheets.some(sheet => sheet.isOpen)) return
     if (this.galaxy.pinnedWorld === entry.id) return
-    this.resetPlanetOccupancy()
+    this.biomeBanner?.close(false)
     this.planetCardEntry = entry
     this.galaxy.pin(entry.id)
     this.planetCards?.point(entry.id)
     if (!this.galaxy.live || this.panels.active !== 'index') this.planetCards?.layout([])
-    if (!entry.publicWorld || !this.onNewWorldForMe || !this.publicDirectoryVisible()) return
-    const request = this.planetOccupancy = new AbortController()
-    const signal = AbortSignal.any([this.abort.signal, request.signal])
-    void observeNewWorldOccupancy(entry.publicWorld.address, signal, page => {
-      if (this.planetCardEntry !== entry || signal.aborted || (page && !this.publicDirectoryVisible())) return
-      this.planetOccupancyPage = page
-      this.planetCards?.setNewWorldAvailable(page !== null)
-      if (this.galaxy?.live) this.galaxy.refreshCaptions()
-      else this.planetCards?.layout([])
-    })
   }
 
   private closePlanetDetails(restoreFocus = false): void {
     const entry = this.planetCardEntry
     this.planetCardEntry = undefined
-    this.resetPlanetOccupancy()
     this.galaxy?.unpin()
     this.planetCards?.point(undefined)
     if (!restoreFocus || !entry) return
@@ -1276,6 +1256,7 @@ export class Shell implements System {
     this.reportSheet?.close()
     if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()
     this.playerPanel?.close(false)
+    this.biomeBanner?.close(false)
     this.closePlanetDetails()
     if (this.galaxy) {
       this.galaxy.markLift = 0
@@ -2091,7 +2072,7 @@ export class Shell implements System {
     if (this.leftWorld) { void this.enterWithoutFlight(); return }
     this.lobbyAddress?.showPlay(this.sessionNet()?.room ?? this.room)
     this.sessionNet()?.returnToWorld()
-    this.publicPlanetList?.close(false)
+    this.biomeBanner?.close(false)
     this.closePlanetDetails()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
@@ -2734,11 +2715,8 @@ export class Shell implements System {
     if (event.target instanceof Element && event.target.closest('.creator-portal')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
-    if (this.publicPlanetList?.open) {
-      if (event.key === 'Escape') {
-        event.preventDefault(); event.stopImmediatePropagation(); this.publicPlanetList.close()
-      }
-      return
+    if (this.biomeBanner?.open && event.key === 'Escape') {
+      event.preventDefault(); event.stopImmediatePropagation(); this.biomeBanner.close(); return
     }
     if (this.twinChooser?.open) {
       event.stopImmediatePropagation()
@@ -3087,8 +3065,8 @@ export class Shell implements System {
     return this.menuVisible && !this.attracting && !this.inviteOpen && !this.dropping
   }
 
-  private publicDirectory?: PublicDirectoryFeed
-  private publicPlanetList?: PublicPlanetList
+  private biomeBanner?: BiomeBanner
+  private selectedBiome?: { recipe: RecipeId; proposal: NewWorldProposal }
 
   private get isPublicSession(): boolean {
     const room = this.sessionNet()?.room ?? this.room
@@ -3108,37 +3086,64 @@ export class Shell implements System {
       !this.lobbySettings.isOpen && !this.lobbySheets.some(sheet => sheet.isOpen)
   }
 
-  private enterPublicInstance(row: PublicRoomRow): void {
-    if (!this.publicDirectoryVisible()) return
+  private enterPublicInstance(row: PublicRoomRow): boolean {
+    const selected = this.selectedBiome
+    if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible()) return false
     const address = publicRoomAddress(row.room)
-    if (!address || !row.joinable) { this.say('That public planet is full or unavailable.'); return }
+    if (!address || row.room !== publicRoomId(publicRoomFor(row.recipeId), row.slot) || !row.joinable) {
+      this.say('That public planet is full or unavailable.'); return false
+    }
     const { recipeId } = row
-    if (this.deferEntry?.(() => this.enterPublicInstance(row))) return
+    if (this.deferEntry?.(() => {
+      if (this.selectedBiome === selected) this.enterPublicInstance(row)
+    })) return true
     const timeOfDay = this.lobbySolarHour(recipeId)
     if (this.started) {
-      if (this.sessionNet()?.actualRoomName === row.room) { this.closeMenu(); return }
+      if (this.sessionNet()?.actualRoomName === row.room) { this.biomeBanner.close(false); this.closeMenu(); return true }
       void this.enterWithoutFlight(() => {
         if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, address)) {
           this.say('This session cannot switch public planets.'); return false
         }
+        this.biomeBanner?.close(false)
         this.galaxy?.setSurfaceWorld(recipeId)
         return true
       })
-      return
+      return true
     }
+    this.biomeBanner.close(false)
     this.roomInput.value = address
     applyPlanet(recipeId, canonicalSeed(recipeId), { nameSeed: canonicalNameSeed(recipeId), timeOfDay, source: 'preset' })
     this.play(false, false, timeOfDay, recipeId)
+    return true
   }
 
-  private showPublicPlanetDetails(row: PublicRoomRow, opener?: HTMLElement, latest = () => row): void {
-    const preview = this.galaxyWorlds.find(world => world.id === (row.slot === 1 ? row.recipeId : row.room))
-    const address = publicRoomAddress(row.room)
+  private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement): void {
+    const recipe = cleanRecipeId(world.recipe)
+    if (recipe && world.id === recipe && this.biomeBanner && this.publicDirectoryVisible()) {
+      this.closePlanetDetails()
+      if (this.selectedBiome?.recipe !== recipe) {
+        this.biomeBanner.close(false)
+        this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
+      }
+      this.galaxy?.selectBiome(recipe)
+      this.trackBiomeSelection()
+      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name)
+      return
+    }
     this.showPlanetDetails({
-      id: row.room, recipe: row.recipeId, name: this.publicPlanetName(row), opener,
-      enter: () => this.enterPublicInstance(latest()),
-      publicWorld: address ? { address, seed: preview?.seed ?? canonicalSeed(row.recipeId), nameSeed: preview?.nameSeed ?? canonicalNameSeed(row.recipeId) } : undefined,
+      id: world.id, recipe: world.recipe ?? world.id, name: planetLabelText(world).name, opener,
+      enter: () => { this.tapWorld(world.id) },
     })
+  }
+
+  private trackBiomeSelection(): void {
+    const selected = this.selectedBiome?.recipe
+    for (const controls of [this.galaxyChips, this.galaxyWorldKeys]) {
+      for (const [id, control] of controls) {
+        if (!cleanRecipeId(id)) continue
+        control.setAttribute('aria-expanded', String(id === selected))
+      }
+    }
   }
 
   private makePrivateTwinCaption(world: GalaxyWorld): HTMLButtonElement {
@@ -3171,18 +3176,17 @@ export class Shell implements System {
 
   private updateTwinPresence(values: Populations): void {
     for (const world of this.galaxyWorlds) {
-      if (world.roomPhase !== undefined) continue
       const chip = this.galaxyChips.get(world.id)
       const count = chip?.querySelector('.galaxy-population')
       if (!chip || !count) continue
-      const value = world.roomActive === undefined ? values.get(world.recipe ?? world.id) ?? null : { active: world.roomActive, rooms: 0, players: 0 }
+      const value = values.get(world.recipe ?? world.id) ?? null
       const detail = populationLabel(value)
       const text = value ? (value.active ? activePlayersLabel(value.active) : '') : detail
       if (count.textContent !== text) count.textContent = text
       const spoken = document.getElementById(`twin-count-${world.id}`)
       if (spoken && spoken.textContent !== detail) spoken.textContent = detail
       chip.title = detail
-      this.labelCaption(chip, planetLabelText(world))
+      this.labelCaption(chip, this.galaxyCaptionText(world))
     }
   }
 
@@ -3227,7 +3231,10 @@ export class Shell implements System {
       return
     }
     this.closeTwinChooser()
-    if (action === 'public') this.galaxy?.activate(id)
+    if (action === 'public') {
+      if (this.galaxy) this.galaxy.activate(id)
+      else this.activateGalaxyWorld(world, this.galaxyChips.get(id))
+    }
     else {
       const recipe = world.recipe ?? world.id
       const privateId = `${id}:private`
@@ -3402,7 +3409,6 @@ export class Shell implements System {
       this.flatTwinPresence = new PresenceFeed(orbitPlanets.map(planet => planet.id), values => this.updateTwinPresence(values))
       document.addEventListener('visibilitychange', () => this.syncTwinLobby(), { signal: this.abort.signal })
     }
-    const roomRows = new Map<string, PublicRoomRow>()
     const installCaption = (world: GalaxyWorld) => {
       // A caption on the scene, not a plate (the owner, 16 November 2026: the lobby is a quiet
       // picture): the world's name, its biome in small lower case under it, then how many are
@@ -3414,7 +3420,7 @@ export class Shell implements System {
       chip.innerHTML = '<span class="galaxy-caption-text"><strong></strong><small class="galaxy-biome"></small></span>'
       const caption = chip.firstElementChild!
       this.chipSizes.observe(caption)
-      const text = planetLabelText(world), name = chip.querySelector('strong')!, biome = chip.querySelector('small')!
+      const text = this.galaxyCaptionText(world), name = chip.querySelector('strong')!, biome = chip.querySelector('small')!
       name.textContent = text.name; biome.textContent = text.biome
       let count: HTMLElement | null = null
       // A whisper of the planet's own colour in the near-white type.
@@ -3422,7 +3428,7 @@ export class Shell implements System {
       chip.style.setProperty('--caption-accent', captionAccent(world))
       if (world.id !== 'custom') { count = document.createElement('small'); count.className = 'galaxy-population'; caption.append(count) }
       if (!world.forming) chip.title = `A day lasts ${formatDayLength(planetDayLength(world.recipe ?? world.id))}.`
-      if (this.twins && !world.forming && world.roomPhase === undefined) {
+      if (this.twins && !world.forming) {
         name.id = `twin-world-${world.id}`
         biome.textContent = '· Public and shared'
         biome.id = `twin-public-${world.id}`
@@ -3457,7 +3463,10 @@ export class Shell implements System {
       for (const row of caption.children) this.chipSizes.observe(row)
       chip.addEventListener('click', event => {
         // Galaxy handles pointer gestures, including drags that begin on a caption.
-        if (event.detail === 0 || !this.galaxy?.live) this.galaxy?.activate(world.id)
+        if (event.detail === 0 || !this.galaxy?.live) {
+          if (this.galaxy) this.galaxy.activate(world.id)
+          else this.activateGalaxyWorld(world, chip)
+        }
       })
       labels.append(chip, key); chips.set(world.id, chip)
       if (this.twins && !world.forming && world.id === world.recipe) {
@@ -3487,144 +3496,43 @@ export class Shell implements System {
       }
     }
     for (const world of worlds) installCaption(world)
-    const anchorCount = worlds.length
-    const directoryDock = document.createElement('nav')
-    directoryDock.className = 'galaxy-public-directories'
-    directoryDock.setAttribute('aria-label', 'Public planet directories')
-    labels.before(directoryDock)
-    let directoryBounds: ScreenBox | undefined
-    const observeDirectory = new ResizeObserver(() => {
-      const { left, right, top, bottom, width, height } = directoryDock.getBoundingClientRect()
-      directoryBounds = width && height ? { left, right, top, bottom } : undefined
-      this.galaxy?.refreshCaptions()
-    })
-    observeDirectory.observe(directoryDock)
-    this.abort.signal.addEventListener('abort', () => observeDirectory.disconnect(), { once: true })
-    const directoryButtons = new Map<string, HTMLButtonElement>()
-    const directoryTotals = new Map<string, number>()
-    let lastPopulations: Populations | undefined
     const updatePublicPresence = (values: Populations) => {
-      lastPopulations = values
       if (this.twins) { this.updateTwinPresence(values); return }
       for (const world of worlds) {
-        if (world.id === 'custom' || world.roomPhase !== undefined) continue
-        const chip = chips.get(world.id)!, value = world.roomActive === undefined ? values.get(world.recipe ?? world.id) ?? null : { active: world.roomActive, rooms: 0, players: 0 }
+        if (world.forming || world.id === 'custom') continue
+        const chip = chips.get(world.id)!, value = values.get(world.recipe ?? world.id) ?? null
         const text = value && value.active > 0 ? activePlayersLabel(value.active) : ''
         const count = chip.querySelector('.galaxy-population')!
         if (count.textContent !== text) count.textContent = text
         chip.title = `${populationLabel(value)}. A day lasts ${formatDayLength(planetDayLength(world.recipe ?? world.id))}.`
-        this.labelCaption(chip, planetLabelText(world))
+        this.labelCaption(chip, this.galaxyCaptionText(world))
       }
     }
-    for (const recipe of orbitPlanets) {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'panel-action'
-      button.hidden = true
-      button.setAttribute('aria-haspopup', 'dialog')
-      button.onclick = () => {
-        if (this.publicDirectoryVisible() && !this.twinChooser?.open) this.publicPlanetList?.show(recipe.id, recipe.label, button)
-      }
-      directoryButtons.set(recipe.id, button)
-      directoryDock.append(button)
-    }
-    this.publicPlanetList = new PublicPlanetList(this.overlay, this.abort.signal, row => {
-      const code = publicPlanetIdentity(row.recipeId, row.slot)?.code
-      const name = this.publicPlanetName(row)
-      return code ? `${name} · ${code}` : name
-    }, row => this.showPublicPlanetDetails(row, directoryButtons.get(row.recipeId)), open => {
-      this.element.classList.toggle('public-planet-list-open', open)
-      if (this.galaxy) {
-        this.closePlanetDetails()
-        this.galaxy.backdrop = open ? SHEET_BACKDROP : 1
-      }
-    })
-    const updateOverflow = (fitting: Set<string>) => {
-      const visibleCounts = new Map<string, number>()
-      for (const id of fitting) {
-        const recipe = roomRows.get(id)?.recipeId
-        if (recipe) visibleCounts.set(recipe, (visibleCounts.get(recipe) ?? 0) + 1)
-      }
-      for (const recipe of orbitPlanets) {
-        const button = directoryButtons.get(recipe.id)!
-        const overflow = Math.max(0, (directoryTotals.get(recipe.id) ?? 0) - (visibleCounts.get(recipe.id) ?? 0))
-        const held = document.activeElement === button || this.publicPlanetList?.open && !button.hidden
-        button.hidden = overflow === 0 && !held
-        if (button.hidden) continue
-        const text = overflow ? `${recipe.label} +${overflow}` : `${recipe.label} planets`
-        if (button.textContent !== text) button.textContent = text
-        const label = `${recipe.label} public planets${overflow ? `, ${overflow} more` : ''}`
-        if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label)
-      }
-    }
-    this.publicDirectory = new PublicDirectoryFeed(summary => {
-      directoryTotals.clear()
-      const samples = new Map<string, PublicRoomRow>()
-      for (const world of worlds.slice(0, anchorCount)) {
-        if (world.id === world.recipe) world.roomActive = summary ? 0 : undefined
-      }
-      for (const group of summary?.byRecipe ?? []) {
-        if (!directoryButtons.has(group.recipeId)) continue
-        const anchorRoom = group.sample.find(row => row.slot === 1)
-        const anchor = worlds.find(world => world.id === group.recipeId)
-        if (anchor && anchorRoom) anchor.roomActive = anchorRoom.active
-        directoryTotals.set(group.recipeId, Math.max(0, group.total - (anchorRoom ? 1 : 0)))
-        for (const row of group.sample.slice(0, 3)) {
-          if (row.recipeId === group.recipeId && row.slot > 1 && publicRoomAddress(row.room) && publicPlanetIdentity(row.recipeId, row.slot)) samples.set(row.room, row)
+    const banner = this.biomeBanner = new BiomeBanner(this.overlay, this.abort.signal, {
+      name: row => this.publicPlanetName(row),
+      enter: row => this.enterPublicInstance(row),
+      newWorld: recipe => {
+        const selected = this.selectedBiome
+        if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible()) return false
+        try {
+          const opened = this.onNewWorldForMe?.(recipe, selected.proposal) ?? false
+          if (opened) banner.close(false)
+          return opened
+        } catch {
+          this.say('The new world could not open. Try again.')
+          return false
         }
-      }
-      const previous = worlds.slice(anchorCount)
-      const active = document.activeElement
-      const selected = previous.find(world => active === chips.get(world.id) || active === keys.get(world.id) || this.galaxy?.pinnedWorld === world.id)
-      const capacity = this.galaxy?.live ? GALAXY_MAX - anchorCount : 0
-      const next: GalaxyWorld[] = []
-      for (const { room, phase: roomPhase } of samplePublicOrbits(samples, previous, capacity)) {
-        const surviving = previous.find(world => world.id === room.room)
-        if (surviving) { next.push(surviving); continue }
-        const anchor = worlds.find(world => world.id === room.recipeId)
-        if (!anchor) continue
-        const world: GalaxyWorld = { id: room.room, recipe: room.recipeId, label: this.publicPlanetName(room), roomPhase,
-          land: anchor.land, sea: anchor.sea, glow: anchor.glow, seed: canonicalSeed(room.recipeId), nameSeed: canonicalNameSeed(room.recipeId) }
-        next.push(world)
-        installCaption(world)
-      }
-      roomRows.clear()
-      for (const world of next) {
-        const room = samples.get(world.id)!
-        roomRows.set(world.id, room)
-        world.roomActive = room.active
-        const count = rows.get(world.id)?.count
-        const text = room.joinable ? (room.active ? activePlayersLabel(room.active) : '') : 'Full'
-        if (count && count.textContent !== text) count.textContent = text
-        this.labelCaption(chips.get(world.id)!, planetLabelText(world))
-      }
-      worlds.splice(anchorCount, worlds.length - anchorCount, ...next)
-      const fitting = new Set(next.filter(world => !chips.get(world.id)?.disabled).map(world => world.id))
-      this.galaxy?.setFittingPublicRooms(fitting)
-      updateOverflow(fitting)
-      if (selected && !roomRows.has(selected.id)) {
-        this.closePlanetDetails(true)
-        if (active === chips.get(selected.id) || active === keys.get(selected.id)) {
-          const fallback = directoryButtons.get(selected.recipe!)
-          if (fallback && !fallback.hidden) fallback.focus({ preventScroll: true })
-          else (chips.get(selected.recipe!)?.disabled ? keys : chips).get(selected.recipe!)?.focus({ preventScroll: true })
-        }
-      }
-      for (const world of previous) {
-        if (roomRows.has(world.id)) continue
-        const chip = chips.get(world.id)!
-        for (const child of [chip, ...chip.querySelectorAll('*')]) this.chipSizes.unobserve(child)
-        chip.remove(); keys.get(world.id)?.remove()
-        chips.delete(world.id); keys.delete(world.id); rows.delete(world.id)
-        this.chipPulseCache.delete(world.id)
-        this.captionFree.delete(world.id); this.captionKeys.delete(world.id); this.captionGlide.delete(world.id); this.captionReserve.delete(world.id)
-        this.captionUnlabelled.delete(world.id); this.planetDrawn.delete(world.id); this.lastPlacement.delete(world.id)
-      }
-      if (lastPopulations) updatePublicPresence(lastPopulations)
-      this.galaxy?.refreshPublicRooms()
+      },
+      close: () => {
+        this.selectedBiome = undefined
+        this.galaxy?.selectBiome(undefined)
+        this.trackBiomeSelection()
+      },
     })
-    document.addEventListener('visibilitychange', () => this.publicDirectory?.setActive(this.publicDirectoryVisible()), { signal: this.abort.signal })
-    this.abort.signal.addEventListener('abort', () => this.publicDirectory?.setActive(false), { once: true })
+    this.trackBiomeSelection()
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) banner.close(false)
+    }, { signal: this.abort.signal })
     if (!supported) {
       this.galaxyFor(this.panels.active || 'index')
       this.syncTwinLobby()
@@ -3649,7 +3557,7 @@ export class Shell implements System {
       nav.append(enter)
       nav.hidden = false
     }
-    const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav]
+    const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
     const measure = () => {
@@ -3739,7 +3647,8 @@ export class Shell implements System {
       // triggers repeated Blink viewport/style checks mid-frame.
       const viewW = innerWidth, viewH = innerHeight
       this.savedMoons?.layout(basePlaces, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
-      if (!space) return
+      const activeSpace = space
+      if (!activeSpace) return
       const current = currentPlanet().id, short = Math.min(viewW, viewH)
       // Quieter with distance, a step brighter for the world in play (v26.11.2504's strength).
       let near = Infinity, far = -Infinity
@@ -3753,7 +3662,6 @@ export class Shell implements System {
       const visible = new Set<string>()
       const now = performance.now(), still = this.mqReduced.matches || levelNumber(graphicsLevel.value) === 0
       const reserved = this.drawnReservations(now)
-      if (directoryBounds) reserved.set('public-directory', directoryBounds)
       const byId = new Map(places.map(place => [place.id, place]))
       // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
       // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
@@ -3769,7 +3677,6 @@ export class Shell implements System {
           this.planetDrawn.set(place.id, { x: place.x, y: place.y })
         }
       }
-      const activeSpace = directoryBounds ? { ...space, blockers: [...space.blockers, directoryBounds] } : space
       const candidateFor = (place: WorldPlaces[number], obstacles: WorldPlaces): CaptionCandidate | undefined => {
         const chip = chips.get(place.id)!
         if (place.visible) visible.add(place.id)
@@ -3783,8 +3690,9 @@ export class Shell implements System {
         const scale = Number(cssScale)
         if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         const row = rows.get(place.id)!
-        const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
-        if (!name?.width || !name.height || !biome?.width || !biome.height) return
+        const name = this.chipSize.get(row.name)
+        const biome = row.biome.textContent ? this.chipSize.get(row.biome) : { width: 0, height: 0 }
+        if (!name?.width || !name.height || !biome || (row.biome.textContent && (!biome.width || !biome.height))) return
         const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
         const baseId = this.twins && place.id.endsWith(':private') ? place.id.slice(0, -8) : undefined
         const twinOf = baseId ? byId.get(baseId) : undefined
@@ -3793,44 +3701,9 @@ export class Shell implements System {
         const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current || baseId === current ? 1 : 0
         return { id: place.id, options, priority, moon: row.moon }
       }
-      const anchors = roomRows.size ? places.filter(place => !roomRows.has(place.id)) : places
-      const anchorCandidates = anchors.flatMap(place => candidateFor(place, anchors) ?? [])
-      const anchorReservations = roomRows.size ? new Map([...reserved].filter(([id]) => !roomRows.has(id))) : reserved
-      const layout = captionLayout(preferPrevious(anchorCandidates, this.captionKeys), anchorReservations)
-      const captionObstacles = [...anchors]
-      if (roomRows.size && sun && !chosen) {
-        // A room must fit its globe, its tap target and its name around the original system.
-        // Reserve the original names before placing extras so a crowded orbit cannot evict them.
-        const roomReservations = new Map(reserved)
-        for (const [id, placement] of layout) roomReservations.set(id, placement.box)
-        const protectedBoxes = [...activeSpace.blockers, ...anchorReservations.values()]
-        for (const place of anchors) {
-          const option = layout.get(place.id)
-          if (option) protectedBoxes.push(option.box)
-          const chip = chips.get(place.id)
-          if (chip && !chip.disabled) {
-            const drawn = this.drawnBox(place.id, chip)
-            if (drawn) protectedBoxes.push(drawn)
-          }
-        }
-        for (const place of places) {
-          if (!roomRows.has(place.id) || !place.visible || place.labelled === false) continue
-          const radius = Math.max(22, place.radius)
-          if (place.x < radius || place.x > viewW - radius || place.y < radius || place.y > viewH - radius) continue
-          if (Math.hypot(place.x - sun.x, place.y - sun.y) < radius + Math.max(22, sun.radius)) continue
-          if (captionObstacles.some(target => target.visible && Math.hypot(place.x - target.x, place.y - target.y) < radius + Math.max(22, target.radius))) continue
-          const target = { x: place.x, y: place.y, radius }
-          if (protectedBoxes.some(box => discClearance(box, target) < 4)) continue
-          const candidate = candidateFor(place, captionObstacles)
-          if (!candidate) continue
-          const option = captionLayout(preferPrevious([candidate], this.captionKeys), roomReservations).get(place.id)
-          if (!option) continue
-          layout.set(place.id, option)
-          roomReservations.set(place.id, option.box)
-          protectedBoxes.push(option.box)
-          captionObstacles.push(place)
-        }
-      }
+      const candidates = places.flatMap(place => candidateFor(place, places) ?? [])
+      const layout = captionLayout(preferPrevious(candidates, this.captionKeys), reserved)
+      const captionObstacles = places
       const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
       const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
@@ -3862,7 +3735,7 @@ export class Shell implements System {
         const key = keys.get(id)!
         // Move focus before hiding its current button. If the caption returns while the
         // fallback has focus, keep that focus until the player leaves the world choice.
-        const useKey = canChoose && (!roomRows.has(id) || focusedKey === key || document.activeElement === chip) && (suppressed || focusedKey === key)
+        const useKey = canChoose && (suppressed || focusedKey === key)
         if (key.disabled === useKey) key.disabled = !useKey
         const keyTabIndex = useKey ? 0 : -1
         if (key.tabIndex !== keyTabIndex) key.tabIndex = keyTabIndex
@@ -3917,11 +3790,6 @@ export class Shell implements System {
         if (!cleared) break
       }
       for (const item of placedChips) this.placeChip(item.chip, item.x, item.y)
-      if (roomRows.size || directoryTotals.size) {
-        const fitting = new Set(placedChips.map(item => item.chip.dataset.world!).filter(id => roomRows.has(id)))
-        this.galaxy?.setFittingPublicRooms(fitting)
-        updateOverflow(fitting)
-      }
       if (focusedKey || pointingSun) updateRing()
     }
     // Hover previews the planet. Selection holds the same card open with entry controls.
@@ -3930,7 +3798,7 @@ export class Shell implements System {
     let lobbyDock: HTMLElement | null = null
     let lobbyVersionDock: HTMLElement | null = null
     const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
-      enabled: () => lobbyPlanetCards.value === true && !this.publicPlanetList?.open,
+      enabled: () => lobbyPlanetCards.value === true && !this.biomeBanner?.open,
       recipeOf: id => {
         if (this.planetCardEntry?.id === id) return this.planetCardEntry.recipe
         const world = worlds.find(w => w.id === id)
@@ -3949,16 +3817,6 @@ export class Shell implements System {
       reducedMotion: () => reducedMotion.matches || !this.galaxy?.live || this.panels.active !== 'index',
       pinned: () => this.galaxy?.pinnedWorld,
       onClose: () => this.closePlanetDetails(true),
-      onNewWorld: id => {
-        const entry = this.planetCardEntry
-        if (entry?.id !== id || !entry.publicWorld || this.galaxy?.pinnedWorld !== id || !this.publicDirectoryVisible()) return
-        try {
-          if (this.onNewWorldForMe?.(entry.publicWorld, this.planetOccupancyPage)) this.closePlanetDetails()
-          else this.resetPlanetOccupancy()
-        } catch {
-          this.say('The new world could not open. Try again.')
-        }
-      },
       onEnter: id => {
         const entry = this.planetCardEntry
         if (!entry || entry.id !== id || this.galaxy?.pinnedWorld !== id) return
@@ -4008,19 +3866,13 @@ export class Shell implements System {
       still: () => levelNumber(graphicsLevel.value) === 0,
       onTap: chosen => {
         if (this.creationOpen) return true
-        if (chosen === 'sun') { this.closePlanetDetails(); void this.enterSun(sunKey); return true }
+        if (chosen === 'sun') { this.biomeBanner?.close(false); this.closePlanetDetails(); void this.enterSun(sunKey); return true }
         const world = worlds.find(w => w.id === chosen)
         if (!world) return true
-        if (world.forming) { this.closePlanetDetails(); return false }
+        if (world.forming) { this.biomeBanner?.close(false); this.closePlanetDetails(); return false }
         const key = keys.get(chosen)
         const opener = document.activeElement === key ? key : chips.get(chosen)
-        const room = roomRows.get(chosen)
-        if (room) this.showPublicPlanetDetails(room, opener, () => roomRows.get(chosen) ?? room)
-        else this.showPlanetDetails({
-          id: chosen, recipe: world.recipe ?? world.id, name: planetLabelText(world).name, opener,
-          enter: () => { this.tapWorld(chosen) },
-          publicWorld: chosen === world.recipe ? { address: publicRoomFor(chosen), seed: world.seed, nameSeed: world.nameSeed } : undefined,
-        })
+        this.activateGalaxyWorld(world, opener)
         return true
       },
       onFocus: id => {
@@ -4037,7 +3889,6 @@ export class Shell implements System {
         for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
         if (this.planetCardEntry && !this.galaxy?.pinnedWorld) {
           this.planetCardEntry = undefined
-          this.resetPlanetOccupancy()
         }
         planetCards.point(id)
       },
@@ -4273,6 +4124,13 @@ export class Shell implements System {
   private lobbySolarHour(galaxyId: string): number {
     return this.galaxy?.solarHour(galaxyId) ?? utcSolarHour(galaxyId, dayNow())
   }
+  private galaxyCaptionText(world: GalaxyWorld): { name: string; biome: string } {
+    if (!this.twins && this.isPublicSession && (this.started || (!this.invited && isDefaultRoom(this.room)))
+        && world.recipe === world.id && !world.forming) {
+      return { name: planetById(world.recipe)?.label ?? world.label, biome: '' }
+    }
+    return planetLabelText(world)
+  }
   private labelCaption(chip: HTMLButtonElement, text: { name: string; biome: string }): void {
     const key = this.galaxyWorldKeys.get(chip.dataset.world!)
     if (this.twins) {
@@ -4282,7 +4140,7 @@ export class Shell implements System {
       }
       return
     }
-    const label = `${text.name}, ${text.biome}${chip.title ? `: ${chip.title}` : ''}`
+    const label = `${text.name}${text.biome ? `, ${text.biome}` : ''}${chip.title ? `: ${chip.title}` : ''}`
     chip.setAttribute('aria-label', label)
     if (key) { key.textContent = text.name; key.setAttribute('aria-label', label) }
   }
@@ -4305,9 +4163,10 @@ export class Shell implements System {
           else world.seed = worldSeed.value
         }
       }
-      const name = chip.querySelector('strong')!, text = world && planetLabelText(world)
+      const name = chip.querySelector('strong')!, text = world && this.galaxyCaptionText(world)
       if (text && name.textContent !== text.name) {
         name.textContent = text.name
+        if (!this.twins) chip.querySelector<HTMLElement>('.galaxy-biome')!.textContent = text.biome
         this.labelCaption(chip, text)
         const privateId = `${id}:private`
         const privateChip = this.galaxyChips.get(privateId)
@@ -4367,7 +4226,7 @@ export class Shell implements System {
   private galaxyFor(panel: string): void {
     if (!this.galaxy && !this.twins) return
     const open = panel === 'index', editing = panel === 'advanced' && this.shapingCustom && this.advancedGroups !== undefined
-    if (!open) { this.publicPlanetList?.close(false); this.closePlanetDetails() }
+    if (!open) { this.biomeBanner?.close(false); this.closePlanetDetails() }
     this.element.classList.toggle('is-shaping-world', editing)
     this.element.classList.toggle('galaxy-open', open)
     this.element.querySelector<HTMLElement>('.galaxy-labels')!.inert = !open
@@ -5105,14 +4964,14 @@ export class Shell implements System {
 
   /** Lightweight pre-entry lobby tick while world physics/rendering are deferred (#505). */
   lobbyUpdate(): void {
-    this.publicDirectory?.setActive(this.publicDirectoryVisible())
+    if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (!this.menuVisible) return
     this.lobbySettings.update()
     this.mobileNudge.sync()
   }
 
   update(dt = 0): void {
-    this.publicDirectory?.setActive(this.publicDirectoryVisible())
+    if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
