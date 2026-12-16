@@ -80,6 +80,40 @@ function spawnOmegaOnBase(
 }
 
 describe('Space Bases airtight geodesic domes, upward colliders, railings & multi-LOD (#552)', () => {
+  it('keeps ribbon rail joins clear of cross-faces and still blocks at corners and real ends', () => {
+    const halfWidth = 4
+    const ramp: RampSpec = {
+      kind: 'ramp', points: [[0, 2, 0], [8, 2, 0], [16, 2, 2], [24, 2, 4]],
+      halfWidth, thickness: 0.4, guardRails: true, openTip: true, supportEvery: 0,
+    }
+    const corner: RampSpec = { ...ramp, points: [[0, 2, 30], [8, 2, 30], [8, 2, 38], [8, 2, 44]] }
+    const plan: SpaceBasePlan = {
+      ...generateBaseArchetype('geodesic-overpass', 42),
+      primitives: [ramp, corner],
+    }
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      attachSpaceBaseCollider(world, buildSpaceBaseGeometry(plan))
+      world.step()
+      const cast = (x: number, z: number, dx: number, dz: number, reach: number) =>
+        world.castRay(new RAPIER.Ray({ x, y: 2.5, z }, { x: dx, y: 0, z: dz }), reach, true)
+      const railOffset = halfWidth - 0.1
+      const span = Math.hypot(16, 2)
+      for (const side of [-1, 1]) {
+        // A short along-rail ray inside the width crosses the seam but must meet no cross-face.
+        const jointX = 8 - side * railOffset * 2 / span
+        const jointZ = side * railOffset * 16 / span
+        expect(cast(jointX - 0.25, jointZ, 1, 0, 0.5)).toBeNull()
+        expect(cast(-1, side * railOffset, 1, 0, 2)).not.toBeNull()
+        expect(cast(22, 3.5, 0, side, 6)).toBeNull()
+      }
+      // The outside of the right-angle bend remains a solid barrier.
+      expect(cast(14, 24, -Math.SQRT1_2, Math.SQRT1_2, 7)).not.toBeNull()
+    } finally {
+      world.free()
+    }
+  })
+
   it('clips every geodesic dome (freq 1, 2, 3) horizontally flush to y = dome.y at exact radius with zero sawtooth gaps', () => {
     for (const freq of [1, 2, 3] as const) {
       const dome: DomeSpec = {
