@@ -425,7 +425,8 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   translate: -50% 0;
   pointer-events: none;
 }
-@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
+  (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
   .mira-shell {
     --lobby-phone-menu-width: 62px;
     --lobby-phone-footer-bottom: max(10px, env(safe-area-inset-bottom));

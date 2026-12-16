@@ -3,7 +3,7 @@ import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -113,23 +113,36 @@ describe('galaxy layout', () => {
     }
   })
 
-  it.each([[625, 289], [667, 375]])('keeps the round globe silhouettes inside the landscape sky at %i by %i', (width, height) => {
+  it('uses the compact rail only for the matching short landscape viewports', () => {
+    expect(compactLandscapeSky(900, 430, false, 0, 0)).toBeDefined()
+    expect(compactLandscapeSky(932, 430, false, 0, 0)).toBeUndefined()
+    expect(compactLandscapeSky(1024, 430, true, 0, 0)).toBeDefined()
+    expect(compactLandscapeSky(1025, 430, true, 0, 0)).toBeUndefined()
+    expect(compactLandscapeSky(932, 481, true, 0, 0)).toBeUndefined()
+    const sky = compactLandscapeSky(932, 430, true, 0, 44)!
+    expect(sky.width + 360 + 44).toBeLessThan(932)
+    expect(sky.top).toBeGreaterThanOrEqual(72)
+  })
+
+  it.each([[625, 289], [667, 375], [932, 430]])('keeps the round globe silhouettes inside the landscape sky at %i by %i', (width, height) => {
     const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const pose = arrivalPose(bodies, width, height)
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const half = height / 2
-    const skyWidth = width - width * 0.44 - 18, sunX = skyWidth / 2
-    const frameScale = skyWidth / height * 0.85
-    const [right, left, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0), view, half, view.right)
-    const compression = lobbyOrbitWidthCompression(skyWidth, sunX, frameScale, right, left, radius)
+    const sky = compactLandscapeSky(width, height, true, 0, 0)!
+    const sunX = sky.width / 2
+    const frameScale = sky.width / height * 0.85
+    const places = orbitLayout(bodies, 0)
+    const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
+    const compression = lobbyOrbitWidthCompression(sky.width, sunX, frameScale, right, left, radius)
     for (let time = 0; time < 720; time += 7) {
       for (const body of orbitLayout(bodies, time)) {
         const delta = body.position.map((value, i) => value - view.eye[i])
         const scale = half / (dot(delta, view.forward) * view.tan) * frameScale
         const x = sunX + dot(delta, view.right) * scale * compression
         expect(x - body.radius * scale).toBeGreaterThan(0)
-        expect(x + body.radius * scale).toBeLessThan(skyWidth)
+        expect(x + body.radius * scale).toBeLessThan(sky.width)
       }
     }
   })
