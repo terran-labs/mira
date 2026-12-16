@@ -28,9 +28,9 @@ function fittings() {
 }
 
 describe('buggy headlights study', () => {
-  it('offers three housings that differ in shape, each with one pair of lamps a side at most', () => {
-    expect(HOUSINGS.map(h => h.id)).toEqual(['nacelle', 'slit', 'twin'])
-    expect(new Set(HOUSINGS.map(h => JSON.stringify([h.a, h.b, h.wells]))).size).toBe(3)
+  it('keeps the original housings addressable alongside the faired nacelle', () => {
+    expect(HOUSINGS.map(h => h.id)).toEqual(['nacelle', 'slit', 'twin', 'nacelle-2'])
+    expect(new Set(HOUSINGS.map(h => JSON.stringify([h.a, h.b, h.wells]))).size).toBe(HOUSINGS.length)
     for (const h of HOUSINGS) {
       expect(h.wells.length).toBeGreaterThanOrEqual(1)
       // Every opening lies inside its sheet, and is pressed no deeper than the sheet stands.
@@ -85,6 +85,21 @@ describe('buggy headlights study', () => {
       for (const o of built.origins) expect(plane.distanceToPoint(o)).toBeGreaterThan(0)
       expect(built.aim.dot(f.n)).toBeCloseTo(1, 6)
       for (const g of [built.reflector, built.glass, built.core]) expect(g.getAttribute('position').count).toBeGreaterThan(12)
+      // A front-faced ray from the paired front camera must hit every lens seat on both sides.
+      const mesh = new THREE.Mesh(built.glass, new THREE.MeshBasicMaterial())
+      const facing = new THREE.Vector3()
+      const normal = built.glass.getAttribute('normal')
+      const lens = built.glass.getAttribute('position')
+      const perWell = lens.count / h.wells.length
+      for (let i = 0; i < lens.count; i += perWell) {
+        const target = new THREE.Vector3().fromBufferAttribute(lens, i)
+        const eye = new THREE.Vector3(0, target.y + .21, target.z - 2.45)
+        const ray = new THREE.Raycaster(eye, target.clone().sub(eye).normalize())
+        expect(ray.intersectObject(mesh).length, `${h.id} facing side ${s}`).toBeGreaterThan(0)
+        expect(facing.fromBufferAttribute(normal, i).dot(f.n)).toBeGreaterThan(0)
+      }
+      mesh.material.dispose()
+      for (const g of [built.skin, built.reflector, built.glass, built.core]) g.dispose()
     }
     // The left lamp is the mirror of the right.
     const right = lampFrame(1), left = lampFrame(-1)

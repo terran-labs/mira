@@ -16,7 +16,7 @@
  *  - The optics are never black. A faceted silver reflector and a glass lens each return a
  *    share of the sky whatever the scene's light, by their own shading, and glow when lit.
  *
- * Three housings to choose between (HOUSINGS). The optics' shading lives here and not in the
+ * The lab keeps the previous housings alongside the new round (HOUSINGS). The optics' shading lives here and not in the
  * game's src/vehicles/effects/headlampOptics.ts, which is left as it is until one is approved.
  */
 import * as THREE from 'three/webgpu'
@@ -51,6 +51,8 @@ export interface Housing {
   glass: number
   /** Degrees the housing's long axis is turned from the game lamp's own. */
   turn: number
+  /** Shift the sheet toward the fender while keeping the opening on the original lamp seat. */
+  fairingOffset?: number
 }
 
 export const HOUSINGS: readonly Housing[] = [
@@ -68,6 +70,12 @@ export const HOUSINGS: readonly Housing[] = [
     id: 'twin', short: '3 Twin pods', name: 'Hood-integrated twin projector pods',
     notes: 'Two round projectors side by side in one low pod faired into each cheek, each in its own recess.',
     a: .23, b: .165, height: .05, depth: .03, wells: [{ at: -.08, a: .047, b: .047 }, { at: .08, a: .047, b: .047 }], glass: .6, turn: 0,
+  },
+  {
+    id: 'nacelle-2', short: '4 Faired nacelle', name: 'Fender-faired nacelles',
+    notes: 'The painted shoulder extends rearward into the fender. A shallow oval lens follows the nose and keeps both lamps visible from the front.',
+    a: .265, b: .193, height: .046, depth: .024, wells: [{ at: -.041, a: .105, b: .083 }],
+    glass: .79, turn: -6, fairingOffset: .041,
   },
 ]
 
@@ -135,6 +143,7 @@ export function buildHousing(h: Housing, side: number, body: BodySurface): Housi
     const hit = body.cast(origin, back, START + .22)
     return hit ? hit.clone().sub(f.centre).dot(f.n) : fallback
   }
+  f.centre.addScaledVector(f.u, h.fairingOffset ?? 0)
   const centreDepth = onBody(0, 0, 0)
   // The body under a lamp is not smooth: the nose has a duct there, and the old lamp stood in it.
   // So inside its edge the sheet is laid on a membrane stretched across the edge (the lowest
@@ -199,11 +208,11 @@ export function buildHousing(h: Housing, side: number, body: BodySurface): Housi
   }
   const ring = (i: number, j: number) => 1 + (i % AROUND) * RINGS + (j - 1)
   for (let i = 0; i < AROUND; i++) {
-    const tri = side > 0 ? [0, ring(i, 1), ring(i + 1, 1)] : [0, ring(i + 1, 1), ring(i, 1)]
-    index.push(...tri)
+    // The frame is rebuilt on each side: u × w points toward the lamp normal on both.
+    index.push(0, ring(i, 1), ring(i + 1, 1))
     for (let j = 1; j < RINGS; j++) {
       const a = ring(i, j), b = ring(i + 1, j), c = ring(i, j + 1), d = ring(i + 1, j + 1)
-      if (side > 0) index.push(a, c, b, b, c, d); else index.push(a, b, c, b, d, c)
+      index.push(a, c, b, b, c, d)
     }
   }
   const skin = new THREE.BufferGeometry()
@@ -213,7 +222,6 @@ export function buildHousing(h: Housing, side: number, body: BodySurface): Housi
 
   // The optics in each well.
   const reflectors: THREE.BufferGeometry[] = [], glasses: THREE.BufferGeometry[] = [], cores: THREE.BufferGeometry[] = [], origins: THREE.Vector3[] = []
-  const flip = (g: THREE.BufferGeometry) => { if (side < 0) { const ix = g.getIndex()!; for (let k = 0; k < ix.count; k += 3) { const t = ix.getX(k + 1); ix.setX(k + 1, ix.getX(k + 2)); ix.setX(k + 2, t) } } return g }
   for (const well of h.wells) {
     // The optics follow what the sheet stands on along the well's length, so a long lamp that
     // wraps the nose keeps its glass and projectors at one depth under the skin all the way.
@@ -242,7 +250,7 @@ export function buildHousing(h: Housing, side: number, body: BodySurface): Housi
       reflector.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3))
       reflector.setIndex(ri)
       // Facets, as a real reflector has: every triangle its own flat face.
-      const faceted = flip(reflector).toNonIndexed()
+      const faceted = reflector.toNonIndexed()
       faceted.computeVertexNormals()
       reflector.dispose()
       reflectors.push(faceted)
@@ -270,7 +278,7 @@ export function buildHousing(h: Housing, side: number, body: BodySurface): Housi
     glass.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3))
     glass.setAttribute('uv', new THREE.Float32BufferAttribute(guv, 2))
     glass.setIndex(gi)
-    flip(glass).computeVertexNormals()
+    glass.computeVertexNormals()
     glasses.push(glass)
   }
   const merge = (list: THREE.BufferGeometry[]) => {

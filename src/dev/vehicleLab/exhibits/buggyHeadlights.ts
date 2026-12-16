@@ -1,12 +1,12 @@
 /**
  * Buggy headlights study (issue #407): the game's own buggy, with its second lamp pair gone and
- * one of three housings lofted onto its nose, to choose between before the game's buggy is
+ * a choice of housings lofted onto its nose, to choose between before the game's buggy is
  * changed. The work is in buggyLamps/study.ts; this is the lab's side of it.
  *
- *   vehicle-lab.html?vehicle=buggy-headlights&variant=nacelle|slit|twin&lights=0|1&env=day|dusk|deep&view=nose|front|side&beam=cool|warm
+ *   vehicle-lab.html?vehicle=buggy-headlights&variant=nacelle|slit|twin|nacelle-2&lights=0|1&env=day|dusk|deep&view=nose|front|side|pair&beam=cool|warm
  *
- * For scripted frames: vehicleLab.control('lamps.variant', 0..2), control('lamps.lights', true),
- * control('lamps.env', 0..2), control('lamps.view', 0..2), control('lamps.beam', 0..1).
+ * For scripted frames: vehicleLab.control('lamps.variant', 0..3), control('lamps.lights', true),
+ * control('lamps.env', 0..2), control('lamps.view', 0..3), control('lamps.beam', 0..1).
  */
 import * as THREE from 'three/webgpu'
 import { BEAM_TINT, type BodySurface, HOUSINGS, NOSE_LAMP, SHACKLE_LAMP, buildHousing, graftSheets, lampMaterials, lampTrianglesNear, stripLamps } from '../buggyLamps/study'
@@ -15,7 +15,7 @@ import * as ui from '../ui'
 import { gameVehicles } from './gameVehicles'
 
 const ENVS = [{ id: 'day', name: 'Day' }, { id: 'dusk', name: 'Dusk' }, { id: 'deep', name: 'Deep water, 51 m' }] as const
-const VIEWS = [{ id: 'nose', name: 'Nose 3/4' }, { id: 'front', name: 'Front close-up' }, { id: 'side', name: 'Side profile' }] as const
+const VIEWS = [{ id: 'nose', name: 'Nose 3/4' }, { id: 'front', name: 'Front close-up' }, { id: 'side', name: 'Side profile' }, { id: 'pair', name: 'Both lamps' }] as const
 const BEAMS = [{ id: 'cool', name: 'Cool' }, { id: 'warm', name: 'Warm' }] as const
 
 export const buggyHeadlights: LabExhibit = {
@@ -28,10 +28,13 @@ export const buggyHeadlights: LabExhibit = {
   async designs() {
     return [{
       id: 'lofted', name: 'Buggy: one lofted pair of nose headlights',
-      notes: ['The game’s buggy with the lamp pair beside the front shocks removed and one of three housings lofted onto its nose. Pick a housing over the view, switch the lamps on, and try it at dusk and in deep water.', 'Lab study for issue #407. The game’s buggy is unchanged.'],
+      notes: ['The game’s buggy with the lamp pair beside the front shocks removed and a choice of housings lofted onto its nose. Pick a housing over the view, switch the lamps on, and try it at dusk and in deep water.', 'Lab study for issue #407. The game’s buggy is unchanged.'],
+    }, {
+      id: 'nacelle-2', name: 'Buggy: fender-faired nacelles',
+      notes: ['A broader painted shoulder carries both lenses into the fenders.'],
     }]
   },
-  async build(_info, ctx) {
+  async build(info, ctx) {
     // The real thing: the same exhibit that shows the game's buggy builds this one's.
     const base = await gameVehicles.find(e => e.id === 'game-buggy')!.build({ id: 'game', name: 'Buggy', notes: [] }, ctx)
     base.setLod?.(0)
@@ -115,8 +118,13 @@ export const buggyHeadlights: LabExhibit = {
     })
 
     const query = new URLSearchParams(location.search)
-    const pick = <T extends readonly { id: string }[]>(list: T, key: string) => Math.max(0, list.findIndex(x => x.id === query.get(key)))
-    let variant = pick(HOUSINGS, 'variant'), env = pick(ENVS, 'env'), view = pick(VIEWS, 'view'), beam = pick(BEAMS, 'beam')
+    const pick = (list: readonly { id: string }[], key: string, fallback?: string) => {
+      const selected = list.findIndex(item => item.id === query.get(key))
+      return selected >= 0 ? selected : Math.max(0, list.findIndex(item => item.id === fallback))
+    }
+    let variant = pick(HOUSINGS, 'variant', info.id)
+    let view = pick(VIEWS, 'view', info.id === 'nacelle-2' ? 'pair' : undefined)
+    let env = pick(ENVS, 'env'), beam = pick(BEAMS, 'beam')
     let lights = query.get('lights') === '1'
     let live = true
 
@@ -131,11 +139,16 @@ export const buggyHeadlights: LabExhibit = {
     const show = () => { sets.forEach((s, i) => { s.group.visible = i === variant }); showSheet(variant) }
     const applyEnv = () => { ctx.setNight?.(env === 1); ctx.setUnderwater?.(env === 2) }
     const applyView = () => {
-      // The camera looks at the right-hand lamp for the close-up, and at the whole car otherwise.
+      // Keep the original right-hand close-up and offer a centered view of the complete pair.
       const lamp = car.localToWorld(NOSE_LAMP.centre.clone())
       if (view === 0) ctx.orbit?.(38, 13)
       else if (view === 2) ctx.orbit?.(90, 5)
-      else ctx.look?.([lamp.x + .55, lamp.y + .22, lamp.z - 1.35], [lamp.x - .12, lamp.y - .02, lamp.z])
+      else if (view === 3) {
+        const [x, y, z] = NOSE_LAMP.centre
+        const eye = car.localToWorld(new THREE.Vector3(0, y + .21, z - (x * 4.1)))
+        const target = car.localToWorld(new THREE.Vector3(0, y, z))
+        ctx.look?.(eye.toArray(), target.toArray())
+      } else ctx.look?.([lamp.x + .55, lamp.y + .22, lamp.z - 1.35], [lamp.x - .12, lamp.y - .02, lamp.z])
     }
     const set = {
       variant(i: number) { variant = Math.min(HOUSINGS.length - 1, Math.max(0, Math.round(i) || 0)); show(); sync(); remember() },
