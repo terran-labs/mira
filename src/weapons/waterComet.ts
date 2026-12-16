@@ -8,16 +8,19 @@ export class WaterComet {
   readonly material: THREE.MeshBasicNodeMaterial
 
   constructor() {
+    const radius = 0.74
     const profile: THREE.Vector2[] = []
     const tailRings = 16
     for (let i = 0; i <= tailRings; i++) {
       const t = i / tailRings
-      profile.push(new THREE.Vector2(Math.sin(t * Math.PI * 0.5) ** 1.7, t - 1))
+      // Keep the sweep narrow and meet the cap with a level tangent.
+      const eased = t * t * (3 - 2 * t)
+      profile.push(new THREE.Vector2(radius * eased ** 1.55, t - 1))
     }
     const capRings = 8
     for (let i = 1; i <= capRings; i++) {
       const angle = i / capRings * Math.PI * 0.5
-      profile.push(new THREE.Vector2(i === capRings ? 0 : Math.cos(angle), Math.sin(angle) * 0.18))
+      profile.push(new THREE.Vector2(i === capRings ? 0 : radius * Math.cos(angle), Math.sin(angle) * 0.25))
     }
     this.geometry = new THREE.LatheGeometry(profile, 24)
     this.geometry.computeBoundingSphere()
@@ -38,9 +41,9 @@ export class WaterComet {
     const depth = mix(positionWorld.y.sub(surface.x), sea.y, sea.x.mul(surface.y))
     const submerged = smoothstep(-0.15, 0, depth).oneMinus()
     const facing = normalView.dot(positionViewDirection).abs().clamp(0, 1)
-    const core = facing.pow(4).mul(0.34)
-    const halo = facing.mul(facing).mul(0.11)
-    const tailFade = smoothstep(-1, -0.19, positionGeometry.y)
+    const core = facing.pow(8).mul(0.33)
+    const halo = facing.pow(4).mul(0.12)
+    const tailFade = smoothstep(-0.90, -0.075, positionGeometry.y)
     material.opacityNode = core.add(halo).mul(tailFade).mul(submerged)
   }
 
