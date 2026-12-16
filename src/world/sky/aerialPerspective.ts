@@ -389,7 +389,7 @@ const callAerialLight = (pts: N, through: N, cosTheta: N, litVal: N, place: N, s
  * Evaluate aerial scattering directly inside an existing `Fn()` scope so `points` and `through`
  * are materialized once as local WGSL variables instead of re-emitted across sibling `Fn()` blocks.
  */
-export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (() => N) | undefined, place: N): AerialNodes {
+export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (() => N) | undefined, place: N, scatter = true): AerialNodes {
   const through = vec3(1.0).toVar() as N
   const light = vec3(0.0).toVar() as N
   If(aerialOn, () => {
@@ -397,6 +397,7 @@ export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (
     If(pts.z.greaterThan(0.0), () => {
       const th = callAerialThrough(pts, U.shape, U.tauR, U.tauM).toVar() as N
       through.assign(th)
+      if (!scatter) return
       const cosTheta = dot(dir, sunDir).toVar() as N
       const litVal = float(1.0).toVar() as N
       if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })

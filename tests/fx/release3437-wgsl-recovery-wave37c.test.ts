@@ -121,6 +121,9 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
       const chillEnd = seaW.fs.indexOf('\nfn ', chillStart + 10)
       const chillBody = seaW.fs.slice(chillStart, chillEnd > 0 ? chillEnd : undefined)
       expect(chillBody).not.toContain('render.nodeUniform')
+      // The measured shared-air shader is larger than the 59 KB lean-air version.
+      // Keep the new graph from growing silently while preserving sea/river deduplication.
+      expect(Buffer.byteLength(seaW.fs)).toBeLessThanOrEqual(78_000)
       expect(seaW.vs).toBe(rivW.vs)
       for (const shader of [seaW, rivW, seaG, rivG]) expect(shader.usesFogBankMap).toBe(true)
     } finally {
@@ -138,6 +141,9 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     applyCurve(spriteMat)
     const fireMat = new T.SpriteNodeMaterial({ color: 0xffaa44 })
     applyFireBlend(fireMat)
+    const additiveMat = spriteMat.clone()
+    additiveMat.blending = T.AdditiveBlending
+    applyCurve(additiveMat)
     const glowMat = fadeGlowWithWater(new T.MeshBasicNodeMaterial({
       color: 0xffaa44, transparent: true, blending: T.AdditiveBlending,
     }), 'additive')
@@ -162,6 +168,7 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
       new T.Mesh(geo, uwMat),
       new T.Mesh(geo, fireMat),
       new T.Mesh(geo, glowMat),
+      new T.Mesh(geo, additiveMat),
       new T.Mesh(geo, fogDisabled),
     ]
     try {
@@ -177,9 +184,15 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
         for (const shader of shaders.slice(0, -1)) expect(shader.usesFogBankMap).toBe(true)
         expect(shaders.at(-1)?.usesFogBankMap).toBe(false)
       }
+      const additive = wgsls.at(-2)!
+      expect(wgsls[1].fs).toContain('aerialLightF16')
+      expect(additive.fs).not.toContain('aerialLightF16')
+      if (process.env.MIRA_REPORT_FOG_SHADER_BYTES) {
+        console.log(`curved sprite WGSL bytes: alpha=${Buffer.byteLength(wgsls[1].fs)}, additive=${Buffer.byteLength(additive.fs)}`)
+      }
     } finally {
       geo.dispose()
-      for (const m of [basicMat, spriteMat, pointsMat, waterMat, fxLitMat, vehMat, uwMat, fireMat, glowMat, fogDisabled]) m.dispose()
+      for (const m of [basicMat, spriteMat, pointsMat, waterMat, fxLitMat, vehMat, uwMat, fireMat, glowMat, additiveMat, fogDisabled]) m.dispose()
     }
   })
 
