@@ -55,6 +55,7 @@ export class LobbySpotlight {
   private validation?: AbortController
   private delay?: ReturnType<typeof setTimeout>
   private opener?: HTMLElement
+  private composing = false
 
   constructor(host: HTMLElement, signal: AbortSignal, private readonly options: SpotlightOptions) {
     const dialog = this.element
@@ -78,12 +79,27 @@ export class LobbySpotlight {
     this.refresh = dialog.querySelector('.lobby-spotlight-refresh')!
     this.refresh.addEventListener('click', () => { this.input.focus(); this.search() }, { signal })
     dialog.querySelector('.card-close')!.addEventListener('click', () => this.close(), { signal })
-    dialog.addEventListener('cancel', event => { event.preventDefault(); this.close() }, { signal })
-    dialog.addEventListener('keydown', event => event.stopPropagation(), { signal })
-    this.input.addEventListener('input', event => { if (!(event as InputEvent).isComposing) this.search() }, { signal })
-    this.input.addEventListener('compositionend', () => this.search(), { signal })
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault()
+      if (!this.composing) this.close()
+    }, { signal })
+    dialog.addEventListener('keydown', event => {
+      event.stopPropagation()
+      if (event.key !== 'Escape' || event.defaultPrevented || this.isComposing(event)) return
+      // A search input with text consumes native Escape to clear itself before dialog cancel.
+      event.preventDefault()
+      this.close()
+    }, { signal })
+    this.input.addEventListener('input', event => {
+      if (!this.composing && !(event as InputEvent).isComposing) this.search()
+    }, { signal })
+    this.input.addEventListener('compositionstart', () => { this.composing = true }, { signal })
+    this.input.addEventListener('compositionend', () => {
+      this.composing = false
+      if (this.open) this.search()
+    }, { signal })
     this.input.addEventListener('keydown', event => {
-      if (event.isComposing || !this.results.length) return
+      if (this.isComposing(event) || !this.results.length) return
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const count = this.results.length
@@ -113,6 +129,7 @@ export class LobbySpotlight {
   close(restoreFocus = true): void {
     if (!this.open) return
     this.cancelSearch()
+    this.composing = false
     this.settings = []
     this.savedWorlds = []
     this.render([], '')
@@ -120,6 +137,10 @@ export class LobbySpotlight {
     this.options.closed?.()
     if (restoreFocus) this.opener?.focus({ preventScroll: true })
     this.opener = undefined
+  }
+
+  private isComposing(event: KeyboardEvent): boolean {
+    return this.composing || event.isComposing || event.keyCode === 229
   }
 
   private cancelSearch(): void {

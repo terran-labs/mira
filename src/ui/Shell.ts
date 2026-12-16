@@ -406,6 +406,7 @@ export class Shell implements System {
   readonly touch: TouchControls
   private readonly lobbySettings: LobbySettings
   private readonly lobbySpotlight: LobbySpotlight
+  private logoStudyEscape?: (event: KeyboardEvent) => boolean
   /** The presentation-mode switch field; its input is the switch. */
   private readonly presentationToggle: HTMLLabelElement
   private readonly switches = new Map<string, (on: boolean) => void>()
@@ -1135,7 +1136,9 @@ export class Shell implements System {
     }
     this.startGalaxy()
     if (import.meta.env.DEV) {
-      void import('../dev/miraLogoStudyPanel').then(({ mountMiraLogoStudyPanel }) => mountMiraLogoStudyPanel(this.element, signal))
+      void import('../dev/miraLogoStudyPanel').then(({ mountMiraLogoStudyPanel }) => {
+        this.logoStudyEscape = mountMiraLogoStudyPanel(this.element, signal)
+      })
     }
     this.mountSavedWorlds()
     window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
@@ -2856,6 +2859,8 @@ export class Shell implements System {
       if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
       return
     }
+    if (this.logoStudyEscape && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
+        && !document.querySelector('dialog[open]') && this.logoStudyEscape(event)) return
     if (shouldTriggerBugshotKey({
       code: event.code,
       repeat: event.repeat,

@@ -29,7 +29,8 @@
 .mira-logo-study :is(button, input):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .mira-logo-study [hidden] { display: none !important; }
 .mira-logo-study .liquid-glass { min-height: 44px; padding-inline: 12px; }
-.mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { cursor: grab; touch-action: none; }
+.mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { cursor: grab; }
+.mira-shell .mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { touch-action: none; }
 .mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move):active { cursor: grabbing; }
 
 .mira-logo-study-panel {
