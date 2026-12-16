@@ -418,6 +418,13 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .galaxy-open .lobby-panels, .galaxy-open .lobby-footer { visibility: hidden; }
 .galaxy-ui { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 16px max(18px, env(safe-area-inset-bottom)); }
 .galaxy-ui > * { pointer-events: auto; }
+.galaxy-ui > .galaxy-totals-footer {
+  position: absolute;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: 50%;
+  translate: -50% 0;
+  pointer-events: none;
+}
 /* Keep the caption layer under the controls, with each caption anchored to its planet. */
 .galaxy-labels { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; contain: layout style; }
 /* `:not(#galaxy-caption)` lifts these over the shell's and themes' generic button rules (a

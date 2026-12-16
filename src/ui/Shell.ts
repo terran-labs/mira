@@ -544,7 +544,10 @@ export class Shell implements System {
     this.forwardHold = this.element.querySelector('.buggy-forward-hold')!
     this.panels = new SlidingPanels(this.element.querySelector('.lobby-panels')!)
     const shellMsgEl = this.element.querySelector<HTMLElement>('.shell-message')!
-    this.lobbyTotals = mountLobbyTotals(this.element.querySelector<HTMLElement>('.lobby-footer')!)
+    const totals = document.createElement('footer')
+    totals.className = 'galaxy-totals-footer'
+    this.element.querySelector('.galaxy-ui')!.append(totals)
+    this.lobbyTotals = mountLobbyTotals(totals)
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
@@ -3566,7 +3569,7 @@ export class Shell implements System {
       nav.append(enter)
       nav.hidden = false
     }
-    const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element]
+    const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
     const measure = () => {
