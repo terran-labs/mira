@@ -117,6 +117,12 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     expect(fullSpool.whinePitch).toBeLessThanOrEqual(360)
     expect(fullSpool.hum).toBeGreaterThan(graceAir.hum)
 
+    const fast = motion({ grounded: false, speed: 42, wheelSpeed: 42, airSpool: 1 })
+    expect(omegaMix(fast, 0, true).pitch).toBeGreaterThan(omegaMix({ ...fast, wheelSpeed: 21 }, 0, true).pitch)
+    for (const invalid of [NaN, Infinity, -Infinity]) {
+      expect(omegaMix({ ...fast, airSpool: invalid }, 0, true)).toEqual(omegaMix({ ...fast, airSpool: 0 }, 0, true))
+    }
+
     // Reverse airborne spools identically to forward airborne.
     expect(revSpool.pitch).toBeCloseTo(fullSpool.pitch, 6)
     expect(revSpool.whinePitch).toBeCloseTo(fullSpool.whinePitch, 6)
@@ -256,7 +262,7 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
       grounded: false, speed: 12, throttle: 1,
       wheelSpeed: truck.unloadedWheelSpeed, airSpool: truck.airSpool,
     }), 0, true)
-    expect(brakedAirMix.pitch).toBeCloseTo(groundMix.pitch, 6)
+    expect(brakedAirMix.pitch).toBeLessThan(groundMix.pitch)
     expect(brakedAirMix.humQ).toBeGreaterThan(groundMix.humQ)
     truck.input.brakes = false
 

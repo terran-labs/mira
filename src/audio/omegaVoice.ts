@@ -102,11 +102,11 @@ export function omegaMix(m: OmegaMotion, roofRate: number, enabled: boolean, lev
   const baseQ = Math.max(0.5, Math.min(6, num(omegaResonance.value, 1.9)))
   const airWhineScale = Math.max(0, Math.min(2, num(omegaAirWhine.value, 0)))
   // In flight the gyro's motor spool carries the load, including its decay after release.
-  // Wheel speed raises the rev pitch above the glide only while the motor is spooled.
+  // While spooled, the pitch follows measured wheel speed even on a fast launch or under braking.
   const airRev = !m.grounded && airWhineScale > 0 ? airMotorLoad(m.airSpool) : 0
   const torque = m.grounded ? unit(Math.abs(num(m.throttle))) : airRev
   const wheelPace = unit(Math.abs(num(m.wheelSpeed ?? 0)) / top)
-  const effectivePace = pace + Math.max(0, wheelPace * 0.92 - pace) * airRev * Math.min(1, airWhineScale)
+  const effectivePace = pace + (wheelPace * 0.92 - pace) * airRev * Math.min(1, airWhineScale)
   // Heavier electric glide (pace^0.78): cruises around ~70 Hz instead of a 133 Hz insect buzz.
   const glide = Math.pow(Math.max(0, effectivePace), 0.78)
   out.pitch = Math.min(480, baseHz + spanHz * glide)

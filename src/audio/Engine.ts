@@ -145,7 +145,7 @@ export function voiceProfile(
   const air = unit(airOverride ?? (m.airborne ? 1 : 0))
   const wheelSpeed = unit(Math.abs(m.wheelSpeed ?? 0) * INV_55)
   const spin = m.airborne && m.airSpool !== undefined
-    ? speed + Math.max(0, wheelSpeed - speed) * load
+    ? speed + (wheelSpeed - speed) * load
     : speed
   const mix = (a: number, b: number) => a + (b - a) * air
   switch (m.kind) {

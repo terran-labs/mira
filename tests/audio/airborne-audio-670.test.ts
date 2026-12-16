@@ -124,6 +124,9 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
     expect(voiceProfile(releasing).pitch).toBeLessThan(voiceProfile(spooled).pitch)
     expect(motionMix(releasing).engine).toBeGreaterThan(motionMix(coast).engine)
 
+    const fast = { ...spooled, speed: 55 }
+    expect(voiceProfile(fast).pitch).toBeGreaterThan(voiceProfile({ ...fast, wheelSpeed: 22 }).pitch)
+
     const landed = { ...spooled, airborne: false }
     const loaded = { ...landed, airSpool: undefined, wheelSpeed: undefined }
     expect(voiceProfile(landed)).toEqual(voiceProfile(loaded))
