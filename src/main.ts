@@ -103,7 +103,7 @@ async function main(): Promise<void> {
   // old fixed seed 1, so their measurements compare from run to run.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''
-  const generatedLobbyURL = () => {
+  const returnLobbyURL = () => {
     const url = new URL(location.href)
     for (const key of ['room', 'world', 'planet', 'seed', 'autoplay']) url.searchParams.delete(key)
     return url
@@ -125,7 +125,7 @@ async function main(): Promise<void> {
       })
       if (retired) {
         const link = document.createElement('a')
-        link.href = generatedLobbyURL().href
+        link.href = returnLobbyURL().href
         link.textContent = 'Return to the lobby'
         document.getElementById('fatal')?.append(link)
       }
@@ -686,8 +686,8 @@ async function main(): Promise<void> {
       room: target.room,
       // Only automatic requests can fall through to a parallel universe.
       onJoinStatus: message => {
-        if (exactPublicRoom(joinedRoom)) {
-          const actions = [{ label: 'Return to the lobby', run: () => location.replace(generatedLobbyURL()) }]
+        if (exactPublicRoom(joinedRoom ?? target.room)) {
+          const actions = [{ label: 'Return to the lobby', run: () => location.replace(returnLobbyURL().href) }]
           shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
