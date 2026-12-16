@@ -1,0 +1,96 @@
+import { expect, it, vi } from 'vitest'
+import * as T from 'three/webgpu'
+import { pass } from 'three/tsl'
+import { CloudBackdrop } from '../../src/fx/post/CloudBackdrop'
+import { taau } from '../../src/fx/post/TAAUNode'
+import { PostChain } from '../../src/fx/post/PostChain'
+import type { PostGraphPreset } from '../../src/fx/post/PostChain'
+
+it.each([true, false])('keeps the foreground over opaque cloud on consecutive frames (WebGPU copy origin %s)', webgpu => {
+  const renderer = new T.WebGPURenderer({ canvas: { width: 81, height: 55 } as HTMLCanvasElement })
+  const scene = new T.Scene()
+  const camera = new T.PerspectiveCamera()
+  const beauty = pass(scene, camera, { samples: 0 }).setResolutionScale(0.75)
+  const temporal = taau(beauty.getTextureNode('output'), beauty.getTextureNode('depth'), null, camera, 0.75)
+  const filtered = new T.Texture()
+  const backdrop = new CloudBackdrop(beauty, { value: filtered }, webgpu)
+  temporal.cloudBackdrop = backdrop
+  const frame = new T.NodeFrame()
+  frame.renderer = renderer
+
+  // Run the real scene pass, copy scheduling and temporal buffer swaps.
+  // Only GPU submission is replaced with a single pixel of premultiplied light.
+  const sky = 0.1, cloud = 0.8, glow = 0.35, cover = 0.6
+  let pixel = 0, resolved = 0
+  let scratch: T.RenderTarget | null = null
+  let previous: T.RenderTarget | null = null
+  vi.spyOn(renderer, 'render').mockImplementation(object => {
+    const target = renderer.getRenderTarget()
+    if (object === scene) {
+      if (renderer.opaque) pixel = sky
+      if (renderer.transparent) {
+        expect(renderer.autoClear).toBe(false)
+        pixel = glow + (1 - cover) * pixel
+      }
+    } else if (object === backdrop['quad']) {
+      scratch = target
+      expect(scratch).not.toBe(previous)
+      expect(scratch).not.toBe(beauty.renderTarget)
+      expect(scratch!.viewport.toArray()).toEqual([0, 0, beauty.renderTarget.width, beauty.renderTarget.height])
+    } else {
+      expect(target).toBe(scratch)
+      expect(target!.viewport.toArray()).toEqual([0, 0, target!.width, target!.height])
+      previous = target
+      resolved = pixel
+    }
+  })
+  vi.spyOn(renderer, 'copyTextureToTexture').mockImplementation((src, dst, rect) => {
+    expect(src).toBe(scratch!.texture)
+    expect(dst).toBe(beauty.renderTarget.texture)
+    const { width, height } = beauty.renderTarget
+    expect(rect!.max.x - rect!.min.x).toBe(width)
+    expect(rect!.max.y - rect!.min.y).toBe(height)
+    expect(rect!.min.y).toBe(webgpu ? 0 : scratch!.height - height)
+    pixel = cloud
+  })
+  try {
+    for (const scale of [0.75, 1, 0.5]) {
+      beauty.setResolutionScale(scale)
+      beauty.updateBefore(frame)
+      expect(pixel).toBe(sky)
+      temporal.updateBefore(frame)
+      expect(resolved).toBeCloseTo(glow + (1 - cover) * cloud)
+      expect(beauty.opaque).toBe(true)
+      expect(beauty.transparent).toBe(false)
+    }
+  } finally {
+    temporal.dispose()
+    beauty.dispose()
+    filtered.dispose()
+  }
+})
+
+it('only splits transparency when both scene draws can share a single sample temporal target', () => {
+  const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  const scene = new T.Scene()
+  const chain = new PostChain({ quality: { postTier: 'full' } }, {
+    sunDirection: new T.Vector3(0, 1, 0),
+    clouds: { coverage: 0.5, density: 1, scale: 1, elevation: 0, speed: 0, offset: { x: 0, y: 0 }, atmosphere: 1, worldSize: 2048 },
+  })
+  try {
+    for (const shed of [false, true]) {
+      for (const aaMode of [0, 1, 2, 3]) for (const temporal of [true, false]) {
+        const values: Record<string, number | boolean> = {
+          'post.on': true, 'post.clouds': 1, 'post.cloudBeforeTaau': true, 'post.debug': 0,
+          'post.aaMode': aaMode, 'post.temporal': temporal, 'post.taauPreset': false,
+        }
+        const preset: PostGraphPreset = { level: 4, tier: 'full', shed, value: id => values[id] }
+        const describe = () => chain['describeGraph'](renderer, scene, shed ? 'base' : 'full', preset)
+        const on = describe()
+        expect(on.cloudBeforeTaau).toBe(on.temporalOn)
+        values['post.cloudBeforeTaau'] = false
+        expect(describe().key !== on.key).toBe(on.temporalOn)
+      }
+    }
+  } finally { chain.dispose() }
+})

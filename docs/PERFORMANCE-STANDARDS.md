@@ -241,6 +241,18 @@ When the governor sheds every post effect on a level that draws the cloud volume
 
 On desktop the reduced pass smooths clouds over open sky (`post.cloudUpsample`, #709). The cubic filter adds four bilinear cloud reads and twelve outer depth checks where the inner footprint contains cloud over sky. It uses the existing composite and targets. The march also fades fine detail as a cloud pixel grows with distance (`post.cloudDetailFootprint`). The phone presets leave both controls at zero. Frame cost has not been measured.
 
+The cloud ordering trial (#737, `post.cloudBeforeTaau`) defaults off. With a single
+sample RGBA16F scene and a temporal resolve, both full and reduced graphs borrow the
+next temporal write buffer for clouds and sky banks. They copy the scene rectangle
+back before drawing the sorted transparent list, then resolve normally. History stays
+in the other buffer. No preset adds a target. Without temporal output (including
+manual edge AA, MSAA and debug views) or with other scene formats, the old order stays.
+
+The trial adds a traversal and a color copy. At 2905 × 1873 the copy reads and writes
+an estimated 83.02 MiB combined per frame before compression. A distant transparent
+object inside a cloud can appear in front of it. Check sea horizons, fog and water
+refraction alongside cockpit tint and the Ride overlay. GPU time is unmeasured.
+
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
 Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).
