@@ -62,6 +62,7 @@ import { beamAimDirection } from '../weapons/aim'
 import { laserInterval, lasersAllowed, laserSpeed } from '../weapons/params'
 import { GearRack } from '../weapons/Gear'
 import { Bungee } from '../weapons/bungee/Bungee'
+import type { CreatureTowHooks } from '../bots/play/CreatureEncounter'
 import { Yoink } from '../weapons/yoink/Yoink'
 import { BigRed } from '../weapons/BigRed'
 import { RemoteCharges } from '../weapons/remoteCharges'
@@ -155,6 +156,7 @@ export interface NetBots extends RaceBots {
   /** Tell the bots what game is on (the host's manager acts on it). Null is free play. */
   setMatch?(match: BotMatchInfo<Vehicle> | null): void
   setGear?(hooks: BotDecisionHooks | null): void
+  setCreatureTow?(hooks: CreatureTowHooks | null): void
   /** The host's bots and whom each is after (for aiming a bot's laser). */
   readonly brainList?: readonly { readonly vehicle: Vehicle; readonly target: Vehicle | null }[]
   /** Total human players currently in the room (1 when offline/solo). */
@@ -719,6 +721,7 @@ export class NetClient implements System {
     })
     this.gear.bind({ bungee: this.bungee, yoink: this.yoink, bigRed: this.bigRed, pesters: this.pesters, nameOf: (id) => this.displayName(id) })
     this.bots?.setGear?.(this.botDecisionHooks)
+    this.bots?.setCreatureTow?.(this.creatureTowHooks)
     if (this.bots) this.bots.onBotBeforeSwap = (index, oldBot) => {
       const botId = BOT_ID_BASE + index
       const controller = this.botGear.get(botId)
@@ -1235,10 +1238,12 @@ export class NetClient implements System {
 
   /** Attach the bot manager once it exists. */
   attachBots(bots: NetBots): void {
+    this.bots?.setCreatureTow?.(null)
     this.bots?.setGear?.(null)
     this.bots?.setPlayerCount?.(1)
     this.bots = bots
     bots.setGear?.(this.botDecisionHooks)
+    bots.setCreatureTow?.(this.creatureTowHooks)
     bots.remote = !this.isHost
     this.syncBotPlayerCount()
     this.wasHost = !this.isHost // force the role switch to run on the next frame
@@ -1580,6 +1585,7 @@ export class NetClient implements System {
     this.offRescue()
     this.resetGear()
     this.raceBridge.disconnect()
+    this.bots?.setCreatureTow?.(null)
     this.bots?.setGear?.(null)
     this.bots?.setPlayerCount?.(1)
     for (const controller of this.botGear.values()) controller.dispose()
@@ -1720,11 +1726,37 @@ export class NetClient implements System {
     return c ? { flying: Boolean(c.hook), to: c.hook ? null : c.to } : null
   }
 
+  private readonly creatureTowHooks: CreatureTowHooks = {
+    tryTow: (vehicle, tail) => {
+      const local = !this.connected && this.localAfterFull && this.bots?.remote === false
+      if ((!this.isHost && !local) || this.mode !== MODE_EXPLORE || materializing(vehicle)) return null
+      const id = this.vehicleIdOfBody(vehicle.body.handle)
+      if (id === null || !isBotId(id) || this.creatureGearVehicle(id) !== vehicle) return null
+      let gear = this.botGear.get(id)
+      if (gear?.active || [...this.botGear.values()].filter(controller => controller.active).length >= 2) return null
+      if (!gear) {
+        if (this.isHost) this.sendBot(id, vehicle)
+        gear = this.makeBotGear(id, vehicle)
+        this.botGear.set(id, gear)
+      }
+      return gear.tryCreatureTow(tail)
+    },
+  }
+
+  private creatureGearVehicle(id: number): Vehicle | undefined {
+    if (this.isHost) return this.vehicleOf(id)
+    if (this.connected || !this.localAfterFull || this.bots?.remote !== false) return undefined
+    const bot = this.bots.vehicles[id - BOT_ID_BASE]
+    return bot && bodyAlive(this.ctx.game.world, bot) ? bot : undefined
+  }
+
   private makeBotGear(id: number, vehicle: Vehicle): BotGear {
     return new BotGear(this.ctx.game, id, vehicle, {
       surface: this.grappleSurface,
-      vehicleOf: id => this.vehicleOf(id), vehicleIds: () => this.vehicleIds(),
-      idOfBody: h => this.vehicleIdOfBody(h), owns: id => this.ownsVehicle(id),
+      vehicleOf: actor => actor === id ? this.creatureGearVehicle(actor) : this.vehicleOf(actor),
+      vehicleIds: () => this.vehicleIds(),
+      idOfBody: h => this.vehicleIdOfBody(h),
+      owns: actor => actor === id ? this.creatureGearVehicle(actor) === vehicle : this.ownsVehicle(actor),
       lagOf: id => this.remotes.get(id)?.delay ?? 0, wrapSize: () => this.wrapSize,
       now: () => this.clock.now(), responding: id => this.remotes.get(id)?.responding ?? true,
       heldElsewhere: target => this.yoink.holderOf(target) !== null || [...this.botGear].some(([actor, g]) => actor !== id && g.yoink.holderOf(target) !== null),
@@ -1783,7 +1815,7 @@ export class NetClient implements System {
 
   private syncBotGear(): void {
     for (const [id, controller] of this.botGear) {
-      if (this.isHost && this.vehicleOf(id) === controller.vehicle) continue
+      if (this.creatureGearVehicle(id) === controller.vehicle) continue
       if (this.isHost) controller.reset()
       controller.dispose()
       this.botGear.delete(id)

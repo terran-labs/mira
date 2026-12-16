@@ -27,6 +27,12 @@ import { difficultyScale, PER_PERSON, skill } from './skills'
 import { wrapDistance } from '../../shared/wrap'
 import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
+import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import { sharkKey } from '../world/water/whaleSharks/WhaleSharks'
+import { anchorOf, newPose } from '../world/water/whaleSharks/pose'
+import { botsCreatureTrips, whaleSharksOn } from '../../shared/whaleSharkParams'
+import { hashString, seededRandom } from './random'
+import { CreatureEncounter, ENCOUNTER_REACH, type CreatureEncounterSpeaker, type CreatureTarget, type CreatureTowHooks } from './play/CreatureEncounter'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
 export interface BotArrivalEffect {
@@ -50,6 +56,37 @@ export class BotManager implements System {
     this.gearHooks = hooks
     for (const brain of this.brains) brain.setGear(this.remote ? null : hooks)
   }
+  private creatureSpeaker: CreatureEncounterSpeaker | null = null
+  private creatureTow: CreatureTowHooks | null = null
+  private creatureTrip: {
+    brain: BotBrain
+    sharks: NonNullable<typeof activeWhaleSharks>
+    plan: ReturnType<NonNullable<typeof activeWhaleSharks>['currentPlan']>
+    family: number
+    member: number
+    activity: CreatureEncounter
+  } | null = null
+  private creatureCheck = 0
+  private readonly creatureRandom = seededRandom(hashString(`creature:${worldSeed.value}`))
+  private readonly creaturePose = newPose()
+  private readonly creatureTail = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
+
+  setCreatureEncounterSpeaker(speaker: CreatureEncounterSpeaker | null): void { this.creatureSpeaker = speaker }
+
+  setCreatureTow(hooks: CreatureTowHooks | null): void {
+    this.endCreatureTrip()
+    this.creatureTow = hooks
+  }
+
+  private endCreatureTrip(): void {
+    const trip = this.creatureTrip
+    if (!trip) return
+    trip.brain.creatureGoal = null
+    trip.sharks.encounterInterest = null
+    trip.activity.release()
+    this.creatureTrip = null
+  }
+
   private nextBotId = 0
   /** Paces arrivals and measures what this device carries (see pacing.ts). */
   readonly pacer = new BotPacer()
@@ -87,7 +124,7 @@ export class BotManager implements System {
   set remote(value: boolean) {
     const was = this.isRemote
     this.isRemote = value
-    if (value) { this.races.setHooks(null); this.clearBots() }
+    if (value) { this.raceUnderway = false; this.races.setHooks(null); this.clearBots() }
     // Becoming the host: the race hooks handed over while these bots were still remote (the
     // race bridge installs in the same frame, before networking flips this) take effect now.
     else if (was) this.races.setHooks(this.raceHooks)
@@ -118,7 +155,11 @@ export class BotManager implements System {
   /** The race hooks last given, kept while the bots are remote so they apply on becoming host. */
   private raceHooks: BotRaceHooks | null = null
   setRaces(hooks: BotRaceHooks | null) { this.raceHooks = hooks; this.races.setHooks(this.remote ? null : hooks) }
-  applyRace(state: RaceState | null) { this.races.apply(state) }
+  private raceUnderway = false
+  applyRace(state: RaceState | null) {
+    this.raceUnderway = state?.phase === 'countdown' || state?.phase === 'running'
+    this.races.apply(state)
+  }
   readonly navigator: Navigator & { dispose?(): void }
   /** Places worth driving to, found once per world and shared by every mind. */
   private sights: PointOfInterest[] | null = null
@@ -185,10 +226,95 @@ export class BotManager implements System {
     if (!this.remote) {
       this.races.update()
       for (const brain of this.brains) brain.raceGoal = this.races.goal(brain.vehicle)
+      this.updateCreatureTrip(dt)
       this.assignClock -= dt
       if (this.assignClock <= 0) { this.assignClock = 1; this.assignGames() }
     }
   }
+  private updateCreatureTrip(dt: number): void {
+    const sharks = activeWhaleSharks
+    if (this.match || this.raceUnderway || this.gate() !== 'playing' || !sharks || !whaleSharksOn.value || !botsCreatureTrips.value) {
+      this.endCreatureTrip()
+      return
+    }
+    const plan = sharks.currentPlan()
+    const wrap = this.terrain.wrapSize
+    const trip = this.creatureTrip
+    if (trip) {
+      const { brain, family, member, activity } = trip
+      if (trip.sharks !== sharks || trip.plan !== plan || !this.brains.includes(brain) ||
+          !brain.vehicle.body.isValid() || !brain.freeForCreature) { this.endCreatureTrip(); return }
+      const animal = this.creatureTarget(sharks, family, member)
+      const here = brain.vehicle.state.translation()
+      // Leave room to anyone already swimming close to the visiting craft.
+      for (const human of this.targets) {
+        if (human.botDriven || !human.body.isValid()) continue
+        const p = human.state.translation()
+        if (Math.abs(here.y - p.y) < 5 && flatDistXZ(here.x, here.z, p.x, p.z, wrap) < 7) {
+          this.endCreatureTrip()
+          return
+        }
+      }
+      if (!animal || !activity.step(dt, animal, here, wrap,
+        event => this.creatureSpeaker?.(brain.vehicle, event) ?? false,
+        tail => this.creatureTow?.tryTow(brain.vehicle, tail) ?? null)) {
+        this.endCreatureTrip()
+        return
+      }
+      brain.creatureGoal = activity.goal
+      sharks.encounterInterest = { key: sharkKey(family, member), position: here }
+      return
+    }
+
+    this.creatureCheck -= dt
+    if (this.creatureCheck > 0) return
+    this.creatureCheck = 5
+    if (!plan.families.length || this.creatureRandom() >= botsCreatureTrips.value / 720) return
+    let best = ENCOUNTER_REACH
+    let candidate: { brain: BotBrain; family: number; member: number; id: string } | null = null
+    for (const brain of this.brains) {
+      if (!brain.freeForCreature || !brain.vehicle.body.isValid()) continue
+      const here = brain.vehicle.state.translation()
+      // Trips start on or at the sea. Regular exploration handles the drive out from inland.
+      const sea = this.terrain.liquidHeightAt?.(here.x, here.z)
+      if (this.terrain.liquidKindAt?.(here.x, here.z) !== 'water' || sea == null || Math.abs(here.y - sea) > 8) continue
+      for (let family = 0; family < plan.families.length; family++) {
+        const members = plan.families[family].members
+        for (let member = 0; member < members.length; member++) {
+          if (!members[member].adult) continue
+          const animal = this.creatureTarget(sharks, family, member)
+          if (!animal) continue
+          const { x, y, z } = animal.position
+          const distance = Math.hypot(flatDistXZ(here.x, here.z, x, z, wrap), y - here.y)
+          if (distance >= best) continue
+          best = distance
+          candidate = { brain, family, member, id: animal.id }
+        }
+      }
+    }
+    if (candidate) {
+      const { brain, family, member, id } = candidate
+      this.creatureTrip = { brain, sharks, plan, family, member,
+        activity: new CreatureEncounter(id, CreatureEncounter.wantsTow(this.creatureRandom)) }
+    }
+  }
+
+  private creatureTarget(sharks: NonNullable<typeof activeWhaleSharks>, family: number, member: number): CreatureTarget | null {
+    const plan = sharks.currentPlan()
+    const shark = plan.families[family]?.members[member]
+    const pose = sharks.encounterPose(family, member, this.creaturePose)
+    if (!shark || !pose || pose.mood === 'breach') return null
+    const key = sharkKey(family, member)
+    // The rear spine capsule occupies roughly the last third of the animal.
+    const tail = shark.adult ? this.creatureTail : null
+    if (tail) anchorOf(pose, -0.28 * shark.length, 0, 0, 1, tail)
+    return {
+      id: `whale-shark:${key}`, species: 'whale-shark', name: 'whale shark',
+      position: pose, heading: pose.yaw, speed: pose.speed, length: shark.length, waterline: plan.sea,
+      tail: tail ? { key, position: tail } : undefined,
+    }
+  }
+
   private assignClock = 0
   private lastIt: Vehicle | null = null
   private readonly isBotScratch = new Set<Vehicle>()
@@ -414,8 +540,9 @@ export class BotManager implements System {
     nextBot.setColors(oldBody, oldAccent)
     const nextBrain = new BotBrain(this.game, this.terrain, nextBot, this.player, index)
     nextBrain.requestRecovery = oldRecovery
-    const pilot = createPilot(nextBot, this.terrain)
+    const pilot = createPilot(nextBot, this.terrain, this.game.world)
     if (pilot) {
+      nextBrain.encounterPilot = pilot
       nextBrain.mind = new Mind(nextBot, this.terrain, pilot, {
         seed: `${worldSeed.value}:${nextBot.id}`,
         navigator: this.navigator,
@@ -516,6 +643,7 @@ export class BotManager implements System {
     }
   }
   private clearBots() {
+    this.endCreatureTrip()
     while (this.bots.length) this.removeLast()
     // A bot still leaving goes with its brain: a brain left running would read a removed body,
     // which panics the physics engine for the rest of the session.
@@ -684,7 +812,8 @@ export class BotManager implements System {
         return false
       }
       // Each bot gets a character from the world seed and its own id, and a mind to act on it.
-      const pilot = createPilot(bot, this.terrain)
+      const pilot = createPilot(bot, this.terrain, this.game.world)
+      brain.encounterPilot = pilot
       if (pilot) brain.mind = new Mind(bot, this.terrain, pilot, { seed: `${worldSeed.value}:${bot.id}`, navigator: this.navigator, places: this.places, others: this.getAllVehicles })
       // A moderator's overrides for this place in the line-up (the room keeps them across hosts).
       if (brain.mind) { natureOf(brain.mind.personality, this.natures); applyTraits(brain.mind.personality, this.traitOverrides.get(index)) }
