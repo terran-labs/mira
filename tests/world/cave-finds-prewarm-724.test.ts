@@ -1,10 +1,12 @@
 /**
  * The cave finds' material is compiled under cover, never in play (#724).
  *
- * The bug this catches: with far volumes deferred, only the cave nearest spawn has an entry when the
- * game precompiles. When that cave held no crystals the finds' warm mesh was not yielded, and the
- * finds' material and pipeline were built in view at the first crystal cave (seen on phone in
- * v26.12.1510).
+ * The bugs this catches, both of which built the finds' material and pipeline in view at the first
+ * crystal cave to load in play (phone, v26.12.1510):
+ *  - the warm mesh sat outside the scene, and the covered warm-up draws the scene with each yielded
+ *    mesh made visible, so it was never drawn;
+ *  - with far volumes deferred only the cave nearest spawn has an entry when the game precompiles, and
+ *    when that cave held no crystals the warm mesh was not yielded at all.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -49,6 +51,11 @@ describe('cave finds are prewarmed with the other cave materials (#724)', () => 
       expect(warm, 'finds warm mesh yielded before the crystal cave is built').toBeDefined()
       expect(warm!.geometry.index, 'warm geometry indexed like the finds').not.toBeNull()
       expect((warm!.material as THREE.Material).name).toBe('cave-finds')
+      // The covered warm-up draws the scene: a warm mesh outside it is never drawn.
+      let root: THREE.Object3D = warm!
+      while (root.parent) root = root.parent
+      expect(root, 'warm mesh in the scene the covered draw renders').toBe(scene)
+      expect(warm!.visible, 'hidden outside the covered draw').toBe(false)
       caverns.dispose()
     } finally {
       rock.dispose()

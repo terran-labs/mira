@@ -854,7 +854,13 @@ export class Caverns implements System {
       g.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 1, 2]), 1))
       this.findWarm = new THREE.Mesh(g, this.findMat)
       this.findWarm.name = 'cave-finds-warm'
+      // The covered warm-up draws the scene with each yielded mesh made visible: a mesh outside the
+      // scene is never drawn and warms nothing (#724: the finds were built in view on phone wherever
+      // the first crystal cave loaded in play). Kept in the caves' group, hidden, never culled.
+      this.findWarm.visible = false
+      this.findWarm.frustumCulled = false
     }
+    if (this.findWarm.parent !== this.group) this.group.add(this.findWarm)
     this.findWarm.receiveShadow = resolvedQualityProfile() !== 'mobile'
     return this.findWarm
   }
