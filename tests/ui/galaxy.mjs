@@ -229,6 +229,23 @@ async function verifyPublicBiomeEntry() {
       await ready(page)
       await holdGalaxyAt(page)
       await page.waitForFunction(() => !window.mira.shell.deferEntry)
+      if (target.slot === 1) {
+        const title = await page.evaluate(() => {
+          const invite = window.mira.shell.invite
+          const room = 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d'
+          const url = new URL(location.href)
+          url.searchParams.set('room', room)
+          url.searchParams.set('world', 'alpine.390~world.nameSeed=621')
+          const roomLine = invite.element.querySelector('.join-room')
+          const qr = () => invite.element.querySelector('.invite-qr svg')
+          invite.update(url.href, room, 1, 'Atlas')
+          const originalQr = qr()
+          const first = roomLine.textContent
+          invite.update(url.href, room, 1, 'Atlas <Rim>')
+          return { first, updated: roomLine.textContent, children: roomLine.children.length, qrKept: !!originalQr && originalQr === qr() }
+        })
+        assert.deepEqual(title, { first: 'Atlas', updated: 'Atlas <Rim>', children: 0, qrKept: true })
+      }
       const labels = await page.evaluate(rows => {
         const { shell } = window.mira
         window.biomeEntry = { entered: [], proposed: [] }

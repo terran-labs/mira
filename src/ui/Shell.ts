@@ -1189,7 +1189,7 @@ export class Shell implements System {
   private updateInvite(): void {
     const room = this.inviteRoom(), world = encodeWorld()
     const url = this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world)
-    this.invite.update(url, room, this.playerCount)
+    this.invite.update(url, room, this.playerCount, createdPublicRoom(room) ? currentWorldName() : undefined)
   }
   private inviteRoom(): string {
     const net = this.sessionNet(), actual = net?.actualRoomName
