@@ -17,7 +17,7 @@
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping } from 'three/webgpu'
 import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -260,6 +260,18 @@ export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderG
   return minRadianceValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 /**
+ * The open ground's night minimum (#715, light.nightGroundMinimum) as radiance before exposure, the same
+ * way: what shows as the setting on screen for ground seen edge-on, faded in with the night.
+ */
+const openMinValue = new Vector3()
+export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const exposure = Math.max((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, 0.02)
+  const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value)
+  const k = skyAccessLight.night * exposedForShown(target, liveGrade) / (CAVE_MIN_EDGE * exposure)
+  return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
+})
+
+/**
  * How much a point is inside a cave, for the walls' minimum: 0 in open air, all of it a short way past
  * an opening and then constant, so the minimum does not fall with depth as the sky's light does.
  */
@@ -269,6 +281,12 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0 }
+export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0 }
+/**
+ * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
+ * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
+ * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
+ */
+export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
 /** 1 while the directional light is the starlight key, 0 while it is the sun. */
 export const keyIsSkyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.keyIsSky)

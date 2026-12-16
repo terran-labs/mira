@@ -125,14 +125,14 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const report = []
 let failed = false
 
-async function openWorld(world, size) {
+async function openWorld(world, size, { vehicle = 'buggy', gfx } = {}) {
   const phone = size === 'phone'
   const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1 })
   const errors = []
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error' && !/status of 405/.test(m.text())) errors.push(`console: ${m.text()}`) })
   await page.routeWebSocket(/\/ws/, (socket) => socket.close())
-  await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${world}&gfx=${phone ? 2 : 4}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
+  await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&world=${world}&gfx=${gfx ?? (phone ? 2 : 4)}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
   const setting = await page.evaluate(() => {
     const s = window.mira, b = s.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
@@ -156,8 +156,8 @@ async function openWorld(world, size) {
 }
 
 /** Set the hour, night level and cave curve; `curve` null is the shipped look (sky access off). */
-async function look(page, { hour, level, curve, fill = 1, minimum = SHIPPED.minimum }) {
-  await page.evaluate(({ hour, level, curve, fill, minimum, FLOOR }) => {
+async function look(page, { hour, level, curve, fill = 1, minimum = SHIPPED.minimum, open, lamp }) {
+  await page.evaluate(({ hour, level, curve, fill, minimum, open, lamp, FLOOR }) => {
     const p = window.mira.params
     p.set('sun.timeOfDay', hour)
     p.set('sky.starlightBrightness', level)
@@ -165,7 +165,11 @@ async function look(page, { hour, level, curve, fill = 1, minimum = SHIPPED.mini
     p.set('light.caveFloor', curve === null ? 1 : FLOOR)
     p.set('light.caveFillFollowsAccess', fill)
     p.set('light.caveMinimum', minimum ?? p.get('light.caveMinimum').def.default)
-  }, { hour, level, curve, fill, minimum, FLOOR })
+    // The dark-world night (#715): undefined takes the registry's defaults, 0 turns each lift off.
+    const def = (id) => p.get(id)?.def.default
+    if (p.get('light.nightGroundMinimum')) p.set('light.nightGroundMinimum', open ?? def('light.nightGroundMinimum'))
+    if (p.get('light.headlightDarkGround')) p.set('light.headlightDarkGround', lamp ?? def('light.headlightDarkGround'))
+  }, { hour, level, curve, fill, minimum, open, lamp, FLOOR })
   await ticks(page, 30)
 }
 
@@ -198,7 +202,41 @@ const headingToward = (from, to) => Math.atan2(-(to[0] - from[0]), -(to[2] - fro
 
 try {
   for (const size of sizes) {
-    const nightJobs = [['night', OWNER.world, LEVELS], ['dark', 'obsidian.3', LEVELS], ['driver', 'obsidian.3', [SHIPPED.level]], ['driver', 'volcanic.3', [SHIPPED.level]]]
+    // The driver's view by headlight on all four worlds, with the lifts off (before) and as shipped (after).
+    const DRIVER = [{ tag: 'before', level: SHIPPED.level, minimum: 0, open: 0, lamp: 0 }, { tag: 'after', level: SHIPPED.level }]
+    // The owner's report, 15 December 2026, 7:01 PM ("The terrain is too dark in this beta."): Kalraith,
+    // Volcanic 982014, High, WebGPU, Hovercraft, chase camera (88.5, 29.6, -37.0), player (83.8, 24.5,
+    // -31.9), local hour 19.86, light.groundPools 0. Parked at his pose, and driving under way, with every
+    // lift off (before) and as shipped (after), at High on both sizes.
+    if (only.includes('report')) {
+      const { page, errors, setting } = await openWorld('volcanic.982014', size, { vehicle: 'hovercraft', gfx: 3 })
+      const row = { job: 'report', world: 'volcanic.982014', size, backend, setting, shots: [], errors, traces: [] }
+      try {
+        const car = [83.8, 24.5, -31.9], cam = [88.5, 29.6, -37.0]
+        await page.evaluate(() => { window.mira.params.set('light.groundPools', 0) })
+        const runs = [{ tag: 'before', hour: 19.86, ...SHIPPED, minimum: 0, open: 0, lamp: 0 }, { tag: 'after', hour: 19.86, ...SHIPPED }]
+        await look(page, runs[1])
+        await pose(page, errors, cam, [car[0], car[1] + 1, car[2]], car, headingToward(cam, car))
+        await ticks(page, 180)
+        for (const r of runs) {
+          const still = `${out}/report-${size}-${r.tag}.png`, moving = `${out}/report-${size}-${r.tag}-driving.png`
+          if (have(still) && have(moving)) continue
+          await yieldToRelease()
+          await look(page, r)
+          await page.evaluate(() => { window.mira.params.set('light.groundPools', 0) })
+          await pose(page, errors, cam, [car[0], car[1] + 1, car[2]], car, headingToward(cam, car))
+          row.traces.push({ tag: r.tag, ...(await page.evaluate(() => { const s = window.mira; return { sunY: +s.game.scene.userData?.sunY || null, exposure: +s.game.renderer.toneMappingExposure.toFixed(3), groundPools: s.params.get('light.groundPools').value, headlights: s.params.get('light.headlights')?.value, headlightLevel: s.game.scene.userData.headlightLevel } })) })
+          if (!have(still)) { await page.screenshot({ path: still }); row.shots.push(still) }
+          if (!have(moving)) { row.traces.push({ tag: r.tag, ...(await drive(page, moving)) }); row.shots.push(moving) }
+        }
+        row.builtInPlay = await page.evaluate(() => window.__built)
+      } catch (e) { errors.push(`capture: ${e.message}`) }
+      report.push(row)
+      await page.close()
+      await writeFile(reportPath, JSON.stringify(report, null, 1))
+    }
+    const nightJobs = [['night', OWNER.world, LEVELS], ['dark', 'obsidian.3', LEVELS],
+      ['driver', OWNER.world, DRIVER], ['driver', 'moon.1', DRIVER], ['driver', 'obsidian.3', DRIVER], ['driver', 'volcanic.3', DRIVER]]
     for (const [job, world, levels] of nightJobs) {
       if (!only.includes(job)) continue
       const { page, errors, setting } = await openWorld(world, size)
@@ -232,13 +270,15 @@ try {
         await look(page, { hour: OWNER.hour, level: 1, curve: null })
         await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
         await ticks(page, 180)
-        for (const level of levels) {
-          const tag = (level === 1 ? 'shipped' : `level-${level}`) + (job === 'driver' ? `-${world.split('.')[0]}` : '')
+        for (const entry of levels) {
+          const variant = typeof entry === 'object' ? entry : null
+          const level = variant ? variant.level : entry
+          const tag = variant ? `${world.split('.')[0]}-${variant.tag}` : (level === 1 ? 'shipped' : `level-${level}`)
           const still = `${out}/${job}-${size}-${tag}.png`
           const moving = `${out}/${job}-${size}-${tag}-headlights.png`
           if (have(still) && have(moving)) continue
           await yieldToRelease()
-          await look(page, job === 'driver' ? { hour: OWNER.hour, ...SHIPPED, level } : { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
+          await look(page, variant ? { hour: OWNER.hour, ...SHIPPED, ...variant } : { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
           const heading = job === 'driver' ? headingToward(camera, buggy) : headingToward(buggy, camera)
           await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, heading)
           if (!have(still)) { await page.screenshot({ path: still }); row.shots.push(still) }
@@ -260,7 +300,9 @@ try {
     // at the shipped look, the buggy kept away so no headlight reaches the rock, with light.caveMinimum off
     // (before) and at its default (after). The open-air stop is what "darker still in caves" is judged against.
     if (only.includes('minimum')) {
-      const runs = [{ tag: 'before', hour: OWNER.hour, ...SHIPPED, minimum: 0 }, { tag: 'after', hour: OWNER.hour, ...SHIPPED }]
+      // Before: every lift off (the cave walls' minimum, the open ground's night minimum and the lamps' lift
+      // on dark ground); after: what ships.
+      const runs = [{ tag: 'before', hour: OWNER.hour, ...SHIPPED, minimum: 0, open: 0, lamp: 0 }, { tag: 'after', hour: OWNER.hour, ...SHIPPED }]
       walks.push({ job: 'minimum-archipelago', world: OWNER.world, pick: 'near', near: [OWNER.buggy[0], OWNER.buggy[2]], runs, stops: [0, 4], car: false })
       walks.push({ job: 'minimum-obsidian', world: 'obsidian.3', pick: 'longest', runs, stops: [0, 4], car: false })
       walks.push({ job: 'minimum-volcanic', world: 'volcanic.3', pick: 'longest', runs, stops: [0, 4], car: false })

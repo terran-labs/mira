@@ -1,8 +1,9 @@
 import * as T from 'three/webgpu'
 import {
-  Fn, If, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, mix,
+  Fn, If, diffuseColor, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, mix,
   positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
+import { LAMP_DARK_GAIN_MAX, headlightDarkGround } from './lampDarkGround'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
 
@@ -12,6 +13,8 @@ export class HeadlightSpot extends T.SpotLight {
 }
 
 const extinction = uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterSight.extinction)
+/** light.headlightDarkGround, the least reflectance the lamps see (#715). */
+const leastReflectance = uniform(headlightDarkGround.value).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, headlightDarkGround.value))
 
 /** Keep the first few metres at the original power. Farther out, a grazing bed loses
  * one power of distance to the lamp and another to the angle of incidence. */
@@ -98,7 +101,11 @@ class HeadlightSpotNode extends T.SpotLightNode {
       })
       return out
     })().toVar()
-    return { lightColor: packed.xyz, lightDirection: lightVector.mul(packed.w) }
+    // Headlights light dark ground (#715): the lamps see every surface as reflecting at least
+    // light.headlightDarkGround, so basalt and black glass return a visible pool (lampDarkGround.ts).
+    const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
+    const darkGain = leastReflectance.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
+    return { lightColor: packed.xyz.mul(darkGain), lightDirection: lightVector.mul(packed.w) }
   }
 }
 

@@ -1378,6 +1378,8 @@ export function createEnvironment(
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
     skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
+    // How much of the night is in: the open ground's night minimum fades in with it (#715).
+    skyAccessLight.night = night
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
@@ -1706,6 +1708,10 @@ export function createEnvironment(
     } else {
       cloudSky.sunPathTint = undefined
     }
+    // What the night sky already shows open level ground, per unit albedo (#715): the open ground's night
+    // minimum fills only the shortfall from this, so ground the night already lights is left as it is.
+    skyAccessLight.groundLight = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b
+      + skyAccessLight.keyIsSky * NIGHT_SKY_DIR_Y * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b)) / Math.PI
     // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
     const camPos = game.camera.position
     scene.userData.headlightLevel = Math.max(

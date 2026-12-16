@@ -47,6 +47,24 @@ export const caveMinimum = defineParam({
   // at 0.03 a deep cave read clearly brighter than the night outside on three worlds.
   default: 0.015, min: 0, max: 0.2, step: 0.005,
 })
+/**
+ * The least open ground ever shows on screen at night (#715). The owner, 15 December 2026, on the
+ * dark-world night card: "Both" — headlights light dark ground, and open ground gets a small visible
+ * minimum so it never reads black. Same on-screen value as light.caveMinimum (through the tone map and
+ * the world's grade), for terrain outside caves, faded in with the night so daylight is untouched. It is
+ * kept above the cave minimum (at least 1.5 times it) so a cave always reads darker than the open night.
+ */
+export const nightGroundMinimum = defineParam({
+  id: 'light.nightGroundMinimum', label: 'Open ground at night never goes black: least brightness on screen', group: 'Light', scope: 'client',
+  default: 0.03, min: 0, max: 0.2, step: 0.005,
+})
+/** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
+export const OPEN_OVER_CAVE = 1.5
+/** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */
+export function openGroundTarget(open: number, cave: number): number {
+  return Math.max(Math.max(0, open), OPEN_OVER_CAVE * Math.max(0, cave))
+}
+
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
 /** Share of the facing-on minimum that rock seen edge-on gets, as radiance; edge-on is the one held to the setting. */

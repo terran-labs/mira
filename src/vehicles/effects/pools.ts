@@ -44,6 +44,7 @@ import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
+import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 
 type N = any // TSL node
 
@@ -246,7 +247,9 @@ export class GroundPools {
       const tx = lx + alongX * 8, tz = lz + alongZ * 8
       tintAt(tx, tz, this.tint, hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
       const first = vertexCount
-      const tr = this.tint.r, tg = this.tint.g, tb = this.tint.b
+      // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
+      const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, headlightDarkGround.value)
+      const tr = this.tint.r * lift, tg = this.tint.g * lift, tb = this.tint.b * lift
       for (let j = 0; j < rows; j++) {
         const z = back + j * pitch
         for (let i = 0; i < cols; i++) {
