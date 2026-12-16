@@ -1,7 +1,7 @@
 import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths, reducedPortraitSwitchTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -51,6 +51,16 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(sun + below * compression * frame[2] + Math.max(22, globeRadius * frame[2])).toBeLessThan(bannerTop)
     expect(fit(width, height).frame).toBe(start)
     expect(fit(1440, 900, bannerTop).frame).toBe(start)
+  })
+
+  it('keeps the reduced-motion switch fit through a taller loading card if the globes still clear it', () => {
+    // Settled Fire and Alpine measurements from the 390 × 844 replay. The replay did
+    // not sample the transient panel edge, so use a synthetic loading row here.
+    const settledTop = 507.421875, drawnBottom = 348.27929824871467
+    expect(reducedPortraitSwitchTop(settledTop, drawnBottom, settledTop)).toBe(settledTop)
+    expect(reducedPortraitSwitchTop(settledTop, drawnBottom, settledTop - 24)).toBe(settledTop)
+    expect(reducedPortraitSwitchTop(settledTop, drawnBottom, drawnBottom + 2)).toBe(drawnBottom + 2)
+    expect(reducedPortraitSwitchTop(settledTop, drawnBottom, drawnBottom - 24)).toBe(drawnBottom - 24)
   })
 
   it.each([1, 7])('aligns placement %i to the midpoint in the projected live camera', mode => {
