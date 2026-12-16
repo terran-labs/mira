@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 import { fileURLToPath } from 'node:url'
+import WebSocket from 'ws'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -45,7 +46,7 @@ test('the Worker entry loads in workerd and answers /status and /presence', asyn
   }
 })
 
-test('the overflow runtime switch reads and updates its durable flag when OVERFLOW_TOKEN is configured', async () => {
+test('workerd routes automatic overflow and exact invites through the room handshake', async () => {
   const out = await build({
     entryPoints: [`${root}server/worker.ts`],
     bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
@@ -61,6 +62,7 @@ test('the overflow runtime switch reads and updates its durable flag when OVERFL
     bindings: { PUBLIC_OVERFLOW: 'runtime', OVERFLOW_TOKEN: token },
     serviceBindings: { ASSETS: () => new Response('asset') },
   }))
+  const sockets = []
   try {
     assert.equal((await mf.dispatchFetch('http://localhost/overflow')).status, 404)
     const setRes = await mf.dispatchFetch('http://localhost/overflow', {
@@ -75,7 +77,44 @@ test('the overflow runtime switch reads and updates its durable flag when OVERFL
     })
     assert.equal(getRes.status, 200)
     assert.deepEqual(await getRes.json(), { master: true, on: true })
+    const origin = await mf.ready
+    const join = async (room, name, assign = false) => {
+      const url = new URL('/ws', origin)
+      url.protocol = 'ws:'
+      url.searchParams.set('room', room)
+      if (assign) url.searchParams.set('assign', '1')
+      const socket = new WebSocket(url)
+      sockets.push(socket)
+      return new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => reject(new Error(`No welcome for ${name}`)), 5000)
+        socket.on('open', () => socket.send(JSON.stringify({
+          type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, name, params: {},
+        })))
+        socket.on('message', (data, binary) => {
+          if (binary) return
+          const message = JSON.parse(data.toString())
+          if (message.type === 'welcome') { clearTimeout(deadline); resolve(message) }
+        })
+        socket.on('error', error => { clearTimeout(deadline); reject(error) })
+        socket.on('close', code => { clearTimeout(deadline); reject(new Error(`Socket for ${name} closed with ${code}`)) })
+      })
+    }
+    const base = 'public-alpine'
+    const group = await Promise.all(Array.from({ length: 13 }, (_, i) => join(base, `Driver ${i}`, true)))
+    assert.equal(group.filter(player => player.room === base).length, 12)
+    const host = group.find(player => player.room === `${base}#2`)
+    assert.ok(host)
+    const activeDirectory = async () => (await mf.dispatchFetch('http://localhost/public-rooms?recipe=alpine&slot=2')).json()
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if ((await activeDirectory()).rows.length) break
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assert.equal((await activeDirectory()).rows[0]?.room, `${base}#2`)
+    const guest = await join(`${base}#2`, 'Exact guest')
+    assert.equal(guest.room, host.room)
+    assert.ok(guest.players.some(player => player.id === host.id))
   } finally {
+    for (const socket of sockets) socket.terminate()
     await mf.dispose()
   }
 })

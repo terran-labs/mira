@@ -487,6 +487,17 @@ describe('public overflow in the Worker', () => {
     expect(search.rows.map(row => row.slot)).toEqual([32])
   })
 
+  it('loads a legacy snapshot and keeps a departure removed across registry wakes', async () => {
+    const store: Store = new Map([['counts', { 'public-alpine#3': { at: Date.now(), players: 2 } }]])
+    const registry = registryObject(store)
+    const query = new Request('https://registry/public-rooms?recipe=alpine&slot=3')
+    const before = await (await registry.fetch(query)).json() as { rows: { players: number }[] }
+    expect(before.rows.map(row => row.players)).toEqual([2])
+    await report(registry, 'public-alpine#3', 0)
+    const after = await (await registryObject(store).fetch(query)).json() as { rows: unknown[] }
+    expect(after.rows).toEqual([])
+  })
+
   it('a retry naming its room as full is not sent back there when the registry fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
