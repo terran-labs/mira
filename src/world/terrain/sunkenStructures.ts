@@ -27,6 +27,7 @@ import {
   type LathePoint, type Paint, type RGB, type Ring, type SolidMesh, type V3,
 } from './reefShapes'
 import { HeightSampler } from './sampler'
+import { starshipFoil, starshipHull } from './starshipSkin'
 
 export const worldSunkenGateBoost = defineParam({
   id: 'world.sunkenGateBoost',
@@ -255,19 +256,9 @@ function wrapSpans(b: SolidBuilder, rings: readonly Ring[], count: number, step 
   }
 }
 
-/**
- * A hollow shell: the outer rings, then the same rings back at `wall` less radius, joined
- * into one closed skin, so both the hull and the room inside it are faces of one solid.
- * The physics gets one wrap per wall panel, which leaves the inside open to drive through.
- */
-function pipe(b: SolidBuilder, outer: readonly Ring[], wall: number, seg: number, paint: (i: number, k: number, inner: boolean) => Paint | undefined, panels = 8): void {
-  const n = outer.length
-  const inner = outer.map(g => ({ ...g, r: g.r - wall })).reverse()
-  b.loft([...outer, ...inner], seg, {
-    loop: true, flat: true,
-    paint: (i, k) => (i < n ? paint(i, k, false) : paint(Math.max(0, 2 * n - 2 - i), k, true)),
-  })
-  for (let i = 0; i < n - 1; i++) {
+/** Convex wall panels keep the cargo bay open to vehicles. */
+function wrapPipe(b: SolidBuilder, outer: readonly Ring[], wall: number, panels = 8): void {
+  for (let i = 0; i < outer.length - 1; i++) {
     for (let k = 0; k < panels; k++) {
       const a0 = (k / panels) * TAU, a1 = ((k + 1) / panels) * TAU
       const pts: V3[] = []
@@ -323,10 +314,8 @@ export function starshipRearTunnel(site: Pick<SunkenSite, 'seed'>): { center: V3
  * beside it, open at both ends, a 10 m cargo tunnel with lit emergency cyan ceiling strips. One
  * wing and its engine pod stand; the other pod lies where it fell.
  */
-function starship(b: SolidBuilder, d: Dice, salt: number): void {
-  const seg = 20
+function starship(b: SolidBuilder, d: Dice, salt: number, near: boolean): void {
   const spec = starshipSpec(d)
-  // Bow: closed nose opening at the shear break, with a recessed scorched bulkhead inside.
   const nose: V3 = [0, -3.2, 31], breakAt: V3 = [spec.breakX, 2.6, 1.5]
   const bowT = [0, 0.05, 0.13, 0.26, 0.42, 0.62, 0.82, 1]
   const bowR = [0.7, 2.3, 3.7, 5.0, 5.8, 6.2, 6.3, 6.3]
@@ -334,72 +323,76 @@ function starship(b: SolidBuilder, d: Dice, salt: number): void {
   const bow = pathRings(bowT.map(t => lerp3(nose, breakAt, t)), (_, i) => ({ r: bowR[i], c: PLATE }), 1, [0, 1, 0])
   const lean = (g: Ring, k: number): Ring => ({ ...g, v: add(g.v, mul(bowAxis, k)) })
   bow[7] = lean(bow[7], spec.shear)
-  const inside = (g: Ring): Ring => ({ ...g, r: g.r - 0.8 })
-  const bowRings = [...bow, inside(bow[7]), inside(bow[6]), inside(bow[5])]
-  b.loft(bowRings, seg, {
-    flat: true,
-    paint: (i, k) => {
-      if (i >= 8 && (k === 0 || k === seg - 1)) return { c: CYAN, glow: 0.7, gloss: 0.7 }
-      if (i >= 7) return { c: i === 7 ? SCORCH : DARK, gloss: 0.1 }
-      // Twin illuminated bridge viewport slit along upper flanks of nose.
-      if (i === 2 && (k === 1 || k === 2 || k === 3 || k === seg - 2 || k === seg - 3 || k === seg - 4)) return { c: CYAN, glow: 0.8, gloss: 0.9 }
-      if (i === 4) return { c: LIVERY, gloss: 0.45 }
-      if (i === 5 && k % 2 === 0) return { c: mixc(CERAMIC, TRIM, 0.35), gloss: 0.4 }
-      const p = plating(i, k, salt)
-      return i === 6 ? { c: mixc(p.c!, SCORCH, 0.55), gloss: 0.15 } : p
-    },
-  })
-  wrapSpans(b, bow, 8, 1, 0, 0, 5)
-  for (let i = 5; i < 7; i++) {
-    for (let k = 0; k < 8; k++) {
-      const pts: V3[] = []
-      for (const g of [bow[i], bow[i + 1]]) for (const a of [(k / 8) * TAU, ((k + 1) / 8) * TAU]) pts.push(pointOn(g, a, g.r), pointOn(g, a, g.r - 0.8))
-      if (clearOfBed(pts)) b.hull(pts)
-    }
-  }
+  starshipHull(b, bow, bowAxis, true, salt, near)
 
-  // Rear half: knocked aside and settled level, open front-to-back as a clear drive-through bay.
   const rear = pathRings(spec.rearPts, (_, i) => ({ r: STARSHIP_REAR_R_REV[i], c: PLATE }), 1, [0, 1, 0])
   rear[5] = lean(rear[5], -spec.shear)
-  pipe(b, rear, 0.8, seg, (i, k, inner) => {
-    if (inner) {
-      if (k === 0 || k === seg - 1) return { c: CYAN, glow: i % 2 ? 0.9 : 0.45, gloss: 0.7 }
-      if (k === 3 || k === seg - 4) return { c: AMBER, glow: i === 2 || i === 4 ? 0.55 : 0.1, gloss: 0.5 }
-      return { c: i % 2 ? DARK : mixc(DARK, CERAMIC, 0.25), gloss: 0.18 }
-    }
-    if (i === 3) return { c: LIVERY, gloss: 0.45 }
-    if (i === 2 && k % 3 === 0) return { c: TRIM, gloss: 0.5 }
-    const p = plating(i, k, salt + 1)
-    return i === 4 ? { c: mixc(p.c!, SCORCH, 0.5), gloss: 0.15 } : p
-  })
+  const fore = mul(spec.along, -1)
+  starshipHull(b, rear, fore, false, salt + 1, near)
+  if (near) {
+    wrapSpans(b, bow, 8, 1, 0, 0, 5)
+    wrapPipe(b, bow.slice(5), 0.8)
+    wrapPipe(b, rear, 0.8)
+  }
 
-  // Dorsal fin and wings on the rear half, anchored in the outer hull cleanly above the inner ceiling.
+  const foil = (pts: readonly V3[], halfWidth: (t: number) => number, depth: number, torn = false): void => {
+    const rings = pathRings(pts, t => ({ r: halfWidth(t) * Math.SQRT2, c: PLATE }), 1, spec.along).map((g, i) => ({
+      ...g, v: mul(g.v, depth / halfWidth(i / (pts.length - 1))),
+    }))
+    starshipFoil(b, rings, depth, torn, near)
+    if (near) wrapSpans(b, rings, 4, 1, Math.PI / 4)
+  }
   const mid = add(spec.from, mul(spec.along, 15)), right = unit(cross(spec.along, [0, 1, 0]))
-  beam(b, [add(mid, [0, 7.5, 0]), add(add(mid, [0, 9.7, 0]), mul(spec.along, 2.5)), add(add(mid, [0, 11.4, 0]), mul(spec.along, 5.5))],
-    t => 2.5 - 1.4 * t, 0.35, spec.along, t => ({ c: t > 0.65 ? LIVERY : CERAMIC, gloss: 0.45 }))
+  foil([add(mid, [0, 7.5, 0]), add(add(mid, [0, 9.7, 0]), mul(spec.along, 2.5)), add(add(mid, [0, 11.4, 0]), mul(spec.along, 5.5))],
+    t => 2.5 - 1.4 * t, 0.35)
   const pod = (at: V3, axis: V3, lit: number): void => {
     const f = frameFor(axis, [0, 1, 0])
-    const profile: LathePoint[] = [
-      { r: 0.8, y: 1.6, c: AMBER, glow: lit, gloss: 0.2 },
-      { r: 1.45, y: 0.3, c: SCORCH, glow: lit * 0.35 },
-      { r: 1.75, y: 0, c: DARK, gloss: 0.5 },
-      { r: 1.9, y: 0.7, c: PLATE, gloss: 0.5 },
-      { r: 1.9, y: 7.5, c: CERAMIC, gloss: 0.6 },
-      { r: 1.45, y: 9.6, c: LIVERY, gloss: 0.5 },
-      { r: 0.35, y: 11.6, c: LIVERY, gloss: 0.5 },
+    const wrapProfile: LathePoint[] = [
+      { r: 1.75, y: 0, c: DARK },
+      { r: 1.9, y: 7.5, c: CERAMIC },
+      { r: 1.45, y: 9.6, c: LIVERY },
+      { r: 0.35, y: 11.6, c: LIVERY },
     ]
-    const rings = lathe(profile, at, f.u, f.v)
-    b.loft(rings, 14, { creases: [1, 2, 3, 5] })
-    b.hull([...ringPoints(rings[2], 8), ...ringPoints(rings[4], 8), ...ringPoints(rings[5], 6), rings[6].o])
+    if (near) {
+      const wrap = lathe(wrapProfile, at, f.u, f.v)
+      b.hull([...ringPoints(wrap[0], 8), ...ringPoints(wrap[1], 8), ...ringPoints(wrap[2], 6), wrap[3].o])
+    }
+    // The nozzle rolls out of a recessed throat. A short coupling blends into the wing tip.
+    const coat = mixc(CERAMIC, PLATE, 0.43)
+    const oxide = mixc(LIVERY, PLATE, 0.77)
+    const profile: LathePoint[] = [
+      { r: 0.56, y: 1.6, c: AMBER, glow: lit, gloss: 0.28 },
+      { r: 1.05, y: 1.25, c: SCORCH, gloss: 0.46 },
+      { r: 1.48, y: 0.26, c: DARK, gloss: 0.54 },
+      { r: 1.66, y: 0, c: ALLOY, gloss: 0.67 },
+      { r: 1.78, y: 0.18, c: PLATE, gloss: 0.57 },
+      { r: 1.88, y: 0.80, c: coat, gloss: 0.51 },
+      { r: 1.90, y: 4.8, c: coat, gloss: 0.60 },
+      ...(near ? [
+        { r: 1.87, y: 4.95, c: PLATE, gloss: 0.52 },
+        { r: 1.90, y: 5.11, c: ALLOY, gloss: 0.63 },
+      ] : []),
+      { r: 1.90, y: 7.5, c: coat, gloss: 0.59 },
+      { r: 1.73, y: 8.6, c: coat, gloss: 0.51 },
+      { r: 1.45, y: 9.6, c: oxide, gloss: 0.45 },
+      { r: 0.93, y: 10.8, c: oxide, gloss: 0.43 },
+      { r: 0.35, y: 11.6, c: mixc(DARK, oxide, 0.6), gloss: 0.51 },
+    ]
+    b.loft(lathe(profile, at, f.u, f.v), near ? 24 : 14, {
+      creases: [3],
+      paint: (i, k) => {
+        const p = profile[i]
+        const weather = 0.06 + 0.24 * (hash2(i, k, salt) >>> 0) / 4294967296
+        return p.glow ? undefined : { c: mixc(p.c, DARK, weather), gloss: p.gloss! - weather * 0.24 }
+      },
+    })
   }
-  const fore = mul(spec.along, -1)
   const wingRoot = add(mid, mul(right, 5.6 * spec.side))
   const wingTip = add(add(mid, mul(right, 15 * spec.side)), [0, 1.8, 0] as V3)
-  beam(b, [wingRoot, lerp3(wingRoot, wingTip, 0.5), wingTip], t => 4.4 - 2.2 * t, 0.4, spec.along, t => ({ c: t > 0.7 ? LIVERY : CERAMIC, gloss: 0.45 }))
+  foil([wingRoot, lerp3(wingRoot, wingTip, 0.5), wingTip], t => 4.4 - 2.2 * t, 0.4)
   pod(add(add(wingTip, mul(spec.along, 5)), [0, -0.3, 0] as V3), fore, 0.65)
-  // The other wing: a torn stub, and its pod lying on the bed.
   const stubRoot = add(mid, mul(right, -5.6 * spec.side))
-  beam(b, [stubRoot, add(stubRoot, add(mul(right, -3.4 * spec.side), [0, -0.8, 0] as V3))], t => 4.2 - 1.2 * t, 0.4, spec.along, t => ({ c: mixc(PLATE, SCORCH, t), gloss: 0.3 }))
+  foil([stubRoot, add(stubRoot, add(mul(right, -3.4 * spec.side), [0, -0.8, 0] as V3))], t => 4.2 - 1.2 * t, 0.4, true)
   const fallen = add(mid, add(mul(right, -19 * spec.side), [0, 0.9, d.f(-6, 6)] as V3))
   pod(fallen, unit([Math.sin(spec.yaw + 0.9 * spec.side), 0.12, -Math.cos(spec.yaw + 0.9 * spec.side)]), 0.12)
 }
@@ -827,7 +820,7 @@ function sporeSpire(b: SolidBuilder, d: Dice, _salt: number, ctx: ShapeContext):
 }
 
 const SUNKEN_BUILDERS: readonly ((b: SolidBuilder, d: Dice, salt: number, ctx: ShapeContext) => void)[] = [
-  starship, ringGate, beacon, ribs, sunkenTemple, hydroObservatory, sporeSpire,
+  (b, d, salt) => starship(b, d, salt, true), ringGate, beacon, ribs, sunkenTemple, hydroObservatory, sporeSpire,
 ]
 
 /** The structure at `site`, in local metres before its scale. The same seed gives the same wreck. */
@@ -838,6 +831,14 @@ export function buildSunkenShape(site: Pick<SunkenSite, 'kind' | 'seed'> & Parti
   }
   const b = new SolidBuilder()
   SUNKEN_BUILDERS[k](b, dice(hash2(k, 101, site.seed >>> 0)), site.seed >>> 0, ctx)
+  return b.build()
+}
+
+/** The distant silhouette uses the same seed and anchors, without generating physics hulls twice. */
+export function buildDistantStarship(seed: number): SolidMesh {
+  const salt = seed >>> 0
+  const b = new SolidBuilder()
+  starship(b, dice(hash2(SUNKEN_KIND.starship, 101, salt)), salt, false)
   return b.build()
 }
 
