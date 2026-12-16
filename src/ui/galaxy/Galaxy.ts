@@ -502,11 +502,11 @@ export function trojanPaths(_bodies: readonly OrbitBody[], _canonical = false): 
   return []
 }
 
-export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false): OrbitPlace[] {
-  return orbitalPaths(bodies, canonical).map(({ positionAt, ...place }) => ({ ...place, position: positionAt(time) }))
+export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false, view?: 'lobby'): OrbitPlace[] {
+  return orbitalPaths(bodies, canonical, view).map(({ positionAt, ...place }) => ({ ...place, position: positionAt(time) }))
 }
 
-export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
+export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, view?: 'lobby') {
   /**
    * `orbitTime`, when given, places the planets round the Sun at that time while a moon's month
    * still runs on `time`: the world's sky holds the planets at its season (dayCycle.ts,
@@ -536,11 +536,14 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
   const eccentricities = lanes.map(({ eccentricity }, i) => (
     i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
   ))
-  const tightness = canonical || lobbyResonantOrbits.value > 0 || outer < 3 ? 0 : orbitOuterTightness.value
-  const spaced = spaceOrbits(lanes, eccentricities, canonical, tightness)
+  const requestedTightness = canonical || outer < 3 ? 0 : orbitOuterTightness.value
+  const ordinaryTightness = lobbyResonantOrbits.value > 0 ? 0 : requestedTightness
+  const spaced = spaceOrbits(lanes, eccentricities, canonical, ordinaryTightness)
   // Resonant orbits (issue 421): the same outer orbit, the others where whole-number periods put them.
   const chain = resonantChain(lanes, eccentricities, spaced[outer])
   const orbits = chain ? chain.orbits : spaced
+  // Keep the solved axes and periods. Only the lobby trims the resonant ellipses after solving.
+  const tightness = chain && view === 'lobby' ? requestedTightness : ordinaryTightness
   const outerRate = chain ? RATE * Math.pow(INNER / spaced[outer], 1.5) : 0
   order.forEach((index, lane) => {
     const radius = worldRadius(bodies[index].size), shape = lanes[lane]
@@ -602,7 +605,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
 export function fitDistance(bodies: readonly OrbitBody[]): number {
   // Keep the opening projection of the inner planets steady when an outer ring moves inward.
   const reference = orbitLayout(bodies, 0, true)
-  const placed = orbitLayout(bodies, 0)
+  const placed = orbitLayout(bodies, 0, false, 'lobby')
   return Math.max(...reference.map(place => place.reach), ...placed.map(place => place.reach), INNER) * 1.08 / VIEW_TAN
 }
 /**
@@ -1552,7 +1555,7 @@ export function arrivalPose(bodies: readonly OrbitBody[], width: number, height:
 /** Pick a readable first alignment on narrow phones. The display clock runs normally from that phase. */
 export function portraitLobbyArrival(bodies: readonly OrbitBody[], width: number, height: number) {
   const home = arrivalPose(bodies, width, height)
-  const paths = orbitalPaths(bodies)
+  const paths = orbitalPaths(bodies, false, 'lobby')
   const outerRate = Math.min(...paths.flatMap(path => path.rate ? [path.rate] : []))
   const cycle = 2 * Math.PI / outerRate
   const half = width / 2
@@ -2394,7 +2397,7 @@ export class Galaxy {
   }
   /** Where the worlds are now: see orbitLayout. */
   private places(time: number): OrbitPlace[] {
-    return orbitLayout(this.options.worlds.map(bodyOf), time)
+    return orbitLayout(this.options.worlds.map(bodyOf), time, false, 'lobby')
   }
   /** The farthest the view may pull back: far enough to see the whole system with room round it. */
   private get farthest(): number { return Math.max(26, fitDistance(this.options.worlds.map(bodyOf)) * 1.5) }
@@ -3106,7 +3109,7 @@ export class Galaxy {
     const fx = (box.x + box.width / 2) * sx, fy = this.canvas.height - (box.y + box.height / 2) * sy
     const screen = { x: (fx - this.framing[0] * this.canvas.width) / minSide * 2, y: (fy - this.framing[1] * this.canvas.height) / minSide * 2, unit: box.height * sy / minSide * 2 }
     // The system's size, out to the far edge of the outermost world: what the in-system placements are sized by.
-    const orbits = orbitLayout(this.options.worlds.map(bodyOf), 0)
+    const orbits = this.places(0)
     const system = Math.max(...orbits.map(p => p.reach + p.radius), INNER)
     const outer = orbits.reduce<OrbitPlace | undefined>((best, p) => p.path && (!best || best.orbit < p.orbit) ? p : best, undefined)
     // A panel open: the name eases up and a little smaller (liftPlacement), and back on close.
@@ -3420,6 +3423,13 @@ export class Galaxy {
     return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
   }
   refreshCaptions(): void { this.wake = 2 }
+  /** Draw and publish hit geometry in the same turn as a synchronous lobby layout change. */
+  redrawNow(): void {
+    if (!this.active || document.hidden) return
+    this.wake = 2
+    cancelAnimationFrame(this.frame)
+    this.loop(performance.now(), true)
+  }
   activate(id: string): void { if (!this.options.onTap?.(id)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()

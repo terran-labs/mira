@@ -175,18 +175,52 @@ async function verifyWorldInput(view) {
       assert.deepEqual(await page.evaluate(() => window.__worldInput.taps.splice(0)), [id],
         `${view.name}: the real disc pointer dispatches ${id} exactly once`)
     }
+    const keyboardState = id => page.evaluate(id => {
+      const describe = control => control && ({
+        tag: control.tagName, className: control.className, world: control.dataset.world ?? null,
+        disabled: control.matches(':disabled'), tabIndex: control.tabIndex,
+        hidden: !!control.closest('[hidden], [inert]') || getComputedStyle(control).visibility !== 'visible',
+        hasBox: control.getClientRects().length > 0,
+      })
+      const controls = [...document.querySelectorAll('.galaxy-label[data-world], .galaxy-world-key[data-world]')]
+        .filter(control => control.dataset.world === id)
+      const active = document.activeElement
+      return {
+        active: describe(active), activeWorldControl: controls.includes(active),
+        controls: controls.map(describe), pinned: window.mira.shell.galaxy.pinnedWorld ?? null,
+      }
+    }, id)
+    const assertWorldFocus = async (id, key, phase) => {
+      const state = await keyboardState(id)
+      const context = `${view.name}: ${id} ${key} ${phase} ${JSON.stringify(state)}`
+      assert.ok(state.activeWorldControl && state.active.tabIndex === 0 &&
+        !state.active.disabled && !state.active.hidden && state.active.hasBox, context)
+      assert.equal(state.controls.filter(control => control.tabIndex === 0 &&
+        !control.disabled && !control.hidden && control.hasBox).length, 1, context)
+    }
+    const openWithKey = async (id, key, phase) => {
+      await assertWorldFocus(id, key, phase)
+      await page.keyboard.press(key)
+      try {
+        await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
+      } catch (error) {
+        throw new Error(`${view.name}: ${id} ${key} ${phase} ${JSON.stringify(await keyboardState(id))}`, { cause: error })
+      }
+    }
     await tabThroughWorlds(page, worlds, async id => {
       for (const key of ['Enter', 'Space']) {
-        await page.keyboard.press(key)
-        await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
+        await openWithKey(id, key, 'before opening')
         assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
         assert.deepEqual(await page.evaluate(() => window.__worldInput.taps), [])
         await page.keyboard.press('Escape')
         await planetEntry(page).waitFor({ state: 'hidden' })
-        await page.keyboard.press(key)
-        await planetEntry(page).press('Enter')
+        await openWithKey(id, key, 'after Escape')
+        assert.equal(await planetEntry(page).evaluate(button => button === document.activeElement), true,
+          `${view.name}: ${id} ${key} focuses Enter World`)
+        await page.keyboard.press('Enter')
         assert.deepEqual(await page.evaluate(() => window.__worldInput.taps.splice(0)), [id],
           `${view.name}: ${key} dispatches ${id} exactly once from its real Tab stop`)
+        await assertWorldFocus(id, key, 'after stubbed entry')
       }
     })
     await page.evaluate(() => { window.mira.shell.tapWorld = window.__worldInput.original })
@@ -199,8 +233,12 @@ async function verifyWorldInput(view) {
     await tabThroughWorlds(page, [keyboardTarget], async id => {
       if (omitted.includes(id)) assert.equal(await page.locator(`.galaxy-world-key[data-world="${id}"]:focus`).count(), 1,
         `${view.name}: the real ${id} Tab stop is its separate world button`)
+      await assertWorldFocus(id, 'Enter', 'before real entry')
       await page.keyboard.press('Enter')
-      await planetEntry(page).press('Enter')
+      await planetEntry(page).waitFor({ state: 'visible' })
+      assert.equal(await planetEntry(page).evaluate(button => button === document.activeElement), true,
+        `${view.name}: ${id} focuses Enter World before real entry`)
+      await page.keyboard.press('Enter')
       await enteredWorld(page, id)
     })
   } finally {
@@ -342,6 +380,35 @@ async function verifyLandscapeBiomeRail() {
       await totals.waitFor({ state: 'visible' })
       assert.match(await totals.textContent(), /3 players online/)
       assert.match(await totals.textContent(), /4 players today/)
+      if (viewport.width === 625) {
+        const close = panel.getByRole('button', { name: 'Close biome details', exact: true })
+        await close.evaluate(button => {
+          const { shell, planets } = window.mira
+          const { galaxy } = shell
+          let before
+          button.addEventListener('click', () => { before = galaxy.frames }, { once: true, capture: true })
+          button.closest('.biome-banner').addEventListener('click', () => {
+            const canvas = galaxy.canvas
+            const bounds = canvas.getBoundingClientRect()
+            const candidates = planets.lobbyOrbitPlanets().filter(planet => !planet.body?.parent)
+            const target = galaxy.screen.filter(place => place.visible && candidates.some(planet => planet.id === place.id))
+              .map(place => ({ id: place.id, x: place.x + bounds.left, y: place.y + bounds.top }))
+              .find(({ id, x, y }) => document.elementFromPoint(x, y) === canvas &&
+                galaxy.pointerTarget({ clientX: x, clientY: y, pointerId: -1 }, 16) === id)
+            window.portraitClose = { before, frames: galaxy.frames, open: shell.biomeBanner.open,
+              fit: galaxy.framing[1], compression: galaxy.orbitCompression, target }
+          }, { once: true })
+        })
+        await close.tap()
+        const closed = await page.evaluate(() => window.portraitClose)
+        assert.ok(closed && !closed.open && closed.frames > closed.before, 'portrait Close publishes the new draw during the click')
+        assert.equal(closed.fit, 0.5, 'portrait Close restores the overview framing before the next tap')
+        assert.equal(closed.compression, 1, 'portrait Close removes the card compression before the next tap')
+        assert.ok(closed.target, 'the committed overview has a reachable planet')
+        await page.touchscreen.tap(closed.target.x, closed.target.y)
+        await panel.waitFor({ state: 'visible' })
+        assert.equal(await page.evaluate(() => window.mira.shell.selectedBiome?.recipe), closed.target.id)
+      }
       await page.setViewportSize(viewport)
       await notice.waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')

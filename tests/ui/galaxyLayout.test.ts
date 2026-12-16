@@ -58,7 +58,7 @@ describe('galaxy layout', () => {
     const pose = portraitLobbyArrival(bodies, width, height)
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    const disks = orbitLayout(bodies, pose.time).map(place => {
+    const disks = orbitLayout(bodies, pose.time, false, 'lobby').map(place => {
       const delta = place.position.map((value, i) => value - view.eye[i])
       const scale = width / 2 / (dot(delta, view.forward) * view.tan)
       return { x: width / 2 + dot(delta, view.right) * scale, y: height / 2 - dot(delta, view.up) * scale,
