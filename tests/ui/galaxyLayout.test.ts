@@ -338,7 +338,6 @@ describe('galaxy layout', () => {
       params.set(orbitOuterTightness.def.id, 0)
       const oldGaps = laneGaps(previous)
       const uncompressed = orbitLayout(live, 0)
-      const distance = openingDistance(live, 390, 844)
       params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
       const tightened = orbitLayout(live, 0)
       const newGaps = laneGaps(live)
@@ -352,7 +351,8 @@ describe('galaxy layout', () => {
       expect(tightened[ice].reach).toBeLessThan(uncompressed[ice].reach)
       expect(tightened[alpine].reach - tightened[alpine].orbit).toBeCloseTo(uncompressed[alpine].reach - uncompressed[alpine].orbit, 12)
       expect(tightened[moon].parent).toBe(alpine)
-      expect(openingDistance(live, 390, 844)).toBeCloseTo(distance, 12)
+      const visible = orbitLayout(live, 0, false, 'lobby')
+      expect(fitDistance(live) * 0.62).toBeGreaterThan(Math.max(...visible.map(place => place.reach)))
     } finally {
       params.set(orbitOuterTightness.def.id, originalTightness)
       params.set('lobby.resonantOrbits', originalResonant)

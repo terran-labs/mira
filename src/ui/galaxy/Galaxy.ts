@@ -398,7 +398,7 @@ function lobbyOrbitShape(lane: number): ReturnType<typeof orbitShape> {
   const shape = orbitShape(lane)
   return { ...shape, inclination: shape.inclination * 2.4, eccentricity: shape.eccentricity * 1.45 }
 }
-const LOBBY_PASS_SHIFT = 0.065
+const LOBBY_PASS_SHIFT = 0.075
 
 /** Pack the whole globe and moon envelopes around the compact lobby's ellipses. */
 function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], wide: readonly number[],
@@ -406,7 +406,7 @@ function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonl
   // Leave room to move the innermost ring inward on a pass. The radius control uses
   // the remaining space near the Sun, subject to the compact layout's radial budget.
   const inner = orbitInnerRadius.value
-  const compactStart = Math.min(inner, INNER + 0.2) + passShift
+  const compactStart = Math.min(inner, INNER + 0.1) + passShift
   let near = mix(wide[0] * (1 - lanes[0].eccentricity), compactStart, tightness)
   const outer = lanes.length - 1
   return lanes.map(({ span }, i) => {
@@ -556,8 +556,9 @@ function placesAt(paths: readonly OrbitPath[], time: number): OrbitPlace[] {
   const lanes = places.filter(place => place.path && place.sweepOrbit !== undefined).sort((a, b) => a.orbit - b.orbit)
   if (lanes.length < 2) return places
 
-  // Read only the original centers. Each neighboring pair shares one signed shift;
-  // the middle world in a three-way pass receives the difference of its two pushes.
+  // Read only the original centers. Each active gap moves the inner group inward
+  // and the outer group outward, sharing the motion by group size. Adjacent shifts
+  // stay ordered, so simultaneous passes cannot squeeze the gap between them.
   const pushes = lanes.slice(1).map((outer, i) => {
     const inner = lanes[i]
     const span = (place: OrbitPlace) => place.reach - place.sweepOrbit! * (1 + place.path!.eccentricity)
@@ -566,12 +567,16 @@ function placesAt(paths: readonly OrbitPath[], time: number): OrbitPlace[] {
     const allowance = Math.min(inner.sweepOrbit! - inner.orbit, outer.sweepOrbit! - outer.orbit)
     return close * allowance
   })
+  const total = pushes.reduce((sum, push) => sum + push, 0)
+  if (total === 0) return places
+  const limit = lanes[0].sweepOrbit! - lanes[0].orbit
+  const share = limit / Math.hypot(limit, total)
+  let shift = -share * pushes.reduce((sum, push, i) => sum + push * (lanes.length - i - 1) / lanes.length, 0)
   const offsets = new Map<OrbitPlace, Vec>()
   for (const [i, place] of lanes.entries()) {
-    const shift = (pushes[i - 1] ?? 0) - (pushes[i] ?? 0)
-    if (shift === 0) continue
     const original = place.position, scale = (place.orbit + shift) / place.orbit
     place.orbit += shift
+    shift += (pushes[i] ?? 0) * share
     place.position = [original[0] * scale, original[1] * scale, original[2] * scale]
     offsets.set(place, sub(place.position, original))
   }
@@ -634,13 +639,13 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const ordinaryTightness = lobbyResonantOrbits.value > 0 ? 0 : requestedTightness
   const eccentricities = lanes.map(({ eccentricity }, i) => {
     if (!lobby) return i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
-    const trim = 0.42 + 0.36 * i / Math.max(1, outer)
+    const trim = 0.45 + 0.33 * i / Math.max(1, outer)
     return eccentricity * (1 - trim * requestedTightness)
   })
   const passShift = lobby ? LOBBY_PASS_SHIFT * requestedTightness : 0
-  // Reserve both rings' maximum movement at every gap. Even when adjacent pairs
-  // push in opposite directions, the whole ring and lunar envelope stay clear.
-  const reserve = 2 * passShift * (1 + Math.max(0, ...eccentricities))
+  // Passing offsets never decrease from an inner lane to an outer one. Only the
+  // different eccentricities can shrink a radial gap, by at most this reserve.
+  const reserve = 2 * passShift * Math.max(0, ...eccentricities)
   const clearance = orbitMinGap.value + reserve
   const wide = spaceOrbits(lanes, lobby ? lanes.map(lane => lane.eccentricity) : eccentricities,
     canonical, lobby ? 0 : ordinaryTightness)
@@ -713,7 +718,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
 /** The camera distance at which the whole system fits the short side of the screen, with a margin. */
 export function fitDistance(bodies: readonly OrbitBody[]): number {
   // Keep the opening projection of the inner planets steady when an outer ring moves inward.
-  const reference = orbitLayout(bodies, 0, true, 'lobby')
+  const reference = orbitLayout(bodies, 0, true)
   const placed = orbitLayout(bodies, 0, false, 'lobby')
   return Math.max(...reference.map(place => place.reach), ...placed.map(place => place.reach), INNER) * 1.08 / VIEW_TAN
 }
