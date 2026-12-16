@@ -16,14 +16,14 @@ const impact = Fn(([uv, width, count, seed]: [GroundNode, GroundNode, GroundNode
   const center = vec2(id.mul(7.7).fract(), id.mul(13.9).fract()).mul(0.32).add(0.34)
   const radius = id.mul(19.4).fract().mul(0.08).add(0.11).toVar()
   const offset = grid.fract().sub(center).toVar()
-  const r = offset.length().div(radius).toVar()
+  const r = float(offset.length().div(radius)).toVar()
   const visible = smoothstep(0.12, 0.32, id).mul(float(1).sub(smoothstep(0.03, 0.13, width.mul(count))))
   // Shallow bowl, raised lip and a broken apron. Each has compact support inside its cell.
   const floor = float(1).sub(r.mul(r)).max(0).toVar()
   const bowl = floor.mul(floor)
   const rim = smoothstep(0.73, 0.94, r).mul(float(1).sub(smoothstep(1.01, 1.25, r)))
   const apron = smoothstep(0.95, 1.11, r).mul(float(1).sub(smoothstep(1.13, 1.55, r)))
-  const dust = offset.dot(vec2(2.3, -1.8)).div(radius).add(id.mul(4)).sin().mul(0.31).add(0.69)
+  const dust = float(offset.dot(vec2(2.3, -1.8)).div(radius).add(id.mul(4)).sin().mul(0.31).add(0.69))
   return vec2(rim.mul(0.56).sub(bowl), rim.mul(0.085).add(apron.mul(dust).mul(0.063)).sub(bowl.mul(0.08))).mul(visible)
 })
 
@@ -41,8 +41,8 @@ export function glacialSurface(
     const basin = across.add(flow.mul(field.flowBend)).cos().toVar()
     const tongue = u.mul(2).add(v).mul(field.tau).add(phases.z).add(basin.mul(field.tongueBend)).sin().toVar()
     const occupation = smoothstep(field.edgeStart, field.edgeEnd,
-      basin.add(tongue.mul(field.tongueWeight)).add(flow.mul(field.flowWeight))).toVar()
-    const ice = occupation.mul(land).toVar()
+      float(basin.add(tongue.mul(field.tongueWeight)).add(flow.mul(field.flowWeight)))).toVar()
+    const ice = occupation.mul(float(land)).toVar()
     return vec4(ice, land.sub(ice), across.add(flow.mul(field.flowBend)), diagonal)
   })().toVar()
 
