@@ -11,7 +11,7 @@
  */
 import { readGamepads } from '../../../shared/gamepad'
 import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
-import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, surfaceObserver } from '../../world/sky/dayCycle'
+import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver } from '../../world/sky/dayCycle'
 import { solarCoordinates } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
 import { lunarLock } from '../../world/sky/dayParams'
@@ -43,6 +43,7 @@ import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
+import { getMotionStudy, hasMotionStudy, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
@@ -602,22 +603,22 @@ interface LobbyOrbitSample {
 }
 type OrbitPath = Omit<OrbitPlace, 'position'> & {
   phaseAt?(time: number): number
-  positionAt(time: number, orbitTime?: number, sample?: LobbyOrbitSample): Vec
+  positionAt(time: number, orbitTime?: number, sample?: LobbyOrbitSample, moonPhase?: number): Vec
 }
 
-function placesAt(paths: readonly OrbitPath[], time: number, samples?: readonly (LobbyOrbitSample | undefined)[]): OrbitPlace[] {
+function placesAt(paths: readonly OrbitPath[], time: number, samples?: readonly (LobbyOrbitSample | undefined)[], moonPhases?: readonly (number | undefined)[]): OrbitPlace[] {
   const places = paths.map(({ phaseAt: _phaseAt, positionAt, ...place }, index) => {
     const anchor = place.followsOrbit ?? index
     const primary = paths[anchor].parent ?? anchor
     const sample = samples?.[primary]
-    if (!sample) return { ...place, position: positionAt(time) }
+    if (!sample) return { ...place, position: positionAt(time, time, undefined, moonPhases?.[index]) }
 
     const source = paths[primary]
     const span = source.reach - (source.sweepOrbit ?? source.orbit) * (1 + source.path!.eccentricity)
     const sweepOrbit = sample.pass > 0 ? sample.orbit + sample.pass : undefined
     const reach = (sweepOrbit ?? sample.orbit) * (1 + sample.eccentricity) + span
     const path = place.path && { ...place.path, eccentricity: sample.eccentricity }
-    return { ...place, position: positionAt(time, time, sample), orbit: sample.orbit, reach, sweepOrbit, path }
+    return { ...place, position: positionAt(time, time, sample, moonPhases?.[index]), orbit: sample.orbit, reach, sweepOrbit, path }
   })
   const lanes = places.filter(place => place.path && place.sweepOrbit !== undefined).sort((a, b) => a.orbit - b.orbit)
   if (lanes.length < 2) return places
@@ -733,6 +734,7 @@ export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonica
 }
 
 type LobbyOrbitBand = { near: number; far: number; rate: number; pass: number }
+type LobbyStudyPhase = (id: string, phase: number, rate: number) => number
 
 /** Carry the drawn lobby phase across layout changes. The shared ephemeris keeps its own clock. */
 export class LobbyOrbitMotion {
@@ -746,7 +748,7 @@ export class LobbyOrbitMotion {
   private phases: number[] = []
   moving = false
 
-  sample(bodies: readonly OrbitBody[], time: number, now: number, held = false, display = false): OrbitPlace[] {
+  sample(bodies: readonly OrbitBody[], time: number, now: number, held = false, display = false, study?: LobbyStudyPhase): OrbitPlace[] {
     const paths = orbitalPaths(bodies, false, 'lobby')
     const roster = bodies.map(body => [body.id, body.parent, body.roomOrbit?.anchor, body.roomOrbit?.phase].join(',')).join('|')
     const goal = paths.map(path => path.path && path.rate !== undefined ? {
@@ -799,11 +801,15 @@ export class LobbyOrbitMotion {
       this.moving = true
     } else if (progress === 1) this.moving = false
 
-    const samples = bands.map((band, i) => band && {
-      phase: this.phases[i],
-      orbit: (band.near + band.far) / 2,
-      eccentricity: (band.far - band.near) / (band.far + band.near),
-      pass: band.pass,
+    const samples = bands.map((band, i) => {
+      if (!band) return undefined
+      const id = bodies[i].id
+      return {
+        phase: study && id ? study(id, this.phases[i], band.rate) : this.phases[i],
+        orbit: (band.near + band.far) / 2,
+        eccentricity: (band.far - band.near) / (band.far + band.near),
+        pass: band.pass,
+      }
     })
     if (progress < 1) {
       // Interpolating periapsis and apoapsis preserves the base lane gaps. Limit
@@ -824,7 +830,12 @@ export class LobbyOrbitMotion {
       }
       for (const { sample } of lanes) sample.pass = Math.max(0, Math.min(sample.pass, passLimit))
     }
-    const places = placesAt(paths, time, samples)
+    const moonPhases = study && paths.map((path, i) => {
+      const id = bodies[i].id
+      if (!id || path.parent === undefined || bodies[i].roomOrbit || !path.phaseAt) return undefined
+      return study(id, path.phaseAt(time), 2 * Math.PI / planetDayLength(id.split('~')[0]))
+    })
+    const places = placesAt(paths, time, samples, moonPhases || undefined)
     if (!display) return places
     const amount = Math.min(1, Math.max(0, ...bands.map(band => band?.pass ?? 0)) / LOBBY_PASS_SHIFT)
     return balanceLobbyMoonLanes(places, amount)
@@ -906,16 +917,19 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
       return turnAbout([Math.cos(mean) * r, 0, Math.sin(mean) * r], node, shape.inclination)
     }
     const nearest = turnAbout([Math.cos(shape.perihelion), 0, Math.sin(shape.perihelion)], node, shape.inclination)
-    places[index] = { positionAt, ...(lobby ? { phaseAt } : {}), radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
+    places[index] = { positionAt, phaseAt, radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
     for (const [k, moon] of (moons.get(index) ?? []).entries()) {
       const mr = radiusAt(moon), d = moonDistance(radius, mr) + k * 0.6
       // A moon's month: quick enough to watch it go round, slow enough to stay calm.
       const tilt = (8 + k * 5) * Math.PI / 180
       const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
-      places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time, orbitTime = time, sample) {
-        const p = positionAt(orbitTime, orbitTime, sample)
+      const monthPhaseAt = (time: number) => {
         const period = planetDayLength(bodies[moon].id?.split('~')[0] ?? 'moon')
-        const phaseOfOrbit = (time % period) * 2 * Math.PI / period
+        return (time % period) * 2 * Math.PI / period
+      }
+      places[moon] = { radius: mr, orbit, reach, parent: index, phaseAt: monthPhaseAt, positionAt(time, orbitTime = time, sample, moonPhase) {
+        const p = positionAt(orbitTime, orbitTime, sample)
+        const phaseOfOrbit = moonPhase ?? monthPhaseAt(time)
         if (lunarLock.value) {
           // Solve the Sun-parent-moon triangle in the tilted equatorial plane.
           // Measuring sunlight at the moon includes parallax even on this compact orbit.
@@ -2338,6 +2352,7 @@ export class Galaxy {
         this.prepareWordmarkPass()
       })
       this.abort.signal.addEventListener('abort', unsubscribeStudy, { once: true })
+      this.abort.signal.addEventListener('abort', subscribeMotionStudy(() => { this.wake = 2 }), { once: true })
     }
     this.reduced.addEventListener('change', () => { this.wake = 2 }, { signal: this.abort.signal })
     addEventListener('keydown', event => this.key(event), { signal: this.abort.signal })
@@ -2550,19 +2565,22 @@ export class Galaxy {
     const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
-  setSurfaceWorld(id: string): void {
+  private surfaceBodies(withColor = true) {
     const worlds = this.options.worlds.filter(world => world.roomPhase === undefined)
-    const bodies = worlds.map(world => ({ ...bodyOf(world), color: this.lookOf(world).land }))
+    const bodies = worlds.map(world => ({ ...bodyOf(world), color: withColor ? this.lookOf(world).land : 0 }))
     const mars = planetById('ares')
     if (mars?.body && !worlds.some(world => world.id === mars.id)) {
       // Preserve the surface system when the preview hides Mars from the selectable galaxy.
       // Mars was the last primary catalog entry, before any rehearsal copies or Custom.
       const extra = worlds.findIndex(world => world.id.includes('~') || world.forming)
       bodies.splice(extra < 0 ? bodies.length : extra, 0, {
-        ...mars.body, id: mars.id, color: lobbyLook(mars.id).land,
+        ...mars.body, id: mars.id, color: withColor ? lobbyLook(mars.id).land : 0,
       })
     }
-    enterCelestialSystem(bodies, id)
+    return bodies
+  }
+  setSurfaceWorld(id: string): void {
+    enterCelestialSystem(this.surfaceBodies(), id)
   }
   /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
   descend(id: string, quick = false): Promise<boolean> {
@@ -2955,7 +2973,27 @@ export class Galaxy {
   }
   /** Where the worlds are now: see orbitLayout. */
   private places(): OrbitPlace[] {
-    return this.orbitMotion.sample(this.options.worlds.map(bodyOf), this.orbitClock, this.present.now, this.clockHold, true)
+    const bodies = this.options.worlds.map(bodyOf)
+    const study = this.lobbyMotionStudy
+    const clock = this.orbitClock
+    let phase: LobbyStudyPhase | undefined
+    if (study) {
+      const elapsed = study.orbitAt === undefined ? 0 : Math.max(0, clock - study.orbitAt)
+      study.orbitAt = clock
+      if (this.clockHold) study.orbit.clear()
+      else if (hasMotionStudy() || study.orbit.active) {
+        const physical = bodies.some(body => body.id && getMotionStudy(body.id, 'orbit')?.mode === 'world-clock')
+          ? this.studyOrbitClock(study) : undefined
+        const weight = this.motionStudyWeight()
+        phase = (id, baseline, rate) => {
+          const path = physical?.paths.get(id)
+          const target = physical && path?.phaseAt
+            ? path.phaseAt(path.parent === undefined ? physical.primaryTime : this.clock) : baseline
+          return study.orbit.sample(id, getMotionStudy(id, 'orbit'), baseline, target % (2 * Math.PI), rate, elapsed, weight)
+        }
+      }
+    }
+    return this.orbitMotion.sample(bodies, clock, this.present.now, this.clockHold, true, phase)
   }
   /** The farthest the view may pull back: far enough to see the whole system with room round it. */
   private get farthest(): number { return Math.max(26, fitDistance(this.options.worlds.map(bodyOf)) * 1.5) }
@@ -3032,9 +3070,72 @@ export class Galaxy {
   /** Each world's slow turn on its axis. Nothing else turns a world. */
   private departure = { longitude: 0, latitude: 0 }
   private roomPlanet: string | undefined
+  private readonly lobbyMotionStudy = import.meta.env.DEV ? {
+    orbit: new MotionStudyAngles(), spin: new MotionStudyAngles(), hours: new Map<string, number>(),
+    orbitAt: undefined as number | undefined, spinAt: undefined as number | undefined, roster: '',
+    sky: undefined as { key: string; paths: OrbitPath[]; byId: Map<string, OrbitPath> } | undefined,
+  } : undefined
+
+  private motionStudyWeight(): number {
+    const flight = this.flight
+    if (flight) {
+      const progress = (this.present.now - flight.start) / flight.duration
+      return flight.reverse ? smootherstep((progress - 0.78) / 0.22) : 1 - smootherstep(progress / 0.75)
+    }
+    if (this.chosen < 0) return 1
+    return this.diving ? 0 : 1 - smootherstep(this.arriving / 1.2)
+  }
+
+  private studyOrbitClock(study: NonNullable<Galaxy['lobbyMotionStudy']>) {
+    const bodies = this.surfaceBodies(false)
+    const key = JSON.stringify([bodies.map(({ id, size, heat, parent }) => [id, size, heat, parent]),
+      lobbyResonantOrbits.value, orbitOuterTightness.value, orbitInnerRadius.value, orbitMinGap.value, orbitGapTaper.value])
+    let sky = study.sky
+    if (sky?.key !== key) {
+      const paths = orbitalPaths(bodies)
+      const byId = new Map<string, OrbitPath>()
+      for (const [i, body] of bodies.entries()) {
+        if (body.id && paths[i]) byId.set(body.id, paths[i])
+      }
+      sky = study.sky = { key, paths, byId }
+    }
+    // The shared sky paths run on UTC. A selected room's sky views the same paths at its own
+    // seasonal phase (the equinox by default). The lunar month keeps running either way.
+    const landed = this.roomPlanet ? sky.byId.get(this.roomPlanet) : undefined
+    const primaryTime = landed && this.roomPlanet?.split('~')[0] === currentPlanet().id
+      ? seasonOrbitTime(this.clock, sunPath(sky.paths, landed)) : this.clock
+    return { paths: sky.byId, primaryTime }
+  }
+
+  private stepMotionStudySpin(): void {
+    const study = this.lobbyMotionStudy
+    if (!study) return
+    const elapsed = study.spinAt === undefined ? 0 : Math.max(0, this.spinClock - study.spinAt)
+    study.spinAt = this.spinClock
+    const worlds = this.options.worlds
+    if (this.clockHold) { study.spin.clear(); study.hours.clear(); return }
+    if (!hasMotionStudy() && !study.spin.active && !study.orbit.active) { study.hours.clear(); return }
+    const roster = worlds.map(world => world.id).join('|')
+    if (roster !== study.roster) {
+      const ids = new Set(worlds.map(world => world.id))
+      study.spin.retain(ids); study.orbit.retain(ids)
+      study.roster = roster
+    }
+    const weight = this.motionStudyWeight(), radiansPerHour = Math.PI / 12
+    study.hours.clear()
+    for (const world of worlds) {
+      const setting = getMotionStudy(world.id, 'spin')
+      const baseline = this.worldHour(world, this.spinClock) * radiansPerHour
+      const expected = setting?.mode === 'world-clock' ? this.worldHour(world, this.clock) * radiansPerHour : baseline
+      const angle = study.spin.sample(world.id, setting, baseline, expected, PLANET_SPIN_RATE, elapsed, weight)
+      study.hours.set(world.id, angle / radiansPerHour)
+    }
+  }
+
   private spin(i: number, position: readonly [number, number, number]): number {
     const world = this.options.worlds[i]
-    return spinForSolarHour(position, this.worldHour(world, this.spinClock))
+    const hour = this.lobbyMotionStudy?.hours.get(world.id) ?? this.worldHour(world, this.spinClock)
+    return spinForSolarHour(position, hour)
   }
   /**
    * Flying to a world, only the camera moves: the world keeps its own slow turn and is never
@@ -3105,6 +3206,7 @@ export class Galaxy {
       this.orbitClock += step * this.motionScale
     }
     const time = this.orbitClock; this.holding = still
+    this.stepMotionStudySpin()
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
     // from a world eases to, and the drift and the resting tilt take over only once it has.
