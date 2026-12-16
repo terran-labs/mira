@@ -420,6 +420,37 @@ Set by the owner on 3 December 2026 and tightened on 6 December 2026:
 - **Never process queued items sequentially in the coordinator thread.** Delegate disjoint work in parallel across isolated worktrees (`Fable` for visual/organic craft and shaders, `Astra` for systems/physics/architecture/UI), keeping integration, review, and release gating clean.
 - **Global Question Cards for decisions.** Whenever the owner asks for architectural proposals, design options, or questions that require a decision or confirmation, publish them via global Open Question cards (`update_questions`) so the owner can review and respond reliably across clients even if they miss chat scrollback.
 
+## Distance fog and occlusion
+
+The same air lies between the camera and every world surface or effect at the same point
+on a sight line (owner, 15 December 2026, #743). Follow this rule in every new or changed
+world material, including terrain, cave rock, water and lava, vehicles, and particles.
+
+- Use the shared air evaluation in `src/world/weather/atmosphere.ts`. Evaluate transmission
+  and scattered light to the visible fragment, with the same depth, height and sight-line
+  conventions as terrain. Include haze, aerial scattering, the horizon veil and fog banks
+  wherever terrain takes them. Apply each air segment once. When refraction removes air
+  from a scene colour, undo the same evaluation that the sampled draw used.
+- Trace both the material and the passes that draw it. Keep the same base air in the lite
+  graph with volumetrics off and in the full graph. Check supported fallbacks, instancing
+  and every near and distant representation, including LOD transitions. A cheaper shader
+  must preserve the same fog response.
+- Composite according to the actual blend state. Normal alpha keeps its coverage and
+  blends the fogged surface colour. Premultiplied RGB weights the scattered light by
+  coverage. Additive light uses transmission only. For custom blends, attenuate emitted
+  light and weight scattered light by the coverage that replaces the background. An empty
+  sprite contributes nothing. If the default fog hook is bypassed, apply shared air in
+  the replacement path, including on emissive fire.
+- Use scene depth and visibility to hide what is behind solid terrain. Fix leaks at the
+  geometry, culling or depth path. Increasing fog cannot serve as occlusion.
+- Review matched before and after frames at desktop and phone sizes. Compare the changed
+  draw with terrain at matching depth and height, near and far, including a foreground
+  occluder. Show the lite graph with volumetrics off and the full graph at the same pose
+  and weather. Include a clip for motion or an LOD transition. Post the evidence on the
+  issue. Add or extend regression coverage for the failure through the affected render
+  paths. Assert parity, single application, blend identity or occlusion as applicable,
+  without pinning fog density, palette or other tuning.
+
 ## Water transparency and refraction draw order
 
 Set by the owner on 3 December 2026, and tightened on 15 December 2026 after vent bubbles under
