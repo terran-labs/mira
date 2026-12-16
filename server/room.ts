@@ -8,11 +8,12 @@
  * already knows before it changes shared state.
  */
 import { publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
-import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery, publicSearchPrefix } from '../shared/publicSearch'
+import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
   NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
 } from './analytics'
+import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../shared/publicWorldIdentity'
 import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRecipes'
@@ -536,14 +537,14 @@ export class Room {
     const value = (id: string) => this.values.get(id) ?? this.paramDefault(id)
     let active = 0
     const populationKeys = includePopulation ? new Set<string>() : undefined
-    const searchPrefixes = includePopulation && publicRoomAddress(this.name) ? new Set<string>() : undefined
-    const now = searchPrefixes ? this.now() : 0
+    const searchNames = includePopulation && publicRoomAddress(this.name) ? [] as string[] : undefined
+    const now = searchNames ? this.now() : 0
     for (const p of this.players.values()) {
       if (p.heldUntil || this.isPaused(p)) continue
       active++
-      if (searchPrefixes) {
+      if (searchNames) {
         const name = this.publicSearchName(p, now)
-        if (name) searchPrefixes.add(publicSearchPrefix(foldPublicSearch(name)))
+        if (name) searchNames.push(foldPublicSearch(name))
       }
       if (populationKeys && !p.info.bot) {
         if (!p.populationKey) {
@@ -559,7 +560,18 @@ export class Room {
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
       recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
       ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}),
-      ...(searchPrefixes ? { searchPrefixes: [...searchPrefixes].sort() } : {}) }
+      ...(searchNames ? { searchPrefixes: this.publicSearchHints(searchNames) } : {}) }
+  }
+
+  private searchSnapshot: { names: string[]; hints: string[] } = { names: [], hints: [] }
+
+  private publicSearchHints(names: string[]): readonly string[] {
+    names.sort()
+    const previous = this.searchSnapshot
+    if (names.length === previous.names.length && names.every((name, i) => name === previous.names[i])) return previous.hints
+    const hints = [...new Set(names.flatMap(playerSearchHints))].sort()
+    this.searchSnapshot = { names, hints }
+    return hints
   }
 
   private publicSearchName(player: Player, now: number): string | null {

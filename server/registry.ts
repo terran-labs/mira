@@ -7,7 +7,7 @@ import type { PresenceSnapshot } from '../shared/presence'
 import {
   foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery, publicSearchPrefix, type PublicSearchHit,
 } from '../shared/publicSearch'
-import { cleanSearchPrefixes, PublicPrefixIndex } from './publicSearch'
+import { cleanSearchPrefixes, PublicPrefixIndex, searchPlayerHint } from './publicSearch'
 import { REJOIN_GRACE } from '../src/modes/params'
 import {
   createdPublicRoom, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
@@ -100,6 +100,13 @@ function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntr
   return identity ? [identity.name, identity.code] : []
 }
 
+function worldSearchKeys(aliases: readonly string[]): string[] {
+  return aliases.flatMap(alias => {
+    const folded = foldPublicSearch(alias)
+    return [`=${folded}`, publicSearchPrefix(folded)]
+  })
+}
+
 export class RoomRegistry {
   /** Room name to its last reported count and when (ms). */
   private readonly entries = new Map<string, RegistryEntry>()
@@ -111,7 +118,7 @@ export class RoomRegistry {
 
   constructor(saved?: Record<string, RegistryEntry>) {
     for (const recipe of RECIPE_IDS) {
-      this.worldSearch.replace(`public-${recipe}`, publicWorldAliases(recipe, 1).map(alias => publicSearchPrefix(foldPublicSearch(alias))))
+      this.worldSearch.replace(`public-${recipe}`, worldSearchKeys(publicWorldAliases(recipe, 1)))
     }
     for (const [room, e] of Object.entries(saved ?? {})) {
       if (e && Number.isInteger(e.players) && e.players >= 0 && Number.isFinite(e.at) && e.players + cleanHeld(e.held) > 0) {
@@ -149,7 +156,7 @@ export class RoomRegistry {
       }
     } else if (rooms?.get(slot)?.room === room) rooms.delete(slot)
     const aliases = entry?.players || slot === 1 ? publicWorldAliases(recipe, slot, entry ?? undefined) : []
-    this.worldSearch.replace(room, aliases.map(alias => publicSearchPrefix(foldPublicSearch(alias))))
+    this.worldSearch.replace(room, worldSearchKeys(aliases))
     if (!entry?.players) this.playerSearch.replace(room, [])
   }
 
@@ -175,27 +182,38 @@ export class RoomRegistry {
 
   searchPublicWorlds(query: string, now: number, capacity: number): PublicSearchHit[] {
     const hits: PublicSearchHit[] = []
-    const exact: PublicSearchHit[] = []
+    const seen = new Set<string>()
+    const keys = publicPlayerQuery(query) ? [`=${query}`, publicSearchPrefix(query)] : [`=${query}`]
+    // An exact name or code still works when a broad prefix bucket is crowded.
     let examined = 0
-    for (const room of this.worldSearch.matching(query)) {
-      if (++examined > SEARCH_BUCKET_SCAN) break
+    for (const key of keys) for (const room of this.worldSearch.matching(key)) {
+      if (seen.has(room)) continue
+      if (++examined > SEARCH_BUCKET_SCAN || hits.length >= PUBLIC_SEARCH_LIMIT) return hits
+      seen.add(room)
       const destination = this.searchDestination(room, now, capacity, false)
-      if (!destination) continue
+      if (!destination) {
+        this.worldSearch.replace(room, [])
+        continue
+      }
       const matches = destination.aliases.map(foldPublicSearch)
-      const hit: PublicSearchHit = { kind: 'world', label: destination.aliases[0], world: destination.aliases[0], room: destination.room }
-      if (matches.includes(query)) exact.push(hit)
-      else if (publicPlayerQuery(query) && matches.some(alias => alias.startsWith(query))) hits.push(hit)
+      if (!matches.includes(query) && (!publicPlayerQuery(query) || !matches.some(alias => alias.startsWith(query)))) continue
+      hits.push({ kind: 'world', label: destination.aliases[0], world: destination.aliases[0], room: destination.room })
     }
-    return [...exact, ...hits].slice(0, PUBLIC_SEARCH_LIMIT)
+    return hits
   }
 
   publicPlayerCandidates(query: string, now: number, capacity: number): string[] {
     if (!publicPlayerQuery(query)) return []
     const rooms: string[] = []
+    const seen = new Set<string>()
     let examined = 0
-    for (const room of this.playerSearch.matching(query)) {
-      if (++examined > SEARCH_BUCKET_SCAN || rooms.length >= SEARCH_LIVE_ROOMS) break
+    const keys = [searchPlayerHint('exact', query), searchPlayerHint('prefix', query)]
+    for (const key of keys) for (const room of this.playerSearch.matching(key)) {
+      if (seen.has(room)) continue
+      if (++examined > SEARCH_BUCKET_SCAN || rooms.length >= SEARCH_LIVE_ROOMS) return rooms
+      seen.add(room)
       if (this.searchDestination(room, now, capacity, true)) rooms.push(room)
+      else this.playerSearch.replace(room, [])
     }
     return rooms
   }
@@ -203,10 +221,16 @@ export class RoomRegistry {
   publicPlayerHits(room: string, query: string, names: unknown, now: number, capacity: number): PublicSearchHit[] {
     const destination = this.searchDestination(room, now, capacity, true)
     if (!destination || !publicPlayerQuery(query) || !Array.isArray(names) || names.length > PUBLIC_SEARCH_LIMIT) return []
-    return [...new Set(names.filter((name): name is string =>
-      typeof name === 'string' && name.length <= MAX_NAME_LENGTH && !/^player \d+(?: \d+)?$/u.test(foldPublicSearch(name)) &&
-      foldPublicSearch(name).startsWith(query)))].map(label =>
-      ({ kind: 'player', label, world: destination.aliases[0], room: destination.room }))
+    const exact: PublicSearchHit[] = [], partial: PublicSearchHit[] = []
+    for (const name of new Set(names)) {
+      if (typeof name !== 'string' || name.length > MAX_NAME_LENGTH) continue
+      const folded = foldPublicSearch(name)
+      if (/^player \d+(?: \d+)?$/u.test(folded) || !folded.startsWith(query)) continue
+      const hit: PublicSearchHit = { kind: 'player', label: name, world: destination.aliases[0], room: destination.room }
+      const group = folded === query ? exact : partial
+      group.push(hit)
+    }
+    return [...exact, ...partial]
   }
 
   /**
