@@ -3,6 +3,7 @@
  * For owner poses, pass the built client root and "jet,cyber" as the last argument.
  * For Buggy pairs, pass the built e0374fdae checkout first and select the same cases on both runs.
  * Set MIRA_FOG_MATCH to the baseline's completed report JSON when passing the candidate root.
+ * Select "buggy-lava-distant" alone to pair lava independently of the dry body controls.
  * Repeat with phone, webgl, and full once the corresponding capture is authorized.
  * Set MIRA_FOG_TIMING=1 only in a reserved quiet window. Each run uses a fresh browser.
  */
@@ -43,21 +44,23 @@ const jet = { name: 'jet', vehicle: 'jet', position: [24.6, 64.9, 939.9], eye: [
 const cyber = { name: 'cyber', vehicle: 'cyber', position: [-117.9, 18.9, 23.6], eye: [-120.9, 20.6, 37.3], yaw: -0.22, pitch: 0.02, hour: 13.88, cameraDistance: 11.394 }
 const poses = [
   jet, cyber,
-  { name: 'buggy-near', vehicle: 'buggy', hour: 13.88, distance: 24 },
-  { name: 'buggy-mid-lod', vehicle: 'buggy', hour: 13.88, distance: 105, remoteLook: true },
-  { name: 'buggy-distant', vehicle: 'buggy', hour: 13.88, distance: 260 },
-  { name: 'buggy-far-lod', vehicle: 'buggy', hour: 13.88, distance: 285, remoteLook: true },
-  { name: 'buggy-lava-distant', vehicle: 'buggy', hour: 13.88, distance: 150, lava: true },
+  { name: 'buggy-near', vehicle: 'buggy', hour: 13.88, distance: 24, intent: 'dry-body' },
+  { name: 'buggy-mid-lod', vehicle: 'buggy', hour: 13.88, distance: 105, remoteLook: true, intent: 'dry-body' },
+  { name: 'buggy-distant', vehicle: 'buggy', hour: 13.88, distance: 260, intent: 'dry-body' },
+  { name: 'buggy-far-lod', vehicle: 'buggy', hour: 13.88, distance: 285, remoteLook: true, intent: 'dry-body' },
+  { name: 'buggy-lava-distant', vehicle: 'buggy', hour: 13.88, distance: 150, lava: true, intent: 'lava-effects' },
 ]
 const selected = only ? poses.filter(shot => only.split(',').includes(shot.name)) : poses
 if (!selected.length) throw new Error('No requested pose matches the capture list')
-const motionProtocol = 2
+const motionProtocol = 3
+const cases = selected.map(({ name, intent }) => ({ name, intent }))
 const reference = process.env.MIRA_FOG_MATCH ? JSON.parse(await readFile(process.env.MIRA_FOG_MATCH, 'utf8')) : null
 if (reference && (!reference.complete || reference.motionProtocol !== motionProtocol ||
-    reference.profile !== profile || reference.backend !== backend || reference.tier !== tier)) {
-  throw new Error('Reference must be a completed capture from this motion protocol for the same profile, backend and post tier')
+    reference.profile !== profile || reference.backend !== backend || reference.tier !== tier ||
+    JSON.stringify(reference.cases) !== JSON.stringify(cases))) {
+  throw new Error('Reference must be a completed capture with the same cases, motion protocol, profile, backend and post tier')
 }
-const report = { profile, backend, tier, root, viewport, motionProtocol, runs: [] }
+const report = { profile, backend, tier, root, viewport, motionProtocol, cases, runs: [] }
 if (selected.some(shot => shot.distance)) {
   const base = 'e0374fdae200b9d89303f9782117a6e788c2f70d'
   report.revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
@@ -327,6 +330,21 @@ async function stopAtTick(page, tick) {
 function hasLiveEffect(mode, phase, lava) {
   return phase[mode].some(batch => batch.active.some(record =>
     mode !== 'alpha' || !lava || (record[10] === 0.05 && record[11] === 0.04 && record[12] === 0.04)))
+}
+
+function effectCoverage(shot, mode, samples, label, paired) {
+  const live = samples.filter(mask => mask.live)
+  const resolved = live.filter(mask => mask.scenePixels >= 6)
+  const moves = resolved.length >= 2 && resolved.some(mask => Math.hypot(
+    mask.centroid[0] - resolved[0].centroid[0], mask.centroid[1] - resolved[0].centroid[1]) >= 2)
+  if (shot.intent === 'dry-body') {
+    return { status: moves ? 'incidental-motion' : 'uncovered', liveSamples: live.length, resolvedSamples: resolved.length }
+  }
+  if (!paired && !moves) {
+    throw new Error(`${label}: ${mode} did not show live resolved motion at two samples: ${JSON.stringify(samples)}`)
+  }
+  return { status: moves ? 'visible-motion' : 'below-visibility-or-motion-threshold',
+    liveSamples: live.length, resolvedSamples: resolved.length }
 }
 
 async function checkDraws(page, shot, { buffer, phase }) {
@@ -603,15 +621,7 @@ try {
         run.effectCoverage = {}
         for (const mode of ['alpha', ...(shot.lava ? ['additive'] : [])]) {
           const samples = run.frames.map(frame => frame.visibility[mode])
-          if (!shot.lava && samples.every(mask => !mask.live)) {
-            run.effectCoverage[mode] = 'no-live-dry-emission'
-            continue
-          }
-          const visible = samples.filter(mask => mask.live && mask.scenePixels >= 6)
-          const moves = visible.length >= 2 && visible.some(mask => Math.hypot(
-            mask.centroid[0] - visible[0].centroid[0], mask.centroid[1] - visible[0].centroid[1]) >= 2)
-          run.effectCoverage[mode] = moves ? 'visible-motion' : 'below-visibility-or-motion-threshold'
-          if (!matched && !moves) throw new Error(`${label}: ${mode} did not show live resolved motion at two samples: ${JSON.stringify(samples)}`)
+          run.effectCoverage[mode] = effectCoverage(shot, mode, samples, label, Boolean(matched))
         }
       }
       await context.close()
