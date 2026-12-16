@@ -131,6 +131,32 @@
 .mira-shell.exploration-ui .galaxy-ui > .build-banner.update-banner { padding: 4px 4px 4px 20px; }
 .mira-shell.exploration-ui .update-banner-actions { gap: 6px; }
 .mira-shell.exploration-ui .update-banner-actions button { min-height: 40px; min-width: 40px; margin: 0; padding: 0 16px; font: 500 13.5px/1.2 system-ui, sans-serif; letter-spacing: .03em; white-space: nowrap; cursor: pointer; }
+/* Inset the painted face inside the existing Reload target and focus outline. */
+html .mira-shell.exploration-ui .galaxy-ui .build-banner.update-banner .update-banner-actions > .update-reload.liquid-glass.is-primary {
+  border: 1px solid transparent;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-reload.liquid-glass::before { content: none; }
+html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-reload.liquid-glass::after {
+  content: "";
+  position: absolute;
+  inset: 3px -1px;
+  z-index: -1;
+  pointer-events: none;
+  border: 1px solid rgb(255 255 255 / .4);
+  border-radius: inherit;
+  background: rgb(255 255 255 / .18);
+}
+html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-reload.liquid-glass:hover::after {
+  border-color: rgb(255 255 255 / .65);
+  background: rgb(255 255 255 / .26);
+}
+html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-reload.liquid-glass:active::after {
+  background: rgb(255 255 255 / .34);
+}
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss { padding: 0; border: 0; border-radius: 999px; background: none; box-shadow: none; font-size: 18px; color: rgb(233 233 233 / .75); }
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss:hover { background: rgb(205 205 205 / .1); }
 .mira-shell.exploration-ui .update-banner-actions button:focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 2px; }
