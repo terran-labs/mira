@@ -42,7 +42,7 @@ const poses = [
   { name: 'buggy-near', vehicle: 'buggy', hour: 13.88, distance: 24 },
   { name: 'buggy-mid-lod', vehicle: 'buggy', hour: 13.88, distance: 105, remoteLook: true },
   { name: 'buggy-distant', vehicle: 'buggy', hour: 13.88, distance: 260 },
-  { name: 'buggy-far-lod', vehicle: 'buggy', hour: 13.88, distance: 260, remoteLook: true },
+  { name: 'buggy-far-lod', vehicle: 'buggy', hour: 13.88, distance: 370, remoteLook: true },
   { name: 'buggy-lava-distant', vehicle: 'buggy', hour: 13.88, distance: 260, lava: true },
 ]
 const selected = only ? poses.filter(shot => only.split(',').includes(shot.name)) : poses
@@ -55,7 +55,7 @@ async function ticks(page, count) {
 }
 
 function place({ shot, start }) {
-  const { camera: director, player, game, params } = window.mira
+  const { camera: director, player, game, params, terrain } = window.mira
   const view = game.camera
   const eye = view.position.clone()
   const target = view.position.clone()
@@ -71,7 +71,7 @@ function place({ shot, start }) {
       (distance, _local, level) => detail(distance, true, level))
   }
   Object.assign(game.input.external, { x: 0, y: 0, brakes: true })
-  const fov = params.get('camera.fov')?.value ?? 80
+  const fov = shot.distance > 100 ? 38 : (params.get('camera.fov')?.value ?? 80)
   if (shot.eye) {
     eye.fromArray(shot.eye)
     turn.setFromEuler(view.rotation.clone().set(shot.pitch, shot.yaw, 0))
@@ -90,6 +90,16 @@ function place({ shot, start }) {
       eye.x += Math.cos(heading + 0.25) * shot.distance
       eye.z -= Math.sin(heading + 0.25) * shot.distance
       eye.y += 4 + shot.distance * 0.24
+      // Keep the inspection camera and its ray above the terrain. This avoids shooting
+      // through the volcano rim or showing the underside of the road from inside the hill.
+      for (let sample = 1; sample <= 10; sample++) {
+        const fraction = sample / 10
+        const x = target.x + (eye.x - target.x) * fraction
+        const z = target.z + (eye.z - target.z) * fraction
+        const ground = terrain.heightAt(x, z)
+        const clearance = 0.5 + fraction * fraction * (8 + shot.distance * 0.05)
+        eye.y = Math.max(eye.y, target.y + (ground + clearance - target.y) / fraction)
+      }
       view.position.copy(eye)
       view.lookAt(target)
       turn.copy(view.quaternion)
@@ -184,20 +194,35 @@ try {
       await ticks(page, 80)
       if (timing) {
         run.frameCost = await page.evaluate(() => new Promise(resolve => {
+          const renderer = window.mira.game.renderer
+          const gpuTimer = renderer.hasFeature('timestamp-query')
+          renderer.backend.trackTimestamp = gpuTimer
           const intervals = []
           const draws = []
+          const gpu = []
           let last
+          let resolving = false
           const sample = now => {
             if (last !== undefined) {
               intervals.push(now - last)
               draws.push(window.mira.game.performance.drawCalls)
+            }
+            if (gpuTimer && !resolving) {
+              resolving = true
+              renderer.resolveTimestampsAsync().then(ms => {
+                if (Number.isFinite(ms) && ms > 0) gpu.push(ms)
+              }).catch(() => {}).finally(() => { resolving = false })
             }
             last = now
             if (intervals.length < 150) requestAnimationFrame(sample)
             else {
               intervals.sort((a, b) => a - b)
               draws.sort((a, b) => a - b)
-              resolve({ medianFrameMs: intervals[75], p95FrameMs: intervals[142], medianDrawCalls: draws[75] })
+              gpu.sort((a, b) => a - b)
+              resolve({
+                medianFrameMs: intervals[75], p95FrameMs: intervals[142], medianDrawCalls: draws[75],
+                medianGpuMs: gpu[Math.floor(gpu.length / 2)] ?? null, gpuSamples: gpu.length,
+              })
             }
           }
           requestAnimationFrame(sample)
