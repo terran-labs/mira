@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewParams'
-import { Galaxy, LobbyOrbitMotion, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
+import { balanceLobbyMoonLanes, Galaxy, LobbyOrbitMotion, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
 import { OUTER_TURNS, TURNS_MOST, bunching, laplaceAngles, laplaceHeld, laplaceTriple, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
 import * as resonance from '../../src/ui/galaxy/resonance'
 import { orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
@@ -162,6 +162,40 @@ describe('the resonant lobby envelope', () => {
     expect(crowded).toBeGreaterThan(0)
     expect(opened).toBeGreaterThan(0)
     expect(bestShift).toBeGreaterThan(0)
+  })
+
+  it.each([0, 1])('draws narrower lunar lanes without globe contact in orbit mode %i', mode => {
+    set(lobbyResonantOrbits, mode)
+    const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
+    const paths = orbitalPaths(live, false, 'lobby')
+    const primaries = paths.map((path, i) => ({ ...path, i })).filter(path => path.path)
+      .sort((a, b) => a.orbit - b.orbit)
+    const outer = primaries.at(-1)!
+    const moon = paths.findIndex(path => path.parent !== undefined)
+    const parent = paths[moon].parent!
+    const period = 2 * Math.PI * (outer.turns ?? 2) / outer.rate!
+    const distance = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((value, i) => value - b[i]))
+    let mostCompaction = 0, leastCompaction = Infinity
+    for (let step = 0; step < 720; step++) {
+      const safe = orbitLayout(live, period * step / 720, false, 'lobby')
+      const drawn = balanceLobbyMoonLanes(safe, 1)
+      expect(balanceLobbyMoonLanes(safe, 0)).toBe(safe)
+      expect(distance(drawn[moon].position, drawn[parent].position)).toBeCloseTo(distance(safe[moon].position, safe[parent].position), 12)
+      for (const [i, place] of drawn.entries()) {
+        for (const other of drawn.slice(0, i)) {
+          expect(distance(place.position, other.position)).toBeGreaterThan(place.radius + other.radius)
+        }
+        if (!place.path) continue
+        const scale = place.orbit / safe[i].orbit
+        expect(place.rate).toBe(safe[i].rate)
+        expect(distance(place.position, safe[i].position.map(value => value * scale))).toBeLessThan(1e-10)
+      }
+      const reduction = safe[outer.i].orbit - drawn[outer.i].orbit
+      mostCompaction = Math.max(mostCompaction, reduction)
+      leastCompaction = Math.min(leastCompaction, reduction)
+    }
+    expect(mostCompaction).toBeGreaterThan(0)
+    expect(leastCompaction).toBeLessThan(mostCompaction)
   })
 
   it('keeps a phased room globe on the adjusted lane of its anchor', () => {

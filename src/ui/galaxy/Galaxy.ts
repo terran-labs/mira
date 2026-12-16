@@ -658,6 +658,68 @@ function placesAt(paths: readonly OrbitPath[], time: number, samples?: readonly 
   return places
 }
 
+/**
+ * Keep the reference phases and full lunar envelopes in the solver. On screen,
+ * spend that extra lane width only where the actual moons need it.
+ */
+export function balanceLobbyMoonLanes(places: OrbitPlace[], amount: number): OrbitPlace[] {
+  if (amount <= 0 || !places.some(place => place.parent !== undefined)) return places
+  const lanes = places.filter(place => place.path && place.followsOrbit === undefined).sort((a, b) => a.orbit - b.orbit)
+  const reserve = new Map<OrbitPlace, number>()
+  for (const moon of places) {
+    if (moon.parent === undefined) continue
+    const parent = places[moon.parent]
+    const extra = Math.hypot(...sub(moon.position, parent.position)) + moon.radius - parent.radius
+    reserve.set(parent, Math.max(reserve.get(parent) ?? 0, extra))
+  }
+
+  const reductions = new Map<OrbitPlace, number>()
+  let reduction = 0
+  for (const [i, lane] of lanes.entries()) {
+    if (i > 0) {
+      const inner = lanes[i - 1]
+      // Carry the previous reduction through its apoapsis. Removing the
+      // lunar span this way leaves the full primary-to-primary envelope gap.
+      const freed = (reserve.get(inner) ?? 0) + (reserve.get(lane) ?? 0)
+      reduction = (reduction * (1 + inner.path!.eccentricity) + freed * amount) / (1 - lane.path!.eccentricity)
+    }
+    reductions.set(lane, reduction)
+  }
+
+  const anchor = (place: OrbitPlace) => places[place.parent ?? place.followsOrbit ?? -1] ?? place
+  const travel = places.map(place => {
+    const lane = place.parent === undefined ? place : places[place.parent]
+    return scalePoint(lane.position, (reductions.get(anchor(place)) ?? 0) / lane.orbit)
+  })
+  let compact = 1
+  for (const [i, moon] of places.entries()) {
+    if (moon.parent === undefined) continue
+    for (const [j, other] of places.entries()) {
+      if (anchor(moon) === anchor(other) || (other.parent !== undefined && j < i)) continue
+      const separation = sub(other.position, moon.position)
+      const distance = Math.hypot(...separation)
+      const clearance = moon.radius + other.radius + orbitMinGap.value / 2
+      if (distance <= clearance) return places
+      const lost = dot(sub(travel[j], travel[i]), separation) / distance
+      if (lost <= 0) continue
+      // Measuring on the safe separation axis gives a lower bound on true
+      // distance throughout the blend. Ease in before reaching that bound.
+      const slack = distance - clearance
+      const cushion = Math.min(0.08, slack / 2)
+      const left = slack + cushion - lost
+      const retained = left >= 2 * cushion ? 1 : left <= 0
+        ? Math.min(1, slack / lost) : 1 - (2 * cushion - left) ** 2 / (4 * cushion * lost)
+      compact *= retained
+    }
+  }
+
+  return places.map((place, i) => {
+    const distance = (reductions.get(anchor(place)) ?? 0) * compact
+    if (!distance) return place
+    return { ...place, orbit: place.orbit - distance, position: sub(place.position, scalePoint(travel[i], compact)) }
+  })
+}
+
 export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false, view?: 'lobby'): OrbitPlace[] {
   return placesAt(orbitalPaths(bodies, canonical, view), time)
 }
@@ -676,7 +738,7 @@ export class LobbyOrbitMotion {
   private phases: number[] = []
   moving = false
 
-  sample(bodies: readonly OrbitBody[], time: number, now: number, held = false): OrbitPlace[] {
+  sample(bodies: readonly OrbitBody[], time: number, now: number, held = false, display = false): OrbitPlace[] {
     const paths = orbitalPaths(bodies, false, 'lobby')
     const roster = bodies.map(body => [body.id, body.parent, body.roomOrbit?.anchor, body.roomOrbit?.phase].join(',')).join('|')
     const goal = paths.map(path => path.path && path.rate !== undefined ? {
@@ -754,7 +816,10 @@ export class LobbyOrbitMotion {
       }
       for (const { sample } of lanes) sample.pass = Math.max(0, Math.min(sample.pass, passLimit))
     }
-    return placesAt(paths, time, samples)
+    const places = placesAt(paths, time, samples)
+    if (!display) return places
+    const amount = Math.min(1, Math.max(0, ...bands.map(band => band?.pass ?? 0)) / LOBBY_PASS_SHIFT)
+    return balanceLobbyMoonLanes(places, amount)
   }
 }
 
@@ -2010,6 +2075,7 @@ const FRAME_MS = 900
 const smootherstep = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (t * 6 - 15) + 10) }
 const rgb = (hex: number): [number, number, number] => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]
 type Vec = [number, number, number]
+const scalePoint = (point: Vec, scale: number): Vec => [point[0] * scale, point[1] * scale, point[2] * scale]
 const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -2660,7 +2726,7 @@ export class Galaxy {
         const frame = this.options.frame?.() ?? [0.5, FRAME_Y, 1 - Math.min(0.3, top / Math.max(1, height))]
         const bounds = { left: 12, right: (sky?.width ?? width) - 12, top: (sky?.top ?? top) + 8, bottom: height - 24 }
         const time = this.clockHold ? this.clock : this.orbitClock
-        const pose = chooseLobbyOverviewPose(orbitLayout(bodies, time, false, 'lobby'), home, {
+        const pose = chooseLobbyOverviewPose(balanceLobbyMoonLanes(orbitLayout(bodies, time, false, 'lobby'), orbitOuterTightness.value), home, {
           width, height, frame, bounds, blockers: this.options.overviewBlockers?.() ?? [], landscape: sky !== undefined,
         })
         this.overviewHome = pose
@@ -2828,7 +2894,7 @@ export class Galaxy {
   }
   /** Where the worlds are now: see orbitLayout. */
   private places(): OrbitPlace[] {
-    return this.orbitMotion.sample(this.options.worlds.map(bodyOf), this.orbitClock, this.present.now, this.clockHold)
+    return this.orbitMotion.sample(this.options.worlds.map(bodyOf), this.orbitClock, this.present.now, this.clockHold, true)
   }
   /** The farthest the view may pull back: far enough to see the whole system with room round it. */
   private get farthest(): number { return Math.max(26, fitDistance(this.options.worlds.map(bodyOf)) * 1.5) }
