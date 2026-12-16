@@ -6,7 +6,7 @@ import type { PresenceSnapshot } from '../shared/presence'
 import { REJOIN_GRACE } from '../src/modes/params'
 import {
   MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS, publicRoomId, publicSlot,
-  type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
+  type PublicRankedRoomPage, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
 } from '../shared/publicRooms'
 export { MAX_PUBLIC_ROOMS } from '../shared/publicRooms'
 /**
@@ -41,6 +41,26 @@ export const PRESENCE_REFRESH_MS = 30_000
 export type Durability = 'save' | 'later' | 'none'
 export const PRESENCE_TTL_MS = 90_000
 const DIRECTORY_CACHE_MS = 5000
+const RANKING_TTL_MS = 30_000
+const RANKING_CURSOR = /^([a-z0-9]+):([0-9a-f-]{36}):([1-9][0-9]{0,3})$/
+
+type RankedRoom = PublicRankedRoomPage['rows'][number]
+interface RankedSnapshot {
+  id: string
+  at: number
+  slots: number[]
+}
+
+function rankedGroup(room: RankedRoom): number {
+  if (!room.joinable) return 3
+  if (room.active > 0) return room.availableSeats >= 2 ? 0 : 1
+  return 2
+}
+
+function compareRankedRooms(a: RankedRoom, b: RankedRoom): number {
+  return rankedGroup(a) - rankedGroup(b) || b.active - a.active
+    || b.availableSeats - a.availableSeats || a.slot - b.slot
+}
 export interface RegistryEntry {
   players: number
   at: number
@@ -63,6 +83,7 @@ export class RoomRegistry {
   private readonly entries = new Map<string, RegistryEntry>()
   private readonly publicEntries = new Map<RecipeId, Map<number, RegistryEntry>>()
   private directory: PublicRoomSummary | null = null
+  private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
 
   constructor(saved?: Record<string, RegistryEntry>) {
     for (const [room, e] of Object.entries(saved ?? {})) {
@@ -182,13 +203,68 @@ export class RoomRegistry {
   }
 
   private publicRow(recipeId: RecipeId, slot: number, now: number, capacity: number): PublicRoomRow | null {
+    return this.publicRoomState(recipeId, slot, now, capacity)?.row ?? null
+  }
+
+  private freshPublicEntry(recipeId: RecipeId, slot: number, now: number): RegistryEntry | null {
     const entry = this.publicEntries.get(recipeId)?.get(slot)
     if (!entry || entry.players === 0 || now < entry.at || now - entry.at >= PRESENCE_TTL_MS) return null
+    return entry
+  }
+
+  private publicRoomState(recipeId: RecipeId, slot: number, now: number, capacity: number) {
+    const entry = this.freshPublicEntry(recipeId, slot, now)
+    if (!entry) return null
+    const players = entry.players
     const room = publicRoomId(`public-${recipeId}`, slot)
     const held = now - entry.at < HELD_TTL_MS ? entry.held ?? 0 : 0
+    const availableSeats = Math.max(0, capacity - players - held - (this.seats?.pending(room, now) ?? 0))
     return {
-      room, recipeId, slot, players: entry.players, active: entry.active ?? entry.players, held, capacity,
-      joinable: entry.players + held + (this.seats?.pending(room, now) ?? 0) < capacity,
+      row: { room, recipeId, slot, players, active: entry.active ?? players, held, capacity, joinable: availableSeats > 0 },
+      availableSeats,
+    }
+  }
+
+  private rankedRoom(recipe: RecipeId, slot: number, now: number, capacity: number): RankedRoom | null {
+    const state = this.publicRoomState(recipe, slot, now, capacity)
+    return state ? { ...state.row, availableSeats: state.availableSeats } : null
+  }
+
+  private rankedPage(recipe: RecipeId, now: number, capacity: number, cursor: string | null): PublicRankedRoomPage | 'expired' | null {
+    const match = cursor === null ? null : RANKING_CURSOR.exec(cursor)
+    if (cursor !== null && (!match || match[1] !== recipe || Number(match[3]) >= MAX_PUBLIC_ROOMS)) return null
+    const snapshots = (this.rankings.get(recipe) ?? []).filter(snapshot => now >= snapshot.at && now - snapshot.at < RANKING_TTL_MS)
+    this.rankings.set(recipe, snapshots)
+    let snapshot = match ? snapshots.find(candidate => candidate.id === match[2]) : snapshots.at(-1)
+    if (match && !snapshot) return 'expired'
+    if (!snapshot || (!match && now - snapshot.at >= DIRECTORY_CACHE_MS)) {
+      const rooms: RankedRoom[] = []
+      for (const slot of this.publicEntries.get(recipe)?.keys() ?? []) {
+        const room = this.rankedRoom(recipe, slot, now, capacity)
+        if (room) rooms.push(room)
+      }
+      snapshot = { id: crypto.randomUUID(), at: now, slots: rooms.sort(compareRankedRooms).map(room => room.slot) }
+      snapshots.push(snapshot)
+    }
+
+    // Pin order for this traversal. Refresh availability and omit retired slots when serving a page.
+    const offset = match ? Number(match[3]) : 0
+    if (match && offset >= snapshot.slots.length) return null
+    let nextCursor: string | null = null
+    let total = 0
+    const rows: RankedRoom[] = []
+    for (const [index, slot] of snapshot.slots.entries()) {
+      if (!this.freshPublicEntry(recipe, slot, now)) continue
+      total++
+      if (index < offset) continue
+      if (rows.length < PUBLIC_ROOM_PAGE_SIZE) {
+        const room = this.rankedRoom(recipe, slot, now, capacity)
+        if (room) rows.push(room)
+      } else nextCursor ??= `${recipe}:${snapshot.id}:${index}`
+    }
+    return {
+      version: 1, generatedAt: now, ttlMs: RANKING_TTL_MS - (now - snapshot.at),
+      total, rows, next: null, nextCursor,
     }
   }
 
@@ -215,8 +291,13 @@ export class RoomRegistry {
     return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe }
   }
 
-  publicDirectory(query: URLSearchParams, now: number, capacity: number): PublicRoomPage | PublicRoomSummary | null {
+  publicDirectory(query: URLSearchParams, now: number, capacity: number): PublicRoomPage | PublicRoomSummary | 'expired' | null {
     const recipe = cleanRecipeId(query.get('recipe'))
+    if (query.get('order') === 'recommended') {
+      if (!recipe || query.has('after') || query.has('slot') || query.has('q')) return null
+      return this.rankedPage(recipe, now, capacity, query.get('cursor'))
+    }
+    if (query.has('order') || query.has('cursor')) return null
     const afterValue = query.get('after')
     const after = afterValue === null || afterValue === '0' ? 0 : publicSlot(afterValue)
     const slot = publicSlot(query.get('slot'))
