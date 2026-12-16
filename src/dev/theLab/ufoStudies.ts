@@ -28,7 +28,7 @@ const CLASS_LABEL: Record<StudyClassId, string> = {
 }
 const STUDY_CLASSES = Object.keys(CLASS_LABEL) as StudyClassId[]
 const INITIAL_CLASS: StudyClassId = 'monolith'
-const FORM_LABEL = (f: string) => f.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())
+const FORM_LABEL = (f: string) => f === 'stepped' ? 'Split pyramid' : f.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())
 
 /** Optional studies from the motion and sound branches. Missing files resolve to nothing. */
 const STUDY_MODULES = import.meta.glob<{ studies?: readonly UfoLabStudy[] }>(['../../world/ufo/motion/labStudies.ts', '../../audio/ufo/labStudies.ts'])
@@ -57,6 +57,23 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   }
   panel.innerHTML = PAGE
   const $ = <T extends HTMLElement>(sel: string) => panel.querySelector<T>(sel)!
+
+  const mistDetails = $<HTMLDetailsElement>('.ufo-mist-settings')
+  const mistTitle = $<HTMLElement>('#ufo-mist-title')
+  const mistHash = '#ufo-mist-title'
+  function openLinkedMist() {
+    if (location.hash !== mistHash) return
+    mistDetails.open = true
+    mistTitle.scrollIntoView({ block: 'start' })
+  }
+  openLinkedMist()
+  $<HTMLAnchorElement>('.ufo-toc a[href="#ufo-mist-title"]').addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    // This is an in-page anchor. The Forge shell handles section navigation at document level.
+    event.stopPropagation()
+    mistDetails.open = true
+  }, { signal })
+  window.addEventListener('hashchange', openLinkedMist, { signal })
 
   // Settings from the address bar first, so specimens are built with them.
   for (const id of UFO_PARAM_IDS) {
@@ -104,6 +121,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     const up = new THREE.Vector3()
     const corner = new THREE.Vector3()
     const bounds: THREE.Vector3[] = []
+    let framingMargin = 1.2
     let onManualView: (() => void) | undefined
     if (opts.drag) {
       let drag: { x: number; y: number; id: number } | undefined
@@ -143,7 +161,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
         for (const point of bounds) {
           corner.copy(point).sub(o.target)
           const screen = Math.max(Math.abs(corner.dot(right)) / horizontal, Math.abs(corner.dot(up)) / vertical)
-          distance = Math.max(distance, corner.dot(direction) + screen * 1.2)
+          distance = Math.max(distance, corner.dot(direction) + screen * framingMargin)
         }
       } else {
         const half = Math.atan(Math.min(vertical, horizontal))
@@ -161,6 +179,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
       const R = Math.max(0.5, env.boundingRadius)
       const H = env.topY - env.bottomY
       o.radius = R
+      framingMargin = craft.form === 'black-triangle' ? 1.13 : 1.2
       o.target.set(0, craft.object.position.y + (env.topY + env.bottomY) * 0.5 - (mist ? H * 0.24 : 0), 0)
       bounds.length = 0
       // The full radius also covers tendrils and halos outside the solid envelope.
@@ -188,7 +207,8 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
       const aim = (mode: string) => {
         const angle = profile()
         o.yaw = angle.yaw
-        o.pitch = mode === 'underside' ? -0.67 : angle.pitch
+        const undersidePitch = angle.pitch < -0.67 ? angle.pitch - 0.22 : -0.67
+        o.pitch = mode === 'underside' ? undersidePitch : angle.pitch
         o.zoom = mode === 'close' ? 0.68 : 1
         select(mode)
       }
@@ -228,7 +248,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     fit(R)
     seat(craft, R * 0.55)
     floor.position.y = -R * 1.8
-    const cam = orbit({ camera }, canvas, { ...hullAngle(s.classId) })
+    const cam = orbit({ camera }, canvas, { ...hullAngle(s.classId, s.form) })
     cam.frame(craft)
     const view = views.add(canvas, scene, camera, false, dt => { craft.update(dt); cam.step() })
     cam.step()
@@ -245,7 +265,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     // `u.wseed`: the arrivals study owns `u.seed`.
     seed: Number.isFinite(Number(query.get('u.wseed'))) && query.get('u.wseed') ? Math.trunc(Number(query.get('u.wseed'))) : 17,
     scale: Math.max(0, Number(query.get('u.scale')) || 0),
-    style: (CRAFT_STYLE_IDS as readonly string[]).includes(query.get('u.style') ?? '') ? query.get('u.style') as CraftStyleId : 'weathered-stone' as CraftStyleId,
+    style: (CRAFT_STYLE_IDS as readonly string[]).includes(query.get('u.style') ?? '') ? query.get('u.style') as CraftStyleId : 'pearl-liquid-metal' as CraftStyleId,
     lod: (['0', '1', '2'].includes(query.get('u.lod') ?? '') ? Number(query.get('u.lod')) : 0) as CraftLod,
   }
   const classBox = $<HTMLElement>('.ufo-classes')
@@ -288,10 +308,10 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   const benchCanvas = $<HTMLCanvasElement>('#ufo-bench-canvas')
   const benchScene = scenery.makeScene(views)
   const benchCamera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 1000)
-  const benchCam = orbit({ camera: benchCamera }, benchCanvas, { ...hullAngle(bench.classId), drag: true })
-  const aimBench = benchCam.presets($('.ufo-bench-views'), () => hullAngle(bench.classId))
-  let benchShot = bench.classId
+  const benchCam = orbit({ camera: benchCamera }, benchCanvas, { ...hullAngle(bench.classId, bench.form), drag: true })
   let benchCraft: Craft | undefined
+  let benchShot = ''
+  const aimBench = benchCam.presets($('.ufo-bench-views'), () => hullAngle(bench.classId, benchCraft?.form))
   const benchExtras = new THREE.Group()
   benchScene.scene.add(benchExtras)
   let gpuMs = 0
@@ -328,8 +348,9 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     const R = Math.max(0.5, env.boundingRadius)
     benchScene.fit(R)
     benchCam.frame(next, false, { x: -side, height: next.scale })
-    if (benchShot !== bench.classId) {
-      benchShot = bench.classId
+    const shot = next.form === 'black-triangle' ? next.form : bench.classId
+    if (benchShot !== shot) {
+      benchShot = shot
       aimBench('profile')
     }
     $('#ufo-bench-title').textContent = next.variant
@@ -407,7 +428,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
       slot.s.fit(R)
       slot.s.floor.position.y = -R * 1.8
       slot.cam.frame(next)
-      Object.assign(slot.cam.o, hullAngle(classId))
+      Object.assign(slot.cam.o, hullAngle(classId, next.form))
     }
   }
   signal.addEventListener('abort', () => clearTimeout(styleTimer), { once: true })
@@ -415,13 +436,13 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   // --------------------------------------------------------------------------------------
   // Hull mist study.
   const MIST_CHOICES: { id: string; label: string; classId: StudyClassId; form: string; seed: number; style: CraftStyleId; scale?: number }[] = [
-    { id: 'lantern', label: 'Lantern', classId: 'monolith', form: 'lantern', seed: 17, style: 'weathered-stone' },
+    { id: 'lantern', label: 'Lantern', classId: 'monolith', form: 'lantern', seed: 17, style: 'pearl-liquid-metal' },
     { id: 'pair', label: 'Pair', classId: 'monolith', form: 'pair', seed: 17, style: 'weathered-stone' },
     { id: 'tide', label: 'Tide column', classId: 'monolith', form: 'tide-column', seed: 31, style: 'obsidian-mirror' },
     { id: 'leaf', label: 'Folded leaf', classId: 'monolith', form: 'folded-leaf', seed: 5, style: 'weathered-stone' },
     { id: 'saucer', label: 'Domed saucer', classId: 'saucer', form: 'domed', seed: 21, style: 'pearl-liquid-metal', scale: 160 },
-    { id: 'pyramid', label: 'Great pyramid', classId: 'pyramid', form: 'square', seed: 6, style: 'weathered-stone', scale: 600 },
-    { id: 'stepped', label: 'Stepped pyramid', classId: 'pyramid', form: 'stepped', seed: 6, style: 'weathered-stone', scale: 600 },
+    { id: 'pyramid', label: 'Great pyramid', classId: 'pyramid', form: 'square', seed: 6, style: 'obsidian-mirror', scale: 600 },
+    { id: 'stepped', label: 'Split pyramid', classId: 'pyramid', form: 'stepped', seed: 6, style: 'obsidian-mirror', scale: 600 },
     { id: 'capsule', label: 'Capsule', classId: 'capsule', form: 'tic-tac', seed: 3, style: 'porcelain', scale: 12 },
     { id: 'cigar', label: 'Cigar', classId: 'cigar', form: 'cigar', seed: 9, style: 'pearl-liquid-metal', scale: 80 },
     { id: 'triangle', label: 'Black triangle', classId: 'triangle', form: 'black-triangle', seed: 2, style: 'obsidian-mirror', scale: 60 },
@@ -435,7 +456,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   const mistCamera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 1000)
   const mist = { craft: undefined as Craft | undefined, haze: undefined as HullMist | undefined, useBench: false, version: 0 }
   const mistCam = orbit({ camera: mistCamera }, mistCanvas, { yaw: -0.57, pitch: 0.15, drag: true })
-  const aimMist = mistCam.presets($('.ufo-hero-views'), () => hullAngle(mist.craft?.classId ?? 'monolith'))
+  const aimMist = mistCam.presets($('.ufo-hero-views'), () => hullAngle(mist.craft?.classId ?? 'monolith', mist.craft?.form))
   const mistView = views.add(mistCanvas, mistScene.scene, mistCamera, !gpuTiming, dt => {
     mist.craft?.update(dt)
     mist.haze?.update(dt)
@@ -574,7 +595,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     if (signal.aborted) return
     state.textContent = ''
     panel.dataset.ready = 'true'
-    if (initialHash.startsWith('#ufo-') && initialHash === location.hash) {
+    if (initialHash !== mistHash && initialHash.startsWith('#ufo-') && initialHash === location.hash) {
       const anchor = document.getElementById(initialHash.slice(1))
       if (anchor && panel.contains(anchor)) anchor.scrollIntoView({ block: 'start' })
     }
@@ -612,7 +633,7 @@ function disposeGroup(g: THREE.Object3D) {
 
 const VIEW_BUTTONS = `
   <button type="button" data-view="profile" aria-pressed="true">Profile</button>
-  <button type="button" data-view="close" aria-pressed="false">Close</button>
+  <button type="button" data-view="close" aria-pressed="false">Close-up</button>
   <button type="button" data-view="underside" aria-pressed="false">Underside</button>`
 
 const PAGE = `
@@ -637,6 +658,11 @@ const PAGE = `
       </div>
     </div>
   </header>
+
+  <details class="ufo-research ufo-mist-settings">
+    <summary id="ufo-mist-title">Hull mist</summary>
+    <div class="bench ufo-dials ufo-mist-dials"></div>
+  </details>
 
   <div class="ufo-gallery">
     <section class="ufo-section" aria-labelledby="ufo-board-title">
@@ -688,11 +714,6 @@ const PAGE = `
     <section class="ufo-section" aria-labelledby="ufo-motion-title">
       <div class="ufo-section-head"><h3 id="ufo-motion-title">Motion &amp; sound</h3></div>
       <div class="ufo-mounts"></div>
-    </section>
-
-    <section class="ufo-section" aria-labelledby="ufo-mist-title">
-      <div class="ufo-section-head"><h3 id="ufo-mist-title">Hull mist</h3><a href="#ufo-panel">Back to the live view ↑</a></div>
-      <div class="bench ufo-dials ufo-mist-dials"></div>
     </section>
 
     <section class="ufo-section" aria-labelledby="ufo-params-title">
