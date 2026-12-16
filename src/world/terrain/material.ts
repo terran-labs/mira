@@ -20,6 +20,8 @@ import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../cor
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
+import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
+import { glacialSurface } from './glacialMaterial'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
@@ -577,6 +579,7 @@ export interface TerrainMaterial {
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
   setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean): void
+  setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
   /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
   setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[]): void
@@ -873,6 +876,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })
   const uWorldSize = uniform(2048)
   const uInvWorldSize = uniform(1 / 2048)
+  const uGlacialPhases = uniform(new THREE.Vector3())
   const uPadCount = uniform(0)
   const padUniforms = Array.from({ length: MAX_PADS }, () => uniform(new THREE.Vector2(1e6, 1e6)))
 
@@ -2108,6 +2112,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeMars = false
   let biomeKalraith = false
   let biomeBadlands = false
+  let biomeGlacial = false
   let biomeTrack = false
   let biomeAccent = false
   let biomeVolcanicBands = false
@@ -2243,6 +2248,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
   let curBadlandsProv: GroundNode = vec4(1, 0, 0, 0)
   let includeDecking = Math.round(alpineRoadLook.value) === 3
+  let curGlacial: ReturnType<typeof glacialSurface> | null = null
 
   const buildColour = (
     withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine, withRouteLook = biomeRouteLook,
@@ -2251,6 +2257,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     withKalraith = biomeKalraith, withBadlands = biomeBadlands,
   ) => {
     const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
+    const glacial = curGlacial
+    const shadeCover = coverShade
     let col = base.col
     const curZone = withAlpine ? base.zone : float(0)
     const curSnow = withSnow ? base.snow : float(0)
@@ -2295,7 +2303,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return c
       })()
     }
-    if (coverShade) col = coverShade(p, col)
+    if (shadeCover && !glacial) col = shadeCover(p, col)
     // Multiply by mixed tint so col (wildflowers Fn + coverShade puddle lookup) evaluates strictly once.
     if (withSnow) {
       col = col.mul(mix(vec3(1, 1, 1), vec3(0.76, 0.89, 1.16), curSnowShadowAmt.mul(0.85)))
@@ -2568,6 +2576,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })())
         })
       }
+      if (glacial) {
+        out.mulAssign(glacial.rockTint)
+        out.assign(mix(out, glacial.iceColour, glacial.ice))
+        if (shadeCover) out.assign(shadeCover(p, out))
+      }
       return out
     })()
   }
@@ -2762,6 +2775,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const curRock = base.rockAmount
     const curSnow = withSnow ? base.snow : float(0)
     const grainMix: GroundNode = curCloseGrain.y
+    const glacial = curGlacial
+    const withIce = (r: GroundNode) => glacial ? mix(r, glacial.iceRoughness, glacial.ice) : r
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
@@ -2775,7 +2790,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         ? max(float(0.78), float(0.97).sub(cliff.mul(0.1)))
         : max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16)))
       const basePlain = withKalraith ? plain.sub(gloss).sub(curKalraithObs.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
-      return steadyHighlight(wetted(basePlain), shadedNormal)
+      return steadyHighlight(withIce(wetted(basePlain)), shadedNormal)
     }
     const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
     const roughPair = (Fn((_: unknown[], builder: GroundNode) => {
@@ -2820,7 +2835,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return z
     })()
     const shipped = (withGlint ? mix(mix(plain, zoned, uResponse), float(0.1), curSpark) : mix(plain, zoned, uResponse)).sub(gloss).max(0.08)
-    const glintNode = withGlint ? curSpark : undefined
+    const glintNode = withGlint
+      ? (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark)
+      : undefined
     const applyMarsRoughness = (rNode: GroundNode): GroundNode => {
       if (!withMars && !withKalraith && !withBadlands) return rNode
       return Fn(() => {
@@ -2862,7 +2879,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return r
       })()
     }
-    if (!withGeo) return steadyHighlight(wetted(applyMarsRoughness(shipped)), shadedNormal, glintNode)
+    if (!withGeo) return steadyHighlight(withIce(wetted(applyMarsRoughness(shipped))), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn((_: unknown[], builder: GroundNode) => {
       const out = float(shipped).toVar()
@@ -2895,11 +2912,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(wetted(applyMarsRoughness(withGeology)), shadedNormal, glintNode)
+    return steadyHighlight(withIce(wetted(applyMarsRoughness(withGeology))), shadedNormal, glintNode)
   }
 
   const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack, isLeanMobile = leanMobile) => {
     const { padMask, padSeam, made, rut, guideChannel, paved, slabJoint, ribWave } = curRoadPad
+    const glacial = curGlacial
     return Fn(() => {
     const dist = camDist.toVar()
     const height = float(0).toVar()
@@ -3017,9 +3035,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
-    const totalH = (withGeo
-      ? height.mul(uRelief).add(curGeo.ledge.mul(uGeologyRelief))
-      : height.mul(uRelief)
+    const terrainHeight = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(uGeologyRelief)) : height.mul(uRelief)
+    const totalH = (glacial
+      ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87))).add(glacial.relief)
+      : terrainHeight
     ).toVar()
     const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
     const sx = positionView.dFdx().toVar()
@@ -3036,7 +3055,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
     if (!richSurface || !withGlint) return vec3(out)
-    const glint = curSpark.toVar()
+    const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {
       const cellAt = p.mul(45).floor().mul(0.731).toVar()
       const tilt = vec3(mx_noise_float(cellAt.add(5.1)), mx_noise_float(cellAt.add(11.7)), 0)
@@ -3074,7 +3093,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (leanMobile ? 1024 : 0) | (includeDecking ? 2048 : 0) | (biomeTrack ? 4096 : 0)
     | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
-    | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0)
+    | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -3087,6 +3106,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curMarsSignal,
     curKalraithObs,
     curBadlandsProv,
+    curGlacial,
     curKerbMarkerEmissive,
     curSpark,
     colorNode: material.colorNode,
@@ -3110,6 +3130,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curMarsSignal = saved.curMarsSignal
       curKalraithObs = saved.curKalraithObs
       curBadlandsProv = saved.curBadlandsProv
+      curGlacial = saved.curGlacial
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
       material.colorNode = saved.colorNode
@@ -3124,6 +3145,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       curCloseGrain = makeCloseGrain(!leanMobile)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
+      const naturalLand = biomeGlacial
+        ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
+        : null
+      curGlacial = naturalLand
+        ? glacialSurface(p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p), sunDir, naturalLand, leanMobile)
+        : null
       curVein = biomeSeam ? makeVein(curRoadPad.paved) : float(0)
       const curSnowNode = biomeSnow ? base.snow : null
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
@@ -3267,29 +3294,42 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setSummit(height) {
       summit.value = Math.max(20, height)
     },
+    setGlacialField(phases) {
+      uGlacialPhases.value.set(...phases)
+    },
     setLook(look, lavaSea, lavaLake, snowHeight, pilot = false) {
       valleyPilot.value = pilot ? 1 : 0
       currentLook = look
       syncVolcanicAccent()
       syncMarsRealism()
-      const c = paletteFor(look)
+      const nextGlacial = look === LOOK_GLACIAL
+      // Share the Moon's regolith palette, including the response of steep exposed rock.
+      const groundLook = nextGlacial ? 7 : look
+      const original = paletteFor(look)
+      const c = nextGlacial ? paletteFor(groundLook) : original
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
+      if (nextGlacial) {
+        pal.shore.value.setHex(original.shore)
+        pal.roadDark.value.setHex(original.roadDark)
+        pal.roadLight.value.setHex(original.roadLight)
+        pal.roadLine.value.setHex(original.roadLine)
+      }
       snowColour.value.setHex(c.snow)
       seam.value.setHex(c.seam)
       hasSeam.value = c.seam ? 1 : 0
       accent.value.setHex(c.accent)
-      paletteTrack = c.track
+      paletteTrack = original.track
       applyRoadStyle()
       accentMode.value.set(c.accent ? 1 : 0, c.accentShore, c.sparkle)
       gloss.value = c.gloss
-      const rock = geologyStyle(look)
+      const rock = geologyStyle(groundLook)
       geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
       geologyDust.value.set(rock.silt, rock.ribs)
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
       if (lavaSea) pal.shore.value.setHex(0x140a08)
       glow.value = lavaSea || lavaLake ? 1 : 0
-      snowLine.value = snowHeight
+      snowLine.value = nextGlacial ? 1e6 : snowHeight
       applyBlendAndSnow()
       alpine.value = look === LOOK_ALPINE ? 1 : 0
       hasRoutePalette = !!PLANET_ROAD_SURFACES[look]
@@ -3297,7 +3337,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       applyRoadLook(false)
       const nextLava = lavaSea || lavaLake
       const nextSeam = Boolean(c.seam)
-      const nextSnow = snowHeight < 10000
+      const nextSnow = snowLine.value < 10000
       const nextAlpine = look === LOOK_ALPINE
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
@@ -3314,7 +3354,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
         || nextAlpine !== biomeAlpine || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
         || nextMars !== biomeMars || nextLeanMobile !== leanMobile || includeDecking !== prevDecking
-        || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands
+        || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
         || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
       ) {
@@ -3329,6 +3369,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeMars = nextMars
         biomeKalraith = nextKalraith
         biomeBadlands = nextBadlands
+        biomeGlacial = nextGlacial
         leanMobile = nextLeanMobile
         biomeTrack = nextTrack
         biomeAccent = nextAccent
