@@ -58,6 +58,23 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   panel.innerHTML = PAGE
   const $ = <T extends HTMLElement>(sel: string) => panel.querySelector<T>(sel)!
 
+  const mistDetails = $<HTMLDetailsElement>('.ufo-mist-settings')
+  const mistTitle = $<HTMLElement>('#ufo-mist-title')
+  const mistHash = '#ufo-mist-title'
+  function openLinkedMist() {
+    if (location.hash !== mistHash) return
+    mistDetails.open = true
+    mistTitle.scrollIntoView({ block: 'start' })
+  }
+  openLinkedMist()
+  $<HTMLAnchorElement>('.ufo-toc a[href="#ufo-mist-title"]').addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    // This is an in-page anchor. The Forge shell handles section navigation at document level.
+    event.stopPropagation()
+    mistDetails.open = true
+  }, { signal })
+  window.addEventListener('hashchange', openLinkedMist, { signal })
+
   // Settings from the address bar first, so specimens are built with them.
   for (const id of UFO_PARAM_IDS) {
     const raw = query.get('p.' + id)
@@ -574,7 +591,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     if (signal.aborted) return
     state.textContent = ''
     panel.dataset.ready = 'true'
-    if (initialHash.startsWith('#ufo-') && initialHash === location.hash) {
+    if (initialHash !== mistHash && initialHash.startsWith('#ufo-') && initialHash === location.hash) {
       const anchor = document.getElementById(initialHash.slice(1))
       if (anchor && panel.contains(anchor)) anchor.scrollIntoView({ block: 'start' })
     }
@@ -612,7 +629,7 @@ function disposeGroup(g: THREE.Object3D) {
 
 const VIEW_BUTTONS = `
   <button type="button" data-view="profile" aria-pressed="true">Profile</button>
-  <button type="button" data-view="close" aria-pressed="false">Close</button>
+  <button type="button" data-view="close" aria-pressed="false">Close-up</button>
   <button type="button" data-view="underside" aria-pressed="false">Underside</button>`
 
 const PAGE = `
@@ -637,6 +654,11 @@ const PAGE = `
       </div>
     </div>
   </header>
+
+  <details class="ufo-research ufo-mist-settings">
+    <summary id="ufo-mist-title">Hull mist</summary>
+    <div class="bench ufo-dials ufo-mist-dials"></div>
+  </details>
 
   <div class="ufo-gallery">
     <section class="ufo-section" aria-labelledby="ufo-board-title">
@@ -688,11 +710,6 @@ const PAGE = `
     <section class="ufo-section" aria-labelledby="ufo-motion-title">
       <div class="ufo-section-head"><h3 id="ufo-motion-title">Motion &amp; sound</h3></div>
       <div class="ufo-mounts"></div>
-    </section>
-
-    <section class="ufo-section" aria-labelledby="ufo-mist-title">
-      <div class="ufo-section-head"><h3 id="ufo-mist-title">Hull mist</h3><a href="#ufo-panel">Back to the live view ↑</a></div>
-      <div class="bench ufo-dials ufo-mist-dials"></div>
     </section>
 
     <section class="ufo-section" aria-labelledby="ufo-params-title">
