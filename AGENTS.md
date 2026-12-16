@@ -422,11 +422,50 @@ Set by the owner on 3 December 2026 and tightened on 6 December 2026:
 
 ## Water transparency and refraction draw order
 
-Set by the owner on 3 December 2026:
+Set by the owner on 3 December 2026, and tightened on 15 December 2026 after vent bubbles under
+the sea drew crisp on top of it on v26.12.1510 (`#736`): "These bubbles are showing through the
+[water]. Fix this, and ensure that all future transparent objects integrate with the water
+correctly on the first try".
 
-- Every transparent mesh in the world MUST explicitly participate in water surface draw ordering so anything on the far side of the water surface from the camera draws before `WATER_RENDER_ORDER (-2)` and receives refraction, Fresnel tint, and depth absorption.
-- Never hardcode `renderOrder >= WATER_RENDER_ORDER` on underwater or cross-surface transparent objects (such as jellies, mantas, motes, beams, shields, or wakes) without registering with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or splitting via `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
-- Maintain a blocking invariant test (`tests/water/underwater-fx-refraction.test.ts`) verifying all transparent world, fauna, and effect meshes sort properly relative to `WATER_RENDER_ORDER`.
+The water is a transparent sheet at `WATER_RENDER_ORDER` (-2) that writes no depth. A transparent
+mesh drawn after it is painted over the sea, crisp and untinted, even when it is metres under it.
+So every transparent mesh you add to the world declares how it stands against the water, in the
+same change that creates it. Pick exactly one:
+
+- **Always under the water** (bubbles, plankton, fauna, seabed glows): `registerAcrossWater(mesh, 'below')`
+  from `src/world/water/acrossSurface.ts`, and `unregisterAcrossWater(mesh)` in its `dispose`.
+- **Never under the water** (spray, mist, surface foam, markers that float on top):
+  `registerAcrossWater(mesh, 'above')`, with the matching unregister.
+- **Crosses the surface as a whole object** (a marker, a beam end, a creature that breaches):
+  `registerAcrossWater(mesh, 'origin')` (sorted by its origin) or `'auto'` (by its bounding
+  sphere), with the matching unregister.
+- **One batch with parts on both sides at once** (a particle batch spread over the waterline):
+  split it with `attachWaterHalf(parent, beyondClone, baseOrder)` from
+  `src/world/water/sideOfSurface.ts`.
+- **Part of a vehicle**: nothing to do; WaterEffects sorts every transparent part of a
+  vehicle's `object` each frame.
+- **Can never be below any water surface** (screen-space overlays, sky, high cloud): set
+  `mesh.userData.waterSortExempt = '<why>'`. A reason is required.
+
+Worked example, the vent bubbles of `#736` (`src/world/terrain/ventFauna.ts`): a transparent
+plume at render order 2 rising from vents on the seabed. It is always under the water, so after
+`scene.add(this.bubbleMesh)` it calls `registerAcrossWater(this.bubbleMesh, 'below')`, and its
+`dispose` calls `unregisterAcrossWater(this.bubbleMesh)`. Seen from above it now draws before the
+surface and the water refracts, tints and absorbs it; seen from below it draws as it is.
+
+How this is held:
+
+- `waterSortOf(mesh)` in `acrossSurface.ts` is the one rule: it returns how a mesh is sorted, or
+  null when nothing sorts it.
+- `tests/water/transparent-water-sort-736.test.ts` builds the real scene graphs (worlds, vehicle
+  forms, effects) and fails on every transparent mesh whose `waterSortOf` is null. It discovers
+  meshes by walking the scene, so a new effect is checked without anyone adding it to a list.
+- Development builds name each visible unsorted transparent mesh in the console every two seconds
+  (`[water] transparent mesh ... is not sorted against the water`). A warning there is a bug to fix
+  before the change is handed over.
+- Never set `renderOrder >= WATER_RENDER_ORDER` on an underwater or cross-surface transparent mesh
+  as a substitute for one of the above.
+- `tests/water/underwater-fx-refraction.test.ts` keeps its checks of how each mode sorts and splits.
 
 ## Living documents: standards are kept true in the same change
 
