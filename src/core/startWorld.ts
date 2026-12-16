@@ -10,12 +10,13 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
-import { params, worldNameSeed, worldSeed } from '../../shared/params'
+import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { applyPlanet, applyWorldLink, currentPlanet, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
 import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
-import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from './publicWorlds'
+import { canonicalNameSeed, canonicalSeed, joinRoom, publicRecipeOf } from './publicWorlds'
 import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
+import { roomFromQuery } from './roomAddress'
 
 export interface PublicWorldPreset {
   seed: number
@@ -35,6 +36,9 @@ export function applyStartWorld(
   const roomRecipe = publicRecipeOf(query.get('room'))
   const created = createdPublicRoom(query.get('room'))
   const linkedPreviewValues = shared ? applyWorldLink(shared) : null
+  const linkedGravity = linkedPreviewValues && {
+    value: worldGravity.value, recipe: currentPlanet().id, seed: worldSeed.value,
+  }
   if (linkedPreviewValues) { /* applied */ }
   else if (created && publicWorld) {
     applyPlanet(created.recipeId, publicWorld.seed, { nameSeed: publicWorld.nameSeed, source: 'preset' })
@@ -70,6 +74,18 @@ export function applyStartWorld(
       params.set(worldNameSeed.def.id, nameSeed, 'preset')
     }
     if (!saved) source = 'link'
+  }
+  // Public recipe selection happens after prepareResume. Restore gravity only when this
+  // is still the host's saved world. A room welcome remains authoritative over the preview.
+  const gravityId = worldGravity.def.id
+  const savedGravity = saved?.wasHost ? saved.world[gravityId] : undefined
+  const planet = currentPlanet()
+  if (linkedGravity && (!created || (publicWorld?.seed === linkedGravity.seed && created.recipeId === linkedGravity.recipe))) {
+    params.set(gravityId, linkedGravity.value, 'preset')
+  } else if (typeof savedGravity === 'number') {
+    const sameRoom = saved?.room === joinRoom(roomFromQuery(query), planet.id).room
+    const sameWorld = !linkedGravity && sameRoom && saved?.seed === worldSeed.value && (!created || publicWorld !== undefined)
+    params.set(gravityId, sameWorld ? savedGravity : planet.values[gravityId] ?? worldGravity.def.default, 'preset')
   }
   return { saved, source }
 }

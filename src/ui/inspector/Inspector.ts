@@ -16,7 +16,7 @@ import { modeChoices } from '../modeAvailability'
  * It is built from the parameter registry and knows no particular property: define one
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
-import { params, type ParamValue } from '../../../shared/params'
+import { params, worldGravity, type ParamValue } from '../../../shared/params'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
@@ -35,6 +35,7 @@ import { bindStepRange } from './stepRange'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
+import { gravityPresets } from './gravity'
 
 function sameVehicleOptions(
   a: readonly { id: string; label: string; glyph?: string }[] | undefined,
@@ -299,6 +300,7 @@ export class Inspector {
   private visibilityMotion?: Animation
   private visibilityInitialized = false
   private editable = true
+  private gravityQuick?: ReturnType<typeof gravityPresets>
   private armed?: ReturnType<typeof setTimeout>
   private pasteTarget: string | null = null
   private pasteDefs: PropertyDef[] | null = null
@@ -381,6 +383,7 @@ export class Inspector {
     this.unsubscribe = params.onChange((id, value) => {
       if (this.dirty) return
       this.rows.get(id)?.sync(value)
+      if (id === worldGravity.def.id) this.gravityQuick?.sync(value)
       if (id === 'gfx.quality') this.rows.get('hud.glass')?.sync(params.get('hud.glass')!.value)
       // The orbit default is the planet's: a new planet changes what the day length shows.
       if (id === 'terrain.look') this.rows.get(sunDayLength.def.id)?.sync(params.get(sunDayLength.def.id)!.value)
@@ -529,7 +532,15 @@ export class Inspector {
     if ((!this.shown || !this.element.isConnected) && this.dirty) return
     this.ensureBuilt()
     const editable = canEditWorld()
-    if (editable !== this.editable) { this.editable = editable; for (const { row, def } of this.rows.values()) if (def.scope === 'world') for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable; for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable; this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets() }
+    if (editable !== this.editable) {
+      this.editable = editable
+      for (const { row, def } of this.rows.values()) if (def.scope === 'world') {
+        for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable
+      }
+      for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable
+      this.gravityQuick?.sync(worldGravity.value)
+      this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets()
+    }
     // Cached flat array built in build(): zero live-HTMLCollection, dataset, or Map lookups per frame.
     const rows = this.cardRows
     for (let i = 0; i < rows.length; i++) {
@@ -583,12 +594,31 @@ export class Inspector {
     this.lastColorBody = ''; this.lastColorAccent = ''
     this.lastVehicleCurrent = ''; this.lastVehiclePending = undefined; this.lastVehicleNote = undefined; this.lastPlayerName = undefined
     this.rows.clear(); this.presetSyncs.length = 0; this.editing = null; this.settle()
+    this.gravityQuick?.element.remove()
+    this.gravityQuick = undefined
     const cards = this.element.querySelector('.wi-cards')!; cards.replaceChildren()
     for (const section of this.tree) {
       // A card built elsewhere with this id (Settings is PerformancePanel's) takes the
       // registry's sections into its .wi-registry slot instead of a card of their own.
       const extra = this.extras.get(section.id)
-      if (extra) { if (section.aliases) extra.card.dataset.aliases = section.aliases; const slot = extra.card.querySelector('.wi-registry') ?? extra.card.querySelector(':scope > .wi-body'); slot?.querySelector(':scope > .wi-parts')?.remove(); const parts = document.createElement('div'); parts.className = 'wi-parts'; this.fillParts(section, parts); if (section.id === 'performance') parts.querySelector(':scope > .wi-blurb')?.insertAdjacentHTML('afterend', SETTINGS_ACTIONS); slot?.append(parts); continue }
+      if (extra) {
+        if (section.aliases) extra.card.dataset.aliases = section.aliases
+        const body = extra.card.querySelector(':scope > .wi-body')
+        const slot = extra.card.querySelector('.wi-registry') ?? body
+        slot?.querySelector(':scope > .wi-parts')?.remove()
+        const parts = document.createElement('div')
+        parts.className = 'wi-parts'
+        this.fillParts(section, parts)
+        if (section.id === 'performance') {
+          parts.querySelector(':scope > .wi-blurb')?.insertAdjacentHTML('afterend', SETTINGS_ACTIONS)
+          if (body) {
+            this.gravityQuick = gravityPresets(true)
+            body.prepend(this.gravityQuick.element)
+          }
+        }
+        slot?.append(parts)
+        continue
+      }
       const card = document.createElement('section'); card.className = 'wi-card wi-glass'; card.dataset.section = section.id
       if (section.aliases) card.dataset.aliases = section.aliases
       const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
@@ -1216,8 +1246,17 @@ export class Inspector {
       row.append(label, input, number)
       format = shown
       if (ranged) { track = input; notch = value => fraction(def, value) }
-      sync = value => { if (document.activeElement !== input) input.value = String(toShown(value)); display(shown(value)) }
+      sync = value => {
+        if (def.id === worldGravity.def.id || document.activeElement !== input) input.value = String(toShown(value))
+        display(shown(value))
+      }
       if (percent) number.dataset.percent = ''
+    }
+    if (def.id === worldGravity.def.id) {
+      const presets = gravityPresets()
+      row.append(presets.element)
+      const syncSlider = sync
+      sync = value => { syncSlider(value); presets.sync(value) }
     }
     // Back to default: one control for every row (resetControl.ts), in a slot the row always
     // keeps, so a value changing never moves anything. Its target is the true default
