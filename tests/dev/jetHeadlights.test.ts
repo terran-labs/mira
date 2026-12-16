@@ -2,6 +2,8 @@ import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { NextJet } from '../../src/vehicles/jetgen/NextJet'
 import { SHIPPED_JET, MK2_EYE } from '../../src/vehicles/jetgen/shipped'
+import { cutBay } from '../../src/dev/vehicleLab/headlights/aperture'
+import { mergeStatic } from '../../src/vehicles/skins/mergeStatic'
 import { bays, fitOptics, type Scheme } from '../../src/dev/vehicleLab/headlights/optics'
 import { beamsFrom } from '../../src/dev/vehicleLab/headlights/illumination'
 import { selectionFromSearch, selectionToSearch } from '../../src/dev/vehicleLab/tree'
@@ -73,16 +75,18 @@ describe('Hexring headlight studies', () => {
     const originalOpaque = opaque.map(mesh => mesh.geometry)
     const panel = meshes.find(mesh => mesh.name === 'jet-panel')!
     const stockPanel = panel.geometry
+    const stockAttributes = Object.keys(stockPanel.attributes).sort()
+    expect(stockAttributes).toEqual(expect.arrayContaining(['position', 'normal', 'uv']))
     const optics = fitOptics(jet.object, scheme)
     try {
       opaque.forEach((mesh, i) => expect(mesh.geometry).toBe(originalOpaque[i]))
       expect(panel.geometry).not.toBe(stockPanel)
-      const surfaceId = panel.geometry.getAttribute('surfaceId')
-      expect(surfaceId.count).toBe(panel.geometry.getAttribute('position').count)
-      const originalSurfaceId = stockPanel.getAttribute('surfaceId')
-      for (let i = 0; i < surfaceId.count; i++) {
-        // On the showroom panel, both retained and clipped vertices use the original palette slot.
-        expect(surfaceId.getX(i)).toBe(originalSurfaceId.getX(0))
+      expect(Object.keys(panel.geometry.attributes).sort()).toEqual(stockAttributes)
+      for (const name of stockAttributes) {
+        const source = stockPanel.getAttribute(name)
+        const cut = panel.geometry.getAttribute(name)
+        expect(cut.count, name).toBe(panel.geometry.getAttribute('position').count)
+        expect(cut.array.slice(0, source.array.length), name).toEqual(source.array)
       }
       const covers = optics.hardware.children.filter((object): object is T.Mesh => object instanceof T.Mesh && object.name === 'Flush aero glass')
       expect(covers).toHaveLength(windowsPerWing * 2)
@@ -115,6 +119,40 @@ describe('Hexring headlight studies', () => {
     } finally {
       optics.dispose()
       jet.dispose()
+    }
+  })
+
+  it('retains both real showroom palette slots when clipping a packed panel', () => {
+    const root = new T.Group()
+    const upper = new T.Mesh(new T.PlaneGeometry(0.2, 0.08), new T.MeshStandardMaterial({ color: 0xd6e0e6 }))
+    const lower = new T.Mesh(new T.PlaneGeometry(0.2, 0.08), new T.MeshStandardMaterial({ color: 0x252b31 }))
+    upper.position.set(0.2, 0.05, -0.3)
+    lower.position.set(0.2, -0.05, -0.3)
+    root.add(upper, lower)
+    mergeStatic(root)
+    const panel = root.children[0] as T.Mesh<T.BufferGeometry, T.Material>
+    const originalIds = panel.geometry.getAttribute('surfaceId')
+    expect(new Set(originalIds.array)).toEqual(new Set([0, 1]))
+    const { glass } = cutBay([panel], {
+      x: 0.2, y: 0, width: 0.055, height: 0.065, slope: 0, exponent: 2, back: 0, recess: 0.05,
+    }, 1)
+    try {
+      const pos = panel.geometry.getAttribute('position')
+      const ids = panel.geometry.getAttribute('surfaceId')
+      expect(glass.getAttribute('position').count).toBeGreaterThan(0)
+      expect(ids.count).toBe(pos.count)
+      expect(ids.array.slice(0, originalIds.count)).toEqual(originalIds.array)
+      expect(ids.count).toBeGreaterThan(originalIds.count)
+      const clippedIds = new Set<number>()
+      for (let i = originalIds.count; i < ids.count; i++) {
+        expect(ids.getX(i)).toBe(pos.getY(i) > 0 ? 0 : 1)
+        clippedIds.add(ids.getX(i))
+      }
+      expect(clippedIds).toEqual(new Set([0, 1]))
+    } finally {
+      glass.dispose()
+      panel.geometry.dispose()
+      panel.material.dispose()
     }
   })
 
