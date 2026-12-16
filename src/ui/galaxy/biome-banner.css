@@ -13,6 +13,31 @@
 }
 .mira-shell .biome-pane.planet-card.is-retiring:not([hidden]) { z-index: 8; }
 
+@property --biome-hologram-position {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 0%;
+}
+
+.biome-pane.is-hologram-revealing {
+  mask-image: var(--biome-hologram-mask);
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-size: 100% 300%;
+  mask-position: 50% var(--biome-hologram-position);
+}
+
+.biome-hologram-seam { display: none; }
+.biome-pane.is-hologram-revealing > .biome-hologram-seam {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--biome-hologram-light) 50% var(--biome-hologram-position) / 100% 300% no-repeat;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
 .biome-pane-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
