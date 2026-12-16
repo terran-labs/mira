@@ -2,6 +2,8 @@ import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, type CreatedPublicWorld } from '../shared/publicRooms'
+import { PUBLIC_SEARCH_BODY_MAX, publicSearchQuery } from '../shared/publicSearch'
+import { allowPublicSearch, publicSearchResponse, readSearchQuery } from './publicSearch'
 import { legalPage } from './legalPages'
 /**
  * Cloudflare Worker: serves the built client from `dist/` and routes `/ws?room=<name>` to one
@@ -268,8 +270,17 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return registry.fetch(new Request('https://registry/public-worlds', { method: 'POST', body: proposal }))
   }
   if (url.pathname === '/public-rooms') {
-    if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: { allow: 'GET' } })
-    return env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID)).fetch(new Request(`https://registry/public-rooms${url.search}`))
+    const registry = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+    if (req.method === 'GET') return registry.fetch(new Request(`https://registry/public-rooms${url.search}`))
+    if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })
+    const origin = req.headers.get('Origin')
+    if (origin && origin !== url.origin) return new Response(null, { status: 403 })
+    if (!allowPublicSearch(req.headers.get('x-mira-search-key'))) return new Response(null, { status: 429 })
+    const query = readSearchQuery(await readCapped(req.body, PUBLIC_SEARCH_BODY_MAX).catch(() => null))
+    if (query === null) return new Response(null, { status: 400 })
+    return registry.fetch(new Request('https://registry/public-rooms', {
+      method: 'POST', body: JSON.stringify({ query }), signal: req.signal,
+    }))
   }
   // How many people are playing, in total: counts only. Read before a release.
   if (url.pathname === '/status' || url.pathname === '/presence') {
@@ -932,6 +943,26 @@ export class RoomDO {
       return Response.json({ code: result }, { status: result === 'capacity' ? 503 : result === 'invalid-proposal' ? 400 : 409, headers })
     }
     if (path === '/public-rooms') {
+      if (req.method === 'POST') {
+        const query = readSearchQuery(await readCapped(req.body, PUBLIC_SEARCH_BODY_MAX).catch(() => null))
+        if (query === null) return new Response(null, { status: 400 })
+        const now = Date.now()
+        const rooms = registry.publicPlayerCandidates(query, now, MAX_ROOM_PLAYERS)
+        const players = await Promise.all(rooms.map(async room => {
+          try {
+            const signal = AbortSignal.any([req.signal, AbortSignal.timeout(1500)])
+            signal.throwIfAborted()
+            const response = await this.env.ROOMS.get(this.env.ROOMS.idFromName(room)).fetch(new Request('https://search/public-search-match', {
+              method: 'POST', signal, body: JSON.stringify({ query, room }),
+            }))
+            if (!response.ok || signal.aborted) return []
+            const names: unknown = await response.json()
+            return signal.aborted ? [] : registry.publicPlayerHits(room, query, names, Date.now(), MAX_ROOM_PLAYERS)
+          } catch { return [] }
+        }))
+        req.signal.throwIfAborted()
+        return publicSearchResponse(registry.searchPublicWorlds(query, Date.now(), MAX_ROOM_PLAYERS), players.flat())
+      }
       const result = registry.publicDirectory(new URL(req.url).searchParams, Date.now(), MAX_ROOM_PLAYERS)
       if (result === 'expired') return new Response('public room ranking expired', { status: 409, headers: { 'cache-control': 'no-store' } })
       if (!result) return new Response('invalid public room query', { status: 400 })
@@ -963,13 +994,14 @@ export class RoomDO {
       return new Response(JSON.stringify({ on: await this.overflowReady }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
     }
     if (path === '/report' && req.method === 'POST') {
-      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown; seed?: unknown; nameSeed?: unknown; populationKeys?: unknown } | null
+      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown; seed?: unknown; nameSeed?: unknown; populationKeys?: unknown; searchPrefixes?: unknown } | null
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
         const now = Date.now()
         const held = typeof body.held === 'number' ? body.held : 0
         const worlds = createdPublicRoom(body.room) ? await this.publicWorlds(registry) : null
         if (worlds && !worlds.canReport(body.room, body.players, held, now)) return new Response(null, { status: 204 })
         const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held, body.seed, body.nameSeed)
+        registry.reportPublicSearch(body.room, body.searchPrefixes, now, MAX_ROOM_PLAYERS)
         const entry = registry.entry(body.room)
         this.noteChannel(body.room, body.players, body.channel)
         this.presenceSnapshot(registry)
@@ -991,6 +1023,17 @@ export class RoomDO {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const path = url.pathname
+    if (path === '/public-search-match') {
+      // Binding-only request; never adopt sockets or start a room for a lookup.
+      const room = this.room
+      if (req.method !== 'POST' || url.hostname !== 'search' || !room) return new Response(null, { status: 404 })
+      const match = await req.json().catch(() => null) as { query?: unknown; room?: unknown } | null
+      const query = publicSearchQuery(match?.query)
+      if (query === null || !match || match.room !== room.name || this.room !== room || req.signal.aborted) {
+        return new Response(null, { status: 404 })
+      }
+      return Response.json(room.matchPublicSearch(query), { headers: { 'cache-control': 'no-store' } })
+    }
     if (path === '/preview') {
       // Reading identity must not connect a player or bring an empty room into play.
       const saved = this.room?.snapshot() ?? this.snapshot
