@@ -47,20 +47,23 @@ describe('Map passage plans', () => {
 })
 
 describe('Map cave access', () => {
-  const switches = [mapCutaway, mapLandmarks.grotto, mapLandmarks.cavern, mapSanctums, roomLandmarks]
+  const switches = [mapCutaway, mapLandmarks.grotto, mapSanctums, roomLandmarks]
   const previous = switches.map(p => p.value)
   const room = { connected: true, id: 1, players: new Map<number, { role?: string }>() }
   const mapSanctum = vi.fn(() => ({ x: 0, z: 0 }))
   const terrain = {
-    size: 1000, landmarks: () => [{ feature: 'grotto', passage: bore }], mapSanctum,
+    size: 1000, landmarks: () => [{ feature: 'grotto', passage: { ...bore, chamberLong: 16, chamberWide: 12, chamberHeight: 9 } }], mapSanctum,
   } as unknown as Terrain
-  const fill = vi.fn()
-  const ctx = new Proxy({ fill }, { get: (target, key) => key === 'fill' ? target.fill : () => {} }) as unknown as CanvasRenderingContext2D
+  const fills: unknown[] = []
+  const ctx = new Proxy({
+    fillStyle: '',
+    fill() { fills.push(this.fillStyle) },
+  }, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) }) as unknown as CanvasRenderingContext2D
   let layer: MapCutaways
   const draw = () => {
-    fill.mockClear()
+    fills.length = 0
     layer.draw(ctx, 0, 0, terrain.size, 0, 320, .77)
-    return fill.mock.calls.length
+    return fills.slice()
   }
 
   beforeEach(() => {
@@ -78,36 +81,44 @@ describe('Map cave access', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows passages before discovery, independently of entrances, respecting kind and room visibility', () => {
-    params.set(mapLandmarks.cavern.def.id, false)
-    expect(draw()).toBeGreaterThan(0)
+  it('shows passages before discovery, respecting kind and room visibility', () => {
+    expect(draw().length).toBeGreaterThan(0)
     params.set(mapLandmarks.grotto.def.id, false)
-    expect(draw()).toBe(0)
+    expect(draw()).toEqual([])
     params.set(mapLandmarks.grotto.def.id, true)
     params.set(roomLandmarks.def.id, false)
-    expect(draw()).toBe(0)
+    expect(draw()).toEqual([])
   })
 
   it('never grants a sanctum from saved preferences, another player, or a stale creator role', () => {
-    params.set(mapCutaway.def.id, false)
+    params.set(mapSanctums.def.id, false)
+    const plain = draw()
+    expect(plain.length).toBeGreaterThan(0)
+    params.set(mapSanctums.def.id, true)
     room.players.set(2, { role: 'creator' })
     layer.refreshAccess(terrain)
     expect(mapSanctums.def.hidden).toBe(true)
     expect(mapSanctum).not.toHaveBeenCalled()
-    expect(draw()).toBe(0)
+    expect(draw()).toEqual(plain)
     room.players.set(room.id, { role: 'creator' })
     layer.refreshAccess(terrain)
     expect(mapSanctums.def.hidden).toBe(false)
-    expect(draw()).toBeGreaterThan(0)
+    expect(draw()).not.toEqual(plain)
+    params.set(mapCutaway.def.id, false)
+    expect(draw()).toEqual([])
+    params.set(mapCutaway.def.id, true)
+    params.set(mapLandmarks.grotto.def.id, false)
+    expect(draw()).toEqual([])
+    params.set(mapLandmarks.grotto.def.id, true)
     params.set(mapSanctums.def.id, false)
-    expect(draw()).toBe(0)
+    expect(draw()).toEqual(plain)
     params.set(mapSanctums.def.id, true)
     room.connected = false
     expect(mapSanctums.def.hidden).toBe(true)
-    expect(draw()).toBe(0)
+    expect(draw()).toEqual(plain)
     room.connected = true
     room.players.delete(room.id)
     expect(mapSanctums.def.hidden).toBe(true)
-    expect(draw()).toBe(0)
+    expect(draw()).toEqual(plain)
   })
 })

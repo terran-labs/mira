@@ -107,7 +107,7 @@ function paint(ctx: CanvasRenderingContext2D, item: ReturnType<typeof makeCutawa
 
 export class MapCutaways {
   private items: ReturnType<typeof makeCutaway>[] = []
-  private sanctums: Point[] = []
+  private readonly sanctums = new Set<ReturnType<typeof makeCutaway>>()
   private pixels = 0
   private source?: readonly TerrainLandmark[]
 
@@ -126,37 +126,36 @@ export class MapCutaways {
   }
 
   refreshAccess(terrain: Terrain): void {
-    this.sanctums.length = 0
+    this.sanctums.clear()
     if (!confirmedMapAdmin() || !terrain.mapSanctum) return
-    for (const { cave, feature } of this.items) {
+    for (const item of this.items) {
+      const { cave, feature } = item
       if ((feature !== 'sea' && feature !== 'grotto') || !('tunnelHalf' in cave)) continue
-      const spot = terrain.mapSanctum(cave)
-      if (spot) this.sanctums.push(spot)
+      if (terrain.mapSanctum(cave)) this.sanctums.add(item)
     }
   }
 
   draw(ctx: CanvasRenderingContext2D, cx: number, cz: number, size: number, turn: number, units: number, rim: number): void {
-    if (!this.items.length || (!roomLandmarks.value && !hasCreatorAccess())) return
-    const secrets = mapSanctums.value && this.sanctums.length && confirmedMapAdmin()
-    if (!mapCutaway.value && !secrets) return
+    if (!mapCutaway.value || !this.items.length || (!roomLandmarks.value && !hasCreatorAccess())) return
+    const secrets = mapSanctums.value && this.sanctums.size && confirmedMapAdmin()
     const pixels = this.pixels, scale = pixels / size, radius = pixels * rim * .5
     ctx.save()
     ctx.rotate(turn)
     ctx.scale(units / pixels, units / pixels)
     ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.clip()
-    if (mapCutaway.value) for (const item of this.items) {
+    for (const item of this.items) {
       if (!mapLandmarks[item.feature].value) continue
       // Wrap around the midpoint so a remote mouth cannot pull a visible exit across the seam.
       const x = wrapDelta(cx, item.cave.x + item.midX / scale, size) * scale - item.midX
       const z = wrapDelta(cz, item.cave.z + item.midZ / scale, size) * scale - item.midZ
-      ctx.save(); ctx.translate(x, z); paint(ctx, item); ctx.restore()
-    }
-    if (secrets) for (const p of this.sanctums) {
-      const x = wrapDelta(cx, p.x, size) * scale, z = wrapDelta(cz, p.z, size) * scale
-      ctx.beginPath()
-      ctx.moveTo(x, z - 2.4); ctx.lineTo(x + 1.9, z); ctx.lineTo(x, z + 2.4); ctx.lineTo(x - 1.9, z); ctx.closePath()
-      ctx.strokeStyle = '#382940'; ctx.lineWidth = 1.5; ctx.stroke()
-      ctx.fillStyle = '#ffe4a5'; ctx.fill()
+      ctx.save()
+      ctx.translate(x, z)
+      paint(ctx, item)
+      if (secrets && this.sanctums.has(item)) {
+        ctx.fillStyle = 'rgba(255, 202, 114, .6)'
+        ctx.fill(item.rooms)
+      }
+      ctx.restore()
     }
     ctx.restore()
   }
