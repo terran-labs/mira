@@ -2577,7 +2577,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (glacial) {
-        out.mulAssign(glacial.rockTint)
+        out.mulAssign(glacial.rockTint).mulAssign(glacial.rockBalance)
         out.assign(mix(out, glacial.iceColour, glacial.ice))
         if (shadeCover) out.assign(shadeCover(p, out))
       }
@@ -2776,7 +2776,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const curSnow = withSnow ? base.snow : float(0)
     const grainMix: GroundNode = curCloseGrain.y
     const glacial = curGlacial
-    const withIce = (r: GroundNode) => glacial ? mix(r, glacial.iceRoughness, glacial.ice) : r
+    const withGlacial = (r: GroundNode) => glacial
+      ? mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice)
+      : r
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
@@ -2790,7 +2792,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         ? max(float(0.78), float(0.97).sub(cliff.mul(0.1)))
         : max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16)))
       const basePlain = withKalraith ? plain.sub(gloss).sub(curKalraithObs.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
-      return steadyHighlight(withIce(wetted(basePlain)), shadedNormal)
+      return steadyHighlight(withGlacial(wetted(basePlain)), shadedNormal)
     }
     const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
     const roughPair = (Fn((_: unknown[], builder: GroundNode) => {
@@ -2879,7 +2881,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return r
       })()
     }
-    if (!withGeo) return steadyHighlight(withIce(wetted(applyMarsRoughness(shipped))), shadedNormal, glintNode)
+    if (!withGeo) return steadyHighlight(withGlacial(wetted(applyMarsRoughness(shipped))), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn((_: unknown[], builder: GroundNode) => {
       const out = float(shipped).toVar()
@@ -2912,7 +2914,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(withIce(wetted(applyMarsRoughness(withGeology))), shadedNormal, glintNode)
+    return steadyHighlight(withGlacial(wetted(applyMarsRoughness(withGeology))), shadedNormal, glintNode)
   }
 
   const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack, isLeanMobile = leanMobile) => {
@@ -3149,7 +3151,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
         : null
       curGlacial = naturalLand
-        ? glacialSurface(p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p), sunDir, naturalLand, leanMobile)
+        ? glacialSurface(
+          p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p),
+          sunDir, naturalLand, vec2(mid, fine), leanMobile,
+        )
         : null
       curVein = biomeSeam ? makeVein(curRoadPad.paved) : float(0)
       const curSnowNode = biomeSnow ? base.snow : null
