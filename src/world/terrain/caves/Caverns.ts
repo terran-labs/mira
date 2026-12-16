@@ -834,7 +834,10 @@ export class Caverns implements System {
       yield entry.far.rock
     }
     // The cave finds' one pipeline, compiled under cover before any cave's near detail builds (#724).
-    if (this.entries.some(e => e.placement.hasCrystals)) yield this.findWarmMesh()
+    // Judged from the world's planned caves, not the entries built so far: with far volumes
+    // deferred only the cave nearest spawn has an entry here, and when it held no crystals the
+    // finds' material was built in play at the first cave that did (#724, phone probe on v26.12.1510).
+    if ((this.sampler.data.caverns ?? []).some(c => c.hasCrystals)) yield this.findWarmMesh()
   }
 
   private findWarm: THREE.Mesh | null = null
@@ -847,6 +850,8 @@ export class Caverns implements System {
       g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3))
       g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9).fill(0.5), 3))
       g.setAttribute('findAttr', new THREE.BufferAttribute(new Float32Array(12), 4))
+      // Indexed like the real finds' geometry, so the warmed pipeline is the one they draw with.
+      g.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 1, 2]), 1))
       this.findWarm = new THREE.Mesh(g, this.findMat)
       this.findWarm.name = 'cave-finds-warm'
     }
