@@ -174,7 +174,7 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
 }
 
 /** Leave room for a label below the last globe before reusing an open card's fit. */
-export function reducedPortraitSwitchTop(drawnTop: number, sceneBottom: number, bannerTop: number): number {
+export function portraitBannerFitTop(drawnTop: number, sceneBottom: number, bannerTop: number): number {
   return sceneBottom + 16 <= bannerTop ? drawnTop : bannerTop
 }
 
@@ -2373,8 +2373,7 @@ export class Galaxy {
       this.abort.signal.addEventListener('abort', subscribeMotionStudy(() => { this.wake = 2 }), { once: true })
     }
     this.reduced.addEventListener('change', () => {
-      this.reducedPortraitSwitchFit = undefined
-      this.drawnPortraitFit = undefined
+      this.portraitBannerFit = undefined
       this.wake = 2
     }, { signal: this.abort.signal })
     addEventListener('keydown', event => this.key(event), { signal: this.abort.signal })
@@ -2392,10 +2391,7 @@ export class Galaxy {
       const changed = w !== this.hostWidth || h !== this.hostHeight
       const rotated = this.hostWidth > 1 && this.hostHeight > 1 &&
         (this.hostWidth > this.hostHeight) !== (w > h)
-      if (changed) {
-        this.reducedPortraitSwitchFit = undefined
-        this.drawnPortraitFit = undefined
-      }
+      if (changed) this.portraitBannerFit = undefined
       this.hostWidth = w
       this.hostHeight = h
       const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
@@ -3281,17 +3277,17 @@ export class Galaxy {
         ? this.detailsPan(fitted, places, view, detailsTop, fitTop, compression, compactLandscape) : undefined
       return { fitted, compression, details }
     }
-    const switchingFit = this.reducedPortraitSwitchFit
-    const reuseFit = switchingFit && this.reduced.matches && !snapBannerFit && fitBanner && !compactLandscape &&
-      switchingFit.width === this.hostWidth && switchingFit.height === this.hostHeight && bannerTop !== undefined
-    let appliedTop = reuseFit ? switchingFit.top : bannerTop
+    const fitPortraitCard = fitBanner && !compactLandscape && this.selectedBiome !== undefined
+    const heldFit = this.portraitBannerFit
+    const reuseFit = heldFit && fitPortraitCard && !snapBannerFit && bannerTop !== undefined
+    let appliedTop = reuseFit ? heldFit.targetTop : bannerTop
     let fit = fitAt(appliedTop)
-    // Directory loading can briefly grow the new card. Keep the open framing only while
-    // the measured card still leaves room below the scene in that framing.
+    // Keep the first open target through directory loading and recipe switches. Re-evaluate
+    // clearance with the current pose and the real panel edge before drawing it again.
     if (reuseFit && fit.details) {
-      const switchTop = reducedPortraitSwitchTop(switchingFit.top, fit.details.bottom, bannerTop)
-      if (switchTop !== appliedTop) {
-        appliedTop = switchTop
+      const safeTop = portraitBannerFitTop(heldFit.targetTop, fit.details.bottom, bannerTop)
+      if (safeTop !== appliedTop) {
+        appliedTop = safeTop
         fit = fitAt(appliedTop)
       }
     }
@@ -3650,8 +3646,8 @@ export class Galaxy {
       return { id: worlds[i].id, x: cx + dot(d, view.right) * invZTan, y: cy - dot(d, view.up) * invZTan, radius: place.radius * invZTan, visible: z > 0 && (i < nPlaces ? arrival[i] : 1) >= 0.3, labelled: reveal.labels[lanes[i]] ?? true, depth: z }
     })
     this.screen = projected
-    this.drawnPortraitFit = this.reduced.matches && fitBanner && !compactLandscape && appliedTop !== undefined
-      ? { width, height, top: appliedTop } : undefined
+    this.portraitBannerFit = fitPortraitCard && appliedTop !== undefined
+      ? { targetTop: reuseFit ? heldFit.targetTop : appliedTop, appliedTop } : undefined
     this.screenDetailsPan = this.detailsPanShown
     // The sun's bright core, which labels keep clear of.
     const toSun = sub([0, 0, 0], view.eye), sunZ = Math.max(dot(toSun, view.forward), 0.001)
@@ -3818,8 +3814,7 @@ export class Galaxy {
   private landscapeLens = 0
   private detailsPanShown = 0
   private screenDetailsPan = 0
-  private drawnPortraitFit?: { width: number; height: number; top: number }
-  private reducedPortraitSwitchFit?: Galaxy['drawnPortraitFit']
+  private portraitBannerFit?: { targetTop: number; appliedTop: number }
   private detailsPan(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
     bannerTop: number, top: number, compression: number, sideRail: boolean,
   ): { pan: number; bottom: number } {
@@ -4233,7 +4228,8 @@ export class Galaxy {
   private selectedBiome: string | undefined
   selectBiome(id: string | undefined): void {
     if (id === this.selectedBiome) return
-    this.reducedPortraitSwitchFit = id !== undefined && this.selectedBiome !== undefined ? this.drawnPortraitFit : undefined
+    if (id === undefined || this.selectedBiome === undefined) this.portraitBannerFit = undefined
+    else if (this.portraitBannerFit) this.portraitBannerFit.targetTop = this.portraitBannerFit.appliedTop
     this.selectedBiome = id
     this.wake = 2
   }
