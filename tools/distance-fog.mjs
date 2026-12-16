@@ -199,4 +199,3 @@ try {
   await writeFile(resolve(directory, [profile, backend, tier, 'report.json'].join('-')), JSON.stringify(report, null, 2))
 }
 if (report.runs.some(run => run.errors.length)) process.exitCode = 1
-
