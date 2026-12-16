@@ -375,6 +375,22 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
         choices.push(...build(edge.filter(y => Math.abs(y - middleY) <= size.height).map((y, i) => [outward, y, i ? 'streak-below' : 'streak-above'] as const)))
       }
     }
+    if (content === 'name' && !moon && width <= 650 && height > width) {
+      // On a narrow portrait screen a neighbor can cover an anchor's far edge while
+      // the space along the same limb is clear. Try a one-line slide with the same hit box.
+      const slide = nameHeight
+      const aboveY = anchors[1][1]
+      choices.push(...build([
+        [place.x - slide, belowY, 'below-shift-left'],
+        [place.x + slide, belowY, 'below-shift-right'],
+        [place.x - slide, aboveY, 'above-shift-left'],
+        [place.x + slide, aboveY, 'above-shift-right'],
+        [place.x - side, middleY - slide, 'left-shift-up'],
+        [place.x - side, middleY + slide, 'left-shift-down'],
+        [place.x + side, middleY - slide, 'right-shift-up'],
+        [place.x + side, middleY + slide, 'right-shift-down'],
+      ]))
+    }
     for (const { solarGap, ...choice } of choices) {
       const { box } = choice
       if (moon && solarGap <= 0) continue

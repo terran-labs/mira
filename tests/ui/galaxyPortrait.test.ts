@@ -2,6 +2,7 @@ import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '..
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
 import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
+import { captionLayout, captionOptions, discClearance } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -65,6 +66,23 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const top = Math.min(...galaxy['projectLine'](placed, view, 0.5, 8).map(point => point[1]))
     const bottom = Math.max(...galaxy['projectLine'](placed, view, -0.5, 8).map(point => point[1]))
     expect((top + bottom) / 2).toBeCloseTo(goal, 2)
+  })
+
+  it('keeps a reachable Desert name beside the globe when neighboring discs block its usual anchors', () => {
+    const desert = { id: 'desert', x: 118.148, y: 419.473, radius: 10.661, depth: 20, visible: true }
+    // Only Desert's bounds were logged by the browser. These neighbors model the narrow
+    // opening beside its lower limb without pretending to reproduce the missing frame.
+    const neighbors = [[70, 432, 12], [154, 435, 13], [118, 392, 7], [81, 394, 8], [154, 392, 8]]
+      .map(([x, y, radius], i) => ({ id: String(i), x, y, radius, depth: 19, visible: true }))
+    for (const neighbor of neighbors) {
+      expect(Math.hypot(neighbor.x - desert.x, neighbor.y - desert.y)).toBeGreaterThan(neighbor.radius + desert.radius)
+    }
+    const options = captionOptions(desert, {
+      scale: 1, name: { width: 30, height: 12 }, biome: { width: 30, height: 12 },
+    }, { width: 390, height: 844, blockers: [] }, [desert, ...neighbors])
+    const caption = captionLayout([{ id: desert.id, options, priority: 0 }]).get(desert.id)
+    expect(caption).toMatchObject({ anchor: 'below-shift-left', content: 'name' })
+    for (const disc of [desert, ...neighbors]) expect(discClearance(caption!.box, disc)).toBeGreaterThan(1)
   })
 
   it('restores the subtle original orbital trace opacity', () => {
