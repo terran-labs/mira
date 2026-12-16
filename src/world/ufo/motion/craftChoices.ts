@@ -12,7 +12,6 @@ export const CRAFT_CHOICES = {
   saucer: { classId: 'saucer', form: 'domed', scale: 18, style: 'pearl-liquid-metal', label: 'Saucer, domed (18 m)' },
   lens: { classId: 'lens', form: 'gimbal', scale: 20, style: 'pearl-liquid-metal', label: 'Lens with halo, the Gimbal shape (20 m)' },
   capsule: { classId: 'capsule', form: 'tic-tac', scale: 12, style: 'pearl-liquid-metal', label: 'Capsule, the Tic Tac (12 m)' },
-  'cube-sphere': { classId: 'cube-sphere', form: 'cube-sphere', scale: 8, style: 'obsidian-mirror', label: 'Cube in a sphere (8 m)' },
   jellyfish: { classId: 'jellyfish', form: 'bell', scale: 14, style: 'veiled-glass', label: 'Jellyfish (14 m)' },
   triangle: { classId: 'triangle', form: 'black-triangle', scale: 60, style: 'obsidian-mirror', label: 'Black triangle (60 m)' },
   pyramid: { classId: 'pyramid', form: 'square', scale: 60, style: 'weathered-stone', label: 'Pyramid (60 m)' },
