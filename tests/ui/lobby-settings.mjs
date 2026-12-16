@@ -9,6 +9,7 @@ import { chromium, webkit, devices } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { openInTurn } from './lib/card-stack.mjs'
+import { waitForLobby } from './lib/lobbyReady.mjs'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5173/'
 const out = 'tests/ui/artifacts/lobby-settings'
@@ -24,7 +25,8 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     const page = await browser.newPage(IPAD[mode] ?? (mode === 'landscape' ? { ...devices['iPhone 14 landscape'], viewport: { width: 844, height: 390 } } : touch ? devices['iPhone 14'] : { viewport: { width: 1440, height: 900 } }))
     const errors = []; page.on('pageerror', (e) => errors.push(e.message))
     await page.goto(`${base}?tap=0&intro=0&room=lobby-settings-${mode}-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
+    // The lobby runs no world simulation before entry (lib/lobbyReady.mjs): wait for the lobby.
+    await waitForLobby(page)
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     await page.waitForTimeout(2000)
     await page.evaluate(async () => {
@@ -339,8 +341,10 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       await muteBtn.focus(); assert.ok(await muteBtn.evaluate((el) => el === document.activeElement), 'desktop: mute is focusable')
       await page.screenshot({ path: `${out}/${mode}-lobby-muted.png` })
       await page.reload()
+      // Muted before the lobby can make a sound: read as soon as the settings exist.
       await page.waitForFunction(() => window.mira?.params, null, { timeout: 120000 })
       assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), true, 'desktop: a reload starts muted')
+      await waitForLobby(page)
       await page.locator('.lobby-gear-dock .lobby-mute').waitFor({ state: 'visible', timeout: 120000 })
       assert.equal(await page.locator('.lobby-gear-dock .lobby-mute').getAttribute('aria-label'), 'Unmute sound', 'desktop: and says so')
       await page.locator('.lobby-gear-dock .lobby-mute').click()
