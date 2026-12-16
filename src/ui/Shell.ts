@@ -29,7 +29,6 @@ import { PerformancePanel } from './PerformancePanel'
 import type { PauseControl } from './pauseControl'
 import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
-import { chatLink } from './chat/chatLink'
 import { speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
 import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
@@ -941,13 +940,6 @@ export class Shell implements System {
     noticeStack.prepend(this.raceHud.element)
     // Touch has no cursor to capture, so one control switches between driving and the panels.
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
-    const panelLabel = toggle.querySelector<HTMLElement>('.nav-label')!
-    const showUnread = (count: number) => {
-      panelLabel.textContent = count ? `Controls · ${count > 99 ? '99+' : formatInt(count)}` : 'Controls'
-      toggle.setAttribute('aria-label', count ? `Open the controls, ${formatInt(count)} unread chat messages` : 'Open the controls')
-    }
-    showUnread(chatLink.unread)
-    signal.addEventListener('abort', chatLink.subscribe(showUnread), { once: true })
     toggle.addEventListener('click', () => { this.touchPanels = !this.touchPanels; this.syncPanels() }, { signal })
     command.querySelector('.rail-pause')!.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
     const pauseVeil = this.element.querySelector<HTMLElement>('.pause-veil')!
