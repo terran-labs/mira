@@ -13,7 +13,7 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -44,7 +44,9 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
-import { daylightAt } from '../sky/terminatorNodes'
+import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
+import { caveInside, caveMinimumRadiance } from './caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from './caves/skyAccessParams'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
@@ -2661,6 +2663,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
   let curKerbMarkerEmissive: GroundNode = vec3(0)
+  const caveGroundMinimum: GroundNode = Fn(() => {
+    const out = vec3(0).toVar()
+    const within = caveInside(caveAccessAt(positionWorld)).toVar()
+    If(within.greaterThan(0.001), () => {
+      const facing = normalView.dot(positionViewDirection).clamp(0, 1)
+      out.assign(caveMinimumRadiance.mul(facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).mul(within)))
+    })
+    return out
+  })()
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
@@ -2684,6 +2695,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       em = em.add(color(KALRAITH_OBSIDIAN_COLORS.seamGlow).mul(kalraithVein).mul(0.52))
     }
     if (withSnow) em = em.add(vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45).mul(curSnowShadowAmt))
+    // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
+    // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
+    // ground's colour, and nothing in open air.
+    em = em.add(caveGroundMinimum)
     return em
   }
 

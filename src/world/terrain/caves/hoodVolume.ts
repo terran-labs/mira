@@ -97,6 +97,11 @@ function archHeight(c: SpringCavePlacement, lx: number, lz: number, lean: number
   return localCeilingLimit(c, lx, lz, base)
 }
 
+/** How far downstream of the mouth the hood's brow covers at `lx`; sky access (#715) reads it as the hood's opening. */
+export function springHoodBrowReach(c: SpringCavePlacement, lx: number, lean: number, style: SpringMouthStyle): number {
+  return browReach(c, lx, lean, style)
+}
+
 function browReach(c: SpringCavePlacement, lx: number, lean: number, style: SpringMouthStyle): number {
   const clampedX = Math.max(-c.halfWidth, Math.min(c.halfWidth, lx))
   const u = clampedX / Math.max(1, c.halfWidth)

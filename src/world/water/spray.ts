@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
+import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -786,7 +787,8 @@ export class Spray {
       oldFoam.dispose()
       if (!dropMesh.parent) this.scene.add(dropMesh, foamMesh)
     } else {
-      const light = sprayLight(), tint = waterTint()
+      // Spray inside a cave is lit only by the sky light that reaches it (#715).
+      const light = sprayLight().mul(caveSkyAccess(positionWorld)), tint = waterTint()
       dropMesh = new T.Mesh(d.g, dropletMaterial(light, tint, lava, octaves))
       foamMesh = new T.Mesh(f.g, foamMaterial(light, tint, lava, octaves))
       dropMesh.name = `${this.liquid}-spray`; foamMesh.name = `${this.liquid}-foam`

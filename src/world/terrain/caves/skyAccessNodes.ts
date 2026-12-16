@@ -1,0 +1,274 @@
+/**
+ * Sky access (#715, skyAccess.ts) in the shaders: one small texture holding every cavern's plan
+ * grid, and the few caverns nearest the camera as uniforms.
+ *
+ * The texture is two half floats a cell (passage distance, the hill's height over the cell), all
+ * of a world's grids packed in rows. It is built once when a world is built, under the entry
+ * cover, and swapped in by value: a texture node's value changing is a bind group change, never a
+ * shader or pipeline build. With no cavern near the camera the slot count is 0 and every lit pixel
+ * skips the whole lookup on a uniform branch; the same shader runs either way, on WebGPU and on
+ * WebGL 2 alike, because the count is a uniform value and not part of the shader's source.
+ *
+ * Cost per lit pixel near a cave, for each of the `ACCESS_SLOTS` slots in use: a plan transform
+ * and box test (about a dozen ALU) and, only inside that cave's box, one filtered texture read.
+ * Evaluated once per pixel and shared by the sky light, the sky reflection, the night key and the
+ * fog (terminatorNodes.ts caches it per shader build).
+ */
+import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping } from 'three/webgpu'
+import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
+import { wrapDelta } from '../../../../shared/wrap'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, type AccessGrid } from './skyAccessParams'
+import type { GridFrame } from './skyAccess'
+import { gridDistanceAt, skyAccess } from './skyAccessParams'
+
+type N = any // TSL node
+
+/** Caverns the shaders look at, nearest the camera first. Fixed: changing it would change every lit shader. */
+export const ACCESS_SLOTS = 3
+/** Atlas width in texels; rows grow as needed. */
+const ATLAS_WIDTH = 1024
+/** Empty texels between grids so filtering never reads a neighbour's cells. */
+const PAD = 1
+
+const blank = new DataTexture(new Uint16Array(2), 1, 1, RGFormat, HalfFloatType)
+blank.name = 'Cave sky access (none)'
+// The same sampling as the real texture: three picks a filtered read or a plain texel load from the
+// texture a shader is built with, so a nearest stand-in would build every lit shader with unfiltered
+// 1 m steps and a different binding than the real texture swapped in later.
+blank.magFilter = LinearFilter
+blank.minFilter = LinearFilter
+blank.generateMipmaps = false
+blank.needsUpdate = true
+const atlasNode: N = texture(blank)
+
+const slotA = Array.from({ length: ACCESS_SLOTS }, () => new Vector4())
+const slotB = Array.from({ length: ACCESS_SLOTS }, () => new Vector4())
+const slotC = Array.from({ length: ACCESS_SLOTS }, () => new Vector4())
+const live = { count: 0, invSize: new Vector2(1, 1) }
+
+// Plain fields of the shared render block, not uniform arrays: on WebGPU each uniform array is a
+// uniform buffer of its own, and three more of them in every lit shader pushed the heaviest
+// materials (inland water) past the per-stage limit, so their pipelines failed (GL probe, #715).
+/** (origin x, origin z, dir x, dir z) in the camera's world image, per slot. */
+const aU: N[] = slotA.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
+/** (s0, t0, base y, fade-in weight 0 to 1), per slot. */
+const bU: N[] = slotB.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
+/** (texel u0, texel v0, ns, nt), per slot. */
+const cU: N[] = slotC.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
+const countU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => live.count)
+const invSizeU: N = uniform(live.invSize).setGroup(renderGroup)
+const falloffU: N = uniform(caveFalloff.value).setGroup(renderGroup).onRenderUpdate(() => caveFalloff.value)
+const floorU: N = uniform(caveFloor.value).setGroup(renderGroup).onRenderUpdate(() => Math.min(1, Math.max(0, caveFloor.value)))
+
+/** Milliseconds a cave's darkness takes to fade in once its grid is ready, so nothing pops. */
+export const ACCESS_FADE_MS = 900
+
+interface Placed { frame: GridFrame; u0: number; v0: number; readyAt: number; grid?: AccessGrid }
+let placed: Placed[] = []
+let worldSize = 0
+let atlasData: Uint16Array | null = null
+let atlasWidth = 1
+let atlasTex: DataTexture | null = null
+
+/**
+ * Lay out a world's grids in the texture before any is built (#715): their sizes are known from
+ * their frames. The texture starts all zero, which reads as open sky (sky access 1) everywhere,
+ * so the world looks exactly as it would without caves until each grid is filled. Returns the
+ * texture's bytes. Call while the world is being built; it costs an allocation and one upload.
+ */
+export function beginSkyAccess(frames: readonly GridFrame[], size: number): number {
+  worldSize = size
+  placed = []
+  live.count = 0
+  const old = atlasNode.value as DataTexture
+  if (frames.length === 0) {
+    atlasData = null; atlasTex = null
+    if (old !== blank) { atlasNode.value = blank; old.dispose() }
+    live.invSize.set(1, 1)
+    return 0
+  }
+  // Shelf packing, tallest first.
+  const order = frames.map((_, i) => i).sort((a, b) => frames[b].nt - frames[a].nt)
+  let x = 0, y = 0, shelf = 0
+  const width = Math.max(ATLAS_WIDTH, ...frames.map(f => f.ns + PAD))
+  const at: { u0: number; v0: number }[] = new Array(frames.length)
+  for (const i of order) {
+    const f = frames[i]
+    if (x + f.ns + PAD > width) { x = 0; y += shelf; shelf = 0 }
+    at[i] = { u0: x, v0: y }
+    x += f.ns + PAD
+    shelf = Math.max(shelf, f.nt + PAD)
+  }
+  const height = y + shelf
+  atlasData = new Uint16Array(width * height * 2)
+  atlasWidth = width
+  for (let i = 0; i < frames.length; i++) placed.push({ frame: frames[i], u0: at[i].u0, v0: at[i].v0, readyAt: -1 })
+  const tex = new DataTexture(atlasData, width, height, RGFormat, HalfFloatType)
+  tex.name = 'Cave sky access'
+  tex.magFilter = LinearFilter
+  tex.minFilter = LinearFilter
+  tex.wrapS = tex.wrapT = ClampToEdgeWrapping
+  tex.generateMipmaps = false
+  tex.needsUpdate = true
+  atlasTex = tex
+  atlasNode.value = tex
+  if (old !== blank) old.dispose()
+  live.invSize.set(1 / width, 1 / height)
+  return atlasData.byteLength
+}
+
+/** Write one finished grid into its place and start its fade in. A texture upload, never a shader build. */
+export function fillSkyAccess(index: number, grid: AccessGrid, now = performance.now()): void {
+  const p = placed[index]
+  if (!p || !atlasData || !atlasTex) return
+  const h = DataUtils.toHalfFloat
+  for (let j = 0; j < grid.nt; j++) for (let k = 0; k < grid.ns; k++) {
+    const src = j * grid.ns + k, dst = ((p.v0 + j) * atlasWidth + p.u0 + k) * 2
+    atlasData[dst] = h(grid.d[src])
+    atlasData[dst + 1] = h(grid.roof[src])
+  }
+  atlasTex.needsUpdate = true
+  p.readyAt = now
+  p.grid = grid
+}
+
+/** Pack every grid at once, already built (tests and tools). Returns the texture's bytes. */
+export function setSkyAccessGrids(grids: readonly AccessGrid[], size: number): number {
+  const bytes = beginSkyAccess(grids, size)
+  grids.forEach((g, i) => fillSkyAccess(i, g, -ACCESS_FADE_MS))
+  return bytes
+}
+
+/** Index of the unbuilt enclosure nearest the camera, or -1 when all are built. */
+export function nearestUnbuilt(camX: number, camZ: number, started: ReadonlySet<number>): number {
+  let best = -1, bestD = Infinity
+  placed.forEach((p, i) => {
+    if (started.has(i)) return
+    const f = p.frame
+    const dx = worldSize > 0 ? wrapDelta(camX, f.centreX, worldSize) : f.centreX - camX
+    const dz = worldSize > 0 ? wrapDelta(camZ, f.centreZ, worldSize) : f.centreZ - camZ
+    const d = Math.hypot(dx, dz) - f.radius
+    if (d < bestD) { bestD = d; best = i }
+  })
+  return best
+}
+
+const order: { p: Placed; d: number; ox: number; oz: number }[] = []
+/**
+ * Choose the built caverns nearest the camera for the shaders, each at its image nearest the camera
+ * on the wrapping world, with its fade-in weight. Once a frame after the camera has moved.
+ */
+export function followSkyAccess(camX: number, camZ: number, now = performance.now()): void {
+  if (placed.length === 0) { live.count = 0; return }
+  order.length = 0
+  for (const p of placed) {
+    if (p.readyAt < 0) continue
+    const g = p.frame
+    const dx = worldSize > 0 ? wrapDelta(camX, g.centreX, worldSize) : g.centreX - camX
+    const dz = worldSize > 0 ? wrapDelta(camZ, g.centreZ, worldSize) : g.centreZ - camZ
+    // The image of the grid nearest the camera: shift its origin by the same wrap.
+    const shiftX = camX + dx - g.centreX, shiftZ = camZ + dz - g.centreZ
+    order.push({ p, d: Math.hypot(dx, dz) - g.radius, ox: g.x + shiftX, oz: g.z + shiftZ })
+  }
+  order.sort((a, b) => a.d - b.d)
+  const n = Math.min(ACCESS_SLOTS, order.length)
+  for (let i = 0; i < n; i++) {
+    const { p, ox, oz } = order[i], g = p.frame
+    const t = Math.min(1, Math.max(0, (now - p.readyAt) / ACCESS_FADE_MS))
+    slotA[i].set(ox, oz, g.dirX, g.dirZ)
+    slotB[i].set(g.s0, g.t0, g.baseY, t * t * (3 - 2 * t))
+    slotC[i].set(p.u0, p.v0, g.ns, g.nt)
+  }
+  live.count = n
+}
+
+/**
+ * Sky access at a point on the CPU, as the shaders see it (fade-in included): 1 outside every built
+ * cave. For what depends on the light where the camera is: the headlights coming on deep in a cave
+ * at noon (#715). A few multiplies a cave.
+ */
+export function skyAccessHere(x: number, y: number, z: number, now = performance.now()): number {
+  let a = 1
+  for (const p of placed) {
+    const g = p.grid
+    if (!g) continue
+    const dx = worldSize > 0 ? wrapDelta(x, g.centreX, worldSize) : g.centreX - x
+    const dz = worldSize > 0 ? wrapDelta(z, g.centreZ, worldSize) : g.centreZ - z
+    if (dx * dx + dz * dz > g.radius * g.radius) continue
+    // The image of the point nearest the grid, in the grid's own tile coordinates.
+    const v = skyAccess(gridDistanceAt(g, g.centreX - dx, y, g.centreZ - dz), caveFalloff.value, Math.min(1, Math.max(0, caveFloor.value)))
+    const t = Math.min(1, Math.max(0, (now - p.readyAt) / ACCESS_FADE_MS))
+    const w = t * t * (3 - 2 * t)
+    a = Math.min(a, 1 + (v - 1) * w)
+  }
+  return a
+}
+
+/** For tests and the diagnostics report: slots in use now. */
+export function skyAccessSlotsInUse(): number { return live.count }
+
+const INV_CELL = 1 / ACCESS_CELL
+
+/**
+ * Sky access at a world position (flat world, before curve.ts bends it), 0 to 1. Exactly 1 with no
+ * cavern near the camera or anywhere outside a cave.
+ *
+ * Inlined in each shader, never a shader function with a layout: three generates a layout function's
+ * body once and reuses it in later materials, with the uniform and texture names of the first, which
+ * the later ones never declare (WebGPU "struct member not found", WebGL a name clash with a matrix).
+ */
+export const caveSkyAccess = (world: N): N => Fn(() => {
+  const out = float(1).toVar()
+  If(countU.greaterThan(0.5), () => {
+    for (let k = 0; k < ACCESS_SLOTS; k++) {
+      If(countU.greaterThan(k + 0.5), () => {
+        const a = aU[k], b = bU[k], c = cU[k]
+        const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
+        const s = dx.mul(a.z).add(dz.mul(a.w))
+        const t = dz.mul(a.z).sub(dx.mul(a.w))
+        const fi = s.sub(b.x).mul(INV_CELL).toVar(), fj = t.sub(b.y).mul(INV_CELL).toVar()
+        const inside = fi.greaterThanEqual(0).and(fj.greaterThanEqual(0)).and(fi.lessThanEqual(c.z.sub(1))).and(fj.lessThanEqual(c.w.sub(1)))
+        If(inside, () => {
+          // Texel centres sit at (u0 + i + 0.5): reading at the cell's fraction filters between cells.
+          const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(invSizeU)
+          // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
+          const cell = atlasNode.sample(uv).level(0)
+          If(world.y.lessThan(cell.y.add(b.z).sub(ROOF_SKIN)), () => {
+            const access = floorU.add(float(1).sub(floorU).mul(exp(max(cell.x, 0).negate().div(max(falloffU, 1e-3)))))
+            // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
+            out.assign(min(out, mix(float(1), access, b.w)))
+          })
+        })
+      })
+    }
+  })
+  return out
+})()
+
+/**
+ * The walls' minimum (#715, light.caveMinimum) as radiance before exposure: the cool tint times the
+ * setting divided by the live exposure, so the tone map receives the same value at any hour and night
+ * level. Shared by the cave rock's emission and the fog inside caves.
+ */
+const minRadianceValue = new Vector3()
+export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const exposure = Math.max((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, 0.02)
+  // The radiance that shows as light.caveMinimum on screen for rock seen edge-on, through the tone map and
+  // this world's grade (Volcanic's strong S curve keeps a fifth of a dark value), and through the
+  // edge-on share of the facing term the shaders apply.
+  const k = exposedForShown(Math.max(0, caveMinimum.value), liveGrade) / (CAVE_MIN_EDGE * exposure)
+  return minRadianceValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
+})
+/**
+ * How much a point is inside a cave, for the walls' minimum: 0 in open air, all of it a short way past
+ * an opening and then constant, so the minimum does not fall with depth as the sky's light does.
+ */
+export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0, 1)
+
+/**
+ * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
+ * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
+ */
+export const skyAccessLight = { keyIsSky: 0 }
+/** 1 while the directional light is the starlight key, 0 while it is the sun. */
+export const keyIsSkyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.keyIsSky)
