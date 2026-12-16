@@ -68,10 +68,11 @@ main { flex:1;min-height:0;overflow:auto;padding:0 clamp(15px,4.5vw,76px) max(22
 .feature-info h3 { margin:4px 0;color:#fffaf1;font:400 clamp(1.21rem,1.6vw,1.65rem)/1.13 Georgia,serif;letter-spacing:-.03em }
 .feature-info p { color:#eee6d8; font-size:.85rem;line-height:1.45; margin:2px 0 12px }
 .feature-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100% }
+.previous-feedback p { white-space:pre-wrap }
 .status-badge { flex:none; padding:2px 9px; border-radius:99px; font-size:.66rem; font-weight:600; letter-spacing:.04em; color:#1f1a14; background:#e2cda9 }
-.status-badge[data-status='Void Study'] { background:#bcd8d4 }
-.status-badge[data-status='Live in Beta'] { background:#c9dba6 }
-.status-badge[data-status='Perf Fix'] { background:#d6c8ea }
+.status-badge[data-status='In Progress'] { background:#bcd8d4 }
+.status-badge[data-status='Deferred'] { background:#e2ddd4 }
+.status-badge[data-status='Revision Requested'] { background:#d6c8ea }
 .feature-info h4 { margin:8px 0 0; color:#e2cda9; font-size:.66rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600 }
 .feature-info h4 + p { margin:3px 0 0 }
 .look-for { margin:3px 0 0; padding-left:1.1em; color:#eee6d8; font-size:.85rem; line-height:1.45 }

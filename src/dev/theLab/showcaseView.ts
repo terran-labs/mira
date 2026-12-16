@@ -105,7 +105,7 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     art.innerHTML = specimenPrint(feature.print)
     const info = el('div', 'feature-info')
     const meta = el('div', 'feature-meta')
-    const badge = el('span', 'status-badge', feature.status === 'Void Study' ? 'Forge Study' : feature.status)
+    const badge = el('span', 'status-badge', feature.status)
     badge.dataset.status = feature.status
     meta.append(el('small', '', `${feature.category} · ${feature.issues.map(n => `#${n}`).join(' ')}`), badge)
     const title = el('h3', '', feature.title)
@@ -145,6 +145,19 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     copy.onclick = async () => { say(await copyText(cardMarkdown(feature, feedback[feature.id])) ? `Copied the note on ${feature.title}` : 'Could not copy') }
     links.append(issue, copy)
     own.append(pills, note, links)
+    const previous = el('details', 'previous-feedback')
+    previous.append(el('summary', '', 'Earlier feedback'))
+    for (const item of feature.previousCards ?? []) {
+      const anchor = el('span')
+      anchor.id = `feature-${item.id}`
+      title.append(anchor)
+      const earlier = feedback[item.id]
+      if (!earlier) continue
+      previous.append(el('h4', '', item.title))
+      if (earlier.verdict) previous.append(el('p', '', earlier.verdict))
+      if (earlier.note) previous.append(el('p', '', earlier.note))
+    }
+    if (previous.childElementCount > 1) own.append(previous)
     const paint = () => {
       const verdict = feedback[feature.id]?.verdict
       for (const pill of buttons) pill.setAttribute('aria-pressed', String(pill.dataset.verdict === verdict))
