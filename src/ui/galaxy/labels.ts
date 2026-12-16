@@ -88,6 +88,20 @@ export function captionBlocked(box: ScreenBox, blockers: readonly ScreenBox[], m
   return false
 }
 
+/** Take the occupied bounds of the rendered controls, even when the dock wrapper has no box. */
+export function dockButtonBounds(buttons: readonly ScreenBox[]): ScreenBox | undefined {
+  let bounds: ScreenBox | undefined
+  for (const button of buttons) {
+    if (button.right <= button.left || button.bottom <= button.top) continue
+    if (!bounds) { bounds = { ...button }; continue }
+    bounds.left = Math.min(bounds.left, button.left)
+    bounds.top = Math.min(bounds.top, button.top)
+    bounds.right = Math.max(bounds.right, button.right)
+    bounds.bottom = Math.max(bounds.bottom, button.bottom)
+  }
+  return bounds
+}
+
 function boxesOverlap(a: ScreenBox, b: ScreenBox, margin: number): boolean {
   return a.left - b.right < margin && b.left - a.right < margin && a.top - b.bottom < margin && b.top - a.bottom < margin
 }
