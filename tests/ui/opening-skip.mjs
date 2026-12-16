@@ -167,6 +167,8 @@ try {
           await page.touchscreen.tap(x, y)
         } else if (at === 0.5) {
           assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'Enter has no focused action')
+          await page.waitForFunction(() => document.documentElement.dataset.opening === 'playing' &&
+            !window.mira.shell.galaxy.options.overviewDock?.(), null, { timeout: 5000 })
           await page.keyboard.press('Enter')
         } else await page.keyboard.press('x')
         // Read once the galaxy has drawn the result: headless frames on a busy machine can be
@@ -179,6 +181,19 @@ try {
         assert.deepEqual({ opening: after.opening, held: after.held, unrevealed: after.unrevealed }, { opening: false, held: null, unrevealed: 0 }, `ended with nothing held back: ${JSON.stringify(after)}`)
         assert.ok(after.mark > 0.5, `the name arrives: ${after.mark}`)
         assert.equal(after.started || after.transitioning, false, 'untargeted input only settles the lobby')
+        if (device === 'desktop' && at === 0.5) {
+          // The Settings button keeps its layout box while visibility changes at the end of the opening.
+          await page.waitForFunction(() => {
+            const shell = window.mira.shell
+            const dock = shell.galaxy.options.overviewDock?.()
+            const settings = shell.lobbySettings.gear
+            const layer = shell.element.querySelector('.galaxy-labels').getBoundingClientRect()
+            const rect = settings.getBoundingClientRect()
+            return getComputedStyle(settings).visibility === 'visible' && rect.width > 0 && rect.height > 0 &&
+              dock && dock.left <= rect.left - layer.left && dock.right >= rect.right - layer.left &&
+              dock.top <= rect.top - layer.top && dock.bottom >= rect.bottom - layer.top
+          }, null, { timeout: 5000 })
+        }
       })
     }
     await page.close()

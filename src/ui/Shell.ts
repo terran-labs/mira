@@ -3892,6 +3892,8 @@ export class Shell implements System {
     dockVisibility.observe(this.element, { attributes: true, attributeFilter: ['class'], attributeOldValue: true })
     dockVisibility.observe(dock, { attributes: true, attributeFilter: ['class', 'hidden'], childList: true })
     if (dockUI) dockVisibility.observe(dockUI, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true })
+    // The lobby opening hides and reveals the dock without changing its size.
+    dockVisibility.observe(document.documentElement, { attributes: true, attributeFilter: ['data-opening'] })
     dock.addEventListener('transitionend', event => { if (event.propertyName === 'visibility') measure() }, { signal: this.abort.signal })
     addEventListener('resize', () => measure(), { signal: this.abort.signal })
     coarsePointer.addEventListener('change', () => measure(), { signal: this.abort.signal })

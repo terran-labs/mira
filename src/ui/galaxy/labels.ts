@@ -70,6 +70,8 @@ export function captionMove(still: boolean, crossing: boolean, fading: boolean):
 
 const CAPTION_SEPARATION = 2
 const MOON_CLEARANCE = 5
+// Match the widest canvas pick margin so a compact caption does not steal a neighbour's tap.
+const FALLBACK_PICK_CLEARANCE = 16
 // The bright bloom extends beyond the physical solar core, even on the near side of its depth.
 const SOLAR_GLARE_SCALE = 6
 // The renderer's horizontal lens streak reaches well past the circular bloom. Its
@@ -213,6 +215,7 @@ export interface CaptionOption {
   inGlare?: true
   inline?: 'start' | 'end'
   blockEnd?: true
+  fallback?: true
 }
 
 interface CaptionMetrics {
@@ -233,6 +236,43 @@ export interface CaptionSpace extends CaptionSize {
 const MIN_CAPTION_WIDTH = 44
 const MIN_CAPTION_HEIGHT = 32
 const MIN_COMPACT_HEIGHT = 24
+
+/** Ends of the nearest free span on either side of the globe at one vertical anchor. */
+function fallbackCenters(x: number, top: number, size: CaptionSize, space: CaptionSpace,
+  bodies: readonly ScreenDisc[], glare?: ScreenDisc, streak?: ScreenBox): (number | undefined)[] {
+  const bottom = top + size.height, half = size.width / 2
+  const left = Math.max(CAPTION_INSET + half, x - half), right = Math.min(space.width - CAPTION_INSET - half, x + half)
+  if (top < CAPTION_INSET || bottom > space.height - CAPTION_INSET || left > right) return []
+
+  // At this height each obstacle excludes one interval of caption centres.
+  const limit: [number, number][] = []
+  const exclude = (min: number, max: number) => { limit.push([min - half, max + half]) }
+  const excludeDisc = (disc: ScreenDisc, margin: number) => {
+    const dy = Math.max(top - disc.y, disc.y - bottom, 0), r = disc.radius + margin + 0.25
+    if (dy >= r) return
+    const dx = Math.sqrt(r * r - dy * dy)
+    exclude(disc.x - dx, disc.x + dx)
+  }
+  for (const body of bodies) excludeDisc(body, FALLBACK_PICK_CLEARANCE)
+  if (glare) excludeDisc(glare, 0)
+  for (const box of space.blockers) {
+    if (top < box.bottom + CONTROL_MARGIN && bottom > box.top - CONTROL_MARGIN) exclude(box.left - CONTROL_MARGIN, box.right + CONTROL_MARGIN)
+  }
+  if (streak && top <= streak.bottom && bottom >= streak.top) exclude(streak.left - 0.25, streak.right + 0.25)
+  limit.sort((a, b) => a[0] - b[0])
+
+  let before: number | undefined, after: number | undefined, leftEnd: number | undefined, rightEnd: number | undefined
+  let start = left
+  for (let i = 0; i <= limit.length && start <= right; i++) {
+    const end = Math.min(right, limit[i]?.[0] ?? right)
+    if (start <= end) {
+      if (start <= x) { before = Math.min(x, end); leftEnd = start }
+      if (end >= x) { after = Math.max(x, start); rightEnd = end; break }
+    }
+    if (i < limit.length) start = Math.max(start, limit[i][1])
+  }
+  return [before, after, leftEnd, rightEnd]
+}
 
 /** Printed row bounds within the hit target. Row sizes are in projected pixels. */
 export function captionRows(box: ScreenBox, rows: readonly CaptionSize[], inline?: CaptionOption['inline'], blockEnd?: true): ScreenBox[] {
@@ -281,6 +321,7 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     return Math.min(discClearance(box, glare), boxClearance(ink, streak))
   }
   const clear: CaptionOption[] = [], bright: CaptionOption[] = []
+  const fallback: CaptionOption[] = []
   const bodyGap = moon ? MOON_CLEARANCE : 1
   const alternatives: { content: CaptionContent; rows: CaptionSize[] }[] = [
     { content: 'full', rows: count ? [name, biome, count] : [name, biome] },
@@ -423,6 +464,29 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
         options.push(solarGap > 0 ? choice : { ...choice, inGlare: true })
       }
     }
+    if (content === 'name' && !clear.length && !moon && !twinOf) {
+      // Try compact, local rows below and above the limb. The whole name stays
+      // within one line of the globe, even at the furthest of the three offsets.
+      const furthest = nameHeight - 1.25
+      if (furthest > gap) {
+        const offsets = [gap, (gap + furthest) * 0.5, furthest]
+        for (const side of ['below', 'above'] as const) {
+          for (const [step, offset] of offsets.entries()) {
+            const top = side === 'below' ? place.y + place.radius + offset : place.y - place.radius - offset - size.height
+            const centers = fallbackCenters(place.x, top, size, space, otherBodies, glare, streak)
+            for (const [anchor, x] of centers.entries()) {
+              if (x === undefined || centers.indexOf(x) !== anchor) continue
+              const box = { left: x - size.width / 2, right: x + size.width / 2, top, bottom: top + size.height }
+              const blockEnd = side === 'above' ? true : undefined
+              const [ink] = captionRows(box, inkSizes, undefined, blockEnd)
+              if (discClearance(ink, place) <= nameHeight - 1) {
+                fallback.push({ box, content, anchor: `fallback-${side}-${step}-${anchor}`, fallback: true, blockEnd })
+              }
+            }
+          }
+        }
+      }
+    }
   }
   // Keep glare avoidance and collision rules. Prefer a centered vertical relationship even
   // when it needs a shorter caption, with off-axis placements still available in tight scenes.
@@ -430,7 +494,7 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     clear.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
     bright.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
   }
-  return [...clear, ...bright]
+  return [...clear, ...bright, ...fallback]
 }
 
 function captionAnchorRank(option: CaptionOption): number {
@@ -463,10 +527,15 @@ export function preferPrevious(captions: readonly CaptionCandidate[], previous: 
     const index = key === undefined ? -1 : caption.options.findIndex(option => captionKey(option) === key)
     if (index <= 0) return caption
     const options = [...caption.options]; const [kept] = options.splice(index, 1)
+    if (kept.fallback) {
+      const first = options.findIndex(option => option.fallback)
+      options.splice(first < 0 ? options.length : first, 0, kept)
+      return { ...caption, options }
+    }
     if (caption.moon || caption.id.endsWith(':private')) return { ...caption, options: [kept, ...options] }
     // Keep the current side while viable, but let a recovered vertical anchor outrank a fallback.
     const rank = captionAnchorRank(kept)
-    const insertion = options.findIndex(option => !!option.inGlare === !!kept.inGlare && captionAnchorRank(option) >= rank)
+    const insertion = options.findIndex(option => option.fallback || (!!option.inGlare === !!kept.inGlare && captionAnchorRank(option) >= rank))
     options.splice(insertion < 0 ? options.length : insertion, 0, kept)
     return { ...caption, options }
   })
@@ -508,7 +577,7 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
     const free = (options: readonly CaptionOption[], clearOnly: boolean): CaptionOption | undefined => {
       for (let i = 0; i < options.length; i++) {
         const option = options[i]
-        if (clearOnly && option.inGlare) continue
+        if (option.fallback || (clearOnly && option.inGlare)) continue
         if (hitsReserved(caption.id, option.box, separation)) continue
         let overlap = false
         for (let j = 0; j < occupied.length; j++) {
@@ -525,6 +594,7 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
     let hasClear = false
     let hasGlare = false
     for (let i = 0; i < caption.options.length; i++) {
+      if (caption.options[i].fallback) continue
       if (caption.options[i].inGlare) hasGlare = true
       else hasClear = true
     }
@@ -537,6 +607,7 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
       const [next, ...rest] = pending
       if (!next) return current
       for (const option of next.options) {
+        if (option.fallback) continue
         if (clearOnly && option.inGlare && (next === caption || !placed.get(next)?.inGlare)) continue
         if (budget-- <= 0) return
         if (hitsReserved(next.id, option.box, CAPTION_SEPARATION)) continue
@@ -574,5 +645,14 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
   }
   const out = new Map<string, CaptionOption>()
   for (const [caption, option] of placed) out.set(caption.id, option)
+  // Fill remaining gaps without moving an ordinary placement or a still-drawn name.
+  for (const caption of sorted) {
+    if (out.has(caption.id)) continue
+    const option = caption.options.find(option => option.fallback && !hitsReserved(caption.id, option.box, CAPTION_SEPARATION)
+      && !occupied.some(other => overlaps(option, other)))
+    if (!option) continue
+    out.set(caption.id, option)
+    occupied.push(option)
+  }
   return out
 }
