@@ -65,7 +65,7 @@ import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour,
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -178,14 +178,12 @@ function assign<T extends object, K extends keyof T>(target: T, key: K, value: T
 const OFFER_CUSTOM_PLANET: boolean = false
 /** A hidden planet name returns only after its place has stayed free this long, ms. */
 const CAPTION_SHOW_HOLD_MS = 450
-/** A name's fade is .35 s (shell.css); reduced motion moves a name only once it has faded, with a frame to spare. */
+/** Allow the .35 s fade in shell.css to finish before relocating the button. */
 const CAPTION_FADE_MS = 400
-/** Time constant of a name's glide to a new place, s: about 95 percent there in .35 s. */
-const CAPTION_GLIDE_SECONDS = 0.117
-/** The fastest a gliding name moves, px/s: about 4 px a frame at 60 fps, so a long move never leaps. */
-export const CAPTION_GLIDE_SPEED = 240
 /** A planet that moves further than this in one layout has leapt, px: orbits move a few px a frame. */
 const CAPTION_TELEPORT_PX = 40
+/** A clamped or fallback anchor can jump even when its globe barely moves. */
+const CAPTION_LOCAL_STEP = 8
 const clampTo = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi))
 /** How bright the galaxy stays behind a lobby sheet: faintly there, and held still. */
 const SHEET_BACKDROP = 0.7
@@ -3576,6 +3574,9 @@ export class Shell implements System {
       // picture): the world's name, its biome in small lower case under it, then how many are
       // online. The caption and the planet both lead to the same world.
       const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'galaxy-label'; chip.dataset.world = world.id
+      chip.addEventListener('animationend', event => {
+        if (event.animationName === 'galaxy-caption-arrival') chip.classList.remove('is-caption-arriving')
+      })
       // A live caption becomes interactive once its first placement succeeds.
       chip.disabled = true
       this.chipSizes.observe(chip)
@@ -3955,9 +3956,9 @@ export class Shell implements System {
         if (last) {
           const pdx = place.x - last.x, pdy = place.y - last.y
           if (pdx * pdx + pdy * pdy > leapSq) leapt.add(place.id)
-          last.x = place.x; last.y = place.y
+          last.x = place.x; last.y = place.y; last.dx = pdx; last.dy = pdy
         } else {
-          this.planetDrawn.set(place.id, { x: place.x, y: place.y })
+          this.planetDrawn.set(place.id, { x: place.x, y: place.y, dx: 0, dy: 0 })
         }
       }
       const candidateFor = (place: WorldPlaces[number], obstacles: WorldPlaces): CaptionCandidate | undefined => {
@@ -3971,7 +3972,6 @@ export class Shell implements System {
         if (chipStrength.get(chip) !== strength) { chipStrength.set(chip, strength); chip.style.setProperty('--caption-strength', strength) }
         const cssScale = captionScale(place.radius, short).toFixed(2)
         const scale = Number(cssScale)
-        if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         const row = rows.get(place.id)!
         const name = this.chipSize.get(row.name)
         const biome = row.biome.textContent ? this.chipSize.get(row.biome) : { width: 0, height: 0 }
@@ -3987,15 +3987,8 @@ export class Shell implements System {
       const candidates = places.flatMap(place => candidateFor(place, places) ?? [])
       const layout = captionLayout(preferPrevious(candidates, this.captionKeys), reserved)
       const captionObstacles = places
-      const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
-      const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
-      const computeAt = (placement: CaptionOption, gx: number, gy: number) => {
-        const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
-        const x = clampTo((placement.box.left + placement.box.right) / 2 + gx, CAPTION_INSET + halfWidth, viewW - CAPTION_INSET - halfWidth)
-        const y = clampTo(placement.box.top + gy, CAPTION_INSET, viewH - CAPTION_INSET - boxHeight)
-        return { x, y, box: { left: x - halfWidth, right: x + halfWidth, top: y, bottom: y + boxHeight } }
-      }
+      const placedChips: { box: ScreenBox }[] = []
       for (const [id, chip] of chips) {
         let placement = layout.get(id)
         const unlabelled = byId.get(id)?.labelled === false
@@ -4008,19 +4001,32 @@ export class Shell implements System {
           if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening && !still) {
             const candidate = candidates.find(candidate => candidate.id === id)
             placement = canChoose && candidate && !candidate.moon
-              ? compactCaptionReturn(id, candidate.options, layout, box => this.pathCrosses(id, box, box))
+              ? compactCaptionReturn(id, candidate.options, layout, box => this.captionOccupied(id, box, undefined, 0))
               : undefined
             if (placement) layout.set(id, placement)
-          } else if (this.pathCrosses(id, placement.box, placement.box, layout)) {
-            // A neighbour may still be gliding through the planned slot.
+          } else if (this.captionOccupied(id, placement.box, layout)) {
+            // A neighbour may still be fading at its old anchor.
             placement = undefined
           }
         } else if (!placement) this.captionFree.delete(id)
         const suppressed = !placement
+        const previous = this.lastPlacement.get(id)
+        const own = byId.get(id)
+        const oldSafe = (box: ScreenBox) => !captionBlocked(box, activeSpace.blockers) &&
+          (!own || (discClearance(box, own) >= 0 && captionClearance(box, own, captionObstacles, sun) > (previous?.fallback ? 16 : 0)))
         // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
         if (suppressed && !chip.classList.contains('is-suppressed') && !chip.hidden) {
           const box = this.drawnBox(id, chip)
-          if (box) this.captionReserve.set(id, { box, until: now + CAPTION_FADE_MS })
+          if (box && oldSafe(box) && !this.captionOccupied(id, box, layout)) {
+            this.captionReserve.set(id, { box, until: this.captionReserve.get(id)?.until ?? now + CAPTION_FADE_MS })
+          } else if (box) chip.classList.add('is-reanchoring')
+          chip.classList.remove('is-reflowing')
+          chip.classList.remove('is-caption-arriving')
+        }
+        const reservedBox = suppressed ? this.captionReserve.get(id)?.box : undefined
+        if (reservedBox && !oldSafe(reservedBox)) {
+          chip.classList.add('is-reanchoring')
+          this.captionReserve.delete(id)
         }
         const key = keys.get(id)!
         // Move focus before hiding its current button. If the caption returns while the
@@ -4041,45 +4047,33 @@ export class Shell implements System {
         const tabIndex = suppressed || useKey ? -1 : 0
         if (chip.tabIndex !== tabIndex) chip.tabIndex = tabIndex
         if (!placement) continue
-        // A held or gliding name goes straight to its new place if the path hits a globe or control.
-        const own = byId.get(id)
-        const clear = (box: ScreenBox) => !captionBlocked(box, activeSpace.blockers) &&
-          (!own || (discClearance(box, own) >= 0 && captionClearance(box, own, captionObstacles, sun) >= 0))
-        const anchor = computeAt(placement, 0, 0)
-        const snap = captionNeedsSnap(returning, this.chipDrawn.get(chip), anchor, short)
-        placement = this.captionMotion(id, chip, placement, now, dt, still, snap || leapt.has(id) || fromOpening, clear, layout)
+        const { box } = placement
+        const anchor = { x: (box.left + box.right) / 2, y: box.top }
+        const drawn = this.chipDrawn.get(chip), step = this.planetDrawn.get(id)
+        const shifted = drawn && step && Math.hypot(anchor.x - drawn.x - step.dx, anchor.y - drawn.y - step.dy) > CAPTION_LOCAL_STEP
+        const jumped = leapt.has(id) || !!shifted || captionNeedsSnap(false, drawn, anchor, short)
+        if (this.holdCaption(id, chip, placement, now, returning || fromOpening, jumped, oldSafe, layout)) {
+          const held = this.captionReserve.get(id)
+          if (held) placedChips.push(held)
+          scene?.refreshCaptions()
+          continue
+        }
+        const cssScale = captionScale(own!.radius, short).toFixed(2)
+        if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
         const inline = placement.inline ?? 'center'
         if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
         chip.classList.toggle('is-caption-bottom-aligned', placement.blockEnd === true)
-        const glide = this.captionGlide.get(id)!
-        // Drawn at its place plus whatever is left of a glide from its last one, never past the edge inset.
-        const { x, y, box } = computeAt(placement, glide.x, glide.y)
-        placedChips.push({ chip, placement, glide, x, y, box })
-      }
-      // Prevent active glides from colliding with any other shown caption's current box this frame.
-      for (let pass = 0; pass < 3; pass++) {
-        let cleared = false
-        for (let i = 0; i < placedChips.length; i++) {
-          for (let j = i + 1; j < placedChips.length; j++) {
-            const a = placedChips[i], b = placedChips[j]
-            if (a.box.left < b.box.right && a.box.right > b.box.left && a.box.top < b.box.bottom && a.box.bottom > b.box.top) {
-              if (a.glide.x || a.glide.y) {
-                a.glide.x = a.glide.y = 0
-                Object.assign(a, computeAt(a.placement, 0, 0))
-                cleared = true
-              }
-              if (b.glide.x || b.glide.y) {
-                b.glide.x = b.glide.y = 0
-                Object.assign(b, computeAt(b.placement, 0, 0))
-                cleared = true
-              }
-            }
-          }
+        this.placeChip(chip, anchor.x, anchor.y)
+        if (chip.classList.contains('is-reanchoring')) {
+          // Apply the destination while invisible before starting the fade there.
+          chip.classList.remove('is-caption-arriving')
+          void getComputedStyle(chip).opacity
+          chip.classList.remove('is-reanchoring')
+          chip.classList.add('is-caption-arriving')
         }
-        if (!cleared) break
+        placedChips.push({ box })
       }
-      for (const item of placedChips) this.placeChip(item.chip, item.x, item.y)
       this.savedMoons?.layout(places, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 },
         !!chosen || this.dropping || this.panels.active !== 'index', activeSpace.blockers, placedChips, sun)
       if (focusedKey || pointingSun) updateRing()
@@ -4276,67 +4270,35 @@ export class Shell implements System {
   private readonly captionFree = new Map<string, number>()
   /** Captions suppressed while their globe waited for the opening reveal. */
   private readonly captionUnlabelled = new Set<string>()
-  /** What is left of a name's glide from its last place to its new one, px, and the box it was drawn at. */
-  private readonly captionGlide = new Map<string, { x: number; y: number; key: string; left: number; top: number; until: number; held?: CaptionOption }>()
-  private captionClock = performance.now()
-  /**
-   * A name that changes side or lines glides there: its offset from the new place starts at the
-   * old one and eases away (about 95 percent in .35 s), so the text never jumps. With reduced
-   * motion it does not move: it fades out where it was, takes its new place, and fades back in.
-   */
-  private captionMotion(id: string, chip: HTMLButtonElement, placement: CaptionOption, now: number, dt: number, still: boolean, leapt = false, clear: (box: ScreenBox) => boolean = () => true, layout?: ReadonlyMap<string, CaptionOption>): CaptionOption {
+  /** Keep the old button in place until invisible, unless it already obstructs the scene. */
+  private holdCaption(id: string, chip: HTMLButtonElement, placement: CaptionOption, now: number, returning: boolean,
+    jumped: boolean, oldSafe: (box: ScreenBox) => boolean, layout: ReadonlyMap<string, CaptionOption>): boolean {
     const key = captionKey(placement)
-    let glide = this.captionGlide.get(id)
-    if (!glide) { glide = { x: 0, y: 0, key, left: placement.box.left, top: placement.box.top, until: 0 }; this.captionGlide.set(id, glide) }
-    if (leapt) {
-      // Commit zero opacity before moving. Removing this class restores the normal fade.
-      chip.classList.add('is-reanchoring')
-      void getComputedStyle(chip).opacity
-      chip.classList.remove('is-reanchoring')
-      glide.x = glide.y = 0; glide.key = key; glide.held = undefined; chip.classList.remove('is-reflowing'); this.captionReserve.delete(id)
-      this.captionKeys.set(id, key); this.lastPlacement.set(id, placement)
-      return placement
-    }
-    if (glide.key !== key || glide.held) {
-      // Glide only along a clear path, clear of every name still on screen (shown, gliding, or
-      // fading out): otherwise it fades out where it was, moves unseen, and fades in.
-      const from = this.drawnBox(id, chip)
-      const crossing = glide.key !== key && !still && !!from &&
-        (this.pathCrosses(id, from, placement.box, layout) || !this.pathClear(from, placement.box, clear))
-      const move = captionMove(still, crossing, !!glide.held)
-      if (move === 'fade') {
-        // Fade out in place first; the change is applied once the name is gone.
-        if (!glide.held) {
-          glide.held = this.lastPlacement.get(id) ?? placement; glide.until = now + CAPTION_FADE_MS; chip.classList.add('is-reflowing')
-          if (from) this.captionReserve.set(id, { box: from, until: glide.until })
+    const fading = chip.classList.contains('is-reflowing')
+    if (returning || jumped || fading || this.captionKeys.get(id) !== key) {
+      const from = returning ? undefined : this.drawnBox(id, chip)
+      // Hidden captions already wait for the old name to vacate their target.
+      const safe = !!from && oldSafe(from) && !this.captionOccupied(id, from, layout, 2, false)
+      const until = this.captionReserve.get(id)?.until
+      const move = captionMove(!!from, safe, fading ? (until ?? now) - now : undefined)
+      if (move === 'fade' && from) {
+        if (!fading) {
+          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS })
+          chip.classList.remove('is-caption-arriving')
+          chip.classList.add('is-reflowing')
         }
-        if (now < glide.until && glide.held && clear(glide.held.box)) return glide.held
+        return true
       }
-      if (move !== 'glide') {
-        glide.held = undefined; chip.classList.remove('is-reflowing'); glide.x = glide.y = 0
-        this.captionReserve.delete(id)
-      } else {
-        const lastDrawn = this.chipDrawn.get(chip)
-        if (lastDrawn && Number.isFinite(lastDrawn.x)) { glide.x = lastDrawn.x - (placement.box.left + placement.box.right) / 2; glide.y = lastDrawn.y - placement.box.top }
-      }
-      glide.key = key
-    }
-    // A glide that would carry it over a nearer globe ends at once.
-    if ((glide.x || glide.y) && !clear({ left: placement.box.left + glide.x, right: placement.box.right + glide.x, top: placement.box.top + glide.y, bottom: placement.box.bottom + glide.y })) glide.x = glide.y = 0
-    // Ease the offset away: exponentially when it is small, at the glide speed when it is large.
-    const left = Math.sqrt(glide.x * glide.x + glide.y * glide.y)
-    if (left > 0) {
-      const step = Math.min(left, left * (1 - Math.exp(-dt / CAPTION_GLIDE_SECONDS)), CAPTION_GLIDE_SPEED * dt)
-      const keep = (left - step) / left
-      glide.x *= keep; glide.y *= keep
-      if (left - step < .25) glide.x = glide.y = 0
+      if (move === 'reanchor' || returning) chip.classList.add('is-reanchoring')
+      this.captionReserve.delete(id)
+      chip.classList.remove('is-reflowing')
     }
     this.captionKeys.set(id, key); this.lastPlacement.set(id, placement)
-    return placement
+    return false
   }
   private readonly lastPlacement = new Map<string, CaptionOption>()
   /** Each planet's screen position on the last layout, to tell an orbit from a leap. */
-  private readonly planetDrawn = new Map<string, { x: number; y: number }>()
+  private readonly planetDrawn = new Map<string, { x: number; y: number; dx: number; dy: number }>()
   /** Drawn boxes held for names that are fading out or waiting to move, until a time. */
   private readonly captionReserve = new Map<string, { box: ScreenBox; until: number }>()
   /** A name's box where it is drawn now: its last placement's size at its drawn position. */
@@ -4346,49 +4308,25 @@ export class Shell implements System {
     const half = (placement.box.right - placement.box.left) / 2
     return { left: at.x - half, right: at.x + half, top: at.y, bottom: at.y + placement.box.bottom - placement.box.top }
   }
-  /** Boxes no other name may take now: reservations still running, and every gliding name's drawn box. */
+  /** Boxes no other name may take while a caption is fading out. */
   private drawnReservations(now: number): Map<string, ScreenBox> {
     const out = new Map<string, ScreenBox>()
     for (const [id, held] of this.captionReserve) { if (held.until > now) out.set(id, held.box); else this.captionReserve.delete(id) }
-    for (const [id, glide] of this.captionGlide) {
-      const chip = this.galaxyChips.get(id)
-      if (!chip || chip.hidden || chip.classList.contains('is-suppressed')) {
-        // The explicit fade reservation already owns the last drawn box.
-        if (!out.has(id)) this.captionGlide.delete(id)
-        continue
-      }
-      if (!glide.x && !glide.y) continue
-      const box = this.drawnBox(id, chip)
-      if (box) out.set(id, box)
-    }
     return out
   }
-  /** Whether every step of a straight glide between two boxes clears the scene. */
-  private pathClear(from: ScreenBox, to: ScreenBox, clear: (box: ScreenBox) => boolean): boolean {
-    for (let i = 1; i <= 8; i++) {
-      const t = i / 8, dx = (to.left - from.left) * t, dy = (to.top - from.top) * t
-      if (!clear({ left: from.left + dx, right: from.right + dx, top: from.top + dy, bottom: from.bottom + dy })) return false
-    }
-    return true
-  }
-  /** Whether a straight glide from one box to another would pass over another shown or placed name. */
-  private pathCrosses(id: string, from: ScreenBox, to: ScreenBox, layout?: ReadonlyMap<string, CaptionOption>): boolean {
+  /** The fade must leave room for both drawn and planned captions. */
+  private captionOccupied(id: string, box: ScreenBox, layout?: ReadonlyMap<string, CaptionOption>, margin = 2, hiddenTargets = true): boolean {
     const chips = this.galaxyChips
     if (!chips) return false
-    const others: ScreenBox[] = []
     for (const [other, chip] of chips) {
-      if (other === id || chip.hidden || chip.classList.contains('is-suppressed')) continue
-      const box = this.drawnBox(other, chip); if (box) others.push(box)
-      const target = layout?.get(other)?.box; if (target) others.push(target)
+      if (other === id) continue
+      const shown = !chip.hidden && !chip.classList.contains('is-suppressed')
+      const drawn = shown ? this.drawnBox(other, chip) : undefined
+      const target = shown || hiddenTargets ? layout?.get(other)?.box : undefined
+      if ((drawn && captionBlocked(box, [drawn], margin)) || (target && captionBlocked(box, [target], margin))) return true
     }
-    // A name fading out still shows until it has gone.
     const now = performance.now()
-    for (const [other, held] of this.captionReserve) if (other !== id && held.until > now) others.push(held.box)
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8, dx = (to.left - from.left) * t, dy = (to.top - from.top) * t
-      const box = { left: from.left + dx, right: from.right + dx, top: from.top + dy, bottom: from.bottom + dy }
-      if (others.some(o => box.left < o.right && box.right > o.left && box.top < o.bottom && box.bottom > o.top)) return true
-    }
+    for (const [other, held] of this.captionReserve) if (other !== id && held.until > now && captionBlocked(box, [held.box], margin)) return true
     return false
   }
   /** The galaxy's world captions, by world id. */
