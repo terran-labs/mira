@@ -329,11 +329,15 @@
       .tap-gate.is-keyed:focus-visible .tap-gate-line { outline: 2px solid #b6b6b6; outline-offset: 4px; }
       @keyframes tap-gate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
       @media (prefers-reduced-motion: reduce) { .tap-gate.is-shown .tap-gate-line { animation: none; } }
-      /* While the opening plays, the lobby's own controls (hint, links, settings gear and
-         version, update banner) wait; they fade in as it settles.
+      /* While the opening plays, the lobby controls and player totals wait together.
          The galaxy sets data-opening (src/ui/galaxy/Galaxy.ts); a skip clears it at once. */
-      html[data-opening="playing"] :is(.galaxy-hint, .galaxy-links, .lobby-gear-dock, .lobby-version-dock, .update-banner) { opacity: 0; visibility: hidden; }
-      html[data-opening="settling"] :is(.galaxy-hint, .galaxy-links, .lobby-gear-dock, .lobby-version-dock, .update-banner) { transition: opacity 0.5s ease; }
+      html[data-opening="playing"] :is(.galaxy-hint, .galaxy-links, .lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer, .update-banner) { opacity: 0; visibility: hidden; }
+      @media (prefers-reduced-motion: no-preference) {
+        html[data-opening="settling"] :is(.galaxy-hint, .update-banner),
+        html[data-opening="settling"] .mira-shell.galaxy-open:not(.biome-banner-open) .galaxy-ui > :is(.galaxy-links, .lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer) {
+          transition: opacity 0.5s ease;
+        }
+      }
       /* The planets' plates come in as the opening settles: faded in where they stand, slowly. */
       html .mira-shell .galaxy-label.is-unrevealed { opacity: 0; pointer-events: none; }
       html[data-opening] .mira-shell button.galaxy-label { transition: opacity 0.45s ease; }
