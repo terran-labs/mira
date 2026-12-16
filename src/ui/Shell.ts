@@ -86,7 +86,7 @@ import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } fro
 import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
 import { Vector3 } from 'three/webgpu'
-import { lobbyOrbitPlanets } from '../world/planets'
+import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
@@ -1639,6 +1639,12 @@ export class Shell implements System {
     if (this.nameSource !== 'link') savePlayerName(this.playerName, this.nameSource)
     this.started = true; this.worldDirty = true; this.nameInput.disabled = true; this.roomInput.disabled = true
     this.element.querySelector<HTMLButtonElement>('.shell-play')!.textContent = 'Return to Game ›'
+    const linkedEntry = this.element.querySelector<HTMLButtonElement>('.galaxy-linked-entry')
+    if (linkedEntry) {
+      const nav = linkedEntry.parentElement!
+      linkedEntry.remove()
+      nav.hidden = nav.childElementCount === 0
+    }
   }
   private canSwitchPublicPlanet(id: string): boolean {
     const netRoom = this.sessionNet()?.room
@@ -3549,6 +3555,16 @@ export class Shell implements System {
     window.addEventListener('resize', () => { safeTopPx = -1 }, { signal: this.abort.signal })
     const brand = this.element.querySelector<HTMLElement>('.lobby-brand')!
     const nav = this.element.querySelector<HTMLElement>('.galaxy-links')!
+    // A link can still name a retired world. Enter it directly because it has no globe to descend to.
+    if (!this.started && LOBBY_ORBIT_HIDDEN.has(current)) {
+      const enter = document.createElement('button')
+      enter.type = 'button'
+      enter.className = 'galaxy-linked-entry'
+      enter.textContent = `Enter ${currentPlanet().label}`
+      enter.addEventListener('click', () => this.play(), { signal: this.abort.signal })
+      nav.append(enter)
+      nav.hidden = false
+    }
     const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
