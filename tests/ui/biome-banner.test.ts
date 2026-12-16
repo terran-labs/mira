@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BANNER_RETIRE_MS, BANNER_REVEAL_MS, hologramMaskPosition } from '../../src/ui/brand/hologramReveal'
 import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
@@ -13,26 +14,62 @@ function row(slot: number, patch: Partial<RankedPublicRoom> = {}): RankedPublicR
   }
 }
 
+function pendingAnimation() {
+  let finish!: () => void
+  let reject!: (reason: DOMException) => void
+  const finished = new Promise<void>((resolve, fail) => { finish = resolve; reject = fail })
+  return { finished, finish, cancel: vi.fn(() => reject(new DOMException('Animation cancelled', 'AbortError'))) }
+}
+
+function paneSurface(...initialClasses: string[]) {
+  const classes = new Set(initialClasses)
+  const properties = new Map<string, string>()
+  return {
+    classList: {
+      add: (name: string) => classes.add(name),
+      contains: (name: string) => classes.has(name),
+      remove: (name: string) => classes.delete(name),
+    },
+    style: {
+      setProperty: (name: string, value: string) => properties.set(name, value),
+      getPropertyValue: (name: string) => properties.get(name) ?? '',
+      removeProperty: (name: string) => properties.delete(name),
+    },
+  }
+}
+
 describe('biome banner directory', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('crossfades only on a biome switch and skips motion when requested', () => {
-    const fade = { cancel: vi.fn() }
-    const animate = vi.fn(() => fade)
-    const outgoingFade = { cancel: vi.fn(), finished: Promise.resolve() }
+  it('reveals the banner, retires only on a biome switch, and skips motion when requested', async () => {
+    const first = pendingAnimation(), next = pendingAnimation(), completed = pendingAnimation()
+    const animate = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(next).mockReturnValueOnce(completed)
+    const outgoingFade = pendingAnimation()
+    const copiedControl = { removeAttribute: vi.fn() }
     const outgoing = {
+      ...paneSurface('biome-banner'),
       animate: vi.fn(() => outgoingFade), remove: vi.fn(), inert: false,
-      classList: { remove: vi.fn(), add: vi.fn() }, setAttribute: vi.fn(), removeAttribute: vi.fn(),
-      querySelectorAll: () => [], querySelector: () => ({ scrollTop: 0 }),
+      setAttribute: vi.fn(), removeAttribute: vi.fn(),
+      querySelectorAll: () => [copiedControl], querySelector: () => ({ scrollTop: 0 }),
     }
     const focus = vi.fn()
     const reducedMotion = { matches: false }
     const read = () => ({ textContent: '' })
-    vi.stubGlobal('document', { createElement: () => ({ dataset: {}, querySelector: read }) })
-    vi.stubGlobal('getComputedStyle', () => ({ opacity: '0.6' }))
+    const canvas = {
+      getContext: () => ({
+        createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+        putImageData: vi.fn(),
+      }),
+      toDataURL: () => 'data:image/png;base64,fixture',
+    }
+    vi.stubGlobal('CSS', { supports: () => true, registerProperty: vi.fn() })
+    vi.stubGlobal('document', { createElement: (tag: string) => tag === 'canvas' ? canvas : { dataset: {}, querySelector: read } })
+    const frontier = '--biome-hologram-position'
+    vi.stubGlobal('getComputedStyle', () => ({ opacity: '0.6', getPropertyValue: (name: string) => name === frontier ? '37%' : '' }))
     const facts = { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }
     const element = {
-      hidden: true, style: { setProperty: vi.fn() }, animate,
+      ...paneSurface('biome-banner'),
+      hidden: true, animate,
       cloneNode: vi.fn(() => outgoing), before: vi.fn(),
     }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
@@ -41,33 +78,58 @@ describe('biome banner directory', () => {
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
     banner.show('alpine')
+    expect(banner.open).toBe(true)
+    expect(element.classList.contains('is-hologram-revealing')).toBe(true)
     expect(animate).toHaveBeenCalledExactlyOnceWith(
-      [{ opacity: 0 }, { opacity: 1 }], expect.objectContaining({ duration: 200 }),
+      [0, 1].map(progress => ({ [frontier]: `${hologramMaskPosition(progress)}%` })),
+      expect.objectContaining({ duration: BANNER_REVEAL_MS }),
     )
-    expect(facts.append).toHaveBeenCalledTimes(6)
+    expect(facts.append).toHaveBeenCalled()
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
     expect(element.cloneNode).not.toHaveBeenCalled()
     banner.show('alpine', undefined, 'Updated suggestion')
     expect(animate).toHaveBeenCalledOnce()
+    expect(first.cancel).not.toHaveBeenCalled()
+    expect(element.cloneNode).not.toHaveBeenCalled()
 
     banner.show('ares')
     expect(animate).toHaveBeenCalledTimes(2)
     expect(outgoing.animate).toHaveBeenCalledExactlyOnceWith(
-      [{ opacity: 0.6 }, { opacity: 0 }], expect.objectContaining({ duration: 180 }),
+      [{ opacity: 0.6 }, { opacity: 0 }], expect.objectContaining({ duration: BANNER_RETIRE_MS }),
     )
+    expect(outgoing.classList.contains('is-retiring')).toBe(true)
+    expect(outgoing.classList.contains('biome-banner')).toBe(false)
+    expect(outgoing.style.getPropertyValue(frontier)).toBe('37%')
     expect(outgoing.inert).toBe(true)
     expect(outgoing.setAttribute).toHaveBeenCalledWith('aria-hidden', 'true')
-    expect(fade.cancel).toHaveBeenCalledOnce()
+    expect(copiedControl.removeAttribute).toHaveBeenCalledWith('id')
+    expect(first.cancel).toHaveBeenCalledOnce()
+    await expect(first.finished).rejects.toMatchObject({ name: 'AbortError' })
+    expect(element.classList.contains('is-hologram-revealing')).toBe(true)
 
     banner.close(false)
-    expect(fade.cancel).toHaveBeenCalledTimes(2)
+    expect(banner.open).toBe(false)
+    expect(next.cancel).toHaveBeenCalledOnce()
     expect(outgoingFade.cancel).toHaveBeenCalledOnce()
     expect(outgoing.remove).toHaveBeenCalledOnce()
+    expect(element.classList.contains('is-hologram-revealing')).toBe(false)
+    expect(element.style.getPropertyValue('--biome-hologram-mask')).toBe('')
+
+    banner.show('ice')
+    completed.finish()
+    await completed.finished
+    expect(banner.open).toBe(true)
+    expect(element.classList.contains('is-hologram-revealing')).toBe(false)
+    expect(element.style.getPropertyValue('--biome-hologram-light')).toBe('')
+
+    banner.close(false)
     reducedMotion.matches = true
     banner.show('ice')
     banner.show('alpine')
-    expect(animate).toHaveBeenCalledTimes(2)
+    expect(banner.open).toBe(true)
+    expect(element.classList.contains('is-hologram-revealing')).toBe(false)
+    expect(animate).toHaveBeenCalledTimes(3)
     expect(element.cloneNode).toHaveBeenCalledOnce()
-    expect(focus).toHaveBeenCalledTimes(4)
   })
 
   it('preserves server recommendation order while a newly full room moves behind joinable rows', () => {
