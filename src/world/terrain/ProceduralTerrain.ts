@@ -56,6 +56,7 @@ import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpee
 import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
+import { glacialFieldPhases, LOOK_GLACIAL } from './glacialFields'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { requestTerrain } from './terrainWorkerClient'
@@ -624,6 +625,16 @@ export class ProceduralTerrain implements Terrain {
     const lake = this.data.lava.lake
     const kind = this.data.settings.kind
     const hot = kind === KIND_VOLCANIC
+    if (this.data.settings.look === LOOK_GLACIAL) {
+      // The adopted terrain seed can still differ from the next requested seed.
+      const phases = glacialFieldPhases(this.data.seed)
+      for (const material of [this.look, this.clip?.look]) {
+        // The optional hook keeps the terrain patch usable before the shader is integrated.
+        if (material && 'setGlacialField' in material && typeof material.setGlacialField === 'function') {
+          material.setGlacialField(phases)
+        }
+      }
+    }
     if (this.clip) {
       this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), alpineValleyActive(this.data))
       if (lake && hot) this.clip.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
