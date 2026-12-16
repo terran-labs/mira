@@ -16,33 +16,58 @@ function row(slot: number, patch: Partial<RankedPublicRoom> = {}): RankedPublicR
 describe('biome banner directory', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('scans on opening and biome changes, while keeping refreshes and reduced motion quiet', () => {
-    const scan = { cancel: vi.fn() }
-    const animate = vi.fn(() => scan)
+  it('crossfades only on a biome switch and skips motion when requested', () => {
+    const fade = { cancel: vi.fn() }
+    const animate = vi.fn(() => fade)
+    const outgoingFade = { cancel: vi.fn(), finished: Promise.resolve() }
+    const outgoing = {
+      animate: vi.fn(() => outgoingFade), remove: vi.fn(), inert: false,
+      classList: { remove: vi.fn(), add: vi.fn() }, setAttribute: vi.fn(), removeAttribute: vi.fn(),
+      querySelectorAll: () => [], querySelector: () => ({ scrollTop: 0 }),
+    }
     const focus = vi.fn()
     const reducedMotion = { matches: false }
     const read = () => ({ textContent: '' })
-    vi.stubGlobal('document', { createElement: () => ({ querySelector: read }) })
+    vi.stubGlobal('document', { createElement: () => ({ dataset: {}, querySelector: read }) })
+    vi.stubGlobal('getComputedStyle', () => ({ opacity: '0.6' }))
     const facts = { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }
+    const element = {
+      hidden: true, style: { setProperty: vi.fn() }, animate,
+      cloneNode: vi.fn(() => outgoing), before: vi.fn(),
+    }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-      element: { hidden: true, style: { setProperty: vi.fn() } }, facts, story: read(), title: read(),
-      suggestion: read(), newWorld: { focus }, reducedMotion, scanSurface: { animate },
+      element, facts, story: read(), title: read(), suggestion: read(), newWorld: { focus },
+      scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
     banner.show('alpine')
-    expect(animate).toHaveBeenCalledOnce()
+    expect(animate).toHaveBeenCalledExactlyOnceWith(
+      [{ opacity: 0 }, { opacity: 1 }], expect.objectContaining({ duration: 200 }),
+    )
     expect(facts.append).toHaveBeenCalledTimes(6)
+    expect(element.cloneNode).not.toHaveBeenCalled()
     banner.show('alpine', undefined, 'Updated suggestion')
     expect(animate).toHaveBeenCalledOnce()
+
     banner.show('ares')
     expect(animate).toHaveBeenCalledTimes(2)
-    expect(scan.cancel).toHaveBeenCalledOnce()
+    expect(outgoing.animate).toHaveBeenCalledExactlyOnceWith(
+      [{ opacity: 0.6 }, { opacity: 0 }], expect.objectContaining({ duration: 180 }),
+    )
+    expect(outgoing.inert).toBe(true)
+    expect(outgoing.setAttribute).toHaveBeenCalledWith('aria-hidden', 'true')
+    expect(fade.cancel).toHaveBeenCalledOnce()
+
     banner.close(false)
-    expect(scan.cancel).toHaveBeenCalledTimes(2)
+    expect(fade.cancel).toHaveBeenCalledTimes(2)
+    expect(outgoingFade.cancel).toHaveBeenCalledOnce()
+    expect(outgoing.remove).toHaveBeenCalledOnce()
     reducedMotion.matches = true
     banner.show('ice')
+    banner.show('alpine')
     expect(animate).toHaveBeenCalledTimes(2)
-    expect(focus).toHaveBeenCalledTimes(3)
+    expect(element.cloneNode).toHaveBeenCalledOnce()
+    expect(focus).toHaveBeenCalledTimes(4)
   })
 
   it('preserves server recommendation order while a newly full room moves behind joinable rows', () => {
