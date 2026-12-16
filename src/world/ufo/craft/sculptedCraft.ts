@@ -115,7 +115,8 @@ export const cigar: ClassBuilder = (m, rng, form, _scale, d) => {
     if (d.level === 0) for (let i = 0; i < count; i++) {
       const t = .19 + .62 * i / (count - 1)
       for (const offset of [0, .005]) {
-        const rib = steps(44, a => station(t + offset + .015 * Math.cos(TAU * a), s, TAU * a, 1.006))
+        // Eleven paired bands on both vaults repeat this small loop 44 times.
+        const rib = steps(24, a => station(t + offset + .015 * Math.cos(TAU * a), s, TAU * a, 1.006))
         filament(m, 'trim', rib, offset ? .0009 : .002)
       }
     }
