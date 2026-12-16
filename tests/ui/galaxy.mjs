@@ -436,9 +436,15 @@ try {
     }, before, 30)
     await page.evaluate(() => { window.mira.shell.galaxy.clockHold = false })
     await page.screenshot({ path: `${out}/${view.name}-swung.png` })
-    // Behind a panel the galaxy dims and stops drawing; back at the index it is bright again.
-    // About is a sheet from its icon above the gear: behind it the galaxy dims and holds still too.
-    await page.locator('.lobby-about').click()
+    // Welcome is under Menu on compact screens. Behind the sheet the galaxy dims and holds still.
+    const menu = page.locator('.lobby-menu-button')
+    const welcome = page.getByRole('button', { name: 'Welcome', exact: true })
+    if (await menu.isVisible()) {
+      if (view.hasTouch) await menu.tap()
+      else await menu.click()
+    }
+    if (view.hasTouch) await welcome.tap()
+    else await welcome.click()
     await page.locator('.lobby-sheet-about').waitFor({ state: 'visible' })
     await waitForState(page, 'the galaxy backdrop to settle', () => {
       const { galaxy } = window.mira.shell
