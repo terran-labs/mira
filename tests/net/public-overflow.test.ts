@@ -470,6 +470,7 @@ describe('public overflow in the Worker', () => {
     for (let slot = 2; slot < 33; slot++) await report(registry, `public-alpine#${slot}`, 1)
     await report(registry, 'public-alpine', 1)
     await report(registry, 'public-alpine-35', 12)
+    await report(registry, 'public-kalraith', 12)
     await report(registry, 'public-alpine#33', 0)
     const { env } = environment('runtime', registryObject(store))
     const directory = async (query = '') =>
