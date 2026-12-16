@@ -191,6 +191,13 @@ async function main(): Promise<void> {
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
+  const pause = new PauseState()
+  let forgeCovered = false
+  shell.onForgeCover = covered => {
+    forgeCovered = covered
+    if (covered) game.pause()
+    else if (!pause.paused && !document.hidden) game.resume(true)
+  }
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
   shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
@@ -546,7 +553,6 @@ async function main(): Promise<void> {
   audio.setVehicles(() => bots.vehicles)
   // Two triggers, one state (src/core/pause.ts): the page being hidden, and the player's own
   // pause from the shell. The loop stops while either holds.
-  const pause = new PauseState()
   pause.subscribe((paused, reason, resumedFrom) => {
     if (paused) {
       game.pause()
@@ -554,7 +560,7 @@ async function main(): Promise<void> {
     } else {
       const backgroundOnly = resumedFrom === 'hidden'
       environment?.resumeVisualClock(!backgroundOnly)
-      game.resume(backgroundOnly)
+      if (!forgeCovered) game.resume(backgroundOnly)
     }
     glass?.setPausedDraw(reason === 'user' ? () => game.redrawPaused() : undefined)
   })

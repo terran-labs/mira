@@ -150,6 +150,7 @@ export class GameAudio implements System {
   private readonly loadingListeners = new Set<(held: boolean) => void>()
   private worldOut?: GainNode
   private music?: GainNode
+  private labMusic?: GainNode
   private effects?: GainNode
   private engineBus?: GainNode
   private engine?: Engine
@@ -436,7 +437,9 @@ export class GameAudio implements System {
     this.master.connect(limiter).connect(ceiling)
     this.connectLoadingOutput(context, ceiling, this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
-    this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT); this.music.connect(this.worldOut)
+    this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT)
+    this.labMusic = context.createGain(); this.labMusic.gain.value = this.labDucked ? 0 : 1
+    this.music.connect(this.labMusic).connect(this.worldOut)
     this.effects = context.createGain(); this.effects.connect(this.worldOut)
     this.airMix = new AtmosphericMix(context, this.worldOut)
     this.vehicleImpactCeiling = createImpactCeiling(context, this.effects)
@@ -478,8 +481,8 @@ export class GameAudio implements System {
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
-    for(const bus of [this.master,this.worldOut,this.music,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
-    this.master=this.worldOut=this.music=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
+    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     if (this.acoustics) {
       this.acoustics.cavernEnclosure = 0; this.acoustics.cavernScale = 0; this.acoustics.windAtten = 1
       this.acoustics.reverbWet = 0; this.acoustics.ventProx = 0; this.acoustics.seaCaveEnclosure = 0
@@ -666,12 +669,19 @@ export class GameAudio implements System {
   }
   /** Whether the last mix was set for play or for the lobby. */
   private mixedFor = false
-  /** Duck parent lobby music while the Audio Solar Lab is auditioning inside The Forge. */
+  /** The portal owns a temporary envelope separate from the player's music and master settings. */
   setLabAudioDuck(ducked: boolean): void {
     if (this.labDucked === ducked) return
     this.labDucked = ducked
-    this.syncMix()
-    this.score?.synth.setLevel(ducked ? 0 : 1, ducked ? 0.2 : 0.5)
+    const node = this.labMusic
+    if (!node || this.disposed) return
+    const now = node.context.currentTime
+    holdGain(node.gain, now)
+    if (node.context.state !== 'running') {
+      node.gain.setValueAtTime(ducked ? 0 : 1, now)
+      return
+    }
+    node.gain.linearRampToValueAtTime(ducked ? 0 : 1, now + (ducked ? 0.32 : 0.45))
   }
   private syncMix(): void {
     if (!this.context) return
@@ -682,7 +692,7 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime((musicMuted.value || this.labDucked) ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
     this.syncHush(); this.syncScore()
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)

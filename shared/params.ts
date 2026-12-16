@@ -110,7 +110,7 @@ export const voiceRange = defineParam<number>({
   default: 800, min: 100, max: 1600, step: 10,
 })
 export const sunPortal = defineParam({
-  id: 'lobby.sunPortal', label: 'The Forge', group: 'Graphics', lobbyGroup: 'Sun',
+  id: 'lobby.sunPortal', label: 'SolarForge', group: 'Graphics', lobbyGroup: 'Sun',
   scope: 'client', default: true,
 })
 

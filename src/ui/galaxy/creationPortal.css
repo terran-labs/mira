@@ -3,6 +3,11 @@ dialog.sun-portal {
   width: 100%; height: 100%; overflow: hidden; background: transparent; color: #563d27;
 }
 dialog.sun-portal::backdrop { background: transparent; }
+/* Keep only the galaxy canvas during the plunge, then remove the lobby from paint entirely. */
+.mira-shell:has(> .sun-portal[open]) > :not(.sun-portal, .shell-overlay),
+.mira-shell:has(> .sun-portal[open]) > .shell-overlay > :not(.galaxy-canvas),
+.mira-shell:has(> .sun-portal[open].has-arrived) > .shell-overlay { display: none !important; }
+body:has(> .mira-shell > .sun-portal[open]) > #game { visibility: hidden; }
 .sun-portal.has-arrived { background: #fff9ec; }
 .sun-portal .solar-plunge, .sun-portal-lab, .sun-portal-lab iframe {
   position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0;
