@@ -29,7 +29,7 @@ export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | '
   if (!words) return []
   const ranked = items.flatMap(item => {
     const label = foldPublicSearch(item.label)
-    const labelWords = label.match(/[\p{L}\p{N}]+/gu) ?? []
+    const labelWords: string[] = label.match(/[\p{L}\p{N}]+/gu) ?? []
     const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''}`)
     if (phrase === label) return [{ item, rank: 0 }]
     if (words.every(word => labelWords.includes(word))) return [{ item, rank: 1 }]
