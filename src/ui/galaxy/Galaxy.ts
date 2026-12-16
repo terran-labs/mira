@@ -1172,37 +1172,65 @@ export function overviewProjection(view: OverviewView, viewport: Pick<OverviewVi
 }
 
 /** Choose a single arrival camera using the actual phase. No clock jump or per-frame reframing. */
-export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: OverviewPose, viewport: OverviewViewport): OverviewPose {
+/**
+ * `cycle`, when given, is the display formation sampled over one full period. Nothing moves a
+ * planet per frame (#747), so the chosen pose must keep every planet inside the screen for the
+ * whole cycle, not only at arrival. Overlaps between planets are judged at arrival only: later
+ * they are honest occlusion.
+ */
+export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: OverviewPose, viewport: OverviewViewport,
+  cycle: readonly (readonly OrbitPlace[])[] = []): OverviewPose {
   const { bounds, blockers } = viewport
   if (!places.length) return home
   let best = home, bestScore = -Infinity
-  for (const zoom of [1, 1.15, 1.32]) for (const pitch of [home.pitch, 0.48, 0.62]) for (let i = 0; i < 16; i++) {
-    const yaw = home.yaw + i * Math.PI / 8, distance = home.distance * zoom
-    const pose = { yaw, pitch, reach: distance, target: [0, 0, 0] as Vec }
-    const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
-    const { project, sun } = overviewProjection(view, viewport)
-    const discs = places.map(place => project(place.position, place.radius))
-    if (discs.some(disc => !disc.visible)) continue
-    let clearance = Infinity, meanX = 0
-    for (const [j, disc] of discs.entries()) {
-      meanX += disc.x
-      clearance = Math.min(clearance, disc.x - bounds.left - disc.radius, bounds.right - disc.x - disc.radius,
-        disc.y - bounds.top - disc.radius, bounds.bottom - disc.y - disc.radius)
-      clearance = Math.min(clearance, Math.hypot(disc.x - sun.x, disc.y - sun.y) - disc.radius - sun.radius)
-      for (let k = 0; k < j; k++) {
-        const other = discs[k]
-        clearance = Math.min(clearance, Math.hypot(disc.x - other.x, disc.y - other.y) - disc.radius - other.radius)
-      }
-      for (const blocker of blockers) {
-        const dx = Math.max(blocker.left - disc.x, disc.x - blocker.right, 0)
-        const dy = Math.max(blocker.top - disc.y, disc.y - blocker.bottom, 0)
-        clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
+  // Left alone the view drifts round in yaw (swing), so the whole lap must stay inside the
+  // screen at every yaw the drift reaches, for a given zoom and tilt.
+  const lapClearance = (zoom: number, pitch: number) => {
+    if (!cycle.length) return Infinity
+    let worst = Infinity
+    for (let i = 0; i < 16 && worst > -Infinity; i++) {
+      const pose = { yaw: home.yaw + i * Math.PI / 8, pitch, reach: home.distance * zoom, target: [0, 0, 0] as Vec }
+      const { project } = overviewProjection(viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN), viewport)
+      for (const frame of cycle) for (const place of frame) {
+        const disc = project(place.position, place.radius)
+        if (!disc.visible) return -Infinity
+        worst = Math.min(worst, disc.x - bounds.left - disc.radius, bounds.right - disc.x - disc.radius,
+          disc.y - bounds.top - disc.radius, bounds.bottom - disc.y - disc.radius)
       }
     }
-    const imbalance = Math.abs(meanX / discs.length - sun.x)
-    // First protect the targets. Once clear, favor balance and the owner's zoom/tilt.
-    const score = Math.min(18, clearance) - imbalance * 0.16 - (zoom - 1) * 24 - Math.abs(pitch - home.pitch) * 12
-    if (score > bestScore) { bestScore = score; best = { yaw, pitch, distance } }
+    return worst
+  }
+  for (const zoom of [1, 1.15, 1.32, 1.5, 1.7]) for (const pitch of [home.pitch, 0.48, 0.62]) {
+    const lap = lapClearance(zoom, pitch)
+    for (let i = 0; i < 16; i++) {
+      const yaw = home.yaw + i * Math.PI / 8, distance = home.distance * zoom
+      const pose = { yaw, pitch, reach: distance, target: [0, 0, 0] as Vec }
+      const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
+      const { project, sun } = overviewProjection(view, viewport)
+      const discs = places.map(place => project(place.position, place.radius))
+      if (discs.some(disc => !disc.visible)) continue
+      let clearance = Infinity, meanX = 0
+      for (const [j, disc] of discs.entries()) {
+        meanX += disc.x
+        clearance = Math.min(clearance, disc.x - bounds.left - disc.radius, bounds.right - disc.x - disc.radius,
+          disc.y - bounds.top - disc.radius, bounds.bottom - disc.y - disc.radius)
+        clearance = Math.min(clearance, Math.hypot(disc.x - sun.x, disc.y - sun.y) - disc.radius - sun.radius)
+        for (let k = 0; k < j; k++) {
+          const other = discs[k]
+          clearance = Math.min(clearance, Math.hypot(disc.x - other.x, disc.y - other.y) - disc.radius - other.radius)
+        }
+        for (const blocker of blockers) {
+          const dx = Math.max(blocker.left - disc.x, disc.x - blocker.right, 0)
+          const dy = Math.max(blocker.top - disc.y, disc.y - blocker.bottom, 0)
+          clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
+        }
+      }
+      clearance = Math.min(clearance, lap)
+      const imbalance = Math.abs(meanX / discs.length - sun.x)
+      // First protect the targets. Once clear, favor balance and the owner's zoom/tilt.
+      const score = Math.min(18, clearance) - imbalance * 0.16 - (zoom - 1) * 24 - Math.abs(pitch - home.pitch) * 12
+      if (score > bestScore) { bestScore = score; best = { yaw, pitch, distance } }
+    }
   }
   return best
 }
@@ -1800,7 +1828,7 @@ void main() {
     if (facing > -0.28 && facing < 0.12) {
       tail = uNight * 0.05 * (facing < 0.0 ? hermite(facing, -0.28, 1.0 / 0.28) : invHermite(facing, 0.12, 1.0 / 0.12));
     }
-    vec3 fill = night > 0.0 ? vec3(0.72, 0.82, 1.0) * uNight * 0.075 * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night : vec3(0.0);
+    vec3 fill = night > 0.0 ? vec3(0.72, 0.82, 1.0) * uNight * 0.225 * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night : vec3(0.0);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
     float glint = 0.0;
@@ -1811,7 +1839,12 @@ void main() {
     // A little fill, so a world seen from its night side is still a world and not a hole.
     vec3 ground = surface * (0.06 + 1.06 * day) + vec3(1.0, 0.96, 0.88) * glint * (1.0 - cloud);
     vec3 world = mix(ground, uCloud[found] * (0.04 + 1.0 * day), cloud);
-    world += mix(surface, uCloud[found], cloud) * (fill + vec3(tail));
+    // The fill lifts dark ground more than bright (luminance toward the square root of the
+    // albedo, at most 3x), so Mire's dark olive sea under its murky deck reads like Tropic's
+    // reef. The lift is monotonic, so every brighter detail stays brighter.
+    vec3 nightBase = mix(surface, uCloud[found], cloud);
+    float nightLuma = dot(nightBase, vec3(0.2126, 0.7152, 0.0722));
+    world += nightBase * clamp(sqrt(0.35 / max(nightLuma, 0.01)), 1.0, 3.0) * fill + nightBase * tail;
     // Night side: lava glows through its crust; a wetland's glowcaps make a faint green shimmer.
     float dark = facing >= 0.25 ? 0.0 : (facing <= -0.05 ? 1.0 : invHermite(facing, 0.25, 1.0 / 0.3));
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);
@@ -2849,9 +2882,11 @@ export class Galaxy {
         const frame = this.options.frame?.() ?? [0.5, FRAME_Y, 1 - Math.min(0.3, top / Math.max(1, height))]
         const bounds = { left: 12, right: (sky?.width ?? width) - 12, top: (sky?.top ?? top) + 8, bottom: height - 24 }
         const time = this.clockHold ? this.clock : this.orbitClock
+        // The formation repeats every LOBBY_ORBIT_PERIOD: frame the whole lap once at arrival.
+        const cycle = Array.from({ length: 24 }, (_, k) => orbitLayout(bodies, time + LOBBY_ORBIT_PERIOD * k / 24, false, 'lobby-display'))
         const pose = chooseLobbyOverviewPose(orbitLayout(bodies, time, false, 'lobby-display'), home, {
           width, height, frame, bounds, blockers: this.options.overviewBlockers?.() ?? [], landscape: sky !== undefined,
-        })
+        }, cycle)
         this.overviewHome = pose
         this.overviewZoomScale = pose.distance / home.distance
         this.applyPose(pose); this.reach = this.distance
@@ -3436,13 +3471,11 @@ export class Galaxy {
     this.markShown = mark.placement ? mark.opacity * visibleWipe * reveal.mark * (1 - this.dive) : 0
     const pathShift = this.uPathShiftBuf
     pathShift.fill(0)
-    const restingOverview = this.controllable && !behindVeil && !this.opening && !this.editing &&
-      !this.returnTo && !this.drag?.moved && this.pointers.size < 2 &&
-      (bannerTop === undefined || this.hostWidth > 650) &&
-      this.pitch > 0.12 && Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.3 &&
-      (this.reduced.matches ? this.overviewInput === -Infinity : (!Number.isFinite(this.overviewInput) ||
-        this.swingResting && performance.now() - this.overviewInput > Math.max(0.6, returnDelay.value) * 1000))
-    const avoid = skyWidth !== undefined || restingOverview
+    // The display orbits are fixed, separated ellipses with coordinated phases (#747), so the
+    // drawn planets stay on their orbits. Overlaps on screen are honest occlusion: the arrival
+    // pose (chooseLobbyOverviewPose) frames them clearly once, and nothing nudges a planet per
+    // frame. Only the bottom-right control dock still keeps a limb's clearance below.
+    const avoid = false
     const captureSeek = this.clockHold && this.overviewClock !== time
     this.overviewClock = time
     const dock = this.hostWidth > 650 && this.controllable && !behindVeil && !this.opening && !this.editing

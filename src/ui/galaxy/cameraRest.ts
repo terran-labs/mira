@@ -32,8 +32,11 @@ export const returnTime = defineParam({ ...P, id: 'lobby.returnTime', lobbyGroup
  * toward the sun, so the dark side faces the viewer and its detail should read up close). A
  * soft cool fill from the camera's side, as starlight and light reflected off the system would
  * give, plus a slightly wider terminator; the day side is unchanged. 0 is the earlier shading.
+ * The owner asked again on 16 December 2026 (#747) to read the detail of a night side facing
+ * the camera: 2 is the least that shows Mire's dark ground, with the fill lifting dark
+ * albedo more than bright so Mire reads like Tropic.
  */
-export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 1, min: 0, max: 3, step: 0.05 })
+export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 2, min: 0, max: 3, step: 0.05 })
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */
 export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)
