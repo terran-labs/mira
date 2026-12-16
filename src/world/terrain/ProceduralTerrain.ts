@@ -65,7 +65,7 @@ import { alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
 import { paletteFor } from './palettes'
-import { bakeMapColours, MAP_GRID } from './mapColours'
+import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
@@ -1354,11 +1354,13 @@ export class ProceduralTerrain implements Terrain {
    * bake is keyed on the terrain's version, sea level, sea kind and frozen flag, so a new
    * seed or a frozen sea is picked up on the next call.
    */
-  mapColourAt(x: number, z: number): number {
+  mapColourAt(x: number, z: number, layers?: MapSurface): number {
     const key = this.mapColourKey()
-    if (key !== this.mapKey) {
+    if (key !== this.mapKey || layers !== this.mapLayers) {
       const sea = seaLevel(), lava = (worldSeaKind.value as number) === 0
-      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea)); this.mapKey = key
+      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea), layers)
+      this.mapKey = key
+      this.mapLayers = layers
     }
     const n = MAP_GRID, size = this.data.size, half = size * 0.5, invSize = 1 / size
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
@@ -1384,6 +1386,7 @@ export class ProceduralTerrain implements Terrain {
     }
     return this.mapColourKeyStr
   }
+  private mapLayers?: MapSurface
   private mapGrid: Uint32Array | null = null
   private mapKey = ''
   /** Velocity of the water or lava at (x, z), m/s: rivers flow, the sea, lake and pools do not. */
@@ -1545,7 +1548,7 @@ export class ProceduralTerrain implements Terrain {
     const m = this.data.monument
     if (m) out.push({ x: m.x, z: m.z, kind: 'monument', color: LANDMARK_DEFAULT_COLORS.monument })
     if (archesOn && this.data.arches) {
-      for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', color: '#f0c96e' })
+      for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', feature: 'arch', color: '#f0c96e' })
     }
     for (const s of sunkenSites) out.push(s)
     for (const g of grottoSites) {
@@ -1558,11 +1561,13 @@ export class ProceduralTerrain implements Terrain {
           : isCoastalGrotto(c)
             ? COASTAL_GROTTO_MARKER_COLOR
             : LANDMARK_DEFAULT_COLORS.cavern
-        out.push({ x: c.x, z: c.z, kind: 'cavern', color })
+        const feature = isSubmergedCavern(c) ? 'sea' : isCoastalGrotto(c) ? 'grotto'
+          : c.kind && c.kind !== 'cavern' ? c.kind : c.through ? 'through-tunnel' : 'inland'
+        out.push({ x: c.x, z: c.z, kind: 'cavern', feature, color })
       }
     }
     if (cavesOn && this.data.caves) {
-      for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', color: '#b494ff' })
+      for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', feature: 'spring-cave', color: '#b494ff' })
     }
     // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
     for (const p of this.data.lava.pools) {

@@ -412,6 +412,8 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
      Minimap.placeNorth sets the ring's transform. It is an element rather than ::after so that
      turn is written on the ring alone, not as a property every child of the map inherits. */
 }
+.mira-shell.exploration-ui .shell-minimap[data-ring="off"]::before,
+.mira-shell.exploration-ui .shell-minimap[data-ring="off"] .shell-minimap-ring { display: none; }
 /* One slow shimmer travels round the ring; none under reduced motion. Composited, no paint. */
 .mira-shell.exploration-ui .shell-minimap::before {
   content: ''; position: absolute; inset: 11.5%; border-radius: 50%; pointer-events: none;
