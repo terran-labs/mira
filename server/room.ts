@@ -28,7 +28,7 @@ import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
 import type { Channel } from '../shared/channel'
-import { defaultForChannel, type ParamDef, params as registry, sanitize } from '../shared/params'
+import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
 import {
   BOT_TRAITS, CLOSE_EJECTED, type BanishChoice, type BotTraits,
   type ClientMessage,
@@ -1116,7 +1116,14 @@ export class Room {
     }
     // Older public rooms persisted the generic reset, sometimes with the default look omitted.
     // Preserve other saved worlds, including a host's deliberate edits.
-    if ((s.params['terrain.look'] ?? 0) === 0 && s.params['world.seed'] === 1 && s.params['world.nameSeed'] === 0) this.applyPublicPlanet()
+    if ((s.params['terrain.look'] ?? 0) === 0 && s.params['world.seed'] === 1 && s.params['world.nameSeed'] === 0) {
+      this.applyPublicPlanet()
+      const storedGravity = s.params[worldGravity.def.id]
+      // A generic reset used the registry default, even in a Moon room.
+      if (typeof storedGravity === 'number' && Number.isFinite(storedGravity) && storedGravity !== worldGravity.def.default) {
+        this.storeParam(worldGravity.def.id, storedGravity)
+      }
+    }
     // See RoomSnapshot.modes: an old room's Tag was the default, not a choice.
     if (s.modes !== 2 && this.values.get(gameMode.def.id) === MODE_TAG) this.values.set(gameMode.def.id, MODE_EXPLORE)
     // See RoomSnapshot.days: an old room's stopped clock was the default, not a choice.
@@ -1325,8 +1332,11 @@ export class Room {
     if (bringsWorld && (incoming || freshChannel || this.createdWorld)) {
       this.worldChannel = peerChannel
       if (freshChannel || msg.sparseWorld === true) {
+        // A created address retains the room's gravity when a first socket joins after restore.
+        const gravity = this.createdWorld ? this.values.get(worldGravity.def.id) : undefined
         this.resetParamValues()
         this.applyPublicPlanet()
+        if (gravity !== undefined) this.storeParam(worldGravity.def.id, gravity)
       }
       const planet = this.publicPlanet
       const wrongPlanet = planet && incoming && (
