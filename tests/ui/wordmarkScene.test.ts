@@ -4,7 +4,7 @@ import {
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_FEATHER,
   followWordmarkAnchor, lobbyWordmarkWipe, logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
   planeDissolveAtHeight, planeHeightAbove, planeWipeAtHeight, poseView, raisePlacement, surfacePoint,
-  wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
+  wordmarkCurvature, wordmarkDissolveFront, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
   wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
 } from '../../src/ui/brand/wordmarkScene'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
@@ -278,6 +278,15 @@ describe('wordmark in space', () => {
     expect(stages[3]).toBe(0)
     expect(descent.slice().reverse().map(wipe)).toEqual(stages.slice().reverse())
     expect(wordmarkGlobeWipe(mark, [{ x: 400, y: 150, radius: 24 }])).toBe(1)
+  })
+
+  it('sweeps the original plane dissolve through the underline, letters, star and outer field', () => {
+    const coverage = (y: number, wipe: number) => planeDissolveAtHeight(y - wordmarkDissolveFront(wipe))
+    const [bottom, height] = [FIELD_BOUNDS[1], FIELD_BOUNDS[3]]
+    expect(coverage(bottom, 1)).toBeCloseTo(1)
+    expect(coverage(-0.5, 0.5)).toBe(0)
+    expect(coverage(0.5, 0.5)).toBe(1)
+    expect(coverage(bottom + height, 0)).toBe(0)
   })
 
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {

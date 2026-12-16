@@ -26,7 +26,7 @@
  * against the sun and worlds by its real depth, then drifts back to its place.
  */
 import { defineParam } from '../../../shared/params'
-import { FIELD_GLSL } from './wordmarkField'
+import { FIELD_BOUNDS, FIELD_GLSL } from './wordmarkField'
 import { wordmarkContours } from './wordmarkMesh'
 
 export const wordmarkPlacement = defineParam({
@@ -240,6 +240,13 @@ export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDis
     clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
   }
   return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * 0.45))
+}
+
+/** Local Y of the original plane dissolve's frontier, including the field's outer glow. */
+export function wordmarkDissolveFront(wipe: number): number {
+  const below = FIELD_BOUNDS[1] - MARK_PLANE_DISSOLVE_TOP
+  const above = FIELD_BOUNDS[1] + FIELD_BOUNDS[3] - MARK_PLANE_DISSOLVE_CLEAR
+  return above + wipe * (below - above)
 }
 
 export function planeCutAtHeight(worldY: number, size: number): number {
@@ -555,7 +562,7 @@ export const WORDMARK_SCENE_GLSL = `
 ${FIELD_GLSL}
 uniform int uMarkMode; // 1 behind the sun, 2 in front of it, 3 and up lit by the shafts (see placeWordmark)
 uniform vec4 uMarkShape; uniform vec4 uMarkShape2;  // Shape: kind, radius, bearing, size; offset, flip, axisX, axisZ
-uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun, uMarkWipe;
+uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun, uMarkWipe, uMarkPlaneFront;
 vec3 markHit(vec3 eye, vec3 dir) {
   vec3 n = cross(uMarkRight, uMarkUp); float den = dot(dir, n);
   float t = abs(den) > 1e-9 ? dot(uMarkCentre - eye, n) / den : -1.0;
