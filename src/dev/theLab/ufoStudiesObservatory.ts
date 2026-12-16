@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu'
+import type { Node } from 'three/webgpu'
 import { Fn, cameraPosition, color, hash, mix, positionLocal, positionWorld, smoothstep, vec2, vec3 } from 'three/tsl'
 import type { UfoViews } from './ufoStudiesViews'
 
 // Sharing this color by viewing ray lets the opaque grid plane disappear into the sky.
-const twilight = Fn(([ray]) => {
+const twilight = Fn(([ray]: [Node<'vec3'>]) => {
   const sunward = ray.dot(vec3(-0.48, 0, -0.88)).mul(0.5).add(0.5).toVar()
   const elevation = ray.y.abs().toVar()
   const air = smoothstep(0.015, 0.28, elevation).oneMinus()
@@ -13,7 +14,7 @@ const twilight = Fn(([ray]) => {
   return mix(color(0x090f20), sideLight, air).add(horizon.mul(limb).mul(0.57))
 })
 
-const starlight = Fn(([ray]) => {
+const starlight = Fn(([ray]: [Node<'vec3'>]) => {
   // Project onto an octahedron's upper half to avoid a longitude seam or polar bunching.
   const p = ray.xz.div(ray.x.abs().add(ray.y.abs()).add(ray.z.abs())).mul(112).toVar()
   const cell = p.floor().add(113)
