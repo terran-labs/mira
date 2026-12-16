@@ -40,7 +40,7 @@ function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmar
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
 import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
-import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
@@ -146,7 +146,7 @@ export interface GalaxyOptions {
   /** Top of the visible biome banner, in host CSS pixels. */
   bannerTop?(): number | undefined
   /** Measure the new card layout synchronously. True when an open card needs the new fit immediately. */
-  measureOpenBannerOnRotation?(): boolean
+  measureOpenBannerOnResize?(): boolean
   landscapeSky?(): ReturnType<typeof compactLandscapeSky>
   /** Visible lobby controls in host CSS pixels, already measured for caption placement. */
   overviewBlockers?(): readonly ScreenBox[] | undefined
@@ -1093,7 +1093,7 @@ interface OverviewViewport {
 type OverviewView = ReturnType<typeof poseView>
 type OverviewPose = { yaw: number; pitch: number; distance: number }
 
-export function overviewProjection(view: OverviewView, viewport: OverviewViewport) {
+export function overviewProjection(view: OverviewView, viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame'>) {
   const { width, height, frame } = viewport
   const half = Math.min(width, height) * frame[2] / 2
   const cx = width * frame[0], cy = height * (1 - frame[1])
@@ -2352,11 +2352,13 @@ export class Galaxy {
       // Both absolute canvases are positioned in the host padding box.
       const w = this.host.clientWidth, h = this.host.clientHeight
       if (w <= 0 || h <= 0) return
+      const changed = w !== this.hostWidth || h !== this.hostHeight
       const rotated = this.hostWidth > 1 && this.hostHeight > 1 &&
         (this.hostWidth > this.hostHeight) !== (w > h)
       this.hostWidth = w
       this.hostHeight = h
-      const snapBannerFit = rotated && this.options.measureOpenBannerOnRotation?.() === true
+      const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
+      const snapBannerFit = measuredBanner && (rotated || this.reduced.matches)
       if ((this.resize() || snapBannerFit) && this.active && !document.hidden) {
         cancelAnimationFrame(this.frame)
         this.loop(performance.now(), true, snapBannerFit)
@@ -3062,7 +3064,8 @@ export class Galaxy {
     if (!this.drag) { const y = turn(this.yaw, this.facing), p = latitude - this.pitch; this.yaw += y * share; this.pitch += p * share; this.facingSettled = Math.abs(y) < 0.003 && Math.abs(p) < 0.003 }
     return latitude
   }
-  /** One animation frame; `now` draws it even inside the frame budget (a resize, see the constructor). */
+  private readingController = false
+  /** One animation frame; `force` draws it even inside the frame budget (a resize, see the constructor). */
   private loop = (now: number, force = false, snapBannerFit = false): void => {
     this.syncPresence()
     if (!this.active || document.hidden) return
@@ -3080,7 +3083,8 @@ export class Galaxy {
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
     this.last = now; this.step = elapsed
-    this.controller(elapsed)
+    this.readingController = true
+    try { this.controller(elapsed) } finally { this.readingController = false }
     const gl = this.gl, u = this.uniforms
     if (!gl || gl.isContextLost()) return
     if (this.shownScale !== qualityScale() || this.shownRatioCap !== (policy?.ratioCap ?? 1.5)) this.resize()
@@ -3132,20 +3136,27 @@ export class Galaxy {
       ? shortLandscapeOrbitView({ yaw: this.yaw, pitch: this.pitch, reach: this.reach, target: this.target }, this.landscapeLens)
       : liveView
     const fitBottom = compactLandscape ? this.hostHeight - 16 : bannerTop
-    const fitBanner = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving &&
-      fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
+    const fitOverview = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving
+    const fitBanner = fitOverview && fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
     const sunSlope = -dot(view.eye, view.up) / sunDepth
     // The rail hides the notice. Keep its sky reservation through both states.
     const fitTop = landscapeSky?.top ?? usableTop
     const portrait = fitBanner ? this.frameForBanner(frame, places, view, fitTop, fitBottom, sunSlope) : undefined
-    const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
+    const fittedFrame: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
     const compressionGoal = portrait?.compression ?? 1
+    const extraPan = fitOverview && bannerTop !== undefined
+      ? this.detailsPan(fittedFrame, places, view, bannerTop, fitTop, compressionGoal, compactLandscape) : 0
+    const frameGoal: Readonly<Vec> = extraPan > 0 ? [fittedFrame[0], fittedFrame[1] + extraPan / this.hostHeight, fittedFrame[2]] : fittedFrame
+    const detailsPanGoal = fitOverview && bannerTop !== undefined
+      ? extraPan + (compactLandscape ? 0 : Math.max(0, (fittedFrame[1] - frame[1]) * this.hostHeight)) : 0
     const framingMoves = !snapBannerFit && !behindVeil && !this.reduced.matches && (Math.abs(this.orbitCompression - compressionGoal) > 0.001 ||
+      Math.abs(this.detailsPanShown - detailsPanGoal) > 0.05 ||
       this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001))
     const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
+    this.detailsPanShown = mix(this.detailsPanShown, detailsPanGoal, frameEase)
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
     const sunSlopeX = -dot(view.eye, view.right) / sunDepth
     let horizontalCompression = 1
@@ -3487,6 +3498,7 @@ export class Galaxy {
       return { id: worlds[i].id, x: cx + dot(d, view.right) * invZTan, y: cy - dot(d, view.up) * invZTan, radius: place.radius * invZTan, visible: z > 0 && (i < nPlaces ? arrival[i] : 1) >= 0.3, labelled: reveal.labels[lanes[i]] ?? true, depth: z }
     })
     this.screen = projected
+    this.screenDetailsPan = this.detailsPanShown
     // The sun's bright core, which labels keep clear of.
     const toSun = sub([0, 0, 0], view.eye), sunZ = Math.max(dot(toSun, view.forward), 0.001)
     this.sunScreen = { x: width * this.framing[0] + (dot(toSun, view.right) / (sunZ * view.tan)) * short / 2, y: height * (1 - this.framing[1]) - (dot(toSun, view.up) / (sunZ * view.tan)) * short / 2, radius: Math.max(6, short * 0.02), depth: sunZ }
@@ -3650,6 +3662,24 @@ export class Galaxy {
   }
   private orbitCompression = 1
   private landscapeLens = 0
+  private detailsPanShown = 0
+  private screenDetailsPan = 0
+  private detailsPan(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
+    bannerTop: number, top: number, compression: number, sideRail: boolean,
+  ): number {
+    const width = this.hostWidth, height = this.hostHeight
+    const { project, sun } = overviewProjection(view, { width, height, frame })
+    let sceneTop = sun.y - sun.radius, sceneBottom = sun.y + sun.radius
+    for (const place of places) {
+      const disc = project(place.position, place.radius)
+      if (!disc.visible || (!sideRail && (disc.x + disc.limb <= 0 || disc.x - disc.limb >= width))) continue
+      const centre = mix(sun.y, disc.y, compression)
+      sceneTop = Math.min(sceneTop, centre - disc.limb)
+      sceneBottom = Math.max(sceneBottom, centre + disc.limb)
+    }
+    const markHeight = this.options.logo?.()?.box.height ?? 0
+    return lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail)
+  }
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
     top: number, bannerTop: number, sunSlope: number,
   ): ReturnType<typeof lobbyBannerFrame> {
@@ -3669,7 +3699,9 @@ export class Galaxy {
       radius > 0 && x + radius > 0 && x - radius < width && y + radius > 0 && y - radius < height
     // The landscape rail displaces globes after the mark has been placed. Use its last drawn screen.
     if (this.landscapeLens > 0 && this.overviewMarkWidth === width && this.overviewMarkHeight === height && this.screen.length) {
-      return this.screen.filter(disc => disc.visible && visible(disc))
+      const panChange = this.detailsPanShown - this.screenDetailsPan
+      const discs = this.screen.filter(disc => disc.visible)
+      return (panChange === 0 ? discs : discs.map(disc => ({ ...disc, y: disc.y - panChange }))).filter(visible)
     }
     const discs: WordmarkDisc[] = []
     const cx = width * this.framing[0], cy = height * (1 - this.framing[1])
@@ -3705,7 +3737,10 @@ export class Galaxy {
     const studyMoving = previousStudy !== this.markStudyBlend
     const mode = study || (overview && this.markStudyActive) ? 7 : placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
     const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort) : []
-    const goalAnchor = wordmarkOverviewAnchor(usableTop, frameY - sunScreenY * halfShort, discs, layout?.box.height ?? 0)
+    const pan = overview ? this.detailsPanShown : 0
+    const markHeight = layout?.box.height ?? 0
+    // Track the unpanned midpoint, then apply half of the pan already drawn on the globes.
+    const goalAnchor = wordmarkOverviewAnchor(usableTop - pan, frameY - sunScreenY * halfShort, discs, markHeight) + pan
     const dragging = this.drag !== null || this.pointers.size > 0
     let anchorMoving = false
     if (overview) {
@@ -3714,9 +3749,9 @@ export class Galaxy {
       this.overviewMarkAnchor = resized || this.overviewMarkAnchor === undefined ? goalAnchor
         : followWordmarkAnchor(this.overviewMarkAnchor, goalAnchor, elapsed, dragging, this.reduced.matches)
       anchorMoving = !dragging && this.overviewMarkAnchor !== goalAnchor
-      this.options.onWordmarkAnchor?.(this.overviewMarkAnchor)
     }
-    const anchor = this.overviewMarkAnchor ?? goalAnchor
+    const anchor = lobbyDetailsWordmarkY(this.overviewMarkAnchor ?? goalAnchor, pan, usableTop, markHeight)
+    if (overview) this.options.onWordmarkAnchor?.(anchor)
     const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: anchorMoving, layout }
     if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
@@ -3787,7 +3822,8 @@ export class Galaxy {
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
   private restMarkRise(system: number, outer: OrbitPlace): number {
     const key = [system, outer.sweepOrbit ?? outer.orbit, this.hostWidth, this.hostHeight,
-      ...this.framing, lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
+      this.overviewHome?.yaw, this.overviewHome?.pitch, this.overviewZoomScale,
+      lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
     if (this.restMarkCache?.key === key) return this.restMarkCache.rise
     const pose = this.freshPose()
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
@@ -4074,6 +4110,8 @@ export class Galaxy {
   redrawNow(): void {
     if (!this.active || document.hidden) return
     this.wake = 2
+    // Controller activation can change the card before this frame reads its new bounds.
+    if (this.readingController) return
     cancelAnimationFrame(this.frame)
     this.loop(performance.now(), true)
   }

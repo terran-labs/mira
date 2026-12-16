@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
-import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
+import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { arrivalPose, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
@@ -54,6 +54,36 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it('clears the measured details panel without changing globe scale or camera pose', () => {
+    const width = 1440, height = 900
+    const panelTop = 520, top = 48, markHeight = 120
+    const view = poseView({ yaw: 0.4, pitch: 0.35, reach: 18, target: [0, 0, 0] }, 0.62)
+    const frame = [0.5, 0.5, 1] as const
+    const closed = overviewProjection(view, { width, height, frame })
+    const globe = closed.project([1, -2, 0], 0.7)
+    const sceneBottom = Math.max(globe.y + globe.limb, closed.sun.y + closed.sun.radius)
+    const pan = lobbyDetailsPan(height, panelTop, 285, sceneBottom, top, markHeight, false)
+    const opened = overviewProjection(view, { width, height, frame: [frame[0], frame[1] + pan / height, frame[2]] })
+    const shiftedGlobe = opened.project([1, -2, 0], 0.7)
+    expect(pan).toBeGreaterThan(0)
+    expect(shiftedGlobe.y + shiftedGlobe.limb).toBeLessThan(panelTop)
+    expect(shiftedGlobe.y).toBeCloseTo(globe.y - pan)
+    expect(shiftedGlobe.x).toBe(globe.x)
+    expect(shiftedGlobe.limb).toBe(globe.limb)
+    expect(lobbyDetailsWordmarkY(175, pan, top, markHeight)).toBeCloseTo(175 - pan / 2)
+    expect(lobbyDetailsWordmarkY(175, 0, top, markHeight)).toBe(175)
+  })
+
+  it('gives a side rail room without treating it as a full-width bottom blocker', () => {
+    const pan = lobbyDetailsPan(390, 10, 180, 340, 72, 48, true)
+    expect(pan).toBeGreaterThanOrEqual(0)
+    expect(pan).toBeLessThanOrEqual((390 - 10) * detailsPanShare.value)
+    expect(180 - pan).toBeGreaterThan(72 + 48)
+    expect(pan).toBeLessThanOrEqual(lobbyDetailsPan(390, 10, 180, 340, 72, 48, false))
+    expect(lobbyDetailsPan(390, 10, 124, 340, 72, 48, true)).toBe(0)
+    expect(lobbyDetailsWordmarkY(98, 12, 72, 48)).toBe(72 + 48 / 2)
+  })
+
   it('keeps every world reachable in the recorded crowded desktop arrival', () => {
     // Live centers from the 1440 × 900 overview where Fire covered Desert,
     // Settings covered Alpine, and the Moon was beyond the right edge.

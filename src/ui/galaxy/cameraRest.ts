@@ -15,6 +15,7 @@ const P = { group: 'Graphics', scope: 'client' } as const
 export const lobbyZoom = defineParam({ ...P, id: 'lobby.zoom', lobbyGroup: 'Camera', label: 'Lobby default zoom (share of the whole-system distance)', default: 0.6, min: 0.4, max: 1.5, step: 0.01 })
 /** The same on a phone held upright, where the wordmark and the inner planets must stay on screen. */
 export const lobbyZoomPortrait = defineParam({ ...P, id: 'lobby.zoomPortrait', lobbyGroup: 'Camera', label: 'Lobby default zoom on a portrait phone', default: 0.68, min: 0.4, max: 1.5, step: 0.01 })
+export const detailsPanShare = defineParam({ ...P, id: 'lobby.detailsPanShare', lobbyGroup: 'Camera', label: 'Galaxy pan as a share of the open details panel height', default: 0.12, min: 0, max: 0.3, step: 0.01 })
 /** Seconds without input before the view starts back to its default. */
 export const returnDelay = defineParam({ ...P, id: 'lobby.returnDelay', lobbyGroup: 'Camera', label: 'Lobby view: seconds before it returns to rest', default: 4, min: 0, max: 60, step: 0.5 })
 /**
@@ -36,3 +37,17 @@ export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */
 export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)
+
+/** Make room for the details card without pushing the globes into the wordmark or safe area. */
+export function lobbyDetailsPan(height: number, panelTop: number, sceneTop: number, sceneBottom: number,
+  usableTop: number, markHeight: number, sideRail: boolean): number {
+  const breathingRoom = Math.max(0, height - panelTop) * detailsPanShare.value
+  const panelClearance = sideRail ? 0 : sceneBottom + 16 - panelTop
+  // The name sits halfway from the upper inset to the highest visible limb.
+  const headroom = sceneTop - usableTop - markHeight - 12
+  return Math.max(0, Math.min(headroom, Math.max(breathingRoom, panelClearance)))
+}
+
+export function lobbyDetailsWordmarkY(unpannedY: number, pan: number, usableTop: number, markHeight: number): number {
+  return pan > 0 ? Math.max(usableTop + markHeight / 2, unpannedY - pan / 2) : unpannedY
+}
