@@ -100,6 +100,10 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     try {
       const [seaW, rivW] = buildSharedScene([seaMesh, riverMesh], T.WGSLNodeBuilder, true, 'lava')
       const [seaG, rivG] = buildSharedScene([seaMesh, riverMesh], T.GLSLNodeBuilder, false, 'lava')
+      if (process.env.MIRA_REPORT_FOG_SHADER_BYTES) {
+        const bytes = (shader: { fs: string }) => Buffer.byteLength(shader.fs)
+        console.log(`distance fog shader bytes: sea WGSL=${bytes(seaW)}, river WGSL=${bytes(rivW)}, sea GLSL=${bytes(seaG)}, river GLSL=${bytes(rivG)}`)
+      }
 
       expect(shaderScopeErrors(seaW.vs, seaW.fs, 'wgsl'), 'lavaSea wgsl').toEqual([])
       expect(shaderScopeErrors(rivW.vs, rivW.fs, 'wgsl'), 'lavaRiver wgsl').toEqual([])

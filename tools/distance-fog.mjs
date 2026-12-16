@@ -2,13 +2,13 @@
  * Compare the two Kalraith reports and a moving Buggy, on one rendering profile per run.
  * tools/heavy.sh node tools/distance-fog.mjs /tmp/fog-before desktop webgpu lite /path/to/baseline
  * tools/heavy.sh node tools/distance-fog.mjs /tmp/fog-after desktop webgpu lite
- * Repeat with phone, webgl, and full. The final argument is the Vite checkout to serve.
+ * Repeat with phone, webgl, and full. Pass a built checkout or a frozen snapshot.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
-import { createServer } from 'vite'
 import { resolveCaptureTeleport } from './capture-landmarks.mjs'
+import { serveStable } from './serve-stable.mjs'
 
 const [out, profile = 'desktop', backend = 'webgpu', tier = 'lite', root = process.cwd(), only] = process.argv.slice(2)
 if (!out || !['desktop', 'phone'].includes(profile) || !['webgpu', 'webgl'].includes(backend) || !['lite', 'full'].includes(tier)) {
@@ -109,10 +109,9 @@ function place({ shot, start }) {
 await mkdir(directory, { recursive: true })
 const deadline = setTimeout(() => { throw new Error('Distance fog capture exceeded 30 minutes') }, 30 * 60_000)
 deadline.unref()
-const server = await createServer({ root: resolve(root), server: { port: 0, host: '127.0.0.1' }, logLevel: 'warn' })
+const app = await serveStable({ dir: resolve(root), port: 0, channel: 'beta' })
 let browser
 try {
-  await server.listen()
   browser = await chromium.launch({
     channel: 'chrome', headless: true,
     args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'],
@@ -135,7 +134,7 @@ try {
       })
       const query = new URLSearchParams({ autoplay: '1', world: 'volcanic.982014', vehicle: shot.vehicle, gfx: '3', daydream: '0' })
       if (backend === 'webgl') query.set('webgl', '1')
-      await page.goto('http://beta.localhost:' + server.httpServer.address().port + '/?' + query)
+      await page.goto('http://beta.localhost:' + app.server.address().port + '/?' + query)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
       run.settings = await page.evaluate(({ backend, tier, overrides, phone }) => {
         const { game, params } = window.mira
@@ -195,7 +194,7 @@ try {
 } finally {
   clearTimeout(deadline)
   await browser?.close()
-  await server.close()
+  await app.close()
   await writeFile(resolve(directory, [profile, backend, tier, 'report.json'].join('-')), JSON.stringify(report, null, 2))
 }
 if (report.runs.some(run => run.errors.length)) process.exitCode = 1

@@ -28,7 +28,7 @@
  * and guarded by a uniform so a dry pixel spends one compare. Nothing is built at a crossing.
  */
 import type * as T from 'three/webgpu'
-import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, vec4 } from 'three/tsl'
+import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, vec3, vec4 } from 'three/tsl'
 import { lensBlend, mediumHere } from './drawnSurface'
 import { sightNumbers as o, waterSightNodes } from './sight'
 import { airFogOf } from './underwater'
@@ -89,7 +89,7 @@ const defaultFadedOutputs: Partial<Record<GlowBlend, N>> = {}
 function buildFadedOutput(base: N, blend: GlowBlend): N {
   return Fn(([], builder: N) => {
     const colour = vec4(base).toVar()
-    const wet = mediumHere(lensBlend).toVar()
+    const wet = float(mediumHere(lensBlend)).toVar()
     const result = vec4(colour).toVar()
     const layers = fogLayersOf(airFogOf(builder.fogNode))
     if (layers?.airAt) If(wet.lessThan(1), () => {
@@ -99,11 +99,12 @@ function buildFadedOutput(base: N, blend: GlowBlend): N {
     If(wet.greaterThan(0), () => {
       const share = liquidGlowTransmission().toVar()
       if (blend === 'alpha') {
-        const wetAlpha = colour.a.mul(share).toVar()
-        const alpha = mix(result.a, wetAlpha, wet).toVar()
+        const wetAlpha = colour.a.mul(float(share)).toVar()
+        const alpha = mix(float(result.a), float(wetAlpha), wet).toVar()
         // Blend the two results by their actual coverage, then return to straight alpha.
-        const rgb = mix(result.rgb.mul(result.a), colour.rgb.mul(wetAlpha), wet)
-        result.assign(vec4(rgb.div(max(alpha, 1e-8)), alpha))
+        const rgb = vec3(mix(result.rgb.mul(result.a), colour.rgb.mul(wetAlpha), wet))
+        const straight = rgb.div(vec3(max(alpha, 1e-8)))
+        result.assign(vec4(straight.x, straight.y, straight.z, alpha))
       } else {
         const liquid = blend === 'additive' ? vec4(colour.rgb.mul(share), colour.a) : colour.mul(share)
         result.assign(mix(result, liquid, wet))
