@@ -22,7 +22,7 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkSize, wordmarkCurvature, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, wordmarkVisibleAbovePlane, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkCurvature, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, wordmarkVisibleAbovePlane, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
@@ -134,6 +134,9 @@ export interface GalaxyOptions {
    * the top gives the sheet beneath it the screen's full height across phones and desktop.
    */
   safeTop?(): number
+  /** Top of the visible biome banner, in host CSS pixels. */
+  bannerTop?(): number | undefined
+  onWordmarkAnchor?(y: number): void
   liftTop?(): number | undefined
   onPresence?(values: Populations, total: LobbyPopulationSnapshot | null): void
   presenceVisible?(): boolean
@@ -149,6 +152,18 @@ const REST_SEED = 20261116
 const FRAME_Y = 0.5
 export function lobbyFrameY(_width: number, _height: number): number {
   return FRAME_Y
+}
+export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
+  return (usableTop + sunY) / 2
+}
+
+/** Preserve the phone's zoom while reserving the center and a touch target above the banner. */
+export function lobbyBannerFrameY(frameY: number, width: number, height: number, usableTop: number, bannerTop?: number): number {
+  if (bannerTop === undefined || width > 650 || height <= width) return frameY
+  const sunY = height * (1 - frameY)
+  const clearance = Math.max(52, width * 0.16)
+  const shiftedSunY = Math.max(usableTop + clearance, Math.min(sunY, bannerTop - clearance))
+  return Math.max(frameY, 1 - shiftedSunY / height)
 }
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
@@ -2341,10 +2356,14 @@ export class Galaxy {
     // Use the same central anchor on both sides of the loading veil.
     const behindVeil = veiled()
     const baseFrameY = lobbyFrameY(this.hostWidth, this.hostHeight)
-    const inset = Math.min(0.3, Math.max(0, this.options.topInset?.() ?? 0) / Math.max(1, this.hostHeight))
+    const topInset = this.options.topInset?.() ?? 0
+    const inset = Math.min(0.3, Math.max(0, topInset) / Math.max(1, this.hostHeight))
+    const usableTop = Math.max(this.options.safeTop?.() ?? 0, topInset)
     // The short landscape layout (Shell, SHORT_LANDSCAPE) supplies its own frame.
-    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (this.options.frame?.() as Vec | undefined) ?? [0.5, baseFrameY, 1 - inset]
-    const framingMoves = !behindVeil && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
+    const frame = this.options.frame?.() ?? [0.5, baseFrameY, 1 - inset]
+    const bannerY = lobbyBannerFrameY(frame[1], this.hostWidth, this.hostHeight, usableTop, this.options.bannerTop?.())
+    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : [frame[0], bannerY, frame[2]]
+    const framingMoves = !behindVeil && !this.reduced.matches && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
     this.framing = this.framing.map((v, i) => framingMoves ? mix(v, frameGoal[i], perFrame(0.18, elapsed)) : frameGoal[i]) as Vec
     const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
@@ -2411,8 +2430,8 @@ export class Galaxy {
         trailBuf[o] = p[0]; trailBuf[o + 1] = p[1]; trailBuf[o + 2] = p[2]; trailBuf[o + 3] = 0
       }
     }
-    const mark = this.stepMark(elapsed, still, view)
-    this.markView = view; this.markPlaced = mark.placement
+    const mark = this.stepMark(elapsed, still, view, usableTop)
+    this.markView = view; this.markPlaced = mark.placement; this.markBox = undefined
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
     // Held still, draw only while something is moving; the last frame stays on the canvas.
     const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
@@ -2746,12 +2765,22 @@ export class Galaxy {
   /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */
   private markStart: number | null = null
   private markMode = 0
+  private overviewMarkRise = 0
+  private markBox: PixelRect | null | undefined
+  private readonly markSamples = new Float64Array(36)
   /**
    * The wordmark in space (lobby.wordmark above 0): where it stands this frame, seen from a
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
+    const sunZ = Math.max(0.001, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
+    const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
+    const halfShort = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
+    const frameY = this.hostHeight * (1 - this.framing[1])
+    const anchor = lobbyWordmarkCenter(usableTop, frameY - sunScreenY * halfShort)
+    const overview = this.chosen < 0 && !this.flight && !this.diving && this.dive === 0
+    if (overview) this.options.onWordmarkAnchor?.(anchor)
     const mode = placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
     const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: false, layout }
     if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.wake = 2 }
@@ -2787,13 +2816,15 @@ export class Galaxy {
     // The name stands at its resting height whatever the view's side of the plane (issue 446): it no longer
     // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
     const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
-    const placement = this.aimLift(liftPlacement(base, lift), markView, lift)
+    if (overview && !lift && halfShort > 0) {
+      const target = (frameY - anchor) / halfShort * view.tan
+      this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
+    }
+    const placement = this.aimLift(liftPlacement(raisePlacement(base, this.overviewMarkRise * (1 - lift)), lift), markView, lift)
     // The per-pixel galactic-plane crossing dissolve runs directly in the shader from the live camera
     // (abovePlane in FRAGMENT, issue #548), so it stays locked 1:1 to the galactic plane line with zero
     // lag. `wipe` here is 1 while any part of the mark stands above the plane cutoff, 0 once the top
     // edge has dropped cleanly below the plane (allowing early-out and hiding WordmarkCrisp).
-    const sunZ = Math.max(1e-4, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
-    const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
     const wipe = this.markWipe = mode >= 4 ? (wordmarkVisibleAbovePlane(placement, view, sunScreenY) ? 1 : 0) : 1
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
@@ -2868,11 +2899,23 @@ export class Galaxy {
   }
   /** Where the in-space wordmark is on screen now, in CSS pixels of the host (its bounding box), or null. */
   wordmarkScreenBox(): { x: number; y: number; width: number; height: number } | null {
-    const edges = this.wordmarkEdges(8, true)
-    if (!edges) return null
-    const all = [...edges.top, ...edges.middle, ...edges.bottom], xs = all.map(p => p[0]), ys = all.map(p => p[1])
-    const x0 = Math.min(...xs), y0 = Math.min(...ys)
-    return { x: x0, y: y0, width: Math.max(...xs) - x0, height: Math.max(...ys) - y0 }
+    if (this.markBox !== undefined) return this.markBox
+    const p = this.markPlaced, view = this.markView
+    if (!p || !view) return this.markBox = null
+    const width = this.hostWidth, height = this.hostHeight
+    const scale = Math.min(width, height) * this.framing[2] / (2 * view.tan)
+    const cx = width * this.framing[0], cy = height * (1 - this.framing[1])
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
+    for (let edge = -1; edge <= 1; edge += 2) {
+      for (let i = 0; i <= 8; i++) {
+        const d = sub(surfacePoint(p, (i / 8 - 0.5) * ASPECT, edge / 2), view.eye)
+        const k = scale / Math.max(0.001, dot(d, view.forward))
+        const x = cx + dot(d, view.right) * k, y = cy - dot(d, view.up) * k
+        left = Math.min(left, x); right = Math.max(right, x)
+        top = Math.min(top, y); bottom = Math.max(bottom, y)
+      }
+    }
+    return this.markBox = { x: left, y: top, width: right - left, height: bottom - top }
   }
   /**
    * The in-space wordmark's top, middle and bottom lines on screen, left to right, `steps` + 1

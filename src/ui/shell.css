@@ -635,6 +635,18 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
 @media (max-height: 500px) and (orientation: landscape) { .race-hud { top: 10px; bottom: auto; width: 250px; padding-block: 5px; } .has-match .race-hud { top: 110px; } }
 
 /* The SVG retains its box and accessible name while Galaxy draws the same mark. */
+.galaxy-open .shell-logo {
+  position: absolute;
+  top: calc(var(--lobby-wordmark-center, calc(25dvh + env(safe-area-inset-top) / 2)) - max(12px, env(safe-area-inset-top)));
+  translate: 0 -50%;
+  max-width: 100%;
+}
+@media (max-width: 700px) {
+  .galaxy-open .shell-logo {
+    top: calc(var(--lobby-wordmark-center, calc(25dvh + env(safe-area-inset-top) / 2)) - max(8px, env(safe-area-inset-top)));
+  }
+}
+.mira-shell:not(.galaxy-open) .galaxy-totals-footer { visibility: hidden; }
 .has-animated-logo .shell-logo { opacity: 0; animation: none; }
 
 /* Short landscape phones (roughly 844x390 and smaller): the galaxy gets the height. The

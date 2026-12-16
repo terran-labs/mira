@@ -332,6 +332,57 @@ export function surfacePoint(p: Placement, x: number, y: number): Vec3 {
   return [s.axisX + Math.cos(bearing) * s.radius, s.offset + y * s.size, s.axisZ + Math.sin(bearing) * s.radius]
 }
 
+/** Align the projected top/bottom bounds with a vertical screen slope, without resizing the mark. */
+export function wordmarkRiseToViewY(p: Placement, view: View, target: number, aspect: number, samples: Float64Array): number {
+  const flat = p.shape.kind === 0
+  const upLength = len3(p.up)
+  const riseY = flat ? dot(p.up, view.up) / upLength : view.up[1]
+  const riseZ = flat ? dot(p.up, view.forward) / upLength : view.forward[1]
+  if (flat && Math.abs(riseZ) < 1e-6 && Math.abs(dot(p.right, view.forward)) < 1e-6 && Math.abs(riseY) > 1e-6) {
+    const centre = add(p.centre, view.eye, -1)
+    return (target * dot(centre, view.forward) - dot(centre, view.up)) / riseY
+  }
+  const steps = flat ? 1 : 8
+  const shape = p.shape
+  let count = 0
+  for (let i = 0; i <= steps; i++) {
+    const x = (i / steps - 0.5) * aspect
+    const bearing = flat ? 0 : shape.bearing + x * shape.size / shape.radius * shape.flip
+    const px = (flat ? p.centre[0] + x * p.right[0] : shape.axisX + Math.cos(bearing) * shape.radius) - view.eye[0]
+    const py = (flat ? p.centre[1] + x * p.right[1] : shape.offset) - view.eye[1]
+    const pz = (flat ? p.centre[2] + x * p.right[2] : shape.axisZ + Math.sin(bearing) * shape.radius) - view.eye[2]
+    const y = px * view.up[0] + py * view.up[1] + pz * view.up[2]
+    const z = px * view.forward[0] + py * view.forward[1] + pz * view.forward[2]
+    const edgeY = riseY * (flat ? upLength : shape.size) / 2
+    const edgeZ = riseZ * (flat ? upLength : shape.size) / 2
+    samples[count++] = y + edgeY
+    samples[count++] = z + edgeZ
+    samples[count++] = y - edgeY
+    samples[count++] = z - edgeZ
+  }
+  let rise = 0
+  const limit = len3(view.eye) + p.sunDistance
+  for (let step = 0; step < 5; step++) {
+    let top = -Infinity, bottom = Infinity, topSlope = 0, bottomSlope = 0
+    for (let i = 0; i < count; i += 2) {
+      const y = samples[i], z = samples[i + 1]
+      const depth = z + rise * riseZ
+      if (depth <= 1e-3) return 0
+      const screen = (y + rise * riseY) / depth
+      const slope = (riseY * z - riseZ * y) / (depth * depth)
+      if (screen > top) { top = screen; topSlope = slope }
+      if (screen < bottom) { bottom = screen; bottomSlope = slope }
+    }
+    const error = target - (top + bottom) / 2
+    if (Math.abs(error) < 1e-5) break
+    const slope = (topSlope + bottomSlope) / 2
+    if (Math.abs(slope) < 1e-6) return 0
+    rise += error / slope
+    if (!(Math.abs(rise) <= limit)) return 0
+  }
+  return rise
+}
+
 /** The camera's pose, as the galaxy keeps it. */
 export interface Pose { yaw: number; pitch: number; reach: number; target: Vec3 }
 /** Pose to view, the galaxy's own formula (Galaxy.camera). */

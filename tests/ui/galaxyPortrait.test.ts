@@ -1,6 +1,7 @@
-import { placeWordmark, poseView, raisePlacement } from '../../src/ui/brand/wordmarkScene'
+import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
+import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyFrameY, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFrameY, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -34,6 +35,30 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const planeY = height / 2
     expect(edgeBottom).toBeLessThan(planeY)
     expect(planeY - edgeBottom).toBeLessThanOrEqual(2.5)
+  })
+
+
+  it.each([[390, 844, 360], [375, 667, 275], [289, 625, 240]])('moves the sun only as far as the banner needs at %i by %i', (width, height, bannerTop) => {
+    const frame = lobbyBannerFrameY(0.5, width, height, 12, bannerTop)
+    const sun = height * (1 - frame)
+    expect(sun).toBeCloseTo(bannerTop - Math.max(52, width * 0.16))
+    expect(lobbyWordmarkCenter(12, sun)).toBeCloseTo((12 + sun) / 2)
+    expect(lobbyBannerFrameY(0.5, width, height, 12, height - 62)).toBe(0.5)
+  })
+
+  it.each([1, 7])('aligns placement %i to the midpoint in the projected live camera', mode => {
+    const galaxy: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
+      hostWidth: 390, hostHeight: 844, framing: [0.5, 0.61, 0.96],
+    })
+    const view = poseView({ yaw: 0.48, pitch: 0.29, reach: 40, target: [1, 2, 0] }, 0.62)
+    const base = placeWordmark(mode, view, { x: 0, y: 0.4, unit: 0.2 }, 25)
+    const [sun] = galaxy['projectLine']({ ...base, centre: [0, 0, 0], right: [0, 0, 0], up: [0, 0, 0], shape: { ...base.shape, kind: 0 } }, view, 0, 1)
+    const goal = lobbyWordmarkCenter(18, sun[1])
+    const slope = (844 * (1 - 0.61) - goal) / (390 * 0.96 / 2) * view.tan
+    const placed = raisePlacement(base, wordmarkRiseToViewY(base, view, slope, ASPECT, new Float64Array(36)))
+    const top = Math.min(...galaxy['projectLine'](placed, view, 0.5, 8).map(point => point[1]))
+    const bottom = Math.max(...galaxy['projectLine'](placed, view, -0.5, 8).map(point => point[1]))
+    expect((top + bottom) / 2).toBeCloseTo(goal, 2)
   })
 
   it('restores the subtle original orbital trace opacity', () => {

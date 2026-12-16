@@ -3572,6 +3572,8 @@ export class Shell implements System {
     const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
+    let bannerTop: number | undefined
+    let wordmarkAnchor: number | undefined
     const measure = () => {
       if (measureFrame) return
       measureFrame = requestAnimationFrame(() => {
@@ -3579,10 +3581,12 @@ export class Shell implements System {
         const layer = labels.getBoundingClientRect()
         if (!layer.width || !layer.height) { space = undefined; return }
         const blockers: ScreenBox[] = []
+        bannerTop = undefined
         for (const control of settings ? [...controls, settings] : controls) {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
+          if (control === banner.element) bannerTop = top - layer.top
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3659,8 +3663,18 @@ export class Shell implements System {
       // triggers repeated Blink viewport/style checks mid-frame.
       const viewW = innerWidth, viewH = innerHeight
       this.savedMoons?.layout(basePlaces, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
-      const activeSpace = space
-      if (!activeSpace) return
+      if (!space) return
+      const scene = this.galaxy
+      const vectorBox = cachedLogoBox
+      const mark = scene?.markShown
+        ? scene.wordmarkScreenBox()
+        : !this.element.classList.contains('has-animated-logo') && vectorBox && wordmarkAnchor !== undefined
+          ? { ...vectorBox, y: wordmarkAnchor - vectorBox.height / 2 }
+          : null
+      const activeSpace = mark ? {
+        ...space,
+        blockers: [...space.blockers, { left: mark.x, top: mark.y, right: mark.x + mark.width, bottom: mark.y + mark.height }],
+      } : space
       const current = currentPlanet().id, short = Math.min(viewW, viewH)
       // Quieter with distance, a step brighter for the world in play (v26.11.2504's strength).
       let near = Infinity, far = -Infinity
@@ -3870,6 +3884,13 @@ export class Shell implements System {
       // With a lobby sheet open, raise the name to the top of the screen (clear of any notch or
       // safe area) on every viewport so the sheet contents scroll freely below it.
       safeTop,
+      bannerTop: () => bannerTop,
+      onWordmarkAnchor: y => {
+        const next = Math.round(y * 4) / 4
+        if (next === wordmarkAnchor) return
+        wordmarkAnchor = next
+        this.overlay.style.setProperty('--lobby-wordmark-center', `${next}px`)
+      },
       liftTop: () => safeTop() + 12,
       presenceVisible: () => this.lobbyPresenceVisible() && (!this.twins || !!this.galaxy?.live),
       onPresence: updatePublicPresence,
