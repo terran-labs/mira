@@ -1,13 +1,14 @@
 import { params, worldGravity, type ParamValue } from '../../../shared/params'
-import { planetGravity } from '../../world/planetFacts'
+import { EARTH_GRAVITY, planetGravity } from '../../world/planetFacts'
 import { planetById } from '../../world/planetRecipes'
 import { setLiveText } from '../liveText'
 import { canEditWorld } from '../worldPermissions'
 import { show } from './model'
 
+const moonGravity = planetGravity(planetById('moon')!)
 const PRESETS = {
   earth: { label: 'Earth (1 g)', value: worldGravity.def.default },
-  moon: { label: 'Moon (≈0.16 g)', value: planetGravity(planetById('moon')!) },
+  moon: { label: `Moon (${(moonGravity / EARTH_GRAVITY).toFixed(2)} g)`, value: moonGravity },
 } as const
 type GravityPreset = keyof typeof PRESETS
 
