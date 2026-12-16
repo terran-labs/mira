@@ -67,6 +67,15 @@ export interface PilotPose {
   rot: { x: number; y: number; z: number; w: number }
 }
 
+/** A live animal and its horizontal clearance from the craft's centre. Coordinates use the goal's wrapped image. */
+export interface SwimTarget {
+  animalX: number
+  animalZ: number
+  clearance: number
+  /** A live tow owns motion while the craft is tethered to the animal. */
+  tethered?: boolean
+}
+
 /** What the mind asks of the pilot each physics step. */
 export interface DriveGoal {
   /** The point to head for now (already a look-ahead point on the route, not the far goal). */
@@ -106,6 +115,8 @@ export interface DriveGoal {
   subMode?: 'dive' | 'breach'
   /** Hovercraft only: metres under the surface to cruise at with `subMode`, never nearer the bed than the pilot's clearance. */
   subDepth?: number
+  /** Hovercraft only: track a moving animal using x/z as its offset, speed as a cap and subDepth as trim. */
+  swim?: SwimTarget
   /** Optional rigid-body pose snapshot from Mind to skip redundant WASM FFI reads inside the pilot. */
   pose?: PilotPose
 }
