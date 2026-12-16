@@ -23,6 +23,7 @@ import {
 } from 'three/tsl'
 import { headlightCones } from '../../../vehicles/effects/cones'
 import { headlightsEnabled } from '../../../vehicles/effects/headlights'
+import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { bioSwell, nightVisNode, wakeStir } from '../bioGlow'
 import { rng } from '../noise'
 import type { CavernVolume } from './cavernVolume'
@@ -338,7 +339,8 @@ export function createSanctumConceptMaterial(concept: SanctumConcept): THREE.Mes
     if (concept === 1) level = amount.mul(float(0.3).add(travel.mul(0.7))).mul(swell).add(amount.mul(stir).mul(0.5))
     else if (concept === 2) level = amount.mul(swell.mul(0.6).add(0.4))
     else level = amount.mul(swell).mul(mix(float(0.15), float(1), lampsOff))
-    return lightCol.mul(level.mul(night).mul(fade).min(1.2))
+    // Never fully black in the dark, like the rock round it (#715).
+    return lightCol.mul(level.mul(night).mul(fade).min(1.2)).add(caveSurfaceMinimumAt(positionWorld))
   })()
   return mat
 }
