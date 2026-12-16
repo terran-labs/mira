@@ -704,7 +704,7 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
   position: static;
   translate: none;
 }
-.mira-shell .galaxy-links:has(> .galaxy-linked-entry) {
+.mira-shell .galaxy-ui > .galaxy-links:has(> .galaxy-linked-entry) {
   flex-shrink: 0;
   margin: 0 0 8px;
 }

@@ -271,17 +271,31 @@ try {
       await direct.goto(link.href)
       await readyPage(direct)
       const enter = direct.getByRole('button', { name: 'Enter Badlands', exact: true })
-      const totals = direct.locator('.galaxy-totals-footer')
       await enter.waitFor({ state: 'visible' })
       for (const viewport of [{ width: 390, height: 844 }, { width: 625, height: 289 }, { width: 1280, height: 900 }]) {
         await direct.setViewportSize(viewport)
         for (const population of [null, { online: 0, today: 7 }, { online: 3, today: 12 }]) {
-          await direct.evaluate(snapshot => window.mira.shell.lobbyTotals.setPopulation(snapshot), population)
-          const action = await enter.boundingBox()
-          const footer = await totals.boundingBox()
-          assert.ok(action && footer && action.height >= 44 && action.y + action.height + 8 <= footer.y + 0.01,
-            `legacy entry clears the totals at ${viewport.width} × ${viewport.height}`)
-          assert.ok(footer.y + footer.height <= viewport.height - 12, 'totals clear the bottom edge')
+          const layout = await direct.evaluate(snapshot => {
+            window.mira.shell.lobbyTotals.setPopulation(snapshot)
+            const button = document.querySelector('.galaxy-linked-entry')
+            const nav = button?.closest('.galaxy-links')
+            const footer = document.querySelector('.galaxy-totals-footer')
+            const box = element => element?.getClientRects().length ? element.getBoundingClientRect().toJSON() : null
+            return {
+              viewport: { width: innerWidth, height: innerHeight },
+              action: box(button), nav: box(nav), footer: box(footer),
+              navMarginBottom: nav && getComputedStyle(nav).marginBottom,
+              footerPosition: footer && getComputedStyle(footer).position,
+              totals: footer?.innerText,
+            }
+          }, population)
+          const { action, footer } = layout
+          const condition = `${viewport.width} × ${viewport.height}, population ${JSON.stringify(population)}, layout ${JSON.stringify(layout)}`
+          assert.ok(action, `legacy entry has a layout box at ${condition}`)
+          assert.ok(footer, `totals have a layout box at ${condition}`)
+          assert.ok(action.height >= 44, `legacy entry has a 44 px target at ${condition}`)
+          assert.ok(action.bottom + 8 <= footer.top + 0.01, `legacy entry clears the totals at ${condition}`)
+          assert.ok(footer.bottom <= viewport.height - 12, `totals clear the bottom edge at ${condition}`)
         }
       }
       await direct.setViewportSize({ width: 390, height: 844 })
