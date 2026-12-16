@@ -55,6 +55,7 @@ try {
     await page.mouse.move(where.x, where.y); await page.mouse.down()
     await page.evaluate(() => { const g = window.mira.shell.galaxy; g.openingAt = null; g.wake = 2; g.last = 0; g.loop(performance.now()) })
     await page.mouse.up()
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
     console.log(`${view.name}: clicked ${target} in flight at ${where.at} s (opening playing: ${where.playing}) at ${Math.round(where.x)},${Math.round(where.y)}; it rests at ${Math.round(where.home.x)},${Math.round(where.home.y)}`)
     await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 1000 })
     for (const at of [300, 900, 1600, 2300, 3000, 3800, 4600, 5400]) { await page.waitForTimeout(Math.max(0, at - (Date.now() - t0))); await page.screenshot({ path: `${out}/${view.name}-${String(at).padStart(4, '0')}.png` }) }
@@ -76,6 +77,7 @@ try {
       await page.waitForFunction(() => document.querySelector('.lobby-panels').dataset.activePanel === 'index' && document.querySelector('.lobby-panels').dataset.busy === 'false', null, { timeout: 15000 })
       const again = Date.now()
       await page.locator('.galaxy-label[data-world="desert"]').dispatchEvent('click')
+      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
       await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 1000 })
       await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 20000 })
       assert.ok(Date.now() - again > 2500, `the second drop ended after ${Date.now() - again} ms`)
@@ -100,6 +102,7 @@ try {
       s.descentPose = () => { if (++calls === failAt) fail(); const pose = real(); return t => { if (failAt === 3 && t > 0) fail(); pose(t) } }
     }, failAt)
     await page.locator('.galaxy-label[data-world="desert"]').dispatchEvent('click')
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
     await page.waitForFunction(() => window.__dropFailed && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 20000 })
     const after = await page.evaluate(() => ({ started: window.__startedAtFailure, dropping: window.mira.shell.dropping, inert: document.querySelector('.shell-overlay').inert, hidden: document.querySelector('.shell-overlay').hidden, opacity: document.querySelector('.shell-overlay').style.opacity, filter: document.getElementById('game').style.filter, suspended: window.mira.game.input.suspended }))
     const label = `${view.name}, failure at use ${failAt} (${after.started ? 'in play' : 'before play'})`
@@ -111,6 +114,7 @@ try {
       assert.deepEqual({ inert: after.inert, hidden: after.hidden }, { inert: false, hidden: false }, `${label}: the lobby is shown and clickable`)
       // And usable: choosing a world again starts a new drop (the injected failure is spent).
       await page.locator('.galaxy-label[data-world="alpine"]').dispatchEvent('click')
+      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
       await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 5000 })
     }
     await page.close()
@@ -125,6 +129,7 @@ try {
     await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
     const t0 = Date.now()
     await page.locator('.galaxy-label[data-world="desert"]').dispatchEvent('click')
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
     await page.waitForTimeout(900); await page.screenshot({ path: `${out}/webkit-0900.png` })
     await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 30000 })
     report.push({ view: 'webkit ipad', ms: Date.now() - t0 })

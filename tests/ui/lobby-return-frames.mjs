@@ -55,6 +55,7 @@ try {
     for (let run = 0; run < runs; run++) {
       const world = ['alpine', 'desert', 'volcanic'][run % 3]
       await page.locator(`.galaxy-label[data-world="${world}"]`).dispatchEvent('click')
+      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
       await waitForState(page, `playing on ${world}`, () => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, undefined, 60)
       await page.waitForTimeout(3000)
       const cdp = profiling ? await context.newCDPSession(page) : null

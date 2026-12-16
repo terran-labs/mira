@@ -41,6 +41,7 @@ async function chooseWithKeyboard(page, id) {
     await page.keyboard.press('Tab')
     if (await page.evaluate(selector => document.activeElement?.matches(selector), selector)) {
       await page.keyboard.press('Enter')
+      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').press('Enter')
       return
     }
   }
@@ -79,6 +80,7 @@ async function choose(page, id, touch, flat) {
   if (point) {
     if (touch) await page.touchscreen.tap(point.x, point.y)
     else await page.mouse.click(point.x, point.y)
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
     return
   }
   await chooseWithKeyboard(page, id)
@@ -109,11 +111,10 @@ function observeSwitch() {
   }
   const mutations = new MutationObserver(inspect)
   for (const element of [root, canvas, shell.overlay]) mutations.observe(element, { attributes: true })
-  for (const type of ['pointerup', 'click']) window.addEventListener(type, event => {
+  window.addEventListener('click', event => {
     const target = event.target
     if (!(target instanceof Element) || !event.isTrusted || observation.trusted !== null) return
-    const action = type === 'pointerup' ? target.matches('.galaxy-canvas') : target.closest('.galaxy-label, .galaxy-world-key')
-    if (action) observation.trusted = performance.now()
+    if (target.closest('.pc-enter')) observation.trusted = performance.now()
   }, { capture: true })
 
   const backend = game.renderer.backend, create = backend.createRenderPipeline

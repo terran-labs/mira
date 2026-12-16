@@ -38,6 +38,7 @@ for(const device of ['iPhone 14','iPad Pro 11 landscape']) {
   const world=await page.evaluate(()=>{const id=document.querySelector('.galaxy-label.is-current').dataset.world,p=mira.shell.galaxy.screen.find(s=>s.id===id&&s.visible),r=document.querySelector('.galaxy-canvas').getBoundingClientRect();return p&&{x:r.left+p.x,y:r.top+p.y}})
   assert.ok(world,'the current world is on screen')
   await page.touchscreen.tap(world.x,world.y)
+  await page.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
   await page.waitForFunction(()=>mira.shell.playing&&!mira.shell.dropping,null,{timeout:120000})
   if(await page.locator('.world-inspector').isHidden())await page.locator('.inspector-toggle').tap()
   await page.locator('.world-inspector').waitFor({state:'visible'})

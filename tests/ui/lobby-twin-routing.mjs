@@ -254,6 +254,7 @@ try {
 
   step = 'desktop Public tap'
   await publicTarget.public.click()
+  await host.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
   const publicWelcome = await joined(host, hostWelcomes, 0, step)
   assert.equal(publicWelcome.room, `public-${publicTarget.recipe}`, "Public tap welcomed into that planet's public room")
   await capture(host, 'desktop-public')
@@ -262,6 +263,7 @@ try {
   await openLobby(host, lobbyURL(3))
   const privateTarget = await controls(host, undefined, true, ['private'])
   await privateTarget.private.click()
+  await host.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
   const privateWelcome = await joined(host, hostWelcomes, 1, step)
   assert.match(privateWelcome.room, /^p-[a-z0-9]{22}$/, 'Private tap welcomed into a parallel room')
   // Use the entry address produced by the Private tap, including its normal autoplay flag.
@@ -281,6 +283,7 @@ try {
   }, privateTarget.recipe)
   assert.notEqual(previewCode, world, 'the new lobby preview differs from the saved invite world')
   await (await controls(host, privateTarget.recipe, true, ['private'])).private.click()
+  await host.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
   const reused = await joined(host, hostWelcomes, 2, step)
   assert.equal(reused.room, privateWelcome.room, 'same browser gets a welcome in the original room')
   assert.equal(new URL(host.url()).searchParams.get('world'), world, 'same browser keeps the original world code')
@@ -353,6 +356,7 @@ try {
 
   step = 'phone deliberately makes its own private twin'
   await (await controls(guest, privateTarget.recipe, false, ['private'])).private.tap()
+  await guest.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
   const independent = await joined(guest, guestWelcomes, 1, step)
   assert.match(independent.room, /^p-[a-z0-9]{22}$/, 'guest Private tap welcomed into a parallel room')
   assert.notEqual(independent.room, reused.room, 'guest Private tap creates a room independent of the inbound invite')

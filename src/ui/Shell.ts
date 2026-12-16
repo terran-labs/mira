@@ -124,7 +124,6 @@ import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
 import './label-plate.css'
 import { PlanetTooltip, cardCovers } from './galaxy/PlanetTooltip'
-import { planetCardById } from '../world/planetFacts'
 import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
 import type { Environment } from '../world/Environment'
 import { nameplateMode } from './nameplates/preferences'
@@ -408,6 +407,28 @@ export class Shell implements System {
   private hostThermal: number | null = thermalStatus()
   private readonly isMobileDevice = deviceClassSync() !== 'desktop'
   private planetCards?: PlanetTooltip
+  private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
+
+  private showPlanetDetails(entry: NonNullable<Shell['planetCardEntry']>): void {
+    if (!this.galaxy || !this.menuVisible || this.overlay.inert || this.transitioning || this.creationOpen ||
+        this.lobbySettings.isOpen || this.lobbySheets.some(sheet => sheet.isOpen)) return
+    if (this.galaxy.pinnedWorld === entry.id) return
+    this.planetCardEntry = entry
+    this.galaxy.pin(entry.id)
+    this.planetCards?.point(entry.id)
+    if (!this.galaxy.live || this.panels.active !== 'index') this.planetCards?.layout([])
+  }
+
+  private closePlanetDetails(restoreFocus = false): void {
+    const entry = this.planetCardEntry
+    this.planetCardEntry = undefined
+    this.galaxy?.unpin()
+    this.planetCards?.point(undefined)
+    if (!restoreFocus || !entry) return
+    const opener = entry.opener
+    const target = opener instanceof HTMLButtonElement && opener.disabled ? this.galaxyChips.get(entry.id) : opener
+    if (target?.isConnected && !target.closest('[hidden], [inert]')) target.focus({ preventScroll: true })
+  }
   /** Cached MediaQueryList instances to avoid per-frame matchMedia() allocations. */
   private readonly mqCompact = matchMedia(COMPACT_SIDEBAR)
   private readonly mqPhone = matchMedia(PHONE_SIDEBAR)
@@ -1232,7 +1253,7 @@ export class Shell implements System {
     this.reportSheet?.close()
     if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()
     this.playerPanel?.close(false)
-    this.planetCards?.point(undefined)
+    this.closePlanetDetails()
     if (this.galaxy) {
       this.galaxy.markLift = 0
       this.galaxy.worlds = 1
@@ -1247,6 +1268,7 @@ export class Shell implements System {
     // Its own button again: close it, as the gear always has.
     if (sheet.isOpen) { sheet.close(); return }
     const home = sheet === this.aboutSheet ? this.lobbySettings.about : sheet === this.keepSheet ? this.lobbySettings.keep : this.lobbySettings.version
+    this.closePlanetDetails()
     this.lobbySettings.close(false)
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !document.activeElement.closest('dialog.lobby-sheet') ? document.activeElement : home
     // Another sheet already up: it hands over and this one takes its place, so the panel stays
@@ -1652,8 +1674,7 @@ export class Shell implements System {
   }
 
   /**
-   * A world tapped in the galaxy. Any world but Custom is a drop, straight from the tap: no
-   * form, no pause. Returns true when the tap is dealt with here (a drop, or a refusal).
+   * Begin a drop after Enter World. Returns true when an entry starts or is refused.
    */
   private tapWorld(galaxyId: string): boolean {
     const id = galaxyId.split('~')[0], current = currentPlanet().id
@@ -2048,6 +2069,7 @@ export class Shell implements System {
     this.lobbyAddress?.showPlay(this.sessionNet()?.room ?? this.room)
     this.sessionNet()?.returnToWorld()
     this.publicPlanetList?.close(false)
+    this.closePlanetDetails()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
@@ -2713,6 +2735,9 @@ export class Shell implements System {
     }
     // A lobby sheet is open: it owns the keyboard (LobbySheet), and no shortcut fires behind it.
     if (this.lobbySheets.some(sheet => sheet?.isOpen)) return
+    if (event.key === 'Escape' && this.galaxy?.pinnedWorld !== undefined) {
+      event.preventDefault(); event.stopImmediatePropagation(); this.closePlanetDetails(true); return
+    }
     // Report a bug owns the keyboard as the guide does; the dialog's own Escape closes it.
     if (this.reportSheet?.isOpen) { event.stopImmediatePropagation(); return }
     // Color Palette modal owns the keyboard while open; Escape closes it directly.
@@ -2925,7 +2950,10 @@ export class Shell implements System {
     this.savedList = document.createElement('div'); this.savedList.setAttribute('aria-label', 'Saved worlds')
     section.append(title, this.savedList)
     this.element.querySelector('[data-panel="worlds"]')!.append(section)
-    this.savedMoons = new SavedMoons(this.element.querySelector('.galaxy-ui')!, entry => { void this.enterSavedWorld(entry) })
+    this.savedMoons = new SavedMoons(this.element.querySelector('.galaxy-ui')!, entry => {
+      const opener = this.savedMoons?.element.querySelector<HTMLButtonElement>(`[data-saved-world="${entry.id}"]`) ?? undefined
+      this.showSavedPlanetDetails(entry, opener)
+    })
     this.refreshSavedWorlds()
   }
   private refreshSavedWorlds(): void {
@@ -2934,6 +2962,11 @@ export class Shell implements System {
     try {
       const library = this.savedWorlds.read()
       this.savedMoons?.set(library.entries)
+      for (const button of this.savedMoons?.element.querySelectorAll('button') ?? []) {
+        const title = button.getAttribute('title')
+        if (title) button.setAttribute('aria-label', `View ${title}`)
+        button.setAttribute('aria-haspopup', 'dialog')
+      }
       if (!library.entries.length || library.notice) {
         const note = document.createElement('p'); note.textContent = library.notice ?? 'Use Save current world in the World card.'
         this.savedList.append(note)
@@ -2942,7 +2975,8 @@ export class Shell implements System {
         const row = document.createElement('div'); row.className = 'input-action'
         const enter = document.createElement('button'); enter.type = 'button'; enter.dataset.savedWorld = entry.id
         enter.textContent = `${savedName(entry)} · ${planetById(entry.recipeId)?.label ?? entry.recipeId}`
-        enter.addEventListener('click', () => { void this.enterSavedWorld(entry) })
+        enter.setAttribute('aria-haspopup', 'dialog')
+        enter.addEventListener('click', () => this.showSavedPlanetDetails(entry, enter))
         const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete'
         remove.setAttribute('aria-label', `Delete saved ${savedName(entry)}`)
         remove.addEventListener('click', () => {
@@ -2956,6 +2990,12 @@ export class Shell implements System {
       this.savedList.textContent = 'Saved worlds could not be read. Existing storage has been left unchanged.'
     }
     if (this.galaxy && !this.dropping && !this.savedEntering) this.galaxy.home()
+  }
+  private showSavedPlanetDetails(entry: SavedWorld, opener?: HTMLElement): void {
+    this.showPlanetDetails({
+      id: `saved:${entry.id}`, recipe: entry.recipeId, name: savedName(entry), opener,
+      enter: () => { void this.enterSavedWorld(entry) },
+    })
   }
   private savedEntering = false
   private async enterSavedWorld(entry: SavedWorld): Promise<void> {
@@ -3068,6 +3108,13 @@ export class Shell implements System {
     this.play(false, false, timeOfDay, recipeId)
   }
 
+  private showPublicPlanetDetails(row: PublicRoomRow, opener?: HTMLElement, latest = () => row): void {
+    this.showPlanetDetails({
+      id: row.room, recipe: row.recipeId, name: this.publicPlanetName(row), opener,
+      enter: () => this.enterPublicInstance(latest()),
+    })
+  }
+
   private makePrivateTwinCaption(world: GalaxyWorld): HTMLButtonElement {
     const button = document.createElement('button')
     button.type = 'button'
@@ -3145,6 +3192,7 @@ export class Shell implements System {
       if (!chooser || chooser.open) return
       this.twinChooserWorld = id
       this.twinChooserOpener = this.galaxyChips.get(id)
+      this.closePlanetDetails()
       chooser.querySelector('h2')!.textContent = `How do you want to play ${planetLabelText(world).name}?`
       if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
       chooser.showModal()
@@ -3153,10 +3201,16 @@ export class Shell implements System {
       return
     }
     this.closeTwinChooser()
-    if (action === 'public') this.tapWorld(id)
+    if (action === 'public') this.galaxy?.activate(id)
     else {
       const recipe = world.recipe ?? world.id
-      this.onPrivateTwin?.(recipe, twinWorldCode(recipe, world.seed, world.nameSeed))
+      const privateId = `${id}:private`
+      const opener = document.activeElement === this.galaxyWorldKeys.get(privateId)
+        ? this.galaxyWorldKeys.get(privateId) : this.galaxyChips.get(privateId)
+      this.showPlanetDetails({
+        id: privateId, recipe, name: `Your ${planetLabelText(world).name}`, opener,
+        enter: () => this.onPrivateTwin?.(recipe, twinWorldCode(recipe, world.seed, world.nameSeed)),
+      })
     }
   }
 
@@ -3356,13 +3410,11 @@ export class Shell implements System {
       const key = document.createElement('button')
       key.type = 'button'; key.className = 'galaxy-world-key'; key.dataset.world = world.id
       key.disabled = true; key.tabIndex = -1
-      key.addEventListener('click', () => {
-        if (world.roomPhase !== undefined) {
-          const room = roomRows.get(world.id)
-          if (room) this.enterPublicInstance(room)
-        } else if (this.twins && !world.forming) this.actOnTwin(world.id, 'public')
-        else this.galaxy?.activate(world.id)
-      })
+      if (!world.forming) {
+        key.setAttribute('aria-haspopup', 'dialog')
+        chip.setAttribute('aria-haspopup', 'dialog')
+      }
+      key.addEventListener('click', () => this.galaxy?.activate(world.id))
       key.addEventListener('focus', () => { focusedKey = key; updateRing() })
       key.addEventListener('blur', () => {
         focusedKey = undefined
@@ -3378,10 +3430,6 @@ export class Shell implements System {
       rows.set(world.id, { name, biome, count, moon: !!moon })
       for (const row of caption.children) this.chipSizes.observe(row)
       chip.addEventListener('click', event => {
-        if (this.twins && !world.forming && world.roomPhase === undefined && (event.detail === 0 || !this.galaxy?.live)) {
-          this.actOnTwin(world.id, 'public')
-          return
-        }
         // Galaxy handles pointer gestures, including drags that begin on a caption.
         if (event.detail === 0 || !this.galaxy?.live) this.galaxy?.activate(world.id)
       })
@@ -3391,6 +3439,7 @@ export class Shell implements System {
         const privateCaption = this.makePrivateTwinCaption(world)
         const privateKey = document.createElement('button')
         privateKey.type = 'button'; privateKey.className = 'galaxy-world-key'; privateKey.dataset.world = privateId
+        privateKey.setAttribute('aria-haspopup', 'dialog')
         privateKey.disabled = true; privateKey.tabIndex = -1
         const privateLabel = `Your ${text.name} · Private to you`
         privateKey.textContent = privateLabel
@@ -3457,10 +3506,10 @@ export class Shell implements System {
       const code = publicPlanetIdentity(row.recipeId, row.slot)?.code
       const name = this.publicPlanetName(row)
       return code ? `${name} · ${code}` : name
-    }, row => this.enterPublicInstance(row), open => {
+    }, row => this.showPublicPlanetDetails(row, directoryButtons.get(row.recipeId)), open => {
       this.element.classList.toggle('public-planet-list-open', open)
       if (this.galaxy) {
-        this.galaxy.unpin()
+        this.closePlanetDetails()
         this.galaxy.backdrop = open ? SHEET_BACKDROP : 1
       }
     })
@@ -3530,7 +3579,7 @@ export class Shell implements System {
       this.galaxy?.setFittingPublicRooms(fitting)
       updateOverflow(fitting)
       if (selected && !roomRows.has(selected.id)) {
-        this.galaxy?.unpin()
+        this.closePlanetDetails(true)
         if (active === chips.get(selected.id) || active === keys.get(selected.id)) {
           const fallback = directoryButtons.get(selected.recipe!)
           if (fallback && !fallback.hidden) fallback.focus({ preventScroll: true })
@@ -3830,20 +3879,37 @@ export class Shell implements System {
       }
       if (focusedKey || pointingSun) updateRing()
     }
-    // The planet card beside the world under the pointer (issue 411). It takes no pointer events.
+    // Hover previews the planet. Selection holds the same card open with entry controls.
     const coarsePointer = matchMedia('(pointer: coarse)')
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
     let lobbyDock: HTMLElement | null = null
     let lobbyVersionDock: HTMLElement | null = null
     const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
       enabled: () => lobbyPlanetCards.value === true && !this.publicPlanetList?.open,
-      recipeOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? world.recipe ?? world.id : undefined },
-      nameOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? planetLabelText(world).name : undefined },
-      onShown: shownId => { for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId) },
+      recipeOf: id => {
+        if (this.planetCardEntry?.id === id) return this.planetCardEntry.recipe
+        const world = worlds.find(w => w.id === id)
+        return world && !world.forming ? world.recipe ?? world.id : undefined
+      },
+      nameOf: id => {
+        if (this.planetCardEntry?.id === id) return this.planetCardEntry.name
+        const world = worlds.find(w => w.id === id)
+        return world && !world.forming ? planetLabelText(world).name : undefined
+      },
+      onShown: shownId => {
+        for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId)
+      },
       descending: () => this.dropping || this.element.classList.contains('is-descending'),
       coarse: () => this.isMobileDevice || coarsePointer.matches,
-      // A finger's first tap holds the card open; its button enters the world as a second tap does (issue 444).
+      reducedMotion: () => reducedMotion.matches || !this.galaxy?.live || this.panels.active !== 'index',
       pinned: () => this.galaxy?.pinnedWorld,
-      onEnter: id => this.galaxy?.activate(id),
+      onClose: () => this.closePlanetDetails(true),
+      onEnter: id => {
+        const entry = this.planetCardEntry
+        if (!entry || entry.id !== id || this.galaxy?.pinnedWorld !== id) return
+        this.closePlanetDetails(true)
+        entry.enter()
+      },
       // The lobby's own buttons (Settings, Welcome, Keep Mira): a held card stands clear of them when it can.
       // Where it cannot (a phone on its side), they step out while the card is held, so they never lie over it.
       avoid: () => {
@@ -3867,7 +3933,12 @@ export class Shell implements System {
       ...(this.twins ? {
         twins: true,
         onTwinAction: (id, action) => this.actOnTwin(id, action),
-        onTwinLayout: twinPlaces => layoutGalaxyCaptions(basePlaces, chosenWorld, twinPlaces),
+        onTwinLayout: twinPlaces => {
+          layoutGalaxyCaptions(basePlaces, chosenWorld, twinPlaces)
+          const pinned = this.galaxy?.pinnedWorld
+          const twin = pinned?.endsWith(':private') ? twinPlaces.find(place => place.id === pinned.slice(0, -8)) : undefined
+          planetCards.layout(twin && pinned ? [...basePlaces, { ...twin, id: pinned }] : basePlaces, chosenWorld)
+        },
       } satisfies Pick<GalaxyOptions, 'twins' | 'onTwinAction' | 'onTwinLayout'> : {}),
       logo: () => ({ box: readLogoBox(), level: levelNumber(qualityParam.value) }),
       quality: () => lobbyQualityPolicy(levelNumber(qualityParam.value), this.hostThermal, this.isMobileDevice, thermalGuard.value),
@@ -3880,19 +3951,21 @@ export class Shell implements System {
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
-      // Under a finger a planet with a card opens it first; the Sun, a forming world and cards switched off enter at once.
-      tapOpensCard: id => {
-        if (id === 'sun' || roomRows.has(id) || lobbyPlanetCards.value !== true || this.creationOpen) return false
-        const world = worlds.find(w => w.id === id)
-        return !!world && !world.forming && !!planetCardById(world.recipe ?? world.id)
-      },
       onTap: chosen => {
         if (this.creationOpen) return true
+        if (chosen === 'sun') { this.closePlanetDetails(); void this.enterSun(sunKey); return true }
+        const world = worlds.find(w => w.id === chosen)
+        if (!world) return true
+        if (world.forming) { this.closePlanetDetails(); return false }
+        const key = keys.get(chosen)
+        const opener = document.activeElement === key ? key : chips.get(chosen)
         const room = roomRows.get(chosen)
-        if (room) { this.enterPublicInstance(room); return true }
-        if (chosen === 'sun') { void this.enterSun(sunKey); return true }
-        if (this.twins && !this.galaxy?.live) return true
-        return this.tapWorld(chosen)
+        if (room) this.showPublicPlanetDetails(room, opener, () => roomRows.get(chosen) ?? room)
+        else this.showPlanetDetails({
+          id: chosen, recipe: world.recipe ?? world.id, name: planetLabelText(world).name, opener,
+          enter: () => { this.tapWorld(chosen) },
+        })
+        return true
       },
       onFocus: id => {
         const chip = chips.get(id), key = keys.get(id)
@@ -3906,7 +3979,8 @@ export class Shell implements System {
           syncSunHover()
         }
         for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
-        planetCards.point(id && !roomRows.has(id) ? id : undefined)
+        if (this.planetCardEntry && !this.galaxy?.pinnedWorld) this.planetCardEntry = undefined
+        planetCards.point(id)
       },
       // The lobby at rest: a planet breathing its glow lifts its caption the same way a hover does,
       // by the same amount at its peak share (shell.css --caption-pulse), as in v26.11.2504.
@@ -3929,8 +4003,7 @@ export class Shell implements System {
         }
         if (this.invited && !this.started && id !== currentPlanet().id) { this.say('You were invited to another world. You can change it once you are in, if the host allows.'); this.galaxy?.home(); return }
         if (!canEditWorld() && id !== currentPlanet().id) { this.say('The host has locked this world.'); this.galaxy?.home(); return }
-        // Arriving at a world never opens a form (the owner, 15 November 2026): it goes
-        // straight in. Taps are already drops (tapWorld); this covers the paths that are not.
+        // Programmatic flights already chose their destination.
         this.enterGalaxyWithoutFlight(chosen)
       },
       // Short landscape supplies its own frame; while the update banner shows, it makes room for
@@ -3944,8 +4017,10 @@ export class Shell implements System {
       },
       onLayout: (places, chosen) => {
         if (this.twins) { basePlaces = places; chosenWorld = chosen }
-        else layoutGalaxyCaptions(places, chosen, [])
-        planetCards.layout(places, chosen)
+        else {
+          layoutGalaxyCaptions(places, chosen, [])
+          planetCards.layout(places, chosen)
+        }
       },
     })
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
@@ -4233,7 +4308,7 @@ export class Shell implements System {
   private galaxyFor(panel: string): void {
     if (!this.galaxy && !this.twins) return
     const open = panel === 'index', editing = panel === 'advanced' && this.shapingCustom && this.advancedGroups !== undefined
-    if (!open) this.publicPlanetList?.close(false)
+    if (!open) { this.publicPlanetList?.close(false); this.closePlanetDetails() }
     this.element.classList.toggle('is-shaping-world', editing)
     this.element.classList.toggle('galaxy-open', open)
     this.element.querySelector<HTMLElement>('.galaxy-labels')!.inert = !open

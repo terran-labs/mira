@@ -26,6 +26,7 @@ const locked = page => page.evaluate(() => document.pointerLockElement === mira.
     await page.locator('.lobby-gear-dock').waitFor({ state: 'visible', timeout: 30000 })
     // Entering a world from a real gesture captures the cursor: you arrive driving, display only.
     await page.locator('.galaxy-label.is-current').focus(); await page.keyboard.press('Enter')
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').press('Enter')
     await page.waitForFunction(() => mira.shell.playing && !mira.shell.dropping, null, { timeout: 120000 })
     await page.waitForFunction(() => document.pointerLockElement === mira.game.canvas, null, { timeout: 10000 })
     assert.equal(await visible(page), false, 'captured cursor: no panels')

@@ -21,6 +21,7 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop','ip
     await page.goto(`${base}?room=${room}`)
     await settledLobby(page)
     await page.locator('.galaxy-label.is-current').focus(); await page.keyboard.press('Enter')
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').press('Enter')
     await page.waitForFunction(()=>window.mira?.shell.playing && window.miraNet?.connected && !mira.shell.dropping,null,{timeout:120000})
     assert.ok(sockets.some(url=>url.endsWith(`/ws?room=${room}`)),'the room server started for this run, and a disposable room')
     // Fixture drives the presentation contract only. It does not claim core eligibility tests.
@@ -169,6 +170,7 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop','ip
     // Back in the lobby the view eases home before the labels return: wait for them.
     await settledLobby(page)
     await page.locator('.galaxy-label.is-current').focus();await page.keyboard.press('Enter')
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').press('Enter')
     await page.waitForFunction(()=>mira.shell.playing&&!mira.shell.dropping,null,{timeout:60000})
     assert.equal(await page.evaluate(()=>fixture.listeners.size),1,'lobby return does not duplicate subscription')
     assert.equal(await page.evaluate(()=>fixture.qualityListeners.size),1,'lobby return does not duplicate the quality subscription')
