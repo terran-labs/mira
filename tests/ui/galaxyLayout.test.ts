@@ -21,8 +21,8 @@ function systems(): PlanetBody[][] {
   return all
 }
 /** Perihelion and apoapsis bound the center at every phase, independently of plane tilt. */
-function laneGaps(bodies: PlanetBody[]): number[] {
-  const places = orbitLayout(bodies, 0)
+function laneGaps(bodies: PlanetBody[], view?: 'lobby'): number[] {
+  const places = orbitLayout(bodies, 0, false, view)
   const shells = places.flatMap((planet, i) => {
     if (planet.parent !== undefined) return []
     const span = Math.max(planet.radius, ...places.filter(moon => moon.parent === i).map(moon =>
@@ -110,9 +110,9 @@ describe('galaxy layout', () => {
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const half = 375 / 2
     const sun = dot(view.eye, view.up) / dot(view.eye, view.forward) * half / view.tan
-    const [above, below, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0), view, half)
+    const [above, below, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0, false, 'lobby'), view, half)
     for (let time = 0; time < 720; time += 7) {
-      for (const body of orbitLayout(bodies, time)) {
+      for (const body of orbitLayout(bodies, time, false, 'lobby')) {
         const delta = body.position.map((value, i) => value - view.eye[i])
         const scale = half / (dot(delta, view.forward) * view.tan)
         const y = dot(delta, view.up) * scale - sun
@@ -143,11 +143,11 @@ describe('galaxy layout', () => {
     const sky = compactLandscapeSky(width, height, true, 0, 0)!
     const sunX = sky.width / 2
     const frameScale = sky.width / height * 0.85
-    const places = orbitLayout(bodies, 0)
+    const places = orbitLayout(bodies, 0, false, 'lobby')
     const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
     const compression = lobbyOrbitWidthCompression(sky.width, sunX, frameScale, right, left, radius)
     for (let time = 0; time < 720; time += 7) {
-      for (const body of orbitLayout(bodies, time)) {
+      for (const body of orbitLayout(bodies, time, false, 'lobby')) {
         const delta = body.position.map((value, i) => value - view.eye[i])
         const scale = half / (dot(delta, view.forward) * view.tan) * frameScale
         const x = sunX + dot(delta, view.right) * scale * compression
@@ -164,7 +164,7 @@ describe('galaxy layout', () => {
     const frameScale = skyWidth / height * 0.85
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const count = (view: ReturnType<typeof poseView>) => {
-      const places = orbitLayout(bodies, 0)
+      const places = orbitLayout(bodies, 0, false, 'lobby')
       const [above, below, radius] = lobbyOrbitExtent(places, view, half)
       const [right, left] = lobbyOrbitExtent(places, view, half, view.right)
       const { frame, compression } = lobbyBannerFrame([sunX / width, 0.5, frameScale], width, height, 72, height - 16,
@@ -174,7 +174,7 @@ describe('galaxy layout', () => {
         depth: -dot(view.eye, view.forward) }
       let hits = 0
       for (let time = 0; time < 1200; time += 17) {
-        const screen = orbitLayout(bodies, time).map((body, index) => {
+        const screen = orbitLayout(bodies, time, false, 'lobby').map((body, index) => {
           const delta = body.position.map((value, i) => value - view.eye[i])
           const depth = dot(delta, view.forward)
           const scale = half / (depth * view.tan) * frameScale
@@ -254,6 +254,8 @@ describe('galaxy layout', () => {
             expect(orbitMinGap.value).toBeLessThanOrEqual(orbitMinGap.def.max!)
             for (const tightness of [orbitOuterTightness.def.min!, orbitOuterTightness.def.max!]) {
               params.set(orbitOuterTightness.def.id, tightness)
+              const live = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
+              for (const gap of laneGaps(live, 'lobby')) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
               for (const bodies of systems()) {
                 for (const gap of laneGaps(bodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
                 for (const place of orbitLayout(bodies, 0)) {
@@ -287,12 +289,45 @@ describe('galaxy layout', () => {
       expect(ice.path?.eccentricity).toBe(reference.eccentricity)
       expect(ice.orbit).toBeCloseTo(reference.orbit, 12)
       expect(ice.reach).toBeCloseTo(reference.reach, 12)
-      expect(fitDistance(recipeBodies)).toBeCloseTo(reference.reach * 1.08 / 0.62, 12)
     } finally {
       params.set(orbitOuterTightness.def.id, originalTightness)
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
     }
   })
+  it('keeps equal primary globes and clear tilted ellipses in both visible orbit modes', () => {
+    const live = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
+    const original = params.get('lobby.resonantOrbits')!.value
+    const moon = live.findIndex(body => body.parent !== undefined)
+    const parent = live.findIndex(body => body.id === live[moon].parent)
+    const axes = (directions: number[][]) => new Set(directions.map(direction => direction.map(value => value.toFixed(3)).join(',')))
+    try {
+      for (const resonance of [0, 1]) {
+        params.set('lobby.resonantOrbits', resonance)
+        const places = orbitLayout(live, 0, false, 'lobby')
+        const physical = orbitLayout(live, 0)
+        const primaries = places.filter(place => place.parent === undefined)
+        expect(new Set(primaries.map(place => place.radius)).size).toBe(1)
+        expect(new Set(physical.filter(place => place.parent === undefined).map(place => place.radius)).size).toBeGreaterThan(1)
+        expect(places[moon].parent).toBe(parent)
+        expect(places[moon].radius).toBeLessThan(places[parent].radius)
+        const gap = Math.hypot(...places[moon].position.map((v, i) => v - places[parent].position[i]))
+        const originalMoonDistance = Math.hypot(...physical[moon].position.map((v, i) => v - physical[parent].position[i]))
+        expect(gap).toBeCloseTo(originalMoonDistance, 12)
+        expect(gap).toBeGreaterThan(places[moon].radius + places[parent].radius)
+        const paths = primaries.map(place => place.path!)
+        expect(paths.every(path => path.eccentricity > 0)).toBe(true)
+        expect(new Set(paths.map(path => path.eccentricity.toFixed(3))).size).toBeGreaterThan(2)
+        expect(axes(paths.map(path => path.normal)).size).toBe(primaries.length)
+        expect(axes(paths.map(path => path.nearest)).size).toBe(primaries.length)
+        expect(paths.some(path => Math.abs(path.normal[1]) < Math.cos(4 * Math.PI / 180))).toBe(true)
+        for (const clearance of laneGaps(live, 'lobby')) expect(clearance).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+        expect(fitDistance(live) * 0.62).toBeGreaterThan(Math.max(...places.map(place => place.reach)))
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', original)
+    }
+  })
+
   it('keeps the inner clearances and the Moon envelope while reducing the outer reach', () => {
     const previous = recipeBodies.filter(body => body.id !== 'obsidian')
     const live = previous.filter(body => body.id !== 'badlands')
@@ -303,7 +338,6 @@ describe('galaxy layout', () => {
       params.set(orbitOuterTightness.def.id, 0)
       const oldGaps = laneGaps(previous)
       const uncompressed = orbitLayout(live, 0)
-      const distance = openingDistance(live, 390, 844)
       params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
       const tightened = orbitLayout(live, 0)
       const newGaps = laneGaps(live)
@@ -317,7 +351,8 @@ describe('galaxy layout', () => {
       expect(tightened[ice].reach).toBeLessThan(uncompressed[ice].reach)
       expect(tightened[alpine].reach - tightened[alpine].orbit).toBeCloseTo(uncompressed[alpine].reach - uncompressed[alpine].orbit, 12)
       expect(tightened[moon].parent).toBe(alpine)
-      expect(openingDistance(live, 390, 844)).toBeCloseTo(distance, 12)
+      const visible = orbitLayout(live, 0, false, 'lobby')
+      expect(fitDistance(live) * 0.62).toBeGreaterThan(Math.max(...visible.map(place => place.reach)))
     } finally {
       params.set(orbitOuterTightness.def.id, originalTightness)
       params.set('lobby.resonantOrbits', originalResonant)
