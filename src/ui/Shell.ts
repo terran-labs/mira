@@ -66,7 +66,7 @@ import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, 
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionOptions, discClearance, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, discClearance, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -4092,21 +4092,24 @@ export class Shell implements System {
       this.captionKeys.set(id, key); this.lastPlacement.set(id, placement)
       return placement
     }
-    if (glide.key !== key) {
+    if (glide.key !== key || glide.held) {
       // Glide only along a clear path, clear of every name still on screen (shown, gliding, or
       // fading out): otherwise it fades out where it was, moves unseen, and fades in.
       const from = this.drawnBox(id, chip)
-      const crossing = !still && !!from && (this.pathCrosses(id, from, placement.box, layout) || !this.pathClear(from, placement.box, clear))
-      if (still) {
-        glide.held = undefined; chip.classList.remove('is-reflowing'); glide.x = glide.y = 0
-      } else if (crossing) {
+      const crossing = glide.key !== key && !still && !!from &&
+        (this.pathCrosses(id, from, placement.box, layout) || !this.pathClear(from, placement.box, clear))
+      const move = captionMove(still, crossing, !!glide.held)
+      if (move === 'fade') {
         // Fade out in place first; the change is applied once the name is gone.
         if (!glide.held) {
           glide.held = this.lastPlacement.get(id) ?? placement; glide.until = now + CAPTION_FADE_MS; chip.classList.add('is-reflowing')
           if (from) this.captionReserve.set(id, { box: from, until: glide.until })
         }
         if (now < glide.until && glide.held && clear(glide.held.box)) return glide.held
+      }
+      if (move !== 'glide') {
         glide.held = undefined; chip.classList.remove('is-reflowing'); glide.x = glide.y = 0
+        this.captionReserve.delete(id)
       } else {
         const lastDrawn = this.chipDrawn.get(chip)
         if (lastDrawn && Number.isFinite(lastDrawn.x)) { glide.x = lastDrawn.x - (placement.box.left + placement.box.right) / 2; glide.y = lastDrawn.y - placement.box.top }

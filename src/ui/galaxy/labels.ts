@@ -61,6 +61,13 @@ export function captionNeedsSnap(returning: boolean, drawn: { x: number; y: numb
   const lim = Math.min(96, shortSide * .12)
   return dx * dx + dy * dy > lim * lim
 }
+/** Once a fade has begun, a newly clear path can place the caption directly. */
+export function captionMove(still: boolean, crossing: boolean, fading: boolean): 'snap' | 'fade' | 'glide' {
+  if (still) return 'snap'
+  if (crossing) return 'fade'
+  return fading ? 'snap' : 'glide'
+}
+
 const CAPTION_SEPARATION = 2
 const MOON_CLEARANCE = 5
 // The bright bloom extends beyond the physical solar core, even on the near side of its depth.

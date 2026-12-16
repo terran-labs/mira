@@ -2,7 +2,7 @@ import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '..
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
 import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
-import { captionLayout, captionOptions, captionRows, discClearance } from '../../src/ui/galaxy/labels'
+import { captionLayout, captionMove, captionOptions, captionRows, discClearance } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -91,6 +91,14 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(ink.bottom).toBeLessThanOrEqual(844)
     expect(discClearance(ink, desert)).toBeLessThanOrEqual(name.height)
     for (const disc of [desert, ...neighbors]) expect(discClearance(box, disc)).toBeGreaterThan(1)
+  })
+
+  it('ends a caption fade when its route clears before the old anchor is released', () => {
+    const blocked = captionMove(false, true, false)
+    expect(blocked).toBe('fade')
+    expect(captionMove(false, true, blocked === 'fade')).toBe('fade')
+    expect(captionMove(false, false, blocked === 'fade')).toBe('snap')
+    expect(captionMove(false, false, false)).toBe('glide')
   })
 
   it('restores the subtle original orbital trace opacity', () => {
