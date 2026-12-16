@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { poseView } from '../../src/ui/brand/wordmarkScene'
+import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
@@ -53,6 +53,16 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it('dissolves the raised wordmark gradually before reaching the projected plane', () => {
+    const opacity = (height: number) => planeDissolveAtHeight(lobbyMarkPlaneHeight(height))
+    expect(opacity(LOBBY_MARK_PLANE_APPROACH)).toBe(1)
+    expect(opacity(0)).toBe(0)
+    expect(opacity(-0.1)).toBe(0)
+    const heights = [0, 0.15, 0.22, 0.3, LOBBY_MARK_PLANE_APPROACH]
+    const rising = heights.map(opacity)
+    for (let i = 1; i < rising.length; i++) expect(rising[i]).toBeGreaterThan(rising[i - 1])
+  })
+
   it.each([[289, 625], [375, 667], [390, 844]])('starts with the planet discs visible and separate at %i by %i', (width, height) => {
     const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const pose = portraitLobbyArrival(bodies, width, height)
@@ -379,7 +389,7 @@ describe('galaxy layout', () => {
     for (const recipe of PLANETS) expect(recipe.body, recipe.id).toBeDefined()
     // A world still forming is molten: among the hot worlds.
     expect(bodyOf({ id: 'custom', label: 'Custom', land: 0, sea: 0, glow: false, seed: 1, forming: true }).heat).toBeGreaterThan(0.9)
-    expect(bodyOf({ id: 'ice~1', label: 'Ice moon 2', land: 0, sea: 0, glow: false, seed: 1, recipe: 'ice' })).toMatchObject(PLANETS.find(r => r.id === 'ice')!.body!)
+    expect(bodyOf({ id: 'ice~1', label: 'Glacial 2', land: 0, sea: 0, glow: false, seed: 1, recipe: 'ice' })).toMatchObject(PLANETS.find(r => r.id === 'ice')!.body!)
   })
   it('turns the inner worlds faster than the outer ones, as Kepler has it', () => {
     const turned = (index: number) => { const a = orbitLayout(recipeBodies, 0)[index], b = orbitLayout(recipeBodies, 10)[index]; return { orbit: a.orbit, moon: a.parent !== undefined, angle: between(a.position, b.position) } }
@@ -421,16 +431,26 @@ describe('galaxy layout', () => {
   })
   it('places the current lobby destinations cleanly with zero lane overlap', () => {
     const liveRecipes = lobbyOrbitPlanets()
-    expect(liveRecipes.map(r => r.id)).toContain('ares')
-    expect(liveRecipes.map(r => r.id)).not.toContain('obsidian')
     const liveBodies: OrbitBody[] = liveRecipes.map(r => ({ ...(r.body ?? ORDINARY_BODY), id: r.id }))
-    const places = orbitLayout(liveBodies, 0)
-    const lanes = liveRecipes
-      .map((r, i) => ({ id: r.id, place: places[i] }))
-      .filter(l => l.place.parent === undefined)
-      .sort((a, b) => a.place.orbit - b.place.orbit)
-      .map(l => l.id)
-    expect(lanes).toEqual(['volcanic', 'desert', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    const original = params.get('lobby.resonantOrbits')!.value
+    try {
+      for (const resonance of [0, 1]) {
+        params.set('lobby.resonantOrbits', resonance)
+        const places = orbitLayout(liveBodies, 0, false, 'lobby')
+        const lanes = liveRecipes.map((recipe, i) => ({ recipe, place: places[i] }))
+          .filter(({ place }) => place.parent === undefined)
+          .sort((a, b) => a.place.orbit - b.place.orbit)
+        expect(lanes.map(({ recipe }) => [recipe.id, recipe.label])).toEqual([
+          ['volcanic', 'Volcanic'], ['desert', 'Desert'], ['swamp', 'Mire'],
+          ['archipelago', 'Tropical'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
+        ])
+        const moon = liveRecipes.findIndex(r => r.id === 'moon')
+        expect(liveRecipes[moon].label).toBe('Moon')
+        expect(places[moon].parent).toBe(liveRecipes.findIndex(r => r.id === 'alpine'))
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', original)
+    }
     for (const gap of laneGaps(liveBodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
     // Desktop and portrait phone opening distances remain finite and frame the graduated system cleanly.
     const reach = fitDistance(liveBodies) * 0.62

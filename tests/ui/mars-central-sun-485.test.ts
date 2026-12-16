@@ -9,25 +9,11 @@ import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from '..
 import { DEFAULT_ROOM, roomFromQuery } from '../../src/core/roomAddress'
 import { worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { worldName } from '../../src/world/worldName'
-import { bodyOf, orbitLayout } from '../../src/ui/galaxy/Galaxy'
 
 describe('#698 Mars graduation from Solar Laboratory to primary orbiting planet (supersedes #485)', () => {
-  it('keeps Mars in the orbiting lobby after the Badlands merger', () => {
-    const orbit = lobbyOrbitPlanets()
-    expect(orbit.map(p => p.id)).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp', 'ares'])
-
-    // Mars stays between Alpine and Ice, and the Moon keeps Alpine as its parent.
-    const bodies = orbit.map(p => bodyOf({ id: p.id, recipe: p.id, label: p.label, land: p.swatch[0], sea: p.swatch[1], glow: false, seed: 1 }))
-    const places = orbitLayout(bodies, 0)
-    const lanes = orbit
-      .map((p, i) => ({ id: p.id, place: places[i] }))
-      .filter(entry => entry.place.parent === undefined)
-      .sort((a, b) => a.place.orbit - b.place.orbit)
-      .map(entry => entry.id)
-    expect(lanes).toEqual(['volcanic', 'desert', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
-    expect(places[orbit.findIndex(p => p.id === 'moon')].parent).toBe(orbit.findIndex(p => p.id === 'alpine'))
-
-    const mars = orbit.find(p => p.id === 'ares')!
+  it('hides the independent Mars globe while keeping the original recipe', () => {
+    expect(lobbyOrbitPlanets().some(p => p.id === 'ares')).toBe(false)
+    const mars = planetById('ares')!
     expect(mars.label).toBe('Mars')
     expect(mars.body?.moonlets).toBe(2)
     const gravityKey = worldGravity.def.id
