@@ -64,10 +64,11 @@ import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrai
 import { rimRoadRadius } from './roads'
 import { alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
-import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, combinedDesertSettings, currentTerrainSettings, terrainRoadStyle, worldSeaKind, type PrivateTerrainPrototype } from './settings'
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
+import { LOOK_MARS } from './marsRegolith'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
@@ -166,7 +167,7 @@ export class ProceduralTerrain implements Terrain {
   private makeMeshes(deferCavity = false): TerrainMeshes {
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
     const field = new ClipmapField()
-    const look = createTerrainMaterial(field.nodes(), this.look.roadField)
+    const look = createTerrainMaterial(field.nodes(), this.look.roadField, this.desertVisitSeed !== undefined)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
@@ -250,13 +251,17 @@ export class ProceduralTerrain implements Terrain {
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
 
-  constructor(private readonly game: Game, private seed: number) {
+  private desertVisitSeed: number | undefined
+
+  constructor(private readonly game: Game, private seed: number, prototype?: PrivateTerrainPrototype) {
+    // The entry point supplies this only for a dedicated fresh local visit.
+    this.desertVisitSeed = prototype === 'combined-desert' ? seed : undefined
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
     this.data = this.generate()
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
-    this.look = createTerrainMaterial()
+    this.look = createTerrainMaterial(undefined, undefined, this.desertVisitSeed !== undefined)
     this.look.setSummit(this.summitHeight())
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
@@ -434,7 +439,10 @@ export class ProceduralTerrain implements Terrain {
         else clearWaterLevelMap()
       }
       if (!TERRAIN_PARAM_IDS.has(id)) return
-      if (id === worldSeed.def.id) this.seed = worldSeed.value
+      if (id === worldSeed.def.id) {
+        this.seed = worldSeed.value
+        if (this.seed !== this.desertVisitSeed) this.desertVisitSeed = undefined
+      }
       // A preset or a late-join snapshot sets several values at once: regenerate once.
       if (this.pending) return
       this.pending = true
@@ -456,12 +464,18 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
+  private settingsForVisit(seed: number, settings = currentTerrainSettings()): TerrainSettings {
+    return seed === this.desertVisitSeed && settings.look === LOOK_MARS
+      ? combinedDesertSettings(settings)
+      : settings
+  }
+
   private generate(): TerrainData {
     const spanStart = longFrames.start()
     try {
       longFrames.event('terrain.generate')
       const t = performance.now()
-      const data = generateTerrain(this.seed, currentTerrainSettings())
+      const data = generateTerrain(this.seed, this.settingsForVisit(this.seed))
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
       // The far row and column are the image of the first: make them identical so the
@@ -624,7 +638,9 @@ export class ProceduralTerrain implements Terrain {
     const lake = this.data.lava.lake
     const kind = this.data.settings.kind
     const hot = kind === KIND_VOLCANIC
+    this.look.setDesertProvinces(this.data.layout.desert)
     if (this.clip) {
+      this.clip.look.setDesertProvinces(this.data.layout.desert)
       this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), alpineValleyActive(this.data))
       if (lake && hot) this.clip.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
       else this.clip.look.setLake(0, 0, 0, -1000)
@@ -742,6 +758,7 @@ export class ProceduralTerrain implements Terrain {
    * A later rebuild for the same seed and settings uses the result instead of generating.
    */
   prepare(seed: number, settings: TerrainSettings = currentTerrainSettings()): Promise<void> {
+    settings = this.settingsForVisit(seed, settings)
     const key = ProceduralTerrain.key(seed, settings)
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
@@ -863,7 +880,7 @@ export class ProceduralTerrain implements Terrain {
     // Each stage is a `mira:terrain ...` user-timing measure, so a frame profile can name it.
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
-    const settings = currentTerrainSettings(), key = ProceduralTerrain.key(this.seed, settings)
+    const settings = this.settingsForVisit(this.seed), key = ProceduralTerrain.key(this.seed, settings)
     if (token !== 0 && !this.prepared.has(key)) {
       yield this.prepare(this.seed, settings)
       if (superseded()) return

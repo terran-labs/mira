@@ -13,6 +13,7 @@
  *
  * No three.js or DOM imports: runs in tests, workers and the server.
  */
+import { DESERT_PROTOTYPE, DESERT_SAND, desertErgAt } from './terrain/desertProvinces'
 import { PLANETS, planetById, planetName, type PlanetRecipe } from './planets'
 import { generateTerrain, type TerrainData } from './terrain/generate'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
@@ -20,7 +21,7 @@ import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from './terrain/regionalGeology'
-import { defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
+import { combinedDesertSettings, defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
 
 /** Grid resolution of the island generated for the map. */
 export const MAP_RESOLUTION = 129
@@ -202,10 +203,21 @@ function landShareOf(data: TerrainData, seaLevel: number): number {
  * Overrides come from the sanitized parameter snapshot; this painter does not mutate it.
  */
 export function paintPlanetMap(recipeId: string, seed: number, width = 1024, height = 512, overrides: PlanetRecipe['values'] = {}, resolution = MAP_RESOLUTION): PlanetMap {
+  return paintMap(recipeId, seed, width, height, overrides, resolution, false)
+}
+
+/** Preview the explicitly local, combined Desert. Ordinary recipe maps never opt in. */
+export function paintCombinedDesertMap(seed: number, width = 1024, height = 512, resolution = MAP_RESOLUTION): PlanetMap {
+  return paintMap('ares', seed, width, height, { 'world.lavaAltitude': DESERT_PROTOTYPE.sea }, resolution, true)
+}
+
+function paintMap(recipeId: string, seed: number, width: number, height: number, overrides: PlanetRecipe['values'], resolution: number, combinedDesert: boolean): PlanetMap {
   const base = planetById(recipeId) ?? PLANETS[0]
   const recipe = { ...base, values: { ...base.values, ...overrides } }
-  const settings = settingsForRecipe(recipe)
+  const original = settingsForRecipe(recipe)
+  const settings = combinedDesert ? combinedDesertSettings(original) : original
   const data = generateTerrain(seed, settings, { resolution })
+  const desert = data.layout.desert
   const kind = settings.kind
   const isKalraith = settings.look === LOOK_KALRAITH
   const isAlpine = settings.look === 2
@@ -241,6 +253,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
 
   const C = {
     gd: rgb(pal.groundDark), gl: rgb(pal.groundLight), rd: rgb(pal.rockDark), rl: rgb(pal.rockLight),
+    sandDark: rgb(DESERT_SAND.dark), sandLight: rgb(DESERT_SAND.light),
     ba: rgb(pal.darkRockA), bb: rgb(pal.darkRockB), shore: rgb(pal.shore), road: rgb(pal.roadLine),
     snow: rgb(pal.snow), tree: rgb(TREE), crust: rgb(LAVA_CRUST), hot: rgb(LAVA_HOT), white: rgb(LAVA_WHITE),
     deep: rgb(pal.seaDeep), shallow: rgb(pal.seaShallow), foam: rgb(FOAM),
@@ -342,6 +355,11 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const craterScale = settings.craters / 0.7
   const seedI = seed | 0
   const banded = settings.look === 1 || settings.look === 6 || settings.look === 9
+  const sand: RGB = [0, 0, 0]
+  const paintSand = (erg: number, tone: number) => {
+    for (let k = 0; k < 3; k++) sand[k] = C.sandDark[k] + (C.sandLight[k] - C.sandDark[k]) * tone
+    mixInto(col, sand, erg)
+  }
   // Craters too small for the tile's grid, on the sphere itself: a bowl lit from the map's
   // light, a bright rim, a darker floor. Worley cells at two scales, a share of them struck.
   const craterShade = (nx: number, ny: number, nz: number): number => {
@@ -435,6 +453,12 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
         }
       }
     }
+    let erg = 0
+    if (desert) {
+      const iz = (gi / n) | 0, ix = gi - iz * n
+      erg = desertErgAt(-half + (ix + fx) * cell, -half + (iz + fz) * cell, size, desert)
+      paintSand(erg, light)
+    }
     // Beach.
     if (!dry) mixInto(col, C.shore, smooth(8, 2, h - seaLevel) * 0.9)
     // Trees.
@@ -452,7 +476,12 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     const road = bilerp(data.roadDist, n, gi, fx, fz)
     if (road < 9) mixInto(col, C.road, smooth(9, 4, road) * 0.07)
     // Relief from the height map's own normals, a little stronger than before, so terraces read as steps.
-    const lit = (0.4 + 0.85 * (shade - 0.6) / 0.6) * (cratered ? craterShade(nx, ny, nz) : 1)
+    let craterLight = 1
+    if (cratered) {
+      const detail = craterShade(nx, ny, nz)
+      craterLight = desert ? 1 + (detail - 1) * (1 - erg) : detail
+    }
+    const lit = (0.4 + 0.85 * (shade - 0.6) / 0.6) * craterLight
     col[0] *= lit; col[1] *= lit; col[2] *= lit
     // Lake, rivers and pools over the ground, with soft round shores.
     const wet = bilerp(ov.liquid, ovN, ogi, ofx, ofz)
@@ -491,7 +520,15 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     return tileIndexed(iz * n + ix, gx - ix, gz - iz, oiz * ovN + oix, ogx - oix, ogz - oiz, nx, ny, nz)
   }
   // The same world's ground where the tile does not reach: noise of its land share.
-  const beyond = (nx: number, ny: number, nz: number): number => {
+  const beyond = (nx: number, ny: number, nz: number, wx: number, wz: number): number => {
+    if (desert) {
+      farGround(nx, ny, nz)
+      const erg = desertErgAt(wx, wz, size, desert) * (1 - smooth(0.94, 1, Math.abs(ny)))
+      paintSand(erg, soft(nx, ny, nz, 19, 95.03))
+      const shade = 1 + (craterShade(nx, ny, nz) - 1) * (1 - erg)
+      col[0] *= shade; col[1] *= shade; col[2] *= shade
+      return 0
+    }
     if (dry) { farGround(nx, ny, nz); if (cratered) { const k = craterShade(nx, ny, nz); col[0] *= k; col[1] *= k; col[2] *= k } return 0 }
     const v = valueNoise(N, nx * 3.1 + 7.3, ny * 3.1, nz * 3.1) * 0.6 + valueNoise(N, nx * 9 + 1.7, ny * 9, nz * 9) * 0.3
       + valueNoise(N, nx * 27 + 4.1, ny * 27, nz * 27) * 0.1
@@ -539,7 +576,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     // Polar caps: Alpine carries prominent snow/ice caps from ~40 deg latitude so it stands apart
     // from tropical Archipelago (zero polar ice); other water worlds keep subtle caps (#545).
     const absLat = Math.abs(sinLat)
-    const polar = isAlpine
+    const polar = desert ? 0 : isAlpine
       ? smooth(0.62, 0.86, absLat)
       : isArchipelago
         ? 0
@@ -578,7 +615,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       }
       if (away > 0 && ny < 0.96) {
         keep[0] = col[0]; keep[1] = col[1]; keep[2] = col[2]
-        const far = beyond(nx, ny, nz)
+        const far = beyond(nx, ny, nz, wxTable[px], wz)
         if (away < 1) {
           col[0] = keep[0] + (col[0] - keep[0]) * away; col[1] = keep[1] + (col[1] - keep[1]) * away; col[2] = keep[2] + (col[2] - keep[2]) * away
           wet += (far - wet) * away
