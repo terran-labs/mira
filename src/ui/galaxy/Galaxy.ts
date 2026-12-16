@@ -150,6 +150,7 @@ export interface GalaxyOptions {
   landscapeSky?(): ReturnType<typeof compactLandscapeSky>
   /** Visible lobby controls in host CSS pixels, already measured for caption placement. */
   overviewBlockers?(): readonly ScreenBox[] | undefined
+  overviewDock?(): ScreenBox | undefined
   onWordmarkAnchor?(y: number): void
   liftTop?(): number | undefined
   onPresence?(values: Populations, total: LobbyPopulationSnapshot | null): void
@@ -1012,24 +1013,6 @@ export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: 
     move(disc, outward[0] * overlap * share, outward[1] * overlap * share)
     return true
   }
-  const avoidControl = (disc: LabelPlace, box: ScreenBox): boolean => {
-    const pad = disc.radius + gap
-    if (disc.x <= box.left - pad || disc.x >= box.right + pad ||
-        disc.y <= box.top - pad || disc.y >= box.bottom + pad) return false
-    // Use the nearest available exit. A dock flush with an edge can only be
-    // cleared on its open sides.
-    const exits: [number, number][] = []
-    const left = box.left - pad, right = box.right + pad, top = box.top - pad, bottom = box.bottom + pad
-    if (left >= bounds.left + disc.radius) exits.push([left - disc.x, 0])
-    if (right <= bounds.right - disc.radius) exits.push([right - disc.x, 0])
-    if (top >= bounds.top + disc.radius) exits.push([0, top - disc.y])
-    if (bottom <= bounds.bottom - disc.radius) exits.push([0, bottom - disc.y])
-    const exit = exits.reduce<[number, number] | undefined>((best, step) =>
-      !best || Math.abs(step[0] + step[1]) < Math.abs(best[0] + best[1]) ? step : best, undefined)
-    if (!exit) return false
-    move(disc, ...exit)
-    return true
-  }
   for (const disc of discs) if (disc.visible) move(disc, 0, 0)
   for (let pass = 0; pass < 8; pass++) {
     let crowded = false
@@ -1037,7 +1020,7 @@ export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: 
       const disc = discs[i]
       if (!disc.visible) continue
       if (push(disc, sun, 1)) crowded = true
-      for (const blocker of blockers) if (avoidControl(disc, blocker)) crowded = true
+      for (const blocker of blockers) if (clearLobbyControl(disc, blocker, bounds, gap)) crowded = true
       for (let j = i + 1; j < discs.length; j++) {
         const other = discs[j]
         if (!other.visible) continue
@@ -1050,7 +1033,28 @@ export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: 
     if (!crowded) break
   }
   // Honor controls even if a dense layout exhausts the separation iterations.
-  for (const disc of discs) if (disc.visible) for (const blocker of blockers) avoidControl(disc, blocker)
+  for (const disc of discs) if (disc.visible) for (const blocker of blockers) clearLobbyControl(disc, blocker, bounds, gap)
+}
+
+function clearLobbyControl(disc: LabelPlace, box: ScreenBox, bounds: ScreenBox, gap: number, radius = disc.radius): boolean {
+  if (2 * radius > Math.min(bounds.right - bounds.left, bounds.bottom - bounds.top)) return false
+  const pad = radius + gap
+  if (disc.x <= box.left - pad || disc.x >= box.right + pad ||
+      disc.y <= box.top - pad || disc.y >= box.bottom + pad) return false
+  // Use the nearest available exit. A dock flush with an edge can only be
+  // cleared on its open sides.
+  const exits: [number, number][] = []
+  const left = box.left - pad, right = box.right + pad, top = box.top - pad, bottom = box.bottom + pad
+  if (left >= bounds.left + radius) exits.push([left - disc.x, 0])
+  if (right <= bounds.right - radius) exits.push([right - disc.x, 0])
+  if (top >= bounds.top + radius) exits.push([0, top - disc.y])
+  if (bottom <= bounds.bottom - radius) exits.push([0, bottom - disc.y])
+  const exit = exits.reduce<[number, number] | undefined>((best, step) =>
+    !best || Math.abs(step[0] + step[1]) < Math.abs(best[0] + best[1]) ? step : best, undefined)
+  if (!exit) return false
+  disc.x += exit[0]
+  disc.y += exit[1]
+  return true
 }
 
 interface OverviewViewport {
@@ -1060,6 +1064,7 @@ interface OverviewViewport {
   bounds: ScreenBox
   blockers: readonly ScreenBox[]
   landscape?: boolean
+  dock?: ScreenBox
 }
 
 type OverviewView = ReturnType<typeof poseView>
@@ -1072,7 +1077,14 @@ export function overviewProjection(view: OverviewView, viewport: OverviewViewpor
   const project = (point: Vec, radius: number) => {
     const d = sub(point, view.eye), depth = dot(d, view.forward)
     const scale = half / (Math.max(0.001, depth) * view.tan)
-    return { x: cx + dot(d, view.right) * scale, y: cy - dot(d, view.up) * scale, radius: radius * scale, depth, visible: depth > 0 }
+    const x = dot(d, view.right), y = dot(d, view.up)
+    const normalRadius = radius * scale
+    // The maximum silhouette extent from the projected center points away
+    // from the optical axis. Near the edge it exceeds the picking radius.
+    const slope = Math.hypot(x, y) / Math.max(0.001, depth)
+    const ratio = Math.min(0.99, radius / Math.max(0.001, depth))
+    const limb = normalRadius * (Math.sqrt(1 + slope * slope - ratio * ratio) + slope * ratio) / (1 - ratio * ratio)
+    return { x: cx + x * scale, y: cy - y * scale, radius: normalRadius, limb, depth, visible: depth > 0 }
   }
   const sun = { ...project([0, 0, 0], 0), radius: Math.max(6, half * 0.04) }
   return { project, sun, half }
@@ -1120,7 +1132,7 @@ export class LobbyOverviewOffsets {
   get active(): boolean { return this.offsets.size > 0 }
   moving = false
 
-  step(discs: LabelPlace[], viewport: OverviewViewport, sun: ScreenDisc, elapsed: number, enabled: boolean, snap: boolean): void {
+  step(discs: (LabelPlace & { limb?: number })[], viewport: OverviewViewport, sun: ScreenDisc, elapsed: number, enabled: boolean, snap: boolean): void {
     const ease = snap ? 1 : 1 - Math.exp(-Math.max(0, elapsed) / 0.11)
     const targets = enabled ? discs.map(disc => {
       // Start from the visible side of a close pass, then relax toward the orbit.
@@ -1143,7 +1155,10 @@ export class LobbyOverviewOffsets {
       this.moving ||= settling && blend < 1
       if (next.x || next.y) this.offsets.set(disc.id, next)
       else this.offsets.delete(disc.id)
-      if (disc.visible) { disc.x += next.x; disc.y += next.y }
+      if (!disc.visible) continue
+      disc.x += next.x; disc.y += next.y
+      // Keep the dock clear even while general overview spacing is easing or disabled.
+      if (viewport.dock) clearLobbyControl(disc, viewport.dock, viewport.bounds, 8, disc.limb)
     }
   }
 }
@@ -3222,13 +3237,15 @@ export class Galaxy {
     const avoid = skyWidth !== undefined || restingOverview
     const captureSeek = this.clockHold && this.overviewClock !== time
     this.overviewClock = time
-    if (avoid || this.overviewOffsets.active) {
+    const dock = this.hostWidth > 650 && this.controllable && !behindVeil && !this.opening && !this.editing
+      ? this.options.overviewDock?.() : undefined
+    if (avoid || dock || this.overviewOffsets.active) {
       const wordmark = this.markShown > 0 ? this.wordmarkScreenBox() : null
       const blockers = [...(this.options.overviewBlockers?.() ?? [])]
       if (wordmark) blockers.push({ left: wordmark.x, top: wordmark.y, right: wordmark.x + wordmark.width,
         bottom: wordmark.y + wordmark.height })
       const viewport: OverviewViewport = {
-        width: this.hostWidth, height: this.hostHeight, frame: this.framing, blockers, landscape: skyWidth !== undefined,
+        width: this.hostWidth, height: this.hostHeight, frame: this.framing, blockers, landscape: skyWidth !== undefined, dock,
         bounds: { left: 8, right: (skyWidth ?? this.hostWidth) - 8, top: fitTop + 8, bottom: this.hostHeight - 16 },
       }
       const { project, sun, half } = overviewProjection(view, viewport)

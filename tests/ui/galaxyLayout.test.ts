@@ -4,6 +4,7 @@ import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { arrivalPose, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -91,6 +92,34 @@ describe('galaxy layout', () => {
       expect(Math.hypot(dx, dy)).toBeGreaterThan(disc.radius)
       expect(pickLobbyTarget(discs, sun, disc.x, disc.y, 0)).toBe(disc.id)
     }
+  })
+
+  it('clears the Glacial limb and name when its center already picks outside the dock', () => {
+    const width = 1440, height = 900
+    const dock = { left: 1276, top: 680, right: 1424, bottom: 884 }
+    const bounds = { left: 8, top: 8, right: 1432, bottom: 884 }
+    const viewport = { width, height, bounds, dock, blockers: [dock], frame: [0.5, 0.5, 1] as const }
+    const view = poseView({ yaw: 0.6, pitch: 0.48, reach: 12.5, target: [0, 0, 0] }, 0.62)
+    const { project, sun, half } = overviewProjection(view, viewport)
+    // Approximate the screenshot's obstructed Glacial pose, before the later frozen-phase probe.
+    const depth = 6.4, x = 1247, y = 730
+    const worldPerPixel = depth * view.tan / half
+    const position = view.eye.map((value, i) => value + view.forward[i] * depth +
+      (view.right[i] * (x - width / 2) + view.up[i] * (height / 2 - y)) * worldPerPixel) as OrbitPlace['position']
+    const glacial = { id: 'ice', ...project(position, 0.5) }
+    expect(glacial.x).toBeLessThan(dock.left)
+    expect(glacial.x + glacial.limb).toBeGreaterThan(dock.left)
+    expect(glacial.limb).toBeGreaterThan(glacial.radius)
+    expect(pickLobbyTarget([glacial], sun, glacial.x, glacial.y, 0)).toBe('ice')
+
+    // The ordinary rest pass may be suspended while the player adjusts the view.
+    new LobbyOverviewOffsets().step([glacial], viewport, sun, 1 / 60, false, false)
+    expect(glacial.x + glacial.limb).toBeLessThan(dock.left)
+    expect(pickLobbyTarget([glacial], sun, glacial.x, glacial.y, 0)).toBe('ice')
+    const options = captionOptions(glacial, {
+      scale: 1, name: { width: 116, height: 24 }, biome: { width: 0, height: 0 },
+    }, viewport, [glacial], sun)
+    expect(options.some(option => !captionBlocked(option.box, viewport.blockers))).toBe(true)
   })
 
   it('keeps both centers pickable as projected worlds pass on a phone', () => {

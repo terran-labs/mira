@@ -3747,7 +3747,7 @@ export class Shell implements System {
     const coarsePointer = this.mqCoarse
     const controls = [this.lobbySettings.dock, this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
-    let space: CaptionSpace | undefined
+    let space: CaptionSpace | undefined, overviewDock: ScreenBox | undefined
     let bannerTop: number | undefined
     let landscapeSky: ReturnType<typeof compactLandscapeSky>
     let wordmarkAnchor: number | undefined
@@ -3756,7 +3756,7 @@ export class Shell implements System {
       const read = () => {
         measureFrame = 0
         const layer = labels.getBoundingClientRect()
-        if (!layer.width || !layer.height) { space = undefined; return }
+        if (!layer.width || !layer.height) { space = overviewDock = undefined; return }
         const edges = safeArea()
         landscapeSky = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
         if (landscapeSky) {
@@ -3764,6 +3764,7 @@ export class Shell implements System {
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
         const blockers: ScreenBox[] = []
+        overviewDock = undefined
         bannerTop = undefined
         for (const control of settings ? [...controls, settings] : controls) {
           if (banner.open && control.closest(BIOME_LOWER_CONTROLS)) continue
@@ -3783,7 +3784,9 @@ export class Shell implements System {
               top -= (1 - rect.height / height) * y
             }
           }
-          blockers.push({ left: left - layer.left, top: top - layer.top, right: left + width - layer.left, bottom: top + height - layer.top })
+          const box = { left: left - layer.left, top: top - layer.top, right: left + width - layer.left, bottom: top + height - layer.top }
+          if (control === this.lobbySettings.dock) overviewDock = box
+          blockers.push(box)
         }
         space = { width: layer.width, height: layer.height, blockers }
         this.brandBottom = brand.getBoundingClientRect().bottom
@@ -4128,6 +4131,7 @@ export class Shell implements System {
       },
       landscapeSky: () => landscapeSky,
       overviewBlockers: () => space?.blockers,
+      overviewDock: () => overviewDock,
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
         if (next === wordmarkAnchor) return
