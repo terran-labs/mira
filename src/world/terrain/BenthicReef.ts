@@ -36,7 +36,7 @@ import { waterClarity } from '../water/params'
 import { CRYSTAL, crystalGlow, crystalOpacityNode, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
-import { worldSeaKind } from './settings'
+import { hasMarsOceans, worldSeaKind } from './settings'
 import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicCollider, type BenthicLayout } from './benthic'
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
@@ -1310,7 +1310,7 @@ export class BenthicReef implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.built) {
       const data = this.sampler.data
-      if (data.settings.dry > 0 || (worldSeaKind.value as number) !== 1) return
+      if (data.settings.dry > 0 || hasMarsOceans(data.settings) || (worldSeaKind.value as number) !== 1) return
       for (const mesh of this.ensureWarmMeshes()) yield mesh
       return
     }

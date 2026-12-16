@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BIOME_NAMES, recipeIdForLook } from '../../shared/recipes'
-import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
+import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { currentPlanet, currentWorldName } from '../../src/world/planets'
 import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from '../../src/core/publicWorlds'
 import { DEFAULT_ROOM, roomFromQuery } from '../../src/core/roomAddress'
-import { worldNameSeed, worldSeed } from '../../shared/params'
+import { worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { worldName } from '../../src/world/worldName'
 import { bodyOf, orbitLayout } from '../../src/ui/galaxy/Galaxy'
 
@@ -30,6 +30,8 @@ describe('#698 Mars graduation from Solar Laboratory to primary orbiting planet 
     const mars = orbit.find(p => p.id === 'ares')!
     expect(mars.label).toBe('Mars')
     expect(mars.body?.moonlets).toBe(2)
+    const gravityKey = worldGravity.def.id
+    expect(mars.values[gravityKey]).toBe(planetById('badlands')!.values[gravityKey] ?? worldGravity.def.default)
   })
 
   it('loads retired Badlands links and public rooms with their original identities', () => {
