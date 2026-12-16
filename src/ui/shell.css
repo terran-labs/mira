@@ -55,6 +55,20 @@
 .mira-shell button.link-button::before, .mira-shell .lobby-links button::before { content: '› '; color: var(--s3-accent); }
 .mira-shell button.panel-back::before { content: '‹ '; }
 .mira-shell :focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: 3px; }
+/* Programmatic focus can inherit :focus-visible after a pointer opens or dismisses a panel.
+   Keep focus and text-entry feedback, and suppress only the action control's focus outline.
+   The override also applies to controls with more specific component focus styles. */
+html[data-focus-by="pointer"] .mira-shell
+:is(button, a[href], summary, [role="button"], [role="tab"], input:is([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="reset"], [type="submit"])):focus-visible {
+  outline: none !important;
+}
+/* Flat Glass has a separate inset ring for an active dock button. Its selected fill still shows. */
+html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
+  --button-on-ring: inset 0 0 0 1px rgb(255 255 255 / .24);
+}
+@media (forced-colors: active) {
+  .mira-shell :focus-visible { outline-color: Highlight !important; }
+}
 .mira-shell h1:focus, .mira-shell h2:focus { outline: none; }
 .mira-shell .panel-back { display: block; margin: 26px auto 0; }
 .lobby-footer { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; width: min(1000px,100%); flex: 0 0 38px; font-size: 12px; color: var(--s3-soft); }
