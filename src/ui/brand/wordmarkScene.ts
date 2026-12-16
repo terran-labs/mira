@@ -64,7 +64,7 @@ export type Vec3 = [number, number, number]
 export interface View { eye: Vec3; forward: Vec3; right: Vec3; up: Vec3; tan: number }
 /** A box on screen in the galaxy shader's q units (-1 to 1 on the short side, y up). */
 export interface ScreenBox { x: number; y: number; /** q units per wordmark unit (the box height). */ unit: number }
-export interface Placement { centre: Vec3; right: Vec3; up: Vec3; /** Distance from the sun to the centre. */ sunDistance: number; shape: Shape }
+export interface Placement { centre: Vec3; right: Vec3; up: Vec3; /** Distance from the sun to the centre. */ sunDistance: number; shape: Shape; pitch?: number }
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
@@ -375,12 +375,50 @@ export function planeSide(view: View): number {
   return x * x * (3 - 2 * x) * 2 - 1
 }
 
+/** Perspective dilation about the rig eye keeps every point on its reference ray. */
+export function deepenWordmark(p: Placement, eye: Vec3, depth: number): Placement {
+  if (depth === 1) return p
+  const translate = scale(eye, 1 - depth)
+  const centre = add(translate, p.centre, depth)
+  const s = p.shape
+  const shape = s.kind === 0 ? s : {
+    ...s,
+    radius: s.radius * depth,
+    size: s.size * depth,
+    offset: translate[1] + s.offset * depth,
+    axisX: translate[0] + s.axisX * depth,
+    axisZ: translate[2] + s.axisZ * depth,
+  }
+  return { ...p, centre, shape, right: scale(p.right, depth), up: scale(p.up, depth), sunDistance: len3(centre) }
+}
+
+/** Elevation of the camera relative to the mark's horizontal forward normal. */
+export function wordmarkCameraElevation(p: Placement, eye: Vec3): number {
+  const toEye = add(eye, p.centre, -1)
+  const n: Vec3 = [-p.right[2], 0, p.right[0]]
+  return Math.atan2(toEye[1], Math.max(1e-4, dot(toEye, n) / (len3(n) || 1)))
+}
+
+function wordmarkPitchVector(v: Vec3, right: Vec3, pitch: number): Vec3 {
+  const r = scale(right, 1 / len3(right))
+  const c = Math.cos(pitch), s = Math.sin(pitch)
+  const cross: Vec3 = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]]
+  return add(add(scale(v, c), cross, s), r, dot(r, v) * (1 - c))
+}
+
+/** Pivot around the horizontal baseline, keeping the mark's world-space center fixed. */
+export function pitchWordmark(p: Placement, pitch: number): Placement {
+  if (Math.abs(pitch) < 1e-6) return p
+  return { ...p, up: wordmarkPitchVector(p.up, p.right, pitch), pitch }
+}
+
 /** The point in space of a wordmark point (wordmark units) on a placement's surface. */
 export function surfacePoint(p: Placement, x: number, y: number): Vec3 {
   const s = p.shape
   if (s.kind === 0) return add(add(p.centre, p.right, x), p.up, y)
   const bearing = s.bearing + x * s.size / s.radius * s.flip
-  return [s.axisX + Math.cos(bearing) * s.radius, s.offset + y * s.size, s.axisZ + Math.sin(bearing) * s.radius]
+  const point: Vec3 = [s.axisX + Math.cos(bearing) * s.radius, s.offset + y * s.size, s.axisZ + Math.sin(bearing) * s.radius]
+  return p.pitch ? add(p.centre, wordmarkPitchVector(add(point, p.centre, -1), p.right, p.pitch)) : point
 }
 
 /** Align the projected top/bottom bounds with a vertical screen slope, without resizing the mark. */
@@ -558,11 +596,26 @@ export function markLightVector(at: Vec3): Vec3 {
  * and markShadow (the share of the light from the sun's point on the plane to this one that the
  * letters stop).
  */
+const STUDY_PITCH_GLSL = import.meta.env.DEV ? `
+uniform vec2 uMarkStudyPitch; // sin, cos
+uniform float uMarkStudyPlane;
+vec3 markPitchVec(vec3 v, float s) {
+  if (s == 0.0) return v;
+  vec3 a = normalize(uMarkRight);
+  return v * uMarkStudyPitch.y + cross(a, v) * s + a * dot(a, v) * (1.0 - uMarkStudyPitch.y);
+}
+vec3 markUnpitchPoint(vec3 p) {
+  if (uMarkStudyPitch.x == 0.0) return p;
+  return uMarkCentre + markPitchVec(p - uMarkCentre, -uMarkStudyPitch.x);
+}
+` : ''
+
 export const WORDMARK_SCENE_GLSL = `
 ${FIELD_GLSL}
 uniform int uMarkMode; // 1 behind the sun, 2 in front of it, 3 and up lit by the shafts (see placeWordmark)
 uniform vec4 uMarkShape; uniform vec4 uMarkShape2;  // Shape: kind, radius, bearing, size; offset, flip, axisX, axisZ
 uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun, uMarkWipe, uMarkPlaneFront;
+${STUDY_PITCH_GLSL}
 vec3 markHit(vec3 eye, vec3 dir) {
   vec3 n = cross(uMarkRight, uMarkUp); float den = dot(dir, n);
   float t = abs(den) > 1e-9 ? dot(uMarkCentre - eye, n) / den : -1.0;
@@ -573,6 +626,7 @@ vec3 markHit(vec3 eye, vec3 dir) {
 // Where a ray meets the wordmark's surface, whichever shape it is: model x, y and the distance.
 vec3 markSurface(vec3 eye, vec3 dir) {
   if (abs(uMarkShape.x) < 0.5) return markHit(eye, dir);
+  ${import.meta.env.DEV ? 'eye = markUnpitchPoint(eye); dir = markPitchVec(dir, -uMarkStudyPitch.x);' : ''}
   float signK = sign(uMarkShape.x), radius = uMarkShape.y, invSize = 1.0 / uMarkShape.w;
   vec2 e = eye.xz - uMarkShape2.zw;
   // Upright cylinder: far wall when curving with the galaxy (+1), near wall when curving away (-1).
