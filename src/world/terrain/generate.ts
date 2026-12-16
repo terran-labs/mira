@@ -1112,9 +1112,14 @@ function evalSummit(
   return h
 }
 
+/** Mars keeps its dry landforms and inland drainage before the sea fills the low basins. */
+function terrainGenerationSettings(settings: TerrainSettings): TerrainSettings {
+  return hasMarsOceans(settings) ? { ...settings, dry: 1 } : settings
+}
+
 /** The analytic height field. Exported so tests and tools can sample between grid points. */
 export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
-  return evalShapeHeight(L, s, x, z, null, 0)
+  return evalShapeHeight(L, terrainGenerationSettings(s), x, z, null, 0)
 }
 
 function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number, ctx: ShapeRowCtx | null, ix: number): number {
@@ -1493,9 +1498,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const resolution = options.resolution ?? Math.round(size / 4) + 1
   const timings: Record<string, number> = {}
   let t = now()
-  // Small Martian seas fill low ground after generation. Build the same shield, craters,
-  // roads and landmarks as on dry Mars, with no summit lake or flowing rivers.
-  const terrainSettings = { ...settings, dry: hasMarsOceans(settings) ? 1 : settings.dry }
+  const terrainSettings = { ...terrainGenerationSettings(settings) }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {

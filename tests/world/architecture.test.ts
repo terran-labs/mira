@@ -18,7 +18,7 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConst
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { sharedTerrain } from './sharedTerrain'
 
 const ALL_KINDS: readonly ArchitectureKind[] = [
@@ -105,6 +105,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
     for (const planet of PLANETS) {
       applyPlanet(planet.id, 17)
       const settings = currentTerrainSettings()
+      const sea = worldLavaAltitude.value
       const a = sharedTerrain(17, settings)
       if (planet.id === 'volcanic' || planet.id === 'alpine') {
         const b = generateTerrain(17, settings)
@@ -147,7 +148,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
       for (const item of archs) {
         expect([item.x, item.y, item.z, item.dirX, item.dirZ, item.scale].every(Number.isFinite)).toBe(true)
         expect(Math.hypot(item.dirX, item.dirZ)).toBeCloseTo(1, 5)
-        if (!a.settings.dry) expect(item.y, `${planet.id} ${item.kind}`).toBeGreaterThanOrEqual(2.0)
+        if (!a.settings.dry) expect(item.y - sea, `${planet.id} ${item.kind} sea clearance`).toBeGreaterThanOrEqual(2.0)
 
         for (const sp of a.layout.spawns) {
           const d = Math.hypot(wrapDelta(item.x, sp.x, a.size), wrapDelta(item.z, sp.z, a.size))
@@ -289,6 +290,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
       for (const seed of [1, 17, 42]) {
         applyPlanet(planet.id, seed)
         const s = currentTerrainSettings()
+        const sea = worldLavaAltitude.value
         const data = sharedTerrain(seed, s)
         const sampler = new HeightSampler(data)
         const archs = data.architectures ?? []
@@ -320,7 +322,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
             const bx = arch.x - arch.dirX * d
             const bz = arch.z - arch.dirZ * d
             const by = sampler.heightAt(bx, bz)
-            if (wet) expect(by, `${planet.id} seed ${seed} runway dry at -${d}`).toBeGreaterThanOrEqual(1.0)
+            if (wet) expect(by - sea, `${planet.id} seed ${seed} runway sea clearance at -${d}`).toBeGreaterThanOrEqual(1.0)
             expect(Math.abs(by - prevY) / (d - prevD), `${planet.id} seed ${seed} runway grade at -${d}`).toBeLessThanOrEqual(0.28)
             expect(sampler.normalAt(bx, bz, n).y, `${planet.id} seed ${seed} runway slope at -${d}`).toBeGreaterThanOrEqual(0.83)
             prevY = by
