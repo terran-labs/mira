@@ -3420,6 +3420,13 @@ export class Galaxy {
     return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
   }
   refreshCaptions(): void { this.wake = 2 }
+  /** Draw and publish hit geometry in the same turn as a synchronous lobby layout change. */
+  redrawNow(): void {
+    if (!this.active || document.hidden) return
+    this.wake = 2
+    cancelAnimationFrame(this.frame)
+    this.loop(performance.now(), true)
+  }
   activate(id: string): void { if (!this.options.onTap?.(id)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()

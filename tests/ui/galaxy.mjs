@@ -342,6 +342,35 @@ async function verifyLandscapeBiomeRail() {
       await totals.waitFor({ state: 'visible' })
       assert.match(await totals.textContent(), /3 players online/)
       assert.match(await totals.textContent(), /4 players today/)
+      if (viewport.width === 625) {
+        const close = panel.getByRole('button', { name: 'Close', exact: true })
+        await close.evaluate(button => {
+          const { shell, planets } = window.mira
+          const { galaxy } = shell
+          let before
+          button.addEventListener('click', () => { before = galaxy.frames }, { once: true, capture: true })
+          button.closest('.biome-banner').addEventListener('click', () => {
+            const canvas = galaxy.canvas
+            const bounds = canvas.getBoundingClientRect()
+            const candidates = planets.lobbyOrbitPlanets().filter(planet => !planet.body?.parent)
+            const target = galaxy.screen.filter(place => place.visible && candidates.some(planet => planet.id === place.id))
+              .map(place => ({ id: place.id, x: place.x + bounds.left, y: place.y + bounds.top }))
+              .find(({ id, x, y }) => document.elementFromPoint(x, y) === canvas &&
+                galaxy.pointerTarget({ clientX: x, clientY: y, pointerId: -1 }, 16) === id)
+            window.portraitClose = { before, frames: galaxy.frames, open: shell.biomeBanner.open,
+              fit: galaxy.framing[1], compression: galaxy.orbitCompression, target }
+          }, { once: true })
+        })
+        await close.tap()
+        const closed = await page.evaluate(() => window.portraitClose)
+        assert.ok(closed && !closed.open && closed.frames > closed.before, 'portrait Close publishes the new draw during the click')
+        assert.equal(closed.fit, 0.5, 'portrait Close restores the overview framing before the next tap')
+        assert.equal(closed.compression, 1, 'portrait Close removes the card compression before the next tap')
+        assert.ok(closed.target, 'the committed overview has a reachable planet')
+        await page.touchscreen.tap(closed.target.x, closed.target.y)
+        await panel.waitFor({ state: 'visible' })
+        assert.equal(await page.evaluate(() => window.mira.shell.selectedBiome?.recipe), closed.target.id)
+      }
       await page.setViewportSize(viewport)
       await notice.waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')

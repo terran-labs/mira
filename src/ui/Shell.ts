@@ -3542,6 +3542,7 @@ export class Shell implements System {
         this.labelCaption(chip, this.galaxyCaptionText(world))
       }
     }
+    let redrawClosedBanner: (() => void) | undefined
     const banner = this.biomeBanner = new BiomeBanner(this.overlay, this.abort.signal, {
       name: row => this.publicPlanetName(row),
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
@@ -3575,6 +3576,7 @@ export class Shell implements System {
         this.selectedBiome = undefined
         this.galaxy?.selectBiome(undefined)
         this.trackBiomeSelection()
+        redrawClosedBanner?.()
       },
     })
     this.trackBiomeSelection()
@@ -3681,6 +3683,12 @@ export class Shell implements System {
         cancelAnimationFrame(measureFrame)
         read()
       } else measureFrame = requestAnimationFrame(read)
+    }
+    redrawClosedBanner = () => {
+      if (!this.mqReduced.matches || innerWidth > 650 || innerWidth >= innerHeight ||
+          !this.galaxy?.live || document.hidden || this.overlay.inert || this.dropping) return
+      measure(true)
+      this.galaxy.redrawNow()
     }
     const logoMark = this.element.querySelector<SVGElement>('.shell-logo')!
     let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
