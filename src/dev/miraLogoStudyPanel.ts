@@ -4,6 +4,7 @@ import {
   WORDMARK_STUDY_PRESETS, type WordmarkStudyOptions,
 } from '../ui/brand/wordmarkStudy'
 import './miraLogoStudyPanel.css'
+import { mountMiraMotionStudyPanel } from './miraMotionStudyPanel'
 
 type Point = { x: number; y: number }
 type Size = { width: number; height: number }
@@ -29,25 +30,36 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   area.innerHTML = `
     <div class="mira-logo-study">
       <button class="mira-logo-study-launch liquid-glass" type="button" aria-expanded="false" aria-controls="mira-logo-study-panel"
-        title="Drag or use the arrow keys to move">Mira logo</button>
+        title="Drag or use the arrow keys to move">Lobby studies</button>
       <section class="mira-logo-study-panel modal-card" id="mira-logo-study-panel" aria-labelledby="mira-logo-study-title" hidden>
-        <header>
-          <h2 id="mira-logo-study-title">Mira logo</h2>
-          <button class="mira-logo-study-move liquid-glass" type="button" aria-label="Move panel with arrow keys">Move</button>
-          <button class="card-close" type="button" aria-label="Close Mira logo panel">${CARD_CLOSE}</button>
+        <header class="mira-study-header" data-scroll-header-rule>
+          <div class="mira-study-heading">
+            <h2 id="mira-logo-study-title">Lobby studies</h2>
+            <button class="mira-logo-study-move liquid-glass" type="button" aria-label="Move panel with arrow keys">Move</button>
+            <button class="card-close" type="button" aria-label="Close lobby studies">${CARD_CLOSE}</button>
+          </div>
+          <div class="mira-study-segments" role="tablist" aria-label="Lobby studies">
+            <button class="liquid-glass" type="button" role="tab" id="mira-study-logo-tab" aria-controls="mira-study-logo" aria-selected="true">Logo</button>
+            <button class="liquid-glass" type="button" role="tab" id="mira-study-motion-tab" aria-controls="mira-study-motion" aria-selected="false" tabindex="-1">Motion</button>
+          </div>
         </header>
-        <div class="mira-logo-study-presets" role="group" aria-label="Logo treatment">
-          <button class="liquid-glass" type="button" data-preset="hologram" aria-pressed="false">Hologram</button>
-          <button class="liquid-glass" type="button" data-preset="far" aria-pressed="false">Distant</button>
+        <div class="mira-study-scroll" data-scroll-header-body>
+          <div class="mira-study-controls" role="tabpanel" id="mira-study-logo" aria-labelledby="mira-study-logo-tab">
+            <div class="mira-logo-study-presets" role="group" aria-label="Logo treatment">
+              <button class="liquid-glass" type="button" data-preset="hologram" aria-pressed="false">Hologram</button>
+              <button class="liquid-glass" type="button" data-preset="far" aria-pressed="false">Distant</button>
+            </div>
+            <label class="mira-logo-study-depth">
+              <span>Distance</span>
+              <output aria-hidden="true"></output>
+              <input type="range" min="${WORDMARK_STUDY_DEPTH.min}" max="${WORDMARK_STUDY_DEPTH.max}" step="${WORDMARK_STUDY_DEPTH.step}">
+            </label>
+            <label class="mira-logo-study-option"><span>Face camera vertically</span><input type="checkbox" name="facing"></label>
+            <label class="mira-logo-study-option"><span>Holographic dissolve</span><input type="checkbox" name="dissolve"></label>
+            <button class="mira-logo-study-reset liquid-glass" type="button">Reset to standard</button>
+          </div>
+          <div class="mira-study-controls" role="tabpanel" id="mira-study-motion" aria-labelledby="mira-study-motion-tab" hidden></div>
         </div>
-        <label class="mira-logo-study-depth">
-          <span>Distance</span>
-          <output aria-hidden="true"></output>
-          <input type="range" min="${WORDMARK_STUDY_DEPTH.min}" max="${WORDMARK_STUDY_DEPTH.max}" step="${WORDMARK_STUDY_DEPTH.step}">
-        </label>
-        <label class="mira-logo-study-option"><span>Face camera vertically</span><input type="checkbox" name="facing"></label>
-        <label class="mira-logo-study-option"><span>Holographic dissolve</span><input type="checkbox" name="dissolve"></label>
-        <button class="mira-logo-study-reset liquid-glass" type="button">Reset to standard</button>
       </section>
     </div>`
   const widget = area.querySelector<HTMLElement>('.mira-logo-study')!
@@ -61,6 +73,12 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   const output = area.querySelector<HTMLOutputElement>('output')!
   const facing = area.querySelector<HTMLInputElement>('[name="facing"]')!
   const dissolve = area.querySelector<HTMLInputElement>('[name="dissolve"]')!
+  const scrollBody = area.querySelector<HTMLElement>('.mira-study-scroll')!
+  const logo = area.querySelector<HTMLElement>('#mira-study-logo')!
+  const motion = area.querySelector<HTMLElement>('#mira-study-motion')!
+  const logoTab = area.querySelector<HTMLButtonElement>('#mira-study-logo-tab')!
+  const motionTab = area.querySelector<HTMLButtonElement>('#mira-study-motion-tab')!
+  let motionSelect: HTMLSelectElement | undefined
   parent.append(area)
 
   let position: Point = { x: 0, y: 0 }
@@ -77,8 +95,21 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
     launcher.hidden = shown
     launcher.setAttribute('aria-expanded', String(shown))
     place(position)
-    const target = shown ? presets[0] : launcher
+    const target = shown ? (motion.hidden ? presets[0] : motionSelect!) : launcher
     target.focus({ preventScroll: true })
+  }
+
+  function selectTab(tab: HTMLButtonElement) {
+    const showLogo = tab === logoTab
+    if (!showLogo) motionSelect ??= mountMiraMotionStudyPanel(motion, signal)
+    if (logo.hidden === showLogo) scrollBody.scrollTop = 0
+    logo.hidden = !showLogo
+    motion.hidden = showLogo
+    for (const button of [logoTab, motionTab]) {
+      button.setAttribute('aria-selected', String(button === tab))
+      button.tabIndex = button === tab ? 0 : -1
+    }
+    place(position)
   }
 
   const current = () => getWordmarkStudy() ?? WORDMARK_STUDY_PRESETS.hologram
@@ -126,6 +157,22 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
 
   launcher.addEventListener('click', event => { if (!launcherDragged || event.detail === 0) open(true) }, { signal })
   dismiss.addEventListener('click', () => open(false), { signal })
+  for (const tab of [logoTab, motionTab]) {
+    tab.addEventListener('click', () => selectTab(tab), { signal })
+    tab.addEventListener('keydown', event => {
+      let next: HTMLButtonElement
+      switch (event.key) {
+        case 'Home': next = logoTab; break
+        case 'End': next = motionTab; break
+        case 'ArrowLeft':
+        case 'ArrowRight': next = tab === logoTab ? motionTab : logoTab; break
+        default: return
+      }
+      event.preventDefault()
+      selectTab(next)
+      next.focus({ preventScroll: true })
+    }, { signal })
+  }
   reset.addEventListener('click', () => {
     setWordmarkStudy(null)
     presets[0].focus({ preventScroll: true })

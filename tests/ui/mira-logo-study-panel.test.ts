@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clampLogoPanelPosition, mountMiraLogoStudyPanel } from '../../src/dev/miraLogoStudyPanel'
+import { mountMiraMotionStudyPanel } from '../../src/dev/miraMotionStudyPanel'
 import { getWordmarkStudy } from '../../src/ui/brand/wordmarkStudy'
+
+vi.mock('../../src/dev/miraMotionStudyPanel', () => ({ mountMiraMotionStudyPanel: vi.fn() }))
 
 vi.mock('../../src/ui/brand/wordmarkStudy', () => {
   type Options = { depth: number; verticalFacing: boolean; dissolve: boolean }
@@ -33,6 +36,8 @@ class Control extends EventTarget {
   checked = false
   value = ''
   valueAsNumber = 1
+  tabIndex = 0
+  scrollTop = 0
   offsetWidth = 112
   offsetHeight = 44
   focus = vi.fn()
@@ -50,13 +55,20 @@ function fixture() {
   const handle = new Control(), close = new Control(), reset = new Control()
   const hologram = new Control(), far = new Control(), range = new Control(), readout = new Control()
   const facing = new Control(), dissolve = new Control()
+  const logo = new Control(), motion = new Control(), scroll = new Control()
+  const logoTab = new Control(), motionTab = new Control(), planet = new Control()
   panel.hidden = true
+  motion.hidden = true
+  motionTab.tabIndex = -1
+  vi.mocked(mountMiraMotionStudyPanel).mockClear().mockReturnValue(planet as unknown as HTMLSelectElement)
   hologram.dataset.preset = 'hologram'
   far.dataset.preset = 'far'
   const controls: Record<string, Control> = {
     '.mira-logo-study': widget, '.mira-logo-study-launch': launcher, '.mira-logo-study-panel': panel,
     '.mira-logo-study-move': handle, '.card-close': close, '.mira-logo-study-reset': reset,
     'input[type="range"]': range, output: readout, '[name="facing"]': facing, '[name="dissolve"]': dissolve,
+    '.mira-study-scroll': scroll, '#mira-study-logo': logo, '#mira-study-motion': motion,
+    '#mira-study-logo-tab': logoTab, '#mira-study-motion-tab': motionTab,
   }
   let visible = true
   const area = {
@@ -74,7 +86,9 @@ function fixture() {
   })
   const abort = new AbortController()
   const escape = mountMiraLogoStudyPanel(parent as unknown as HTMLElement, abort.signal)
-  return { area, parent, panel, widget, launcher, hologram, far, range, facing, dissolve, reset, abort, disconnect, escape, hideArea: () => { visible = false }, resize: () => resize() }
+  return { area, parent, panel, widget, launcher, close, hologram, far, range, facing, dissolve, reset,
+    logo, motion, logoTab, motionTab, planet, abort, disconnect, escape,
+    hideArea: () => { visible = false }, resize: () => resize() }
 }
 
 describe('Mira logo study panel', () => {
@@ -134,6 +148,31 @@ describe('Mira logo study panel', () => {
       expect(f.widget.dispatch('pointerdown').cancelBubble).toBe(true)
       f.launcher.dispatch('click', { detail: 0 })
       expect(f.panel.hidden).toBe(false)
+    } finally {
+      f.abort.abort()
+    }
+  })
+
+  it('switches studies by keyboard and touch, and restores the active study on reopening', () => {
+    const f = fixture()
+    try {
+      f.launcher.dispatch('click')
+      expect(mountMiraMotionStudyPanel).not.toHaveBeenCalled()
+      expect(f.logoTab.dispatch('keydown', { key: 'ArrowRight' }).defaultPrevented).toBe(true)
+      expect(f.motionTab.focus).toHaveBeenCalledOnce()
+      expect(f.motionTab.attributes.get('aria-selected')).toBe('true')
+      expect(f.logo.hidden).toBe(true)
+      expect(f.motion.hidden).toBe(false)
+      f.close.dispatch('click')
+      f.launcher.dispatch('click')
+      expect(f.planet.focus).toHaveBeenCalledOnce()
+      f.logoTab.dispatch('click')
+      expect(f.logoTab.tabIndex).toBe(0)
+      expect(f.motionTab.tabIndex).toBe(-1)
+      expect(f.logo.hidden).toBe(false)
+      expect(f.motion.hidden).toBe(true)
+      f.motionTab.dispatch('click')
+      expect(mountMiraMotionStudyPanel).toHaveBeenCalledOnce()
     } finally {
       f.abort.abort()
     }
