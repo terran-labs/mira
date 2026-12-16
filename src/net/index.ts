@@ -16,7 +16,8 @@ import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
-import { exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
+import { clearPublicWorldClaim, publicWorldClaim } from './publicWorlds'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
 import {
   BOT_ID_BASE,
@@ -767,9 +768,14 @@ export class NetClient implements System {
       if (world['sun.dayLength'] === undefined) world['sun.dayLength'] = planetDayLength(currentPlanet().id)
       const dev = safe(() => deviceFacts(this.ctx.game), undefined)
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
+      const room = this.ctx.room
+      const generated = createdPublicRoom(room)
+      const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
+      const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
         type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: world,
-        kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(exactPublicBase(this.ctx.room) ?? canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
+        kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
+        ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
         // quality and the entry campaign tag. An older room ignores them.
         ...safe(() => clientFacts(this.ctx.game.backend), { device: 'desktop', quality: 0 }),
@@ -808,6 +814,10 @@ export class NetClient implements System {
       else if (code === CLOSE_ROOM_UNAVAILABLE) this.stopExactJoin('This public planet is no longer available.')
       else if (code === CLOSE_BUSY) {
         this.busyRetries++
+        if (this.busyRetries > 2 && createdPublicRoom(this.ctx.room)) {
+          this.stopExactJoin('This public planet could not be reached. Try again from the galaxy.')
+          return
+        }
         this.onDisconnect(true)
         if (this.busyRetries <= 2) this.conn.reconnectSoon(250)
       }
@@ -817,7 +827,8 @@ export class NetClient implements System {
     const { signal } = this.listenerAbort
     window.addEventListener('pagehide', () => {
       this.resumeAfterPageHide = !this.outsideWorld && !this.localAfterFull
-      this.leaveWorld()
+      // Reloading a generated world should keep a held seat, including for its sole player.
+      this.exitWorld(!createdPublicRoom(this.ctx.room))
     }, { signal })
     window.addEventListener('pageshow', e => { if (e.persisted && this.resumeAfterPageHide) this.returnToWorld() }, { signal })
     this.offHooks.push(params.onChange((id, value, source) => this.onParamChange(id, value, source)))
@@ -871,18 +882,22 @@ export class NetClient implements System {
   private outsideWorld = false
   private resumeAfterPageHide = false
 
-  private closeRoom(): void {
+  private closeRoom(deliberate = true): void {
     this.roomCanReport = false
     this.clearPendingReports('failed')
-    try { this.send({ type: 'leave' }) }
+    try { if (deliberate) this.send({ type: 'leave' }) }
     finally { this.conn.close() }
   }
 
   leaveWorld(): void {
+    this.exitWorld(true)
+  }
+
+  private exitWorld(deliberate: boolean): void {
     if (this.outsideWorld || this.localAfterFull) return
     this.outsideWorld = true
     this.pendingPadStack = null
-    this.closeRoom()
+    this.closeRoom(deliberate)
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
@@ -2629,6 +2644,14 @@ export class NetClient implements System {
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        const room = this.ctx.room
+        if (createdPublicRoom(room)) {
+          if (msg.room !== room) {
+            this.stopExactJoin('This public planet is no longer available.')
+            break
+          }
+          clearPublicWorldClaim(room)
+        }
         this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()
