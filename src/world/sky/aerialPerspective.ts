@@ -397,11 +397,12 @@ export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (
     If(pts.z.greaterThan(0.0), () => {
       const th = callAerialThrough(pts, U.shape, U.tauR, U.tauM).toVar() as N
       through.assign(th)
-      if (!scatter) return
-      const cosTheta = dot(dir, sunDir).toVar() as N
-      const litVal = float(1.0).toVar() as N
-      if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })
-      light.assign(callAerialLight(pts, th, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
+      if (scatter) {
+        const cosTheta = dot(dir, sunDir).toVar() as N
+        const litVal = float(1.0).toVar() as N
+        if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })
+        light.assign(callAerialLight(pts, th, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
+      }
     })
   })
   return { through, light }

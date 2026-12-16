@@ -1177,8 +1177,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // duplicating them across separate color/factor or above/underwater fog trees.
   // `at` measures the air to another point (the water's bed behind its surface, #631); absent,
   // this fragment. Every term reads the point's height, place and distance from `at` alike.
-  const evalAt = (at?: AirPoint, scatter = true, ray = at?.dir ?? fogDir): FogLayerValues => {
-    const distL = (at?.dist ?? fogLength).toVar() as N
+  const evalAt = (at?: AirPoint, scatter = true): FogLayerValues => {
+    const lenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
+    const invL = inverseSqrt(lenSq).toVar() as N
+    const distL = (at ? (at.dist as N) : lenSq.mul(invL)).toVar() as N
     const y = (at ? (at.world as N).y : surfaceHeight) as N
     const litOnceFn = sun?.litAtDistFn ? () => sun.litAtDistFn!(distL) : sun?.litFn
     const hRes = callHazeTransmittance(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
@@ -1196,7 +1198,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const fCol = vec3(0).toVar() as N
     const skyHorizonCol = vec3(0).toVar() as N
     if (scatter) If(hasAir, () => {
-      dir.assign(ray)
+      dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
       if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
       const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL) : (color as N)).toVar() as N
       const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
@@ -1264,9 +1266,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   })
   /** Height above the sea, metres, over which the open-water horizon melt fades out on what stands there. */
   const SEA_MELT_SHORE = { from: 3, to: 15 }
-  const seaHorizonMelt = (dir: N, dist: N): N => {
+  const seaHorizonMelt = (rayDir: N | undefined, dist: N): N => {
     const out = float(0).toVar() as N
     If(seaHere.x.greaterThan(0.5), () => {
+      const dir = (rayDir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.normalize()) as N
       // The ray's angle below level, mirrored about the horizon line for rays above it; then the sea's
       // grazing sine where such a ray meets it, exact on the sphere: (R + h) cos(angle) = R cos(grazing).
       const angle = asin(clamp(dir.y.negate(), -1, 1))
@@ -1284,8 +1287,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const transmit = vec3(1).toVar() as N
     const inscatter = vec3(0).toVar() as N
     {
-      const ray = (at?.dir ?? fogDir).toVar()
-      const L = evalAt(at, scatter, ray)
+      const L = evalAt(at, scatter)
       const py = (at ? (at.world as N).y : surfaceHeight) as N
       // The foreground haze reduction belongs to the horizon treatment. Keep the
       // full height haze when looking down into it, over land and water alike.
@@ -1304,7 +1306,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       // It acts on the haze stage only, before the veil and the banks, so it never undoes them (a melt
       // that replaced the composed air thinned the Balanced veil at the waterline: a dark strip at an
       // island's foot and just under the sea's tangent, #631).
-      const melt = seaHorizonMelt(ray, L.dist).mul(float(1).sub(smoothstep(SEA_MELT_SHORE.from, SEA_MELT_SHORE.to, py.sub(sea))))
+      const melt = seaHorizonMelt(at?.dir, L.dist).mul(float(1).sub(smoothstep(SEA_MELT_SHORE.from, SEA_MELT_SHORE.to, py.sub(sea))))
       const hF = L.hazeFactor
       transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
       if (scatter) {
