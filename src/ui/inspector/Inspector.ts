@@ -1332,7 +1332,12 @@ export class Inspector {
    */
   refreshResets(): void {
     for (const [row, entry] of this.resets) {
-      if (!row.isConnected) { if (entry.seen) this.resets.delete(row); continue }
+      if (!row.isConnected) {
+        // Search Mira returns borrowed rows to the detached Settings panel.
+        // Only discard a previously mounted row once the inspector no longer owns it.
+        if (entry.seen && !this.element.contains(row)) this.resets.delete(row)
+        continue
+      }
       entry.seen = true
       const value = params.get(entry.def.id)?.value ?? entry.def.default, target = entry.target.value()
       const changed = differs(value, target)

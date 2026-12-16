@@ -594,6 +594,11 @@ async function verifyLobbySpotlight(view) {
     const initialVolume = await volume.inputValue()
     await volume.press(initialVolume === '0' ? 'ArrowRight' : 'ArrowLeft')
     assert.notEqual(await volume.inputValue(), initialVolume)
+    // Switching away from Quick settings must not discard the row's reset binding.
+    const resetVolume = dialog.locator('[data-id="audio.master"] .wi-reset-row.is-live')
+    if (view.hasTouch) await resetVolume.tap()
+    else await resetVolume.click()
+    assert.equal(await volume.inputValue(), initialVolume, 'Reset restores the fresh profile default')
     await dialog.getByRole('button', { name: 'Clear search' }).click()
     assert.equal(await input.inputValue(), '')
     assert.equal(await cap.inputValue(), newCap)
