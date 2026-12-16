@@ -239,7 +239,9 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     right: max(10px, env(safe-area-inset-right));
     bottom: var(--lobby-phone-footer-bottom);
     width: var(--lobby-phone-menu-width);
+    grid-template-columns: minmax(0, 1fr);
   }
+  .lobby-gear-dock:not(.is-beside-sheet) > .lobby-quick-controls { width: max-content; }
   .mira-shell.exploration-ui .lobby-gear-dock:not(.is-beside-sheet) .lobby-menu-button {
     display: flex;
     justify-content: center;
