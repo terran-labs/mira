@@ -3763,7 +3763,7 @@ export class Shell implements System {
       const read = () => {
         measureFrame = 0
         const layer = labels.getBoundingClientRect()
-        if (!layer.width || !layer.height) { space = overviewDock = undefined; return }
+        if (!layer.width || !layer.height) { space = overviewDock = undefined; bannerTop = undefined; return }
         const edges = safeArea()
         landscapeSky = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
         if (landscapeSky) {
@@ -3790,7 +3790,7 @@ export class Shell implements System {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element) bannerTop = top - layer.top
+          if (control === banner.element && banner.open) bannerTop = top - layer.top
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3836,8 +3836,7 @@ export class Shell implements System {
       } else measureFrame = requestAnimationFrame(read)
     }
     const reducedBannerGalaxy = () => {
-      if (!this.mqReduced.matches || innerWidth > 650 || innerWidth >= innerHeight ||
-          !this.galaxy?.live || document.hidden || this.overlay.inert || this.dropping) return
+      if (!this.mqReduced.matches || !this.galaxy?.live || document.hidden || this.overlay.inert || this.dropping) return
       return this.galaxy
     }
     redrawClosedBanner = () => {
@@ -4149,7 +4148,7 @@ export class Shell implements System {
       // safe area) on every viewport so the sheet contents scroll freely below it.
       safeTop,
       bannerTop: () => bannerTop,
-      measureOpenBannerOnRotation: () => {
+      measureOpenBannerOnResize: () => {
         if (!banner.open) return false
         safeEdges = undefined
         measure(true)
