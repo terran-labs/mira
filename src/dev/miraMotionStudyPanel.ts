@@ -9,6 +9,7 @@ const MODES = ['world-clock', 'whimsy'] as const
 const AXIS_LABEL = { spin: 'Spin', orbit: 'Orbit' } as const
 
 function axisControls(axis: MotionStudyAxis): string {
+  const rateId = `mira-study-${axis}-rate`
   return `<fieldset class="mira-motion-axis" data-axis="${axis}">
     <legend>${AXIS_LABEL[axis]}</legend>
     <div class="mira-study-segments">
@@ -16,10 +17,11 @@ function axisControls(axis: MotionStudyAxis): string {
       <button class="liquid-glass" type="button" data-mode="whimsy" aria-pressed="false">Whimsy</button>
     </div>
     <p class="mira-motion-note"></p>
-    <label class="mira-logo-study-depth mira-motion-rate">
-      <span>${AXIS_LABEL[axis]} whimsy rate</span><output aria-hidden="true"></output>
-      <input type="range" min="${MOTION_STUDY_RATE.min}" max="${MOTION_STUDY_RATE.max}" step="${MOTION_STUDY_RATE.step}">
-    </label>
+    <div class="mira-logo-study-depth mira-motion-rate">
+      <label for="${rateId}">${AXIS_LABEL[axis]} whimsy rate</label>
+      <output aria-hidden="true"></output>
+      <input id="${rateId}" type="range" min="${MOTION_STUDY_RATE.min}" max="${MOTION_STUDY_RATE.max}" step="${MOTION_STUDY_RATE.step}">
+    </div>
   </fieldset>`
 }
 
