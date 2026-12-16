@@ -4,6 +4,7 @@ import { sessionStore } from '../core/safeStorage'
 
 const CLAIM_KEY = 'mira.publicWorldClaim'
 const REQUEST_TIMEOUT_MS = 10_000
+const MAX_CLAIM_TTL_MS = 90_000
 
 interface PublicWorldSeeds {
   seed: number
@@ -17,6 +18,7 @@ interface PublicWorldDestination extends PublicWorldSeeds {
 
 interface PublicWorldReservation extends PublicWorldDestination {
   expiresAt: number
+  ttlMs: number
 }
 
 type PublicWorldErrorCode = 'proposal-conflict' | 'attempt-mismatch' | 'capacity' |
@@ -74,16 +76,19 @@ export async function createPublicWorld(recipeId: RecipeId, proposal: PublicWorl
     body: JSON.stringify({ recipeId, seed: proposal.seed, nameSeed: proposal.nameSeed, attempt }),
   })
   const world = destinationOf(body)
-  const { expiresAt } = body as PublicWorldReservation
+  const { expiresAt, ttlMs } = body as PublicWorldReservation
   if (world.recipeId !== recipeId || world.seed !== proposal.seed || world.nameSeed !== proposal.nameSeed ||
-      !Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new PublicWorldError('request-failed')
+      !Number.isFinite(expiresAt) || !Number.isFinite(ttlMs) || ttlMs <= 0 || ttlMs > MAX_CLAIM_TTL_MS) {
+    throw new PublicWorldError('request-failed')
+  }
   try {
     // A page navigation or vehicle reload can occur before the creator's first hello.
-    storage.setItem(CLAIM_KEY, JSON.stringify({ room: world.room, attempt, expiresAt }))
+    // Use a duration because the phone and server clocks can disagree. The server still enforces expiry.
+    storage.setItem(CLAIM_KEY, JSON.stringify({ room: world.room, attempt, expiresAt: Date.now() + ttlMs }))
   } catch {
     throw new PublicWorldError('storage')
   }
-  return { ...world, expiresAt }
+  return { ...world, expiresAt, ttlMs }
 }
 
 export async function lookupPublicWorld(room: string, signal?: AbortSignal): Promise<PublicWorldDestination> {

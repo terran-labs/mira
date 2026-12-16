@@ -18,11 +18,14 @@ beforeEach(() => {
     removeItem: (key: string) => store.delete(key),
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('generated public world identity', () => {
   it('reserves the previewed planet and confines the claim to that exact room', async () => {
-    const response = { ...world, expiresAt: Date.now() + 30_000 }
+    const response = { ...world, expiresAt: Date.now() + 30_000, ttlMs: 30_000 }
     const request = vi.fn(async (_path: string, _init: RequestInit) => Response.json(response))
     vi.stubGlobal('fetch', request)
 
@@ -41,10 +44,35 @@ describe('generated public world identity', () => {
     expect(publicWorldClaim(room)).toBeUndefined()
   })
 
+  it('uses the remaining lifetime even when the phone clock is ahead of the server', async () => {
+    const serverNow = Date.now()
+    const phoneNow = serverNow + 10 * 60_000
+    const ttlMs = 30_000
+    const response = { ...world, expiresAt: serverNow + ttlMs, ttlMs }
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(phoneNow)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(response)))
+
+    await expect(createPublicWorld('alpine', proposal, attempt)).resolves.toEqual(response)
+    expect(publicWorldClaim(room)).toBe(attempt)
+    clock.mockReturnValue(phoneNow + ttlMs - 1)
+    expect(publicWorldClaim(room)).toBe(attempt)
+    clock.mockReturnValue(phoneNow + ttlMs)
+    expect(publicWorldClaim(room)).toBeUndefined()
+  })
+
+  it('does not create another attempt when a retry returns an expired claim', async () => {
+    const request = vi.fn(async () => Response.json({ ...world, expiresAt: Date.now(), ttlMs: 0 }))
+    vi.stubGlobal('fetch', request)
+
+    await expect(createPublicWorld('alpine', proposal, attempt)).rejects.toMatchObject({ code: 'request-failed' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(publicWorldClaim(room)).toBeUndefined()
+  })
+
   it('reports a proposal conflict and rejects any different preview or replacement', async () => {
     const request = vi.fn()
       .mockResolvedValueOnce(Response.json({ code: 'proposal-conflict' }, { status: 409 }))
-      .mockResolvedValueOnce(Response.json({ ...world, seed: 5, expiresAt: Date.now() + 30_000 }))
+      .mockResolvedValueOnce(Response.json({ ...world, seed: 5, expiresAt: Date.now() + 30_000, ttlMs: 30_000 }))
       .mockResolvedValueOnce(Response.json({ ...world, room: replacement }))
     vi.stubGlobal('fetch', request)
 
