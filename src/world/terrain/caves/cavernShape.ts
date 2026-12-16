@@ -187,6 +187,13 @@ export interface CavernPlacement {
   volcanicGlow?: number
   /** Optional 1 to 2 welded branching subterranean side galleries and turnaround pockets (#705 Phase 4). */
   branches?: CavernBranch[]
+  /** Rear extension of a single-mouth cave, sharing one heightfield floor with the original route. */
+  descent?: {
+    startS: number
+    levelS: number
+    drop: number
+    bend: number
+  }
 }
 
 /** True when this cavern is a cliff-carved spring outlet (either the #572 pilot or planet-wide #705). */
@@ -277,7 +284,7 @@ export const CLEAR_LANE_TOP = 3.15
  * whole turnaround room counts as lane; and each side gallery from its fork to its pocket's centre.
  */
 export function clearLaneDistance(c: CavernPlacement, s: number, t: number): number {
-  const end = c.through ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) : c.length
+  const end = c.through || c.descent ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) : c.length
   const sc = s < -c.apron ? -c.apron : s > end ? end : s
   let d = Math.hypot(s - sc, t - centreline(c, sc))
   // A dead-end chamber's turnaround room is lane too: inside it this reads under CLEAR_LANE_HALF.
@@ -294,6 +301,11 @@ export function clearLaneDistance(c: CavernPlacement, s: number, t: number): num
       const uc = u < 0 ? 0 : u > b.length ? b.length : u
       const bd = Math.hypot(s - b.startS - uc * b.dirS, t - b.startT - uc * b.dirT)
       if (bd < d) d = bd
+      if (c.descent && i === branches.length - 1) {
+        const roomDistance = Math.hypot(s - b.startS - b.length * b.dirS, t - b.startT - b.length * b.dirT)
+          - TURN_ROOM_RADIUS + CLEAR_LANE_HALF
+        if (roomDistance < d) d = roomDistance
+      }
     }
   }
   return d
@@ -413,10 +425,13 @@ export function centreline(c: CavernPlacement, s: number): number {
     const bell = Math.sin((s / Math.max(1, c.length)) * Math.PI)
     return c.bend * bell * bell
   }
-  return c.bend * smoothstep(c.length * 0.2, c.length * 0.9, s)
+  const descent = c.descent
+  const end = descent ? chamberCentreS(c) : c.length
+  const original = c.bend * smoothstep(end * 0.2, end * 0.9, s)
+  return descent ? original + descent.bend * smoothstep(descent.startS, descent.levelS, s) : original
 }
 
-/** The driven floor's height at `s`: gentle constant grade between mouths (or 2% fall into a single-mouth chamber). */
+/** Shared floor profile for the heightfield, rock mesh and collider. */
 export function floorAt(c: CavernPlacement, s: number): number {
   // Round both grade changes over 16 m. On a 4 m grid even a diagonal
   // triangle then interpolates the floor to within a centimetre.
@@ -426,13 +441,16 @@ export function floorAt(c: CavernPlacement, s: number): number {
     if (distance >= halfBlend) return distance
     return (distance + halfBlend) ** 2 / (4 * halfBlend)
   }
-  const along = roundedRise(s) - roundedRise(s - c.length)
+  const descent = c.descent
+  const originalEnd = descent ? chamberCentreS(c) : c.length
+  const along = roundedRise(s) - roundedRise(s - originalEnd)
   if (c.through && c.exitY !== undefined) {
     const grade = (c.exitY - c.y) / Math.max(1, c.length)
     return c.y + grade * along
   }
   const slope = isSpringOutlet(c) ? 0.025 : isVolcanoChamber(c) ? -0.015 : isBurrow(c) ? -0.012 : -0.02
-  return c.y + slope * along
+  const drop = descent ? descent.drop * smoothstep(descent.startS, descent.levelS, s) : 0
+  return c.y + slope * along - drop
 }
 
 /** Tunnel half-width at `s`: flared a quarter wider at each open mouth. */

@@ -27,7 +27,7 @@ import {
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
-import { attachCavernBranches, findHillsideBurrows } from './hillsideBurrows'
+import { attachCavernBranches, extendCavernDescent, findHillsideBurrows } from './hillsideBurrows'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -674,8 +674,9 @@ export const cavernPass: TerrainPass = {
       const site = findCavernSite(data, placed)
       if (site) {
         attachCavernBranches(data, sampler, site, placed)
-        carveCavern(data, site)
-        placed.push(site)
+        const cavern = extendCavernDescent(data, sampler, site, placed)
+        carveCavern(data, cavern)
+        placed.push(cavern)
       }
       const tunnels = findMountainTunnels(data, placed)
       for (const t of tunnels) {
