@@ -112,7 +112,7 @@ try {
         target.copy(player.body.translation())
         eye.copy(target).add(new V(-7, 2.5, 9))
       } else if (pose === 'far') {
-        eye.set(70, 5, -785)
+        target.copy(player.body.translation())
         fov = 15
       } else if (subject === 'hovercraft') {
         // Diagnostics gives two XYZ Euler components. Recover forward, then
@@ -154,7 +154,11 @@ try {
       const { game, player } = window.mira
       const V = game.camera.position.constructor
       window.pose = pose
+      if (pose === 'far') player.teleport(new V(198.7, 22.3, -786.3), 0)
       if (mode === 'water') {
+        // A half-world from the chase shot, use local daylight to see below the sea.
+        window.mira.params.set('sun.spatialScale', 0)
+        window.mira.params.set('sun.timeOfDay', 9)
         const wake = pose === 'wake'
         player.body.setBodyType(wake ? 0 : 1, true)
         player.teleport(new V(-1006.3, wake ? 0.15 : -10.5, -110.5), 0)
