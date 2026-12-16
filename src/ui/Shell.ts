@@ -62,7 +62,7 @@ import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -3594,13 +3594,21 @@ export class Shell implements System {
       this.syncTwinLobby()
       return
     }
-    // The top safe area (a notch, in a home-screen app), measured once per resize.
-    let safeTopPx = -1
-    const safeTop = () => {
-      if (safeTopPx < 0) { const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none'; document.body.append(probe); safeTopPx = probe.getBoundingClientRect().height; probe.remove() }
-      return safeTopPx
+    // Safe areas in a home-screen app, measured once per resize.
+    let safeEdges: { top: number; right: number } | undefined
+    const safeArea = () => {
+      if (!safeEdges) {
+        const probe = document.createElement('div')
+        probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top,0px);width:env(safe-area-inset-right,0px);visibility:hidden;pointer-events:none'
+        document.body.append(probe)
+        const { width, height } = probe.getBoundingClientRect()
+        safeEdges = { top: height, right: width }
+        probe.remove()
+      }
+      return safeEdges
     }
-    window.addEventListener('resize', () => { safeTopPx = -1 }, { signal: this.abort.signal })
+    const safeTop = () => safeArea().top
+    window.addEventListener('resize', () => { safeEdges = undefined }, { signal: this.abort.signal })
     const brand = this.element.querySelector<HTMLElement>('.lobby-brand')!
     const nav = this.element.querySelector<HTMLElement>('.galaxy-links')!
     // A link can still name a retired world. Enter it directly because it has no globe to descend to.
@@ -3613,12 +3621,12 @@ export class Shell implements System {
       nav.append(enter)
       nav.hidden = false
     }
-    const coarsePointer = matchMedia('(pointer: coarse)')
+    const coarsePointer = this.mqCoarse
     const controls = [this.lobbySettings.dock, this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
     let bannerTop: number | undefined
-    let landscapeSkyWidth: number | undefined
+    let landscapeSky: ReturnType<typeof compactLandscapeSky>
     let wordmarkAnchor: number | undefined
     const measure = () => {
       if (measureFrame) return
@@ -3626,24 +3634,19 @@ export class Shell implements System {
         measureFrame = 0
         const layer = labels.getBoundingClientRect()
         if (!layer.width || !layer.height) { space = undefined; return }
-        const compactLandscape = this.mqShortLandscape.matches && (layer.width <= 900 ||
-          banner.open && layer.width <= 1024 && coarsePointer.matches)
-        if (compactLandscape) {
+        const edges = safeArea()
+        landscapeSky = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
+        if (landscapeSky) {
           const clearTop = Math.max(safeTop() + 10, this.updateBand())
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
         const blockers: ScreenBox[] = []
         bannerTop = undefined
-        let bannerLeft: number | undefined
-        landscapeSkyWidth = undefined
         for (const control of settings ? [...controls, settings] : controls) {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element) {
-            bannerTop = top - layer.top
-            bannerLeft = left - layer.left
-          }
+          if (control === banner.element) bannerTop = top - layer.top
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3663,11 +3666,8 @@ export class Shell implements System {
           this.linksTop = innerHeight - 8
           const top = this.brandBottom + 4
           const scale = 1.5 * (this.linksTop - top) / innerHeight
-          if (compactLandscape) {
-            // Reserve the banner's CSS column even when it is closed, keeping the sky in place.
-            const bannerWidth = Math.min(360, Math.max(220, layer.width * 0.44))
-            const reservedSky = layer.width - bannerWidth - 18
-            const skyWidth = landscapeSkyWidth = Math.min(reservedSky, bannerLeft ?? reservedSky)
+          if (landscapeSky) {
+            const skyWidth = landscapeSky.width
             const skyCenter = skyWidth / 2
             this.overlay.style.setProperty('--lobby-landscape-sky-x', `${skyCenter}px`)
             this.galaxyFrame = [skyCenter / layer.width, 0.5, Math.min(scale, skyWidth / layer.height * 0.85)]
@@ -3709,6 +3709,7 @@ export class Shell implements System {
     })
     captionControls.observe(this.element, { childList: true })
     addEventListener('resize', measure, { signal: this.abort.signal })
+    coarsePointer.addEventListener('change', measure, { signal: this.abort.signal })
     this.abort.signal.addEventListener('abort', () => {
       cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect()
     }, { once: true })
@@ -3954,7 +3955,7 @@ export class Shell implements System {
       // safe area) on every viewport so the sheet contents scroll freely below it.
       safeTop,
       bannerTop: () => bannerTop,
-      landscapeSkyWidth: () => landscapeSkyWidth,
+      landscapeSky: () => landscapeSky,
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
         if (next === wordmarkAnchor) return
@@ -4024,7 +4025,7 @@ export class Shell implements System {
       frame: () => {
         if (!this.mqShortLandscape.matches) return undefined
         const frame = this.galaxyFrame
-        if (!frame || landscapeSkyWidth !== undefined) return frame
+        if (!frame || landscapeSky) return frame
         const inset = Math.min(0.3, this.updateBand() / Math.max(1, innerHeight))
         return inset > 0 ? [frame[0], frame[1] - inset / 2, frame[2] * (1 - inset)] as const : frame
       },

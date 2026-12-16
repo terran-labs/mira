@@ -140,6 +140,9 @@ export interface LobbySettingsOptions {
 const CARD_HIDDEN_TO_SHOWN: Keyframe[] = [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }]
 const CARD_SHOWN_TO_HIDDEN: Keyframe[] = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.9)' }]
 
+const COMPACT_LANDSCAPE = '(orientation: landscape) and (max-height: 480px) and (max-width: 900px), ' +
+  '(orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse)'
+
 export class LobbySettings {
   /** Settings, Welcome and Updates, for the lobby to place in its lower right. */
   readonly dock = document.createElement('div')
@@ -174,8 +177,8 @@ export class LobbySettings {
   private readonly closeBtn: HTMLButtonElement
   private readonly glassParam = params.get('hud.glass')
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-  private readonly compactMenu = matchMedia('(max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px)')
-  private readonly compactLinks = matchMedia('(max-width: 540px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px)')
+  private readonly compactMenu = matchMedia(`(max-width: 640px), ${COMPACT_LANDSCAPE}`)
+  private readonly compactLinks = matchMedia(`(max-width: 540px), ${COMPACT_LANDSCAPE}`)
 
   constructor(private readonly parent: HTMLElement, private readonly options: LobbySettingsOptions = {}) {
     const signal = this.abort.signal

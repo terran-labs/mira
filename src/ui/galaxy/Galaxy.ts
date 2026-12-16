@@ -136,7 +136,7 @@ export interface GalaxyOptions {
   safeTop?(): number
   /** Top of the visible biome banner, in host CSS pixels. */
   bannerTop?(): number | undefined
-  landscapeSkyWidth?(): number | undefined
+  landscapeSky?(): ReturnType<typeof compactLandscapeSky>
   onWordmarkAnchor?(y: number): void
   liftTop?(): number | undefined
   onPresence?(values: Populations, total: LobbyPopulationSnapshot | null): void
@@ -158,7 +158,13 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
   return (usableTop + sunY) / 2
 }
 
-export const shortLobbyLandscape = (width: number, height: number): boolean => width > height && width <= 900 && height <= 480
+/** Match the compact biome rail, including its column width when closed. */
+export function compactLandscapeSky(width: number, height: number, coarse: boolean, safeTop: number, safeRight: number) {
+  if (width <= height || height > 480 || width > (coarse ? 1024 : 900)) return undefined
+  const railWidth = Math.min(360, Math.max(220, width * 0.44))
+  // The short-screen notice has one 48px row between its top inset and the 12px lower gap.
+  return { width: width - railWidth - Math.max(10, safeRight) - 8, top: Math.max(12, safeTop) + 60 }
+}
 
 /**
  * The short sky column needs an open view of the orbit plane after a swipe. Back the
@@ -2542,9 +2548,8 @@ export class Galaxy {
     const places = this.places(time), worlds = this.options.worlds
     const liveView = this.camera(places)
     const bannerTop = this.options.bannerTop?.()
-    const landscapeSky = this.options.landscapeSkyWidth?.()
-    const compactLandscape = shortLobbyLandscape(this.hostWidth, this.hostHeight) ||
-      (landscapeSky !== undefined && this.hostWidth > this.hostHeight && this.hostWidth <= 1024 && this.hostHeight <= 480)
+    const landscapeSky = this.options.landscapeSky?.()
+    const compactLandscape = landscapeSky !== undefined
     const landscapeOverview = compactLandscape && !behindVeil && !this.opening && !this.editing &&
       this.chosen < 0 && !this.flight && !this.diving
     const lensGoal = landscapeOverview ? 1 : 0
@@ -2559,9 +2564,8 @@ export class Galaxy {
       fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
     const sunSlope = -dot(view.eye, view.up) / sunDepth
-    // The closed sky can reserve the notice band. When the landscape rail is open,
-    // the notice is out of layout and the fit starts at the actual usable top.
-    const fitTop = compactLandscape && this.selectedBiome === undefined ? Math.max(72, usableTop) : usableTop
+    // The rail hides the notice. Keep its sky reservation through both states.
+    const fitTop = landscapeSky?.top ?? usableTop
     const portrait = fitBanner ? this.frameForBanner(frame, places, view, fitTop, fitBottom, sunSlope) : undefined
     const frameGoal: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
     const compressionGoal = portrait?.compression ?? 1
@@ -2570,7 +2574,7 @@ export class Galaxy {
     const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
-    const skyWidth = fitBanner && compactLandscape ? landscapeSky : undefined
+    const skyWidth = fitBanner ? landscapeSky?.width : undefined
     const sunSlopeX = -dot(view.eye, view.right) / sunDepth
     let horizontalCompression = 1
     if (skyWidth !== undefined) {
@@ -2691,8 +2695,11 @@ export class Galaxy {
       })
       const wordmark = this.markShown > 0 ? this.wordmarkScreenBox() : null
       const before = disks.map(({ x, y }) => [x, y])
+      const markHalf = Math.max(mark.layout?.box.height ?? 0, wordmark?.height ?? 0) / 2
+      const reservedMarkBottom = lobbyWordmarkCenter(fitTop, sun.y) + markHalf
       separateLobbyDiscs(disks, { left: 6, right: skyWidth - 6,
-        top: Math.max(usableTop, wordmark ? wordmark.y + wordmark.height + 4 : 0), bottom: this.hostHeight - 16 }, sun)
+        top: Math.max(fitTop, reservedMarkBottom + 4, wordmark ? wordmark.y + wordmark.height + 4 : 0),
+        bottom: this.hostHeight - 16 }, sun)
       for (let i = 0; i < disks.length; i++) {
         const { x, y, depth, visible } = disks[i]
         if (!visible) continue
