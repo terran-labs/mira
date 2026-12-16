@@ -211,8 +211,9 @@ const install = () => {
         window.__afterFrame = () => {
           if (f.mantaCount === 0) return
           const at = new V(m[0], m[1], m[2])
-          // From above and behind, far enough to hold the whole wing span, and always under the surface.
-          s.camera.setCinematicPose(new V(at.x - dist * 0.7, Math.min(at.y + dist * 0.35, sea - 1.5), at.z - dist * 0.7), at, 60)
+          // Back along the water at nearly the manta's own depth (a camera held near the surface broke the
+          // surface), far enough to hold the whole wing span.
+          s.camera.setCinematicPose(new V(at.x - dist * 0.8, Math.min(at.y + 2, sea - 2.5), at.z - dist * 0.6), at, 60)
         }
         return { tried: cands.indexOf(c) + 1, at: [m[0], m[1], m[2]], depth: c.depth, sea }
       }
