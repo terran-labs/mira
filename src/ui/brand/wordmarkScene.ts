@@ -148,6 +148,14 @@ export const MARK_PLANE_DISSOLVE_TOP = 0.015
 export const MARK_PLANE_DISSOLVE_BOT = -0.095
 export const MARK_PLANE_DISSOLVE_NOISE = 0.055
 export const MARK_PLANE_DISSOLVE_CLEAR = -0.14
+/** The raised lobby mark begins dissolving before it reaches the projected orbit plane. */
+export const LOBBY_MARK_PLANE_APPROACH = 0.35
+export const LOBBY_MARK_LIMB_FEATHER = 1.6
+export function lobbyMarkPlaneHeight(height: number): number {
+  return MARK_PLANE_DISSOLVE_CLEAR + height / LOBBY_MARK_PLANE_APPROACH *
+    (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_CLEAR)
+}
+
 
 /**
  * Signed vertical height of 3D world point `at` above the projected horizontal galactic plane

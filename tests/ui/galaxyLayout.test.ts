@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { poseView } from '../../src/ui/brand/wordmarkScene'
+import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
@@ -53,6 +53,16 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it('dissolves the raised wordmark gradually before reaching the projected plane', () => {
+    const opacity = (height: number) => planeDissolveAtHeight(lobbyMarkPlaneHeight(height))
+    expect(opacity(LOBBY_MARK_PLANE_APPROACH)).toBe(1)
+    expect(opacity(0)).toBe(0)
+    expect(opacity(-0.1)).toBe(0)
+    const heights = [0, 0.15, 0.22, 0.3, LOBBY_MARK_PLANE_APPROACH]
+    const rising = heights.map(opacity)
+    for (let i = 1; i < rising.length; i++) expect(rising[i]).toBeGreaterThan(rising[i - 1])
+  })
+
   it.each([[289, 625], [375, 667], [390, 844]])('starts with the planet discs visible and separate at %i by %i', (width, height) => {
     const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const pose = portraitLobbyArrival(bodies, width, height)

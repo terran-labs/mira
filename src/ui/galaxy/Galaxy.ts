@@ -22,7 +22,7 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkCurvature, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, wordmarkVisibleAbovePlane, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkCurvature, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, wordmarkVisibleAbovePlane, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
@@ -938,6 +938,10 @@ const vec3 SPACE = vec3(0.004, 0.008, 0.039);
 const vec3 WARM = vec3(1.0, 0.77, 0.5);
 const vec3 ACCENT_B = vec3(0.56, 0.48, 1.0);
 vec4 mapAt(int i, vec2 uv) { return i == uCloseIndex ? texture(uClose, uv) : texture(uMaps, vec3(uv, float(i))); }
+float lobbyMarkPlaneHeight(float height) {
+  return mix(${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)},
+    height / ${LOBBY_MARK_PLANE_APPROACH.toFixed(3)});
+}
 // Where a point in space lands on screen, in the same units as q below. z is depth.
 vec3 toScreen(vec3 p) { vec3 d = p - uEye; float z = dot(d, uForward); return vec3(dot(d, uRight), dot(d, uUp), z) / vec3(max(z, 0.0001) * uTan, max(z, 0.0001) * uTan, 1.0); }
 // The wordmark standing in space, when lobby.wordmark places it there (src/ui/brand/wordmarkScene.ts).
@@ -966,6 +970,7 @@ void main() {
   // Each planet's tilted orbital ellipse: constant CSS-pixel width across DPI scales,
   // fading smoothly toward its own horizon where one pixel spans many orbits.
   float trace = 0.0, traceT = 1e9;
+  float markLimbClear = 1.0;
   float nearest = 1e9; int found = -1; vec3 normal = vec3(0.0); float halo = 0.0; vec3 haloTint = vec3(0.0); float haloNear = 1e9; vec3 haloFront = vec3(0.0);
   float eyeAz = atan(-uEye.z, -uEye.x);
   // Undo the centre compression for tracing the orbit. The transform leaves the eye fixed.
@@ -998,6 +1003,11 @@ void main() {
       }
     }
     float b = dot(oc, ray), cc = dot(oc, oc) - r * r, disc = b * b - cc;
+    if (uMarkMode >= 4 && markAt.z > 0.0 && b < 0.0 && r > 0.0) {
+      // In either depth order, dissolve the ink before the visible limb reaches it.
+      float missSq = r * r - disc;
+      markLimbClear = min(markLimbClear, smoothstep(r * r, r * r * ${(LOBBY_MARK_LIMB_FEATHER ** 2).toFixed(2)}, missSq));
+    }
     if (disc > 0.0) { float t = -b - sqrt(disc); if (t > 0.0 && t < nearest) { nearest = t; found = i; normal = normalize(oc + ray * t); } }
 #ifndef MARK_ONLY
     else if (b < 0.0 && uAir[i].w > 0.0) {
@@ -1027,7 +1037,7 @@ void main() {
 #ifdef MARK_ONLY
   // Early-out empty pixels in the full-res crisp wordmark pass BEFORE 3-octave shaft noise and 12-planet shadow loop
   // (after the orbit loop so fwidth(pr) stays in uniform control flow).
-  float earlyClear = markAt.z < nearest ? 1.0 : 1.0 - uWorlds;
+  float earlyClear = (markAt.z < nearest ? 1.0 : 1.0 - uWorlds) * mix(1.0, markLimbClear, uWorlds);
   float earlyWipeW = clamp(uMarkWipe, 0.0, 1.0);
   vec2 earlyMarkUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
   vec3 earlyAt = uEye + ray * markAt.z;
@@ -1035,7 +1045,7 @@ void main() {
   if (uMarkMode >= 4) {
     vec3 ePlaneN = uUp - uForward * (sunP.y * uTan);
     float ePlaneDen = max(dot(uMarkUp, ePlaneN), 1e-5);
-    earlyAbovePlane = dot(earlyAt - uEye, ePlaneN) / ePlaneDen;
+    earlyAbovePlane = lobbyMarkPlaneHeight(dot(earlyAt - uEye, ePlaneN) / ePlaneDen);
   }
   bool earlyInMark = uMarkMode > 0 && markAt.z > 0.0
     && all(greaterThanEqual(earlyMarkUv, vec2(0.0))) && all(lessThanEqual(earlyMarkUv, vec2(1.0)))
@@ -1271,7 +1281,7 @@ void main() {
     // The opening reveals the letters as a front sweeping out from the sun.
     float resolved = invHermite(markW, 0.12, 1.0 / 0.09) * invHermite(sunDistance, uRevealMark, 1.0 / 0.3);
     // A nearer world hides the letters, less as the worlds fade (uWorlds).
-    float clear = markAt.z < nearest ? 1.0 : 1.0 - uWorlds;
+    float clear = (markAt.z < nearest ? 1.0 : 1.0 - uWorlds) * mix(1.0, markLimbClear, uWorlds);
     float wipeW = clamp(uMarkWipe, 0.0, 1.0);
     vec2 markUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
     bool inMarkBounds = all(greaterThanEqual(markUv, vec2(0.0))) && all(lessThanEqual(markUv, vec2(1.0)));
@@ -1284,7 +1294,7 @@ void main() {
       if (uMarkMode >= 4) {
         vec3 planeN = uUp - uForward * (sunP.y * uTan);
         float planeDen = max(dot(uMarkUp, planeN), 1e-5);
-        abovePlane = dot(at - uEye, planeN) / planeDen;
+        abovePlane = lobbyMarkPlaneHeight(dot(at - uEye, planeN) / planeDen);
       }
       if (abovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) {
       float wipeActive = 0.0, holoScan = 0.0, holoZone = 0.0, wipeMask = 1.0, wipeSeam = 0.0, holoSparks = 0.0;
@@ -1311,8 +1321,7 @@ void main() {
         holoSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(wSparkT * wSparkT)) * wipeActive * wipeFade;
       }
       if (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}) {
-        // Galactic-plane crossing dissolve: strictly 1.0 above +${MARK_PLANE_DISSOLVE_TOP.toFixed(3)} and
-        // anchored 1:1 to abovePlane = 0 so the holofade never races ahead of the logo dropping below the plane.
+        // Reuse the original holographic grain and scan as the projected gap closes.
         float noiseRamp = invHermite(abovePlane, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}, 1.0 / 0.03);
         float pDist = abovePlane + (holoNoise - 0.5) * ${MARK_PLANE_DISSOLVE_NOISE.toFixed(3)} * noiseRamp;
         float pZone = invHermite(abs(abovePlane + 0.025), 0.06, 1.0 / 0.05) * noiseRamp;
