@@ -244,7 +244,8 @@ On desktop the reduced pass smooths clouds over open sky (`post.cloudUpsample`, 
 The cloud ordering trial (#737, `post.cloudBeforeTaau`) defaults off. With a single
 sample RGBA16F scene and a temporal resolve, both full and reduced graphs borrow the
 next temporal write buffer for clouds and sky banks. They copy the scene rectangle
-back before drawing the sorted transparent list, then resolve normally. History stays
+back after drawing the sorted list through water, including rivers and waterfalls.
+Only later transparent draws remain before the temporal resolve. History stays
 in the other buffer. No preset adds a target. Without temporal output (including
 manual edge AA, MSAA and debug views) or with other scene formats, the old order stays.
 

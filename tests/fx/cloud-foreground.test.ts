@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { pass } from 'three/tsl'
+import { WATER_RENDER_ORDER, RIVER_OVER_STILL, FALL_OVER_RIVER } from '../../src/world/terrain/volcanics'
+import { orderFor } from '../../src/world/water/acrossSurface'
 import { autoQuality, type QualityLevel } from '../../src/core/quality'
 import { postCloudBeforeTaau, postClouds, postTemporal } from '../../src/fx/post/params'
 import { CloudBackdrop } from '../../src/fx/post/CloudBackdrop'
@@ -23,6 +25,18 @@ it.each([true, false])('keeps the foreground over opaque cloud on consecutive fr
   // Run the real scene pass, copy scheduling and temporal buffer swaps.
   // Only GPU submission is replaced with a single pixel of premultiplied light.
   const sky = 0.1, cloud = 0.8, glow = 0.35, cover = 0.6
+  const pane = new T.Mesh(new T.BoxGeometry(), new T.MeshBasicMaterial({ transparent: true }))
+  const stages: string[] = []
+  const draw = vi.fn((part: T.Object3D) => {
+    stages.push(part.name)
+    if (part.name === 'glass') pixel = glow + (1 - cover) * pixel
+  })
+  renderer.setRenderObjectFunction(draw)
+  const layers = [
+    ['far', orderFor(pane.renderOrder, true)], ['sea', WATER_RENDER_ORDER],
+    ['river', WATER_RENDER_ORDER + RIVER_OVER_STILL], ['fall', WATER_RENDER_ORDER + FALL_OVER_RIVER],
+    ['glass', orderFor(pane.renderOrder, false)],
+  ] as const
   let pixel = 0, resolved = 0
   let scratch: T.RenderTarget | null = null
   let previous: T.RenderTarget | null = null
@@ -30,9 +44,11 @@ it.each([true, false])('keeps the foreground over opaque cloud on consecutive fr
     const target = renderer.getRenderTarget()
     if (object === scene) {
       if (renderer.opaque) pixel = sky
-      if (renderer.transparent) {
-        expect(renderer.autoClear).toBe(false)
-        pixel = glow + (1 - cover) * pixel
+      if (!renderer.opaque) expect(renderer.autoClear).toBe(false)
+      if (renderer.transparent) for (const [name, order] of layers) {
+        pane.name = name
+        pane.renderOrder = order
+        renderer.getRenderObjectFunction()!(pane, scene, camera, pane.geometry, pane.material, null, null!, null!)
       }
     } else if (object === backdrop['quad']) {
       scratch = target
@@ -53,22 +69,27 @@ it.each([true, false])('keeps the foreground over opaque cloud on consecutive fr
     expect(rect!.max.x - rect!.min.x).toBe(width)
     expect(rect!.max.y - rect!.min.y).toBe(height)
     expect(rect!.min.y).toBe(webgpu ? 0 : scratch!.height - height)
+    stages.push('cloud')
     pixel = cloud
   })
   try {
     for (const scale of [0.75, 1, 0.5]) {
+      stages.length = 0
       beauty.setResolutionScale(scale)
       beauty.updateBefore(frame)
       expect(pixel).toBe(sky)
       temporal.updateBefore(frame)
       expect(resolved).toBeCloseTo(glow + (1 - cover) * cloud)
       expect(beauty.opaque).toBe(true)
-      expect(beauty.transparent).toBe(false)
+      expect(stages).toEqual(['far', 'sea', 'river', 'fall', 'cloud', 'glass'])
+      expect(renderer.getRenderObjectFunction()).toBe(draw)
     }
   } finally {
     temporal.dispose()
     beauty.dispose()
     filtered.dispose()
+    pane.geometry.dispose()
+    pane.material.dispose()
   }
 })
 

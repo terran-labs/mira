@@ -2,6 +2,8 @@
 // Arguments: output directory, vehicle (or zorb), desktop or phone, webgpu or webgl.
 // A fifth argument of "quick" takes just the full graph for shader troubleshooting.
 // "storm" looks down through a solid deck at sea and distant aircraft glass.
+// "water" compares the horizon, a submerged craft and a moving wake.
+// "offsets" checks wind positions when the original phase is unknown.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
@@ -92,29 +94,42 @@ try {
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
     window.pose = 'owner'
     chain.render = (...args) => {
-      sky.cloudOffset.value.set(0, 0)
-      const horizon = window.pose === 'sea'
-      const eye = horizon ? new V(185, 6, 990) : owner.clone()
+      sky.cloudOffset.value.set(window.windX ?? 0, 0)
+      const pose = window.pose
+      const eye = owner.clone()
+      const target = craft.clone()
+      let fov = 80
       if (storm) {
-        eye.copy(craft).add(window.pose === 'deck' ? new V(0, 275, -440) : new V(-60, 40, 0))
-      } else if (!horizon) {
-        if (subject !== 'hovercraft') eye.y -= 0.85
-        if (subject === 'jet') eye.x -= 5
-      }
-      cam.position.copy(eye)
-      if (storm) cam.lookAt(craft)
-      else if (horizon) cam.lookAt(eye.clone().add(new V(0, 0.08, 1)))
-      else if (subject === 'hovercraft') {
+        eye.copy(craft).add(pose === 'deck' ? new V(0, 275, -440) : new V(-60, 40, 0))
+      } else if (pose === 'sea') {
+        eye.set(-1012.6, 6, -109.6)
+        target.copy(eye).add(new V(0, 0.08, 1))
+      } else if (pose === 'under') {
+        eye.set(-1012.6, 8.6, -109.6)
+        target.set(-1006.3, -10.5, -110.5)
+        fov = 55
+      } else if (pose === 'wake') {
+        target.copy(player.body.translation())
+        eye.copy(target).add(new V(-7, 2.5, 9))
+      } else if (pose === 'far') {
+        eye.set(70, 5, -785)
+        fov = 15
+      } else if (subject === 'hovercraft') {
         // Diagnostics gives two XYZ Euler components. Recover forward, then
         // restore the chase camera's level horizon rather than assuming zero roll.
         const forward = new V(0, 0, -1).applyEuler(cam.rotation.clone().set(1.45, -1.41, 0, 'XYZ'))
-        cam.lookAt(eye.clone().add(forward))
+        target.copy(eye).add(forward)
+      } else {
+        eye.y -= 0.85
+        if (subject === 'jet') eye.x -= 5
+        target.y += 0.7
       }
-      else cam.lookAt(craft.clone().add(new V(0, 0.7, 0)))
-      cam.fov = 80
+      cam.position.copy(eye)
+      cam.lookAt(target)
+      cam.fov = fov
       cam.updateProjectionMatrix()
       cam.updateMatrixWorld()
-      camera.setCinematicPose(eye, eye.clone().addScaledVector(cam.getWorldDirection(new V()), 10), 80)
+      camera.setCinematicPose(eye, eye.clone().addScaledVector(cam.getWorldDirection(new V()), 10), fov)
       const result = base(...args)
       if (window.grab) {
         const { built } = chain
@@ -132,23 +147,43 @@ try {
     }
   }, { subject, storm: mode === 'storm' })
   const report = []
-  for (const budget of mode === 'quick' ? [1] : [1, 0]) for (const enabled of [false, true]) {
-    await page.evaluate(({ budget, enabled }) => {
-      window.budget = budget
-      window.pose = 'owner'
-      window.mira.params.set('post.cloudBeforeTaau', enabled)
-    }, { budget, enabled })
-    await settle(24)
-    const poses = mode === 'storm' ? ['deck', 'glass'] : subject === 'hovercraft' && mode !== 'quick' ? ['owner', 'sea'] : ['owner']
-    for (const pose of poses) {
-      await page.evaluate(pose => { window.pose = pose }, pose)
-      await settle(45)
-      const { info, png } = await page.evaluate(() => new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(Error('No rendered frame')), 15000)
-        window.grab = result => { clearTimeout(timer); resolve(result) }
-      }))
-      const name = [subject, size, backend, budget ? 'full' : 'reduced', pose, enabled ? 'after' : 'before'].join('-')
-      console.log(name, JSON.stringify(info))
+  const poses = mode === 'storm' ? ['deck', 'glass'] : mode === 'water' ? ['sea', 'under', 'wake']
+    : mode === 'offsets' ? ['owner'] : subject === 'jet' ? ['owner', 'far'] : ['owner']
+  for (const pose of poses) {
+    await page.evaluate(({ pose, mode }) => {
+      const { game, player } = window.mira
+      const V = game.camera.position.constructor
+      window.pose = pose
+      if (mode === 'water') {
+        const wake = pose === 'wake'
+        player.body.setBodyType(wake ? 0 : 1, true)
+        player.teleport(new V(-1006.3, wake ? 0.15 : -10.5, -110.5), 0)
+        if (wake) player.body.setLinvel({ x: 0, y: 0, z: -27 }, true)
+      }
+      game.resume()
+    }, { pose, mode })
+    await settle(pose === 'wake' ? 34 : 120)
+    // Advance render history with physics, particles, waves and camera stopped.
+    await page.evaluate(() => window.mira.game.pause())
+    const scan = mode === 'offsets'
+    const winds = scan ? [0, -0.001, -0.002, -0.003, -0.004, 0.001, 0.002] : [Number(process.env.MIRA_CLOUD_X || 0)]
+    for (const x of winds) for (const budget of mode === 'quick' || scan ? [1] : [1, 0]) for (const enabled of scan ? [false] : [false, true]) {
+      const { info, png } = await page.evaluate(({ budget, enabled, x }) => {
+        const { game, params } = window.mira
+        window.budget = budget
+        window.windX = x
+        params.set('post.cloudBeforeTaau', enabled)
+        game.drawWorldCapture(1)
+        game.postChain.invalidateHistory()
+        game.drawWorldCapture(12)
+        let frame
+        window.grab = result => { frame = result }
+        game.drawWorldCapture(1)
+        if (!frame) throw Error('No rendered frame')
+        return frame
+      }, { budget, enabled, x })
+      const name = [subject, size, backend, budget ? 'full' : 'reduced', scan ? x : pose, enabled ? 'after' : 'before'].join('-')
+      console.log(name, info.tier, info.split, info.hour, info.scene, info.vehicle)
       if (info.level !== 4 || !info.active || (info.tier === 'base') !== !budget || info.split !== enabled ||
           subject === 'zorb' && !info.zorb) throw Error('Unexpected scene or graph')
       await writeFile(out + '/' + name + '.png', Buffer.from(png.split(',')[1], 'base64'))
