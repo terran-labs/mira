@@ -65,17 +65,17 @@ const study = (section: InspectAction['section'], query: Record<string, string>,
 
 export const buildManifest: readonly BuildFeature[] = [
   {
-    id: 'atmosphere', title: 'Clouds, light and night skies', issues: [709, 438, 737, 742], status: 'In Progress', category: 'Sky', print: 'orb',
+    id: 'atmosphere', title: 'Clouds, light and night skies', issues: [709, 438, 737, 742, 384, 385, 386, 358, 357, 360, 410], status: 'In Progress', category: 'Sky', print: 'orb',
     previousCards: [
       { id: 'volumetric-clouds', title: 'Volumetric clouds and cloud shadows' },
       { id: 'orbital-light', title: 'Orbital terminator, light shafts and sun rays' },
       { id: 'night-aurora-clouds', title: 'Night aurora clouds' },
     ],
-    working: 'In 1601, low clouds shade terrain and water, the orbital terminator wraps the planet, ridges cast light shafts, the sun has soft rays, and Ultra night clouds take the corrected aurora tint. Cloud edges are steadier and the next pass aims for fluffier volume without shimmer, with altitude variety still unvalidated, the canopy occlusion trial off, and the mobile halo correction under test.',
-    lookFor: ['Day: turn the camera and compare cloud softness, steadiness and the shadows on hills and water.', 'Sunset: watch shafts beside ridges and how the solar halo meets clouds on a phone.', 'Night: look for a soft aurora tint on clouds at Ultra.'],
+    working: 'Clouds shade land and water, and the sky shows a curved twilight line, shafts of sunlight and aurora light at night. We’re softening cloud edges without bringing back shimmer and refining how clouds obscure glass and distant planets.',
+    lookFor: ['By day, turn the camera and watch for soft, steady clouds and shadows that follow them.', 'At sunset, look for light shafts and a soft halo where clouds cross the sun.', 'At night, check the aurora tint on clouds at Ultra.'],
     actions: [
       world('alpine', 384, 'jet', DAY, 'Fly Alpine by day'),
-      world('archipelago', 385, 'jet', DUSK, 'Fly Archipelago at sunset'),
+      world('archipelago', 385, 'jet', DUSK, 'Fly Tropic at sunset'),
       world('alpine', 410, 'jet', NIGHT, 'Fly Alpine at night'),
     ],
   },
@@ -105,7 +105,7 @@ export const buildManifest: readonly BuildFeature[] = [
   },
   {
     id: 'cyber-review', title: 'Cyber clearance and solar canopy', issues: [450], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
-    working: 'Review tire clearance on Standard, Behemoth and Leviathan, then check the Leviathan solar sequence. The Forge opens the real model; driving in the game uses the existing admin selection.',
+    working: 'Review tire clearance on Standard, Behemoth and Leviathan, then check the Leviathan solar sequence. Driving Cyber still uses the normal admin picker.',
     lookFor: ['Compare tire clearance at full steering lock across all three configurations.', 'On the Leviathan, watch the lift, unfold and stow sequence on level ground.'],
     actions: [study('Vehicles', { vehicle: 'game-cyber', design: 'cfg-3' }, 'Inspect Cyber Leviathan')],
   },
@@ -115,20 +115,32 @@ export const buildManifest: readonly BuildFeature[] = [
     lookFor: ['Drive to the mouth without jumping or climbing a sheer ramp.', 'Turn near a wall or at a junction and watch for any view through the rock.'],
     actions: [
       world('alpine', 7, 'buggy', DAY, 'Drive Alpine tunnels'),
-      world('volcanic', 3, 'buggy', DAY, 'Drive Volcanic chambers'),
+      world('volcanic', 3, 'buggy', DAY, 'Drive Fire chambers'),
     ],
   },
   {
     id: 'coastal-drive', title: 'Coastal drive, groundcover and crabs', issues: [708, 711, 707], status: 'Needs Sign-Off', category: 'Exploration', print: 'grove',
-    working: 'Take the Omega across Archipelago grass and down to the beach to review groundcover and the rebuilt crabs. The daytime crab catchlight is still a proposal.',
+    working: 'Take the Omega across Tropic grass and down to the beach to review groundcover and the rebuilt crabs. The daytime crab catchlight is still a proposal.',
     lookFor: ['Drive through grass and flowers and watch them flatten under the wheels.', 'On desktop, press Z to toggle the Zorb and X to pause and resume.', 'At the beach, watch the crabs scuttle, dance and burrow.'],
-    actions: [world('archipelago', 7, 'omega', DAY, 'Drive the Archipelago coast')],
+    actions: [world('archipelago', 7, 'omega', DAY, 'Drive the Tropic coast')],
+  },
+  {
+    id: 'terrain-lod', title: 'Adaptive terrain detail', issues: [400], status: 'Needs Sign-Off', category: 'Performance', print: 'volcano',
+    working: 'Adaptive terrain detail is already on by default. Fly low over Alpine and judge the tradeoff between a crisp ridge and steady motion.',
+    lookFor: ['Watch distant ridges hold their shape as you approach.', 'Fly the same stretch with Auto-optimize terrain detail on and off and look for visible steps or stutter.'],
+    actions: [world('alpine', 4, 'jet', DAY, 'Fly the Alpine ridgelines')],
+  },
+  {
+    id: 'mire-glow', title: 'Night glow beneath the Mire', issues: [402], status: 'Needs Sign-Off', category: 'Water', print: 'grove',
+    working: 'The Mire’s nighttime underwater glow is already enabled at Medium quality and above. Take a deep dive and see how much of the terrain stays readable in the dark.',
+    lookFor: ['Look for a soft green glow, drifting plankton and a faint sheen under the surface.', 'At depth, check how clearly the seabed and reefs separate from the dark water.'],
+    actions: [world('swamp', 402, 'hovercraft', NIGHT, 'Dive the Mire at night')],
   },
   {
     id: 'lava-banks', title: 'Lava bank treatments', issues: [401], status: 'Needs Sign-Off', category: 'Lava', print: 'volcano',
     working: 'The current default is Pahoehoe Crust. Compare it with Obsidian Scorch and Smoldering Caldera using the Lava banks control in the inspector.',
     lookFor: ['Look for a believable edge where hot flow meets crust.', 'Compare bank glow, scorch and cooled texture at dusk.'],
-    actions: [world('volcanic', 4, 'buggy', DUSK, 'Compare lava banks at dusk')],
+    actions: [world('volcanic', 4, 'buggy', DUSK, 'Compare Fire’s lava banks at dusk')],
   },
   {
     id: 'audio-soundscapes', title: 'Solar Audio and biome soundscapes', issues: [505], status: 'Needs Sign-Off', category: 'Audio', print: 'orb',

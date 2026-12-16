@@ -107,7 +107,7 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     const meta = el('div', 'feature-meta')
     const badge = el('span', 'status-badge', feature.status)
     badge.dataset.status = feature.status
-    meta.append(el('small', '', `${feature.category} · ${feature.issues.map(n => `#${n}`).join(' ')}`), badge)
+    meta.append(el('small', '', `${feature.category} · #${feature.issues[0]}`), badge)
     const title = el('h3', '', feature.title)
     title.id = `feature-${feature.id}`
     card.setAttribute('aria-labelledby', title.id)
@@ -158,6 +158,19 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
       if (earlier.note) previous.append(el('p', '', earlier.note))
     }
     if (previous.childElementCount > 1) own.append(previous)
+    if (feature.issues.length > 1) {
+      const related = el('details', 'related-issues')
+      const list = el('div', 'feedback-links')
+      for (const number of feature.issues.slice(1)) {
+        const link = el('a', '', `#${number}`)
+        link.href = issueURL(number)
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        list.append(link)
+      }
+      related.append(el('summary', '', 'Related issues'), list)
+      own.append(related)
+    }
     const paint = () => {
       const verdict = feedback[feature.id]?.verdict
       for (const pill of buttons) pill.setAttribute('aria-pressed', String(pill.dataset.verdict === verdict))

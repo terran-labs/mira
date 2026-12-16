@@ -80,6 +80,7 @@ describe('In This Build', () => {
     const sky = buildManifest.filter(f => f.category === 'Sky')
     expect(sky).toHaveLength(1)
     expect(sky[0].status).toBe('In Progress')
+    expect(sky[0].issues).toEqual(expect.arrayContaining([384, 385, 386, 358, 357, 360, 410]))
     expect(sky[0].previousCards?.map(card => card.id)).toEqual(['volumetric-clouds', 'orbital-light', 'night-aurora-clouds'])
     const visits = sky[0].actions.filter((a): a is PlaytestAction => a.kind === 'playtest')
     expect(visits).toHaveLength(3)
@@ -99,6 +100,16 @@ describe('In This Build', () => {
     if (action?.kind !== 'inspect') return
     const route = forgeRoute(new URLSearchParams({ forge: vehicle, ...action.query }))
     expect(route.get(key)).toBe(choice)
+  })
+
+  it.each([
+    ['terrain-lod', 'alpine', 'jet'],
+    ['mire-glow', 'swamp', 'hovercraft'],
+  ])('keeps the shipped %s feature available for review', (id, planet, vehicle) => {
+    expect(buildManifest.find(f => f.id === id)).toMatchObject({
+      status: 'Needs Sign-Off',
+      actions: [expect.objectContaining({ kind: 'playtest', planet, vehicle })],
+    })
   })
 
   const playtests = buildManifest.flatMap(f => f.actions.filter((a): a is PlaytestAction => a.kind === 'playtest').map(a => [f.title, a] as const))

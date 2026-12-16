@@ -68,6 +68,7 @@ main { flex:1;min-height:0;overflow:auto;padding:0 clamp(15px,4.5vw,76px) max(22
 .feature-info h3 { margin:4px 0;color:#fffaf1;font:400 clamp(1.21rem,1.6vw,1.65rem)/1.13 Georgia,serif;letter-spacing:-.03em }
 .feature-info p { color:#eee6d8; font-size:.85rem;line-height:1.45; margin:2px 0 12px }
 .feature-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100% }
+.related-issues .feedback-links { flex-wrap:wrap; justify-content:flex-start }
 .previous-feedback p { white-space:pre-wrap }
 .status-badge { flex:none; padding:2px 9px; border-radius:99px; font-size:.66rem; font-weight:600; letter-spacing:.04em; color:#1f1a14; background:#e2cda9 }
 .status-badge[data-status='In Progress'] { background:#bcd8d4 }
