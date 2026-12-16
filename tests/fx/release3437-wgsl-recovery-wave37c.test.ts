@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { uniform, vec3 } from 'three/tsl'
+import { nodeObject, uniform, vec3 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { canonicalizeWgsl } from '../../src/core/shaderModuleCache'
@@ -12,7 +12,10 @@ import { Clipmap, clipmapLayoutFor } from '../../src/world/water/clipmap'
 import { Underwater, waterSurfaceMaterials } from '../../src/world/water/underwater'
 import { fadeGlowWithWater } from '../../src/world/water/glowSight'
 import { applyCurve } from '../../src/world/curve'
-import { applyFireBlend } from '../../src/vehicles/effects/sprites'
+import { applyFireBlend, dustSprite } from '../../src/vehicles/effects/sprites'
+import { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
+import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
+import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { heightFog, leanAirTransmittance, shortFxAirTransmittance, weatherFog } from '../../src/world/weather/fog'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { HORIZON_BALANCED_A, horizonBlendWeight } from '../../src/world/weather/horizonBlend'
@@ -21,11 +24,25 @@ import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
+// Observe generation of the transmitted RGB operand, rather than presence of a
+// fog texture or a function declaration elsewhere in the shader.
+class ObservedTransmission extends T.Node {
+  constructor(private readonly transmission: T.Node, private readonly observe: (object: T.Object3D) => void) {
+    super('vec3')
+  }
+
+  override generate(builder: T.NodeBuilder & { getShaderStage(): string }, output?: string | null) {
+    if (builder.getShaderStage() === 'fragment') this.observe(builder.object)
+    return this.transmission.build(builder, output) as string
+  }
+}
+
 function buildSharedScene(
   meshes: T.Object3D[],
   Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder,
   f16: boolean,
   liquid: 'water' | 'lava',
+  observeAir?: (object: T.Object3D) => void,
 ): { vs: string; fs: string; usesFogBankMap: boolean }[] {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
@@ -52,8 +69,16 @@ function buildSharedScene(
     { direction: () => sunDir, color: () => sunCol, sky: () => sky.color, fxColor: fogColor },
     banks.input,
   )
+  const airAt = haze.airAt
+  if (observeAir && airAt) {
+    haze.airAt = (point, scatter) => {
+      const air = airAt(point, scatter)
+      return { ...air, transmit: nodeObject(new ObservedTransmission(air.transmit, observeAir)) }
+    }
+  }
   scene.fogNode = weatherFog(haze)
   const uw = new Underwater({ scene, camera } as unknown as Game, terrain)
+  const parents = meshes.map(mesh => mesh.parent)
   scene.add(...meshes, sky)
   try {
     return meshes.map((m) => {
@@ -72,6 +97,7 @@ function buildSharedScene(
     })
   } finally {
     scene.remove(...meshes)
+    meshes.forEach((mesh, i) => parents[i]?.add(mesh))
     uw.dispose()
     banks.dispose()
   }
@@ -194,6 +220,30 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     } finally {
       geo.dispose()
       for (const m of [basicMat, spriteMat, pointsMat, waterMat, fxLitMat, vehMat, uwMat, fireMat, glowMat, additiveMat, fogDisabled]) m.dispose()
+    }
+  })
+
+  it('transmits near and far Buggy bodies, pooled smoke, and additive vehicle trails through shared air', async () => {
+    const buggy = new MiraBuggySkin()
+    const smoke = new ParticleBatch(4, dustSprite)
+    const trail = new RibbonBatch(4, undefined, true, 1, { facing: true, keepLive: true })
+    try {
+      await buggy.ready
+      const near = buggy.object.getObjectByName('Merged static surfaces')
+      const far = buggy.object.getObjectByName('Box arm silhouette')?.getObjectByName('Merged static surfaces')
+      if (!(near instanceof T.Mesh) || !(far instanceof T.Mesh) || near === far) {
+        throw new Error('Expected separate near and far Buggy body draws')
+      }
+      const draws = {
+        'near Buggy': near, 'far Buggy': far, 'pooled smoke': smoke.mesh, 'additive trail': trail.mesh,
+      }
+      const transmitted = new Set<T.Object3D>()
+      buildSharedScene(Object.values(draws), T.WGSLNodeBuilder, true, 'lava', object => transmitted.add(object))
+      for (const [label, draw] of Object.entries(draws)) expect(transmitted.has(draw), label).toBe(true)
+    } finally {
+      trail.dispose()
+      smoke.dispose()
+      buggy.dispose()
     }
   })
 
