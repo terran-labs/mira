@@ -7,7 +7,7 @@ import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
-import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
+import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import { fishLamp } from '../../world/water/fishLamp'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
@@ -128,7 +128,7 @@ export const DUST_WIND=.6,EXHAUST_WIND=.3
 
 /** `width`: tyre width as a multiple of the standard tyre's (the buggy's tyre size); absent means 1. */
 export interface WheelEffectContact {readonly grounded:boolean;readonly point:T.Vector3;readonly normal:T.Vector3;readonly slip:number;readonly width?:number}
-type EffectsVehicle=Vehicle & {getWheelEffects?():readonly WheelEffectContact[];hoverMode?:boolean;readonly handbraking?:boolean}
+type EffectsVehicle=Vehicle & {getWheelEffects?():readonly WheelEffectContact[];hoverMode?:boolean;readonly handbraking?:boolean;setHeadlampLevel?(level:number):void}
 const worlds=new WeakMap<Game,EffectWorld>()
 const clamp=T.MathUtils.clamp
 /** Integer hashing keeps cosmetic emission reproducible without touching simulation randomness. */
@@ -507,14 +507,10 @@ class EffectWorld implements System {
     this.pools.mesh.visible=poolsOn
     this.pools.beyond.visible=poolsOn && waterSplit
     this.stats.pools=this.pools.drawn
-    // The new lamps draw only with the preview on; the pods only while a jet is in the world.
     const optics=Number(headlampOptics.value)>0
-    let jets=false
-    if(optics){const keys=this.vehicleKeys;for(let i=0;i<keys.length;i++)if(keys[i].kind==='jet'){jets=true;break}}
     // The preview just went off: empty the batch once, so nothing stale is left to be drawn.
     if(!optics&&this.lampsWritten){this.lampsWritten=false;this.headlamps.begin(this.game.camera);this.headlamps.end()}
     this.headlamps.housing.visible=optics
-    this.headlamps.pods.visible=optics&&jets
     // The glare draws only while a lamp glared in the last frame drawn: by day it is no draw at
     // all. The bezels' draw writes every lamp's glare, so it comes back a frame after one lights.
     this.headlamps.glare.visible=optics&&this.headlamps.drawn.glares>0
@@ -683,9 +679,9 @@ class VehicleEffects {
       // Syn3h prefab range50, cone60 degrees. Unity intensity is not candela.
       // Aim farther down the road and use candela suitable for inverse-square falloff.
       // Each buggy lamp casts its own beam. Split the old total intensity between them
-      // so the overlap on the road does not double the exposure. Other vehicles keep
-      // their existing central beam until their individual lighting is tuned.
-      for(const [i,x] of (sharedSpots?[-width,width]:this.buggy?[-width,width]:[0]).entries()){
+      // so the overlap on the road does not double the exposure. The Jet's pair
+      // originates at the two wing windows. Unfitted vehicles keep the central beam.
+      for(const [i,x] of ((sharedSpots||this.buggy||jet)?[-width,width]:[0]).entries()){
         const spot=sharedSpots?.[i]??new HeadlightSpot(new T.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2)
         spot.name=this.buggy?(x<0?'Left headlight':'Right headlight'):'Headlight'
         poseSpot(spot,pose,x,s);spot.castShadow=false
@@ -880,7 +876,7 @@ class VehicleEffects {
     writeVehicleFroxelLamps(this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,pose,this.coneDepths)
     return wet
   }
-  /** Where the lamp points were last put, at the design size: the jet's move with the headlamp preview (lamps.ts JET_POD_POSE). */
+  /** Where the lamp points were last put, at the design size: the Jet's follow the physical optics setting. */
   private readonly lampAt=new T.Vector3()
   /** This vehicle's physical lamps (headlampOptics.ts), or null for a kind without them. */
   private mounts:HeadlampMount[]|null
@@ -892,7 +888,12 @@ class VehicleEffects {
     const s=this.size
     this.lampPoints[0].position.set(-pose.x*s,pose.y*s,pose.z*s);this.lampPoints[2].position.set(pose.x*s,pose.y*s,pose.z*s)
     this.mounts=headlampMounts(this.vehicle.kind,pose,s)
-    for(let i=0;i<this.spots.length;i++)poseSpot(this.spots[i],pose,this.spotX[i],s)
+    for(let i=0;i<this.spots.length;i++){
+      const x=Math.sign(this.spotX[i])*pose.x*s
+      this.spotX[i]=x
+      poseSpot(this.spots[i],pose,x,s)
+    }
+    if(Number(headlampOptics.value)<=0)this.vehicle.setHeadlampLevel?.(0)
   }
   /**
    * This vehicle's physical lamps at `night` (the beams' dusk-to-dawn ramp, 0 with the lamps
@@ -901,9 +902,12 @@ class VehicleEffects {
    */
   writeHeadlamps(batch:HeadlampBatch,night:number,switched:boolean){
     const o=this.vehicle.object
-    if(!this.mounts||!o.visible||o.userData.materializing===true)return
-    // In ride view below half visibility the body is going or gone: its lamp units go with it (issue 653).
-    if(rideFaded(o))return
+    if(!this.mounts)return
+    // The light guides go dark with the physical lamp glare during arrival and Ride fade.
+    if(!o.visible||o.userData.materializing===true||rideFaded(o)){
+      this.vehicle.setHeadlampLevel?.(0)
+      return
+    }
     this.root.updateWorldMatrix(true,false)
     const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
@@ -911,6 +915,7 @@ class VehicleEffects {
     const level=this.coneFade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
     const drl=switched && !this.vehicle.zorbed && !(this.coneFade.value !== undefined && night > 0) ? 0.55 * Math.max(0, headlightDrl.value) : 0
     const lit=this.vehicle.zorbed?0:Math.max(drl, level*underwaterBeam(depth).gain)
+    this.vehicle.setHeadlampLevel?.(lit*Number(headlampGlow.value))
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
@@ -1002,7 +1007,7 @@ class VehicleEffects {
       const level=v.zorbed?0:fade??(headlightsEnabled.value?night:0)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
-      // The jet's one spot carries what the buggy's two share: a third of its old figure lights its ground as the buggy's does.
+      // The Jet's two spots share the same total intensity as its former single spot.
       const intensity=level*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH
       if(intensity>0){
         const pose=lampPoseFor(v.kind)

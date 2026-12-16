@@ -11,6 +11,7 @@ import { isSharedGeometry, markSharedGeometry, mergeStatic, mergedMaterial, merg
 import { MovingBatch } from './MovingBatch'
 import { holdTail, TailFold, withoutTail } from './TailFold'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
+import { buildHeadlightBay, JET_RIBBON, type OpticalSurface } from './headlightBay'
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 const clampRange = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -61,6 +62,7 @@ interface CachedJetTemplate {
   held?: ReturnType<typeof holdTail>
   staticMeshes: { mat: Mat; geometry: THREE.BufferGeometry }[]
   flaps: { geometry: THREE.BufferGeometry; a: [number, number, number]; b: [number, number, number]; mat: Mat }[]
+  ribbon?: { glass: THREE.BufferGeometry; lens: THREE.BufferGeometry }
   optimizedBody?: CachedOptimizedMesh[]
 }
 
@@ -81,10 +83,11 @@ function getJetTemplate(
   flaps: boolean,
   glow: boolean,
   tail: boolean,
+  ribbon: boolean,
 ): CachedJetTemplate {
   let byKey = jetTemplateCache.get(design)
   if (!byKey) { byKey = new Map(); jetTemplateCache.set(design, byKey) }
-  const key = `${detail}:${flaps ? 1 : 0}:${glow ? 1 : 0}:${tail ? 1 : 0}`
+  const key = `${detail}:${flaps ? 1 : 0}:${glow ? 1 : 0}:${tail ? 1 : 0}:${ribbon ? 1 : 0}`
   const existing = byKey.get(key)
   if (existing) return existing
 
@@ -100,6 +103,38 @@ function getJetTemplate(
     if (mat === 'glow' && !glow) { parts.forEach(g => g.dispose()); continue }
     staticMeshes.push({ mat, geometry: mergePieceGeometries(parts) })
   }
+  let headlightRibbon: CachedJetTemplate['ribbon']
+  if (ribbon) {
+    const panel = staticMeshes.find(entry => entry.mat === 'panel')!
+    const host = new THREE.Mesh(panel.geometry, [])
+    const parts: Record<OpticalSurface, THREE.BufferGeometry[]> = { chrome: [], dark: [], glass: [], lens: [] }
+    for (const side of [-1, 1]) {
+      buildHeadlightBay([host], JET_RIBBON, side, (geometry, surface) => {
+        if (surface === 'chrome' || surface === 'dark') {
+          // The study uses double-sided shells. Face these recesses forward so they can
+          // share the single-sided opaque body draw in the game.
+          if (side > 0) {
+            const index = geometry.index!
+            for (let i = 0; i < index.count; i += 3) {
+              const next = index.getX(i + 1)
+              index.setX(i + 1, index.getX(i + 2))
+              index.setX(i + 2, next)
+            }
+            geometry.computeVertexNormals()
+          }
+          geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count * 2), 2))
+        }
+        parts[surface].push(geometry)
+      }, { reveal: 16, reflector: 24, flutes: 6, lens: 20 })
+    }
+    if (host.geometry !== panel.geometry) panel.geometry.dispose()
+    panel.geometry = markSharedGeometry(host.geometry)
+    for (const mat of ['chrome', 'dark'] as const) {
+      const entry = staticMeshes.find(item => item.mat === mat)!
+      entry.geometry = mergePieceGeometries([entry.geometry, ...parts[mat]])
+    }
+    headlightRibbon = { glass: mergePieceGeometries(parts.glass), lens: mergePieceGeometries(parts.lens) }
+  }
   const cachedFlaps = b.flaps.map(f => {
     f.geometry.translate(-f.a[0], -f.a[1], -f.a[2])
     return { geometry: markSharedGeometry(f.geometry), a: f.a, b: f.b, mat: f.mat }
@@ -113,6 +148,7 @@ function getJetTemplate(
     legs: b.legs,
     held,
     staticMeshes,
+    ribbon: headlightRibbon,
     flaps: cachedFlaps,
   }
   byKey.set(key, template)
@@ -173,6 +209,7 @@ export class NextJet {
   private vectorSet = false
   private readonly podVector = new THREE.Vector2()
   private readonly template: CachedJetTemplate
+  private headlightLens?: THREE.MeshStandardMaterial
 
   /**
    * @param detail 1 is full detail, lower values cut the triangle count (see Builder).
@@ -180,10 +217,11 @@ export class NextJet {
    * @param o.glow false leaves out the nozzles' and ports' own glow: the game jet's exhaust
    *   (JetPlume, the shared thruster shader) lights the throat with its white-hot root instead,
    *   so that material is never compiled. The labs keep it.
+   * @param o.ribbon fit the production headlights to the close airframe.
    * @param o.tail build the tail ring as parts that fold away (setTailFold), and the fins that
    *   carry it with clean roots. Without it the jet is built exactly as the design says.
    */
-  constructor(readonly design: JetDesign, readonly detail = 1, o: { flaps?: boolean; glow?: boolean; tail?: boolean } = {}) {
+  constructor(readonly design: JetDesign, readonly detail = 1, o: { flaps?: boolean; glow?: boolean; tail?: boolean; ribbon?: boolean } = {}) {
     // The vehicle pattern (src/vehicles/PATTERN.md): no look is authored here. Each surface is
     // tagged with a role and the shared showroom shading builds the scales, clear coat, flakes,
     // canopy, night fill and lava glow, the same as on every other vehicle. The plain numbers
@@ -210,7 +248,7 @@ export class NextJet {
       // 4 December 2026, #213), its own numbers as the trim role allows.
       trim: setRole(new THREE.MeshStandardMaterial({ color: 0x1b1e24, metalness: 0, roughness: 1 }), 'trim'),
     }
-    const template = this.template = getJetTemplate(design, detail, o.flaps ?? false, o.glow !== false, Boolean(o.tail))
+    const template = this.template = getJetTemplate(design, detail, o.flaps ?? false, o.glow !== false, Boolean(o.tail), Boolean(o.ribbon))
     this.nozzles = template.nozzles; this.hover = template.hover
     if (template.eye) { this.ridePosition = new THREE.Object3D(); this.ridePosition.position.set(...template.eye); this.object.add(this.ridePosition); this.clearance = template.clearance; this.cockpit = true }
     for (const entry of template.staticMeshes) {
@@ -218,6 +256,23 @@ export class NextJet {
       const mesh = new THREE.Mesh(entry.geometry, this.materials[mat]); mesh.name = `jet-${mat}`; mesh.castShadow = mat !== 'glow' && mat !== 'glass'; mesh.receiveShadow = mat !== 'glow' && mat !== 'glass'
       this.object.add(mesh)
       if (mat === 'glow') { this.glowMesh = mesh; mesh.userData.glow = .8 }
+    }
+    if (template.ribbon) {
+      const optics = new THREE.Group()
+      optics.name = 'Wing-root headlights'
+      const glass = new THREE.Mesh(template.ribbon.glass, new THREE.MeshPhysicalMaterial({
+        color: 0x98c9de, metalness: .1, roughness: .04, clearcoat: 1,
+        transparent: true, opacity: .115, depthWrite: false,
+      }))
+      glass.name = 'Jet ribbon windows'
+      this.headlightLens = new THREE.MeshStandardMaterial({
+        color: 0x80aabb, emissive: 0xf2f6ff, emissiveIntensity: 0, metalness: .46,
+        roughness: .15, side: THREE.DoubleSide,
+      })
+      const lens = new THREE.Mesh(template.ribbon.lens, this.headlightLens)
+      lens.name = 'Jet ribbon light guides'
+      optics.add(glass, lens)
+      this.object.add(optics)
     }
     if (template.gimbal) {
       // Thrust vectoring: the barrel is fixed. Four curved petals continue its lip and narrow
@@ -355,6 +410,10 @@ export class NextJet {
    */
   showroom(): void {
     this.detachShowroom ??= applySharedPlainShowroom(this.object)
+  }
+
+  setHeadlampLevel(level: number): void {
+    if (this.headlightLens) this.headlightLens.emissiveIntensity = 17 * level
   }
 
   private buildLeg(spec: Leg): BuiltLeg {

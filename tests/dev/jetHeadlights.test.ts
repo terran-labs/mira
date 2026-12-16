@@ -2,11 +2,12 @@ import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { NextJet } from '../../src/vehicles/jetgen/NextJet'
 import { SHIPPED_JET, MK2_EYE } from '../../src/vehicles/jetgen/shipped'
-import { cutBay } from '../../src/dev/vehicleLab/headlights/aperture'
+import { cutBay } from '../../src/vehicles/jetgen/headlightAperture'
 import { mergeStatic } from '../../src/vehicles/skins/mergeStatic'
 import { bays, fitOptics, type Scheme } from '../../src/dev/vehicleLab/headlights/optics'
 import { beamsFrom } from '../../src/dev/vehicleLab/headlights/illumination'
-import { selectionFromSearch, selectionToSearch } from '../../src/dev/vehicleLab/tree'
+import { jetHeadlights } from '../../src/dev/vehicleLab/exhibits/jetHeadlights'
+import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch } from '../../src/dev/vehicleLab/tree'
 
 // Depth through the unmodified airframe at a front-view coordinate. Bin its triangles
 // in screen space so every optical vertex can be checked without a full mesh raycast.
@@ -53,6 +54,12 @@ function stockDepth(meshes: T.Mesh[], vertical = false) {
 }
 
 describe('Hexring headlight studies', () => {
+  it('opens on the approved ribbon and keeps explicit comparison links', async () => {
+    const tree = buildTree([{ exhibit: jetHeadlights, designs: await jetHeadlights.designs() }])
+    const open = (query: string) => resolveSelection(tree, [jetHeadlights], selectionFromSearch(query))
+    expect(open('?vehicle=jet-headlights')?.design).toBe('wing-root-ribbon')
+    expect(open('?vehicle=jet-headlights&scheme=stock')?.design).toBe('stock')
+  })
   it('reopens the selected optics through standalone and embedded showroom queries', () => {
     for (const scheme of [...Object.keys(bays), 'stock']) {
       const selection = { vehicle: 'jet-headlights', design: scheme }

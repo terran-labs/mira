@@ -51,6 +51,7 @@ export class GameJet {
   private level: Level = 0
   private lastShownLevel = -1
   private lastShownPose = -1
+  private lampLevel = 0
   private gear = 0
   private throttle = 0
   /**
@@ -82,8 +83,9 @@ export class GameJet {
   /** Close model: full cockpit, animated gear and vectoring petals. Built on first use. */
   get near(): NextJet {
     if (!this.nearModel) {
-      const jet = this.nearModel = new NextJet(this.design, .6, { glow: false, tail: this.foldable })
+      const jet = this.nearModel = new NextJet(this.design, .6, { glow: false, tail: this.foldable, ribbon: true })
       jet.optimize()
+      jet.setHeadlampLevel(this.lampLevel)
       this.adopt(jet)
     }
     return this.nearModel
@@ -147,6 +149,11 @@ export class GameJet {
     this.mediumModels[1]?.showroom()
     if (this.farModel && !this.detachFar) this.detachFar = applySharedPlainShowroom(this.farModel)
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => this.setLevel(detailLevel(distance, remote, this.level)))
+  }
+
+  setHeadlampLevel(level: number): void {
+    this.lampLevel = level
+    this.nearModel?.setHeadlampLevel(level)
   }
 
   setLevel(level: Level): void {
@@ -223,6 +230,7 @@ export class GameJet {
   /** Reset the parked model before its next arrival, including an already built hidden close model. */
   resetPose(): void {
     this.gear = this.throttle = 0
+    this.setHeadlampLevel(0)
     this.stowFarRing = false
     // A jet arrives hovering, so with its tail stowed.
     this.fold = this.foldable && Number(jetTailFold.value) > 0 ? 1 : 0
