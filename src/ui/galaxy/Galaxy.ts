@@ -31,7 +31,7 @@ import { frameCapMs } from '../../core/quality'
 /** Why the lobby showed the flat wordmark instead of the name in the scene, once, for the diagnostics. */
 function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmarkFallback) { startupTiming.wordmarkFallback = reason; console.info(`Mira: flat lobby wordmark: ${reason}`) } }
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
-import { insideDisc, type LabelPlace, type ScreenDisc } from './labels'
+import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
@@ -636,6 +636,42 @@ export function pickWorld(screen: readonly { id: string; x: number; y: number; r
   }
   return onId ?? nearId
 }
+/** Keep overlapping centers independently reachable without altering radii or depth order. */
+export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: ScreenDisc): void {
+  const move = (disc: LabelPlace, dx: number, dy: number) => {
+    if (2 * disc.radius > Math.min(bounds.right - bounds.left, bounds.bottom - bounds.top)) return
+    disc.x = Math.max(bounds.left + disc.radius, Math.min(bounds.right - disc.radius, disc.x + dx))
+    disc.y = Math.max(bounds.top + disc.radius, Math.min(bounds.bottom - disc.radius, disc.y + dy))
+  }
+  const push = (disc: LabelPlace, obstacle: ScreenDisc, share: number): boolean => {
+    const dx = disc.x - obstacle.x, dy = disc.y - obstacle.y
+    const distance = Math.hypot(dx, dy)
+    const overlap = disc.radius + obstacle.radius + 2 - distance
+    if (overlap <= 0.05) return false
+    const outward = distance > 1e-5 ? [dx / distance, dy / distance] : [1, 0]
+    move(disc, outward[0] * overlap * share, outward[1] * overlap * share)
+    return true
+  }
+  for (const disc of discs) if (disc.visible) move(disc, 0, 0)
+  for (let pass = 0; pass < 8; pass++) {
+    let crowded = false
+    for (let i = 0; i < discs.length; i++) {
+      const disc = discs[i]
+      if (!disc.visible) continue
+      if (push(disc, sun, 1)) crowded = true
+      for (let j = i + 1; j < discs.length; j++) {
+        const other = discs[j]
+        if (!other.visible) continue
+        if (push(other, disc, 0.5)) {
+          push(disc, other, 1)
+          crowded = true
+        }
+      }
+    }
+    if (!crowded) break
+  }
+}
+
 /**
  * Reading a planet holds the system still (issue 446). While a pointer rests on a planet or a
  * tap holds its card open, the orbits and the view's own slow drift ease to a stop, so the
@@ -859,6 +895,7 @@ uniform vec4 uAir[${MAX}];          // the limb's colour, and how deep the air i
 uniform vec4 uLook[${MAX}];         // x cloud cover, y ground gloss, z night glow (1 lava, 2 glowcaps), w land share
 uniform vec3 uCloud[${MAX}];        // each world's cloud colour
 uniform vec4 uPathN[${MAX}];        // each orbit's plane normal, and its long half axis (0: a moon, no line)
+uniform vec3 uPathShift[${MAX}];    // per-world layout correction in the original orbit coordinates
 uniform vec4 uPathP[${MAX}];        // the direction of its nearest point to the sun, and its eccentricity
 uniform highp sampler2DArray uMaps; uniform sampler2D uClose; uniform int uCloseIndex;
 out vec4 color;
@@ -926,9 +963,10 @@ void main() {
     if (uOnly >= 0 && i != uOnly) continue;
     vec3 oc = uEye - uWorld[i].xyz; float r = uWorld[i].w;
     if (uPathN[i].w > 0.0) {
+      vec3 pathEye = uEye - uPathShift[i];
       float pd = dot(orbitRay, uPathN[i].xyz);
-      float pt = -dot(uEye, uPathN[i].xyz) / (abs(pd) > 1e-4 ? pd : (pd < 0.0 ? -1e-4 : 1e-4));
-      vec3 pp = uEye + orbitRay * pt; float pr = length(pp), pw = fwidth(pr), e = uPathP[i].w;
+      float pt = -dot(pathEye, uPathN[i].xyz) / (abs(pd) > 1e-4 ? pd : (pd < 0.0 ? -1e-4 : 1e-4));
+      vec3 pp = pathEye + orbitRay * pt; float pr = length(pp), pw = fwidth(pr), e = uPathP[i].w;
       // Convert radial derivative to CSS-pixel space so trace lines hold steady across DPR and
       // low render scales without over-thickening delicate Retina hairlines.
       float pwCss = pw * max(uScale, 0.25);
@@ -1487,7 +1525,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -2612,15 +2650,60 @@ export class Galaxy {
         trailBuf[o] = p[0]; trailBuf[o + 1] = p[1]; trailBuf[o + 2] = p[2]; trailBuf[o + 3] = 0
       }
     }
-    if (this.orbitCompression < 1) {
-      for (const place of places) place.position = compressLobbyOrbitPoint(place.position, orbitAxis, view.up, this.orbitCompression)
+    const compress = (point: Vec) => {
+      if (this.orbitCompression < 1) point = compressLobbyOrbitPoint(point, orbitAxis, view.up, this.orbitCompression)
+      if (horizontalCompression < 1) point = compressLobbyOrbitPoint(point, orbitAxisX, view.right, horizontalCompression)
+      return point
     }
-    if (horizontalCompression < 1) {
-      for (const place of places) place.position = compressLobbyOrbitPoint(place.position, orbitAxisX, view.right, horizontalCompression)
+    if (skyWidth !== undefined) {
+      const orbitCentres = places.map(place => place.position)
+      for (const place of places) {
+        const parent = place.parent === undefined ? undefined : orbitCentres[place.parent]
+        if (parent) {
+          // Move the parent orbit into the sky column, preserving the moon's own local orbit.
+          const centre = compress(parent)
+          const offset = sub(place.position, parent)
+          place.position = [centre[0] + offset[0], centre[1] + offset[1], centre[2] + offset[2]]
+        } else place.position = compress(place.position)
+      }
+    } else if (this.orbitCompression < 1) {
+      for (const place of places) place.position = compress(place.position)
     }
     const mark = this.stepMark(elapsed, still, view, usableTop)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = undefined
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
+    const pathShift = this.uPathShiftBuf
+    pathShift.fill(0)
+    if (skyWidth !== undefined) {
+      const half = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
+      const cx = this.hostWidth * this.framing[0], cy = this.hostHeight * (1 - this.framing[1])
+      const sun = { x: cx + sunSlopeX * half / view.tan, y: cy - sunSlope * half / view.tan,
+        radius: Math.max(6, half * 0.04), depth: sunDepth }
+      const disks = places.map((place, i) => {
+        const d = sub(place.position, view.eye), depth = dot(d, view.forward)
+        const scale = half / (Math.max(0.001, depth) * view.tan)
+        return { id: worlds[i].id, x: cx + dot(d, view.right) * scale, y: cy - dot(d, view.up) * scale,
+          radius: place.radius * scale, depth, visible: depth > 0 }
+      })
+      const wordmark = this.markShown > 0 ? this.wordmarkScreenBox() : null
+      const before = disks.map(({ x, y }) => [x, y])
+      separateLobbyDiscs(disks, { left: 6, right: skyWidth - 6,
+        top: Math.max(usableTop, wordmark ? wordmark.y + wordmark.height + 4 : 0), bottom: this.hostHeight - 16 }, sun)
+      for (let i = 0; i < disks.length; i++) {
+        const { x, y, depth, visible } = disks[i]
+        if (!visible) continue
+        const worldPerPixel = depth * view.tan / half
+        const dx = (x - before[i][0]) * worldPerPixel, dy = (before[i][1] - y) * worldPerPixel
+        if (dx === 0 && dy === 0) continue
+        const centre = [...places[i].position] as Vec, o = i * 3
+        for (let axis = 0; axis < 3; axis++) {
+          centre[axis] += view.right[axis] * dx + view.up[axis] * dy
+          // The shader traces the original ellipse through the inverse compression.
+          pathShift[o + axis] = view.right[axis] * dx / horizontalCompression + view.up[axis] * dy / this.orbitCompression
+        }
+        places[i].position = centre
+      }
+    }
     // Held still, draw only while something is moving; the last frame stays on the canvas.
     const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || lensMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
     const glassBackdrop = !!this.glass?.available && liquidSelected()
@@ -2781,7 +2864,7 @@ export class Galaxy {
         gl.uniform4fv(u.uKind, kindView)
       }
       if (nPlaces > 0) {
-        gl.uniform4fv(u.uPathN, pathNView); gl.uniform4fv(u.uPathP, pathPView)
+        gl.uniform4fv(u.uPathN, pathNView); gl.uniform4fv(u.uPathP, pathPView); gl.uniform3fv(u.uPathShift, pathShift.subarray(0, nPlaces * 3))
       }
     }
     setFrame(gl, u, this.canvas.width, this.canvas.height, () => { this.logo!.distanceField!.bind(name => u[name]); gl.useProgram(this.program) }, crisp ? 1 : 0)
@@ -2875,6 +2958,7 @@ export class Galaxy {
   private readonly uCloudBuf = new Float32Array(MAX * 3)
   private readonly uLookBuf = new Float32Array(MAX * 4)
   private readonly uPathNBuf = new Float32Array(MAX * 4)
+  private readonly uPathShiftBuf = new Float32Array(MAX * 3)
   private readonly uPathPBuf = new Float32Array(MAX * 4)
   private readonly uSiteBuf = new Float32Array(MAX * 4)
   private readonly uRotBuf = new Float32Array(MAX * 4)

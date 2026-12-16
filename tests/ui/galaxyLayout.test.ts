@@ -3,7 +3,7 @@ import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -169,6 +169,46 @@ describe('galaxy layout', () => {
       expect(-dot(overhead.eye, overhead.forward) * overhead.tan).toBeCloseTo(-dot(original.eye, original.forward) * original.tan)
       expect(count(overhead)).toBeGreaterThan(count(original))
     }
+  })
+
+  it.each([
+    {
+      label: '625 notice before the swipe', bounds: { left: 6, right: 326, top: 163, bottom: 273 },
+      sun: { x: 166, y: 210, radius: 6, depth: 40 },
+      sample: [
+        ['volcanic', 171.5, 203.9, 8.2, 36], ['desert', 168.9, 201.7, 8.8, 37],
+        ['alpine', 207.4, 194.2, 8.4, 38], ['archipelago', 206.7, 198.6, 7.9, 35],
+        ['ice', 249.4, 238.2, 6.1, 42], ['moon', 197.2, 193.9, 4, 39],
+        ['swamp', 105.8, 210.2, 11.2, 34], ['ares', 48.7, 220.1, 6.7, 44],
+      ] as const,
+      missed: ['desert', 'alpine'],
+    },
+    {
+      label: '667 after the swipe', bounds: { left: 6, right: 350, top: 192, bottom: 359 },
+      sun: { x: 178, y: 261, radius: 7, depth: 40 },
+      sample: [
+        ['volcanic', 209.9, 266.4, 9.3, 37], ['desert', 225.3, 260.1, 9.9, 38],
+        ['alpine', 280.7, 256.3, 9.8, 35], ['archipelago', 259.2, 264.2, 9.2, 38],
+        ['ice', 119.1, 323.7, 6.6, 43], ['moon', 273.1, 252.5, 4.6, 36],
+        ['swamp', 154.2, 240.1, 11.3, 34], ['ares', 75, 239.9, 6.4, 44],
+      ] as const,
+      missed: ['moon'],
+    },
+  ])('makes every globe center targetable in $label', ({ sample, bounds, sun, missed }) => {
+    // Rounded screen positions and radii from the browser reproduction. Depth order models the recorded occluders.
+    const screen = sample.map(([id, x, y, radius, depth]) => ({ id, x, y, radius, depth, visible: true }))
+    const pick = (place: typeof screen[number]) => pickLobbyTarget(screen, sun, place.x, place.y, 16, undefined, true)
+    const skyOrder = screen.map(({ radius, depth }) => [radius, depth])
+    for (const id of missed) expect(pick(screen.find(place => place.id === id)!)).not.toBe(id)
+    separateLobbyDiscs(screen, bounds, sun)
+    for (const disc of screen) {
+      expect(pick(disc)).toBe(disc.id)
+      expect(disc.x - disc.radius).toBeGreaterThanOrEqual(bounds.left - 1e-9)
+      expect(disc.x + disc.radius).toBeLessThanOrEqual(bounds.right + 1e-9)
+      expect(disc.y - disc.radius).toBeGreaterThanOrEqual(bounds.top - 1e-9)
+      expect(disc.y + disc.radius).toBeLessThanOrEqual(bounds.bottom + 1e-9)
+    }
+    expect(screen.map(({ radius, depth }) => [radius, depth])).toEqual(skyOrder)
   })
 
   it('keeps the tuned physical gap between lane envelopes at the tuning extremes', () => {
