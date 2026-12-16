@@ -4,20 +4,25 @@ import { Connection } from '../../src/net/Connection'
 import { CLOSE_REPLACED } from '../../shared/protocol'
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 describe('legacy full-room fallback', () => {
-  it('handles the existing refusal with local bots and a persistent visible notice', () => {
+  it.each([
+    ['lobby', 'No room available. Playing locally with bots.'],
+    ['public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d', 'This public planet is full. Choose another planet in the galaxy.'],
+  ])('stops retrying a full room at %s and shows its notice', (room, notice) => {
     vi.useFakeTimers()
     const bots = { remote: true, vehicles: [] }
     const net = Object.create(NetClient.prototype)
-    Object.assign(net, { ctx: { onJoinStatus: vi.fn() }, conn: { state: 'closed', close: vi.fn() },
+    Object.assign(net, { ctx: { room, onJoinStatus: vi.fn() }, conn: { state: 'closed', close: vi.fn(), reconnectSoon: vi.fn() },
+      overflowRetries: 2,
       bots, botKinds: new Map(), remotes: new Map(), players: new Map([[1, {}]]),
       wasHost: false, onDisconnect: vi.fn(), welcomed: false })
     net.onMessage({ type: 'error', message: 'room is full' })
     expect(net.conn.close).toHaveBeenCalledOnce()
+    expect(net.conn.reconnectSoon).not.toHaveBeenCalled()
     expect(net.onDisconnect).toHaveBeenCalledWith(false)
     expect(bots.remote).toBe(false)
     expect(net.isHost).toBe(false)
     expect(net.players.size).toBe(0)
-    expect(net.ctx.onJoinStatus).toHaveBeenCalledWith('No room available. Playing locally with bots.')
+    expect(net.ctx.onJoinStatus).toHaveBeenCalledWith(notice)
     expect(vi.getTimerCount()).toBe(0)
   })
   it('ignores late socket callbacks after deliberately stopping retries', () => {
