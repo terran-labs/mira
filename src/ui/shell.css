@@ -133,7 +133,7 @@
 .lobby-panels { animation: panel-arrival 1s cubic-bezier(.333,.667,.667,1) 1s backwards; }
 @media (prefers-reduced-motion: reduce) { .lobby-panels { animation: none; } }
 
-.mira-shell:not(.is-playing) .shell-toast { display: none; }
+.mira-shell:not(.is-playing, .biome-banner-open) .shell-toast { display: none; }
 /* In play, below the focus HUD's heading line (34 px down, about 30 px tall), not over it.
    Touch, match and race layouts place their toasts themselves. */
 .mira-shell.is-playing:not(.has-touch, .has-match, .has-landmark-race) .shell-toast { top: max(72px, env(safe-area-inset-top)); }

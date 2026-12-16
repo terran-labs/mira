@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyStartWorld } from '../../src/core/startWorld'
-import { params, worldSeed } from '../../shared/params'
+import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
 import { currentPlanet } from '../../src/world/planets'
 
@@ -14,7 +14,7 @@ const session = (seed: number, extra: Partial<ResumeSnapshot> = {}): Pick<Storag
   }),
 })
 const none: Pick<Storage, 'getItem'> = { getItem: () => null }
-afterEach(() => { params.set(worldSeed.def.id, 1) })
+afterEach(() => { params.set(worldSeed.def.id, 1); params.set(worldNameSeed.def.id, 0) })
 
 describe('the world a tab starts on', () => {
   it('draws a fresh seed when nothing names one', () => {
@@ -36,6 +36,29 @@ describe('the world a tab starts on', () => {
     expect(source).toBe('link')
     expect(saved).toBeNull()
     expect(currentPlanet().id).toBe('badlands')
+  })
+  const created = 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d'
+  const accepted = { seed: 390, nameSeed: 621 }
+  it('applies the exact room lookup to a bare or edited public world link', () => {
+    for (const world of ['', 'desert.12~world.nameSeed=17']) {
+      const query = new URLSearchParams({ room: created })
+      if (world) query.set('world', world)
+      const { source } = applyStartWorld(query, none, () => 4242, accepted)
+      expect(source).toBe('link')
+      expect(currentPlanet().id).toBe('alpine')
+      expect(worldSeed.value).toBe(390)
+      expect(worldNameSeed.value).toBe(621)
+    }
+  })
+  it('keeps an accepted world on first entry and matching exact-room reload', () => {
+    const query = new URLSearchParams({ room: created, world: 'alpine.390~world.nameSeed=621' })
+    expect(applyStartWorld(query, none).source).toBe('link')
+    expect(worldSeed.value).toBe(390)
+    expect(worldNameSeed.value).toBe(621)
+    const storage = session(390, { room: created })
+    expect(applyStartWorld(query, storage, () => 4242, accepted).saved?.room).toBe(created)
+    expect(worldSeed.value).toBe(390)
+    expect(worldNameSeed.value).toBe(621)
   })
   it("opens a link's seed, even over a session in this tab on another world", () => {
     applyStartWorld(new URLSearchParams('world=desert.31337'), session(777), () => 4242)

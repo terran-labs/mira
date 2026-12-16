@@ -10,25 +10,35 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
-import { params, worldSeed } from '../../shared/params'
-import { applyPlanet, applyWorldLink, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
+import { params, worldNameSeed, worldSeed } from '../../shared/params'
+import { applyPlanet, applyWorldLink, currentPlanet, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
 import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from './publicWorlds'
-import { exactPublicRoom } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
+
+export interface PublicWorldPreset {
+  seed: number
+  nameSeed: number
+}
 
 export type StartSource = 'link' | 'resume' | 'fresh'
 
 export function applyStartWorld(
   query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore(), random: () => number = randomSeed,
+  publicWorld?: PublicWorldPreset,
 ): { saved: ResumeSnapshot | null; source: StartSource } {
   let source: StartSource = 'link'
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
   // fresh seed). Both go through the parameter registry, so the room shares them.
   const shared = query.get('world')
   const roomRecipe = publicRecipeOf(query.get('room'))
+  const created = createdPublicRoom(query.get('room'))
   const linkedPreviewValues = shared ? applyWorldLink(shared) : null
   if (linkedPreviewValues) { /* applied */ }
+  else if (created && publicWorld) {
+    applyPlanet(created.recipeId, publicWorld.seed, { nameSeed: publicWorld.nameSeed, source: 'preset' })
+  }
   else if (query.has('planet')) applyPlanet(query.get('planet')!, query.has('seed') ? Number(query.get('seed')) : random(), { source: 'preset' })
   else if (query.has('seed')) params.set(worldSeed.def.id, query.get('seed'), 'preset')
   else if (roomRecipe && LOBBY_ORBIT_HIDDEN.has(roomRecipe)) {
@@ -49,8 +59,17 @@ export function applyStartWorld(
   const asked = query.get('room') ?? ''
   const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null
   const recipe = publicRecipeOf(saved?.room ?? exact)
-  if (recipe) applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
+  if (recipe && !createdPublicRoom(saved?.room ?? exact)) applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
   // A link's explicit preview settings win even when its seed matches a saved session.
   if (saved && linkedPreviewValues) params.applySnapshot(linkedPreviewValues, 'preset')
+  if (created && publicWorld) {
+    const { seed, nameSeed } = publicWorld
+    if (currentPlanet().id !== created.recipeId) applyPlanet(created.recipeId, seed, { nameSeed, source: 'preset' })
+    else {
+      params.set(worldSeed.def.id, seed, 'preset')
+      params.set(worldNameSeed.def.id, nameSeed, 'preset')
+    }
+    if (!saved) source = 'link'
+  }
   return { saved, source }
 }
