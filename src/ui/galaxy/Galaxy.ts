@@ -44,7 +44,7 @@ import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
-import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
+import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
@@ -417,6 +417,13 @@ function lobbyOrbitShape(lane: number): ReturnType<typeof orbitShape> {
   return { ...shape, inclination: shape.inclination * 2.1, eccentricity: shape.eccentricity * 1.45 }
 }
 const LOBBY_PASS_SHIFT = 0.075
+type OrbitView = 'lobby' | 'lobby-display'
+
+/** Interleave the angular slots so radial neighbors do not also travel side by side. */
+function lobbyDisplayPhase(lane: number, count: number): number {
+  const slot = lane < Math.ceil(count / 2) ? 2 * lane : 2 * (lane - Math.ceil(count / 2)) + 1
+  return 0.9 + slot * 2 * Math.PI / count
+}
 
 /** Pack whole globe and moon envelopes. Use any freed radial space on the shortest line gaps. */
 function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], trimmed: readonly number[],
@@ -744,7 +751,7 @@ export function balanceLobbyMoonLanes(places: OrbitPlace[], amount: number): Orb
   })
 }
 
-export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false, view?: 'lobby'): OrbitPlace[] {
+export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false, view?: OrbitView): OrbitPlace[] {
   return placesAt(orbitalPaths(bodies, canonical, view), time)
 }
 
@@ -764,7 +771,7 @@ export class LobbyOrbitMotion {
   moving = false
 
   sample(bodies: readonly OrbitBody[], time: number, now: number, held = false, display = false, study?: LobbyStudyPhase): OrbitPlace[] {
-    const paths = orbitalPaths(bodies, false, 'lobby')
+    const paths = orbitalPaths(bodies, false, display ? 'lobby-display' : 'lobby')
     const roster = bodies.map(body => [body.id, body.parent, body.roomOrbit?.anchor, body.roomOrbit?.phase].join(',')).join('|')
     const goal = paths.map(path => path.path && path.rate !== undefined ? {
       near: path.orbit * (1 - path.path.eccentricity),
@@ -848,16 +855,14 @@ export class LobbyOrbitMotion {
     const moonPhases = study && paths.map((path, i) => {
       const id = bodies[i].id
       if (!id || path.parent === undefined || bodies[i].roomOrbit || !path.phaseAt) return undefined
-      return study(id, path.phaseAt(time), 2 * Math.PI / planetDayLength(id.split('~')[0]))
+      const period = display ? LOBBY_MOON_PERIOD : planetDayLength(id.split('~')[0])
+      return study(id, path.phaseAt(time), 2 * Math.PI / period)
     })
-    const places = placesAt(paths, time, samples, moonPhases || undefined)
-    if (!display) return places
-    const amount = Math.min(1, Math.max(0, ...bands.map(band => band?.pass ?? 0)) / LOBBY_PASS_SHIFT)
-    return balanceLobbyMoonLanes(places, amount)
+    return placesAt(paths, time, samples, moonPhases || undefined)
   }
 }
 
-export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, view?: 'lobby') {
+export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, view?: OrbitView) {
   /**
    * `orbitTime`, when given, places the planets round the Sun at that time while a moon's month
    * still runs on `time`: the world's sky holds the planets at its season (dayCycle.ts,
@@ -874,7 +879,8 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   for (const i of indices) { const p = parentOf(i); if (p !== undefined) moons.set(p, [...(moons.get(p) ?? []), i]) }
   const isMoon = (i: number) => parentOf(i) !== undefined
   const order = indices.filter(i => !isMoon(i)).sort((a, b) => bodies[b].heat - bodies[a].heat || a - b)
-  const lobby = view === 'lobby'
+  const lobby = view !== undefined
+  const display = view === 'lobby-display'
   const radiusAt = (i: number) => {
     if (!lobby) return worldRadius(bodies[i].size)
     return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET
@@ -885,7 +891,10 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     return Math.max(radius, ...(moons.get(i) ?? []).map((m, k) => moonDistance(radius, radiusAt(m)) + k * 0.6 + radiusAt(m)))
   }
   const shapeFor = lobby ? lobbyOrbitShape : orbitShape
-  const lanes = order.map((index, lane) => ({ ...shapeFor(lane), span: span(index) }))
+  const lanes = order.map((index, lane) => {
+    const shape = shapeFor(lane)
+    return { ...shape, inclination: shape.inclination * (display ? 0.6 : 1), span: span(index) }
+  })
   const outer = lanes.length - 1
   // Only the lobby draws each lane with its full ellipse. The physical sky keeps its existing shapes.
   const requestedTightness = canonical || outer < 3 ? 0 : orbitOuterTightness.value
@@ -897,7 +906,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   })
   const eccentricities = lobby && requestedTightness > 0
     ? lobbyBalancedEccentricities(originalEccentricities, requestedTightness) : originalEccentricities
-  const passShift = lobby ? LOBBY_PASS_SHIFT * requestedTightness : 0
+  const passShift = lobby && !display ? LOBBY_PASS_SHIFT * requestedTightness : 0
   // Passing offsets never decrease from an inner lane to an outer one. Only the
   // different eccentricities can shrink a radial gap, by at most this reserve.
   const reserve = 2 * passShift * Math.max(0, ...originalEccentricities)
@@ -906,7 +915,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     canonical, lobby ? 0 : ordinaryTightness)
   const spaced = lobby && requestedTightness > 0
     ? compactLobbyOrbits(lanes, originalEccentricities, eccentricities, wide, requestedTightness, passShift, clearance) : wide
-  const chain = lobby && passShift > 0
+  const chain = lobby && requestedTightness > 0
     ? resonantChain(lanes, eccentricities, spaced[outer], mix(CLEAR, orbitMinGap.value, requestedTightness) + reserve,
       (INNER + passShift) / (1 - eccentricities[0]), wide[outer],
       (spaced[outer] - spaced[0]) / outer)
@@ -939,11 +948,13 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
       const tilted = turnAbout(point, node, shape.inclination)
       return alignAxis ? turnAbout(tilted, alignAxis, alignment) : tilted
     }
-    // Kepler's rate either way. In a chain it is taken as the outer planet's times the ratio of
-    // turns, which is the same number and exact, so the pattern closes on itself.
-    const rate = chain ? outerRate * chain.turns[lane] / chain.turns[outer] : RATE * Math.pow(INNER / orbit, 1.5)
-    const begins = chain ? chain.phases[lane] * Math.PI * 2 : 0.9 + lane * 2.399963
-    const phaseAt = (time: number) => begins + time * rate
+    // The display keeps its formation while the resonance solver still picks
+    // the guides. Reference paths keep their original Kepler and chain rates.
+    const rate = display ? 2 * Math.PI / LOBBY_ORBIT_PERIOD
+      : chain ? outerRate * chain.turns[lane] / chain.turns[outer] : RATE * Math.pow(INNER / orbit, 1.5)
+    const begins = display ? lobbyDisplayPhase(lane, order.length)
+      : chain ? chain.phases[lane] * Math.PI * 2 : 0.9 + lane * 2.399963
+    const phaseAt = (time: number) => begins + (display ? time % LOBBY_ORBIT_PERIOD : time) * rate
     const positionAt = (time: number, orbitTime = time, sample?: LobbyOrbitSample) => {
       const mean = sample?.phase ?? phaseAt(orbitTime)
       const axis = sample?.orbit ?? orbit, eccentricity = sample?.eccentricity ?? e
@@ -951,16 +962,14 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
       return orient([Math.cos(mean) * r, 0, Math.sin(mean) * r])
     }
     const nearest = orient([Math.cos(shape.perihelion), 0, Math.sin(shape.perihelion)])
-    places[index] = { positionAt, phaseAt, radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: orient(up), nearest, eccentricity: e } }
+    places[index] = { positionAt, phaseAt, radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain && !display ? { turns: chain.turns[lane] } : {}), path: { normal: orient(up), nearest, eccentricity: e } }
     for (const [k, moon] of (moons.get(index) ?? []).entries()) {
       const mr = radiusAt(moon), d = moonDistance(radius, mr) + k * 0.6
       // A moon's month: quick enough to watch it go round, slow enough to stay calm.
       const tilt = (8 + k * 5) * Math.PI / 180
       const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
-      const monthPhaseAt = (time: number) => {
-        const period = planetDayLength(bodies[moon].id?.split('~')[0] ?? 'moon')
-        return (time % period) * 2 * Math.PI / period
-      }
+      const period = display ? LOBBY_MOON_PERIOD : planetDayLength(bodies[moon].id?.split('~')[0] ?? 'moon')
+      const monthPhaseAt = (time: number) => (time % period) * 2 * Math.PI / period
       places[moon] = { radius: mr, orbit, reach, parent: index, phaseAt: monthPhaseAt, positionAt(time, orbitTime = time, sample, moonPhase) {
         const p = positionAt(orbitTime, orbitTime, sample)
         const phaseOfOrbit = moonPhase ?? monthPhaseAt(time)
@@ -2118,7 +2127,7 @@ export function arrivalPose(bodies: readonly OrbitBody[], width: number, height:
 /** Pick a readable first alignment on narrow phones. The display clock runs normally from that phase. */
 export function portraitLobbyArrival(bodies: readonly OrbitBody[], width: number, height: number) {
   const home = arrivalPose(bodies, width, height)
-  const paths = orbitalPaths(bodies, false, 'lobby')
+  const paths = orbitalPaths(bodies, false, 'lobby-display')
   const outerRate = Math.min(...paths.flatMap(path => path.rate ? [path.rate] : []))
   const cycle = 2 * Math.PI / outerRate
   const half = width / 2
@@ -2840,7 +2849,7 @@ export class Galaxy {
         const frame = this.options.frame?.() ?? [0.5, FRAME_Y, 1 - Math.min(0.3, top / Math.max(1, height))]
         const bounds = { left: 12, right: (sky?.width ?? width) - 12, top: (sky?.top ?? top) + 8, bottom: height - 24 }
         const time = this.clockHold ? this.clock : this.orbitClock
-        const pose = chooseLobbyOverviewPose(balanceLobbyMoonLanes(orbitLayout(bodies, time, false, 'lobby'), orbitOuterTightness.value), home, {
+        const pose = chooseLobbyOverviewPose(orbitLayout(bodies, time, false, 'lobby-display'), home, {
           width, height, frame, bounds, blockers: this.options.overviewBlockers?.() ?? [], landscape: sky !== undefined,
         })
         this.overviewHome = pose
