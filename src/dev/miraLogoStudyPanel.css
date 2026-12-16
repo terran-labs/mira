@@ -1,6 +1,6 @@
 .mira-logo-study-area {
   position: fixed;
-  z-index: 8;
+  z-index: 31; /* Above the sibling lobby overlay, below modal and opening layers. */
   inset: max(78px, calc(env(safe-area-inset-top) + 56px)) max(12px, env(safe-area-inset-right))
     max(100px, calc(env(safe-area-inset-bottom) + 88px)) max(12px, env(safe-area-inset-left));
   container-type: size;
@@ -8,6 +8,7 @@
 }
 
 .mira-shell:is(:not(.galaxy-open), .is-playing, .is-descending, .biome-banner-open) > .mira-logo-study-area,
+.mira-shell:has(> .shell-overlay[inert]) > .mira-logo-study-area,
 .mira-shell:has(.lobby-gear-dock.is-open, .planet-card.is-pinned.is-shown, .lobby-menu-panel:not([hidden]), dialog[open],
   .exit-confirm:not([hidden])) > .mira-logo-study-area {
   display: none;
