@@ -74,7 +74,7 @@ import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
 import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
-import { mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
+import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
 import { hasCreatorAccess } from '../vehicles/available'
 import { resetButton } from './resetControl'
@@ -342,6 +342,7 @@ export class Shell implements System {
   private joinOpener?: HTMLElement
   private readonly matchHud: MatchHud
   private minimap?: Minimap
+  private mapAdmin = false
   /** The camera's heading across the ground, kept for when it looks straight down. */
   private viewHeading = 0
   private readonly panels: SlidingPanels
@@ -4751,6 +4752,12 @@ export class Shell implements System {
     this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
     const now = performance.now()
     this.updateSkyTooltip(now)
+    const mapAdmin = confirmedMapAdmin()
+    if (this.mapAdmin !== mapAdmin) {
+      this.mapAdmin = mapAdmin
+      this.minimap?.refreshMapAccess()
+      this.inspector.rebuild()
+    }
     if (this.minimap) {
       const mapVisible = showMinimap.value && effectiveMapShow(hasCreatorAccess())
       this.minimap.setVisible(mapVisible)
@@ -5062,7 +5069,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     shell.setSpeed(speed)
     const q = activePlayer.body.rotation()
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
-    selfMark.x = p.x; selfMark.z = p.z; selfMark.heading = heading; selfMark.color = activePlayer.colors.body; selfMark.zorbed = activePlayer.zorbed
+    selfMark.x = p.x; selfMark.y = p.y; selfMark.z = p.z; selfMark.heading = heading; selfMark.color = activePlayer.colors.body; selfMark.zorbed = activePlayer.zorbed
     shell.setMapSelf(selfMark)
     shell.setDrivenVehicle(activePlayer)
     // Sample ground height once per frame and reuse across telemetry, audio motion, and play hints.

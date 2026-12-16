@@ -1,5 +1,6 @@
 import { defineParam, type Param } from '../../shared/params'
 import type { LandmarkKind } from '../../shared/mapParams'
+import type { NetClient } from '../net'
 import type { TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 
@@ -30,6 +31,19 @@ export const mapFlares = layer(vehicles, 'Flares', 'Plasma Thunder flares')
 
 export const mapWhaleSharks = layer(places, 'WhaleSharks', 'Whale sharks')
 export const mapSurfBreaks = layer(places, 'SurfBreaks', 'Surf breaks', false)
+
+/** Only the current room's own roster can grant access. A local key or saved switch cannot. */
+export function confirmedMapAdmin(): boolean {
+  const room = (globalThis.window as { miraNet?: NetClient } | undefined)?.miraNet
+  return room?.connected === true && room.players?.get(room.id)?.role === 'creator'
+}
+
+export const mapCutaway = layer(caves, 'Cutaway', 'Cave cutaway')
+export const mapUnderground = layer(caves, 'Underground', 'Underground vehicle cue')
+export const mapSanctums = defineParam<boolean>({
+  id: 'hud.mapSanctums', group: caves, scope: 'client', label: 'Grotto sanctums', default: true,
+  get hidden() { return !confirmedMapAdmin() },
+})
 
 export const mapLandmarks = {
   base: layer(places, 'Bases', 'Space bases'),
