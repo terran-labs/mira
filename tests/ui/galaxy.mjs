@@ -540,6 +540,61 @@ async function verifyLandscapeBiomeRail() {
   }
 }
 
+async function verifyLobbySpotlight(view) {
+  const context = await browser.newContext({ ...view, reducedMotion: 'reduce' })
+  try {
+    const page = await context.newPage()
+    await page.route('**/public-rooms', route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      const { query } = route.request().postDataJSON()
+      const room = { room: 'public-alpine#2', recipeId: 'alpine', slot: 2, joinable: true }
+      return route.fulfill({ json: { hits: query === 'north' ? [
+        { kind: 'world', label: 'North Table', world: 'North Table', room },
+        { kind: 'player', label: 'Northstar', world: 'North Table', room },
+      ] : [] } })
+    })
+    await page.goto(base)
+    await ready(page)
+    const trigger = page.getByRole('button', { name: 'Search Mira', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Search Mira', exact: true })
+    const input = dialog.getByRole('combobox', { name: 'Search Mira', exact: true })
+    const open = () => view.hasTouch ? trigger.tap() : trigger.click()
+    await open()
+    await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
+    await input.fill('frame rate cap')
+    await dialog.getByRole('option', { name: /Frame rate cap/ }).waitFor()
+    assert.equal(await page.locator('#lobby-settings').count(), 0, 'typing leaves Settings closed')
+    await input.press('Enter')
+    const cap = page.locator('#lobby-settings .wi-framecap-select')
+    await cap.waitFor({ state: 'visible' })
+    assert.equal(await cap.evaluate(el => document.activeElement === el), true, 'selection reveals and focuses the actual control')
+    await page.keyboard.press('Escape')
+    await trigger.waitFor({ state: 'visible' })
+    await open()
+    await input.fill('north')
+    await dialog.getByRole('group', { name: 'Worlds' }).getByRole('option', { name: /North Table/ }).waitFor()
+    const player = dialog.getByRole('group', { name: 'Players' }).getByRole('option', { name: /Northstar/ })
+    await player.waitFor()
+    const before = await page.evaluate(() => {
+      const { shell } = window.mira
+      return { started: shell.started, room: shell.roomInput.value, selected: shell.selectedBiome?.recipe }
+    })
+    assert.deepEqual(before, { started: false, room: '', selected: undefined }, 'typing does not select or join a destination')
+    if (view.hasTouch) await player.tap()
+    else { await input.press('ArrowDown'); await input.press('Enter') }
+    await page.locator('.planet-card.is-pinned.is-shown').waitFor()
+    const inspected = await page.evaluate(() => {
+      const { shell } = window.mira
+      return { id: shell.planetCardEntry?.id, started: shell.started, room: shell.roomInput.value }
+    })
+    assert.deepEqual(inspected, { id: 'public-alpine#2', started: false, room: '' }, 'a result inspects the exact public room and leaves entry explicit')
+    await page.keyboard.press('Escape')
+    await open()
+    await input.press('Escape')
+    assert.equal(await trigger.evaluate(el => document.activeElement === el), true, 'Escape returns focus to Search')
+  } finally { await context.close() }
+}
+
 try {
   for (const view of views) {
     const context = await browser.newContext(view), page = await context.newPage()
@@ -804,6 +859,7 @@ try {
   await verifyPublicBiomeEntry()
   await verifyCreatedWorldFlightRouting()
   await verifyLandscapeBiomeRail()
+  for (const view of views) await verifyLobbySpotlight(view)
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
   // as a row of buttons and still opens the planet card.
   const flat = await browser.newPage({ viewport: { width: 390, height: 844 } })
