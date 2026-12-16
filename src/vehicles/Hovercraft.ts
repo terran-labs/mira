@@ -9,7 +9,8 @@ import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverB
 import { defineParam } from '../../shared/params'
 import { hoverLowGravityDrive, hoverSkidFriction, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
   planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate,
-  planePull as hoverSubPlanePull, climbAngle as hoverSubClimbAngle } from '../../shared/hoverSubParams'
+  planePull as hoverSubPlanePull, climbAngle as hoverSubClimbAngle,
+  returnBuoyancy, returnTilt } from '../../shared/hoverSubParams'
 import { attackAngle, planeCommand } from './hover/hullFluid'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type LiquidTransitionFx } from './Vehicle'
@@ -18,6 +19,7 @@ import { LOWWING_SPEC } from './hover/lowwing'
 import { headsIntoWater, HoverSubPhysics, waterSurface } from './hover/subPhysics'
 import { RayCaster } from './rayCast'
 import { BodyWriter } from './bodyWrite'
+import { waterSinking } from './buoyancy'
 import {
   DEFAULT_HOVER_TRANSITION, DEFAULT_MAGLEV_ATTITUDE, DEFAULT_YAW_COMMAND,
   hoverAirTarget, hoverTransitionEnvelope, maglevPadBias, maglevRollTorque,
@@ -312,6 +314,7 @@ export class Hovercraft extends Vehicle {
   private readonly subPhysics = new HoverSubPhysics()
   /** Seconds the hull's top has been held deep under water in hover mode (#716). */
   private deepTime = 0
+  private returningToHover = false
   private planeViewSet = false
   private planeViewDeflection = 0
   private readonly planeViewAt = new THREE.Vector3()
@@ -624,7 +627,7 @@ export class Hovercraft extends Vehicle {
     const forces=this.padForces
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     // Inside a zorb ball the craft rides passively: the ball carries it.
-    if(this.zorbed){this.clearSubDiveTransition();this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
+    if(this.zorbed){this.clearSubDiveTransition();this.returningToHover=false;this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
     if (!this.specialSynced || this.wasZorbed) {
       this.lastSpecial = this.input.special
       this.specialSynced = true
@@ -648,17 +651,24 @@ export class Hovercraft extends Vehicle {
     const rootScale = this.cachedRootScale
     let pressedSpecial = this.input.special !== this.lastSpecial
     this.lastSpecial = this.input.special
+    let returnBlend = 0
     if (hoverSubMode.value) {
       const remote = this.zorb.followsRemotePose
       const wasSub = this.wingsOpen
-      const surface = wasSub ? waterSurface(this.terrain, pos.x, pos.z) : -Infinity
+      const surface = wasSub || this.returningToHover ? waterSurface(this.terrain, pos.x, pos.z) : -Infinity
+      // Blend reserve displacement out as the cushion takes over. Keep the crash timer
+      // suspended until the return clears the surface, including while held under a roof.
+      if (this.returningToHover && pos.y >= surface + .25) this.returningToHover = false
       if (remote) {
+        this.returningToHover = false
         if (wasSub || this.remoteWasSub || (pressedSpecial && this.canEnterSub)) pressedSpecial = false
         this.remoteWasSub = wasSub
       } else if (pressedSpecial && (wasSub || this.canEnterSub)) {
         this.wingsOpen = !wasSub
+        this.returningToHover = wasSub && pos.y < surface
+        this.deepTime = 0
         pressedSpecial = false
-      } else if (!wasSub && this.heldDeep(pos, up, dt)) {
+      } else if (!wasSub && !this.returningToHover && this.heldDeep(pos, up, dt)) {
         // A hard landing that leaves the craft deep under water turns it into the sub (#716).
         this.wingsOpen = true
       } else if (wasSub && !Number.isFinite(surface)) {
@@ -710,9 +720,18 @@ export class Hovercraft extends Vehicle {
         return
       }
       this.clearSubDiveTransition()
-    } else if (this.wingsOpen) {
-      this.wingsOpen = false
-      this.clearSubDiveTransition()
+      if (this.returningToHover) {
+        returnBlend = THREE.MathUtils.smoothstep(surface - pos.y, -.25, .8)
+        // Generic water already supplies the hover hull's ordinary displacement when enabled.
+        const buoyancy = returnBuoyancy.value + (waterSinking.value ? 0 : 1)
+        this.writer.addForce(this.f.set(0, mass * g * buoyancy * returnBlend, 0))
+      }
+    } else {
+      this.returningToHover = false
+      if (this.wingsOpen) {
+        this.wingsOpen = false
+        this.clearSubDiveTransition()
+      }
     }
     const tiltScale=THREE.MathUtils.clamp((-down.y-.05)*5,0,1)
     const padWeight=mass*g*0.25
@@ -1022,6 +1041,7 @@ export class Hovercraft extends Vehicle {
       ductSupport=Math.max(frontSupport,cushion*0.75)
       ductForce=hoverThrust.value*scale*Math.min(1,this.input.y)
     }
+    ductForce *= 1 - returnBlend
     if(ductForce!==0){
       const dy=THREE.MathUtils.lerp(hoverComHeight.value,this.duct.y,ductSupport),dz=this.duct.z
       const ductX=pos.x+up.x*dy-forward.x*dz,ductY=pos.y+up.y*dy-forward.y*dz,ductZ=pos.z+up.z*dy-forward.z*dz
@@ -1046,7 +1066,10 @@ export class Hovercraft extends Vehicle {
     }
     const yawRateNow=w.dot(up)
     const normalRate=Math.max(0,hoverTurnRate.value*Math.PI/180)
-    const targetYaw=-this.input.x*normalRate*boost
+    const yawInput = returnBlend > 0
+      ? THREE.MathUtils.clamp(this.input.x + this.input.w * returnBlend, -1, 1)
+      : this.input.x
+    const targetYaw=-yawInput*normalRate*boost
     // Carry brake-decel arrest through the release tail of a brake-turn so high-speed drift taps
     // stop cleanly without overshooting (#473), while plain steering keeps its silky release glide (#676).
     const steeringActive = Math.abs(this.input.x) > 0.05
@@ -1061,6 +1084,12 @@ export class Hovercraft extends Vehicle {
     const pitchRate = w.dot(right), rollRate = w.dot(forward)
     let pitchT = -pitchRate * damper * I.x
     let rollT = -rollRate * damper * I.z
+    if (returnBlend > 0) {
+      // Like the Jet in hover, stick input acts directly on attitude, even with no forward flow.
+      const tilt = Math.sin(returnTilt.value * THREE.MathUtils.DEG2RAD)
+      pitchT += ((-this.input.y * tilt - forward.y) * 9 - pitchRate * 4.5) * I.x * returnBlend
+      rollT += ((this.input.x * tilt + right.y) * 9 - rollRate * 4.5) * I.z * returnBlend
+    }
     if (maglevFeel > 0 && total > 0 && up.y > .6 && env.groundAuthority > 0) {
       let upH = 1
       if (up.y < .85) { const u = (up.y - .6) * 4; upH = u * u * (3 - 2 * u) }
@@ -1460,6 +1489,7 @@ export class Hovercraft extends Vehicle {
     this.clearSubDiveTransition()
     this.subPhysics.reset()
     this.deepTime = 0
+    this.returningToHover = false
     this.planeViewSet = false
     this.planeViewDeflection = 0
     this.remoteJumpWait = 0
