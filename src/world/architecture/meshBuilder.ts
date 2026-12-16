@@ -81,6 +81,7 @@ export const OPAQUE_ARCH_ROLES: readonly ArchMaterialRole[] = [
 ]
 
 type V3 = [number, number, number]
+type RailSection = { left: V3; right: V3 }
 
 function normAngle(a: number): number {
   let r = a % (Math.PI * 2)
@@ -109,7 +110,7 @@ class MeshCollector {
   private readonly colIdx: number[] = []
   readonly biosphereDomes: BiosphereDomeAnchor[] = []
 
-  constructor(private readonly buildCollider = true) {}
+  constructor(readonly buildCollider = true) {}
 
   addColliderTri(a: V3, b: V3, c: V3): void {
     if (!this.buildCollider) return
@@ -149,6 +150,85 @@ class MeshCollector {
     this.addColliderQuad(lT0, rT0, rT1, lT1)
     this.addColliderQuad(rB0, rT0, lT0, lB0)
     this.addColliderQuad(lB1, lT1, rT1, rB1)
+  }
+
+  /** Join the collision faces of consecutive ribbon rails, capping only actual ends. */
+  addColliderRibbonRail(points: readonly V3[], enabled: Uint8Array, height: number): void {
+    if (!this.buildCollider) return
+    const halfThick = 0.16
+    const segments = Array.from(enabled, (active, i) => {
+      if (!active) return undefined
+      const a = points[i], b = points[(i + 1) % points.length]
+      const dx = b[0] - a[0], dz = b[2] - a[2]
+      const length = Math.hypot(dx, dz)
+      return length < 1e-4 ? undefined : { x: -dz / length, z: dx / length, length }
+    })
+    const section = (p: V3, x: number, z: number): RailSection => ({
+      left: [p[0] - x, p[1], p[2] - z],
+      right: [p[0] + x, p[1], p[2] + z],
+    })
+    const top = (p: V3): V3 => [p[0], p[1] + height, p[2]]
+    const emit = (a: RailSection, b: RailSection): void => {
+      const aLeftTop = top(a.left), aRightTop = top(a.right)
+      const bLeftTop = top(b.left), bRightTop = top(b.right)
+      if (a.left !== b.left) this.addColliderQuad(a.left, aLeftTop, bLeftTop, b.left)
+      if (a.right !== b.right) this.addColliderQuad(b.right, bRightTop, aRightTop, a.right)
+      if (a.left === b.left) this.addColliderTri(aLeftTop, aRightTop, bRightTop)
+      else if (a.right === b.right) this.addColliderTri(aLeftTop, aRightTop, bLeftTop)
+      else this.addColliderQuad(aLeftTop, aRightTop, bRightTop, bLeftTop)
+    }
+    const cap = (s: RailSection, start: boolean): void => {
+      const a = start ? s.right : s.left
+      const b = start ? s.left : s.right
+      this.addColliderQuad(a, top(a), top(b), b)
+    }
+    const closed = enabled.length === points.length
+    const startSections: Array<RailSection | undefined> = []
+    const endSections: Array<RailSection | undefined> = []
+    for (let i = 0; i < points.length; i++) {
+      const prevIndex = i === 0 && closed ? segments.length - 1 : i - 1
+      const prev = segments[prevIndex], next = segments[i]
+      const p = points[i]
+      if (!prev && !next) continue
+
+      if (prev && next) {
+        const dot = prev.x * next.x + prev.z * next.z
+        const turn = prev.x * next.z - prev.z * next.x
+        // Bound both the width of the miter and its reach into short neighboring segments.
+        const denom = 1 + dot
+        if (denom >= 0.5 && halfThick * Math.abs(turn) <= 0.5 * Math.min(prev.length, next.length) * denom) {
+          const scale = halfThick / denom
+          const join = section(p, (prev.x + next.x) * scale, (prev.z + next.z) * scale)
+          endSections[prevIndex] = startSections[i] = join
+          continue
+        }
+        const a = section(p, prev.x * halfThick, prev.z * halfThick)
+        const b = section(p, next.x * halfThick, next.z * halfThick)
+        endSections[prevIndex] = a
+        startSections[i] = b
+        if (dot < 0 && Math.abs(turn) < 1e-6) {
+          // An exact reversal is a physical rail extremity, with one face across the fold.
+          cap(a, false)
+        } else {
+          // Bevel the outside of a sharp turn. The shared inside point keeps both walls joined.
+          if (turn >= 0) a.right = b.right = p
+          else a.left = b.left = p
+          emit(a, b)
+        }
+      } else if (prev) {
+        const end = section(p, prev.x * halfThick, prev.z * halfThick)
+        endSections[prevIndex] = end
+        cap(end, false)
+      } else if (next) {
+        const start = section(p, next.x * halfThick, next.z * halfThick)
+        startSections[i] = start
+        cap(start, true)
+      }
+    }
+    for (let i = 0; i < segments.length; i++) {
+      const a = startSections[i], b = endSections[i]
+      if (a && b) emit(a, b)
+    }
   }
 
   addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false): void {
@@ -449,6 +529,12 @@ function emitRibbon(
   const count = closed ? n : n - 1
   const effRailH = Math.max(1.15, railHeight)
   const rightVecs: [number, number][] = []
+  const railedSegments = guardRails && m.buildCollider ? new Uint8Array(count) : undefined
+  const railPoint = (i: number, side: number): V3 => {
+    const p = pts[i], r = rightVecs[i]
+    const offset = side * (halfWidth - 0.1)
+    return [p[0] + r[0] * offset, p[1], p[2] + r[1] * offset]
+  }
   for (let i = 0; i < n; i++) {
     const prev = pts[i > 0 ? i - 1 : closed ? n - 1 : 0]
     const next = pts[i + 1 < n ? i + 1 : closed ? 0 : n - 1]
@@ -511,10 +597,9 @@ function emitRibbon(
 
     // Futuristic stanchion + glowing top handrail + full-height solid barrier collider (#552).
     if (railedHere) {
-      const railOff = halfWidth - 0.1
+      if (railedSegments) railedSegments[i] = 1
       for (const s of [-1, 1]) {
-        const b0: V3 = [p0[0] + r0[0] * s * railOff, p0[1], p0[2] + r0[1] * s * railOff]
-        const b1: V3 = [p1[0] + r1[0] * s * railOff, p1[1], p1[2] + r1[1] * s * railOff]
+        const b0 = railPoint(i, s), b1 = railPoint(j, s)
         const t0: V3 = [b0[0], b0[1] + effRailH, b0[2]]
         const t1: V3 = [b1[0], b1[1] + effRailH, b1[2]]
         const mid0: V3 = [b0[0], b0[1] + effRailH * 0.55, b0[2]]
@@ -531,7 +616,6 @@ function emitRibbon(
         } else if (lod === 2) {
           m.addBeam(glowRails ? 'glow' : 'accent', t0, t1, 0.07, false)
         }
-        m.addColliderBarrier(b0, b1, effRailH, 0.16)
       }
     }
 
@@ -545,6 +629,9 @@ function emitRibbon(
         m.addTorusRing('glow', p0[0], p0[1] - thickness - 0.5, p0[2], 1.0, 0.12, lod === 0 ? 12 : 8, 5)
       }
     }
+  }
+  if (railedSegments) {
+    for (const side of [-1, 1]) m.addColliderRibbonRail(pts.map((_, i) => railPoint(i, side)), railedSegments, effRailH)
   }
 }
 
