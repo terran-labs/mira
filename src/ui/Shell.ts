@@ -431,9 +431,15 @@ export class Shell implements System {
     this.galaxy?.unpin()
     this.planetCards?.point(undefined)
     if (!restoreFocus || !entry) return
-    const opener = entry.opener
-    const target = opener instanceof HTMLButtonElement && opener.disabled ? this.galaxyChips.get(entry.id) : opener
-    if (target?.isConnected && !target.closest('[hidden], [inert]')) target.focus({ preventScroll: true })
+    const opener = entry.opener, active = document.activeElement
+    if (active && active !== opener && active !== document.body && active !== this.element &&
+        !this.planetCards?.element.contains(active)) return
+    const caption = this.galaxyChips.get(entry.id), key = this.galaxyWorldKeys.get(entry.id)
+    const target = [opener, caption, key].find((control): control is HTMLElement =>
+      !!control?.isConnected && !control.matches(':disabled') && !control.closest('[hidden], [inert]') &&
+      (control !== caption && control !== key || control.tabIndex === 0) &&
+      control.getClientRects().length > 0 && getComputedStyle(control).visibility === 'visible')
+    target?.focus({ preventScroll: true })
   }
   /** Cached MediaQueryList instances to avoid per-frame matchMedia() allocations. */
   private readonly mqCompact = matchMedia(COMPACT_SIDEBAR)
