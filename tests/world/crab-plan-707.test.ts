@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DANCE_EASE_S, DANCE_FIGURES, DANCE_S, DANCE_WINDOW_S, LEG_S, PLAN_MAX_SPEED, buildCrabRoute, danceAt, dancePose, walkPlan,
+  DANCE_EASE_S, DANCE_FIGURES, DANCE_GATHER_M, DANCE_S, DANCE_WINDOW_S, LEG_S, PLAN_MAX_SPEED, buildCrabRoute, danceAt, danceFloor, dancePose, walkPlan,
   type CrabPlanPoint, type CrabRoute,
 } from '../../src/world/terrain/crabPlan'
 
@@ -57,6 +57,22 @@ describe('Beach crab plans (#707)', () => {
     expect(slow).toBeGreaterThan(0)
     expect(quick).toBeGreaterThan(0)
     expect(farthest).toBeGreaterThan(25)
+  })
+
+  it('dances only where every member can walk to the floor: no crab sprints in from down the beach', () => {
+    // The first dance floor was the colony's home; a crab out on a journey dashed tens of metres to it.
+    let ok = 0, refused = 0
+    const floor = { x: 0, z: 0 }, p = point()
+    for (let w = 0; w < 300; w++) {
+      const t = w * DANCE_WINDOW_S + 1
+      const seeds = [11, 22, 33]
+      if (danceFloor(route, seeds, t, floor)) {
+        ok++
+        seeds.forEach((sd, m) => { walkPlan(route, sd, m, w * DANCE_WINDOW_S, p); expect(Math.hypot(p.x - floor.x, p.z - floor.z)).toBeLessThanOrEqual(DANCE_GATHER_M + 1e-9) })
+      } else refused++
+    }
+    expect(ok).toBeGreaterThan(0)
+    expect(refused).toBeGreaterThan(0)
   })
 
   it('dances only sometimes, eases in and out, and every member keeps its own place', () => {

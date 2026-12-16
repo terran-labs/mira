@@ -38,9 +38,9 @@ import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { hash2, subSeed } from './noise'
-import { buildCrabRoute, danceAt, dancePose, walkPlan, type CrabPlanPoint, type CrabRoute } from './crabPlan'
+import { DANCE_WINDOW_S, buildCrabRoute, danceAt, danceFloor, dancePose, walkPlan, type CrabPlanPoint, type CrabRoute } from './crabPlan'
 import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
-import { nightBloomNode, nightVisNode } from './bioGlow'
+import { nightVisNode } from './bioGlow'
 import { ScorchMarks } from '../../weapons/impact/ScorchMarks'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
@@ -721,7 +721,7 @@ export const CRAB_FAR_FROM = 30
 /** Seconds a burrow mark lasts, fading over its last half. */
 export const CRAB_MARK_LIFE_S = 9
 /** A burrow mark's width, in crab sizes (its shaded middle is about 0.42 of that). */
-export const CRAB_MARK_SIZE = 2.3
+export const CRAB_MARK_SIZE = 3.4
 
 /** How brightly the crabs glow at night: their eyes and the seam round the shell. */
 export const worldCrabGlow = defineParam<number>({
@@ -729,11 +729,11 @@ export const worldCrabGlow = defineParam<number>({
 })
 /** How dark a burrow mark is in the sand. */
 export const worldCrabBurrowMark = defineParam<number>({
-  id: 'world.crabBurrowMark', label: 'Beach crabs: burrow mark darkness', group: 'World', scope: 'client', default: 0.65, min: 0, max: 1, step: 0.05,
+  id: 'world.crabBurrowMark', label: 'Beach crabs: burrow mark darkness', group: 'World', scope: 'client', default: 0.9, min: 0, max: 1, step: 0.05,
 })
 
-/** The crab's light, one colour for the whole kind: a pale sea-glass green, warmed a little by the colony's shell. */
-const CRAB_LIGHT = new THREE.Color(0.42, 1.0, 0.82)
+/** The crab's light, one colour for the whole kind: sea-glass green, warmed a little by the colony's shell. */
+const CRAB_LIGHT = new THREE.Color(0.12, 0.85, 0.55)
 
 /**
  * The crab's instanced geometry at one level of detail (`crabShape.ts`), with its three
@@ -810,7 +810,8 @@ export function createSpaceCrabMaterial(): {
   // The normal turned by the same yaw, handed to the lighting in view space.
   const n = attribute('normal', 'vec3')
   const worldNormal = vec3(n.x.mul(cy).add(n.z.mul(sy)), n.y, n.z.mul(cy).sub(n.x.mul(sy))).toVarying('vCrabNormal')
-  mat.normalNode = normalize(cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz)
+  const viewNormal = normalize(cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz)
+  mat.normalNode = viewNormal
 
   // Colour: the colony palette's slot, tinted. The shell is darker toward its rim and pale underneath,
   // as a crab's is; claws a shade brighter with dark tips; legs a shade darker; eyes dark and wet.
@@ -819,7 +820,7 @@ export function createSpaceCrabMaterial(): {
   const vLook = vec4(look.z, st.z, st.w, 0).toVarying('vCrabLife')
   mat.colorNode = skipInNormalsPrePass(Fn(() => {
     const lat = cPart.z
-    const belly = smoothstep(0.0, -0.7, lat).mul(isShell)
+    const belly = float(1).sub(smoothstep(-0.7, 0.0, lat)).mul(isShell)
     const shell = mix(base.mul(float(0.78).add(lat.max(0).mul(0.3))), vec3(0.92, 0.86, 0.74), belly.mul(0.55))
     const claw = mix(base.mul(1.1), base.mul(0.32), smoothstep(0.93, 1.0, cPart.w))
     const leg = mix(base.mul(0.72), base.mul(0.4), smoothstep(0.85, 1.0, cPart.w))
@@ -831,7 +832,7 @@ export function createSpaceCrabMaterial(): {
     return col
   })(), vec3(0.5))
   mat.roughnessNode = skipInNormalsPrePass(Fn(() => {
-    let r = mix(float(0.34), float(0.55), smoothstep(0.0, -0.7, cPart.z))
+    let r = mix(float(0.34), float(0.55), float(1).sub(smoothstep(-0.7, 0.0, cPart.z)).mul(isShell))
     r = mix(r, mix(float(0.4), float(0.07), smoothstep(0.65, 0.85, cPart.w)), isEye)
     r = mix(r, float(0.3), isClaw)
     r = mix(r, float(0.52), isLeg)
@@ -844,13 +845,18 @@ export function createSpaceCrabMaterial(): {
   // and the dance's beat. Under the sand the seam goes out; the eyes keep their light while they peek.
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const glow = vLook.x, burrow = vLook.y, peek = vLook.z
-    const light = mix(vec3(CRAB_LIGHT.r, CRAB_LIGHT.g, CRAB_LIGHT.b), base, 0.2)
-    const seam = smoothstep(0.24, 0.0, abs(cPart.z.sub(0.06))).mul(isShell)
-    const eyes = isBall.mul(float(1).sub(burrow).max(peek))
-    const night = nightVisNode.mul(nightBloomNode)
-    // A little light even by day in the eyes, so a crab looks back at you.
-    const day = isBall.mul(0.04)
-    return light.mul(eyes.mul(0.9).add(seam.mul(float(1).sub(burrow)).mul(0.28)).mul(glow).mul(night).mul(glowScale).add(day))
+    const light = mix(vec3(CRAB_LIGHT.r, CRAB_LIGHT.g, CRAB_LIGHT.b), base, 0.15)
+    // A thin line of light round the shell's rim, just above its widest point.
+    const seam = float(1).sub(smoothstep(0.0, 0.07, abs(cPart.z.sub(0.06)))).mul(isShell)
+    // The eye is a soft orb: brightest where it faces the camera, dimmer toward its rim, never a flat disc.
+    const facing = viewNormal.z.clamp(0, 1)
+    const orb = facing.mul(facing).mul(0.75).add(0.25)
+    const eyes = isBall.mul(float(1).sub(burrow).max(peek)).mul(orb)
+    // Night alone (no extra bloom gain): a little light goes a long way in the dark.
+    const night = nightVisNode
+    // A glint of the light even by day in the eyes, so a crab looks back at you.
+    const day = isBall.mul(orb).mul(0.03)
+    return light.mul(eyes.mul(0.42).add(seam.mul(float(1).sub(burrow)).mul(0.16)).mul(glow).mul(night).mul(glowScale).add(day))
   })(), vec3(0))
 
   applyCurve(mat)
@@ -923,6 +929,9 @@ export class SpaceCrabs implements System {
   private readonly plan: CrabPlanPoint = { x: 0, z: 0, vx: 0, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
   private readonly dancer: CrabPlanPoint = { x: 0, z: 0, vx: 0, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
   private agents: SpaceCrabAgent[] = []
+  private memberSeeds: number[][] = []
+  /** Each colony's dance floor for the current window. */
+  private floors: ({ window: number; ok: boolean; x: number; z: number } | undefined)[] = []
   private colonies: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   private builtSeaKind = -1
   private builtEnabled = -1
@@ -996,9 +1005,15 @@ export class SpaceCrabs implements System {
     this.groundQuery.size = data.size
     const look = data.settings.look
     const pal = CRAB_BIOME_PALETTES[look] ?? DEFAULT_CRAB_PALETTE
-    for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r, c.g, c.b) }
+    // The colour the owner was shown and liked ("super cute") was the palette's linear colour squared: the
+    // first material applied it twice by accident. Kept on purpose, applied once.
+    for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r * c.r, c.g * c.g, c.b * c.b) }
     this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS)
     this.agents = createSpaceCrabAgents(this.colonies.seeds, look)
+    // Each colony's members' seeds in member order, for the dance floor.
+    this.memberSeeds = this.colonies.members.map(() => [])
+    for (const sd of this.colonies.seeds) if (sd.colony != null && sd.colony >= 0) this.memberSeeds[sd.colony][sd.member ?? 0] = sd.seed
+    this.floors = []
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
@@ -1014,14 +1029,22 @@ export class SpaceCrabs implements System {
     walkPlan(route, a.seed, a.member, t, p)
     const members = this.colonies.members[c]
     const dance = danceAt(this.colonies.colonySeeds[c], members, t)
-    if (dance && dance.share > 0) {
+    // The floor: the middle of the members as the window opened, if they were all close enough to gather.
+    const window = Math.floor(t / DANCE_WINDOW_S)
+    let floor = this.floors[c]
+    if (dance && (!floor || floor.window !== window)) {
+      floor = { window, ok: false, x: 0, z: 0 }
+      floor.ok = danceFloor(route, this.memberSeeds[c], t, floor)
+      this.floors[c] = floor
+    }
+    if (dance && dance.share > 0 && floor?.ok) {
       const h = route.home, n = route.xs.length
       const i0 = Math.max(0, h - 1), i1 = Math.min(n - 1, h + 1)
       let tx = route.xs[i1] - route.xs[i0], tz = route.zs[i1] - route.zs[i0]
       const tl = Math.hypot(tx, tz) || 1
       tx /= tl; tz /= tl
       const d = this.dancer
-      dancePose(dance.figure, a.member, members, dance.into, route.xs[h], route.zs[h], tx, tz, route.seaX[h], route.seaZ[h], d)
+      dancePose(dance.figure, a.member, members, dance.into, floor.x, floor.z, tx, tz, route.seaX[h], route.seaZ[h], d)
       const s = dance.share
       p.x += (d.x - p.x) * s; p.z += (d.z - p.z) * s
       p.vx += (d.vx - p.vx) * s; p.vz += (d.vz - p.vz) * s

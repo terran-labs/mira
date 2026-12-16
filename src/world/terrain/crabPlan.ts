@@ -16,9 +16,10 @@
  *     one side), so speed varies leg to leg: an amble when the waypoints are close, a dash when far.
  *   - The waypoints come from a smooth noise along the route, so most legs stay near home and now
  *     and then a run of them carries the crab far down the beach and back (a journey).
- *   - Colonies dance. In some dance windows (`DANCE_WINDOW_S`, seeded per colony) the crabs gather,
- *     dance one of the figures below for `DANCE_S` seconds on a shared beat, and go back to their
- *     walks. Gathering and parting are eased, so no crab jumps.
+ *   - Colonies dance. In some dance windows (`DANCE_WINDOW_S`, seeded per colony), when every member
+ *     is within `DANCE_GATHER_M` of the middle of them, the crabs gather there, dance one of the
+ *     figures below for `DANCE_S` seconds on a shared beat, and go back to their walks. Gathering and
+ *     parting are eased walks, so no crab jumps or sprints.
  *
  * The plan is only where a crab wants to be. The crab itself (`stepSpaceCrabAgent`) walks toward
  * it sideways, and everything about vehicles and beams overrides it: a crab hides first and
@@ -171,6 +172,29 @@ export function walkPlan(route: CrabRoute, seed: number, slot: number, t: number
   out.z = a * a * wpA.z + 2 * a * e * cz + e * e * wpB.z
   out.vx = (2 * a * (cx - wpA.x) + 2 * e * (wpB.x - cx)) * de
   out.vz = (2 * a * (cz - wpA.z) + 2 * e * (wpB.z - cz)) * de
+}
+
+/** The farthest a dancer may be from the floor when its dance window opens, metres: gathering stays a walk. */
+export const DANCE_GATHER_M = 8
+
+/**
+ * Where a colony dances in the window that holds room time `t`: the middle of its members' walk
+ * positions as the window opens, or null when any member is further than `DANCE_GATHER_M` from it
+ * (one is off down the beach on a journey: no dance this time). A pure function, so every player
+ * agrees. `seeds[m]` is member m's seed.
+ */
+export function danceFloor(route: CrabRoute, seeds: readonly number[], t: number, out: { x: number; z: number }): boolean {
+  const opens = Math.floor(t / DANCE_WINDOW_S) * DANCE_WINDOW_S
+  const p: CrabPlanPoint = { x: 0, z: 0, vx: 0, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
+  let sx = 0, sz = 0
+  const xs: number[] = [], zs: number[] = []
+  for (let m = 0; m < seeds.length; m++) {
+    walkPlan(route, seeds[m], m, opens, p)
+    xs.push(p.x); zs.push(p.z); sx += p.x; sz += p.z
+  }
+  out.x = sx / seeds.length; out.z = sz / seeds.length
+  for (let m = 0; m < seeds.length; m++) if (Math.hypot(xs[m] - out.x, zs[m] - out.z) > DANCE_GATHER_M) return false
+  return true
 }
 
 /** The colony's dance at room time `t`, if one is on: its figure, how far in, and the eased share. */

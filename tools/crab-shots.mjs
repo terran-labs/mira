@@ -75,18 +75,41 @@ const install = () => {
     const sys = window.crabSystem(), a = sys.crabs[index], col = sys.colonies
     if (a.colony < 0) return null
     const route = col.routes[a.colony], members = col.members[a.colony], cs = col.colonySeeds[a.colony]
+    const seeds = []
+    for (const sd of col.seeds) if (sd.colony === a.colony) seeds[sd.member] = sd.seed
     const p = { x: 0, z: 0, vx: 0, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
-    for (let t = 1000; t < 1000 + 6 * 3600; t += 1) {
+    const sea = { x: route.seaX[route.home], z: route.seaZ[route.home] }
+    // A camera `back` m landward of `at` and `up` m above the sand, looking at it.
+    const camOn = (x, z, back, up) => {
+      const ex = x - sea.x * back, ez = z - sea.z * back
+      return { eye: [ex, s.terrain.heightAt(ex, ez) + up, ez], at: [x, s.terrain.heightAt(x, z) + 0.3, z] }
+    }
+    for (let t = 1000; t < 1000 + 12 * 3600; t += 1) {
       if (kind === 'dance') {
         const d = plan.danceAt(cs, members, t)
-        if (d && d.share === 1 && (figure == null || d.figure === figure)) return { t: t - 6 - lead, figure: d.figure, members }
+        if (!d || d.share !== 1 || (figure != null && d.figure !== figure)) continue
+        const floor = { x: 0, z: 0 }
+        if (!plan.danceFloor(route, seeds, t, floor)) continue
+        // Start (after the 2 s preroll) `lead` s into the full figure, looking at the floor.
+        return { t: t - 2 + lead, figure: d.figure, members, floor: [floor.x, floor.z], ...camOn(floor.x, floor.z, 7, 2.4) }
       } else {
+        if (plan.danceAt(cs, members, t) || plan.danceAt(cs, members, t + 8)) continue
         plan.walkPlan(route, a.seed, a.member, t, p)
-        const far = Math.hypot(p.x - route.xs[route.home], p.z - route.zs[route.home])
-        if (Math.hypot(p.vx, p.vz) > 1.1 && far > 20 && !plan.danceAt(cs, members, t)) return { t: t - lead, far }
+        const x0 = p.x, z0 = p.z
+        plan.walkPlan(route, a.seed, a.member, t + 8, p)
+        const far = Math.hypot(p.x - x0, p.z - z0)
+        if (far < 12) continue
+        const mx = (x0 + p.x) / 2, mz = (z0 + p.z) / 2
+        return { t: t - 2 + lead, far, ...camOn(mx, mz, far * 0.9 + 4, 3) }
       }
     }
     return null
+  }
+  /** Hold the camera still at `eye`, looking at `at`. */
+  window.fixCamera = (eye, at) => {
+    const e = new V(...eye), l = new V(...at)
+    window.__afterFrame = () => s.camera.setCinematicPose(e, l, 50)
+    s.camera.setCinematicPose(e, l, 50)
   }
   window.hideUi = () => {
     const canvas = game.renderer.domElement
@@ -291,6 +314,8 @@ try {
         await page.evaluate(t => window.setRoomTime(t), m.t)
         await ticks(page, 2)
         crab = { ...(await page.evaluate(([d, h, i]) => window.pickCrab(d, h, i), [take.dist ?? 5, take.height ?? 1.6, crab.index])), moment: m }
+        // A dance or a journey is filmed from a still camera that holds the whole of it.
+        await page.evaluate(([e, a]) => window.fixCamera(e, a), [m.eye, m.at])
       }
     }
     await ticks(page, 120)
