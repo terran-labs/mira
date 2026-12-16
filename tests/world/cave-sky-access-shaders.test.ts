@@ -8,7 +8,8 @@
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { positionWorld, uniform, renderGroup, vec3, vec4, float } from 'three/tsl'
-import { caveSkyAccess } from '../../src/world/terrain/caves/skyAccessNodes'
+import { caveSkyAccess, setTerrainSkyHeight } from '../../src/world/terrain/caves/skyAccessNodes'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
 
 type Built = { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; vertexShader: string; fragmentShader: string }
 function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder) {
@@ -38,6 +39,11 @@ it('declares every uniform it reads, in every material built after the first, in
   const a = new T.MeshBasicNodeMaterial(); a.colorNode = vec3(1).mul(caveSkyAccess(positionWorld)); mats.push(['access', a])
   const b2 = new T.MeshBasicNodeMaterial(); b2.colorNode = vec3(otherF).add((other as unknown as { element(i: number): { xyz: never } }).element(1).xyz).mul(caveSkyAccess(positionWorld)); mats.push(['mixed', b2])
   const st = new T.MeshStandardNodeMaterial(); st.colorNode = vec3(float(0.5).mul(caveSkyAccess(positionWorld))); mats.push(['standard', st])
+  const terrain = new T.MeshStandardNodeMaterial()
+  const field = new ClipmapField()
+  terrain.colorNode = vec3(caveSkyAccess(positionWorld))
+  setTerrainSkyHeight(terrain, field.nodes().nativeHeight)
+  mats.push(['terrain', terrain])
   const lines: string[] = []
   // The lookup adds no uniform buffer of its own to a shader: WebGPU allows 12 a stage, and the
   // heaviest materials (inland water) failed their pipelines when it added three (GL probe, #715).
@@ -59,4 +65,6 @@ it('declares every uniform it reads, in every material built after the first, in
   }
   expect(lines).toEqual([])
   expect(bufferCounts.get('access')).toBe(bufferCounts.get('plain'))
+  expect(bufferCounts.get('terrain')).toBeLessThanOrEqual(12)
+  field.dispose()
 })

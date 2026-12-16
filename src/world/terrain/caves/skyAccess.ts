@@ -50,6 +50,8 @@ export interface Enclosure {
   tMax: number
   /** Height the roof values are kept relative to (half floats are finer near 0). */
   baseY: number
+  /** Spring vaults need their actual passage crown for terrain classification on steep banks. */
+  terrainVault?: boolean
   /**
    * One plan column at local (s, t), world (wx, wz): whether it is open to the sky (an opening),
    * a passage under cover (air a vehicle or the camera can be in), or rock under cover; and the
@@ -57,7 +59,7 @@ export interface Enclosure {
    */
   column(s: number, t: number, wx: number, wz: number, out: ColumnSample): void
 }
-export interface ColumnSample { kind: ColumnKind; roof: number }
+export interface ColumnSample { kind: ColumnKind; roof: number; crown?: number }
 export const enum ColumnKind { Open = 0, Passage = 1, Rock = 2 }
 
 /** Where a grid sits and how big it is, known before it is built (for packing the texture up front). */
@@ -94,6 +96,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   const { ns, nt, s0, t0 } = f
   const n = ns * nt
   const d = new Float32Array(n), roof = new Float32Array(n)
+  const terrain = e.terrainVault ? { crown: new Float32Array(n), passage: new Uint8Array(n) } : undefined
   const kind = new Uint8Array(n)
   const col: ColumnSample = { kind: ColumnKind.Open, roof: 0 }
   for (let j = 0; j < nt; j++) {
@@ -105,6 +108,10 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
       const k = j * ns + i
       kind[k] = col.kind
       roof[k] = col.roof - e.baseY
+      if (terrain && col.kind === ColumnKind.Passage && col.crown !== undefined) {
+        terrain.crown[k] = col.crown - e.baseY
+        terrain.passage[k] = 1
+      }
       // A long burrow's row is hundreds of column queries: yield inside it, not only between rows.
       if ((i & (COLUMN_STEP - 1)) === COLUMN_STEP - 1) yield
     }
@@ -164,7 +171,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   }
   // A grid with no open or passage cell at all: leave it fully lit rather than black.
   for (let k = 0; k < n; k++) if (!Number.isFinite(d[k])) d[k] = 0
-  out.grid = { ...f, d, roof }
+  out.grid = { ...f, d, roof, terrain }
 }
 
 /** Build one enclosure's grid now, in one go (tests and tools). */
@@ -229,6 +236,7 @@ export function springHoodEnclosure(data: TerrainData, c: SpringCavePlacement): 
     // s = -lz (into the hill), t = lx: the hood's world = c + lx * (dirZ, -dirX) + lz * (dirX, dirZ).
     x: c.x, z: c.z, dirX: -c.dirX, dirZ: -c.dirZ,
     sMin: -(c.depthFront + 8), sMax: c.depthBack + c.wallThick + 4, tMin: -maxHalf, tMax: maxHalf, baseY: c.y,
+    terrainVault: true,
     column(s, t, wx, wz, out) {
       const lx = t, lz = -s
       const hill = sampleSurface(data, data.heights, wx, wz)
@@ -242,6 +250,7 @@ export function springHoodEnclosure(data: TerrainData, c: SpringCavePlacement): 
         if (springCaveVaultSdf(c, lx, lz, y) >= 0) { ceiling = y; break }
       }
       out.kind = ColumnKind.Passage
+      out.crown = c.y + ceiling
       out.roof = Math.max(c.y + ceiling + HOOD_ROOF, Math.min(hill, c.y + ceiling + HOOD_ROOF + 40))
     },
   }
