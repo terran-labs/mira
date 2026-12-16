@@ -8,6 +8,9 @@
  * second the director thinks. Nothing here runs per physics step.
  */
 import { StructurePlay } from '../play/StructurePlay'
+import type { CreatureEncounterEvent, CreatureEncounterSpeaker } from '../play/CreatureEncounter'
+import { CreatureLines, creatureLocation } from './creatureLines'
+import { chatOn } from '../../../shared/chat'
 import type { Game, System } from '../../core/Game'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
@@ -62,6 +65,7 @@ export interface BanterBots {
   readonly vehicles: readonly Vehicle[]
   readonly brainList: readonly BotBrain[]
   readonly navigator?: Navigator
+  setCreatureEncounterSpeaker(speaker: CreatureEncounterSpeaker | null): void
 }
 
 const LOOKS = ['volcanic', 'desert', 'alpine', 'island', 'icy', 'obsidian', 'badlands', 'lunar', 'swampy', 'rust-red']
@@ -131,6 +135,7 @@ export class HostBanter implements System {
   get cavernHangout() { return this.structures.cavernHangout }
   private sampleTime = 0
   private thinkTime = 0
+  private readonly creatureLines = new CreatureLines()
   private readonly tracks = new Map<number, Track>()
   private botViews: BanterBot[] = []
   private playerViews: BanterPlayer[] = []
@@ -149,7 +154,7 @@ export class HostBanter implements System {
     private readonly environment?: { readonly hour: number },
     private readonly onLine?: (bot: number, name: string, text: string) => void,
   ) {
-    terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear() })
+    terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear(); this.creatureLines.clear() })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
       if (line.bot || line.system || !this.syncHost()) return
@@ -162,6 +167,8 @@ export class HostBanter implements System {
   }
 
   private clearHost(): void {
+    this.bots.setCreatureEncounterSpeaker(null)
+    this.creatureLines.clear()
     this.structures.clear()
     this.solarCampfire?.dispose(); this.solarCampfire = null
     this.skyTow?.dispose(); this.skyTow = null
@@ -217,7 +224,10 @@ export class HostBanter implements System {
     this.sampleTime = 0
     const net = this.net
     if (!host) return
-    if (this.Director) this.director ??= new this.Director(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
+    if (this.Director && !this.director) {
+      this.director = new this.Director(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
+      this.bots.setCreatureEncounterSpeaker((vehicle, event) => this.speakCreatureEncounter(vehicle, event))
+    }
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
       vehicleOf: (id) => net.vehicleOf(id), get botGearHooks() { return net.botGearHooks }, botCord: (id) => net.botCord(id),
@@ -337,6 +347,19 @@ export class HostBanter implements System {
     }
     if (this.thinkTime >= THINK) { this.thinkTime = 0; this.director?.tick() }
     this.cost.calls++; this.cost.ms += performance.now() - t0
+  }
+
+  private speakCreatureEncounter(vehicle: Vehicle, event: CreatureEncounterEvent): boolean {
+    const director = this.director
+    if (!director || !this.net.connected || !this.net.isHost || this.net.hostTerm !== this.term
+      || this.net.mode !== MODE_EXPLORE || !chatOn.value || !director.chatterOn || !vehicle.body.isValid()) return false
+    const index = this.bots.vehicles.indexOf(vehicle)
+    if (index < 0) return false
+    const location = creatureLocation(event.position, this.terrain.spawnPoint(0).position, this.terrain.wrapSize)
+    if (!location || !Number.isFinite(event.position.y)) return false
+    if (event.kind === 'sighting' && !terrainSightline(this.terrain, vehicle.body.translation(), event.position)) return false
+    return this.creatureLines.announce(this.game.time, event, location,
+      (key, context) => director.sayEvent(BOT_ID_BASE + index, key, context))
   }
 
   dispose(): void { this.unsubscribe(); this.clearHost() }
