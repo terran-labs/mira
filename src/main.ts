@@ -22,6 +22,7 @@ import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEn
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
+import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
 import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
 import { exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { parallelRoomName } from './net/parallel'
@@ -158,6 +159,7 @@ async function main(): Promise<void> {
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
+  shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
   }

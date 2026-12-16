@@ -103,7 +103,7 @@ export class PublicPlanetList {
         const seats = document.createElement('small')
         seats.textContent = row.joinable ? `${row.active} active · ${row.capacity - row.players - row.held} open` : `${row.active} active · Full`
         button.append(seats)
-        button.disabled = !row.joinable
+        button.setAttribute('aria-haspopup', 'dialog')
         button.onclick = () => { this.close(false); this.join(row) }
         item.append(button)
         this.list.append(item)

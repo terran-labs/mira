@@ -72,6 +72,8 @@ const views = [
   { name: 'phone', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
 ]
 
+const planetEntry = page => page.locator('.planet-card.is-pinned.is-shown .pc-enter')
+
 async function tabThroughWorlds(page, required, visit) {
   const worldControls = '.galaxy-label[data-world], .galaxy-world-key[data-world]'
   const visited = new Set()
@@ -142,14 +144,14 @@ async function verifyWorldInput(view) {
         return null
       }, id)
       if (!target) return false
-      if (view.hasTouch) {
-        await page.touchscreen.tap(target.x, target.y)
-        if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, id)) {
-          const cta = page.locator('.planet-card.is-pinned .pc-enter')
-          await cta.waitFor({ state: 'visible', timeout: 5000 })
-          await cta.tap()
-        }
-      } else await page.mouse.click(target.x, target.y)
+      const activate = () => view.hasTouch ? page.touchscreen.tap(target.x, target.y) : page.mouse.click(target.x, target.y)
+      await activate()
+      await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
+      assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
+      assert.equal(await page.evaluate(() => window.mira.shell.transitioning), false)
+      // A second pointer activation still inspects the same planet.
+      await activate()
+      assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
       return true
     }
     await open('pointer')
@@ -168,18 +170,28 @@ async function verifyWorldInput(view) {
       assert.equal(stops, 1, `${view.name}: ${id} has exactly one Tab stop`)
       // An offscreen or covered disc has no pointer target. Its keyboard route is checked below.
       if (!await tapDisc(id)) continue
+      assert.deepEqual(await page.evaluate(() => window.__worldInput.taps), [])
+      await planetEntry(page).click()
       assert.deepEqual(await page.evaluate(() => window.__worldInput.taps.splice(0)), [id],
         `${view.name}: the real disc pointer dispatches ${id} exactly once`)
     }
     await tabThroughWorlds(page, worlds, async id => {
       for (const key of ['Enter', 'Space']) {
         await page.keyboard.press(key)
+        await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
+        assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
+        assert.deepEqual(await page.evaluate(() => window.__worldInput.taps), [])
+        await page.keyboard.press('Escape')
+        await planetEntry(page).waitFor({ state: 'hidden' })
+        await page.keyboard.press(key)
+        await planetEntry(page).press('Enter')
         assert.deepEqual(await page.evaluate(() => window.__worldInput.taps.splice(0)), [id],
           `${view.name}: ${key} dispatches ${id} exactly once from its real Tab stop`)
       }
     })
     await page.evaluate(() => { window.mira.shell.tapWorld = window.__worldInput.original })
     assert.ok(await tapDisc('moon'), 'the held alignment offers a Moon disc for the real entry')
+    await planetEntry(page).click()
     await enteredWorld(page, 'moon')
 
     const omitted = await open('keyboard')
@@ -188,6 +200,7 @@ async function verifyWorldInput(view) {
       if (omitted.includes(id)) assert.equal(await page.locator(`.galaxy-world-key[data-world="${id}"]:focus`).count(), 1,
         `${view.name}: the real ${id} Tab stop is its separate world button`)
       await page.keyboard.press('Enter')
+      await planetEntry(page).press('Enter')
       await enteredWorld(page, id)
     })
   } finally {
@@ -350,14 +363,9 @@ try {
       observer.observe(game, { attributeFilter: ['style'], attributeOldValue: true })
     })
     const target = await reachableWorld(page, 'disc', 'alpine')
-    if (view.hasTouch) {
-      await page.touchscreen.tap(target.x, target.y)
-      if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, target.id)) {
-        const cta = page.locator('.planet-card.is-pinned .pc-enter')
-        await cta.waitFor({ state: 'visible', timeout: 5000 })
-        await cta.tap()
-      }
-    } else await page.mouse.click(target.x, target.y)
+    if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
+    else await page.mouse.click(target.x, target.y)
+    await planetEntry(page).click()
     const input = await page.evaluate(() => ({ press: window.__drop.press, release: window.__drop.release }))
     assert.deepEqual(input.press, { trusted: true, world: target.id }, `${view.name}: the physical disc press hits ${target.id}`)
     assert.equal(await page.evaluate(() => document.querySelector('.mira-shell').classList.contains('is-descending')), true,
@@ -408,12 +416,10 @@ try {
     await page.mouse.move(195, 140); await page.mouse.down(); await page.mouse.move(330, 170, { steps: 8 }); await page.mouse.up()
     await page.waitForFunction(frames => window.mira.shell.galaxy.frames > frames, idleWindow.frames)
     await page.screenshot({ path: `${out}/still-swung.png` })
-    // Held still or not, a tap is the whole drop, drawn as it goes (second tap confirms when tooltip pins).
+    // Minimal keeps the world card and the explicit drop control.
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()
-    if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, target.id)) {
-      await page.locator('.planet-card.is-pinned .pc-enter').tap()
-    }
+    await planetEntry(page).tap()
     await enteredWorld(page, target.id)
     await page.close()
   }
@@ -441,6 +447,7 @@ try {
       }
     })
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).click()
+    await planetEntry(page).click()
     await waitForState(page, 'covered graphics preparation', () => !!window.__skipEntry.release, undefined, 120)
     await page.keyboard.press('w')
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
@@ -457,7 +464,7 @@ try {
     await page.close()
   }
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
-  // as a row of buttons and a tap goes straight into that world.
+  // as a row of buttons and still opens the planet card.
   const flat = await browser.newPage({ viewport: { width: 390, height: 844 } })
   await flat.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return this.className === 'galaxy-canvas' ? null : get.call(this, kind, ...rest) } })
   await flat.goto(`${base}?room=galaxy-flat-${Date.now()}`, { waitUntil: 'load' }); await ready(flat)
@@ -467,6 +474,7 @@ try {
   for (const id of flatWorlds) await flat.locator(`.galaxy-label[data-world="${id}"]`).click({ trial: true })
   await flat.screenshot({ path: `${out}/flat.png` })
   await flat.locator('.galaxy-label[data-world=desert]').click()
+  await planetEntry(flat).click()
   await enteredWorld(flat, 'desert')
   await flat.close()
   // Without WebGL 2 at all the lobby says so plainly (the game cannot draw there either).

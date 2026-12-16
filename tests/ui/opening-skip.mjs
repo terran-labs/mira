@@ -128,6 +128,10 @@ async function enterDuringOpening(page, kind, touch, reduced = false) {
     if (touch) await page.touchscreen.tap(point.x, point.y)
     else await page.mouse.click(point.x, point.y)
   }
+  const enter = page.locator('.planet-card.is-pinned.is-shown .pc-enter')
+  await enter.waitFor({ state: 'visible', timeout: 5000 })
+  assert.equal(await page.evaluate(() => window.openingEntryProbe.joins), 0, 'the opening gesture only selects the world')
+  await enter.click()
   await page.waitForFunction(() => {
     const { game, shell } = window.mira
     return shell.playing && !shell.transitioning && !game.input.suspended && window.miraNet?.connected
