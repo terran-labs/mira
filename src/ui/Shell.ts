@@ -65,7 +65,7 @@ import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour,
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, discClearance, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -3828,9 +3828,16 @@ export class Shell implements System {
         if (placement && chip.classList.contains('is-suppressed')) {
           const since = this.captionFree.get(id) ?? now
           this.captionFree.set(id, since)
-          if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening && !still) placement = undefined
-          // And only where no name is drawn now: a neighbour may still be gliding through its place.
-          else if (this.pathCrosses(id, placement.box, placement.box, layout)) placement = undefined
+          if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening && !still) {
+            const candidate = candidates.find(candidate => candidate.id === id)
+            placement = canChoose && candidate && !candidate.moon
+              ? compactCaptionReturn(id, candidate.options, layout, box => this.pathCrosses(id, box, box))
+              : undefined
+            if (placement) layout.set(id, placement)
+          } else if (this.pathCrosses(id, placement.box, placement.box, layout)) {
+            // A neighbour may still be gliding through the planned slot.
+            placement = undefined
+          }
         } else if (!placement) this.captionFree.delete(id)
         const suppressed = !placement
         // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
@@ -4164,8 +4171,14 @@ export class Shell implements System {
     const out = new Map<string, ScreenBox>()
     for (const [id, held] of this.captionReserve) { if (held.until > now) out.set(id, held.box); else this.captionReserve.delete(id) }
     for (const [id, glide] of this.captionGlide) {
+      const chip = this.galaxyChips.get(id)
+      if (!chip || chip.hidden || chip.classList.contains('is-suppressed')) {
+        // The explicit fade reservation already owns the last drawn box.
+        if (!out.has(id)) this.captionGlide.delete(id)
+        continue
+      }
       if (!glide.x && !glide.y) continue
-      const chip = this.galaxyChips?.get(id), box = chip && this.drawnBox(id, chip)
+      const box = this.drawnBox(id, chip)
       if (box) out.set(id, box)
     }
     return out

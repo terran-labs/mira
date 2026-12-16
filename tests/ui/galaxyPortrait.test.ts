@@ -2,7 +2,7 @@ import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '..
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
 import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
-import { captionLayout, captionMove, captionOptions, captionRows, discClearance } from '../../src/ui/galaxy/labels'
+import { captionBlocked, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -91,6 +91,55 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(ink.bottom).toBeLessThanOrEqual(844)
     expect(discClearance(ink, desert)).toBeLessThanOrEqual(name.height)
     for (const disc of [desert, ...neighbors]) expect(discClearance(box, disc)).toBeGreaterThan(1)
+  })
+
+  it('returns both suppressed names in the recorded phone layout when compact ink and hit boxes clear', () => {
+    const discs = ([
+      ['volcanic', 197.494, 448.583, 12.643, 11.372],
+      ['desert', 118.149, 419.487, 10.661, 14.751],
+      ['alpine', 25.858, 423.045, 10.476, 15.012],
+      ['archipelago', 340.457, 472.516, 14.360, 10.013],
+      ['ice', 129.665, 372.916, 3.755, 23.233],
+      ['moon', 38.321, 419.063, 4.726, 15.919],
+      ['swamp', 187.374, 396.412, 10.261, 18.527],
+    ] as const).map(([id, x, y, radius, depth]) => ({ id, x, y, radius, depth, visible: true }))
+    const sun = { x: 195, y: 422, radius: 7.8, depth: 13.849 }
+    const space = { width: 390, height: 844, blockers: [
+      { left: 99.018, top: 179.066, right: 290.982, bottom: 242.934 },
+      { left: 318, top: 790, right: 380, bottom: 834 },
+      { left: 156.602, top: 796.859, right: 233.398, bottom: 827.141 },
+    ] }
+    const visibleCaptions: CaptionOption[] = [
+      { content: 'name', box: { left: 157.375, top: 469.6, right: 276.025, bottom: 508 } },
+      { content: 'full', box: { left: 94.084, top: 331.7, right: 165.116, bottom: 363.7 } },
+      { content: 'name', box: { left: 199.358, top: 352.1, right: 274.042, bottom: 384.26 } },
+    ]
+    const planned = new Map(visibleCaptions.map((option, i) => [['volcanic', 'ice', 'swamp'][i], option] as const))
+    const drawn = visibleCaptions.map(({ box }) => box)
+    for (const [id, scale, nameWidth, biomeWidth] of [
+      ['desert', 1.38, 103.625, 31],
+      ['archipelago', 1.76, 63.453125, 56.296875],
+    ] as const) {
+      const disc = discs.find(place => place.id === id)!
+      const name = { width: nameWidth, height: 11.984375 }
+      const options = captionOptions(disc, { scale, name, biome: { width: biomeWidth, height: 10 } }, space, discs, sun)
+      const isDrawnBlocked = (box: CaptionOption['box']) => captionBlocked(box, drawn, 0)
+      const returned = compactCaptionReturn(id, options, planned, isDrawnBlocked)
+      expect(returned, id).toBeDefined()
+      const { box, inline, blockEnd } = returned!
+      const [ink] = captionRows(box, [{ width: name.width * scale, height: name.height * scale }], inline, blockEnd)
+      expect(captionBlocked(box, space.blockers)).toBe(false)
+      expect(isDrawnBlocked(box)).toBe(false)
+      for (const globe of [...discs, sun]) expect(discClearance(box, globe)).toBeGreaterThan(1)
+      expect(discClearance(ink, disc)).toBeLessThanOrEqual(name.height * scale)
+      expect(ink.left).toBeGreaterThanOrEqual(0)
+      expect(ink.right).toBeLessThanOrEqual(space.width)
+      expect(ink.top).toBeGreaterThanOrEqual(0)
+      expect(ink.bottom).toBeLessThanOrEqual(space.height)
+      expect(compactCaptionReturn(id, [returned!], new Map([['neighbour', returned!]]), () => false)).toBeUndefined()
+      expect(compactCaptionReturn(id, [returned!], new Map(), area => captionBlocked(area, [box], 0))).toBeUndefined()
+      planned.set(id, returned!)
+    }
   })
 
   it('ends a caption fade when its route clears before the old anchor is released', () => {
