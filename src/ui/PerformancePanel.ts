@@ -334,6 +334,8 @@ export class PerformancePanel {
   private qualityDirty = false
   private snapshotDirty = false
   private get cardVisible(): boolean {
+    // Search Mira can temporarily host these controls while Settings is detached.
+    if (!this.element.isConnected && (this.select.isConnected || this.capSelect.isConnected || this.resRow.isConnected)) return true
     return this.inspector ? this.inspector.open && !this.element.hidden && this.element.isConnected : !this.element.hidden
   }
 
