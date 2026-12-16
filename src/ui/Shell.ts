@@ -56,7 +56,7 @@ import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
-import { proposeNewWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
+import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
@@ -1792,7 +1792,7 @@ export class Shell implements System {
   }
 
   /** Reduced motion, direct play and autoplay use the same covered production draws. */
-  private async enterWithoutFlight(changeWorld?: () => void | boolean) {
+  private async enterWithoutFlight(changeWorld?: () => void | boolean, switchingRoom = false) {
     if (this.dropping) return
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
@@ -1807,7 +1807,7 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
-      await this.waitForEntryWorld()
+      await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
     } catch (error) {
       console.warn('World preparation failed; entering anyway.', error)
@@ -1843,7 +1843,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -1858,18 +1858,18 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId)
+    this.prepareDescentTerrain(galaxyId, exactSeed)
     const skipping = new AbortController()
-    let covered = false, landed = false, revealed = false
+    let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
     // Overlap non-visual room WebSocket handshake (first Play) or rejoin (revisit) with the galaxy
     // dive so roomWaitMs finishes while flying down; strictly after Play click, zero lobby traffic (#151).
     let preconnected = false, rejoined = false
     const targetPlanet = galaxyId.split('~')[0]
-    if (!this.started) {
+    if (exactSeed === undefined && !this.started) {
       this.onPreconnect?.(galaxyId)
       preconnected = true
-    } else if (this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
+    } else if (exactSeed === undefined && this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
       this.sessionNet?.()?.returnToWorld(true)
       rejoined = true
     }
@@ -1891,10 +1891,12 @@ export class Shell implements System {
       stopFollowingWorld = this.ground?.onRegenerate?.(lift)
       const ground = this.ground
       if (ground) ground.staged = true
-      underLight?.(); lift()
+      entering = underLight?.() !== false
+      if (!entering) return
+      lift()
       preconnected = false
       const prepareStart = performance.now()
-      await this.waitForEntryWorld(rejoined)
+      await this.waitForEntryWorld(rejoined || exactSeed !== undefined)
       await this.warmEntryGraphics()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
@@ -1932,7 +1934,7 @@ export class Shell implements System {
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter'); game.style.removeProperty('visibility') }
       this.dropping = false; this.enteringByGesture = false
       try {
-        if (this.started && covered) {
+        if (this.started && covered && entering) {
           this.leftWorld = false
           this.closeMenu(); startHudReveal(this.element); this.showHelp(false)
         }
@@ -3147,6 +3149,39 @@ export class Shell implements System {
     return true
   }
 
+  private async enterClaimedPublicWorld(recipe: RecipeId, world: ClaimedPublicWorld): Promise<boolean> {
+    const address = publicRoomAddress(world.room)
+    if (!address || createdPublicRoom(address)?.recipeId !== recipe || this.dropping) return false
+    const timeOfDay = this.lobbySolarHour(recipe)
+    const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!this.started) {
+      recordStartupPlayRequest()
+      this.requestEntryCursor()
+    }
+    this.stopAttract()
+    this.biomeBanner?.close(false)
+    let entered = false
+    const join = () => {
+      if (this.started) {
+        entered = this.onSwitchPublicWorld?.(recipe, timeOfDay, address, world) === true
+        if (!entered) this.say('This session cannot switch public planets.')
+        return entered
+      }
+      this.roomInput.value = address
+      applyPlanet(recipe, world.seed, { nameSeed: world.nameSeed, timeOfDay, source: 'preset' })
+      this.begin()
+      this.onPlay?.({ timeOfDay })
+      entered = true
+      return true
+    }
+    if (flight) await this.descent(recipe, join, world.seed)
+    else {
+      this.galaxy?.setSurfaceWorld(recipe)
+      await this.enterWithoutFlight(join, true)
+    }
+    return entered
+  }
+
   private biomeEntryPending?: AbortController
   private openingPublicWorld = false
 
@@ -3555,24 +3590,28 @@ export class Shell implements System {
         if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible() ||
           !this.onNewWorldForMe || this.openingPublicWorld || this.biomeEntryPending) return
         const stillSelected = () => this.selectedBiome === selected && banner.open && this.publicDirectoryVisible()
-        this.openingPublicWorld = true
-        void this.onNewWorldForMe(recipe, selected.proposal, stillSelected).then(opened => {
-          if (opened) banner.close(false)
-        }).catch(error => {
-          if (!stillSelected()) return
-          if (error instanceof PublicWorldError && (error.code === 'proposal-conflict' || error.code === 'attempt-mismatch')) {
-            const preview = worlds.find(world => world.id === recipe)
-            if (preview) {
-              selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
-              banner.show(recipe, undefined, selected.proposal.name)
-              this.say('That suggestion is already in use. A new one is ready.')
-              return
+        this.unlockAudio()
+        const open = () => {
+          if (!stillSelected() || !this.onNewWorldForMe || this.openingPublicWorld) return
+          this.openingPublicWorld = true
+          void this.onNewWorldForMe(recipe, selected.proposal, stillSelected,
+            world => this.enterClaimedPublicWorld(recipe, world)).catch(error => {
+            if (!stillSelected()) return
+            if (error instanceof PublicWorldError && (error.code === 'proposal-conflict' || error.code === 'attempt-mismatch')) {
+              const preview = worlds.find(world => world.id === recipe)
+              if (preview) {
+                selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
+                banner.show(recipe, undefined, selected.proposal.name)
+                this.say('That suggestion is already in use. A new one is ready.')
+                return
+              }
             }
-          }
-          this.say(error instanceof PublicWorldError && error.code === 'capacity'
-            ? 'This biome has no room for a new public world right now.'
-            : 'The new public world could not open. Try again.')
-        }).finally(() => { this.openingPublicWorld = false })
+            this.say(error instanceof PublicWorldError && error.code === 'capacity'
+              ? 'This biome has no room for a new public world right now.'
+              : 'The new public world could not open. Try again.')
+          }).finally(() => { this.openingPublicWorld = false })
+        }
+        if (!this.deferEntry?.(open)) open()
       },
       close: () => {
         this.biomeEntryPending?.abort()
@@ -4219,12 +4258,12 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string): void {
+  private prepareDescentTerrain(galaxyId: string, exactSeed?: number): void {
     const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
     if (!world || world.forming) return
-    const targetSeed = world.seed
+    const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
     if (targetId === currentPlanet().id && targetSeed === worldSeed.value) return
