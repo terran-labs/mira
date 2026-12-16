@@ -413,7 +413,7 @@ export function orbitShape(lane: number): { inclination: number; node: number; e
 /** Give the visible lobby lanes more shape without changing the surface ephemeris. */
 function lobbyOrbitShape(lane: number): ReturnType<typeof orbitShape> {
   const shape = orbitShape(lane)
-  return { ...shape, inclination: shape.inclination * 2.4, eccentricity: shape.eccentricity * 1.45 }
+  return { ...shape, inclination: shape.inclination * 2.1, eccentricity: shape.eccentricity * 1.45 }
 }
 const LOBBY_PASS_SHIFT = 0.075
 
@@ -678,7 +678,7 @@ function placesAt(paths: readonly OrbitPath[], time: number, samples?: readonly 
  * spend that extra lane width only where the actual moons need it.
  */
 export function balanceLobbyMoonLanes(places: OrbitPlace[], amount: number): OrbitPlace[] {
-  if (amount <= 0 || !places.some(place => place.parent !== undefined)) return places
+  if (amount <= 0) return places
   const lanes = places.filter(place => place.path && place.followsOrbit === undefined).sort((a, b) => a.orbit - b.orbit)
   const reserve = new Map<OrbitPlace, number>()
   for (const moon of places) {
@@ -696,10 +696,18 @@ export function balanceLobbyMoonLanes(places: OrbitPlace[], amount: number): Orb
       // Carry the previous reduction through its apoapsis. Removing the
       // lunar span this way leaves the full primary-to-primary envelope gap.
       const freed = (reserve.get(inner) ?? 0) + (reserve.get(lane) ?? 0)
-      reduction = (reduction * (1 + inner.path!.eccentricity) + freed * amount) / (1 - lane.path!.eccentricity)
+      const innerFar = 1 + inner.path!.eccentricity, outerNear = 1 - lane.path!.eccentricity
+      // Spend only actual radial slack on the two far gaps. Even at full
+      // compaction the three-dimensional primary envelopes keep their margin.
+      const spare = lane.orbit * outerNear - inner.orbit * innerFar
+        - inner.radius - lane.radius - freed - orbitMinGap.value
+      const tighten = lanes.length >= 4 && i >= lanes.length - 2 ? 0.75 * Math.max(0, spare) : 0
+      reduction = (reduction * innerFar + (freed + tighten) * amount) / outerNear
     }
     reductions.set(lane, reduction)
   }
+
+  if (reduction === 0) return places
 
   const anchor = (place: OrbitPlace) => places[place.parent ?? place.followsOrbit ?? -1] ?? place
   const travel = places.map(place => {
@@ -911,6 +919,25 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     const reach = sweepOrbit * (1 + e) + shape.span
     // The orbit's plane: the flat plane turned about the line of nodes by the inclination.
     const node: Vec = [Math.cos(shape.node), 0, Math.sin(shape.node)]
+    const up: Vec = [0, 1, 0]
+    const normal = turnAbout(up, node, shape.inclination)
+    // Pull the far guide partway toward its Moon-bearing neighbor. Rotate the
+    // path basis and the centre together so the globe stays on the same guide.
+    let alignAxis: Vec | undefined, alignment = 0
+    if (lobby && lane === outer && moons.has(order[lane - 1]) && !moons.has(index)) {
+      const inner = lanes[lane - 1]
+      const innerNormal = turnAbout(up, [Math.cos(inner.node), 0, Math.sin(inner.node)], inner.inclination)
+      const axis = cross(normal, innerNormal)
+      const sine = Math.hypot(...axis)
+      if (sine > 1e-8) {
+        alignAxis = scalePoint(axis, 1 / sine)
+        alignment = 0.65 * Math.atan2(sine, dot(normal, innerNormal))
+      }
+    }
+    const orient = (point: Vec): Vec => {
+      const tilted = turnAbout(point, node, shape.inclination)
+      return alignAxis ? turnAbout(tilted, alignAxis, alignment) : tilted
+    }
     // Kepler's rate either way. In a chain it is taken as the outer planet's times the ratio of
     // turns, which is the same number and exact, so the pattern closes on itself.
     const rate = chain ? outerRate * chain.turns[lane] / chain.turns[outer] : RATE * Math.pow(INNER / orbit, 1.5)
@@ -920,10 +947,10 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
       const mean = sample?.phase ?? phaseAt(orbitTime)
       const axis = sample?.orbit ?? orbit, eccentricity = sample?.eccentricity ?? e
       const r = axis * (1 - eccentricity * eccentricity) / (1 + eccentricity * Math.cos(mean - shape.perihelion))
-      return turnAbout([Math.cos(mean) * r, 0, Math.sin(mean) * r], node, shape.inclination)
+      return orient([Math.cos(mean) * r, 0, Math.sin(mean) * r])
     }
-    const nearest = turnAbout([Math.cos(shape.perihelion), 0, Math.sin(shape.perihelion)], node, shape.inclination)
-    places[index] = { positionAt, phaseAt, radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
+    const nearest = orient([Math.cos(shape.perihelion), 0, Math.sin(shape.perihelion)])
+    places[index] = { positionAt, phaseAt, radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: orient(up), nearest, eccentricity: e } }
     for (const [k, moon] of (moons.get(index) ?? []).entries()) {
       const mr = radiusAt(moon), d = moonDistance(radius, mr) + k * 0.6
       // A moon's month: quick enough to watch it go round, slow enough to stay calm.
