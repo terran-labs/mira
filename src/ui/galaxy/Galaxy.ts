@@ -1036,7 +1036,8 @@ export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: 
   for (const disc of discs) if (disc.visible) for (const blocker of blockers) clearLobbyControl(disc, blocker, bounds, gap)
 }
 
-function clearLobbyControl(disc: LabelPlace, box: ScreenBox, bounds: ScreenBox, gap: number, radius = disc.radius): boolean {
+function clearLobbyControl(disc: LabelPlace, box: ScreenBox, bounds: ScreenBox, gap: number): boolean {
+  const radius = disc.radius
   if (2 * radius > Math.min(bounds.right - bounds.left, bounds.bottom - bounds.top)) return false
   const pad = radius + gap
   if (disc.x <= box.left - pad || disc.x >= box.right + pad ||
@@ -1055,6 +1056,28 @@ function clearLobbyControl(disc: LabelPlace, box: ScreenBox, bounds: ScreenBox, 
   disc.x += exit[0]
   disc.y += exit[1]
   return true
+}
+
+/**
+ * The bottom-right dock has a rounded exclusion boundary one globe limb away.
+ * Move diagonally away from the corner so equal penetration never changes the
+ * correction axis. The rounded boundary meets both flat sides tangentially.
+ */
+function clearLobbyDock(disc: LabelPlace, dock: ScreenBox, bounds: ScreenBox, limb: number): void {
+  const padding = limb + 8
+  if (2 * limb > Math.min(bounds.right - bounds.left, bounds.bottom - bounds.top)) return
+  const x = disc.x - dock.left, y = disc.y - dock.top
+  const difference = x - y
+  const penetration = Math.abs(difference) >= padding ? Math.min(x, y) + padding
+    : (x + y + Math.sqrt(2 * padding * padding - difference * difference)) / 2
+  // Start gently outside the required margin and meet the full correction
+  // with matching velocity. The added ease can only increase clearance.
+  const approach = 4
+  if (penetration <= -approach) return
+  const shift = penetration >= approach ? penetration : (penetration + approach) ** 2 / (4 * approach)
+  const left = Math.min(disc.x, bounds.left + limb), top = Math.min(disc.y, bounds.top + limb)
+  disc.x = Math.max(left, disc.x - shift)
+  disc.y = Math.max(top, disc.y - shift)
 }
 
 interface OverviewViewport {
@@ -1140,7 +1163,11 @@ export class LobbyOverviewOffsets {
       const offset = this.offsets.get(disc.id)
       return { ...disc, x: disc.x + (offset?.x ?? 0) * (1 - ease), y: disc.y + (offset?.y ?? 0) * (1 - ease) }
     }) : undefined
-    if (targets) separateLobbyDiscs(targets, viewport.bounds, sun, viewport.blockers, viewport.landscape ? 2 : 8)
+    if (targets) {
+      // The dedicated dock correction below owns this boundary in all modes.
+      const blockers = viewport.dock ? viewport.blockers.filter(box => box !== viewport.dock) : viewport.blockers
+      separateLobbyDiscs(targets, viewport.bounds, sun, blockers, viewport.landscape ? 2 : 8)
+    }
     this.moving = false
     for (const [i, disc] of discs.entries()) {
       const target = targets?.[i]
@@ -1158,7 +1185,7 @@ export class LobbyOverviewOffsets {
       if (!disc.visible) continue
       disc.x += next.x; disc.y += next.y
       // Keep the dock clear even while general overview spacing is easing or disabled.
-      if (viewport.dock) clearLobbyControl(disc, viewport.dock, viewport.bounds, 8, disc.limb)
+      if (viewport.dock) clearLobbyDock(disc, viewport.dock, viewport.bounds, disc.limb ?? disc.radius)
     }
   }
 }

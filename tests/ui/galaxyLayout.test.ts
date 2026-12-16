@@ -122,6 +122,30 @@ describe('galaxy layout', () => {
     expect(options.some(option => !captionBlocked(option.box, viewport.blockers))).toBe(true)
   })
 
+  it.each([false, true])('keeps the globe clear without jumping across the dock corner (overview spacing %s)', enabled => {
+    const width = 1440, height = 900
+    const dock = { left: 1276, top: 680, right: 1424, bottom: 884 }
+    const bounds = { left: 8, top: 8, right: 1432, bottom: 884 }
+    const viewport = { width, height, bounds, dock, blockers: [dock], frame: [0.5, 0.5, 1] as const }
+    const sun = { x: 720, y: 450, radius: 18, depth: 12 }
+    const approach = [[1240, 644.5], [1240.5, 644], [1241, 643.5]]
+    const offsets = new LobbyOverviewOffsets()
+    let last: { x: number; y: number } | undefined
+    const corrected: { x: number; y: number }[] = []
+    // Cross the nearest-exit tie one way and then retrace the same path.
+    for (const [x, y] of [...approach, ...approach.slice().reverse()]) {
+      const globe = { id: 'ice', x, y, radius: 54, limb: 64, depth: 7, visible: true }
+      offsets.step([globe], viewport, sun, 1 / 60, enabled, false)
+      const distance = Math.hypot(Math.max(0, dock.left - globe.x), Math.max(0, dock.top - globe.y))
+      expect(distance).toBeGreaterThanOrEqual(globe.limb + 8 - 1e-8)
+      expect(pickLobbyTarget([globe], sun, globe.x, globe.y, 0)).toBe(globe.id)
+      if (last) expect(Math.hypot(globe.x - last.x, globe.y - last.y)).toBeLessThan(1)
+      last = { x: globe.x, y: globe.y }
+      corrected.push(last)
+    }
+    expect(corrected.slice(0, approach.length)).toEqual(corrected.slice(approach.length).reverse())
+  })
+
   it('keeps both centers pickable as projected worlds pass on a phone', () => {
     const bounds = { left: 8, top: 8, right: 382, bottom: 828 }
     const viewport = { width: 390, height: 844, frame: [0.5, 0.5, 1] as const, bounds, blockers: [] }
