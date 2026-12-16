@@ -22,7 +22,7 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkCurvature, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, wordmarkVisibleAbovePlane, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkCurvature, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, lobbyWordmarkWipe, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
@@ -3388,11 +3388,9 @@ export class Galaxy {
       this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
     }
     const placement = this.aimLift(liftPlacement(raisePlacement(base, this.overviewMarkRise * (1 - lift)), lift), markView, lift)
-    // The per-pixel galactic-plane crossing dissolve runs directly in the shader from the live camera
-    // (abovePlane in FRAGMENT, issue #548), so it stays locked 1:1 to the galactic plane line with zero
-    // lag. `wipe` here is 1 while any part of the mark stands above the plane cutoff, 0 once the top
-    // edge has dropped cleanly below the plane (allowing early-out and hiding WordmarkCrisp).
-    const wipe = this.markWipe = mode >= 4 ? (wordmarkVisibleAbovePlane(placement, view, sunScreenY) ? 1 : 0) : 1
+    // The midpoint can keep the entire mark above the shader plane while the camera dives.
+    // Use live elevation for the sweep and let the shader still feather each pixel at the plane.
+    const wipe = this.markWipe = mode >= 4 ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now

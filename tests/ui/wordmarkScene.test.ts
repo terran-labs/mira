@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import {
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_FEATHER,
-  logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
+  lobbyWordmarkWipe, logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
   planeDissolveAtHeight, planeHeightAbove, planeWipeAtHeight, poseView, raisePlacement, surfacePoint,
-  wordmarkCurvature, wordmarkPlaneCrossingY, wordmarkRise, wordmarkVisibleAbovePlane, WordmarkRig,
+  wordmarkCurvature, wordmarkPlaneCrossingY, wordmarkRise, wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
 } from '../../src/ui/brand/wordmarkScene'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
+import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 
 describe('wordmark in space', () => {
   // Bugs caught: the name pinned at a hard edge and snapping across when a turn reverses (the
@@ -226,6 +227,27 @@ describe('wordmark in space', () => {
     expect(MARK_HALO_FADE_SPAN).toBeGreaterThanOrEqual(0.15)
     // Underline bottom sits at y = -0.5; the SDF rectangle must reach at least MARK_HALO_REACH + 0.05 below it.
     expect(-0.5 - FIELD_BOUNDS[1]).toBeGreaterThanOrEqual(MARK_HALO_REACH + 0.05)
+  })
+
+  it('dissolves the midpoint-aligned logo before the camera reaches the plane, and reverses at the same tilt', () => {
+    const tan = 0.62
+    const samples = new Float64Array(36)
+    const atPitch = (degrees: number) => {
+      const view = poseView({ yaw: 0.6, pitch: degrees * Math.PI / 180, reach: 22, target: [0, 0, 0] }, tan)
+      const mark = placeWordmark(7, view, { x: 0, y: 0.5, unit: 0.3 }, 10)
+      const aligned = raisePlacement(mark, wordmarkRiseToViewY(mark, view, tan / 2, ASPECT, samples))
+      expect(wordmarkVisibleAbovePlane(aligned, view)).toBe(true)
+      return lobbyWordmarkWipe(aligned, view, 0)
+    }
+    const descent = [20, 10, 7, 4, 0, -3.65]
+    const wipe = descent.map(atPitch)
+    expect(wipe[0]).toBe(1)
+    expect(wipe[1]).toBeLessThan(wipe[0])
+    expect(wipe[2]).toBeLessThan(wipe[1])
+    expect(wipe[3]).toBeGreaterThan(0)
+    expect(wipe[3]).toBeLessThan(wipe[2])
+    expect(wipe.slice(-2)).toEqual([0, 0])
+    expect(descent.slice().reverse().map(atPitch)).toEqual(wipe.slice().reverse())
   })
 
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {

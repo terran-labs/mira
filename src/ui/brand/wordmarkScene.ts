@@ -206,6 +206,16 @@ export function wordmarkVisibleAbovePlane(p: Placement, view: View, sunScreenY =
   return planeHeightAbove(top, view, p.up, sunScreenY) > MARK_PLANE_DISSOLVE_CLEAR
 }
 
+/** Feed the hologram sweep from camera elevation even when the mark stays raised on screen. */
+export function lobbyWordmarkWipe(p: Placement, view: View, sunScreenY: number): number {
+  if (!wordmarkVisibleAbovePlane(p, view, sunScreenY)) return 0
+  const elevation = view.eye[1] / Math.max(1e-6, len3(view.eye))
+  // Finish above the orbital plane and leave the resting 20° overview fully legible.
+  const full = Math.sin(12 * Math.PI / 180)
+  const clear = Math.min(logoPlaneFade.value, full / 2)
+  return hermiteJs(elevation, clear, 1 / (full - clear))
+}
+
 export function planeCutAtHeight(worldY: number, size: number): number {
   if (!Number.isFinite(worldY) || !Number.isFinite(size)) return 0
   const t = Math.max(0, Math.min(1, worldY / Math.max(1e-6, MARK_PLANE_FEATHER * Math.abs(size))))
