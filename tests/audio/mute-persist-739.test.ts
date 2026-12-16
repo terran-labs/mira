@@ -1,0 +1,53 @@
+/**
+ * Mute survives a reload (#739).
+ *
+ * The bug this catches: a player mutes in the lobby, reloads, and the game greets them with sound.
+ * The owner: "Reloading with audio muted should leave audio muted". Mute is read from storage as
+ * the setting is defined, before anything can play, and every change is written back. Blocked
+ * storage costs only the memory, never the start.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const memory = () => {
+  const items = new Map<string, string>()
+  return { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => { items.set(k, v) }, removeItem: (k: string) => { items.delete(k) }, items }
+}
+
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
+
+describe('mute is kept across a reload (#739)', () => {
+  it('starts muted when the last visit ended muted, before any sound module runs', async () => {
+    const store = memory()
+    store.setItem('mira.audio.muted', '1')
+    vi.stubGlobal('localStorage', store)
+    vi.resetModules()
+    const audio = await import('../../src/audio/params')
+    expect(audio.muted.value).toBe(true)
+  })
+
+  it('starts with sound on when nothing was stored', async () => {
+    vi.stubGlobal('localStorage', memory())
+    vi.resetModules()
+    const audio = await import('../../src/audio/params')
+    expect(audio.muted.value).toBe(false)
+  })
+
+  it('writes every change back, and forgets mute when sound comes back on', async () => {
+    const store = memory()
+    vi.stubGlobal('localStorage', store)
+    vi.resetModules()
+    const { params } = await import('../../shared/params')
+    const audio = await import('../../src/audio/params')
+    params.set(audio.muted.def.id, true)
+    expect(store.getItem(audio.MUTED_KEY)).toBe('1')
+    params.set(audio.muted.def.id, false)
+    expect(store.getItem(audio.MUTED_KEY)).toBeNull()
+  })
+
+  it('survives storage that throws', async () => {
+    const audio = await import('../../src/audio/params')
+    const broken = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }, removeItem: () => { throw new Error('blocked') } }
+    expect(audio.storedMuted(broken)).toBe(false)
+    expect(() => audio.storeMuted(true, broken)).not.toThrow()
+  })
+})

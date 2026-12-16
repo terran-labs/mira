@@ -168,6 +168,22 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon { width: 16px; height: 16px; flex: none; overflow: visible; }
 .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock .lobby-gear.is-under-card { visibility: hidden; }
+/* Mute (#739): a round ghost button above Settings at the stack's right edge, a speaker and no
+   background (the owner: "Ghost button, no background"). While Settings is open it is hidden but
+   keeps its place, so nothing in the stack moves; beside an open sheet the stack is the sheet's, and
+   it steps out. A full 44 px target on every device. */
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-mute {
+  justify-self: end; display: grid; place-items: center; box-sizing: border-box; width: 44px; height: 44px; margin: 0; padding: 0;
+  border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--s3-ink); opacity: .78; cursor: pointer;
+  transition: opacity .15s ease-out;
+}
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-mute:hover { opacity: 1; }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-mute:focus-visible { opacity: 1; outline: 2px solid currentColor; outline-offset: 2px; }
+.lobby-gear-dock .lobby-mute-icon { width: 20px; height: 20px; overflow: visible; }
+.lobby-gear-dock .lobby-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.lobby-gear-dock.is-open .lobby-mute { visibility: hidden; }
+.lobby-gear-dock.is-beside-sheet .lobby-mute { display: none; }
+@media (prefers-reduced-motion: reduce) { .mira-shell.exploration-ui .lobby-gear-dock .lobby-mute { transition: none; } }
 
 /* Phones: one full-width card with its own close control, as the in-game panels are; the buttons
    step aside while it is open. It takes the height its rows need, up to the whole screen, and

@@ -79,11 +79,26 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     assert.match(await version.getAttribute('title'), /^Version \S/)
     await version.focus(); assert.ok(await version.evaluate((el) => el === document.activeElement), `${mode}: version focusable`)
 
+    // Mute (#739): a round ghost button directly above Settings at the stack's right edge, a full
+    // target, named for what it does, with no background.
+    const muteBtn = page.locator('.lobby-gear-dock .lobby-mute')
+    assert.equal(await muteBtn.getAttribute('aria-label'), 'Mute sound', `${mode}: mute names its action`)
+    const muteBox = await muteBtn.boundingBox()
+    assert.ok(muteBox.width >= 44 && muteBox.height >= 44, `${mode}: mute is a 44 px target`)
+    assert.ok(muteBox.y + muteBox.height <= gearBox.y + 1 && gearBox.y - (muteBox.y + muteBox.height) <= 12, `${mode}: mute directly above Settings ${JSON.stringify([muteBox, gearBox])}`)
+    assert.ok(Math.abs(muteBox.x + muteBox.width - (gearBox.x + gearBox.width)) <= 1, `${mode}: mute at the stack's right edge`)
+    assert.deepEqual(await muteBtn.evaluate((el) => ({ fill: getComputedStyle(el).backgroundColor, glass: el.classList.contains('liquid-glass'), radius: getComputedStyle(el).borderRadius })), { fill: 'rgba(0, 0, 0, 0)', glass: false, radius: '50%' }, `${mode}: mute is a round ghost button`)
+    const stackBoxes = () => page.$$eval('.lobby-gear-dock .lobby-control', (bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] }))
+    const stackClosed = await stackBoxes()
+
     // Open: a right-hand card, not a sheet; focus moves into it; its sections collapsed to summaries.
     await tap(gear)
     const panel = page.locator('#lobby-settings')
     await panel.waitFor({ state: 'visible' })
     assert.equal(await page.locator('dialog.lobby-sheet[open]').count(), 0, `${mode}: no full-screen sheet`)
+    // Mute is invisible while Settings is open, and nothing in the stack moved (#739).
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.lobby-gear-dock .lobby-mute')).visibility === 'hidden', null, { timeout: 5000 })
+    if (mode === 'desktop') assert.deepEqual(await stackBoxes(), stackClosed, `${mode}: the stack holds still as Settings opens`)
     assert.ok(await page.evaluate(() => document.activeElement?.closest('#lobby-settings') !== null), `${mode}: focus inside the card`)
     // One glass surface: the card, and nothing inside it.
     assert.deepEqual(await panel.evaluate((el) => ({ card: el.classList.contains('liquid-glass'), inside: el.querySelectorAll('.liquid-glass').length })), { card: true, inside: 0 }, `${mode}: glass on the card only`)
@@ -314,6 +329,23 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     await page.keyboard.press('Escape'); await page.locator('.lobby-sheet-updates').waitFor({ state: 'hidden' })
     // Closed, the card is gone from the page.
     assert.equal(await page.locator('.world-inspector.lobby-settings:visible').count(), 0)
+    // Mute (#739): visible again once Settings has closed; a press mutes the one setting, and a
+    // reload starts muted, with the setting already on before the first frame of the lobby.
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.lobby-gear-dock .lobby-mute')).visibility === 'visible', null, { timeout: 5000 })
+    if (mode === 'desktop') {
+      await muteBtn.click()
+      assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), true, 'desktop: mute sets audio.muted')
+      assert.equal(await muteBtn.getAttribute('aria-label'), 'Unmute sound', 'desktop: the label turns to the action now')
+      await muteBtn.focus(); assert.ok(await muteBtn.evaluate((el) => el === document.activeElement), 'desktop: mute is focusable')
+      await page.screenshot({ path: `${out}/${mode}-lobby-muted.png` })
+      await page.reload()
+      await page.waitForFunction(() => window.mira?.params, null, { timeout: 120000 })
+      assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), true, 'desktop: a reload starts muted')
+      await page.locator('.lobby-gear-dock .lobby-mute').waitFor({ state: 'visible', timeout: 120000 })
+      assert.equal(await page.locator('.lobby-gear-dock .lobby-mute').getAttribute('aria-label'), 'Unmute sound', 'desktop: and says so')
+      await page.locator('.lobby-gear-dock .lobby-mute').click()
+      assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), false, 'desktop: unmute')
+    }
     assert.deepEqual(errors, [], `${mode}: no page errors`)
     console.log(`${mode}: ok`)
   } finally { await browser.close() }
