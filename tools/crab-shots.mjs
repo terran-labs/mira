@@ -211,7 +211,8 @@ const install = () => {
         window.__afterFrame = () => {
           if (f.mantaCount === 0) return
           const at = new V(m[0], m[1], m[2])
-          s.camera.setCinematicPose(new V(at.x - dist, at.y + 1.2, at.z - dist * 0.4), at, 50)
+          // From above and behind, far enough to hold the whole wing span.
+          s.camera.setCinematicPose(new V(at.x - dist * 0.6, at.y + dist * 0.55, at.z - dist * 0.6), at, 55)
         }
         return { tried: cands.indexOf(c) + 1, at: [m[0], m[1], m[2]], depth: c.depth, sea }
       }
@@ -305,7 +306,8 @@ try {
       await page.close()
       continue
     }
-    let crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
+    // `index`: film that crab (the same one in a before and an after); otherwise the one nearest the pad.
+    let crab = await page.evaluate(([d, h, i]) => window.pickCrab(d, h, i), [take.dist ?? 5, take.height ?? 1.6, take.index ?? null])
     // A moment of the plan (a dance, a journey): run the room clock from just before it, then aim again.
     if (take.moment) {
       const m = await page.evaluate(([i, k, f, lead]) => window.findMoment(i, k, f, lead), [crab.index, take.moment.kind, take.moment.figure ?? null, take.moment.lead ?? 2])

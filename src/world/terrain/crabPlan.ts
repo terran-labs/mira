@@ -226,9 +226,10 @@ export function dancePose(
     const centred = m - (members - 1) / 2
     switch (DANCE_FIGURES[figure]) {
       case 'line': {
-        // Side by side along the shore, all stepping left two, right two, then a quarter turn and back.
+        // Side by side along the shore (2.1 m apart: a large crab is about 1.6 m across its legs), all
+        // stepping left two, right two, then a quarter turn and back.
         const step = Math.sin(beat * Math.PI * 0.5) * 0.5
-        a = centred * 1.5 + step
+        a = centred * 2.1 + step
         b = 0
         yawLocal = Math.floor(beat / 8) % 2 === 0 ? 0 : Math.PI * 0.5
         break
@@ -238,26 +239,26 @@ export function dancePose(
         const corner = (m + Math.floor(beat / 4)) % 4, f = smooth((beat % 4) / 4 > 0.5 ? ((beat % 4) / 4 - 0.5) * 2 : 0)
         const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
         const p0 = cs[corner], p1 = cs[(corner + 1) % 4]
-        a = (p0[0] + (p1[0] - p0[0]) * f) * 1.3
-        b = (p0[1] + (p1[1] - p0[1]) * f) * 1.3
+        a = (p0[0] + (p1[0] - p0[0]) * f) * 1.5
+        b = (p0[1] + (p1[1] - p0[1]) * f) * 1.5
         yawLocal = Math.PI * 0.25 * ((corner + f) * 2)
         break
       }
       case 'circle': {
         // A ring facing in, stepping round sideways, the way a crab walks.
         const ang = (m / members) * Math.PI * 2 + beat * 0.25
-        a = Math.cos(ang) * 1.7
-        b = Math.sin(ang) * 1.7
+        a = Math.cos(ang) * 1.9
+        b = Math.sin(ang) * 1.9
         yawLocal = Math.atan2(-a, -b)
         break
       }
       default: {
         // Do-si-do: pairs circle each other back to back, then return.
         const pair = Math.floor(m / 2), partner = m % 2 === 0 ? 1 : -1
-        const pairX = (pair - (Math.ceil(members / 2) - 1) / 2) * 3
+        const pairX = (pair - (Math.ceil(members / 2) - 1) / 2) * 3.6
         const ang = beat * Math.PI * 0.25 + (partner > 0 ? 0 : Math.PI)
-        a = pairX + Math.cos(ang) * 0.75
-        b = Math.sin(ang) * 0.75
+        a = pairX + Math.cos(ang) * 1.15
+        b = Math.sin(ang) * 1.15
         yawLocal = ang
         break
       }

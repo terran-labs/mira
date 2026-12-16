@@ -87,7 +87,8 @@ describe('Beach crab plans (#707)', () => {
     for (let f = 0; f < DANCE_FIGURES.length; f++) {
       const ps = [0, 1, 2, 3].map(m => { const o = point(); dancePose(f, m, 4, DANCE_S * 0.5, 0, 0, 1, 0, 0, 1, o); return o })
       for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
-        expect(Math.hypot(ps[i].x - ps[j].x, ps[i].z - ps[j].z)).toBeGreaterThan(0.6)
+        // Dancers keep clear of each other's legs (a large crab is about 1.6 m across them).
+        expect(Math.hypot(ps[i].x - ps[j].x, ps[i].z - ps[j].z)).toBeGreaterThan(1.6)
       }
       for (const o of ps) {
         expect(Number.isFinite(o.danceYaw)).toBe(true)
