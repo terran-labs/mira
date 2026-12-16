@@ -105,7 +105,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
-    { title: 'This world', leadIds: ['sun.timeOfDay'], groups: ['World'], open: true, flat: true },
+    { title: 'This world', leadIds: ['sun.timeOfDay', 'world.gravity'], groups: ['World'], open: true, flat: true },
     { title: 'Time and weather', groups: ['Sun', 'Sky', 'Weather'] },
     { title: 'Water', groups: ['Water', 'Liquid'], titles: { Water: 'Water and floating', Liquid: 'Wings in water' } },
     { title: 'Terrain', groups: ['Terrain', 'Lava'] },
@@ -219,15 +219,19 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
     const fallbackRank = section.groups.length
     for (let pi = 0; pi < section.parts.length; pi++) {
       const part = section.parts[pi]
-      if (part.groups.length <= 1) continue
       const lead = spec?.parts[pi]?.leadIds
+      const rankOf = (id: string) => {
+        const rank = lead?.indexOf(id) ?? -1
+        return rank < 0 ? Infinity : rank
+      }
+      if (lead?.length) for (const group of part.groups) {
+        group.properties.sort((a, b) => Math.min(lead.length, rankOf(a.id)) - Math.min(lead.length, rankOf(b.id)))
+      }
+      if (part.groups.length <= 1) continue
       const leadRank = (g: GroupNode) => {
         if (!lead?.length) return Infinity
         let best = Infinity
-        for (let k = 0; k < g.properties.length; k++) {
-          const idx = lead.indexOf(g.properties[k].id)
-          if (idx >= 0 && idx < best) best = idx
-        }
+        for (const def of g.properties) best = Math.min(best, rankOf(def.id))
         return best
       }
       part.groups.sort((a, b) => {
