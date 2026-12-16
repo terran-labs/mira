@@ -19,7 +19,7 @@ export const mapNorthUp = layer(nav, 'NorthUp', 'North up', false)
 export const mapRing = layer(nav, 'Ring', 'Compass ring and ticks')
 export const mapNorth = layer(nav, 'North', 'North label')
 export const mapPole = layer(nav, 'Pole', 'North Pole')
-export const mapRim = layer(nav, 'Rim', 'Distant indicators')
+export const mapRim = layer(nav, 'Rim', 'Off-map players and bots')
 
 export const mapSelf = layer(vehicles, 'Self', 'My vehicle')
 export const mapPlayers = layer(vehicles, 'Players', 'Other players')

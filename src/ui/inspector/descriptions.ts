@@ -113,7 +113,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.mapVisible': 'Show the map on this device when the room allows it.',
   'hud.mapNorthUp': 'Keep north at the top instead of turning the map with the camera.',
   'hud.mapPole': 'Mark the summit when it comes into view.',
-  'hud.mapRim': 'Point to places and vehicles outside the map.',
+  'hud.mapRim': 'Show indicators for off-map players and bots at the edge.',
   'hud.mapZorb': 'Replace the vehicle marker with a circle in Zorb mode.',
   'hud.mapWhaleSharks': 'Show one shark per nearby pod or lone adult.',
   'hud.mapSurfBreaks': 'Mark breaking waves with a pair of curves.',

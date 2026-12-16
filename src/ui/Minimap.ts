@@ -27,7 +27,7 @@ export interface MapEntity {
   accent?: string
   /** Absent means a person: the safe default is the more prominent mark. */
   kind?: MapKind
-  /** Landmark subtype for 3-tier vector iconography and rim hierarchy (#557). */
+  /** Landmark subtype for 3-tier vector iconography (#557). */
   landmark?: LandmarkKind
   feature?: TerrainLandmark['feature']
   /** A flare's remaining life, 1 new to 0 gone. */
@@ -193,33 +193,12 @@ export function rimFade(distance: number, rimDistance: number, farthest: number)
   const u = (distance - rimDistance) / Math.max(1e-6, farthest - rimDistance)
   return 1 - Math.min(1, Math.max(0, u))
 }
-/**
- * Maximum off-map distance (as a multiple of rimDistance) where Tier 3 minor features still
- * show a faint local rim tick. Past this distance they fade completely to 0 so minor POIs
- * never crowd Tier 1 bases or Tier 2 major landmarks across the planet.
- */
-export const TIER3_RIM_RANGE = 1.32
-
 /** Normalize an optional landmark subtype into its canonical kind, tier, and fallback colour. */
 export function classifyLandmark(kind: LandmarkKind | undefined): { kind: LandmarkKind; tier: LandmarkTier; defaultColor: string } {
   const resolved: LandmarkKind = kind ?? 'monument'
   return { kind: resolved, tier: landmarkTier(resolved), defaultColor: LANDMARK_DEFAULT_COLORS[resolved] }
 }
 
-/**
- * Off-map rim visibility fade (0..1) for a landmark by tier:
- *   Tier 1 (Bases & Sanctuaries): 1.0 planet-wide.
- *   Tier 2 (Major Exploration Landmarks): 0.72..1.0 across the planet.
- *   Tier 3 (Minor Local Features): 0.75 at the rim, fading to 0 at TIER3_RIM_RANGE * rimDistance.
- */
-export function landmarkRimFade(tier: LandmarkTier, distance: number, rimDistance: number, farthest: number): number {
-  if (tier === 1) return 1
-  if (tier === 2) return 0.72 + 0.28 * rimFade(distance, rimDistance, farthest)
-  const maxDist = rimDistance * TIER3_RIM_RANGE
-  if (distance >= maxDist) return 0
-  const u = (distance - rimDistance) / Math.max(1e-6, maxDist - rimDistance)
-  return (1 - Math.min(1, Math.max(0, u))) * 0.75
-}
 export interface MarkLook { radius: number; alpha: number }
 /**
  * Size (units) and opacity of a vehicle's mark. Inside the map (`fade` 1) that is its arrow;
@@ -330,13 +309,14 @@ export interface MarkPlace { x: number; y: number; distance: number; bearing: nu
  * the planet (wrapDelta). Inside the rim, `blend` is 0 and the mark is an arrow at its true
  * place; past it, `blend` is 1 and the mark is a dot `lane` units outside the rim on the
  * bearing toward the vehicle. Across the rim it slides and cross-fades between the two.
+ * With `handoff` disabled the marker stays at its true position and has no rim blend.
  * `bearing` is screen radians: 0 right, π/2 down. The caller turns the offsets with
  * `turnOffset` first when the map is heading up.
  */
-export function placeMark(dx: number, dz: number, unitsPerMetre: number, lane: number, out: MarkPlace): MarkPlace {
+export function placeMark(dx: number, dz: number, unitsPerMetre: number, lane: number, out: MarkPlace, handoff = true): MarkPlace {
   const distance = Math.sqrt(dx * dx + dz * dz), r = distance * unitsPerMetre
   const bearing = Math.atan2(dz, dx)
-  const s = Math.min(1, Math.max(0, (r - (RIM_UNITS - HANDOVER)) * INV_TWO_HANDOVER))
+  const s = handoff ? Math.min(1, Math.max(0, (r - (RIM_UNITS - HANDOVER)) * INV_TWO_HANDOVER)) : 0
   const blend = s * s * (3 - 2 * s)
   const radius = r + blend * (RIM_UNITS + lane - r)
   if (distance > 0) {
@@ -675,7 +655,7 @@ export class Minimap {
     if (mapSelf.value) labels.push('Your marker is white.')
     if (mapCutaway.value) labels.push('Dark channels trace underground passages.')
     if (mapZorb.value) labels.push('Circles mark vehicles in Zorb mode.')
-    if (mapRim.value) labels.push('Indicators at the edge point to distant markers.')
+    if (mapRim.value) labels.push('Indicators at the edge point to off-map players and bots.')
     if (mapNorth.value) labels.push('N on the ring marks north.')
     if (mapPole.value) labels.push('N inside the map marks the North Pole.')
     this.canvas.setAttribute('aria-label', labels.join(' '))
@@ -807,6 +787,7 @@ export class Minimap {
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
     const order = this.order; order.length = 0
     const cosT = Math.cos(this.turn), sinT = Math.sin(this.turn)
+    const showRim = mapRim.value
     let anyRim = false
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
@@ -815,22 +796,15 @@ export class Minimap {
       let wdx = s.x - cx, wdz = s.z - cz
       if (wdx > halfSize || wdx < -halfSize) wdx = wrapDelta(cx, s.x, size)
       if (wdz > halfSize || wdz < -halfSize) wdz = wrapDelta(cz, s.z, size)
-      placeMark(wdx * cosT - wdz * sinT, wdx * sinT + wdz * cosT, unitsPerMetre, 0, s.place)
-      if (!mapRim.value) {
+      const vehicle = s.kind === 'person' || s.kind === 'bot'
+      placeMark(wdx * cosT - wdz * sinT, wdx * sinT + wdz * cosT, unitsPerMetre, 0, s.place, vehicle)
+      if (!vehicle || !showRim) {
         if (s.place.distance > rimDistance) { s.shown = false; continue }
         s.place.blend = 0
       }
-      s.fade = s.kind === 'landmark'
-        ? landmarkRimFade(s.tier, s.place.distance, rimDistance, farthest)
-        : s.kind === 'zone' || s.kind === 'flare' || s.kind === 'surf'
-          ? 1
-          : rimFade(s.place.distance, rimDistance, farthest)
+      s.fade = vehicle ? rimFade(s.place.distance, rimDistance, farthest) : 1
       s.crowd = false
       markLook(s.kind, s.fade, s.look)
-      if (s.kind === 'landmark') {
-        s.look.alpha = s.fade
-        s.look.radius = s.tier === 1 ? 8 : s.tier === 3 ? 4 : 6
-      }
       s.look.radius *= m; s.shown = s.look.alpha * s.place.blend > .01 || s.place.blend < 1
       if (s.shown && s.place.blend > 0) anyRim = true
       let j = order.length; order.push(i)
@@ -838,12 +812,12 @@ export class Minimap {
       order[j] = i
     }
     if (anyRim) {
-      if (this.count > CROWD) this.orderCrowds()
+      if (order.length > CROWD) this.orderCrowds()
       // Glyphs that would touch slide along the rim, alternating sides, a few widths at most;
       // past that they stack, the higher priority drawn on top.
       for (let a = 0; a < order.length; a++) {
         const s = this.slots[order[a]]
-        if (s.kind === 'landmark' || s.kind === 'surf' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
+        if (s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
         const x0 = s.place.x, y0 = s.place.y, radius = Math.sqrt(x0 * x0 + y0 * y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
         let free = false
         for (let step = 1; step <= 8 && !free; step++) {
@@ -858,7 +832,7 @@ export class Minimap {
     for (let i = 0; i < this.sharkMarks.count; i++) {
       const p = this.sharkMarks.points[i]
       const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
-      // Use the landmark projection and its interior fade only. No shark rim glyph.
+      // Fade the shark silhouette as it leaves the map.
       const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
       if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
     }
@@ -896,7 +870,7 @@ export class Minimap {
     const rim = this.rim; rim.length = 0
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
-      if (s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' || s.kind === 'surf' || !s.shown || s.place.blend < .5) continue
+      if (!s.shown || s.place.blend < .5) continue
       let j = rim.length; rim.push(i)
       while (j > 0 && this.slots[rim[j - 1]].place.bearing > s.place.bearing) { rim[j] = rim[j - 1]; j-- }
       rim[j] = i
@@ -1268,143 +1242,6 @@ export class Minimap {
     ctx.beginPath(); ctx.moveTo(x, y + 1.8 * m); ctx.lineTo(x, y - 6.6 * m); ctx.stroke()
     ctx.globalAlpha = 1
   }
-  /**
-   * 3-tier off-map rim pointers (#557), strictly zero allocations:
-   *   Tier 1 (`base`, `sanctuary`): bold double-chevron / flared beacon pointer (planet-wide).
-   *   Tier 2 (`shipwreck`, `monument`, `grove`): distinct medium single rim arrows (planet-wide).
-   *   Tier 3 (`spring`, `ramp`, `minor`): subtle compact local rim ticks (clamped by TIER3_RIM_RANGE).
-   */
-  private drawLandmarkRimArrow(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
-    const rLen = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
-    const dx = rLen > 1e-6 ? s.place.x / rLen : 1, dy = rLen > 1e-6 ? s.place.y / rLen : 0
-    const base = RIM_UNITS + 1.5 * this.px
-    const maxLen = Math.max(4, UNITS / 2 - base - 2.5)
-    const kind = s.landmark
-    if (kind === 'base' || kind === 'sanctuary') {
-      // Tier 1: Bold double-chevron / flared beacon pointer visible across the entire planet.
-      const len = Math.min(17.5 * m, maxLen)
-      const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .9
-      ctx.globalAlpha = alpha * .36; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
-      const wOuter = 5.4 * m, wMid = 4.2 * m, wNeck = 2.0 * m
-      const r0 = base, r22 = base + len * .22, r36 = base + len * .36, r46 = base + len * .46, r100 = base + len
-      // Trailing chevron collar.
-      ctx.globalAlpha = alpha * .92; ctx.fillStyle = s.color
-      ctx.beginPath()
-      ctx.moveTo(dx * r0 + dy * wMid, dy * r0 - dx * wMid)
-      ctx.lineTo(dx * r22 + dy * wMid, dy * r22 - dx * wMid)
-      ctx.lineTo(dx * r36, dy * r36)
-      ctx.lineTo(dx * r22 - dy * wMid, dy * r22 + dx * wMid)
-      ctx.lineTo(dx * r0 - dy * wMid, dy * r0 + dx * wMid)
-      ctx.lineTo(dx * (r0 + len * .12), dy * (r0 + len * .12))
-      ctx.closePath(); ctx.fill()
-      ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
-      // Primary flared beacon arrowhead.
-      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
-      ctx.beginPath()
-      ctx.moveTo(dx * r36 + dy * wNeck, dy * r36 - dx * wNeck)
-      ctx.lineTo(dx * r46 + dy * wOuter, dy * r46 - dx * wOuter)
-      ctx.lineTo(dx * r100, dy * r100)
-      ctx.lineTo(dx * r46 - dy * wOuter, dy * r46 + dx * wOuter)
-      ctx.lineTo(dx * r36 - dy * wNeck, dy * r36 + dx * wNeck)
-      ctx.closePath(); ctx.fill()
-      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.25 * this.px; ctx.stroke()
-      // Luminous white beacon spine.
-      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.45 * this.px
-      ctx.beginPath(); ctx.moveTo(dx * (base + len * .18), dy * (base + len * .18)); ctx.lineTo(dx * (base + len * .82), dy * (base + len * .82)); ctx.stroke()
-      ctx.globalAlpha = 1
-      return
-    }
-    if (kind === 'shipwreck') {
-      // Tier 2: Sunken Wreck notched single pointer arrow.
-      const len = Math.min(13.5 * m, maxLen)
-      const midX = dx * (base + len * .52), midY = dy * (base + len * .52), ah = len * .72
-      ctx.globalAlpha = alpha * .26; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
-      const w = 4.2 * m, r0 = base, r28 = base + len * .28, r100 = base + len
-      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
-      ctx.beginPath()
-      ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
-      ctx.lineTo(dx * r100, dy * r100)
-      ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
-      ctx.lineTo(dx * r28, dy * r28)
-      ctx.closePath(); ctx.fill()
-      ctx.globalAlpha = alpha * .86; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
-      ctx.globalAlpha = alpha * .75; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2 * this.px
-      ctx.beginPath(); ctx.moveTo(dx * (base + len * .34), dy * (base + len * .34)); ctx.lineTo(dx * (base + len * .78), dy * (base + len * .78)); ctx.stroke()
-      ctx.globalAlpha = 1
-      return
-    }
-    if (kind === 'grove') {
-      // Tier 2: Elder Grove curved / leaf pointer.
-      const len = Math.min(13.0 * m, maxLen)
-      const midX = dx * (base + len * .5), midY = dy * (base + len * .5), ah = len * .7
-      ctx.globalAlpha = alpha * .26; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
-      const w1 = 2.6 * m, w2 = 4.1 * m, w3 = 2.5 * m
-      const r0 = base, r22 = base + len * .22, r48 = base + len * .48, r76 = base + len * .76, r100 = base + len
-      ctx.globalAlpha = alpha; ctx.fillStyle = s.color
-      ctx.beginPath()
-      ctx.moveTo(dx * r0, dy * r0)
-      ctx.lineTo(dx * r22 + dy * w1, dy * r22 - dx * w1)
-      ctx.lineTo(dx * r48 + dy * w2, dy * r48 - dx * w2)
-      ctx.lineTo(dx * r76 + dy * w3, dy * r76 - dx * w3)
-      ctx.lineTo(dx * r100, dy * r100)
-      ctx.lineTo(dx * r76 - dy * w3, dy * r76 + dx * w3)
-      ctx.lineTo(dx * r48 - dy * w2, dy * r48 + dx * w2)
-      ctx.lineTo(dx * r22 - dy * w1, dy * r22 + dx * w1)
-      ctx.closePath(); ctx.fill()
-      ctx.globalAlpha = alpha * .86; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
-      ctx.globalAlpha = alpha * .82; ctx.strokeStyle = '#e4ffef'; ctx.lineWidth = 1.1 * this.px
-      ctx.beginPath(); ctx.moveTo(dx * (base + len * .16), dy * (base + len * .16)); ctx.lineTo(dx * (base + len * .8), dy * (base + len * .8)); ctx.stroke()
-      ctx.globalAlpha = 1
-      return
-    }
-    if (kind === 'spring' || kind === 'ramp' || kind === 'minor') {
-      // Tier 3: Subtle compact local rim tick (never competes with Tier 1 or Tier 2 across the planet).
-      const len = Math.min((kind === 'spring' ? 5.8 : kind === 'ramp' ? 5.6 : 5.0) * m, maxLen)
-      const w = (kind === 'ramp' ? 2.1 : 1.9) * m
-      const r0 = base, r100 = base + len
-      if (kind === 'ramp') {
-        ctx.globalAlpha = alpha * .7; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 2.2 * this.px
-        ctx.beginPath()
-        ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
-        ctx.lineTo(dx * r100, dy * r100)
-        ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
-        ctx.stroke()
-        ctx.globalAlpha = alpha * .9; ctx.strokeStyle = s.color; ctx.lineWidth = 1.25 * this.px
-        ctx.stroke()
-      } else {
-        ctx.globalAlpha = alpha * .82; ctx.fillStyle = s.color
-        ctx.beginPath()
-        ctx.moveTo(dx * r0 + dy * w, dy * r0 - dx * w)
-        ctx.lineTo(dx * r100, dy * r100)
-        ctx.lineTo(dx * r0 - dy * w, dy * r0 + dx * w)
-        ctx.closePath(); ctx.fill()
-        ctx.globalAlpha = alpha * .75; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; ctx.stroke()
-      }
-      ctx.globalAlpha = 1
-      return
-    }
-    // Tier 2 default (`monument`): medium tapered obelisk arrow.
-    const len = Math.min(14.0 * m, maxLen)
-    const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .75
-    ctx.globalAlpha = alpha * .28; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
-    const s14 = 1.4 * m, s40 = 4.0 * m
-    const r0 = base, r54 = base + len * .54, r46 = base + len * .46, r100 = base + len
-    ctx.globalAlpha = alpha; ctx.fillStyle = s.color
-    ctx.beginPath()
-    ctx.moveTo(dx * r0 + dy * s14, dy * r0 - dx * s14)
-    ctx.lineTo(dx * r54 + dy * s14, dy * r54 - dx * s14)
-    ctx.lineTo(dx * r46 + dy * s40, dy * r46 - dx * s40)
-    ctx.lineTo(dx * r100, dy * r100)
-    ctx.lineTo(dx * r46 - dy * s40, dy * r46 + dx * s40)
-    ctx.lineTo(dx * r54 - dy * s14, dy * r54 + dx * s14)
-    ctx.lineTo(dx * r0 - dy * s14, dy * r0 + dx * s14)
-    ctx.closePath(); ctx.fill()
-    ctx.globalAlpha = alpha * .86; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
-    ctx.globalAlpha = alpha * .72; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.25 * this.px
-    const r12 = base + len * .12, r78 = base + len * .78
-    ctx.beginPath(); ctx.moveTo(dx * r12, dy * r12); ctx.lineTo(dx * r78, dy * r78); ctx.stroke()
-    ctx.globalAlpha = 1
-  }
   /** Keep the silhouette upright as the map turns. */
   private drawShark(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number): void {
     if (!this.shark) return
@@ -1446,50 +1283,31 @@ export class Minimap {
     ctx.setTransform(k, 0, 0, k, k * c, k * c)
     ctx.globalAlpha = 1
   }
-  /** Aqua ring tick pointing out toward an off-map surf break. */
-  private surfRimMark(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
-    const rLen = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
-    const dx = rLen > 1e-6 ? s.place.x / rLen : 1, dy = rLen > 1e-6 ? s.place.y / rLen : 0
-    const base = RIM_UNITS + 1.5 * this.px, tipR = base + 6.5 * m, halfW = 3.2 * m
-    ctx.globalAlpha = alpha * .75
-    ctx.fillStyle = s.color
-    ctx.beginPath()
-    ctx.moveTo(dx * base - dy * halfW, dy * base + dx * halfW)
-    ctx.lineTo(dx * tipR, dy * tipR)
-    ctx.lineTo(dx * base + dy * halfW, dy * base - dx * halfW)
-    ctx.closePath()
-    ctx.fill()
-    ctx.strokeStyle = HAIRLINE
-    ctx.lineWidth = this.px
-    ctx.stroke()
-    ctx.globalAlpha = 1
-  }
   private drawMark(ctx: CanvasRenderingContext2D, s: Slot, m: number, now: number): void {
-    const { x, y, blend } = s.place, inside = 1 - blend, outside = blend * s.look.alpha
+    const { x, y, blend } = s.place
     if (s.kind === 'surf') {
-      if (inside > .01) this.surfWaveMark(ctx, x, y, s.heading, s.color, inside * .88, m)
-      if (outside > .01) this.surfRimMark(ctx, s, outside * .82, m)
+      this.surfWaveMark(ctx, x, y, s.heading, s.color, .88, m)
       return
     }
     if (s.kind === 'landmark') {
-      if (inside > .01) this.drawLandmarkIcon(ctx, s, x, y, inside, m)
-      if (outside > .01) this.drawLandmarkRimArrow(ctx, s, outside, m)
+      this.drawLandmarkIcon(ctx, s, x, y, 1, m)
       return
     }
     if (s.kind === 'zone') {
       // The hill: a place, not a vehicle. A faint disc with a fine ring in its state's colour.
-      const r = (7 - 2 * blend) * m
+      const r = 7 * m
       ctx.globalAlpha = .28; ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill()
       ctx.globalAlpha = 1; ctx.strokeStyle = s.color; ctx.lineWidth = 1.5 * this.px; ctx.stroke(); return
     }
     if (s.kind === 'flare') {
       // A Plasma Thunder flare: a bright point with rings going out from it, in the shooter's
-      // colour, fading over its life. Shown at the rim when it is off the map, like the hill.
+      // colour, fading over its life.
       const phase = (now / 900) % 1, r = (3 + 7 * phase) * m
       ctx.globalAlpha = s.life; ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, y, 2.6 * m, 0, Math.PI * 2); ctx.fill()
       ctx.globalAlpha = s.life * (1 - phase); ctx.strokeStyle = s.color; ctx.lineWidth = 1.5 * this.px; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke()
       ctx.globalAlpha = 1; return
     }
+    const inside = 1 - blend, outside = blend * s.look.alpha
     const person = s.kind === 'person'
     const zorbed = s.zorbed && mapZorb.value
     if (inside > .01) {
