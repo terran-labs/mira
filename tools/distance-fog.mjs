@@ -3,6 +3,7 @@
  * tools/heavy.sh node tools/distance-fog.mjs /tmp/fog-before desktop webgpu lite /path/to/baseline
  * tools/heavy.sh node tools/distance-fog.mjs /tmp/fog-after desktop webgpu lite
  * Repeat with phone, webgl, and full. Pass a built checkout or a frozen snapshot.
+ * Set MIRA_FOG_TIMING=1 only in a reserved quiet window. Each run uses a fresh browser.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -15,6 +16,7 @@ if (!out || !['desktop', 'phone'].includes(profile) || !['webgpu', 'webgl'].incl
   throw new Error('Expected OUTPUT [desktop|phone] [webgpu|webgl] [lite|full] [checkout]')
 }
 const phone = profile === 'phone'
+const timing = process.env.MIRA_FOG_TIMING === '1'
 const viewport = phone ? { width: 390, height: 844 } : { width: 2865, height: 1491 }
 const directory = resolve(out)
 const shared = {
@@ -142,6 +144,20 @@ try {
       if (backend === 'webgl') query.set('webgl', '1')
       await page.goto('http://beta.localhost:' + app.server.address().port + '/?' + query)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
+      if (timing) {
+        await page.waitForFunction(() => Number.isFinite(window.miraStartup?.firstPlayableFrameMs), null, { timeout: 60_000 })
+        const entry = await page.evaluate(() => {
+          const s = window.miraStartup
+          return {
+            firstPlayableFrameMs: s.firstPlayableFrameMs,
+            entryPrecompileMs: s.entryPrecompileMs,
+            playRequestMs: s.playRequestMs,
+            pipelines: s.pipelines,
+            deviceLost: s.deviceLost ?? null,
+          }
+        })
+        run.entry = entry
+      }
       run.settings = await page.evaluate(({ backend, tier, overrides, phone }) => {
         const { game, params } = window.mira
         const actual = game.renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl'
@@ -166,6 +182,27 @@ try {
           }, { source: resolveCaptureTeleport.toString(), lava: shot.lava })
       run.pose = await page.evaluate(place, { shot, start })
       await ticks(page, 80)
+      if (timing) {
+        run.frameCost = await page.evaluate(() => new Promise(resolve => {
+          const intervals = []
+          const draws = []
+          let last
+          const sample = now => {
+            if (last !== undefined) {
+              intervals.push(now - last)
+              draws.push(window.mira.game.performance.drawCalls)
+            }
+            last = now
+            if (intervals.length < 150) requestAnimationFrame(sample)
+            else {
+              intervals.sort((a, b) => a - b)
+              draws.sort((a, b) => a - b)
+              resolve({ medianFrameMs: intervals[75], p95FrameMs: intervals[142], medianDrawCalls: draws[75] })
+            }
+          }
+          requestAnimationFrame(sample)
+        }))
+      }
       if (shot.distance) {
         await page.evaluate(() => Object.assign(window.mira.game.input.external, { y: 1, brakes: false }))
       }
