@@ -751,6 +751,9 @@ export class Volcanics implements System {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.userData.spacing = spacing
     mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
+    // A river or fall laid over still water (RIVER_OVER_STILL, FALL_OVER_RIVER) is a water sheet
+    // itself, ordered among the sheets, not something seen through them (#736).
+    if (!hot && order > 0) mesh.userData.waterSortExempt = 'a water sheet itself, layered over still water by its order'
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.updateMatrix()

@@ -28,7 +28,7 @@ import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
 import { camMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
-import { AcrossSurface, trackedAcrossWater, type AcrossWaterMode } from './acrossSurface'
+import { AcrossSurface, trackedAcrossWater, unsortedTransparent, type AcrossWaterMode } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
@@ -126,6 +126,26 @@ export class WaterEffects implements System {
     }
     return list
   }
+  private unsortedClock=0
+  private readonly unsortedWarned=new WeakSet<THREE.Object3D>()
+  /**
+   * Development builds only: every two seconds, name in the console each visible transparent
+   * mesh that nothing sorts against the water (acrossSurface.ts waterSortOf). Such a mesh draws
+   * crisp on top of the sea when it is under it (#736). Each is named once.
+   */
+  private warnUnsorted(dt:number){
+    this.unsortedClock+=dt
+    if(this.unsortedClock<2)return
+    this.unsortedClock=0
+    for(const mesh of unsortedTransparent(this.game.scene)){
+      if(this.unsortedWarned.has(mesh))continue
+      let shown=true
+      for(let o:THREE.Object3D|null=mesh;o;o=o.parent)if(!o.visible){shown=false;break}
+      if(!shown)continue
+      this.unsortedWarned.add(mesh)
+      console.warn(`[water] transparent mesh "${mesh.name||mesh.type}" (material "${(Array.isArray(mesh.material)?mesh.material[0]:mesh.material)?.name||'?'}", render order ${mesh.renderOrder}) is not sorted against the water: under the surface it will draw on top of it. Register it with registerAcrossWater or attachWaterHalf (src/world/water/acrossSurface.ts, sideOfSurface.ts; AGENTS.md, water transparency).`)
+    }
+  }
   private lastHasW:boolean|null=null
   private lastHasL:boolean|null=null
   renderUpdate(dt:number){
@@ -141,6 +161,7 @@ export class WaterEffects implements System {
     }
     if(hasW)this.spray.update(dt)
     if(hasL)this.lavaSpray.update(dt)
+    if(import.meta.env.DEV&&hasW)this.warnUnsorted(dt)
     const activeVehicles=net?net.audibleVehicles():this.bots.vehicles
     const sprayOrRipples=waterSpray.value||waterRipples.value
     const lavaHits=this.lavaHits

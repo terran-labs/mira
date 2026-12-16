@@ -452,6 +452,8 @@ export class Waterline {
     this.mesh.name = 'waterline'
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 1000
+    // The lens film just in front of the camera: it draws the waterline itself, over everything (#736).
+    this.mesh.userData.waterSortExempt = 'lens film at the camera, drawn over the water by design'
     this.mesh.visible = false
     scene.add(this.mesh)
   }

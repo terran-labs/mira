@@ -24,7 +24,9 @@ Read [docs/ART-STYLE.md](../../../docs/ART-STYLE.md) in full before creating or 
    - Every structure aura or particle field must fit the host shape. Giant underwater rings hold a gentle dancing interior glow within the opening, never a vertical light bar slicing through the ring. Reserve vertical columns for vertical obelisks and spires.
 
 4. **Underwater Transparency & Refraction:**
-   - Every underwater or cross-surface transparent mesh must register with `registerAcrossWater` or split via `attachWaterHalf` so it sorts cleanly against `WATER_RENDER_ORDER (-2)` and receives Snell's-window distortion and water absorption.
+   - Every transparent mesh you add declares how it stands against the water in the same change (owner, 15 December 2026, `#736`: "ensure that all future transparent objects integrate with the water correctly on the first try"). Always under water: `registerAcrossWater(mesh, 'below')`. Never under water: `registerAcrossWater(mesh, 'above')`. Crosses as a whole: `'origin'` or `'auto'`. One batch on both sides at once: `attachWaterHalf` (`src/world/water/sideOfSurface.ts`). Vehicle parts are sorted for you. Never below any water (screen overlays, sky): `userData.waterSortExempt = '<why>'`. Pair every register with `unregisterAcrossWater` in `dispose`.
+   - Worked example: the vent bubble plume (`src/world/terrain/ventFauna.ts`) drew crisp on top of the sea at render order 2 until it was registered `'below'`.
+   - `waterSortOf` (`src/world/water/acrossSurface.ts`) is the rule; `tests/water/transparent-water-sort-736.test.ts` walks the real scene graph and fails on any transparent mesh nothing sorts, and development builds warn in the console (`[water] transparent mesh ...`). Fix every such warning before handing a change over.
 
 5. **Mandatory 3-Variant Preview Gate:**
    - Any rework of lava surface appearance, fire/smoke FX, cockpit geometry, or vehicle transform morphs must publish **3 distinct visual previews** (`publish_preview` with `variantSet`) for owner selection before merging into `main`.

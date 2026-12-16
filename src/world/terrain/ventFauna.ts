@@ -35,6 +35,7 @@ import {
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve } from '../curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { collectVentMouths, CHIMNEY_PIPES, type ThermalVent, type VentMouth } from './thermalVents'
@@ -744,6 +745,10 @@ export class VentFauna {
     this.bubbleMesh.renderOrder = 2
     this.bubbleMesh.visible = false
     scene.add(this.bubbleMesh)
+    // Always under water: seen from above, the plume draws before the surface so the water
+    // refracts, tints and absorbs it; from below it draws as it is. Unregistered, its order 2
+    // drew it crisp on top of the sea (#736, the owner's screenshot on Archipelago 8526).
+    registerAcrossWater(this.bubbleMesh, 'below')
     this.unskip.push(registerPrePassSkip(scene, this.bubbleMesh))
 
     // ---- 3. Giant hydrothermal tube-worm clusters (`vent-tubeworms`, 6 vertex buffers) ----
@@ -1057,6 +1062,7 @@ export class VentFauna {
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.bubbleMesh)
     for (const stop of this.unskip) stop()
     this.unskip.length = 0
     for (const m of [this.emberMesh, this.bubbleMesh, this.wormMesh, this.creatureMesh]) {
