@@ -23,6 +23,7 @@ import { Lasers, type LaserHooks } from '../../src/weapons/Lasers'
 import { laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, underwaterSeconds } from '../../src/weapons/params'
 import { bigRedSpeed, bigRedWaterSpeed } from '../../src/weapons/bigRedParams'
 import { surfacedAt, type V3 } from '../../src/weapons/thunderRules'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 
 beforeAll(initPhysics)
 afterEach(() => vi.unstubAllGlobals())
@@ -56,7 +57,7 @@ function world(hooks: Partial<LaserHooks> = {}, sea: (x: number, z: number) => n
     ...hooks,
   })
   const run = (steps: number) => { for (let i = 0; i < steps; i++) { lasers.fixedUpdate(FIXED_DT); physics.step(); (game as { time: number }).time += FIXED_DT } }
-  return { physics, lasers, log, run }
+  return { physics, scene: game.scene, lasers, log, run }
 }
 
 const shot = (o: V3, d: V3, red: boolean): ShotInfo => ({ id: 1, o, d, boost: 0, t: 0, ...(red ? { k: 'red' as const } : {}) })
@@ -79,6 +80,31 @@ describe('the surfacing rule', () => {
 describe.each([false, true])('a shot under water (Thunder: %s)', (red) => {
   const waterSpeed = () => (red ? bigRedWaterSpeed.value : laserWaterSpeed.value)
   const airSpeed = () => (red ? bigRedSpeed.value : laserSpeed.value)
+
+  it('draws one continuous glow during flight and removes it on exit without leaving beads', () => {
+    const w = world()
+    w.lasers.spawn(SHOOTER, shot([0, -3, 0], [0, 0.6, -0.8], red))
+    const flightSteps = Math.ceil(3 / (0.6 * waterSpeed() * FIXED_DT))
+    for (let i = 0; i < flightSteps; i++) {
+      w.run(1)
+      w.lasers.update(FIXED_DT, 1)
+    }
+    const isComet = (obj: THREE.Object3D) => obj instanceof THREE.Mesh
+      && !Array.isArray(obj.material) && obj.material.name === 'gear underwater comet'
+    const comets = w.scene.children.filter(isComet)
+    expect(comets).toHaveLength(1)
+    expect(comets[0].visible).toBe(true)
+    expect(trackedAcrossWater().get(comets[0])).toBe('below')
+    expect(w.lasers.moteCount).toBe(0)
+    // Cross at most the remaining metre of water and advance the visual to the air beam.
+    w.run(Math.ceil((2 / (0.6 * waterSpeed())) / FIXED_DT))
+    w.lasers.update(FIXED_DT, 1)
+    expect(w.lasers.shotState(SHOOTER, 1)?.under).toBe(false)
+    expect(w.scene.children.some(isComet)).toBe(false)
+    expect(trackedAcrossWater().has(comets[0])).toBe(false)
+    expect(w.lasers.moteCount).toBe(0)
+    w.lasers.dispose()
+  })
 
   it('fired under water, flies at the underwater speed, the same for the shooter and an onlooker, and never goes off', () => {
     const shooter = world(), onlooker = world({ ownsShot: () => false })
