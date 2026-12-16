@@ -43,8 +43,10 @@ export function starshipHull(
       put(between(a, end, 0.984), i - 0.016, false, true)
     }
     if (i === last) {
-      put(between(a, end, 0.87), i - 0.13)
-      if (near) put(between(a, end, 0.975), i - 0.025, false, false, 0.8)
+      // Spread the displacement over the whole last span. At the sheared side of
+      // the rim the bevel is too short to absorb a step in the axial displacement.
+      put(between(a, end, 0.87), i - 0.13, false, false, 0.87)
+      if (near) put(between(a, end, 0.975), i - 0.025, false, false, 0.975)
     }
     put(i === last ? { ...end, r: end.r - 0.08 } : end, i, false, false, i === last ? 1 : 0, i === last)
   }
@@ -53,7 +55,7 @@ export function starshipHull(
   const innerLip = stations.length - 1
   if (near) {
     const bevel = between(base[last - 1], base[last], 0.975)
-    put({ ...bevel, r: bevel.r - 0.8 }, last - 0.025, true, false, 0.8)
+    put({ ...bevel, r: bevel.r - 0.8 }, last - 0.025, true, false, 0.975)
   }
   for (let i = last - 1; i >= (bow ? last - 2 : 0); i--) {
     const g = base[i]
@@ -132,9 +134,15 @@ export function starshipFoil(b: SolidBuilder, base: readonly Ring[], thickness: 
   b.loft(foil, seg, {
     warp: (p, i) => {
       const g = foil[i]
-      const chord = dot(sub(p, g.o), g.u) / g.r
-      const thicknessOffset = sub(sub(p, g.o), mul(g.u, g.r * chord))
-      const curved = add(p, mul(thicknessOffset, chord * 0.26 - 0.18))
+      const relative = sub(p, g.o)
+      const cosine = dot(relative, g.u) / g.r
+      const polar = Math.min(1, Math.abs(cosine))
+      const side = Math.sign(cosine)
+      // An even angular ellipse leaves a long, nearly flat triangle on each side
+      // of the thin edge. Concentrate chord samples into the rounded edges.
+      const chord = side * (1 - (1 - polar) ** 2.5)
+      const thicknessOffset = sub(relative, mul(g.u, g.r * side * polar))
+      const curved = add(add(g.o, mul(g.u, g.r * chord)), mul(thicknessOffset, 0.82 + chord * 0.26))
       if (!torn || i !== end) return curved
       return add(curved, mul(axis, -(0.045 + 0.10 * (0.5 + 0.5 * Math.cos(chord * 8)) ** 2)))
     },
