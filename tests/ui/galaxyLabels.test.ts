@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { captionBlocked, captionBox, captionClearance, captionHidden, captionNeedsSnap, captionLayout, captionOptions, captionRows, covered, discClearance, dockButtonBounds, type CaptionOption, type LabelPlace, type ScreenDisc } from '../../src/ui/galaxy/labels'
+import { pickLobbyTarget } from '../../src/ui/galaxy/Galaxy'
+import { captionBlocked, captionBox, captionClearance, captionHidden, captionKey, captionNeedsSnap, captionLayout, captionOptions, captionRows, covered, discClearance, dockButtonBounds, preferPrevious, type CaptionOption, type LabelPlace, type ScreenDisc } from '../../src/ui/galaxy/labels'
 
 const place = (id: string, x: number, y: number, radius: number, depth: number): LabelPlace => ({ id, x, y, radius, visible: true, depth })
 
@@ -146,6 +147,82 @@ describe('caption placement', () => {
       width: row.width * metrics.scale, height: row.height * metrics.scale,
     })), caption.inline, caption.blockEnd)
   }
+
+  it('recovers the missing Desert name in the recorded desktop crowd without stealing a globe pick', () => {
+    // Desktop spin clip from bbc8e563. The report stored globe positions but no text metrics.
+    const desert = place('desert', 552.09, 443.18, 29.88, 12.145)
+    const fire = place('volcanic', 640.76, 444.42, 28.11, 12.911)
+    const mire = place('swamp', 490.41, 470.55, 28.04, 12.969)
+    const tropic = place('archipelago', 548.47, 383.16, 22.25, 16.296)
+    const places = [fire, desert, mire, tropic,
+      place('alpine', 282.73, 513.16, 33.07, 10.965), place('moon', 342.29, 486.80, 14.92, 11.639),
+      place('ice', 1184.79, 665.87, 65.35, 5.552)]
+    const sun = { x: 720, y: 450, radius: 18, depth: 14 }
+    const space = { width: 1440, height: 900, blockers: [
+      { left: 12, top: 78, right: 304, bottom: 799 },
+      { left: 1276, top: 687, right: 1424, bottom: 884 },
+    ] }
+    const metrics = { scale: 1.62, name: { width: 92 / 1.62, height: 14 }, biome: { width: 0, height: 0 } }
+    const options = captionOptions(desert, metrics, space, places, sun)
+    // Reserve the other visible words so the regression cannot pass by moving them.
+    const neighbours = new Map([
+      [fire.id, { left: 606, top: 383, right: 674, bottom: 414 }],
+      [mire.id, { left: 451, top: 504, right: 527, bottom: 533 }],
+      [tropic.id, { left: 503, top: 332, right: 591, bottom: 357 }],
+    ])
+    const candidate = { id: desert.id, priority: 0, options }
+    const { bloom, streak } = glareBounds(sun)
+    const expectSafe = (caption: CaptionOption) => {
+      const { box } = caption
+      const [ink] = printedRows(caption, metrics)
+      expect(captionBlocked(box, space.blockers)).toBe(false)
+      expect(captionBlocked(box, [...neighbours.values()], 2)).toBe(false)
+      expect(captionClearance(box, desert, places)).toBeGreaterThan(16)
+      expect(discClearance(box, desert)).toBeGreaterThan(1)
+      expect(discClearance(box, bloom)).toBeGreaterThan(0)
+      expect(captionBlocked(ink, [streak], 0)).toBe(false)
+      expect(discClearance(ink, desert)).toBeLessThan(metrics.name.height * metrics.scale)
+      for (const x of [box.left, box.right]) {
+        for (const y of [box.top, box.bottom]) {
+          for (const margin of [6, 16]) {
+            expect(pickLobbyTarget(places, sun, x, y, margin, desert.id)).toBe(desert.id)
+            expect([undefined, desert.id]).toContain(pickLobbyTarget(places, sun, x, y, margin))
+          }
+        }
+      }
+    }
+    const recovered = captionLayout([candidate], neighbours).get(desert.id)
+    expect(recovered).toBeDefined()
+    expectSafe(recovered!)
+
+    const blocker = { left: 500, top: 480, right: 640, bottom: 545 }
+    const reserved = captionLayout([candidate], new Map([...neighbours, ['drawn', blocker]])).get(desert.id)
+    if (reserved) {
+      expectSafe(reserved)
+      expect(captionBlocked(reserved.box, [blocker], 2)).toBe(false)
+    }
+    const dockOptions = captionOptions(desert, metrics, { ...space, blockers: [...space.blockers, blocker] }, places, sun)
+    const besideDock = captionLayout([{ ...candidate, options: dockOptions }], neighbours).get(desert.id)
+    if (besideDock) {
+      expectSafe(besideDock)
+      expect(captionBlocked(besideDock.box, [blocker])).toBe(false)
+    }
+  })
+
+  it('keeps a valid previous fallback and gives ordinary captions first refusal', () => {
+    const below = { ...option(10, 44, 'name'), anchor: 'fallback-below-0-0', fallback: true as const }
+    const above = { ...option(80, 44, 'name'), anchor: 'fallback-above-0-0', fallback: true as const }
+    const crowded = { id: 'crowded', priority: 3, options: [below, above] }
+    const previous = new Map([[crowded.id, captionKey(above)]])
+    const preferred = preferPrevious([crowded], previous)
+    expect(captionLayout(preferred).get(crowded.id)).toBe(above)
+    const neighbour = { id: 'neighbour', priority: 0, options: [option(80)] }
+    const layout = captionLayout([...preferred, neighbour])
+    expect(layout.get(neighbour.id)).toBe(neighbour.options[0])
+    expect(layout.get(crowded.id)).toBe(below)
+    const normal = { ...option(210), anchor: 'above' }
+    expect(captionLayout(preferPrevious([{ ...crowded, options: [normal, below, above] }], previous)).get(crowded.id)).toBe(normal)
+  })
 
   it('keeps both names legible when a neighbouring caption takes the usual glare-free slot', () => {
     const world = place('obsidian', 138, 429, 7, 20)
