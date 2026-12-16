@@ -54,8 +54,11 @@ export function starshipHull(
   put({ ...base[last], r: base[last].r - 0.70 }, last, true, false, 1, true)
   const innerLip = stations.length - 1
   if (near) {
-    const bevel = between(base[last - 1], base[last], 0.975)
-    put({ ...bevel, r: bevel.r - 0.8 }, last - 0.025, true, false, 0.975)
+    // Shearing shortens one side of the opening. Give the inner return enough
+    // axial run for its normals to blend into the tunnel wall at any shear angle.
+    const shoulder = 0.9
+    const bevel = between(base[last - 1], base[last], shoulder)
+    put({ ...bevel, r: bevel.r - 0.8 }, last - 1 + shoulder, true, false, shoulder)
   }
   for (let i = last - 1; i >= (bow ? last - 2 : 0); i--) {
     const g = base[i]
