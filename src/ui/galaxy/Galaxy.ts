@@ -227,7 +227,7 @@ export function lobbyOrbitExtent(places: readonly OrbitPlace[], view: ReturnType
         if (!place.path) return false
         const n = place.path.normal
         const normal = n[0] * x + n[1] * y + n[2] * z
-        const apoapsis = place.orbit * (1 + place.path.eccentricity)
+        const apoapsis = (place.sweepOrbit ?? place.orbit) * (1 + place.path.eccentricity)
         // The apoapsis disc bounds the orbit; the remaining reach covers the globe and any moons.
         const reach = apoapsis * Math.sqrt(Math.max(0, lengthSq - normal * normal)) + (place.reach - apoapsis) * length
         return reach > mid * sunDepth
@@ -241,7 +241,7 @@ export function lobbyOrbitExtent(places: readonly OrbitPlace[], view: ReturnType
   for (const place of places) {
     const orbit = place.parent === undefined ? place : places[place.parent]
     if (!orbit.path) continue
-    const apoapsis = orbit.orbit * (1 + orbit.path.eccentricity)
+    const apoapsis = (orbit.sweepOrbit ?? orbit.orbit) * (1 + orbit.path.eccentricity)
     const normal = dot(orbit.path.normal, view.forward)
     const excursion = place.parent === undefined ? 0 : orbit.reach - apoapsis
     const near = sunDepth - apoapsis * Math.sqrt(Math.max(0, 1 - normal * normal)) - excursion
@@ -358,6 +358,10 @@ export interface OrbitPlace {
   position: [number, number, number]; radius: number
   /** Distance from the sun along the orbit's long axis (its semi-major axis); a moon's is its planet's. */
   orbit: number
+  /** Largest semimajor axis allowed during a lobby close pass. */
+  sweepOrbit?: number
+  /** A lobby room companion inherits the size change of its anchor's lane. */
+  followsOrbit?: number
   /** The farthest the world goes from the sun, its moon's swing included. */
   reach: number
   /** A moon's planet, as an index into the bodies; absent for a planet. */
@@ -389,6 +393,35 @@ export function orbitShape(lane: number): { inclination: number; node: number; e
     perihelion: frac(lane * 0.5698403 + 0.21) * Math.PI * 2,
   }
 }
+/** Give the visible lobby lanes more shape without changing the surface ephemeris. */
+function lobbyOrbitShape(lane: number): ReturnType<typeof orbitShape> {
+  const shape = orbitShape(lane)
+  return { ...shape, inclination: shape.inclination * 2.4, eccentricity: shape.eccentricity * 1.45 }
+}
+const LOBBY_PASS_SHIFT = 0.075
+
+/** Pack the whole globe and moon envelopes around the compact lobby's ellipses. */
+function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], wide: readonly number[],
+  tightness: number, passShift: number, clearance: number): number[] {
+  // Leave room to move the innermost ring inward on a pass. The radius control uses
+  // the remaining space near the Sun, subject to the compact layout's radial budget.
+  const inner = orbitInnerRadius.value
+  const compactStart = Math.min(inner, INNER + 0.1) + passShift
+  let near = mix(wide[0] * (1 - lanes[0].eccentricity), compactStart, tightness)
+  const outer = lanes.length - 1
+  return lanes.map(({ span }, i) => {
+    const e = eccentricities[i], orbit = near / (1 - e)
+    if (i < outer) {
+      const next = lanes[i + 1]
+      const wideGap = wide[i + 1] * (1 - next.eccentricity) - wide[i] * (1 + lanes[i].eccentricity) - span - next.span
+      const taper = 1 - orbitGapTaper.value * i / Math.max(1, outer - 1)
+      const gap = Math.max(clearance, mix(wideGap, clearance + orbitMinGap.value * taper, tightness))
+      near = orbit * (1 + e) + span + next.span + gap
+    }
+    return orbit
+  })
+}
+
 /** v turned by angle a about the unit axis k (Rodrigues). */
 function turnAbout(v: Vec, k: Vec, a: number): Vec {
   const c = Math.cos(a), s = Math.sin(a), d = (1 - c) * dot(k, v), x = cross(k, v)
@@ -399,7 +432,8 @@ const moonDistance = (planet: number, moon: number) => planet + moon + Math.max(
 type OrbitLane = ReturnType<typeof orbitShape> & { span: number }
 
 /** Pack the reference ellipses first, then tighten the two outer rings around the inner layout. */
-function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], canonical: boolean, tightness: number): number[] {
+function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], canonical: boolean,
+  tightness: number): number[] {
   let far = 0, lastSpan = 0
   const baseline = lanes.map(({ span, eccentricity }, i) => {
     const orbit = (i === 0 ? INNER : far + lastSpan + span + CLEAR) / (1 - eccentricity)
@@ -474,13 +508,24 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
  * asked for every frame.
  */
 const chains = new Map<string, { orbits: number[]; turns: number[]; phases: readonly number[] } | null>()
-function resonantChain(lanes: readonly OrbitLane[], eccentricities: readonly number[], outerOrbit: number) {
+function resonantChain(lanes: readonly OrbitLane[], eccentricities: readonly number[], outerOrbit: number,
+  clearance = CLEAR, innerLeast = INNER, maxOuterOrbit = outerOrbit) {
   if (!(lobbyResonantOrbits.value > 0) || lanes.length < 2) return null
-  const key = `${outerOrbit.toFixed(5)}|${lanes.map((l, i) => `${l.span.toFixed(5)}:${eccentricities[i].toFixed(5)}`).join(',')}`
+  const key = `${outerOrbit.toFixed(5)}|${maxOuterOrbit.toFixed(5)}|${clearance}|${innerLeast}|${lanes.map((l, i) => `${l.span.toFixed(5)}:${eccentricities[i].toFixed(5)}`).join(',')}`
   let chain = chains.get(key)
   if (chain === undefined) {
-    const turns = resonantTurns(lanes.map((l, i) => ({ span: l.span, eccentricity: eccentricities[i] })), outerOrbit, CLEAR, INNER)
-    chain = turns ? { turns, orbits: turns.map(t => resonantOrbit(outerOrbit, turns[turns.length - 1], t)), phases: spreadPhases(turns) } : null
+    const bands = lanes.map((l, i) => ({ span: l.span, eccentricity: eccentricities[i] }))
+    const steps = maxOuterOrbit > outerOrbit ? 8 : 0
+    chain = null
+    // Integer turns may not fit the exact compact envelope. Try the smallest
+    // increase first and keep the wider limit bounded by the original lobby.
+    for (let step = 0; step <= steps; step++) {
+      const outer = steps ? mix(outerOrbit, maxOuterOrbit, step / steps) : outerOrbit
+      const turns = resonantTurns(bands, outer, clearance, innerLeast)
+      if (!turns) continue
+      chain = { turns, orbits: turns.map(t => resonantOrbit(outer, turns[turns.length - 1], t)), phases: spreadPhases(turns) }
+      break
+    }
     if (chains.size > 64) chains.clear()
     chains.set(key, chain)
   }
@@ -504,8 +549,59 @@ export function trojanPaths(_bodies: readonly OrbitBody[], _canonical = false): 
   return []
 }
 
+type OrbitPath = Omit<OrbitPlace, 'position'> & { positionAt(time: number, orbitTime?: number): Vec }
+
+function placesAt(paths: readonly OrbitPath[], time: number): OrbitPlace[] {
+  const places = paths.map(({ positionAt, ...place }) => ({ ...place, position: positionAt(time) }))
+  const lanes = places.filter(place => place.path && place.sweepOrbit !== undefined).sort((a, b) => a.orbit - b.orbit)
+  if (lanes.length < 2) return places
+
+  // Read only the original centers. Each active gap moves the inner group inward
+  // and the outer group outward, sharing the motion by group size. Adjacent shifts
+  // stay ordered, so simultaneous passes cannot squeeze the gap between them.
+  const pushes = lanes.slice(1).map((outer, i) => {
+    const inner = lanes[i]
+    const span = (place: OrbitPlace) => place.reach - place.sweepOrbit! * (1 + place.path!.eccentricity)
+    const clearance = Math.hypot(...sub(outer.position, inner.position)) - span(outer) - span(inner)
+    const close = smootherstep(1 - (clearance - PLANET * 0.3) / (PLANET * 3.2))
+    const allowance = Math.min(inner.sweepOrbit! - inner.orbit, outer.sweepOrbit! - outer.orbit)
+    return close * allowance
+  })
+  const total = pushes.reduce((sum, push) => sum + push, 0)
+  if (total === 0) return places
+  const limit = lanes[0].sweepOrbit! - lanes[0].orbit
+  const share = limit / Math.hypot(limit, total)
+  let shift = -share * pushes.reduce((sum, push, i) => sum + push * (lanes.length - i - 1) / lanes.length, 0)
+  const offsets = new Map<OrbitPlace, Vec>()
+  for (const [i, place] of lanes.entries()) {
+    const original = place.position, scale = (place.orbit + shift) / place.orbit
+    place.orbit += shift
+    shift += (pushes[i] ?? 0) * share
+    place.position = [original[0] * scale, original[1] * scale, original[2] * scale]
+    offsets.set(place, sub(place.position, original))
+  }
+  for (const place of places) {
+    if (place.followsOrbit !== undefined) {
+      const anchor = places[place.followsOrbit]
+      if (anchor.parent === undefined) {
+        const scale = anchor.orbit / paths[place.followsOrbit].orbit
+        place.orbit = anchor.orbit
+        place.position = [place.position[0] * scale, place.position[1] * scale, place.position[2] * scale]
+        continue
+      }
+    }
+    if (place.parent === undefined) continue
+    const parent = places[place.parent], offset = offsets.get(parent)
+    if (offset) {
+      place.orbit = parent.orbit
+      place.position = [place.position[0] + offset[0], place.position[1] + offset[1], place.position[2] + offset[2]]
+    }
+  }
+  return places
+}
+
 export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false, view?: 'lobby'): OrbitPlace[] {
-  return orbitalPaths(bodies, canonical, view).map(({ positionAt, ...place }) => ({ ...place, position: positionAt(time) }))
+  return placesAt(orbitalPaths(bodies, canonical, view), time)
 }
 
 export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, view?: 'lobby') {
@@ -514,8 +610,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
    * still runs on `time`: the world's sky holds the planets at its season (dayCycle.ts,
    * seasonOrbitTime) and its moons keep going round. The lobby passes one time for both.
    */
-  type Path = Omit<OrbitPlace, 'position'> & { positionAt(time: number, orbitTime?: number): Vec }
-  const count = Math.min(MAX, bodies.length), places: Path[] = new Array(count)
+  const count = Math.min(MAX, bodies.length), places: OrbitPath[] = new Array(count)
   const indices = Array.from({ length: count }, (_, index) => index).filter(index => !bodies[index].roomOrbit)
   const parentOf = (i: number) => {
     const id = bodies[i].parent
@@ -526,31 +621,47 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   for (const i of indices) { const p = parentOf(i); if (p !== undefined) moons.set(p, [...(moons.get(p) ?? []), i]) }
   const isMoon = (i: number) => parentOf(i) !== undefined
   const order = indices.filter(i => !isMoon(i)).sort((a, b) => bodies[b].heat - bodies[a].heat || a - b)
+  const lobby = view === 'lobby'
+  const radiusAt = (i: number) => {
+    if (!lobby) return worldRadius(bodies[i].size)
+    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET
+  }
   // A planet's reach: its own radius, or its farthest moon's swing round it.
   const span = (i: number) => {
-    const radius = worldRadius(bodies[i].size)
-    return Math.max(radius, ...(moons.get(i) ?? []).map((m, k) => moonDistance(radius, worldRadius(bodies[m].size)) + k * 0.6 + worldRadius(bodies[m].size)))
+    const radius = radiusAt(i)
+    return Math.max(radius, ...(moons.get(i) ?? []).map((m, k) => moonDistance(radius, radiusAt(m)) + k * 0.6 + radiusAt(m)))
   }
-  const lanes = order.map((index, lane) => ({ ...orbitShape(lane), span: span(index) }))
+  const shapeFor = lobby ? lobbyOrbitShape : orbitShape
+  const lanes = order.map((index, lane) => ({ ...shapeFor(lane), span: span(index) }))
   const outer = lanes.length - 1
-  // Restore the full outer ellipse and a little of the next one. The inner circles leave
-  // more room for the gap around the sun without pushing the outer body out of frame.
-  const eccentricities = lanes.map(({ eccentricity }, i) => (
-    i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
-  ))
+  // Only the lobby draws each lane with its full ellipse. The physical sky keeps its existing shapes.
   const requestedTightness = canonical || outer < 3 ? 0 : orbitOuterTightness.value
   const ordinaryTightness = lobbyResonantOrbits.value > 0 ? 0 : requestedTightness
-  const spaced = spaceOrbits(lanes, eccentricities, canonical, ordinaryTightness)
-  // Resonant orbits (issue 421): the same outer orbit, the others where whole-number periods put them.
-  const chain = resonantChain(lanes, eccentricities, spaced[outer])
-  const orbits = chain ? chain.orbits : spaced
-  // Keep the solved axes and periods. Only the lobby trims the resonant ellipses after solving.
-  const tightness = chain && view === 'lobby' ? requestedTightness : ordinaryTightness
-  const outerRate = chain ? RATE * Math.pow(INNER / spaced[outer], 1.5) : 0
+  const eccentricities = lanes.map(({ eccentricity }, i) => {
+    if (!lobby) return i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
+    const trim = 0.45 + 0.33 * i / Math.max(1, outer)
+    return eccentricity * (1 - trim * requestedTightness)
+  })
+  const passShift = lobby ? LOBBY_PASS_SHIFT * requestedTightness : 0
+  // Passing offsets never decrease from an inner lane to an outer one. Only the
+  // different eccentricities can shrink a radial gap, by at most this reserve.
+  const reserve = 2 * passShift * Math.max(0, ...eccentricities)
+  const clearance = orbitMinGap.value + reserve
+  const wide = spaceOrbits(lanes, lobby ? lanes.map(lane => lane.eccentricity) : eccentricities,
+    canonical, lobby ? 0 : ordinaryTightness)
+  const spaced = lobby && requestedTightness > 0
+    ? compactLobbyOrbits(lanes, eccentricities, wide, requestedTightness, passShift, clearance) : wide
+  const chain = lobby && passShift > 0
+    ? resonantChain(lanes, eccentricities, spaced[outer], mix(CLEAR, orbitMinGap.value, requestedTightness) + reserve,
+      (INNER + passShift) / (1 - eccentricities[0]), wide[outer])
+    : resonantChain(lanes, eccentricities, spaced[outer])
+  const orbits = chain?.orbits ?? spaced
+  const outerRate = chain ? RATE * Math.pow(INNER / orbits[outer], 1.5) : 0
   order.forEach((index, lane) => {
-    const radius = worldRadius(bodies[index].size), shape = lanes[lane]
-    const e = eccentricities[lane] * (lane >= outer - 1 ? 1 - tightness : 1)
-    const orbit = orbits[lane], reach = orbit * (1 + e) + shape.span
+    const radius = radiusAt(index), shape = lanes[lane]
+    const e = eccentricities[lane] * (!lobby && lane >= outer - 1 ? 1 - ordinaryTightness : 1)
+    const orbit = orbits[lane], sweepOrbit = orbit + passShift
+    const reach = sweepOrbit * (1 + e) + shape.span
     // The orbit's plane: the flat plane turned about the line of nodes by the inclination.
     const node: Vec = [Math.cos(shape.node), 0, Math.sin(shape.node)]
     // Kepler's rate either way. In a chain it is taken as the outer planet's times the ratio of
@@ -563,9 +674,9 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
       return turnAbout([Math.cos(mean) * r, 0, Math.sin(mean) * r], node, shape.inclination)
     }
     const nearest = turnAbout([Math.cos(shape.perihelion), 0, Math.sin(shape.perihelion)], node, shape.inclination)
-    places[index] = { positionAt, radius, orbit, reach, rate, ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
+    places[index] = { positionAt, radius, orbit, reach, rate, ...(passShift > 0 ? { sweepOrbit } : {}), ...(chain ? { turns: chain.turns[lane] } : {}), path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
     for (const [k, moon] of (moons.get(index) ?? []).entries()) {
-      const mr = worldRadius(bodies[moon].size), d = moonDistance(radius, mr) + k * 0.6
+      const mr = radiusAt(moon), d = moonDistance(radius, mr) + k * 0.6
       // A moon's month: quick enough to watch it go round, slow enough to stay calm.
       const tilt = (8 + k * 5) * Math.PI / 180
       const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
@@ -596,7 +707,8 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     const anchor = anchorIndex === undefined ? undefined : places[anchorIndex]
     if (!anchor) throw new Error('Public room orbit requires its recipe anchor')
     const phase = room.phase / 360
-    places[i] = { ...anchor, radius: anchor.radius * 0.72, path: undefined, positionAt(time, orbitTime = time) {
+    places[i] = { ...anchor, radius: anchor.radius * 0.72, path: undefined,
+      ...(passShift > 0 ? { followsOrbit: anchorIndex } : {}), positionAt(time, orbitTime = time) {
       if (anchor.rate) return anchor.positionAt(time, orbitTime + phase * 2 * Math.PI / anchor.rate)
       return anchor.positionAt(time + phase * planetDayLength(room.anchor), orbitTime)
     } }
@@ -1574,7 +1686,7 @@ export function portraitLobbyArrival(bodies: readonly OrbitBody[], width: number
   for (const distance of [home.distance, home.distance * 1.12]) {
     for (let sample = 0; sample < 36; sample++) {
       const time = sample * cycle / 18
-      const points = paths.map(path => path.positionAt(time))
+      const points = placesAt(paths, time).map(place => place.position)
       for (const pitch of [home.pitch, 0.42, 0.54]) {
         for (let turn = 0; turn < 12; turn++) {
           const yaw = home.yaw + turn * Math.PI / 6
@@ -1723,15 +1835,17 @@ export class Galaxy {
   private frame = 0
   private last = 0
   private active = false
-  // Seconds of orbit shown. It advances only while the system is not held still.
+  // Room time is also the explicit source for held test and capture frames.
   private clock = dayNow()
+  // A globe keeps turning while hover holds its orbital position.
+  private spinClock = this.clock
   /**
    * Where the worlds stand in their orbits (issue 446). It runs with the day's clock until a planet
    * is being read, then eases to a stop and back (motionScale), so it falls behind the day by however
    * long was spent reading: the worlds carry on from where they stood and never jump. `clock` stays the
    * room's own day, which the worlds' hours are told by.
    */
-  private orbitClock = dayNow()
+  private orbitClock = this.clock
   /** The share of orbital motion and of the view's drift now: 1 free, 0 held for reading. */
   private motionScale = 1
   private motionEasing = false
@@ -2083,7 +2197,7 @@ export class Galaxy {
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
     this.departure = { ...surfaceObserver }
     this.roomPlanet = id
-    this.clock = dayNow()
+    this.spinClock = this.clock = dayNow()
     const yaw = this.yaw
     this.diveLook = look ?? this.lookOf(this.options.worlds[index])
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
@@ -2496,11 +2610,9 @@ export class Galaxy {
   /** Each world's slow turn on its axis. Nothing else turns a world. */
   private departure = { longitude: 0, latitude: 0 }
   private roomPlanet: string | undefined
-  private spin(i: number, time: number, position?: readonly [number, number, number]): number {
+  private spin(i: number, position: readonly [number, number, number]): number {
     const world = this.options.worlds[i]
-    const place = position ?? this.places(time)[i].position
-    const hour = this.worldHour(world, time)
-    return spinForSolarHour(place, hour)
+    return spinForSolarHour(position, this.worldHour(world, this.spinClock))
   }
   /**
    * Flying to a world, only the camera moves: the world keeps its own slow turn and is never
@@ -2513,7 +2625,7 @@ export class Galaxy {
     if (this.chosen < 0 || this.options.worlds[this.chosen].forming) return this.pitch
     // The island turns slowly with its world and the world moves along its orbit: follow both.
     const at = places[this.chosen].position
-    const spin = this.spin(this.chosen, this.clock, at)
+    const spin = this.spin(this.chosen, at)
     if (this.flight) {
       const observer = this.flight.reverse ? this.departure : surfaceObserver
       const angle = observer.longitude - spin
@@ -2563,8 +2675,13 @@ export class Galaxy {
     const motion = motionGoal(this.pointed, this.pinned, this.drag !== null, this.chosen, this.selectedBiome !== undefined)
     this.motionScale = this.reduced.matches ? motion : stepMotionScale(this.motionScale, motion, elapsed)
     this.motionEasing = this.motionScale !== motion
-    if (this.clockHold) this.orbitClock = this.clock
-    else if (!still) this.orbitClock += Math.max(0, Math.min(0.25, elapsed)) * this.motionScale
+    if (this.clockHold) {
+      this.orbitClock = this.spinClock = this.clock
+    } else if (!still) {
+      const step = Math.max(0, Math.min(0.25, elapsed))
+      this.spinClock += step
+      this.orbitClock += step * this.motionScale
+    }
     const time = this.orbitClock; this.holding = still
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
@@ -2815,7 +2932,7 @@ export class Galaxy {
       }
       kindBuf[o4] = w.forming ? 2 : w.glow ? 1 : 0
       kindBuf[o4 + 1] = this.layers[i] || i === this.closeIndex ? 1 : 0
-      kindBuf[o4 + 2] = this.spin(i, time, places[i].position)
+      kindBuf[o4 + 2] = this.spin(i, places[i].position)
       kindBuf[o4 + 3] = (w.seed % 97) + i * 3.1
     }
     for (let i = 0; i < nPlaces; i++) {
@@ -3283,7 +3400,7 @@ export class Galaxy {
     this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
     const at = this.places(this.orbitClock)[index].position, sun = Math.atan2(-at[0], -at[2])
-    const settle = approach(sun, this.spin(index, this.clock), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
+    const settle = approach(sun, this.spin(index, at), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
     // Its full-size map, ahead of anything else waiting, for the close view and the dive.
     const world = this.options.worlds[index]
     if (!world.forming) this.request(world, CLOSE, true)

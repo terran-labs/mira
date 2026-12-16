@@ -14,7 +14,7 @@ import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewPar
 import { Galaxy, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
 import { OUTER_TURNS, TURNS_MOST, bunching, laplaceAngles, laplaceHeld, laplaceTriple, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
 import * as resonance from '../../src/ui/galaxy/resonance'
-import { orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
+import { orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import { dayFloor } from '../../src/world/sky/dayParams'
 import { planetDayLength } from '../../src/world/sky/dayCycle'
@@ -75,71 +75,129 @@ it('keeps the same in-world ephemeris after hiding the Mars lobby globe', () => 
 })
 
 describe('the resonant lobby envelope', () => {
-  it('reduces both outer reaches without moving the inner planets or changing the sky or resonant clock', () => {
+  it.each([0, 1])('compacts outer reach and preserves the surface sky in orbit mode %i', (mode) => {
     const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
     const original = orbitOuterTightness.value
-    set(lobbyResonantOrbits, 1)
+    set(lobbyResonantOrbits, mode)
     try {
       set(orbitOuterTightness, 0)
       const wide = orbitalPaths(live, false, 'lobby')
-      const outer = wide.map((path, index) => ({ path, index })).filter(({ path }) => path.parent === undefined)
-        .sort((a, b) => b.path.orbit - a.path.orbit).slice(0, 2).map(({ index }) => index)
-      expect(outer.map(index => live[index].id)).toEqual(['ice', 'alpine'])
+      const wideSky = orbitalPaths(live, true)
+      const lanes = wide.flatMap((path, index) => path.path ? [index] : []).sort((a, b) => wide[a].orbit - wide[b].orbit)
+      const inner = lanes[0], outer = lanes[lanes.length - 1], next = lanes[lanes.length - 2]
       set(orbitOuterTightness, orbitOuterTightness.def.default)
       const tight = orbitalPaths(live, false, 'lobby')
-      const sky = orbitalPaths(live)
-      const canonical = orbitalPaths(live, true, 'lobby')
-      const direction = (p: ReturnType<Path['positionAt']>) => p.map(n => n / Math.hypot(...p))
+      const sky = orbitalPaths(live, true)
       const time = 123.4
-      for (const [i, before] of wide.entries()) {
-        const after = tight[i]
-        expect(before.turns ?? before.parent).toBeDefined()
-        expect(after.orbit).toBe(before.orbit)
-        expect(after.rate).toBe(before.rate)
-        expect(after.turns).toBe(before.turns)
-        expect(after.parent).toBe(before.parent)
-        expect(sky[i].positionAt(time)).toEqual(before.positionAt(time))
-        expect(canonical[i].positionAt(time)).toEqual(before.positionAt(time))
-        if (outer.includes(i)) {
-          const e = before.path!.eccentricity
-          const tightened = after.path!.eccentricity
-          expect(e).toBeGreaterThan(0)
-          expect(tightened).toBeLessThan(e)
-          expect(after.orbit * (1 - tightened)).toBeGreaterThan(before.orbit * (1 - e))
-          expect(after.reach).toBeLessThan(before.reach)
-          direction(after.positionAt(time)).forEach((value, j) => {
-            expect(value).toBeCloseTo(direction(before.positionAt(time))[j], 12)
-          })
-        } else if (before.parent !== undefined && outer.includes(before.parent)) {
-          // The moon follows its tighter parent without moving closer to the parent.
-          const offset = (paths: Path[]) => {
-            const parent = paths[before.parent!].positionAt(time)
-            return Math.hypot(...paths[i].positionAt(time).map((position, axis) => position - parent[axis]))
-          }
-          expect(after.reach).toBe(tight[before.parent].reach)
-          expect(offset(tight)).toBeCloseTo(offset(wide), 12)
-        } else {
-          expect(after.reach).toBe(before.reach)
-          expect(after.positionAt(time)).toEqual(before.positionAt(time))
-        }
+      for (const i of lanes) {
+        expect(tight[i].path!.normal).toEqual(wide[i].path!.normal)
+        expect(tight[i].path!.nearest).toEqual(wide[i].path!.nearest)
+        expect(tight[i].path!.eccentricity).toBeGreaterThan(0)
+        expect(tight[i].rate).toBeGreaterThan(0)
+        if (mode) {
+          expect(tight[i].turns).toBeGreaterThan(0)
+          expect(tight[i].rate! / tight[outer].rate!).toBeCloseTo(tight[i].turns! / tight[outer].turns!, 12)
+        } else expect(tight[i].turns).toBeUndefined()
       }
+      expect(tight[outer].reach).toBeLessThan(wide[outer].reach)
+      expect(tight[next].orbit).toBeLessThan(wide[next].orbit)
+      expect(tight[inner].orbit * (1 - tight[inner].path!.eccentricity)).toBeGreaterThanOrEqual(1.4)
+      expect(sky.map(path => path.positionAt(time))).toEqual(wideSky.map(path => path.positionAt(time)))
     } finally {
       set(orbitOuterTightness, original)
     }
   })
 
+  it.each([0, 1])('gives close pairs room to pass without squeezing their neighbors in orbit mode %i', (mode) => {
+    set(lobbyResonantOrbits, mode)
+    const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
+    const paths = orbitalPaths(live, false, 'lobby')
+    const lanes = paths.flatMap((path, index) => path.path ? [index] : []).sort((a, b) => paths[a].orbit - paths[b].orbit)
+    const outer = paths[lanes[lanes.length - 1]]
+    const moon = paths.findIndex(path => path.parent !== undefined)
+    const parent = paths[moon].parent!
+    const cycle = 2 * Math.PI * (outer.turns ?? 2) / outer.rate!
+    const length = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((v, i) => v - b[i]))
+    const span = (i: number) => paths[i].reach - paths[i].sweepOrbit! * (1 + paths[i].path!.eccentricity)
+    let bestShift = 0, crowded = 0, opened = 0
+    for (let step = 0; step < 600; step++) {
+      const time = cycle * step / 600
+      const base = paths.map(path => path.positionAt(time))
+      const moved = orbitLayout(live, time, false, 'lobby')
+      const next = orbitLayout(live, time + 0.01, false, 'lobby')
+      expect(length(moved[moon].position, moved[parent].position)).toBeCloseTo(length(base[moon], base[parent]), 12)
+      const shifts = lanes.map(i => moved[i].orbit - paths[i].orbit)
+      expect(shifts.reduce((sum, shift) => sum + shift, 0)).toBeCloseTo(0, 12)
+      let consecutiveClose = false
+      for (const [j, inner] of lanes.entries()) {
+        const place = moved[inner], path = place.path!
+        const projected = place.position.reduce((dot, value, k) => dot + value * path.nearest[k], 0)
+        const radius = Math.hypot(...place.position)
+        expect(radius).toBeCloseTo(place.orbit * (1 - path.eccentricity ** 2) / (1 + path.eccentricity * projected / radius), 12)
+        expect(Math.abs(next[inner].orbit - place.orbit)).toBeLessThan(0.001)
+        expect(place.orbit).toBeLessThanOrEqual(place.sweepOrbit!)
+        if (j === 0) expect(place.orbit * (1 - path.eccentricity)).toBeGreaterThanOrEqual(1.4 - 1e-10)
+        const other = lanes[j + 1]
+        if (other === undefined) continue
+        const border = moved[other].orbit * (1 - moved[other].path!.eccentricity) - span(other)
+        expect(border - (place.orbit * (1 + path.eccentricity) + span(inner))).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+        const unadjusted = length(base[inner], base[other])
+        const close = unadjusted - span(inner) - span(other) < 1.1
+        if (close && consecutiveClose) crowded++
+        consecutiveClose = close
+        if (close) opened = Math.max(opened, length(place.position, moved[other].position) - unadjusted)
+        bestShift = Math.max(bestShift, Math.abs(shifts[j]))
+      }
+    }
+    if (mode) {
+      for (const phase of [-0.01, 0, 0.01]) {
+        const before = orbitLayout(live, phase, false, 'lobby')
+        const after = orbitLayout(live, phase + cycle, false, 'lobby')
+        for (const i of lanes) {
+          expect(after[i].orbit).toBeCloseTo(before[i].orbit, 10)
+          expect(length(after[i].position, before[i].position)).toBeLessThan(1e-9)
+        }
+      }
+    }
+    expect(crowded).toBeGreaterThan(0)
+    expect(opened).toBeGreaterThan(0)
+    expect(bestShift).toBeGreaterThan(0)
+  })
+
+  it('keeps a phased room globe on the adjusted lane of its anchor', () => {
+    set(lobbyResonantOrbits, 1)
+    const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
+    const anchor = live.findIndex(planet => planet.id === 'ice')
+    const bodies = [...live, { ...live[anchor], id: 'ice~1', roomOrbit: { anchor: 'ice', phase: 65 } }]
+    const raw = orbitalPaths(bodies, false, 'lobby')
+    let moved = false
+    const cycle = 2 * Math.PI * raw[anchor].turns! / raw[anchor].rate!
+    for (let sample = 0; sample < 240; sample++) {
+      const time = cycle * sample / 240
+      const places = orbitLayout(bodies, time, false, 'lobby')
+      const companion = places[places.length - 1], ring = places[anchor]
+      const base = raw.at(-1)!.positionAt(time)
+      const radialScale = ring.orbit / raw[anchor].orbit
+      expect(companion.orbit).toBe(ring.orbit)
+      companion.position.forEach((coord, i) => expect(coord).toBeCloseTo(base[i] * radialScale, 12))
+      moved ||= radialScale !== 1
+    }
+    expect(moved).toBe(true)
+  })
+
   it('keeps the ordinary fallback when the solver cannot fit a resonant chain', () => {
     const planets = [0.33, 0.51, 0.84, 1.18].map((size, i) => ({ ...ORDINARY_BODY, size, heat: 1 - i / 4 }))
+    set(lobbyResonantOrbits, 0)
+    const ordinary = orbitalPaths(planets, false, 'lobby')
     const solve = vi.spyOn(resonance, 'resonantTurns').mockReturnValue(null)
     set(lobbyResonantOrbits, 1)
     try {
       const fallback = orbitalPaths(planets, false, 'lobby')
-      const shared = orbitalPaths(planets)
       expect(solve).toHaveBeenCalled()
       for (const [i, place] of fallback.entries()) {
         expect(place.turns).toBeUndefined()
-        expect(place.path).toEqual(shared[i].path)
-        expect(place.positionAt(123.4)).toEqual(shared[i].positionAt(123.4))
+        expect(place.path).toEqual(ordinary[i].path)
+        expect(place.positionAt(123.4)).toEqual(ordinary[i].positionAt(123.4))
       }
     } finally {
       solve.mockRestore()
