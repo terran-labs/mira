@@ -18,13 +18,16 @@ import { mkdir, writeFile } from 'node:fs/promises'
 
 const [base = 'http://127.0.0.1:5736/', out = '/tmp/mira-736', label = 'after', ...flags] = process.argv.slice(2)
 const webgl = flags.includes('--webgl')
+// --below: the same spot from under the surface, 4 m down, looking down at the plumes.
+const below = flags.includes('--below')
+const EYE_Y = below ? -4 : 8.6
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('water-bubbles-shots: deadline reached, giving up'); process.exit(2) }, 20 * 60 * 1000).unref()
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const report = []
 try {
-  for (const graph of ['preset', 'base']) for (const size of ['desktop', 'phone']) {
+  for (const graph of below ? ['preset'] : ['preset', 'base']) for (const size of below ? ['desktop'] : ['desktop', 'phone']) {
     const phone = size === 'phone'
     const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
     const errors = []
@@ -46,6 +49,7 @@ try {
       for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
     })
     await ticks(300)
+    await page.evaluate(y => { window.EYE_Y = y }, EYE_Y)
     await page.evaluate(() => {
       const s = window.mira, V = s.game.camera.position.constructor
       Object.assign(s.game.input.external, { x: 0, y: 0, z: 0 })
@@ -55,7 +59,7 @@ try {
     await ticks(240)
     await page.evaluate(() => {
       const s = window.mira, V = s.game.camera.position.constructor
-      const eye = new V(-1012.6, 8.6, -109.6), yaw = -0.46, pitch = -1.5
+      const eye = new V(-1012.6, window.EYE_Y, -109.6), yaw = -0.46, pitch = -1.5
       const look = new V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
       s.camera.setCinematicPose(eye, eye.clone().addScaledVector(look, 20), 55)
     })
@@ -63,7 +67,7 @@ try {
     await ticks(60)
     const seen = await page.evaluate(() => {
       const s = window.mira, V = s.game.camera.position.constructor
-      const eye = new V(-1012.6, 8.6, -109.6)
+      const eye = new V(-1012.6, window.EYE_Y, -109.6)
       const found = []
       s.game.scene.traverseVisible(o => {
         const m = o.material
@@ -78,7 +82,7 @@ try {
     await page.evaluate(() => window.mira.game.pause?.())
     const drawn = await page.evaluate(() => window.mira.game.drawnPostTier ?? 'unknown')
     const renderer = webgl ? 'webgl' : 'webgpu'
-    const path = `${out}/${label}-${renderer}-graph-${drawn}-${size}.png`
+    const path = `${out}/${label}${below ? '-below' : ''}-${renderer}-graph-${drawn}-${size}.png`
     await page.screenshot({ path })
     report.push({ graph, drawn, size, renderer, path, transparentsAfterWater: seen, errors })
     console.log(`${label} ${renderer} asked ${graph}, drew graph ${drawn}, ${size}: ${path}; errors ${errors.length}`)
