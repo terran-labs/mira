@@ -112,18 +112,24 @@ describe('underwater high beams', () => {
     expect(spot.angle).toBeCloseTo(air.angle, 9); expect(spot.color.r).toBeCloseTo(air.light, 9)
   })
 
-  it('reach every vehicle\'s beam in the water: wider and at least twice as bright', () => {
+  // The owner, 15 December 2026 (#732): "illuminate the terrain the same at night, but the beams
+  // should be less blinding themselves." The extra underwater light is the spot light's, on what
+  // the lamps light (the test above); the shaft in the water is wider but takes none of it.
+  it('widens every vehicle\'s beam in the water, and keeps its shaft from the underwater boost', () => {
     sea()
     const pose = LAMP_POSES.hovercraft, cone = (y: number) => {
       const lamp = new T.Object3D(); lamp.position.set(0, y, 0); lamp.updateMatrixWorld(true)
       const mesh = createConeBatch(createConeHaze()), m = new T.Matrix4(), c = new T.Color()
       writeVehicleCones(mesh, 0, lamp, [lamp, lamp], new T.Color(1, 1, 1), 1, m, undefined, pose, [10])
-      mesh.getMatrixAt(0, m); mesh.getColorAt(0, c)
+      mesh.getMatrixAt(0, m)
+      const colour = mesh.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute
+      c.setRGB(colour.getX(0), colour.getY(0), colour.getZ(0))
       const radius = new T.Vector3(1, 0, -1).applyMatrix4(m).distanceTo(new T.Vector3(0, 0, -1).applyMatrix4(m))
       return { radius, light: c.r }
     }
     const air = cone(3), deep = cone(-55)
     expect(deep.radius).toBeGreaterThan(air.radius)
-    expect(deep.light / air.light).toBeGreaterThanOrEqual(2)
+    expect(deep.light).toBeGreaterThan(0)
+    expect(deep.light).toBeLessThanOrEqual(air.light)
   })
 })

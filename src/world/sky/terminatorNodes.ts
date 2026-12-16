@@ -22,6 +22,7 @@ import {
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere } from '../weather/terrainShade'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 
 type N = any // TSL node
 
@@ -313,15 +314,46 @@ class SharedFogScaleNode extends ThreeNode {
   constructor(private readonly world: N) { super() }
   override getNodeType(): string { return 'float' }
   override setup(builder: NodeBuilder): ThreeNode {
+    // The fog inside a cave scatters only the sky light that reaches it (#715).
+    const access = caveAccessHere(builder, this.world)
     const cached = sharedTerminatorByBuilder.get(builder)
-    if (cached && cached.world === this.world) return cached.terms.w as ThreeNode
-    return fogScaleAtFn(this.world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape) as ThreeNode
+    if (cached && cached.world === this.world) return (cached.terms.w as N).mul(access) as ThreeNode
+    return (fogScaleAtFn(this.world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape) as N).mul(access) as ThreeNode
   }
 }
 
 /** What the fog's colour at a flat world position is multiplied by: the place's share of the camera's sky light. */
 export function fogScaleAt(world: N): N {
   return nodeObject(new SharedFogScaleNode(world))
+}
+
+class CaveAccessNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'float' }
+  override setup(builder: NodeBuilder): ThreeNode { return caveAccessHere(builder, this.world) as ThreeNode }
+}
+/**
+ * Sky access at a point, from the same per-shader value the sky light and fog read (#715): a material
+ * that needs it too (the terrain's cave floor minimum) reuses that lookup rather than doing its own.
+ */
+export function caveAccessAt(world: N): N {
+  return nodeObject(new CaveAccessNode(world))
+}
+
+class CaveFogFloorNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'vec3' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    return (caveMinimumRadiance as N).mul(caveInside(caveAccessHere(builder, this.world))) as ThreeNode
+  }
+}
+/**
+ * The least the fog's colour is inside a cave (#715): the walls' minimum (light.caveMinimum). The fog
+ * there scatters only the sky light that reaches it, which deep in a cave is nearly none, so without a
+ * floor thick haze (Volcanic's ash) drew distant walls into black.
+ */
+export function caveFogFloorAt(world: N): N {
+  return nodeObject(new CaveFogFloorNode(world))
 }
 
 /**
@@ -345,6 +377,20 @@ export function shadowTrust(world: N): N {
 
 /** The flat world position of the fragment being lit. */
 const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWorld?: N }).positionWorld ?? positionWorld) as N
+
+/**
+ * Sky access at this pixel (#715, caves/skyAccess.ts): 1 in open air, falling with the distance
+ * along a cave's passage from its nearest opening. Built once per shader and shared by the sky
+ * light, the sky reflection, the night's starlight key and the fog, like the terminator's terms.
+ */
+const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N }>()
+function caveAccessHere(builder: NodeBuilder, world: N): N {
+  const cached = accessByBuilder.get(builder)
+  if (cached && cached.world === world) return cached.access
+  const access = (caveSkyAccess(world) as N).toVar()
+  accessByBuilder.set(builder, { world, access })
+  return access
+}
 
 /**
  * The sun or the moon as one directional light whose colour and direction are each place's
@@ -383,7 +429,9 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
     if (!builder || (shadowed && self.shadowNode === null)) {
-      return { lightDirection: this.viewDirNode, lightColor: base.lightColor }
+      // The night's starlight key is sky light: caves darken it with depth (#715). The sun is untouched.
+      const keyed = builder ? base.lightColor.mul(mix(float(1), caveAccessHere(builder, litWorld(builder)), keyIsSkyU)) : base.lightColor
+      return { lightDirection: this.viewDirNode, lightColor: keyed }
     }
     // #640: a render context with its own shadow lookup (the contact-shadow pass at Cinematic and
     // Ultra) used to make this light fall back to three's single sun. Its lookup is composed with the
@@ -416,10 +464,12 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       })
       return out
     })()
+    const access = caveAccessHere(builder, world)
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      return out
+      // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows.
+      return out.mul(mix(float(1), access, keyIsSkyU))
     })()
     const dirVar = direction.toVar()
     const mat = (builder as unknown as {
@@ -488,7 +538,9 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
   override setup(builder: NodeBuilder) {
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
     const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion
-    if (occlusion) occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w)
+    // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
+    // occlusion, which three multiplies into the sky light and the sky reflection alike.
+    if (occlusion) occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
     return undefined as never
   }
 }

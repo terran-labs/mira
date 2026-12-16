@@ -55,6 +55,7 @@ import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewPa
 import { cutCockpit } from './vehicleCutout'
 import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
+import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 import { airTo, applyAir } from '../weather/atmosphere'
@@ -1800,7 +1801,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     })
     return out
   })()
-  material.emissiveNode = select(faceDirection.greaterThan(0), sunPathGlow.add(crestLight), below)
+  // The sun's (or the night key's) glint and crest light are drawn as emission but are reflected
+  // light: deep in a cave the water cannot see the sky they come from (#715). 1 outside a cave.
+  material.emissiveNode = select(faceDirection.greaterThan(0), sunPathGlow.add(crestLight).mul(caveSkyAccess(positionWorld)), below)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea

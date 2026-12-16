@@ -43,8 +43,8 @@ describe('gear drum ring maths', () => {
 
 describe('gear hints', () => {
   it('lists every action of the current state with its keys', () => {
-    const c = controls([action('reelIn', true, ['Hold click']), action('payOut', true, ['V', 'Wheel down']), action('release', false, ['G', 'Double tap'])])
-    expect(hintModel(c).map(h => `${h.keys.join('/')} ${h.label}`)).toEqual(['Hold click reelIn', 'V/Wheel down payOut', 'G/Double tap release'])
+    const c = controls([action('reelIn', true, ['Hold click']), action('payOut', true, ['V']), action('release', false, ['G', 'Double tap'])])
+    expect(hintModel(c).map(h => `${h.keys.join('/')} ${h.label}`)).toEqual(['Hold click reelIn', 'V payOut', 'G/Double tap release'])
     expect(hintModel(undefined)).toEqual([])
   })
   it('gives touch buttons to every action but the primary', () => {

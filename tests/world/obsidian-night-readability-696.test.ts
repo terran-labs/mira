@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Color, HemisphereLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { params } from '../../shared/params'
+import { skyStarlightBrightness } from '../../shared/previewParams'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { createEnvironment } from '../../src/world/Environment'
@@ -62,7 +63,9 @@ describe('Obsidian twilight and midnight terrain readability (#696)', () => {
     const groundDark = new Color(paletteFor(5).groundDark)
     const roadLight = new Color(paletteFor(5).roadLight)
     const hemi = scene.children.find(o => o instanceof HemisphereLight)!
-    const displayStep = 1 / (255 * 12.92)
+    // Calibrated at night level 1 (#696). The owner tunes the night level (0.25 since 15 December 2026,
+    // "0.25, moody", #715) and exposed ground scales with it, so the margins move with the registry.
+    const displayStep = skyStarlightBrightness.def.default / (255 * 12.92)
     try {
       for (const sunY of [-0.091, -0.5]) {
         orbitSpy.mockImplementation((_id, _time, _hour, _lat, _az, sun) => {

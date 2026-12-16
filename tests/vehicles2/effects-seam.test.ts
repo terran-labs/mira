@@ -179,7 +179,8 @@ describe('shared vehicle headlight fade', () => {
    s.world().update(.1);s.game.scene.updateMatrixWorld()
    render(lamp);render(beam)
    return [spot.intensity,pool.visible?pool.geometry.attributes.poolStrength.getX(0):0,
-    lamp.geometry.attributes.lampLight.getW(0),beam.visible?beam.instanceColor!.getX(0):0]
+    // The cone's colour is its own attribute since #728 (three multiplied instanceColor in twice).
+    lamp.geometry.attributes.lampLight.getW(0),beam.visible?(beam.geometry.attributes.coneColour as T.InstancedBufferAttribute).getX(0):0]
   }
   headlightsEnabled.value=true
   const half=sample(),full=sample()

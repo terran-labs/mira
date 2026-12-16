@@ -4,9 +4,11 @@
  *
  * Controls, with the Bungee in hand:
  *   tag control (click, L, Enter, gamepad A, touch TAG)  launch; hold to reel in
- *   V, mouse wheel down, gamepad LB                       let cord out (wheel up reels in)
+ *   V, gamepad LB, touch LET OUT                          let cord out
  *   G, gamepad RB, or a double tap of the tag control     let go
  * G lets go whatever gear is in hand, so a player can switch to the tag beam while hanging.
+ * The mouse wheel, a trackpad scroll and a pinch always zoom the camera, cord or no cord (owner,
+ * #735: "Stop having the scrollwheel set the grapple length").
  *
  * Physics is in rope.ts. Each client pulls only the vehicles it simulates (its own, and the
  * bots when it hosts), toward the other end as it sees it, carried forward by that end's lag.
@@ -281,8 +283,6 @@ export const BUNGEE_MUZZLE_AHEAD = 1.2
 const LIFT = 0.12
 const UP = new THREE.Vector3(0, 1, 0)
 const DOUBLE_TAP = 0.35
-/** Wheel notch in metres of cord. */
-const WHEEL_STEP = 3
 const RESEND = 2
 const SEND_GAP = 0.1
 
@@ -381,7 +381,6 @@ export class Bungee implements System {
   private brakeWas = false
   private lastBrake = -Infinity
   private readyAt = 0
-  private wheel = 0
   private readonly keys = new Set<string>()
   private padWas = { release: false }
   private sentAt = -Infinity
@@ -405,15 +404,6 @@ export class Bungee implements System {
     })
     target.addEventListener('keyup', (e) => this.keys.delete(e.code))
     target.addEventListener('blur', () => this.keys.clear())
-    // Capture phase on the window runs before the camera's wheel zoom on the canvas: while a
-    // cord is out and the Bungee is in hand, the wheel reels instead of zooming.
-    target.addEventListener('wheel', (e) => {
-      if (!this.mine?.to && !this.mine?.at) return
-      if (!hooks.inHand() || e.target !== game.canvas) return
-      this.wheel += Math.sign(e.deltaY)
-      e.stopPropagation()
-      e.preventDefault()
-    }, { capture: true, passive: false })
   }
 
   /** The local player's cord, if any. */
@@ -582,7 +572,6 @@ export class Bungee implements System {
     this.keepSlack = false
     this.fireWas = false; this.trigger.clear(); this.waiting = false
     this.lastPress = -Infinity
-    this.wheel = 0
   }
 
   /**
@@ -601,7 +590,6 @@ export class Bungee implements System {
     this.fireWas = false; this.trigger.clear(); this.waiting = false
     this.lastPress = -Infinity
     this.readyAt = 0
-    this.wheel = 0
     this.keys.clear()
     this.padWas.release = false
     this.sentAt = -Infinity
@@ -807,7 +795,6 @@ export class Bungee implements System {
 
     const c = this.mine
     if (!c) {
-      this.wheel = 0
       this.reel = 0
       if (pressed) { this.waiting = !this.launch(control?.direction) && !control; this.lastPress = this.game.time }
       else if (this.waiting && fire) this.waiting = !this.launch()
@@ -828,10 +815,6 @@ export class Bungee implements System {
     if (fire || (inHand && this.reel < 0)) rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * dt)
     if (this.keepSlack && !fire) rest = Math.max(rest, length + 0.25)
     if (inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
-    if (this.wheel) {
-      rest = this.wheel > 0 ? rest + this.wheel * WHEEL_STEP : Math.max(deepest, rest + this.wheel * WHEEL_STEP)
-      this.wheel = 0
-    }
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, rest))
 
     const timeout = bungeeTimeout.value

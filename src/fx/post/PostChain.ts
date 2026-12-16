@@ -60,6 +60,7 @@ import {
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
+import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
 import { cloudCompositeHdr, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
@@ -1035,6 +1036,10 @@ export class PostChain {
       ;(u.lift.value as THREE.Vector3).set(g.lift[0], g.lift[1], g.lift[2])
       u.contrast.value = g.contrast
       u.saturation.value = g.saturation
+      // The cave walls' minimum is held on screen through this grade (#715, skyAccessParams.ts).
+      liveGrade.gain = 0.2126 * g.gain[0] + 0.7152 * g.gain[1] + 0.0722 * g.gain[2]
+      liveGrade.lift = 0.2126 * g.lift[0] + 0.7152 * g.lift[1] + 0.0722 * g.lift[2]
+      liveGrade.contrast = g.contrast
     }
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value
