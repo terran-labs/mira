@@ -2,8 +2,9 @@
  * Minimap 3-tier landmark symbolism, vehicle-only rim indicators,
  * host world layer controls, and authenticated full-visibility override (#557).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
+import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
 import {
   LANDMARK_DEFAULT_COLORS,
   effectiveMapLayers,
@@ -25,12 +26,13 @@ import {
 } from '../../src/ui/Minimap'
 import {
   mapBots, mapCutaway, mapFlares, mapHill, mapLandmarks as personal,
-  mapPlayers as personalPlayers, mapRim, mapSelf, mapSurfBreaks, mapSurface, mapVisible,
+  mapPlayers as personalPlayers, mapRim, mapSelf, mapSurfBreaks, mapSurface, mapVisible, mapWhaleSharks,
 } from '../../src/ui/minimapLayers'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
 import { buildTree, type PropertyDef } from '../../src/ui/inspector/model'
 import { hasCreatorAccess, setCreatorSession } from '../../src/vehicles/available'
 import type { Terrain } from '../../src/world/Terrain'
+import { activeWhaleSharks, setActiveWhaleSharks } from '../../src/world/water/whaleSharks/active'
 
 interface DrawOp {
   op: 'arc' | 'moveTo' | 'lineTo' | 'fill' | 'stroke'
@@ -54,6 +56,9 @@ function createMinimapHarness(size = 1000) {
       lineCap: 'butt',
       setTransform() {},
       translate() {},
+      scale() {},
+      save() {},
+      restore() {},
       clearRect() {},
       beginPath() {},
       closePath() {},
@@ -303,6 +308,51 @@ describe('minimap landmark classification and rim visibility (#557)', () => {
       cleanup()
     }
   })
+})
+
+it('shows live whale sharks with zero mesh budget, only inside the map and while enabled (#750)', () => {
+  vi.stubGlobal('Path2D', class {})
+  const { minimap, marksOps, cleanup } = createMinimapHarness()
+  const previous = { active: activeWhaleSharks, drawn: whaleSharkDrawn.value, marks: mapWhaleSharks.value }
+  const position = { x: 80, z: 0, mood: 'pod' as const }
+  const family = { members: [{ adult: false }] }
+  const source = {
+    clock: { t: 0 },
+    currentPlan: () => ({ size: 1000, families: [family] }),
+    mapPositions: () => [position],
+  } as unknown as NonNullable<typeof activeWhaleSharks>
+  let now = 0
+  const sharkDrawn = () => {
+    marksOps.length = 0
+    minimap.update(now += 200)
+    return marksOps.some(op => op.op === 'fill' && op.fillStyle === '#87fff3')
+  }
+  try {
+    expect(mapWhaleSharks.def.default).toBe(true)
+    params.set(mapWhaleSharks.def.id, mapWhaleSharks.def.default)
+    params.set(whaleSharkDrawn.def.id, 0)
+    setActiveWhaleSharks(source)
+    expect(sharkDrawn()).toBe(true)
+
+    position.x = RIM * 500 + 1
+    expect(sharkDrawn()).toBe(false)
+    minimap.setSelf({ x: 490, z: 0, heading: 0, color: '#ffffff', self: true })
+    position.x = -490
+    expect(sharkDrawn()).toBe(true)
+
+    params.set(mapWhaleSharks.def.id, false)
+    expect(sharkDrawn()).toBe(false)
+    params.set(mapWhaleSharks.def.id, true)
+    expect(sharkDrawn()).toBe(true)
+    setActiveWhaleSharks(null)
+    expect(sharkDrawn()).toBe(false)
+  } finally {
+    setActiveWhaleSharks(previous.active)
+    params.set(whaleSharkDrawn.def.id, previous.drawn)
+    params.set(mapWhaleSharks.def.id, previous.marks)
+    cleanup()
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('host world minimap controls and full-visibility session override (#557)', () => {
