@@ -3,7 +3,7 @@ import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight,
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -53,6 +53,66 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it('keeps every world reachable in the recorded crowded desktop arrival', () => {
+    // Live centers from the 1440 × 900 overview where Fire covered Desert,
+    // Settings covered Alpine, and the Moon was beyond the right edge.
+    const positions: Record<string, OrbitPlace['position']> = {
+      volcanic: [0.723, 0.154, -1.581],
+      desert: [0.445, -0.451, -2.770],
+      alpine: [7.318, -0.827, 0.829],
+      archipelago: [2.189, 0.111, -4.758],
+      ice: [0.938, 0.960, -9.182],
+      moon: [8.236, -0.953, 0.985],
+      swamp: [4.038, -0.229, -0.759],
+    }
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+      .filter(body => body.id in positions)
+    const places = orbitLayout(bodies, 0, false, 'lobby').map((place, i) => ({ ...place, position: positions[bodies[i].id] }))
+    const width = 1440, height = 900
+    const dock = { left: 1276, top: 698, right: 1424, bottom: 885 }
+    const bounds = { left: 8, top: 8, right: width - 8, bottom: height - 16 }
+    const viewport = { width, height, frame: [0.5, 0.5, 1] as const, bounds, blockers: [dock] }
+    const home = arrivalPose(bodies, width, height)
+    const pose = chooseLobbyOverviewPose(places, home, viewport)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const { project, sun } = overviewProjection(view, viewport)
+    const discs = places.map((place, i) => ({ id: bodies[i].id, ...project(place.position, place.radius) }))
+    new LobbyOverviewOffsets().step(discs, viewport, sun, 0, true, true)
+    expect(discs).toHaveLength(Object.keys(positions).length)
+    expect(discs.some(disc => disc.x < sun.x)).toBe(true)
+    expect(discs.some(disc => disc.x > sun.x)).toBe(true)
+    for (const disc of discs) {
+      expect(disc.x - disc.radius).toBeGreaterThanOrEqual(bounds.left)
+      expect(disc.x + disc.radius).toBeLessThanOrEqual(bounds.right)
+      expect(disc.y - disc.radius).toBeGreaterThanOrEqual(bounds.top)
+      expect(disc.y + disc.radius).toBeLessThanOrEqual(bounds.bottom)
+      const dx = Math.max(dock.left - disc.x, disc.x - dock.right, 0)
+      const dy = Math.max(dock.top - disc.y, disc.y - dock.bottom, 0)
+      expect(Math.hypot(dx, dy)).toBeGreaterThan(disc.radius)
+      expect(pickLobbyTarget(discs, sun, disc.x, disc.y, 0)).toBe(disc.id)
+    }
+  })
+
+  it('keeps both centers pickable as projected worlds pass on a phone', () => {
+    const bounds = { left: 8, top: 8, right: 382, bottom: 828 }
+    const viewport = { width: 390, height: 844, frame: [0.5, 0.5, 1] as const, bounds, blockers: [] }
+    const sun = { x: 195, y: 422, radius: 8, depth: 20 }
+    const offsets = new LobbyOverviewOffsets()
+    let previous: { x: number; y: number }[] = []
+    for (let frame = 0; frame < 24; frame++) {
+      const discs = [
+        { id: 'inner', x: 150 + frame * 1.5, y: 320, radius: 15, depth: 10, visible: true },
+        { id: 'outer', x: 210 - frame * 1.5, y: 320, radius: 15, depth: 12, visible: true },
+      ]
+      offsets.step(discs, viewport, sun, 1 / 60, true, frame === 0)
+      for (const [i, disc] of discs.entries()) {
+        expect(pickLobbyTarget(discs, sun, disc.x, disc.y, 0)).toBe(disc.id)
+        if (previous[i]) expect(Math.hypot(disc.x - previous[i].x, disc.y - previous[i].y)).toBeLessThan(2 * disc.radius)
+      }
+      previous = discs
+    }
+  })
+
   it('dissolves the raised wordmark gradually before reaching the projected plane', () => {
     const opacity = (height: number) => planeDissolveAtHeight(lobbyMarkPlaneHeight(height))
     expect(opacity(LOBBY_MARK_PLANE_APPROACH)).toBe(1)
