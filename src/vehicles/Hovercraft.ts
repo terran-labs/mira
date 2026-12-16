@@ -181,6 +181,10 @@ const hoverBrakeGripScale = defineParam({ id: 'hover.brakeGripScale', label: 'Si
 // Start just behind the pad so a slope that crossed it this step still has a front face.
 const PAD_RAY_BIAS = .45
 const SURFACE_TOLERANCE = .03
+const HULL_SKID_FRICTION = .01
+const HULL_ROOF_FRICTION = .1
+// Past this tilt the roof faces down more than it faces sideways.
+const ROOF_GRIP_UP_Y = -.5
 const VERTICAL_DOWN = new THREE.Vector3(0,-1,0)
 const hoverRampLead = defineParam({ id:'hover.rampLead', label:'Ramp approach lead (s)', group:'Hovercraft', scope:'world', default:.3, min:0, max:.4, step:.01 })
 /** Sideways grip of the field on what is under it: sideways velocity damping per second. Higher carves, lower slides. */
@@ -304,6 +308,7 @@ export class Hovercraft extends Vehicle {
   private lastGravity = NaN
   private cachedRootScale = 1
   private lastBounce = NaN
+  private roofGrip = false
   private readonly subPhysics = new HoverSubPhysics()
   /** Seconds the hull's top has been held deep under water in hover mode (#716). */
   private deepTime = 0
@@ -370,7 +375,10 @@ export class Hovercraft extends Vehicle {
     const bounce=hoverBounce.value
     this.lastBounce=bounce
     this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(e.w/2,(e.y1-e.y0)/2,e.l/2)
-      .setTranslation(e.x+e.w/2,(e.y0+e.y1)/2,e.z+e.l/2).setDensity(0).setFriction(.1).setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
+      .setTranslation(e.x+e.w/2,(e.y0+e.y1)/2,e.z+e.l/2).setDensity(0)
+      .setFriction(HULL_SKID_FRICTION).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+      .setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
+      .setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.configureMass()
     this.applyColors()
   }
@@ -400,6 +408,16 @@ export class Hovercraft extends Vehicle {
     if(bounce===this.lastBounce)return
     this.lastBounce=bounce
     this.chassis.setRestitution(bounce)
+  }
+
+  private syncHullFriction(upY: number): void {
+    // The chassis is a single box. Use its roll/pitch to retain the old grip when roof-down.
+    // Min lets the sides and skid pan slide on high-friction terrain and structure colliders.
+    const roofGrip = upY < ROOF_GRIP_UP_Y
+    if (roofGrip === this.roofGrip) return
+    this.roofGrip = roofGrip
+    this.chassis.setFriction(roofGrip ? HULL_ROOF_FRICTION : HULL_SKID_FRICTION)
+    this.chassis.setFrictionCombineRule(roofGrip ? RAPIER.CoefficientCombineRule.Average : RAPIER.CoefficientCombineRule.Min)
   }
 
   // Scratch: the pads run for every hovercraft on every physics step, so they allocate nothing.
@@ -613,6 +631,7 @@ export class Hovercraft extends Vehicle {
     const x2=qx+qx,y2=qy+qy,z2=qz+qz
     const xx=qx*x2,xy=qx*y2,xz=qx*z2,yy=qy*y2,yz=qy*z2,zz=qz*z2,wx=qw*x2,wy=qw*y2,wz=qw*z2
     const up=this.up.set(xy-wz,1-(xx+zz),yz+wx)
+    this.syncHullFriction(up.y)
     const down=this.down.set(-up.x,-up.y,-up.z)
     const forward=this.forward.set(-(xz+wy),-(yz-wx),-(1-(xx+yy)))
     const right=this.right.set(1-(yy+zz),xy+wz,xz-wy)
