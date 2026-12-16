@@ -1,5 +1,6 @@
 import { isDefaultRoom, writeRoom } from '../core/roomAddress'
 import { recipeOfWorld } from '../core/publicWorlds'
+import { createdPublicRoom } from '../../shared/publicRooms'
 
 /**
  * The address bar. Keeps what the page was opened with (the entry URL, needed to resume or
@@ -68,10 +69,17 @@ export class LobbyAddress {
     this.replace(clean)
   }
 
-  showPlay(room?: string): void {
+  showPlay(room?: string, world?: string): void {
     this.returnedFromForge = false
     const url = this.playURL()
-    if (room !== undefined) writeRoom(url, room)
+    if (room !== undefined) {
+      const previous = url.searchParams.get('room')
+      if (world !== undefined || (previous !== room && (createdPublicRoom(previous) || createdPublicRoom(room)))) {
+        for (const key of ROOM_HELD) url.searchParams.delete(key)
+      }
+      writeRoom(url, room)
+    }
+    if (world !== undefined) url.searchParams.set('world', world)
     this.retained = url
     this.lobby = false
     this.replace(visiblePlayURL(url))
