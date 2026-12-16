@@ -83,9 +83,10 @@ export class RoomRegistry {
     else this.entries.delete(room)
     const [base, suffix] = room.split('#', 2)
     if (!base.startsWith('public-')) return
-    const recipe = cleanRecipeId(base.slice(7))
+    const recipeName = base.slice(7)
+    const recipe = cleanRecipeId(recipeName)
     const slot = suffix === undefined ? 1 : publicSlot(suffix)
-    if (!recipe || !slot || publicRoomId(base, slot) !== room) return
+    if (recipe !== recipeName || !slot || publicRoomId(base, slot) !== room) return
     let rooms = this.publicEntries.get(recipe)
     if (entry) {
       if (!rooms) this.publicEntries.set(recipe, rooms = new Map())
@@ -354,7 +355,10 @@ export function isPublicRoom(name: unknown, base = PUBLIC_BASE): name is string 
 
 /** True for a canonical public base room ("lobby" or "public-<recipe>"). */
 export function isPublicBase(name: unknown): name is string {
-  return typeof name === 'string' && (name === PUBLIC_BASE || (name.startsWith('public-') && cleanRecipeId(name.slice('public-'.length)) !== null))
+  if (typeof name !== 'string') return false
+  if (name === PUBLIC_BASE) return true
+  const recipe = name.slice(7)
+  return name.startsWith('public-') && cleanRecipeId(recipe) === recipe
 }
 
 /** True for any public room or overflow room belonging to a canonical public base. */
