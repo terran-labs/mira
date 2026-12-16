@@ -9,6 +9,7 @@ import { QualityController, vehicleShading } from '../../src/core/quality'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
 import { WaterfallMist } from '../../src/world/water/mist'
+import { worldName } from '../../src/world/worldName'
 import { Shell } from '../../src/ui/Shell'
 import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 
@@ -184,14 +185,17 @@ it('keeps the default Alpine row title after entering a generated room', () => {
     recipeId: 'alpine', room: 'public-alpine', slot: 1,
     players: 1, active: 1, held: 0, capacity: 12, joinable: true,
   }
+  const canonicalTitle = worldName(alpine.nameSeed, alpine.seed)
+  const generatedSeeds = { seed: 42318, nameSeed: 88432 }
+  const generatedTitle = worldName(generatedSeeds.nameSeed, generatedSeeds.seed)
   const generated: PublicRoomRow = {
-    ...anchor, room: 'public-alpine#1025~1c9095e2-dc2d-4a40-ad0c-ec3f90cd611c', slot: 1025, name: 'Keltaquis',
+    ...anchor, room: 'public-alpine#1025~1c9095e2-dc2d-4a40-ad0c-ec3f90cd611c', slot: 1025, name: generatedTitle,
   }
-  expect(name(anchor)).toBe('Corecyne Deep')
+  expect(generatedTitle).not.toBe(canonicalTitle)
+  expect([name(anchor), name(generated)]).toEqual([canonicalTitle, generatedTitle])
   // The lobby globe inherits these seeds from the generated room even after Leave World.
-  Object.assign(alpine, { seed: 42318, nameSeed: 88432 })
-  expect(name(generated)).toBe('Keltaquis')
-  expect(name(anchor)).toBe('Corecyne Deep')
+  Object.assign(alpine, generatedSeeds)
+  expect([name(anchor), name(generated)]).toEqual([canonicalTitle, generatedTitle])
   expect(name({ ...anchor, room: 'public-alpine#2', slot: 2 })).toBe(publicPlanetIdentity('alpine', 2)!.name)
 })
 
