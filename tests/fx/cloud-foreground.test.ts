@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { pass } from 'three/tsl'
+import { autoQuality, type QualityLevel } from '../../src/core/quality'
+import { postCloudBeforeTaau, postClouds, postTemporal } from '../../src/fx/post/params'
 import { CloudBackdrop } from '../../src/fx/post/CloudBackdrop'
 import { taau } from '../../src/fx/post/TAAUNode'
 import { PostChain } from '../../src/fx/post/PostChain'
@@ -67,6 +69,37 @@ it.each([true, false])('keeps the foreground over opaque cloud on consecutive fr
     temporal.dispose()
     beauty.dispose()
     filtered.dispose()
+  }
+})
+
+it('parks clouds on an Auto drop without requiring a new graph in play', () => {
+  const renderer = {
+    toneMapping: T.ACESFilmicToneMapping, outputColorSpace: T.SRGBColorSpace, toneMappingExposure: 1,
+    getDrawingBufferSize: (size: T.Vector2) => size.set(640, 360),
+    getOutputBufferType: () => T.HalfFloatType,
+  } as T.WebGPURenderer
+  const quality = { level: 4 as QualityLevel, pinned: false }
+  const chain = new PostChain({ quality: { postTier: 'full', getQualityState: () => quality } }, {
+    sunDirection: new T.Vector3(0, 1, 0),
+    clouds: { coverage: 0.5, density: 1, scale: 1, elevation: 0, speed: 0, offset: { x: 0, y: 0 }, atmosphere: 1, worldSize: 2048 },
+  })
+  const draw = vi.spyOn(T.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+  const saved = [autoQuality.value, postCloudBeforeTaau.value, postClouds.value, postTemporal.value] as const
+  try {
+    autoQuality.value = postCloudBeforeTaau.value = postTemporal.value = true
+    postClouds.value = 1
+    chain.render(renderer, new T.Scene(), new T.PerspectiveCamera())
+    expect(chain['built']?.temporalNode?.cloudBackdrop).toBeDefined()
+    quality.level--
+    postClouds.value = 0
+    expect(chain.needsLiveBuild()).toBe(false)
+  } finally {
+    autoQuality.value = saved[0]
+    postCloudBeforeTaau.value = saved[1]
+    postClouds.value = saved[2]
+    postTemporal.value = saved[3]
+    draw.mockRestore()
+    chain.dispose()
   }
 })
 

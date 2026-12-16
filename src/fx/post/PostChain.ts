@@ -1437,8 +1437,9 @@ export class PostChain {
     if (raw.aoOn && (!latched.aoOn || raw.aoScale > latched.aoScale + 1e-4)) return false
     if (raw.light && latched.light !== raw.light) return false
     if (raw.focusOn && (!latched.focusOn || raw.focusScale > latched.focusScale + 1e-4)) return false
-    if (raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
     if (raw.cloudsOn) {
+      // A drop that parks clouds can reuse either order without compiling in play.
+      if (raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
       if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false

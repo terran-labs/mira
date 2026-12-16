@@ -1,6 +1,7 @@
 // #737. Capture the same scene before and after changing only the cloud order.
 // Arguments: output directory, vehicle (or zorb), desktop or phone, webgpu or webgl.
 // A fifth argument of "quick" takes just the full graph for shader troubleshooting.
+// "storm" looks down through a solid deck at sea and distant aircraft glass.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
@@ -65,14 +66,26 @@ try {
   })
   await settle(80)
   if (subject === 'zorb') { await page.keyboard.press('KeyZ'); await settle(120) }
-  await page.evaluate(async subject => {
+  await page.evaluate(async ({ subject, storm }) => {
     const { game, player, camera } = window.mira
     const cam = game.camera, V = cam.position.constructor, chain = game.postChain
     const solar = (await import('/src/world/sky/localHour.ts')).localSolarHour
     const sky = game.scene.children.find(c => c.cloudOffset)
     const owner = new V(126.7, 18.3, -784.9)
-    const craft = new V(132.7, 17.6, -785.1)
+    const craft = storm ? new V(185, 300, 990) : new V(132.7, 17.6, -785.1)
+    if (storm) {
+      const { params } = window.mira
+      params.set('weather.cloudCoverage', 1)
+      params.set('weather.cloudDensity', 1)
+      params.set('weather.cloudElevation', 0.5)
+    }
     player.teleport(craft, 0)
+    if (subject === 'hovercraft') {
+      // The report has no vehicle quaternion. Approximate its nose-up stance
+      // from the screenshot and hold that same transform across both draws.
+      const attitude = cam.rotation.clone().set(0.18, -2.35, 0, 'YXZ')
+      player.snapPose(craft, cam.quaternion.clone().setFromEuler(attitude))
+    }
     player.body.setBodyType(1, true)
     const base = chain.render.bind(chain)
     const canvas = game.renderer.domElement
@@ -81,12 +94,22 @@ try {
     chain.render = (...args) => {
       sky.cloudOffset.value.set(0, 0)
       const horizon = window.pose === 'sea'
-      const eye = horizon ? new V(60, 6, 990) : owner.clone()
-      if (!horizon && subject !== 'hovercraft') eye.y -= 0.85
-      if (!horizon && subject === 'jet') eye.x -= 5
+      const eye = horizon ? new V(185, 6, 990) : owner.clone()
+      if (storm) {
+        eye.copy(craft).add(window.pose === 'deck' ? new V(0, 275, -440) : new V(-60, 40, 0))
+      } else if (!horizon) {
+        if (subject !== 'hovercraft') eye.y -= 0.85
+        if (subject === 'jet') eye.x -= 5
+      }
       cam.position.copy(eye)
-      if (horizon) cam.lookAt(eye.clone().add(new V(0, 0.08, 1)))
-      else if (subject === 'hovercraft') cam.rotation.set(1.45, -1.41, 0, 'XYZ')
+      if (storm) cam.lookAt(craft)
+      else if (horizon) cam.lookAt(eye.clone().add(new V(0, 0.08, 1)))
+      else if (subject === 'hovercraft') {
+        // Diagnostics gives two XYZ Euler components. Recover forward, then
+        // restore the chase camera's level horizon rather than assuming zero roll.
+        const forward = new V(0, 0, -1).applyEuler(cam.rotation.clone().set(1.45, -1.41, 0, 'XYZ'))
+        cam.lookAt(eye.clone().add(forward))
+      }
       else cam.lookAt(craft.clone().add(new V(0, 0.7, 0)))
       cam.fov = 80
       cam.updateProjectionMatrix()
@@ -99,7 +122,7 @@ try {
           level: game.quality.governor.level, tier: game.drawnPostTier, graph: built.key,
           active: built.clouds, split: !!built.temporalNode?.cloudBackdrop, hour: solar.value,
           camera: cam.position.toArray(), rotation: cam.rotation.toArray(), player: player.body.translation(),
-          vehicle: player.kind, zorb: !!player.zorbed, sunY: sky.sunDirection.value.y, offset: sky.cloudOffset.value.toArray(),
+          vehicle: player.kind, attitude: player.body.rotation(), zorb: !!player.zorbed, sunY: sky.sunDirection.value.y, offset: sky.cloudOffset.value.toArray(),
           buffer: [canvas.width, canvas.height], scene: [built.scenePass.renderTarget.width, built.scenePass.renderTarget.height],
         }
         window.grab({ info, png: canvas.toDataURL('image/png') })
@@ -107,7 +130,7 @@ try {
       }
       return result
     }
-  }, subject)
+  }, { subject, storm: mode === 'storm' })
   const report = []
   for (const budget of mode === 'quick' ? [1] : [1, 0]) for (const enabled of [false, true]) {
     await page.evaluate(({ budget, enabled }) => {
@@ -116,7 +139,8 @@ try {
       window.mira.params.set('post.cloudBeforeTaau', enabled)
     }, { budget, enabled })
     await settle(24)
-    for (const pose of subject === 'hovercraft' && mode !== 'quick' ? ['owner', 'sea'] : ['owner']) {
+    const poses = mode === 'storm' ? ['deck', 'glass'] : subject === 'hovercraft' && mode !== 'quick' ? ['owner', 'sea'] : ['owner']
+    for (const pose of poses) {
       await page.evaluate(pose => { window.pose = pose }, pose)
       await settle(45)
       const { info, png } = await page.evaluate(() => new Promise((resolve, reject) => {
