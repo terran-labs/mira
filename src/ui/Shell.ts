@@ -791,6 +791,7 @@ export class Shell implements System {
     this.lobbySettings = new LobbySettings(this.element, {
       quality: this.game.quality, host: this.hostControls, build,
       playerName: () => this.playerName, rename: name => this.setPlayerName(name),
+      menuOpening: () => this.biomeBanner?.close(false),
       // The card and a sheet never show together: the card takes over from an open sheet.
       opening: () => { for (const sheet of this.lobbySheets) sheet.close(false); this.mobileNudge?.sync() },
       onPortalOpen: () => this.closeOpenPanelsForPortal(),
@@ -1283,7 +1284,8 @@ export class Shell implements System {
     const home = sheet === this.aboutSheet ? this.lobbySettings.about : sheet === this.keepSheet ? this.lobbySettings.keep : this.lobbySettings.version
     this.closePlanetDetails()
     this.lobbySettings.close(false)
-    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !document.activeElement.closest('dialog.lobby-sheet') ? document.activeElement : home
+    const opener = this.lobbySettings.footerOpener(document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !document.activeElement.closest('dialog.lobby-sheet') ? document.activeElement : home)
+    this.lobbySettings.closeMenu()
     // Another sheet already up: it hands over and this one takes its place, so the panel stays
     // and only its contents change (a morph, not a close and reopen).
     const current = this.lobbySheets.find(s => s.isOpen)
@@ -3608,7 +3610,7 @@ export class Shell implements System {
       nav.append(enter)
       nav.hidden = false
     }
-    const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
+    const controls = [this.lobbySettings.dock, this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
     let bannerTop: number | undefined
@@ -3899,7 +3901,7 @@ export class Shell implements System {
       onCover: covering => { this.element.classList.toggle('card-over-dock', covering) },
       onCardRect: rect => {
         if (!rect) { this.element.classList.remove('card-over-version'); return }
-        const dock = lobbyVersionDock ??= this.element.querySelector<HTMLElement>('.lobby-version-dock')
+        const dock = lobbyVersionDock ??= this.element.querySelector<HTMLElement>('.galaxy-ui > .lobby-version-dock')
         if (!dock || dock.hidden) { this.element.classList.remove('card-over-version'); return }
         const d = dock.getBoundingClientRect(), o = this.overlay.getBoundingClientRect()
         const box = d.width > 0 && d.height > 0 ? { x: d.left - o.left, y: d.top - o.top, width: d.width, height: d.height } : undefined

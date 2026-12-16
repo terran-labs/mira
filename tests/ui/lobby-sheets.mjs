@@ -20,7 +20,13 @@ try {
   await waitForState(page, 'the settled lobby', () => document.documentElement.dataset.boot === 'done' && !window.mira?.shell?.galaxy?.opening && !document.documentElement.dataset.opening, undefined, 120)
   const links = await page.evaluate(() => window.__links)
   const active = () => page.evaluate(() => { const a = document.activeElement; return { dialog: a?.closest('dialog.lobby-sheet')?.className ?? null, button: a?.classList.contains('lobby-control') ? a.textContent.trim() : null } })
+  const openMenu = async () => {
+    if (width > 640) return
+    await page.locator('.lobby-menu-button').focus()
+    await page.keyboard.press('Enter')
+  }
   // Welcome by keyboard: focus moves into its sheet and the name rises over it.
+  await openMenu()
   await page.locator('.lobby-gear-dock .lobby-about').focus(); await page.keyboard.press('Enter')
   await waitForState(page, 'the Welcome sheet open with the name risen', () => !!document.querySelector('dialog.lobby-sheet-about[open]') && window.mira.shell.galaxy.liftShown === 1, undefined, 30)
   await waitForState(page, 'the worlds faded out', () => window.mira.shell.galaxy.worldsShown === 0, undefined, 30)
@@ -29,10 +35,11 @@ try {
   // Settings from beside the sheet: the sheet goes and the right-hand card takes over, with focus.
   // On a small screen the buttons step out while Welcome is open (the owner, 26 November 2026):
   // Tab never reaches them there, and the way on is the X (Escape), then Settings from its corner.
-  if (width <= 600 || height <= 500) {
+  if (width <= 640 || height <= 500) {
     assert.equal(await reach('Settings'), false, 'on a small screen Tab never reaches the hidden buttons beside Welcome')
     await page.keyboard.press('Escape')
     await waitForState(page, 'Welcome closed', () => !document.querySelector('dialog.lobby-sheet[open]'), undefined, 30)
+    await openMenu()
     await page.locator('.lobby-gear-dock .lobby-gear').focus()
   } else {
     assert.ok(await reach('Keep Mira'), 'Tab reaches the Keep Mira button beside the sheet')
@@ -55,7 +62,7 @@ try {
   // Escape closes; focus returns to Settings, in its corner.
   await page.keyboard.press('Escape')
   await waitForState(page, 'the card closed', () => !document.querySelector('#lobby-settings'), undefined, 30)
-  assert.deepEqual(await active(), { dialog: null, button: 'Settings' }, 'focus back on the Settings button')
+  assert.deepEqual(await active(), { dialog: null, button: width <= 640 ? 'Menu' : 'Settings' }, 'focus back on the Settings entry point')
   await waitForState(page, 'the worlds back', () => window.mira.shell.galaxy.worldsShown === 1, undefined, 30)
   assert.equal(await page.evaluate(() => window.__links), links, 'no shader built while sheets opened and closed')
   assert.ok(await page.evaluate(() => !!document.querySelector('.galaxy-ui > .lobby-gear-dock') && !document.querySelector('.lobby-gear-dock.is-beside-sheet')), 'the buttons back in their corner')
@@ -100,9 +107,12 @@ for (const [engine, touch] of [[chromium, false], [webkit, true]]) {
     }
     for (const [name, opener, close] of sheets) {
       const button = page.locator(opener).first()
+      const menu = page.locator('.lobby-menu-button')
+      if (touch) await menu.tap()
       await (touch ? button.tap() : button.click()); await settled(close, false)
       assert.deepEqual(await ringed(close), { focused: true, ring: false }, `${tag}: ${name} opened by pointer, its X has no ring`)
       await page.keyboard.press('Escape'); await closed()
+      if (touch) { await menu.focus(); await page.keyboard.press('Enter') }
       await button.evaluate(el => el.focus()); await page.keyboard.press('Enter'); await settled(close, true)
       assert.deepEqual(await ringed(close), { focused: true, ring: true }, `${tag}: ${name} opened by keyboard, its X has the ring`)
       await page.keyboard.press('Escape'); await closed()
