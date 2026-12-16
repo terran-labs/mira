@@ -540,7 +540,7 @@ export class BotManager implements System {
     nextBot.setColors(oldBody, oldAccent)
     const nextBrain = new BotBrain(this.game, this.terrain, nextBot, this.player, index)
     nextBrain.requestRecovery = oldRecovery
-    const pilot = createPilot(nextBot, this.terrain)
+    const pilot = createPilot(nextBot, this.terrain, this.game.world)
     if (pilot) {
       nextBrain.encounterPilot = pilot
       nextBrain.mind = new Mind(nextBot, this.terrain, pilot, {
@@ -812,7 +812,7 @@ export class BotManager implements System {
         return false
       }
       // Each bot gets a character from the world seed and its own id, and a mind to act on it.
-      const pilot = createPilot(bot, this.terrain)
+      const pilot = createPilot(bot, this.terrain, this.game.world)
       brain.encounterPilot = pilot
       if (pilot) brain.mind = new Mind(bot, this.terrain, pilot, { seed: `${worldSeed.value}:${bot.id}`, navigator: this.navigator, places: this.places, others: this.getAllVehicles })
       // A moderator's overrides for this place in the line-up (the room keeps them across hosts).
