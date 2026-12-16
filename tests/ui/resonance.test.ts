@@ -9,11 +9,13 @@
  * keeps every quarter of the sky to three or four, and with Ares IV there are nine of them
  * (issue 449), which bunch more than eight did. See src/ui/galaxy/resonance.ts.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewParams'
 import { orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
 import { OUTER_TURNS, TURNS_MOST, bunching, laplaceAngles, laplaceHeld, laplaceTriple, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
-import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
+import * as resonance from '../../src/ui/galaxy/resonance'
+import { orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
+import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import { dayFloor } from '../../src/world/sky/dayParams'
 import { planetDayLength } from '../../src/world/sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, celestialSystem, projectCelestials, surfaceSky } from '../../src/world/sky/ephemeris'
@@ -53,11 +55,79 @@ describe('the preview', () => {
   })
 })
 
+describe('the resonant lobby envelope', () => {
+  it('reduces both outer reaches without moving the inner planets or changing the sky or resonant clock', () => {
+    const live = lobbyOrbitPlanets().map(planet => ({ ...(planet.body ?? ORDINARY_BODY), id: planet.id }))
+    const original = orbitOuterTightness.value
+    set(lobbyResonantOrbits, 1)
+    try {
+      set(orbitOuterTightness, 0)
+      const wide = orbitalPaths(live, false, 'lobby')
+      const outer = wide.map((path, index) => ({ path, index })).filter(({ path }) => path.parent === undefined)
+        .sort((a, b) => b.path.orbit - a.path.orbit).slice(0, 2).map(({ index }) => index)
+      expect(outer.map(index => live[index].id)).toEqual(['ice', 'ares'])
+      set(orbitOuterTightness, orbitOuterTightness.def.default)
+      const tight = orbitalPaths(live, false, 'lobby')
+      const sky = orbitalPaths(live)
+      const canonical = orbitalPaths(live, true, 'lobby')
+      const direction = (p: ReturnType<Path['positionAt']>) => p.map(n => n / Math.hypot(...p))
+      const time = 123.4
+      for (const [i, before] of wide.entries()) {
+        const after = tight[i]
+        expect(before.turns ?? before.parent).toBeDefined()
+        expect(after.orbit).toBe(before.orbit)
+        expect(after.rate).toBe(before.rate)
+        expect(after.turns).toBe(before.turns)
+        expect(after.parent).toBe(before.parent)
+        expect(sky[i].positionAt(time)).toEqual(before.positionAt(time))
+        expect(canonical[i].positionAt(time)).toEqual(before.positionAt(time))
+        if (outer.includes(i)) {
+          const e = before.path!.eccentricity
+          const tightened = after.path!.eccentricity
+          expect(e).toBeGreaterThan(0)
+          expect(tightened).toBeLessThan(e)
+          expect(after.orbit * (1 - tightened)).toBeGreaterThan(before.orbit * (1 - e))
+          expect(after.reach).toBeLessThan(before.reach)
+          direction(after.positionAt(time)).forEach((value, j) => {
+            expect(value).toBeCloseTo(direction(before.positionAt(time))[j], 12)
+          })
+        } else {
+          expect(after.reach).toBe(before.reach)
+          expect(after.positionAt(time)).toEqual(before.positionAt(time))
+        }
+      }
+    } finally {
+      set(orbitOuterTightness, original)
+    }
+  })
+
+  it('keeps the ordinary fallback when the solver cannot fit a resonant chain', () => {
+    const planets = [0.33, 0.51, 0.84, 1.18].map((size, i) => ({ ...ORDINARY_BODY, size, heat: 1 - i / 4 }))
+    const solve = vi.spyOn(resonance, 'resonantTurns').mockReturnValue(null)
+    set(lobbyResonantOrbits, 1)
+    try {
+      const fallback = orbitalPaths(planets, false, 'lobby')
+      const shared = orbitalPaths(planets)
+      expect(solve).toHaveBeenCalled()
+      for (const [i, place] of fallback.entries()) {
+        expect(place.turns).toBeUndefined()
+        expect(place.path).toEqual(shared[i].path)
+        expect(place.positionAt(123.4)).toEqual(shared[i].positionAt(123.4))
+      }
+    } finally {
+      solve.mockRestore()
+    }
+  })
+})
+
 describe('the resonant chain', () => {
   it('gives every planet whole turns, on the orbit Kepler gives that period, inside the kept outer orbit', () => {
-    const off = primaries(orbitalPaths(bodies))
+    // Compare the solver against the same untrimmed reference. The ordinary lobby can
+    // compact its outer lanes independently.
+    set(lobbyResonantOrbits, 0)
+    const off = primaries(orbitalPaths(bodies, true))
     set(lobbyResonantOrbits, 1)
-    const on = primaries(orbitalPaths(bodies))
+    const on = primaries(orbitalPaths(bodies, true))
     expect(on.map(x => x.id)).toEqual(off.map(x => x.id))
     const turns = on.map(x => x.p.turns!)
     expect(turns).toEqual([40, 25, 17, 12, 9, 7, 5, 4, 3])

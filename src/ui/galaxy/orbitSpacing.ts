@@ -14,7 +14,7 @@ export const orbitGapTaper = defineParam({
   default: 0.25, min: 0.05, max: 0.35, step: 0.01,
 })
 
-/** How far the two outer rings tighten while the inner rings keep their clearance. */
+/** Tighten the two outer rings. In resonance, trim their ellipses while keeping the solved axes and periods. */
 export const orbitOuterTightness = defineParam({
   ...P, id: 'lobby.orbitOuterTightness', label: 'Lobby orbits: outer ring tightness',
   default: 1, min: 0, max: 1, step: 0.01,
