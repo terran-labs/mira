@@ -22,7 +22,7 @@ export async function searchPublicRooms(input: string, signal: AbortSignal): Pro
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)])
   requestKey ??= crypto.randomUUID().replaceAll('-', '')
   const response = await fetch('/public-rooms', {
-    method: 'POST', cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer',
+    method: 'POST', cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'origin',
     headers: { 'content-type': 'application/json', 'x-mira-search-key': requestKey },
     body: JSON.stringify({ query }), signal: requestSignal,
   })

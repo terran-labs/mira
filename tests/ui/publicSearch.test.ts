@@ -20,7 +20,7 @@ describe('Spotlight public search', () => {
     const rows = await searchPublicRooms('  ŽÓra  ', new AbortController().signal)
     expect(fetcher).toHaveBeenCalledOnce()
     expect(fetcher.mock.calls[0][0]).toBe('/public-rooms')
-    expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'POST', body: '{"query":"zora"}', cache: 'no-store' })
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'POST', body: '{"query":"zora"}', cache: 'no-store', referrerPolicy: 'origin' })
     expect(rows.map(row => [row.kind, row.room.room])).toEqual([
       ['player', room.room], ['player', other.room], ['world', room.room],
     ])
