@@ -2365,7 +2365,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // belong organically to soil, rock slopes, sand, and gravel, with subtle wheel ruts (#690).
             const gravelMix = float(0.42).add(hermite(fine.mul(0.75).add(mid.mul(0.45)), -0.65, 1 / 1.3).mul(0.16))
             const compactedTrack = mix(baseCol.mul(0.76), rawPacked, gravelMix).toVar()
-            const cleatShade = mix(float(0.94), float(1.02), ribWave)
+            const cleatShade = glacial ? float(0.98) : mix(float(0.94), float(1.02), ribWave)
             const trackWithRuts = mix(compactedTrack, compactedTrack.mul(0.84).mul(cleatShade), rut.mul(0.75).mul(nearRoadFade))
             // Circular pad staging texture on natural/track worlds: compacted mineral aggregate matching the planet.
             const radialGrade = invHermite(padDist, 7.0, 1 / (PAD_SURFACE_RADIUS - 7.0)).mul(0.14).add(0.86)
@@ -3037,7 +3037,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
-    const terrainHeight = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(uGeologyRelief)) : height.mul(uRelief)
+    const bedRelief = glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
+    const terrainHeight = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     const totalH = (glacial
       ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87))).add(glacial.relief)
       : terrainHeight
@@ -3153,7 +3154,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlacial = naturalLand
         ? glacialSurface(
           p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p),
-          sunDir, naturalLand, vec2(mid, fine), leanMobile,
+          sunDir, naturalLand, vec2(mid, fine), camDist, leanMobile,
         )
         : null
       curVein = biomeSeam ? makeVein(curRoadPad.paved) : float(0)
@@ -3283,7 +3284,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     [0.05, 0.35, 0.12, 0.5],  // 1 Desert: dry packed sand/sandstone gravel
     [0.82, 0.85, -0.1, 0.35], // 2 Alpine: weathered basalt-slate composite, zero stripes
     [0.05, 0.35, 0.08, 0.55], // 3 Archipelago: warm compacted earth/coral tracks
-    [0.45, 0.65, -0.26, 0.7], // 4 Ice: wind-packed blue-grey glacier cleats
+    [0.45, 0.65, -0.26, 0],   // 4 Glacial: wind-packed tracks with continuous ruts
     [0.6, 0.7, -0.22, 0.6],   // 5 Obsidian: scoured volcanic glass tracks
     [0.12, 0.4, 0.06, 0.55],  // 6 Badlands: compacted red-clay aggregate
     [0.35, 0.6, 0.08, 0.85],  // 7 Moon: pressed regolith rover treads
@@ -3328,8 +3329,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       accentMode.value.set(c.accent ? 1 : 0, c.accentShore, c.sparkle)
       gloss.value = c.gloss
       const rock = geologyStyle(groundLook)
-      geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
-      geologyDust.value.set(rock.silt, rock.ribs)
+      if (nextGlacial) {
+        geologyRock.value.set(rock.bed, rock.tone * 0.48, rock.parting * 0.38, rock.cast)
+        geologyDust.value.set(rock.silt * 0.46, rock.ribs * 0.45)
+      } else {
+        geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
+        geologyDust.value.set(rock.silt, rock.ribs)
+      }
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
       if (lavaSea) pal.shore.value.setHex(0x140a08)
