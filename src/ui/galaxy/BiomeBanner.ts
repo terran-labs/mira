@@ -1,10 +1,13 @@
 import type { RecipeId } from '../../../shared/recipes'
-import type { PublicRoomRow } from '../../../shared/publicRooms'
+import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
 import { planetCardById } from '../../world/planetFacts'
 import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
 import { activePlayersLabel } from './presence'
-import { fetchRecommendedPublicRooms, mergeRankedPublicRooms, PublicDirectoryCursorExpired, rankedRoomJoinable, type RankedPublicRoom } from './publicDirectory'
+import {
+  applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
+  PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
+} from './publicDirectory'
 import './biome-banner.css'
 
 export interface BiomeBannerOptions {
@@ -21,6 +24,9 @@ interface RoomControl {
   occupancy: HTMLElement
   seats: HTMLElement
 }
+
+const REFRESH_MS = 20_000
+const MIN_SCROLL_REFRESH_MS = 1000
 
 /** The non-modal world picker. Shell owns the selected biome and both entry actions. */
 export class BiomeBanner {
@@ -46,6 +52,12 @@ export class BiomeBanner {
   private frame = 0
   private request?: AbortController
   private refresh?: ReturnType<typeof setTimeout>
+  private availabilityRequest?: AbortController
+  private visibleRefresh?: ReturnType<typeof setTimeout>
+  private lastAvailabilityRequest = -Infinity
+  private readonly availableUntil = new Map<string, number>()
+  private readonly visibleRooms = new Set<string>()
+  private readonly roomObserver: IntersectionObserver
   private recipe?: RecipeId
   private opener?: HTMLElement
   private rows: RankedPublicRoom[] = []
@@ -92,6 +104,17 @@ export class BiomeBanner {
     this.entryStatus = banner.querySelector('.biome-banner-entry-notice p')!
     this.dismissEntryStatus = banner.querySelector('.biome-banner-entry-notice button')!
     this.more = banner.querySelector('.biome-banner-more')!
+    // The viewport root also clips against the inner scroller or the landscape rail.
+    this.roomObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const button = entry.target as HTMLButtonElement
+        const room = button.dataset.room
+        if (!room || this.controls.get(room)?.button !== button) continue
+        if (entry.isIntersecting) this.visibleRooms.add(room)
+        else this.visibleRooms.delete(room)
+      }
+      this.queueVisibleRefresh()
+    })
     const listeners = { signal }
     banner.querySelector('.card-close')!.addEventListener('click', () => this.close(), listeners)
     this.dismissEntryStatus.addEventListener('click', () => {
@@ -115,6 +138,7 @@ export class BiomeBanner {
     }
     addEventListener('pointerup', release, { signal, capture: true })
     addEventListener('pointercancel', release, { signal, capture: true })
+    banner.addEventListener('focusin', () => this.queueVisibleRefresh(), listeners)
     banner.addEventListener('keydown', event => { if (event.key === ' ') this.spaceHeld = true }, listeners)
     addEventListener('keyup', event => {
       if (event.key === ' ' && this.spaceHeld) {
@@ -125,8 +149,17 @@ export class BiomeBanner {
     addEventListener('blur', () => { this.clearInput(); this.queueRender() }, listeners)
     document.addEventListener('visibilitychange', () => {
       clearTimeout(this.refresh)
-      if (document.hidden) this.clearInput()
-      else if (this.open && !this.extended && !this.request) void this.load(null)
+      this.refresh = undefined
+      if (document.hidden) {
+        this.clearInput()
+        this.cancelAvailability()
+      } else if (this.open && !this.request) {
+        if (!this.extended) void this.load(null)
+        else {
+          void this.refreshAvailability()
+          this.scheduleRefresh()
+        }
+      }
     }, listeners)
     signal.addEventListener('abort', () => this.close(false), { once: true })
     host.append(banner)
@@ -198,12 +231,17 @@ export class BiomeBanner {
   private resetDirectory(): void {
     this.request?.abort()
     this.request = undefined
+    this.cancelAvailability()
     clearTimeout(this.refresh)
+    this.refresh = undefined
     cancelAnimationFrame(this.frame)
     this.frame = 0
     this.clearInput()
     this.rows = []
     this.byRoom.clear()
+    this.availableUntil.clear()
+    this.visibleRooms.clear()
+    this.roomObserver.disconnect()
     this.controls.clear()
     this.cursor = null
     this.extended = this.hasPage = this.failed = false
@@ -218,10 +256,13 @@ export class BiomeBanner {
     const recipe = this.recipe
     if (!recipe || this.request || document.hidden) return
     clearTimeout(this.refresh)
+    this.refresh = undefined
+    this.cancelAvailability()
     const request = this.request = new AbortController()
     this.failed = false
     this.queueRender()
     let append = cursor !== null
+    let priorRooms: string[] = []
     try {
       const page = await fetchRecommendedPublicRooms(recipe, cursor, request.signal).catch(error => {
         if (cursor === null || !(error instanceof PublicDirectoryCursorExpired)) throw error
@@ -229,11 +270,14 @@ export class BiomeBanner {
         return fetchRecommendedPublicRooms(recipe, null, request.signal)
       })
       if (request !== this.request) return
+      if (append && this.rows.length <= PUBLIC_ROOM_PAGE_SIZE) priorRooms = this.rows.map(row => row.room)
+      else this.availableUntil.clear()
       if (append && document.activeElement === this.more) {
         this.nextFocus = page.rows.find(row => row.players > 0 && rankedRoomJoinable(row) && !this.byRoom.has(row.room))?.room
       }
       this.rows = mergeRankedPublicRooms(append ? this.rows : [], page.rows)
       this.byRoom = new Map(this.rows.map(row => [row.room, row]))
+      for (const row of page.rows) this.availableUntil.set(row.room, page.generatedAt + PUBLIC_ROOM_AVAILABILITY_TTL_MS)
       this.cursor = page.nextCursor
       this.extended = append
       this.hasPage = true
@@ -243,9 +287,77 @@ export class BiomeBanner {
       if (request === this.request) {
         this.request = undefined
         this.queueRender()
-        // Keep the first page current. Continuing a ranked snapshot uses its cursor so
-        // background refreshes never replace the worlds a player deliberately paged to.
-        if (!this.extended && !document.hidden) this.refresh = setTimeout(() => { void this.load(null) }, 20_000)
+        if (append && this.hasPage) void this.refreshAvailability(priorRooms)
+        this.scheduleRefresh()
+      }
+    }
+  }
+
+  private cancelAvailability(): void {
+    this.availabilityRequest?.abort()
+    this.availabilityRequest = undefined
+    clearTimeout(this.visibleRefresh)
+    this.visibleRefresh = undefined
+  }
+
+  private scheduleRefresh(): void {
+    if (this.refresh !== undefined || !this.open || document.hidden) return
+    this.refresh = setTimeout(() => {
+      this.refresh = undefined
+      // Keep the cursor and loaded rows while the player reads the extended list.
+      if (this.extended) {
+        void this.refreshAvailability()
+        this.scheduleRefresh()
+      } else void this.load(null)
+    }, REFRESH_MS)
+  }
+
+  private focusedRoom(): string | undefined {
+    const button = document.activeElement
+    return button instanceof HTMLButtonElement && this.list.contains(button) ? button.dataset.room : undefined
+  }
+
+  private roomFresh(room: string): boolean {
+    return (this.availableUntil.get(room) ?? 0) > Date.now()
+  }
+
+  private queueVisibleRefresh(): void {
+    this.queueRender()
+    if (this.visibleRefresh !== undefined || this.request || this.availabilityRequest || !this.open || document.hidden) return
+    const focused = this.focusedRoom()
+    if ((!focused || this.roomFresh(focused)) && ![...this.visibleRooms].some(room => !this.roomFresh(room))) return
+    this.visibleRefresh = setTimeout(() => {
+      this.visibleRefresh = undefined
+      void this.refreshAvailability()
+    }, Math.max(0, MIN_SCROLL_REFRESH_MS - (Date.now() - this.lastAvailabilityRequest)))
+  }
+
+  private async refreshAvailability(previous: string[] = []): Promise<void> {
+    const recipe = this.recipe
+    if (!recipe || !this.open || document.hidden || this.request || this.availabilityRequest) return
+    const rooms = publicRoomRefreshTargets(this.focusedRoom(), this.visibleRooms, previous).filter(room => this.byRoom.has(room))
+    if (!rooms.length) return
+    const request = this.availabilityRequest = new AbortController()
+    this.lastAvailabilityRequest = Date.now()
+    let applied = false
+    try {
+      const batch = await fetchPublicRoomAvailability(recipe, rooms, request.signal)
+      if (this.availabilityRequest !== request) return
+      this.rows = applyPublicRoomAvailability(this.rows, batch)
+      this.byRoom = new Map(this.rows.map(row => [row.room, row]))
+      for (const address of batch.addresses) {
+        const room = exactPublicRoom(address)
+        if (room && !this.byRoom.has(room)) this.availableUntil.delete(room)
+      }
+      for (const row of batch.rows) this.availableUntil.set(row.room, batch.generatedAt + batch.ttlMs)
+      applied = true
+    } catch {
+      // Preserve the last known rows. Expired rows cannot be entered on this snapshot.
+    } finally {
+      if (this.availabilityRequest === request) {
+        this.availabilityRequest = undefined
+        this.queueRender()
+        if (applied) this.queueVisibleRefresh()
       }
     }
   }
@@ -269,6 +381,10 @@ export class BiomeBanner {
       // A refresh may arrive between press and release. Resolve the pressed room, never its row index.
       const current = this.byRoom.get(room)
       if (current && rankedRoomJoinable(current)) {
+        if (!this.roomFresh(room)) {
+          this.queueVisibleRefresh()
+          return
+        }
         this.clearEntryNotice()
         this.options.enter(current)
       }
@@ -281,24 +397,44 @@ export class BiomeBanner {
     const active = document.activeElement
     const focused = active instanceof HTMLButtonElement && this.list.contains(active) ? active : undefined
     const focusedRoom = focused?.dataset.room
-    const oldTop = this.scroller.scrollTop
-    const visibleAnchor = oldTop > 0 ? [...this.controls.values()].find(control =>
-      control.item.offsetTop + control.item.offsetHeight > oldTop) : undefined
-    const anchorDelta = visibleAnchor ? visibleAnchor.item.offsetTop - oldTop : 0
+    const scrollBox = this.landscapeRail.matches ? this.element : this.scroller
+    const oldTop = scrollBox.scrollTop
+    const boxTop = scrollBox.getBoundingClientRect().top
+    const anchors: { id: string; delta: number }[] = []
+    if (oldTop > 0) {
+      for (const id of this.visibleRooms) {
+        const control = this.controls.get(id)
+        const row = this.byRoom.get(id)
+        if (!control || !row) continue
+        const wasJoinable = !control.button.disabled
+        if (wasJoinable !== rankedRoomJoinable(row)) continue
+        const bounds = control.item.getBoundingClientRect()
+        if (bounds.bottom > boxTop) anchors.push({ id, delta: bounds.top - boxTop })
+      }
+    }
+    const anchor = anchors.sort((a, b) => a.delta - b.delta)[0]
     let before = this.list.firstElementChild
     const ordered = new Map<string, RoomControl>()
     for (const room of this.rows) {
       const control = this.controls.get(room.room) ?? this.makeControl(room.room)
       const joinable = rankedRoomJoinable(room)
       control.button.disabled = !joinable
+      const fresh = this.roomFresh(room.room)
+      control.button.setAttribute('aria-disabled', String(!joinable || !fresh))
       control.name.textContent = this.options.name(room)
       control.occupancy.textContent = room.active > 0 ? activePlayersLabel(room.active) : `${formatInt(room.players)} paused`
-      control.seats.textContent = joinable ? `${formatInt(room.availableSeats)} open` : room.availableSeats < 1 ? 'Full' : 'Unavailable'
+      control.seats.textContent = !fresh ? 'Checking seats' : joinable ? `${formatInt(room.availableSeats)} open` : room.availableSeats < 1 ? 'Full' : 'Unavailable'
       if (control.item !== before) this.list.insertBefore(control.item, before)
+      if (!this.controls.has(room.room)) this.roomObserver.observe(control.button)
       before = control.item.nextElementSibling
       ordered.set(room.room, control)
     }
-    for (const [id, control] of this.controls) if (!ordered.has(id)) control.item.remove()
+    for (const [id, control] of this.controls) {
+      if (ordered.has(id)) continue
+      this.roomObserver.unobserve(control.button)
+      this.visibleRooms.delete(id)
+      control.item.remove()
+    }
     this.controls.clear()
     for (const [id, control] of ordered) this.controls.set(id, control)
     const hasRows = this.rows.length > 0
@@ -308,9 +444,10 @@ export class BiomeBanner {
     this.more.textContent = this.failed ? 'Try again' : this.request ? 'Loading worlds…' : 'More worlds'
     this.more.setAttribute('aria-disabled', String(!!this.request))
     this.status.textContent = this.failed ? 'Could not refresh public worlds.' : !this.hasPage && this.request ? 'Finding public worlds…' : ''
-    const scrollAnchor = visibleAnchor?.button.dataset.room
-    const replacement = scrollAnchor ? this.controls.get(scrollAnchor) : undefined
-    this.scroller.scrollTop = replacement ? replacement.item.offsetTop - anchorDelta : oldTop
+    const anchorItem = anchor && this.controls.get(anchor.id)?.item
+    if (anchor && anchorItem) {
+      scrollBox.scrollTop += anchorItem.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top - anchor.delta
+    } else scrollBox.scrollTop = oldTop
     const nextButton = this.nextFocus ? this.controls.get(this.nextFocus)?.button : undefined
     this.nextFocus = undefined
     if (active === this.more && nextButton && !nextButton.disabled) {

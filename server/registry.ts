@@ -6,8 +6,8 @@ import type { PresenceSnapshot } from '../shared/presence'
 import { REJOIN_GRACE } from '../src/modes/params'
 import {
   createdPublicRoom, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
-  publicDirectorySlot, publicRoomId, publicSlot,
-  type PublicRankedRoomPage, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
+  exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, publicAvailabilitySlot, publicDirectorySlot, publicRoomId, publicSlot,
+  type PublicRankedRoomPage, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
 } from '../shared/publicRooms'
 export { MAX_PUBLIC_ROOMS } from '../shared/publicRooms'
 /**
@@ -302,8 +302,22 @@ export class RoomRegistry {
     return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe }
   }
 
-  publicDirectory(query: URLSearchParams, now: number, capacity: number): PublicRoomPage | PublicRoomSummary | 'expired' | null {
+  publicDirectory(query: URLSearchParams, now: number, capacity: number): PublicRoomPage | PublicRoomSummary | PublicRoomAvailability | 'expired' | null {
     const recipe = cleanRecipeId(query.get('recipe'))
+    if (query.get('order') === 'availability') {
+      if (!recipe || query.get('recipe') !== recipe || query.has('after') || query.has('slot') || query.has('q') || query.has('cursor')) return null
+      const addresses = query.getAll('room')
+      if (addresses.length === 0 || addresses.length > PUBLIC_ROOM_PAGE_SIZE || new Set(addresses).size !== addresses.length) return null
+      const rows: RankedRoom[] = []
+      for (const address of addresses) {
+        const slot = publicAvailabilitySlot(recipe, address)
+        if (slot === null) return null
+        const row = this.rankedRoom(recipe, slot, now, capacity)
+        if (row && row.room === exactPublicRoom(address)) rows.push(row)
+      }
+      return { version: 1, kind: 'availability', recipeId: recipe, generatedAt: now,
+        ttlMs: PUBLIC_ROOM_AVAILABILITY_TTL_MS, addresses, rows }
+    }
     if (query.get('order') === 'recommended') {
       if (!recipe || query.has('after') || query.has('slot') || query.has('q')) return null
       return this.rankedPage(recipe, now, capacity, query.get('cursor'))

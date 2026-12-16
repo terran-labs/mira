@@ -97,4 +97,47 @@ describe('recommended public worlds', () => {
     expect(exact).toMatchObject({ rows: [{ slot: 2 }] })
     expect(registry.publicDirectory(new URLSearchParams('recipe=alpine&order=recommended&slot=2'), now + 5000, capacity)).toBeNull()
   })
+
+  it('batches exact live rooms, including reservations, without following a reused display slot', () => {
+    const registry = new RoomRegistry()
+    const retired = 'public-alpine#1025~123e4567-e89b-42d3-a456-426614174000'
+    const replacement = 'public-alpine#1025~123e4567-e89b-42d3-a456-426614174001'
+    report(registry, 1, 11, 11)
+    expect(registry.assign({ base, cap: capacity, open: true }, now)).toBe(base)
+    report(registry, 2, 2, 0)
+    registry.report(retired, 2, now, 'alpine', 2)
+    registry.report(retired, 0, now + 1)
+    registry.report(replacement, 1, now + 1, 'alpine', 1)
+    const addresses = ['public-alpine#1', 'public-alpine#2', retired]
+    const query = new URLSearchParams({ recipe: 'alpine', order: 'availability' })
+    for (const address of addresses) query.append('room', address)
+    expect(registry.publicDirectory(query, now + 1, capacity)).toMatchObject({
+      kind: 'availability', recipeId: 'alpine', addresses, rows: [
+        { room: base, availableSeats: 0, joinable: false },
+        { room: 'public-alpine#2', availableSeats: 10, joinable: true },
+      ],
+    })
+  })
+
+  it('rejects foreign, noncanonical, duplicate and over-cap batches without affecting ordinary GETs', () => {
+    const registry = new RoomRegistry()
+    report(registry, 1, 4, 4)
+    const makeBatch = (rooms: string[]) => {
+      const params = new URLSearchParams({ recipe: 'alpine', order: 'availability' })
+      for (const room of rooms) params.append('room', room)
+      return params
+    }
+    const capacityBatch = Array.from({ length: PUBLIC_ROOM_PAGE_SIZE }, (_, i) => `public-alpine#${i + 1}`)
+    expect(registry.publicDirectory(makeBatch(capacityBatch), now, capacity)).toMatchObject({
+      addresses: capacityBatch, rows: [{ room: base, players: 4 }],
+    })
+    for (const rooms of [[], ['private-room'], ['public-alpine'], ['public-desert#1'], ['public-alpine#01'],
+      ['public-alpine#1', 'public-alpine#1'], [...capacityBatch, 'public-alpine#25']]) {
+      expect(registry.publicDirectory(makeBatch(rooms), now, capacity)).toBeNull()
+    }
+    const withCursor = makeBatch(['public-alpine#1'])
+    withCursor.set('cursor', 'invalid')
+    expect(registry.publicDirectory(withCursor, now, capacity)).toBeNull()
+    expect(rankedPage(registry).rows.map(row => row.room)).toEqual([base])
+  })
 })

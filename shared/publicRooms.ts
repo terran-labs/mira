@@ -5,6 +5,7 @@ export const MAX_CREATED_PUBLIC_ROOMS = 1024
 export const MAX_PUBLIC_DIRECTORY_SLOT = MAX_PUBLIC_ROOMS + MAX_CREATED_PUBLIC_ROOMS
 export const PUBLIC_ROOM_PAGE_SIZE = 24
 export const PUBLIC_ROOM_TTL_MS = 45_000
+export const PUBLIC_ROOM_AVAILABILITY_TTL_MS = 30_000
 
 export interface PublicRoomRow {
   room: string
@@ -67,6 +68,17 @@ export interface PublicRankedRoomPage extends PublicRoomPage {
   nextCursor: string | null
 }
 
+/** A successful batch accounts for every requested address, including absent rooms. */
+export interface PublicRoomAvailability {
+  version: 1
+  kind: 'availability'
+  recipeId: RecipeId
+  generatedAt: number
+  ttlMs: number
+  addresses: string[]
+  rows: PublicRankedRoomPage['rows']
+}
+
 export interface PublicRoomSummary {
   version: 1
   generatedAt: number
@@ -111,4 +123,12 @@ export function exactPublicRoom(address: string): string | null {
 export function publicRoomAddress(room: string): string | null {
   if (room.includes('#')) return exactPublicRoom(room) === room ? room : null
   return exactPublicBase(`${room}#1`) ? `${room}#1` : null
+}
+
+/** Resolve only canonical exact addresses for this biome, including the anchor's #1. */
+export function publicAvailabilitySlot(recipe: RecipeId, address: string): number | null {
+  if (exactPublicBase(address) !== `public-${recipe}`) return null
+  const room = exactPublicRoom(address)
+  if (!room || publicRoomAddress(room) !== address) return null
+  return createdPublicRoom(room)?.slot ?? publicSlot(address.slice(address.indexOf('#') + 1))
 }
