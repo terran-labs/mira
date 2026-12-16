@@ -49,6 +49,34 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // ---- Target sizes, measured from what the browser lays out. ----
     const minHead = touch ? 48 : 44, minRow = touch ? 44 : 40
     const gravity = await reveal(page, 'world.gravity')
+    const presets = gravity.getByRole('group', { name: 'World gravity presets' })
+    const choices = presets.getByRole('button')
+    assert.deepEqual((await choices.allTextContents()).map(label => label.split(' ')[0]), ['Earth', 'Mars', 'Moon'])
+    assert.equal(await page.locator('.wi-card[data-section="performance"] .wi-gravity-presets, .wi-card[data-section="performance"] .wi-gravity-quick').count(), 0)
+    const centered = await presets.evaluate(group => {
+      const bounds = group.getBoundingClientRect()
+      const buttons = [...group.children].map(button => button.getBoundingClientRect())
+      return Math.abs((buttons[0].left + buttons.at(-1).right) / 2 - (bounds.left + bounds.right) / 2) <= 1
+    })
+    assert.ok(centered, 'the gravity presets are centered in the World row')
+    const previousGravity = await value(page, 'world.gravity')
+    const mars = presets.getByRole('button', { name: /^Mars / })
+    if (touch) await mars.tap()
+    else await mars.press('Space')
+    assert.equal(await value(page, 'world.gravity'), 3.72)
+    assert.equal(await mars.getAttribute('aria-pressed'), 'true')
+    assert.equal(Number(await gravity.locator('input[type=range]').inputValue()), 3.72)
+    await page.evaluate(v => mira.params.set('world.gravity', v, 'local'), previousGravity)
+
+    const search = page.locator('.world-inspector .wi-search')
+    await search.fill('gravity mars')
+    await page.waitForFunction(() => {
+      const row = document.querySelector('.wi-card[data-section="world"] .wi-row[data-id="world.gravity"]')
+      return row && !row.classList.contains('is-search-hidden') &&
+        document.querySelector('.wi-card[data-section="performance"]')?.classList.contains('is-search-hidden')
+    })
+    await search.fill('')
+    await page.waitForFunction(() => !document.querySelector('.world-inspector.is-searching'))
     await reveal(page, 'sky.sunDisc'); await reveal(page, 'world.seaKind')
     const sizes = await page.evaluate(() => {
       const boxes = selector => [...document.querySelectorAll(selector)].map(el => el.getBoundingClientRect()).filter(r => r.width && r.height)

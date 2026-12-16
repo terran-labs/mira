@@ -28,12 +28,17 @@ it('sets the existing registry only through the current room permission and pres
     changed.mockClear()
     expect(selectedGravityPreset(worldGravity.value)).toBeUndefined()
 
-    applyGravityPreset('moon')
+    applyGravityPreset('mars')
     expect(worldGravity.value).toBe(custom)
     expect(changed).not.toHaveBeenCalled()
 
     room.locked = false
     room.canEditWorld = true
+    applyGravityPreset('mars')
+    expect(worldGravity.value).toBe(3.72)
+    expect(selectedGravityPreset(worldGravity.value)).toBe('mars')
+    expect(changed).toHaveBeenLastCalledWith(id, 3.72, 'local')
+
     applyGravityPreset('moon')
     expect(worldGravity.value).toBe(planetGravity(planetById('moon')!))
     expect(selectedGravityPreset(worldGravity.value)).toBe('moon')

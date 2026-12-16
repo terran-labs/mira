@@ -300,7 +300,6 @@ export class Inspector {
   private visibilityMotion?: Animation
   private visibilityInitialized = false
   private editable = true
-  private gravityQuick?: ReturnType<typeof gravityPresets>
   private armed?: ReturnType<typeof setTimeout>
   private pasteTarget: string | null = null
   private pasteDefs: PropertyDef[] | null = null
@@ -383,7 +382,6 @@ export class Inspector {
     this.unsubscribe = params.onChange((id, value) => {
       if (this.dirty) return
       this.rows.get(id)?.sync(value)
-      if (id === worldGravity.def.id) this.gravityQuick?.sync(value)
       if (id === 'gfx.quality') this.rows.get('hud.glass')?.sync(params.get('hud.glass')!.value)
       // The orbit default is the planet's: a new planet changes what the day length shows.
       if (id === 'terrain.look') this.rows.get(sunDayLength.def.id)?.sync(params.get(sunDayLength.def.id)!.value)
@@ -538,7 +536,6 @@ export class Inspector {
         for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable
       }
       for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable
-      this.gravityQuick?.sync(worldGravity.value)
       this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets()
     }
     // Cached flat array built in build(): zero live-HTMLCollection, dataset, or Map lookups per frame.
@@ -594,8 +591,6 @@ export class Inspector {
     this.lastColorBody = ''; this.lastColorAccent = ''
     this.lastVehicleCurrent = ''; this.lastVehiclePending = undefined; this.lastVehicleNote = undefined; this.lastPlayerName = undefined
     this.rows.clear(); this.presetSyncs.length = 0; this.editing = null; this.settle()
-    this.gravityQuick?.element.remove()
-    this.gravityQuick = undefined
     const cards = this.element.querySelector('.wi-cards')!; cards.replaceChildren()
     for (const section of this.tree) {
       // A card built elsewhere with this id (Settings is PerformancePanel's) takes the
@@ -611,10 +606,6 @@ export class Inspector {
         this.fillParts(section, parts)
         if (section.id === 'performance') {
           parts.querySelector(':scope > .wi-blurb')?.insertAdjacentHTML('afterend', SETTINGS_ACTIONS)
-          if (body) {
-            this.gravityQuick = gravityPresets(true)
-            body.prepend(this.gravityQuick.element)
-          }
         }
         slot?.append(parts)
         continue
