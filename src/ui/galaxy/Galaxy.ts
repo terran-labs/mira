@@ -173,6 +173,11 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
   return (usableTop + sunY) / 2
 }
 
+/** Leave room for a label below the last globe before reusing an open card's fit. */
+export function reducedPortraitSwitchTop(drawnTop: number, sceneBottom: number, bannerTop: number): number {
+  return sceneBottom + 16 <= bannerTop ? drawnTop : bannerTop
+}
+
 /** Match the compact biome rail, including its column width when closed. */
 export function compactLandscapeSky(width: number, height: number, coarse: boolean, safeTop: number, safeRight: number) {
   if (width <= height || height > 480 || width > (coarse ? 1024 : 900)) return undefined
@@ -2367,7 +2372,11 @@ export class Galaxy {
       this.abort.signal.addEventListener('abort', unsubscribeStudy, { once: true })
       this.abort.signal.addEventListener('abort', subscribeMotionStudy(() => { this.wake = 2 }), { once: true })
     }
-    this.reduced.addEventListener('change', () => { this.wake = 2 }, { signal: this.abort.signal })
+    this.reduced.addEventListener('change', () => {
+      this.reducedPortraitSwitchFit = undefined
+      this.drawnPortraitFit = undefined
+      this.wake = 2
+    }, { signal: this.abort.signal })
     addEventListener('keydown', event => this.key(event), { signal: this.abort.signal })
     // Any input ends the lobby's rest at once (idlePulse.ts).
     const input = () => { this.lastInput = performance.now() }
@@ -2383,6 +2392,10 @@ export class Galaxy {
       const changed = w !== this.hostWidth || h !== this.hostHeight
       const rotated = this.hostWidth > 1 && this.hostHeight > 1 &&
         (this.hostWidth > this.hostHeight) !== (w > h)
+      if (changed) {
+        this.reducedPortraitSwitchFit = undefined
+        this.drawnPortraitFit = undefined
+      }
       this.hostWidth = w
       this.hostHeight = h
       const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
@@ -3257,11 +3270,33 @@ export class Galaxy {
     const sunSlope = -dot(view.eye, view.up) / sunDepth
     // The rail hides the notice. Keep its sky reservation through both states.
     const fitTop = landscapeSky?.top ?? usableTop
-    const portrait = fitBanner ? this.frameForBanner(frame, places, view, fitTop, fitBottom, sunSlope) : undefined
-    const fittedFrame: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
-    const compressionGoal = portrait?.compression ?? 1
-    const extraPan = fitOverview && bannerTop !== undefined
-      ? this.detailsPan(fittedFrame, places, view, bannerTop, fitTop, compressionGoal, compactLandscape) : 0
+    const fitAt = (detailsTop: number | undefined) => {
+      const bottom = compactLandscape ? fitBottom : detailsTop
+      const portrait = fitBanner && bottom !== undefined
+        ? this.frameForBanner(frame, places, view, fitTop, bottom, sunSlope) : undefined
+      const fitted: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing
+        ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
+      const compression = portrait?.compression ?? 1
+      const details = fitOverview && detailsTop !== undefined
+        ? this.detailsPan(fitted, places, view, detailsTop, fitTop, compression, compactLandscape) : undefined
+      return { fitted, compression, details }
+    }
+    const switchingFit = this.reducedPortraitSwitchFit
+    const reuseFit = switchingFit && this.reduced.matches && !snapBannerFit && fitBanner && !compactLandscape &&
+      switchingFit.width === this.hostWidth && switchingFit.height === this.hostHeight && bannerTop !== undefined
+    let appliedTop = reuseFit ? switchingFit.top : bannerTop
+    let fit = fitAt(appliedTop)
+    // Directory loading can briefly grow the new card. Keep the open framing only while
+    // the measured card still leaves room below the scene in that framing.
+    if (reuseFit && fit.details) {
+      const switchTop = reducedPortraitSwitchTop(switchingFit.top, fit.details.bottom, bannerTop)
+      if (switchTop !== appliedTop) {
+        appliedTop = switchTop
+        fit = fitAt(appliedTop)
+      }
+    }
+    const { fitted: fittedFrame, compression: compressionGoal, details } = fit
+    const extraPan = details?.pan ?? 0
     const frameGoal: Readonly<Vec> = extraPan > 0 ? [fittedFrame[0], fittedFrame[1] + extraPan / this.hostHeight, fittedFrame[2]] : fittedFrame
     const detailsPanGoal = fitOverview && bannerTop !== undefined
       ? extraPan + (compactLandscape ? 0 : Math.max(0, (fittedFrame[1] - frame[1]) * this.hostHeight)) : 0
@@ -3615,6 +3650,8 @@ export class Galaxy {
       return { id: worlds[i].id, x: cx + dot(d, view.right) * invZTan, y: cy - dot(d, view.up) * invZTan, radius: place.radius * invZTan, visible: z > 0 && (i < nPlaces ? arrival[i] : 1) >= 0.3, labelled: reveal.labels[lanes[i]] ?? true, depth: z }
     })
     this.screen = projected
+    this.drawnPortraitFit = this.reduced.matches && fitBanner && !compactLandscape && appliedTop !== undefined
+      ? { width, height, top: appliedTop } : undefined
     this.screenDetailsPan = this.detailsPanShown
     // The sun's bright core, which labels keep clear of.
     const toSun = sub([0, 0, 0], view.eye), sunZ = Math.max(dot(toSun, view.forward), 0.001)
@@ -3781,9 +3818,11 @@ export class Galaxy {
   private landscapeLens = 0
   private detailsPanShown = 0
   private screenDetailsPan = 0
+  private drawnPortraitFit?: { width: number; height: number; top: number }
+  private reducedPortraitSwitchFit?: Galaxy['drawnPortraitFit']
   private detailsPan(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
     bannerTop: number, top: number, compression: number, sideRail: boolean,
-  ): number {
+  ): { pan: number; bottom: number } {
     const width = this.hostWidth, height = this.hostHeight
     const { project, sun } = overviewProjection(view, { width, height, frame })
     let sceneTop = sun.y - sun.radius, sceneBottom = sun.y + sun.radius
@@ -3795,7 +3834,8 @@ export class Galaxy {
       sceneBottom = Math.max(sceneBottom, centre + disc.limb)
     }
     const markHeight = this.options.logo?.()?.box.height ?? 0
-    return lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail)
+    const pan = lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail)
+    return { pan, bottom: sceneBottom - pan }
   }
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
     top: number, bannerTop: number, sunSlope: number,
@@ -4193,6 +4233,7 @@ export class Galaxy {
   private selectedBiome: string | undefined
   selectBiome(id: string | undefined): void {
     if (id === this.selectedBiome) return
+    this.reducedPortraitSwitchFit = id !== undefined && this.selectedBiome !== undefined ? this.drawnPortraitFit : undefined
     this.selectedBiome = id
     this.wake = 2
   }
