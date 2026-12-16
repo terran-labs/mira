@@ -67,6 +67,7 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
 .biome-banner [hidden] { display: none !important; }
 .biome-banner-status { margin: 6px 0 0; font-size: 12px; }
 .biome-banner-status:empty { margin: 0; }
+.biome-banner-entry-notice { display: none; }
 
 @media (max-width: 650px) {
   .mira-shell .biome-banner.modal-card:not([hidden]) {
@@ -116,4 +117,21 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
   .biome-banner-facts h2 { padding-inline-end: 0; }
   .biome-banner-worlds { grid-area: 2 / 1; padding: 0; border: 0; }
   .biome-banner-scroll { max-height: none; overflow: visible; }
+  .biome-banner-entry-notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .biome-banner-entry-notice:has(p:not(:empty)) { margin-block-start: 8px; }
+  .biome-banner-entry-notice p { margin: 0; }
+  html[data-glass-material] .mira-shell.exploration-ui .biome-banner-entry-notice button.panel-action:not([hidden]),
+  .mira-shell .biome-banner-entry-notice button {
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  html[data-glass-material] .mira-shell.exploration-ui.has-touch .biome-banner-entry-notice button.panel-action:not([hidden])::after {
+    content: none;
+  }
+
 }

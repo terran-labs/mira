@@ -3122,7 +3122,10 @@ export class Shell implements System {
       try {
         preset = await lookupPublicWorld(address, request.signal)
       } catch {
-        if (!request.signal.aborted) this.say('That public planet is no longer available. Try refreshing the list.')
+        if (!request.signal.aborted && this.selectedBiome === selected && this.biomeBanner.open) {
+          const message = 'That public planet is no longer available. Try refreshing the list.'
+          if (!this.biomeBanner.showEntryNotice(row.room, message)) this.say(message)
+        }
         return false
       } finally {
         if (this.biomeEntryPending === request) this.biomeEntryPending = undefined

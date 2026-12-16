@@ -34,6 +34,11 @@ export class BiomeBanner {
   private readonly scroller: HTMLElement
   private readonly list: HTMLElement
   private readonly status: HTMLElement
+  private readonly entryStatus: HTMLElement
+  private readonly dismissEntryStatus: HTMLButtonElement
+  private readonly landscapeRail = matchMedia('(orientation: landscape) and (max-height: 480px) and (max-width: 900px), (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse)')
+  private entryNotice?: { room: string; message: string }
+  private revealEntryNotice = false
   private readonly more: HTMLButtonElement
   private readonly controls = new Map<string, RoomControl>()
   private readonly pointers = new Set<number>()
@@ -70,6 +75,10 @@ export class BiomeBanner {
           <button type="button" class="panel-action biome-banner-more" hidden>More worlds</button>
         </div>
         <p class="biome-banner-status" role="status"></p>
+        <div class="biome-banner-entry-notice">
+          <p role="status"></p>
+          <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>Dismiss</button>
+        </div>
       </section>`
     this.title = banner.querySelector('#biome-banner-title')!
     this.facts = banner.querySelector('dl')!
@@ -80,9 +89,17 @@ export class BiomeBanner {
     this.scroller = banner.querySelector('.biome-banner-scroll')!
     this.list = this.scroller.querySelector('ul')!
     this.status = banner.querySelector('.biome-banner-status')!
+    this.entryStatus = banner.querySelector('.biome-banner-entry-notice p')!
+    this.dismissEntryStatus = banner.querySelector('.biome-banner-entry-notice button')!
     this.more = banner.querySelector('.biome-banner-more')!
     const listeners = { signal }
     banner.querySelector('.card-close')!.addEventListener('click', () => this.close(), listeners)
+    this.dismissEntryStatus.addEventListener('click', () => {
+      const button = this.entryNotice && this.controls.get(this.entryNotice.room)?.button
+      this.clearEntryNotice()
+      const target = button && !button.disabled ? button : this.newWorld
+      target.focus()
+    }, listeners)
     banner.addEventListener('keydown', event => {
       // Opening with Enter can focus the first action while that same key is still held.
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
@@ -92,13 +109,13 @@ export class BiomeBanner {
       if (this.request) return
       void this.load(this.cursor)
     }, listeners)
-    this.list.addEventListener('pointerdown', event => this.pointers.add(event.pointerId), listeners)
+    banner.addEventListener('pointerdown', event => this.pointers.add(event.pointerId), listeners)
     const release = (event: PointerEvent) => {
       if (this.pointers.delete(event.pointerId)) this.queueRender()
     }
     addEventListener('pointerup', release, { signal, capture: true })
     addEventListener('pointercancel', release, { signal, capture: true })
-    this.list.addEventListener('keydown', event => { if (event.key === ' ') this.spaceHeld = true }, listeners)
+    banner.addEventListener('keydown', event => { if (event.key === ' ') this.spaceHeld = true }, listeners)
     addEventListener('keyup', event => {
       if (event.key === ' ' && this.spaceHeld) {
         this.spaceHeld = false
@@ -136,13 +153,30 @@ export class BiomeBanner {
       const item = document.createElement('div')
       const label = document.createElement('dt'), value = document.createElement('dd')
       label.textContent = fact.label
-      value.textContent = fact.value
+      value.textContent = key === 'gravity'
+        ? fact.value.split(' · ').map(measurement => measurement.replaceAll(' ', '\u00a0')).join('\u00a0· ')
+        : fact.value
       item.append(label, value)
       this.facts.append(item)
     }
     this.element.hidden = false
     this.newWorld.focus({ preventScroll: true })
     void this.load(null)
+  }
+
+  showEntryNotice(room: string, message: string): boolean {
+    if (!this.open || !this.landscapeRail.matches) return false
+    this.entryNotice = { room, message }
+    this.revealEntryNotice = true
+    this.queueRender()
+    return true
+  }
+
+  private clearEntryNotice(): void {
+    this.entryNotice = undefined
+    this.revealEntryNotice = false
+    this.entryStatus.textContent = ''
+    this.dismissEntryStatus.hidden = true
   }
 
   close(restoreFocus = true): void {
@@ -175,6 +209,7 @@ export class BiomeBanner {
     this.extended = this.hasPage = this.failed = false
     this.nextFocus = undefined
     this.list.replaceChildren()
+    this.clearEntryNotice()
     this.scroller.scrollTop = 0
     this.render()
   }
@@ -233,7 +268,10 @@ export class BiomeBanner {
     button.onclick = () => {
       // A refresh may arrive between press and release. Resolve the pressed room, never its row index.
       const current = this.byRoom.get(room)
-      if (current && rankedRoomJoinable(current)) this.options.enter(current)
+      if (current && rankedRoomJoinable(current)) {
+        this.clearEntryNotice()
+        this.options.enter(current)
+      }
     }
     item.append(button)
     return { item, button, name: button.querySelector('strong')!, occupancy: button.querySelector('small')!, seats: button.querySelector('.biome-banner-seats')! }
@@ -282,6 +320,13 @@ export class BiomeBanner {
       const button = focusedRoom ? this.controls.get(focusedRoom)?.button : undefined
       const focus = button && !button.disabled ? button : this.newWorld
       if (focus !== document.activeElement) focus.focus({ preventScroll: true })
+    }
+    if (this.revealEntryNotice && this.entryNotice) {
+      this.revealEntryNotice = false
+      const { message } = this.entryNotice
+      if (this.entryStatus.textContent !== message) this.entryStatus.textContent = message
+      this.dismissEntryStatus.hidden = false
+      if (this.landscapeRail.matches) this.entryStatus.parentElement?.scrollIntoView({ block: 'nearest' })
     }
   }
 }

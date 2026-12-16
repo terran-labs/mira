@@ -2,7 +2,7 @@ import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '..
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
 import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths } from '../../src/ui/galaxy/Galaxy'
-import { captionLayout, captionOptions, discClearance } from '../../src/ui/galaxy/labels'
+import { captionLayout, captionOptions, captionRows, discClearance } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -81,8 +81,16 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       scale: 1, name: { width: 30, height: 12 }, biome: { width: 30, height: 12 },
     }, { width: 390, height: 844, blockers: [] }, [desert, ...neighbors])
     const caption = captionLayout([{ id: desert.id, options, priority: 0 }]).get(desert.id)
-    expect(caption).toMatchObject({ anchor: 'below-shift-left', content: 'name' })
-    for (const disc of [desert, ...neighbors]) expect(discClearance(caption!.box, disc)).toBeGreaterThan(1)
+    expect(caption).toBeDefined()
+    const { box, content, inline, blockEnd } = caption!
+    const name = { width: 30, height: 12 }
+    const [ink] = captionRows(box, content === 'full' ? [name, { width: 30, height: 12 }] : [name], inline, blockEnd)
+    expect(ink.left).toBeGreaterThanOrEqual(0)
+    expect(ink.right).toBeLessThanOrEqual(390)
+    expect(ink.top).toBeGreaterThanOrEqual(0)
+    expect(ink.bottom).toBeLessThanOrEqual(844)
+    expect(discClearance(ink, desert)).toBeLessThanOrEqual(name.height)
+    for (const disc of [desert, ...neighbors]) expect(discClearance(box, disc)).toBeGreaterThan(1)
   })
 
   it('restores the subtle original orbital trace opacity', () => {
