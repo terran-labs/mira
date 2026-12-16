@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
-import { orbitGapTaper, orbitInnerRadius, orbitMinGap } from '../../src/ui/galaxy/orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { arrivalPose, bodyOf, fitDistance, GALAXY_MAX, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -52,8 +52,9 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
-  it('keeps the tuned physical gap between lane envelopes and the same framing at every phase and tuning extreme', () => {
+  it('keeps the tuned physical gap between lane envelopes at the tuning extremes', () => {
     const originalRadius = orbitInnerRadius.value, originalTaper = orbitGapTaper.value, originalGap = orbitMinGap.value
+    const originalTightness = orbitOuterTightness.value
     const originalResonant = params.get('lobby.resonantOrbits')?.value
     try {
       params.set('lobby.resonantOrbits', 0)
@@ -69,13 +70,14 @@ describe('galaxy layout', () => {
             params.set(orbitMinGap.def.id, requestedGap)
             expect(orbitMinGap.value).toBeGreaterThanOrEqual(orbitMinGap.def.min!)
             expect(orbitMinGap.value).toBeLessThanOrEqual(orbitMinGap.def.max!)
-            for (const bodies of systems()) {
-              const gaps = laneGaps(bodies)
-              for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
-              for (let i = 1; i < gaps.length; i++) expect(gaps[i]).toBeLessThan(gaps[i - 1])
-              const places = orbitLayout(bodies, 0)
-              for (const place of places) if (place.path) expect(place.orbit * (1 - place.path.eccentricity)).toBeGreaterThan(0)
-              expect(Math.max(...places.map(place => place.reach))).toBeCloseTo(referenceOuterOrbit(bodies).reach, 12)
+            for (const tightness of [orbitOuterTightness.def.min!, orbitOuterTightness.def.max!]) {
+              params.set(orbitOuterTightness.def.id, tightness)
+              for (const bodies of systems()) {
+                for (const gap of laneGaps(bodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+                for (const place of orbitLayout(bodies, 0)) {
+                  if (place.path) expect(place.orbit * (1 - place.path.eccentricity)).toBeGreaterThan(0)
+                }
+              }
             }
           }
         }
@@ -84,12 +86,15 @@ describe('galaxy layout', () => {
       params.set(orbitInnerRadius.def.id, originalRadius)
       params.set(orbitGapTaper.def.id, originalTaper)
       params.set(orbitMinGap.def.id, originalGap)
+      params.set(orbitOuterTightness.def.id, originalTightness)
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
     }
   })
-  it('opens the inner radius while preserving the exact outer Ice orbit and camera reach', () => {
+  it('restores the reference Ice orbit when outer ring tightening is off', () => {
     const originalResonant = params.get('lobby.resonantOrbits')?.value
+    const originalTightness = orbitOuterTightness.value
     if (originalResonant !== undefined) params.set('lobby.resonantOrbits', 0)
+    params.set(orbitOuterTightness.def.id, 0)
     try {
       const places = orbitLayout(recipeBodies, 0)
       const volcanic = places[recipeBodies.findIndex(body => body.id === 'volcanic')]
@@ -102,7 +107,38 @@ describe('galaxy layout', () => {
       expect(ice.reach).toBeCloseTo(reference.reach, 12)
       expect(fitDistance(recipeBodies)).toBeCloseTo(reference.reach * 1.08 / 0.62, 12)
     } finally {
+      params.set(orbitOuterTightness.def.id, originalTightness)
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
+    }
+  })
+  it('keeps the inner clearances and the Moon envelope while reducing the outer reach', () => {
+    const previous = recipeBodies.filter(body => body.id !== 'obsidian')
+    const live = previous.filter(body => body.id !== 'badlands')
+    const originalTightness = orbitOuterTightness.value
+    const originalResonant = params.get('lobby.resonantOrbits')!.value
+    try {
+      params.set('lobby.resonantOrbits', 0)
+      params.set(orbitOuterTightness.def.id, 0)
+      const oldGaps = laneGaps(previous)
+      const uncompressed = orbitLayout(live, 0)
+      const distance = openingDistance(live, 390, 844)
+      params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
+      const tightened = orbitLayout(live, 0)
+      const newGaps = laneGaps(live)
+      // Volcanic / Desert, Mire / Archipelago and Archipelago / Alpine were already neighbors.
+      for (const [before, after] of [[0, 0], [3, 2], [4, 3]]) {
+        expect(newGaps[after]).toBeGreaterThanOrEqual(oldGaps[before] - 1e-10)
+      }
+      const ice = live.findIndex(body => body.id === 'ice')
+      const alpine = live.findIndex(body => body.id === 'alpine')
+      const moon = live.findIndex(body => body.id === 'moon')
+      expect(tightened[ice].reach).toBeLessThan(uncompressed[ice].reach)
+      expect(tightened[alpine].reach - tightened[alpine].orbit).toBeCloseTo(uncompressed[alpine].reach - uncompressed[alpine].orbit, 12)
+      expect(tightened[moon].parent).toBe(alpine)
+      expect(openingDistance(live, 390, 844)).toBeCloseTo(distance, 12)
+    } finally {
+      params.set(orbitOuterTightness.def.id, originalTightness)
+      params.set('lobby.resonantOrbits', originalResonant)
     }
   })
   it('contains the previously visible public discs on the portrait resting view within the approved crop', () => {

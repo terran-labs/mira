@@ -33,7 +33,7 @@ import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hover
 import { insideDisc, type LabelPlace, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
-import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap } from './orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
@@ -291,8 +291,8 @@ function turnAbout(v: Vec, k: Vec, a: number): Vec {
 const moonDistance = (planet: number, moon: number) => planet + moon + Math.max(0.16, planet * 0.4)
 type OrbitLane = ReturnType<typeof orbitShape> & { span: number }
 
-/** Keep the original outer orbit so fitDistance and Ice's silhouette use exactly the old reach. */
-function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], canonical: boolean): number[] {
+/** Pack the reference ellipses first, then tighten the two outer rings around the inner layout. */
+function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], canonical: boolean, tightness: number): number[] {
   let far = 0, lastSpan = 0
   const baseline = lanes.map(({ span, eccentricity }, i) => {
     const orbit = (i === 0 ? INNER : far + lastSpan + span + CLEAR) / (1 - eccentricity)
@@ -320,14 +320,26 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
   const budget = outerNear - shells
   // At the registry limits this scale stays below the legacy gap. Each effective ellipse
   // is also no more eccentric than its reference, so the original inner radius always fits.
-  const minGapScale = (canonical ? orbitMinGap.def.default : orbitMinGap.value) / gapWeight(outer)
-  let near = Math.min((canonical ? orbitInnerRadius.def.default : orbitInnerRadius.value), (budget - minGapScale * gapScale) / innerScale)
+  const minGap = canonical ? orbitMinGap.def.default : orbitMinGap.value
+  const minGapScale = minGap / gapWeight(outer)
+  const innerRadius = canonical ? orbitInnerRadius.def.default : orbitInnerRadius.value
+  let near = Math.min(innerRadius, (budget - minGapScale * gapScale) / innerScale)
   const gap = (budget - near * innerScale) / gapScale
+  near += (innerRadius - near) * tightness
   return lanes.map(({ span }, i) => {
-    if (i === outer) return outerOrbit
-    const e = eccentricities[i]
+    const outerRing = i >= outer - 1
+    const e = eccentricities[i] * (outerRing ? 1 - tightness : 1)
     const orbit = near / (1 - e)
-    near = orbit * (1 + e) + span + lanes[i + 1].span + gap * gapWeight(i + 1)
+    if (i < outer) {
+      const weight = gapWeight(i + 1)
+      const referenceGap = gap * weight
+      // Clear the whole lane envelope, including Alpine's Moon. The compact layout gives
+      // the inner lanes their normal breathing room even when a world leaves the catalog.
+      const compactGap = i + 1 >= outer - 1
+        ? Math.max(minGap, Math.min(referenceGap, CLEAR * weight * 0.5))
+        : Math.max(referenceGap, CLEAR * weight)
+      near = orbit * (1 + e) + span + lanes[i + 1].span + referenceGap + (compactGap - referenceGap) * tightness
+    }
     return orbit
   })
 }
@@ -419,13 +431,15 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
   const eccentricities = lanes.map(({ eccentricity }, i) => (
     i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
   ))
-  const spaced = spaceOrbits(lanes, eccentricities, canonical)
+  const tightness = canonical || lobbyResonantOrbits.value > 0 || outer < 3 ? 0 : orbitOuterTightness.value
+  const spaced = spaceOrbits(lanes, eccentricities, canonical, tightness)
   // Resonant orbits (issue 421): the same outer orbit, the others where whole-number periods put them.
   const chain = resonantChain(lanes, eccentricities, spaced[outer])
   const orbits = chain ? chain.orbits : spaced
   const outerRate = chain ? RATE * Math.pow(INNER / spaced[outer], 1.5) : 0
   order.forEach((index, lane) => {
-    const radius = worldRadius(bodies[index].size), shape = lanes[lane], e = eccentricities[lane]
+    const radius = worldRadius(bodies[index].size), shape = lanes[lane]
+    const e = eccentricities[lane] * (lane >= outer - 1 ? 1 - tightness : 1)
     const orbit = orbits[lane], reach = orbit * (1 + e) + shape.span
     // The orbit's plane: the flat plane turned about the line of nodes by the inclination.
     const node: Vec = [Math.cos(shape.node), 0, Math.sin(shape.node)]
@@ -481,7 +495,10 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
 }
 /** The camera distance at which the whole system fits the short side of the screen, with a margin. */
 export function fitDistance(bodies: readonly OrbitBody[]): number {
-  return Math.max(...orbitLayout(bodies, 0).map(place => place.reach), INNER) * 1.08 / VIEW_TAN
+  // Keep the opening projection of the inner planets steady when an outer ring moves inward.
+  const reference = orbitLayout(bodies, 0, true)
+  const placed = orbitLayout(bodies, 0)
+  return Math.max(...reference.map(place => place.reach), ...placed.map(place => place.reach), INNER) * 1.08 / VIEW_TAN
 }
 /**
  * The default view's distance: closer than the whole system (lobby.zoom, the owner's framing of
