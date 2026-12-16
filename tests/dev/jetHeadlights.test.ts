@@ -60,6 +60,64 @@ describe('Hexring headlight studies', () => {
       }
     }
   })
+  it.each([
+    ['wing-root-ribbon', 1],
+    ['wing-root-paired', 2],
+  ] as const)('keeps %s on the inner leading edge and the outer boom opaque', (scheme, windowsPerWing) => {
+    const selection = selectionFromSearch('?vehicle=jet-headlights&design=' + scheme)
+    expect(selection.design).toBe(scheme)
+    const jet = new NextJet(SHIPPED_JET)
+    jet.showroom()
+    const meshes = jet.object.children.filter((object): object is T.Mesh => object instanceof T.Mesh)
+    const opaque = meshes.filter(mesh => mesh.name === 'jet-paint' || mesh.name === 'jet-dark')
+    const originalOpaque = opaque.map(mesh => mesh.geometry)
+    const panel = meshes.find(mesh => mesh.name === 'jet-panel')!
+    const stockPanel = panel.geometry
+    const optics = fitOptics(jet.object, scheme)
+    try {
+      opaque.forEach((mesh, i) => expect(mesh.geometry).toBe(originalOpaque[i]))
+      expect(panel.geometry).not.toBe(stockPanel)
+      const surfaceId = panel.geometry.getAttribute('surfaceId')
+      expect(surfaceId.count).toBe(panel.geometry.getAttribute('position').count)
+      const originalSurfaceId = stockPanel.getAttribute('surfaceId')
+      for (let i = 0; i < surfaceId.count; i++) {
+        // On the showroom panel, both retained and clipped vertices use the original palette slot.
+        expect(surfaceId.getX(i)).toBe(originalSurfaceId.getX(0))
+      }
+      const covers = optics.hardware.children.filter((object): object is T.Mesh => object instanceof T.Mesh && object.name === 'Flush aero glass')
+      expect(covers).toHaveLength(windowsPerWing * 2)
+      for (const cover of covers) {
+        const pos = cover.geometry.getAttribute('position')
+        expect(pos.count).toBeGreaterThan(0)
+        const side = Math.sign(pos.getX(0))
+        for (let i = 0; i < pos.count; i++) {
+          const span = pos.getX(i) * side
+          const leading = span * 0.2 - 0.5
+          expect(span).toBeGreaterThan(0.7)
+          expect(span).toBeLessThan(1.22)
+          expect(pos.getZ(i)).toBeGreaterThanOrEqual(leading - 0.001)
+          expect(pos.getZ(i)).toBeLessThanOrEqual(leading + 0.131)
+        }
+      }
+      const ray = new T.Raycaster()
+      for (const origin of optics.origins) {
+        ray.set(new T.Vector3(origin.x, origin.y, -8), new T.Vector3(0, 0, 1))
+        expect(ray.intersectObjects(covers, false)[0]?.point.z).toBeCloseTo(origin.z, 5)
+      }
+      if (windowsPerWing === 2) {
+        const wing = bays[scheme]
+        for (const side of [-1, 1]) {
+          ray.set(new T.Vector3(side * wing.x, wing.y, -8), new T.Vector3(0, 0, 1))
+          expect(ray.intersectObjects(covers, false)).toHaveLength(0)
+          expect(ray.intersectObject(panel, false)[0]?.point.z).toBeCloseTo(wing.x * 0.2 - 0.5, 5)
+        }
+      }
+    } finally {
+      optics.dispose()
+      jet.dispose()
+    }
+  })
+
   for (const scheme of Object.keys(bays) as Exclude<Scheme, 'stock'>[]) {
     it(scheme + ' opens the skin, retains its profile and leaves the view from the seat clear', () => {
       const jet = new NextJet(SHIPPED_JET)

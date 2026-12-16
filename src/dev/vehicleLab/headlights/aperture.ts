@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { isSharedGeometry } from '../../../vehicles/skins/mergeStatic'
 
 /** An opening as seen looking along the aircraft's longitudinal axis.
  * The slope follows the host chine, the exponent rounds the corners. */
@@ -10,6 +11,8 @@ export interface Aperture {
   slope: number
   exponent: number
   back: number
+  /** Aft cut plane slope along the span, measured from the aperture center. */
+  backSweep?: number
   recess: number
 }
 
@@ -23,6 +26,7 @@ interface Vertex {
   p: T.Vector3
   n: T.Vector3
   uv: T.Vector2
+  surfaceId: number
 }
 type Face = [T.Vector3, T.Vector3, T.Vector3]
 
@@ -37,7 +41,8 @@ export function cutBay(host: T.Mesh[], a: Aperture, side: number) {
       ny = side * (p.x - q.x)
     return (v: T.Vector3) => nx * (v.x - p.x) + ny * (v.y - p.y)
   })
-  planes.unshift((p) => p.z - a.back)
+  const aft = (x: number, z: number) => z - a.back - (a.backSweep ?? 0) * (side * x - a.x)
+  planes.unshift(p => aft(p.x, p.z))
   const faces: Face[] = [],
     glassPos: number[] = [],
     glassNorm: number[] = []
@@ -47,7 +52,8 @@ export function cutBay(host: T.Mesh[], a: Aperture, side: number) {
     const g = mesh.geometry,
       pos = g.getAttribute('position'),
       norm = g.getAttribute('normal'),
-      uv = g.getAttribute('uv')
+      uv = g.getAttribute('uv'),
+      surfaceId = g.getAttribute('surfaceId')
     const src = g.index?.array ?? Array.from({ length: pos.count }, (_, i) => i)
     const retained: number[] = [],
       extra: Vertex[] = []
@@ -59,7 +65,7 @@ export function cutBay(host: T.Mesh[], a: Aperture, side: number) {
         ids.every((j) => pos.getX(j) > centreX + a.width) ||
         ids.every((j) => pos.getY(j) < a.y - halfY) ||
         ids.every((j) => pos.getY(j) > a.y + halfY) ||
-        ids.every((j) => pos.getZ(j) > a.back)
+        ids.every((j) => aft(pos.getX(j), pos.getZ(j)) > 0)
       ) {
         retained.push(...ids)
         continue
@@ -68,6 +74,7 @@ export function cutBay(host: T.Mesh[], a: Aperture, side: number) {
         p: pt(j),
         n: new T.Vector3().fromBufferAttribute(norm, j),
         uv: new T.Vector2(uv.getX(j), uv.getY(j)),
+        surfaceId: surfaceId?.getX(j) ?? 0,
       }))
       const fragments: Vertex[][] = []
       for (const plane of planes) {
@@ -86,6 +93,8 @@ export function cutBay(host: T.Mesh[], a: Aperture, side: number) {
               p: prev.p.clone().lerp(cur.p, k),
               n: prev.n.clone().lerp(cur.n, k),
               uv: prev.uv.clone().lerp(cur.uv, k),
+              // A palette slot is a discrete material identity.
+              surfaceId: k < 0.5 ? prev.surfaceId : cur.surfaceId,
             }
             keep.push(v)
             outside.push(v)
@@ -142,9 +151,10 @@ export function cutBay(host: T.Mesh[], a: Aperture, side: number) {
         extra.flatMap((v) => v.uv.toArray()),
       ),
     )
+    if (surfaceId) cut.setAttribute('surfaceId', extend(surfaceId, extra.map(v => v.surfaceId)))
     cut.setIndex(retained)
     mesh.geometry = cut
-    g.dispose()
+    if (!isSharedGeometry(g)) g.dispose()
   }
   const glass = new T.BufferGeometry()
   glass.setAttribute('position', new T.Float32BufferAttribute(glassPos, 3))
