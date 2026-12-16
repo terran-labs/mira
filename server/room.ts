@@ -75,7 +75,7 @@ import {
 // ids pass through with a basic type check instead.
 import { MIN_CLOSING, SHOVE_SHARE, cleanShove } from '../src/net/shove'
 import { wrapDistance } from '../shared/wrap'
-import { logError, logEvent, roomTag } from './log'
+import { logError, logEvent, roomTag, sha256Hex } from './log'
 import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parseReservedNames, stripBadgeLookalikes } from './creator'
 import { TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
@@ -193,6 +193,7 @@ export interface RoomSnapshot {
 interface Player {
   /** The anonymous id the client sent (server/banish.ts identifies a banished person by it). */
   aid?: string
+  populationKey?: string
   /** The player's own choice to show their region and country (PlayerInfo.country, region). */
   shareLocation?: boolean
   /** Explicit local driving state, independent of hidden-tab heartbeats. */
@@ -525,12 +526,27 @@ export class Room {
    * A player who has not sent a state yet, or an older client that never flags a pause,
    * counts as active. A paused player keeps their seat: the cap counts `players.size`.
    */
-  presence() {
+  presence(includePopulation = false) {
     const value = (id: string) => this.values.get(id) ?? this.paramDefault(id)
     let active = 0
-    for (const p of this.players.values()) if (!p.heldUntil && !this.isPaused(p)) active++
+    const populationKeys = includePopulation ? new Set<string>() : undefined
+    for (const p of this.players.values()) {
+      if (p.heldUntil || this.isPaused(p)) continue
+      active++
+      if (populationKeys && !p.info.bot) {
+        if (!p.populationKey) {
+          const aid = p.aid ?? p.session?.facts.aid
+          const session = p.session
+            ? `${this.name}:${p.info.id}:${p.session.start}`
+            : `${this.name}:${p.info.id}:${p.joinedAt}`
+          p.populationKey = sha256Hex(aid ? `lobby-browser:${aid}` : `lobby-session:${session}`)
+        }
+        populationKeys.add(p.populationKey)
+      }
+    }
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
-      recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null }
+      recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
+      ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}) }
   }
 
   get playerCount(): number {
@@ -1195,6 +1211,7 @@ export class Room {
     const role = this.roleFor(msg.creator)
     if (held) {
       const [key, player] = held
+      if (aid && !player.populationKey) player.populationKey = sha256Hex(`lobby-browser:${aid}`)
       this.pending.delete(peer)
       this.voice.leave(player)
       this.rekey(key, peer, player)

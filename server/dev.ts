@@ -14,8 +14,9 @@ import { CLOCK_MS, type Peer, Room } from './room'
 import { roomName } from './util'
 import { logError, logEvent } from './log'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
-import { isPublicBase, RoomRegistry } from './registry'
+import { isPublicBase, PRESENCE_TTL_MS, RoomRegistry } from './registry'
 import { PresenceReporter } from './presenceReporter'
+import { LobbyPopulation } from './lobbyPopulation'
 
 const port = Number(process.env.PORT ?? 8787)
 const channel: Channel = process.env.MIRA_CHANNEL === 'beta' ? 'beta' : 'production'
@@ -24,14 +25,19 @@ const rooms = new Map<string, Room>()
 const devVoiceConfig = voiceConfig(process.env)
 const devVoice = devVoiceConfig ? new CloudflareRealtime(devVoiceConfig) : null
 const registry = new RoomRegistry()
+const population = new LobbyPopulation(PRESENCE_TTL_MS)
 const reporters = new Map<string, PresenceReporter>()
 function report(room: Room): void {
   let reporter = reporters.get(room.name)
   if (!reporter) {
-    reporter = new PresenceReporter(async r => { registry.report(r.room, r.players, Date.now(), r.recipeId, r.active, r.held) })
+    reporter = new PresenceReporter(async r => {
+      const now = Date.now()
+      registry.report(r.room, r.players, now, r.recipeId, r.active, r.held)
+      population.report(r.room, r.populationKeys ?? [], now)
+    })
     reporters.set(room.name, reporter)
   }
-  const { seed, ...presence } = room.presence()
+  const { seed, ...presence } = room.presence(true)
   void reporter.report({ room: room.name, ...presence }, seed)
 }
 
@@ -77,7 +83,8 @@ const http = createServer((req, res) => {
   }
   if (path === '/presence') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-    res.end(JSON.stringify(registry.presence(Date.now())))
+    const now = Date.now()
+    res.end(JSON.stringify({ ...registry.presence(now), population: population.snapshot(now) }))
     return
   }
   // The Worker's analytics reports (/e). A dev server records none: take them and say nothing,

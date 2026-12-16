@@ -15,13 +15,14 @@ import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, type PlayerInfo }
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
   isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER,
-  RoomRegistry, type RegistryEntry, STALE_MS,
+  PRESENCE_TTL_MS, RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
   type AnalyticsSink, cleanClientPost, dataPoint, endRows, GEO_HEADER, geoFromHeader, geoHeader, geoOf,
   POST_MAX_BYTES, postKey, PostLimiter, PRESENCE_SNAPSHOT_MS, readCapped, ROOM_ROWS_PER_MINUTE, RowBudget, type SessionRecord,
 } from './analytics'
 import { PresenceReporter } from './presenceReporter'
+import { LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
 import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
@@ -29,7 +30,7 @@ import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { createReportSender, type SendEmailBinding } from './report'
 import { roomName } from './util'
 import { channelOf, type Channel } from '../shared/channel'
-import { logError, logEvent } from './log'
+import { logError, logEvent, sha256Hex } from './log'
 
 interface DurableObjectId {}
 interface DurableObjectStub {
@@ -43,6 +44,9 @@ interface Fetcher {
   fetch(req: Request): Promise<Response>
 }
 interface DurableObjectStorage {
+  sql?: PopulationSql
+  transactionSync?<T>(callback: () => T): T
+  getAlarm?(): Promise<number | null>
   get<T>(key: string): Promise<T | undefined>
   list?<T>(options: { prefix: string; start?: string; limit: number }): Promise<Map<string, T>>
   put(key: string, value: unknown): Promise<void>
@@ -56,6 +60,7 @@ interface HibernatingWebSocket extends WebSocket {
   deserializeAttachment(): unknown
 }
 interface DurableObjectState {
+  id?: DurableObjectId
   storage: DurableObjectStorage
   waitUntil(promise: Promise<unknown>): void
   acceptWebSocket(ws: WebSocket): void
@@ -676,13 +681,72 @@ export class RoomDO {
 
   /** Counting never blocks gameplay; hold the event alive until ordered delivery finishes. */
   private report(room: Room): void {
-    const { seed, ...presence } = room.presence()
+    const { seed, ...presence } = room.presence(true)
     // The channel its players connected through (launch analytics' presence rows), if known.
     this.state.waitUntil(this.reporter.report({ room: room.name, ...presence, ...(this.channel ? { channel: this.channel } : {}) }, seed))
   }
 
   /** Only on the registry instance: the counts, loaded from storage on first use. */
   private registryReady: Promise<RoomRegistry> | null = null
+  private population: LobbyPopulation | null = null
+  private populationUnavailableUntil = 0
+  private populationStoreFailed = false
+
+  private populationStore(): LobbyPopulationStore | null {
+    const { sql } = this.state.storage
+    return sql ? new LobbyPopulationStore(sql, PRESENCE_TTL_MS) : null
+  }
+
+  private async schedulePopulationExpiry(store: LobbyPopulationStore): Promise<void> {
+    const storage = this.state.storage
+    const scheduled = await storage.getAlarm?.()
+    const next = store.nextExpiry()
+    if (next === null) return
+    if (scheduled == null || next < scheduled) await storage.setAlarm(Math.max(Date.now() + 1000, next))
+  }
+
+  private async recordPopulation(room: string, active: number, keys: unknown, now: number): Promise<void> {
+    if (!Array.isArray(keys) || keys.length > MAX_ROOM_PLAYERS || keys.length > active
+      || (active > 0 && keys.length === 0)
+      || !keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key))) {
+      // A legacy or incomplete room report cannot confirm a global zero.
+      this.populationUnavailableUntil = now + PRESENCE_TTL_MS
+      return
+    }
+    const storage = this.state.storage
+    const store = this.populationStore()
+    if (!store || !storage.transactionSync) return
+    const roomKey = sha256Hex(`lobby-room:${room}`)
+    try {
+      if (!this.population) {
+        if (!store.exists()) storage.transactionSync(() => store.create())
+        this.population = store.load(now)
+      }
+      storage.transactionSync(() => store.report(roomKey, keys, now))
+      this.population.report(roomKey, keys, now)
+      await this.schedulePopulationExpiry(store)
+      this.populationStoreFailed = false
+    } catch {
+      // Keep seat assignment and room presence available if population storage is unhealthy.
+      this.population = null
+      this.populationStoreFailed = true
+      logEvent('error', { where: 'lobby_population_store' })
+    }
+  }
+
+  private populationSnapshot(now: number) {
+    if (this.populationStoreFailed || now < this.populationUnavailableUntil) return undefined
+    if (!this.population) {
+      try {
+        const store = this.populationStore()
+        if (!store?.exists()) return undefined
+        this.population = store.load(now)
+      } catch {
+        return undefined
+      }
+    }
+    return this.population.snapshot(now)
+  }
   /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
   private overflowReady: Promise<boolean> | null = null
   /** Legacy snapshot entries need a tombstone until the old value expires. */
@@ -815,17 +879,21 @@ export class RoomDO {
       return new Response(JSON.stringify({ on: await this.overflowReady }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
     }
     if (path === '/report' && req.method === 'POST') {
-      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown } | null
+      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown; populationKeys?: unknown } | null
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
         const now = Date.now()
         const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held)
         this.noteChannel(body.room, body.players, body.channel)
         this.presenceSnapshot(registry)
         if (durability === 'save') await this.saveOccupancy(body.room, registry.entry(body.room), now)
+        await this.recordPopulation(body.room, typeof body.active === 'number' ? body.active : body.players, body.populationKeys, Date.now())
       }
       return new Response(null, { status: 204 })
     }
-    return new Response(JSON.stringify(path === '/presence' ? registry.presence(Date.now()) : registry.totals(Date.now())), {
+    const now = Date.now()
+    return new Response(JSON.stringify(path === '/presence'
+      ? { ...registry.presence(now), population: this.populationSnapshot(now) }
+      : registry.totals(now)), {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })
   }
@@ -987,6 +1055,15 @@ export class RoomDO {
    */
   async alarm(): Promise<void> {
     try {
+      if (this.state.id && this.state.id.toString() === this.env.ROOMS.idFromName(REGISTRY_ID).toString()) {
+        const store = this.populationStore()
+        if (store?.exists()) {
+          store.expireBatch(Date.now())
+          const next = store.nextExpiry()
+          if (next !== null) await this.state.storage.setAlarm(Math.max(Date.now() + 1000, next))
+        }
+        return
+      }
       await this.runAlarm()
     } catch (error) {
       // Logged, then thrown on so the runtime retries the alarm as before.

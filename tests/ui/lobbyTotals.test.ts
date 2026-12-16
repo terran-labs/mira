@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { lobbyTotalsText } from '../../src/ui/galaxy/LobbyTotals'
+import { lobbyPopulation, PRESENCE_TTL, readPresence } from '../../src/ui/galaxy/presence'
 
 describe('lobby totals footer', () => {
   const format = new Intl.NumberFormat('en-US')
@@ -15,5 +16,14 @@ describe('lobby totals footer', () => {
       today: '12,345 players today',
     })
     expect(lobbyTotalsText({ online: 0, today: 1 }, format).today).toBe('1 player today')
+  })
+
+  it('shows a live zero and drops the same data when its presence snapshot expires', () => {
+    const at = 100_000
+    const response = { version: 1, generatedAt: at, ttlMs: PRESENCE_TTL, byRecipe: [] }
+    expect(lobbyPopulation(readPresence(response), at)).toBeNull()
+    const snapshot = readPresence({ ...response, population: { online: 0, today: 0 } })
+    expect(lobbyPopulation(snapshot, at + PRESENCE_TTL - 1)).toEqual({ online: 0, today: 0 })
+    expect(lobbyPopulation(snapshot, at + PRESENCE_TTL)).toBeNull()
   })
 })
