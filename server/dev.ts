@@ -5,7 +5,8 @@
  *   PORT=8787 npm run server
  *   MIRA_CHANNEL=beta npm run server  // use beta world defaults in local rooms
  */
-import { maxClientFrameBytes } from '../shared/protocol'
+import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, maxClientFrameBytes } from '../shared/protocol'
+import { exactPublicBase, exactPublicRoom } from '../shared/publicRooms'
 import type { Channel } from '../shared/channel'
 import { createServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -13,7 +14,7 @@ import { CLOCK_MS, type Peer, Room } from './room'
 import { roomName } from './util'
 import { logError, logEvent } from './log'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
-import { RoomRegistry } from './registry'
+import { isPublicBase, RoomRegistry } from './registry'
 import { PresenceReporter } from './presenceReporter'
 
 const port = Number(process.env.PORT ?? 8787)
@@ -64,8 +65,15 @@ function stopClock(room: Room, reason: string): void {
 
 const http = createServer((req, res) => {
   const path = (req.url ?? '').split('?')[0]
-  if (path === '/presence' || path === '/status') {
+  if (path === '/presence' || path === '/status' || path === '/public-rooms') {
     if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end('GET only'); return }
+  }
+  if (path === '/public-rooms') {
+    const directory = registry.publicDirectory(new URL(req.url ?? '/', 'http://localhost').searchParams, Date.now(), MAX_ROOM_PLAYERS)
+    if (!directory) { res.writeHead(400); res.end('invalid public room query'); return }
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(directory))
+    return
   }
   if (path === '/presence') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -106,10 +114,28 @@ http.on('upgrade', (req, socket, head) => {
     socket.destroy()
     return
   }
-  wss.handleUpgrade(req, socket, head, (ws) => attach(ws, roomName(url.searchParams.get('room'))))
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const asked = url.searchParams.get('room') ?? ''
+    const base = exactPublicBase(asked)
+    if (base) {
+      const exact = exactPublicRoom(asked)
+      if (!exact || (exact !== base && !registry.publicInUse(exact, Date.now()))) {
+        ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        return
+      }
+      attach(ws, exact, exact !== base)
+      return
+    }
+    const name = roomName(asked)
+    const chosen = process.env.PUBLIC_OVERFLOW === 'runtime' && isPublicBase(name) && url.searchParams.get('assign') === '1'
+      ? registry.assign({ base: name, cap: MAX_ROOM_PLAYERS, prefer: url.searchParams.get('prefer'), full: url.searchParams.get('full') }, Date.now())
+      : name
+    if (chosen === null) ws.close(CLOSE_BUSY, 'busy')
+    else attach(ws, chosen)
+  })
 })
 
-function attach(ws: WebSocket, name: string): void {
+function attach(ws: WebSocket, name: string, requireOccupied = false): void {
   let room = rooms.get(name)
   if (!room) {
     room = new Room(name, {
@@ -136,7 +162,7 @@ function attach(ws: WebSocket, name: string): void {
         const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data)
         r.receive(peer, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
       } else {
-        r.receive(peer, data.toString())
+        r.receive(peer, data.toString(), requireOccupied)
       }
       report(r)
       keepClock(r)

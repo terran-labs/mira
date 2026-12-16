@@ -1,9 +1,12 @@
+import { exactPublicBase } from './publicRooms'
+
 const PUBLIC_RECIPE_RE = /^public-([a-z0-9]+)$/
 
 /** The recipe of a public room's internal name, or null. */
 export function publicRecipeOf(room: string | null | undefined): string | null {
   if (!room) return null
-  const m = PUBLIC_RECIPE_RE.exec(room.trim().toLowerCase())
+  const address = room.trim().toLowerCase()
+  const m = PUBLIC_RECIPE_RE.exec(exactPublicBase(address) ?? address)
   return m ? m[1] : null
 }
 

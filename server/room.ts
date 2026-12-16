@@ -48,7 +48,7 @@ import {
   MODE_TAG,
   MAX_NAME_LENGTH,
   RENAME_INTERVAL_MS,
-  MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
+  CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
   PROTOCOL_VERSION,
   STATE_BYTES,
   type WireState,
@@ -561,7 +561,7 @@ export class Room {
     this.pending.set(peer, this.now())
   }
 
-  receive(peer: Peer, data: string | ArrayBuffer | Uint8Array): void {
+  receive(peer: Peer, data: string | ArrayBuffer | Uint8Array, requireOccupied = false): void {
     // Before the tick, which closes connections that have gone silent: this one just spoke.
     const heard = this.players.get(peer)
     if (heard) heard.lastHeardAt = this.now()
@@ -589,7 +589,7 @@ export class Room {
     }
     const player = this.players.get(peer)
     if (!player) {
-      if (msg.type === 'hello' && isPending) this.onHello(peer, msg)
+      if (msg.type === 'hello' && isPending) this.onHello(peer, msg, requireOccupied)
       else if (isPending) {
         this.pending.delete(peer)
         peer.close(4002, 'expected hello')
@@ -1171,7 +1171,7 @@ export class Room {
   // Messages
   // -------------------------------------------------------------------------------------
 
-  private onHello(peer: Peer, msg: Extract<ClientMessage, { type: 'hello' }>): void {
+  private onHello(peer: Peer, msg: Extract<ClientMessage, { type: 'hello' }>, requireOccupied: boolean): void {
     if (msg.v !== PROTOCOL_VERSION) {
       this.sendTo(peer, { type: 'error', message: `protocol ${msg.v} not supported, server speaks ${PROTOCOL_VERSION}` })
       peer.close(4000, 'protocol')
@@ -1229,6 +1229,11 @@ export class Room {
       player.stateCount = player.jsonCount = 0
       this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
       this.persist()
+      return
+    }
+    if (requireOccupied && this.players.size === this.heldCount) {
+      this.pending.delete(peer)
+      peer.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
       return
     }
     if (this.players.size >= this.maxPlayers) {

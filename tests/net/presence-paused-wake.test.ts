@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ATTACHMENT_PAUSE_MS, PAUSE_PERSIST_MS, Room, type Peer, type RoomSnapshot } from '../../server/room'
 import { RoomDO } from '../../server/worker'
 import { ACTIVE_REPORT_MS, PresenceReporter } from '../../server/presenceReporter'
-import { ACTIVE_SAVE_MS } from '../../server/registry'
+import { PRESENCE_REFRESH_MS } from '../../server/registry'
 import { encodeState, PROTOCOL_VERSION } from '../../shared/protocol'
 import { emptyInputLike } from './helpers'
 
@@ -158,7 +158,7 @@ describe('the shared registry is bounded too', () => {
     const registryState = {
       storage: {
         get: async (k: string) => store.get(k),
-        put: async (k: string, v: unknown) => { if (k === 'counts') puts++; store.set(k, structuredClone(v)) },
+        put: async (k: string, v: unknown) => { if (k.startsWith('occupancy:')) puts++; store.set(k, structuredClone(v)) },
         deleteAll: async () => {}, setAlarm: async () => {},
       },
       waitUntil: () => {}, acceptWebSocket: () => {}, getWebSockets: () => [],
@@ -182,9 +182,9 @@ describe('the shared registry is bounded too', () => {
       r.receive(a, state(i % 2 === 0))
       await send()
     }
-    // Reports: at most one per ACTIVE_REPORT_MS. Stored counts: at most one per ACTIVE_SAVE_MS.
+    // Pause churn does not write faster than the ordinary presence refresh.
     expect(delivered).toBeLessThanOrEqual(60_000 / ACTIVE_REPORT_MS + 1)
-    expect(puts).toBeLessThanOrEqual(60_000 / ACTIVE_SAVE_MS + 1)
+    expect(puts).toBeLessThanOrEqual(60_000 / PRESENCE_REFRESH_MS + 1)
     // A change in who is connected is still reported and stored at once.
     const b = peer()
     clock += 5; r.connect(b); r.receive(b, hello('B'))

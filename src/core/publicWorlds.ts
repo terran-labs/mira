@@ -16,8 +16,9 @@
  * Older frozen clients still join "lobby" and never meet these rooms, nor do these clients ever
  * join "lobby".
  */
-import { isDefaultRoom } from './roomAddress'
+import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
+import { exactPublicBase } from '../../shared/publicRooms'
 
 export const PUBLIC_PREFIX = 'public-'
 
@@ -47,6 +48,9 @@ export function namesItsOwnWorld(query: URLSearchParams, currentSeed: number): b
 }
 
 export function joinRoom(asked: string, currentRecipe: string): { room: string; recipe: string | null } {
+  const address = canonicalRoom(asked)
+  const exactBase = exactPublicBase(address)
+  if (exactBase) return { room: address, recipe: publicRecipeOf(exactBase) }
   if (!isDefaultRoom(asked)) return { room: asked, recipe: null }
   const recipe = publicRecipeOf(asked) ?? currentRecipe
   return { room: publicRoomFor(recipe), recipe }

@@ -1,6 +1,12 @@
 import { cleanRecipeId, type RecipeId } from '../shared/recipes'
+import { publicPlanetIdentity } from '../shared/publicPlanetNames'
 import type { PresenceSnapshot } from '../shared/presence'
 import { REJOIN_GRACE } from '../src/modes/params'
+import {
+  MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS, publicRoomId, publicSlot,
+  type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
+} from '../shared/publicRooms'
+export { MAX_PUBLIC_ROOMS } from '../shared/publicRooms'
 /**
  * How many people are playing, across every room: the answer /status gives, so a release is
  * not deployed under anyone (a deploy resets occupied rooms; see docs/CUTOVER.md).
@@ -25,18 +31,11 @@ export const REFRESH_MS = 2 * 60_000
 
 export const PRESENCE_REFRESH_MS = 30_000
 /**
- * A report that changed only a room's active count is saved to storage at most once per this
- * long for the whole registry, ms: the counts in memory are current at once, and /status, the
- * reason the counts are stored, never reads `active`. With reports of active-only changes
- * bounded per room (server/presenceReporter.ts ACTIVE_REPORT_MS), pausing and resuming
- * anywhere costs the shared registry at most two storage writes a minute. Cost: after an
- * eviction, a planet's active count may be up to this old until its rooms report again.
- * Known limit, accepted: if a pause is acknowledged as 'later', the paused page then freezes
- * (sending nothing more) and the registry is evicted before this save, the reloaded counts
- * show that player as active until the room's silent socket closes (SILENT_MS, 3 min).
+ * A report that changed only a room's active count updates memory immediately.
+ * The count is persisted on the next regular occupancy report, normally after 30 seconds
+ * of traffic. After eviction, active counts may lag until a room reports again.
  */
-export const ACTIVE_SAVE_MS = 30_000
-/** What a report means for the stored counts: write now, write within ACTIVE_SAVE_MS, nothing. */
+/** What a report means for the stored counts: write now, defer to refresh, or nothing. */
 export type Durability = 'save' | 'later' | 'none'
 export const PRESENCE_TTL_MS = 90_000
 export interface RegistryEntry {
@@ -59,11 +58,13 @@ export interface Totals {
 export class RoomRegistry {
   /** Room name to its last reported count and when (ms). */
   private readonly entries = new Map<string, RegistryEntry>()
+  private readonly publicEntries = new Map<RecipeId, Map<number, RegistryEntry>>()
+  private directory: PublicRoomSummary | null = null
 
   constructor(saved?: Record<string, RegistryEntry>) {
     for (const [room, e] of Object.entries(saved ?? {})) {
       if (e && Number.isInteger(e.players) && e.players >= 0 && Number.isFinite(e.at) && e.players + cleanHeld(e.held) > 0) {
-        this.entries.set(room, {
+        this.setEntry(room, {
           players: e.players,
           at: e.at,
           recipeId: cleanRecipeId(e.recipeId),
@@ -72,6 +73,21 @@ export class RoomRegistry {
         })
       }
     }
+  }
+
+  private setEntry(room: string, entry: RegistryEntry | null): void {
+    if (entry) this.entries.set(room, entry)
+    else this.entries.delete(room)
+    const [base, suffix] = room.split('#', 2)
+    if (!base.startsWith('public-')) return
+    const recipe = cleanRecipeId(base.slice(7))
+    const slot = suffix === undefined ? 1 : publicSlot(suffix)
+    if (!recipe || !slot || publicRoomId(base, slot) !== room) return
+    let rooms = this.publicEntries.get(recipe)
+    if (entry) {
+      if (!rooms) this.publicEntries.set(recipe, rooms = new Map())
+      rooms.set(slot, entry)
+    } else rooms?.delete(slot)
   }
 
   /**
@@ -85,7 +101,8 @@ export class RoomRegistry {
     if (typeof room !== 'string' || !room || room.length > 128) return 'none'
     const h = cleanHeld(held)
     if (!Number.isInteger(players) || players < 0 || players + h <= 0) {
-      const deleted = this.entries.delete(room)
+      const deleted = this.entries.has(room)
+      this.setEntry(room, null)
       this.seats?.reported(room, Infinity, 0)
       return deleted ? 'save' : 'none'
     }
@@ -98,9 +115,9 @@ export class RoomRegistry {
       ...activeOf(active, n),
       ...(h ? { held: h } : {}),
     }
-    this.entries.set(room, next)
+    this.setEntry(room, next)
     this.seats?.reported(room, before ? before.players + (before.held ?? 0) : 0, next.players + h)
-    // Only the active count moved: nothing /status or overflow seating depends on. See ACTIVE_SAVE_MS.
+    // Only the active count moved. Status and overflow seating depend on occupancy.
     const activeOnly = before !== undefined && before.players === next.players && (before.held ?? 0) === h &&
       before.recipeId === next.recipeId && before.active !== next.active && now - before.at < REFRESH_MS
     return activeOnly ? 'later' : 'save'
@@ -110,7 +127,7 @@ export class RoomRegistry {
   private seats: PublicSeats | null = null
 
   /** Pick the public room a new arrival should join: see PublicSeats.assign. */
-  assign(request: AssignRequest, now: number): string {
+  assign(request: AssignRequest, now: number): string | null {
     this.seats ??= new PublicSeats()
     return this.seats.assign(request, now, (room) => this.fresh(room, now))
   }
@@ -135,7 +152,7 @@ export class RoomRegistry {
     let players = 0
     for (const [room, e] of this.entries) {
       if (now - e.at > STALE_MS) {
-        this.entries.delete(room)
+        this.setEntry(room, null)
         continue
       }
       if (e.players <= 0) continue // Only held places: nobody is playing there.
@@ -158,6 +175,86 @@ export class RoomRegistry {
     }
     return { version: 1, generatedAt: now, ttlMs: PRESENCE_TTL_MS,
       byRecipe: [...groups.values()].sort((a, b) => (a.recipeId ?? '').localeCompare(b.recipeId ?? '')) }
+  }
+
+  private publicRow(recipeId: RecipeId, slot: number, now: number, capacity: number): PublicRoomRow | null {
+    const entry = this.publicEntries.get(recipeId)?.get(slot)
+    if (!entry || entry.players === 0 || now < entry.at || now - entry.at >= PRESENCE_TTL_MS) return null
+    const room = publicRoomId(`public-${recipeId}`, slot)
+    const held = now - entry.at < HELD_TTL_MS ? entry.held ?? 0 : 0
+    return {
+      room, recipeId, slot, players: entry.players, active: entry.active ?? entry.players, held, capacity,
+      joinable: entry.players + held + (this.seats?.pending(room, now) ?? 0) < capacity,
+    }
+  }
+
+  publicSummary(now: number, capacity: number): PublicRoomSummary {
+    if (this.directory && now - this.directory.generatedAt < PUBLIC_ROOM_TTL_MS) return this.directory
+    const byRecipe: PublicRoomSummary['byRecipe'] = []
+    for (const [recipeId, rooms] of this.publicEntries) {
+      let total = 0
+      const sample: PublicRoomRow[] = []
+      for (const slot of rooms.keys()) {
+        const row = this.publicRow(recipeId, slot, now, capacity)
+        if (!row) continue
+        total++
+        const index = sample.findIndex(existing => existing.slot > slot)
+        if (index < 0) {
+          if (sample.length < 3) sample.push(row)
+        } else {
+          sample.splice(index, 0, row)
+          if (sample.length > 3) sample.pop()
+        }
+      }
+      if (total) byRecipe.push({ recipeId, total, sample })
+    }
+    return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe }
+  }
+
+  publicDirectory(query: URLSearchParams, now: number, capacity: number): PublicRoomPage | PublicRoomSummary | null {
+    const recipe = cleanRecipeId(query.get('recipe'))
+    const afterValue = query.get('after')
+    const after = afterValue === null || afterValue === '0' ? 0 : publicSlot(afterValue)
+    const slot = publicSlot(query.get('slot'))
+    const search = (query.get('q') ?? '').trim().toLowerCase()
+    if ((query.has('recipe') && !recipe) || after === null || search.length > 64
+        || (query.has('slot') && (slot === null || after > 0 || search))
+        || (!recipe && (after > 0 || slot !== null || search))) return null
+    return recipe ? this.publicPage(recipe, now, capacity, after, slot, search) : this.publicSummary(now, capacity)
+  }
+
+  private publicPage(recipe: RecipeId, now: number, capacity: number, after: number, slot: number | null, search: string): PublicRoomPage {
+    let total = search ? 0 : this.publicSummary(now, capacity).byRecipe.find(row => row.recipeId === recipe)?.total ?? 0
+    const rows: PublicRoomRow[] = []
+    if (slot !== null) {
+      const row = this.publicRow(recipe, slot, now, capacity)
+      if (row) rows.push(row)
+    } else if (this.publicEntries.has(recipe)) {
+      for (let index = search ? 1 : after + 1; index <= MAX_PUBLIC_ROOMS; index++) {
+        const row = this.publicRow(recipe, index, now, capacity)
+        if (!row) continue
+        if (search) {
+          const identity = publicPlanetIdentity(recipe, index)
+          if (!identity || (!identity.name.toLowerCase().includes(search) && !identity.code.toLowerCase().includes(search))) continue
+          total++
+          if (index <= after || rows.length > PUBLIC_ROOM_PAGE_SIZE) continue
+        }
+        rows.push(row)
+        if (!search && rows.length > PUBLIC_ROOM_PAGE_SIZE) break
+      }
+    }
+    const hasMore = rows.length > PUBLIC_ROOM_PAGE_SIZE
+    if (hasMore) rows.pop()
+    return { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, total, rows, next: hasMore ? rows[rows.length - 1].slot : null }
+  }
+
+  entry(room: string): RegistryEntry | null {
+    return this.entries.get(room) ?? null
+  }
+
+  publicInUse(room: string, now: number): boolean {
+    const entry = this.fresh(room, now)
+    return !!entry && (entry.players > 0 || (entry.held ?? 0) > 0 && now - entry.at < HELD_TTL_MS)
   }
 
   /** For storage, so the counts survive the registry object being evicted. */
@@ -188,8 +285,6 @@ function cleanHeld(raw: unknown): number {
  * room object its name in PUBLIC_ROOM_HEADER, which it strips from every incoming request.
  */
 export const PUBLIC_BASE = 'lobby'
-/** Public rooms per base: base plus base#2 ... base#64, about 1,000 players. */
-export const MAX_PUBLIC_ROOMS = 64
 /** The request header in which the Worker names an assigned overflow room to its object. */
 export const PUBLIC_ROOM_HEADER = 'x-mira-public-room'
 /** A seat handed out is held for its arrival this long, ms. */
@@ -242,15 +337,15 @@ export interface AssignRequest {
 
 /** The public room names of a base, in fill order. */
 export function publicRooms(base = PUBLIC_BASE): string[] {
-  return Array.from({ length: MAX_PUBLIC_ROOMS }, (_, i) => (i === 0 ? base : `${base}#${i + 1}`))
+  return Array.from({ length: MAX_PUBLIC_ROOMS }, (_, i) => publicRoomId(base, i + 1))
 }
 
 /** True for a name assign could have handed out for `base`. */
 export function isPublicRoom(name: unknown, base = PUBLIC_BASE): name is string {
   if (typeof name !== 'string') return false
   if (name === base) return true
-  const m = name.startsWith(`${base}#`) ? /^([2-9]|[1-9][0-9])$/.exec(name.slice(base.length + 1)) : null
-  return !!m && Number(m[1]) <= MAX_PUBLIC_ROOMS
+  const slot = name.startsWith(`${base}#`) ? publicSlot(name.slice(base.length + 1)) : null
+  return slot !== null && slot > 1
 }
 
 /** True for a canonical public base room ("lobby" or "public-<recipe>"). */
@@ -267,6 +362,9 @@ export function isAnyPublicRoom(name: unknown): name is string {
 }
 
 class PublicSeats {
+  /** A full block stays full until a report arrives or its first expiry. */
+  private readonly fullBlocks = new Map<string, { cap: number; until: number[] }>()
+  private static readonly blockSize = 32
   /** Room to the times (ms) of its live reservations, oldest first. */
   private readonly reserved = new Map<string, number[]>()
   /** Rooms a client reported full, to when that stops being believed (ms). */
@@ -274,29 +372,33 @@ class PublicSeats {
 
   /** A room reported: it overrides any hint, and a rise in occupancy uses up reservations. */
   reported(room: string, before: number, after: number): void {
+    const [base, suffix] = room.split('#', 2)
+    const slot = suffix === undefined ? 1 : publicSlot(suffix)
+    const cached = slot && this.fullBlocks.get(base)
+    if (slot && cached) cached.until[Math.floor((slot - 1) / PublicSeats.blockSize)] = 0
     this.refused.delete(room)
     const r = this.reserved.get(room)
     if (!r) return
-    if (after === 0) { this.reserved.delete(room); return }
     if (after > before) r.splice(0, after - before)
     if (!r.length) this.reserved.delete(room)
   }
 
-  assign(request: AssignRequest, now: number, entry: (room: string) => RegistryEntry | null): string {
+  pending(room: string, now: number): number {
+    const r = this.reserved.get(room)
+    if (!r) return 0
+    while (r.length && now - r[0] >= RESERVE_MS) r.shift()
+    if (!r.length) this.reserved.delete(room)
+    return r.length
+  }
+
+  assign(request: AssignRequest, now: number, entry: (room: string) => RegistryEntry | null): string | null {
     const base = request.base ?? PUBLIC_BASE
     const cap = request.cap
-    const live = (room: string): number => {
-      const r = this.reserved.get(room)
-      if (!r) return 0
-      while (r.length && now - r[0] >= RESERVE_MS) r.shift()
-      if (!r.length) this.reserved.delete(room)
-      return r.length
-    }
     const reported = (room: string): number => {
       const e = entry(room)
       return e ? e.players + (now - e.at < HELD_TTL_MS ? e.held ?? 0 : 0) : 0
     }
-    const occupied = (room: string): number => reported(room) + live(room)
+    const occupied = (room: string): number => reported(room) + this.pending(room, now)
     const refused = (room: string): boolean => {
       const until = this.refused.get(room)
       if (until === undefined) return false
@@ -321,10 +423,32 @@ class PublicSeats {
     if (request.open === false) return prefer ?? base
     if (full && reported(full) >= cap - FULL_HINT_SLACK) this.refused.set(full, now + FULL_HINT_MS)
     if (prefer) return take(prefer)
-    for (const room of publicRooms(base)) {
-      if (room !== full && !refused(room) && occupied(room) < cap) return take(room)
+    let cached = this.fullBlocks.get(base)
+    if (cached?.cap !== cap) this.fullBlocks.set(base, cached = { cap, until: [] })
+    const blockSize = PublicSeats.blockSize
+    for (let first = 1; first <= MAX_PUBLIC_ROOMS; first += blockSize) {
+      const block = Math.floor((first - 1) / blockSize)
+      if ((cached.until[block] ?? 0) > now) continue
+      let until = Infinity
+      const end = Math.min(first + blockSize, MAX_PUBLIC_ROOMS + 1)
+      for (let slot = first; slot < end; slot++) {
+        const room = publicRoomId(base, slot)
+        if (!refused(room) && occupied(room) < cap) {
+          if (room !== full) return take(room)
+          until = now
+          continue
+        }
+        const report = entry(room)
+        const oldestReservation = this.reserved.get(room)?.[0]
+        if (report) {
+          until = Math.min(until, report.at + ASSIGN_TTL_MS)
+          if (report.held && now - report.at < HELD_TTL_MS) until = Math.min(until, report.at + HELD_TTL_MS)
+        }
+        if (oldestReservation !== undefined) until = Math.min(until, oldestReservation + RESERVE_MS)
+        until = Math.min(until, this.refused.get(room) ?? Infinity)
+      }
+      cached.until[block] = until
     }
-    // Every public room is full: today's behaviour, the room refuses and the client copes.
-    return base
+    return null
   }
 }
