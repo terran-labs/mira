@@ -97,3 +97,8 @@ export const hoverLowGravityDrive = defineParam<number>({
   id: 'hover.lowGravityDrive', label: 'Drive kept on light worlds', group: 'Hovercraft', scope: 'world',
   default: 0.75, min: 0, max: 1, step: 0.05,
 })
+
+export const hoverSkidFriction = defineParam({
+  id: 'hover.skidFriction', label: 'Hull side and skid friction', group: 'Hovercraft', scope: 'world',
+  default: .01, min: 0, max: .1, step: .005,
+})
