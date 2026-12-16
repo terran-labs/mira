@@ -82,6 +82,8 @@ describe('the resonant lobby envelope', () => {
     try {
       set(orbitOuterTightness, 0)
       const wide = orbitalPaths(live, false, 'lobby')
+      const wideSky = orbitalPaths(live)
+      const wideReference = orbitalPaths(live, true, 'lobby')
       const outer = wide.map((path, index) => ({ path, index })).filter(({ path }) => path.parent === undefined)
         .sort((a, b) => b.path.orbit - a.path.orbit).slice(0, 2).map(({ index }) => index)
       expect(outer.map(index => live[index].id)).toEqual(['ice', 'alpine'])
@@ -98,12 +100,13 @@ describe('the resonant lobby envelope', () => {
         expect(after.rate).toBe(before.rate)
         expect(after.turns).toBe(before.turns)
         expect(after.parent).toBe(before.parent)
-        expect(sky[i].positionAt(time)).toEqual(before.positionAt(time))
-        expect(canonical[i].positionAt(time)).toEqual(before.positionAt(time))
+        expect(sky[i].positionAt(time)).toEqual(wideSky[i].positionAt(time))
+        expect(canonical[i].positionAt(time)).toEqual(wideReference[i].positionAt(time))
         if (outer.includes(i)) {
           const e = before.path!.eccentricity
           const tightened = after.path!.eccentricity
           expect(e).toBeGreaterThan(0)
+          expect(tightened).toBeGreaterThan(0)
           expect(tightened).toBeLessThan(e)
           expect(after.orbit * (1 - tightened)).toBeGreaterThan(before.orbit * (1 - e))
           expect(after.reach).toBeLessThan(before.reach)
@@ -130,16 +133,17 @@ describe('the resonant lobby envelope', () => {
 
   it('keeps the ordinary fallback when the solver cannot fit a resonant chain', () => {
     const planets = [0.33, 0.51, 0.84, 1.18].map((size, i) => ({ ...ORDINARY_BODY, size, heat: 1 - i / 4 }))
+    set(lobbyResonantOrbits, 0)
+    const ordinary = orbitalPaths(planets, false, 'lobby')
     const solve = vi.spyOn(resonance, 'resonantTurns').mockReturnValue(null)
     set(lobbyResonantOrbits, 1)
     try {
       const fallback = orbitalPaths(planets, false, 'lobby')
-      const shared = orbitalPaths(planets)
       expect(solve).toHaveBeenCalled()
       for (const [i, place] of fallback.entries()) {
         expect(place.turns).toBeUndefined()
-        expect(place.path).toEqual(shared[i].path)
-        expect(place.positionAt(123.4)).toEqual(shared[i].positionAt(123.4))
+        expect(place.path).toEqual(ordinary[i].path)
+        expect(place.positionAt(123.4)).toEqual(ordinary[i].positionAt(123.4))
       }
     } finally {
       solve.mockRestore()
