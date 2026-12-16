@@ -226,7 +226,7 @@ try {
         await cleanInk(page, '.mira-shell .galaxy-ui', '.update-banner')
         const bannerParity = await page.evaluate(() => {
           const banner = document.querySelector('.update-banner')
-          const actions = [...banner.querySelectorAll('.update-reload, .update-whatsnew')]
+          const actions = [...banner.querySelectorAll('.update-banner-actions .liquid-glass')]
           const style = getComputedStyle(banner)
           const probe = document.createElement('div')
           probe.style.background = 'var(--interface-tint)'
@@ -242,7 +242,7 @@ try {
             tint,
           }
         })
-        assert.deepEqual(bannerParity.actionSurfaces, [null, null], 'update banner pill buttons do not claim shader glass')
+        assert.deepEqual(bannerParity.actionSurfaces, [null], 'the Reload pill does not claim shader glass')
         if (material === 'liquid') {
           assert.equal(bannerParity.bannerSurface, 'shader', 'update banner uses the Liquid shader in Liquid mode')
         } else {

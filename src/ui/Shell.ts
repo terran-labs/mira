@@ -903,9 +903,8 @@ export class Shell implements System {
     // The Welcome guide fills the About pane now; its pictures wait until the player shows it.
     const aboutPane = this.element.querySelector<HTMLElement>('.in-play-about [data-about-pane="about"]')!
     this.playWelcome = mountWelcome(aboutPane, { where: 'play' })
-    // A newer live version: a banner in the lobby, a chip in the sidebar in play. What's new
-    // opens Updates wherever the player is, and the lobby's Updates icon carries a quiet mark.
-    this.updateNotice = new UpdateNotice(() => this.showUpdates(), signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
+    // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
+    this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
     // With the galaxy, so it goes when a panel opens, play starts or the descent begins. It
     // sits just under the wordmark, and the galaxy leaves it that band (updateBand).
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)

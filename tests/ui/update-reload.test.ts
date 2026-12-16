@@ -16,18 +16,19 @@ class NoticeElement extends EventTarget {
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('offers both reload controls while release notes are unavailable', async () => {
+it('offers one lobby action and the in-play reload chip while release notes are unavailable', async () => {
   vi.stubGlobal('document', { createElement: () => new NoticeElement() })
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')))
   vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: vi.fn() })
   const reload = vi.fn()
-  const notice = new UpdateNotice(vi.fn(), new AbortController().signal, undefined, reload)
+  const notice = new UpdateNotice(new AbortController().signal, undefined, reload)
   const loading = notice.show('26.12.0501')
   expect(notice.chip.hidden).toBe(false)
   expect(notice.chip.innerHTML).toMatch(/<svg[^>]+aria-hidden="true"/)
   expect(notice.chip.innerHTML).toContain('Reload to update')
   expect(notice.chip.querySelector('.rail-update-version')?.textContent).toBe('v26.12.0501')
+  expect([...notice.banner.innerHTML.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(match => match[1])).toEqual(['Reload', '×'])
   await loading
   notice.chip.dispatchEvent(new Event('click'))
   notice.banner.querySelector('.update-reload')!.dispatchEvent(new Event('click'))
