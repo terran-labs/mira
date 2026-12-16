@@ -25,8 +25,8 @@
   font: 13px/1.4 system-ui, sans-serif;
 }
 
-.mira-logo-study :is(button, input) { font: inherit; }
-.mira-logo-study :is(button, input):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mira-logo-study :is(button, input, select) { font: inherit; }
+.mira-logo-study :is(button, input, select):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .mira-logo-study [hidden] { display: none !important; }
 .mira-logo-study .liquid-glass { min-height: 44px; padding-inline: 12px; }
 .mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { cursor: grab; }
@@ -36,18 +36,35 @@
 .mira-logo-study-panel {
   box-sizing: border-box;
   display: grid;
-  gap: 6px;
-  width: min(256px, 100cqw);
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(292px, 100cqw);
   max-height: 100cqh;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 10px 12px 12px;
 }
 
-.mira-logo-study-panel > header { display: flex; align-items: center; gap: 4px; }
-.mira-logo-study-panel h2 { margin: 0 auto 0 0; font-size: 14px; font-weight: 600; }
-.mira-logo-study-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.mira-shell .mira-logo-study-presets button.liquid-glass[aria-pressed="true"] {
+.mira-logo-study-panel > header.mira-study-header {
+  display: grid;
+  gap: 4px;
+  padding: 6px 12px 8px;
+}
+.mira-study-heading { display: flex; align-items: center; gap: 4px; }
+.mira-logo-study-panel .mira-study-heading h2 {
+  margin: 0 auto 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mira-study-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px 12px;
+}
+
+.mira-study-controls { display: grid; gap: 8px; }
+:is(.mira-logo-study-presets, .mira-study-segments, .mira-motion-resets) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.mira-shell .mira-logo-study-panel button.liquid-glass:is([aria-pressed="true"], [aria-selected="true"]) {
   background: #ead8b5;
   color: #211b14;
   text-shadow: none;
@@ -69,17 +86,51 @@
 }
 .mira-logo-study-depth output { font-variant-numeric: tabular-nums; }
 .mira-logo-study-option { min-height: 44px; cursor: pointer; }
+.mira-shell .mira-logo-study-panel .mira-motion-body-label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+}
+.mira-motion-body-label select {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 10px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  color: var(--s3-ink, #fff);
+  background: var(--floating-panel-fill, #211d27);
+  color-scheme: dark;
+}
+.mira-motion-axis {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mira-motion-axis legend { padding: 0 0 4px; font-weight: 600; }
+.mira-logo-study-panel .mira-motion-note { margin: 0; font-size: 12px; }
+.mira-motion-rate:has(input:disabled) { opacity: .65; }
 .mira-shell .mira-logo-study-panel input:focus-visible {
   outline: 2px solid var(--theme-focus-ring);
   outline-offset: 2px;
 }
 
 @media (forced-colors: active) {
-  .mira-shell .mira-logo-study-presets button.liquid-glass[aria-pressed="true"] {
+  .mira-shell .mira-logo-study-panel button.liquid-glass:is([aria-pressed="true"], [aria-selected="true"]) {
     text-decoration: underline;
   }
 }
 
 @media (max-width: 600px) {
   .mira-logo-study-area { inset-block-start: max(28dvh, calc(env(safe-area-inset-top) + 56px)); }
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  .mira-logo-study-area {
+    inset-block: max(8px, env(safe-area-inset-top)) max(62px, env(safe-area-inset-bottom));
+  }
 }
