@@ -1,4 +1,5 @@
-import { defineParam, type LobbySettingsGroup } from '../../shared/params'
+import { defineParam, params, type LobbySettingsGroup } from '../../shared/params'
+import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
 
 export const audioAtmosphericAcoustics = defineParam<boolean>({ id: 'audio.atmosphericAcoustics', label: 'Atmospheric acoustics', group: 'Audio', scope: 'client', default: true })
@@ -15,6 +16,21 @@ const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySetting
 })
 /** First in the Me card's Audio group: the one sound switch a player reaches for (moved from Players & session, 22 November 2026). */
 export const muted = defineParam({ id: 'audio.muted', label: 'Mute audio', group: 'Audio', scope: 'client', default: false })
+/**
+ * Mute survives a reload (the owner, 15 December 2026, #739: "Reloading with audio muted should
+ * leave audio muted"). It is read here, as the setting is defined and before anything can make a
+ * sound, so a muted visit starts silent with no blip; every later change is written back. Storage
+ * may be blocked: then mute lasts for the visit only.
+ */
+export const MUTED_KEY = 'mira.audio.muted'
+export function storedMuted(storage: Pick<Storage, 'getItem'> | null = localStore()): boolean {
+  try { return storage?.getItem(MUTED_KEY) === '1' } catch { return false }
+}
+export function storeMuted(on: boolean, storage: Pick<Storage, 'setItem' | 'removeItem'> | null = localStore()): void {
+  try { if (on) storage?.setItem(MUTED_KEY, '1'); else storage?.removeItem(MUTED_KEY) } catch { /* kept for this visit only */ }
+}
+if (storedMuted()) params.set(muted.def.id, true)
+params.onChange((id, value) => { if (id === muted.def.id) storeMuted(value === true) })
 /** Silences score and arrival music while keeping vehicle, world, and voice audio active. */
 export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Mute music', group: 'Audio', scope: 'client', default: false })
 export const masterVolume = mix('master', 'Master volume', 0.8)

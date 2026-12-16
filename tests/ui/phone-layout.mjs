@@ -16,6 +16,7 @@
  * joins a room, so it needs the lane room server as well as the dev server on 5187.
  */
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { waitForLobby } from './lib/lobbyReady.mjs'
 import { chromium, devices, webkit } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { thumbGrid } from './thumbGrid.mjs'
@@ -77,7 +78,7 @@ for (const view of layouts) {
     page.on('pageerror', e => report.errors.push(`${view.name} ${vehicle}: ${e.message}`))
     page.on('console', m => { if (m.type() === 'error') report.errors.push(`${view.name} ${vehicle}: ${m.text()}`) })
     await page.goto(`${base}?room=phone-${label}-${view.name}-${vehicle}&vehicle=${vehicle}`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.mira?.game?.tick > 25, null, { timeout: 120000 })
+    await waitForLobby(page)
     // No daydream: this measures the layout, and the idle autopilot taking the wheel part way
     // through moved the vehicle (and the camera) under the stick hint, by timing and load.
     await page.evaluate(() => window.mira.params.set('daydream.seconds', 0))

@@ -41,6 +41,7 @@ import { channel, type Channel } from '../core/channel'
 import { communityNav } from './communityLinks'
 import { PLACEMENTS, placementOf } from './brand/wordmarkScene'
 import { introMode } from './galaxy/opening'
+import { muted as mutedSetting } from '../audio/params'
 
 const SCENE_GROUPS = ['Sun', 'Planets', 'Orbits', 'Camera', 'Mira name', 'Opening', 'Lobby music'] as const satisfies readonly LobbySettingsGroup[]
 
@@ -95,6 +96,15 @@ export function gearPath(teeth = 8, outer = 10.5, inner = 8, hub = 3.4): string 
 export const WELCOME_ICON = 'M12 6.6C10 5.3 7 4.9 3.6 5.3V18.4C7 18 10 18.4 12 19.7C14 18.4 17 18 20.4 18.4V5.3C17 4.9 14 5.3 12 6.6ZM12 6.6V19.7'
 /** Keep Mira: an outline heart for pinning the app and joining the newsletter. */
 export const HEART_ICON = 'M12 20.3C11.6 20.3 4 15.1 4 9.2C4 6.5 6.1 4.5 8.6 4.5C10.2 4.5 11.4 5.3 12 6.5C12.6 5.3 13.8 4.5 15.4 4.5C17.9 4.5 20 6.5 20 9.2C20 15.1 12.4 20.3 12 20.3Z'
+/** Sound on: a speaker with two waves (#739). */
+export const SPEAKER_ICON = 'M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4Z M15.4 9.3C16.2 10 16.7 11 16.7 12S16.2 14 15.4 14.7 M17.9 6.9C19.4 8.2 20.3 10 20.3 12S19.4 15.8 17.9 17.1'
+/** Sound off: the same speaker with a cross where the waves were (#739). */
+export const SPEAKER_MUTED_ICON = 'M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4Z M15.6 9.6L20.4 14.4 M20.4 9.6L15.6 14.4'
+/** The mute button's icon, accessible name and pressed state for a mute setting (#739). */
+export function muteButtonState(isMuted: boolean): { icon: string; label: string; pressed: 'true' | 'false' } {
+  return isMuted ? { icon: SPEAKER_MUTED_ICON, label: 'Unmute sound', pressed: 'true' } : { icon: SPEAKER_ICON, label: 'Mute sound', pressed: 'false' }
+}
+
 /**
  * One of the lobby's three buttons: a small icon at its left edge and its word, in the game's
  * one glass button style (.liquid-glass, glass.css). Its layout is lobby-settings.css.
@@ -161,6 +171,12 @@ export class LobbySettings {
   readonly about = document.createElement('button')
   /** Keep Mira, under Welcome. The shell wires its click to the install and newsletter sheet. */
   readonly keep = document.createElement('button')
+  /**
+   * Mute, above Settings (the owner, 15 December 2026, #739): a round ghost button with a speaker,
+   * no background. It drives the one mute setting (audio.muted), which also survives a reload.
+   * Hidden, keeping its place, while Settings is open (lobby-settings.css), so nothing moves.
+   */
+  readonly mute = document.createElement('button')
   /** Holds the panel and its tooltip; attached to the page only while open. */
   private readonly host = document.createElement('div')
   private readonly inspector: Inspector
@@ -202,7 +218,24 @@ export class LobbySettings {
     this.menuPanel.id = 'lobby-menu-panel'
     this.menuPanel.className = 'lobby-menu-panel modal-card liquid-glass'
     this.menuPanel.hidden = true
-    this.dock.append(this.menu, this.menuPanel)
+    this.mute.type = 'button'; this.mute.className = 'lobby-mute'
+    this.mute.innerHTML = '<svg class="lobby-mute-icon" viewBox="0 0 24 24" aria-hidden="true"><path/></svg>'
+    const syncMute = () => {
+      const state = muteButtonState(mutedSetting.value)
+      this.mute.querySelector('path')!.setAttribute('d', state.icon)
+      this.mute.setAttribute('aria-label', state.label); this.mute.title = state.label
+      this.mute.setAttribute('aria-pressed', state.pressed)
+    }
+    syncMute()
+    this.mute.addEventListener('click', () => {
+      const next = !mutedSetting.value
+      // The click cue sounds only when sound is coming back on.
+      params.set(mutedSetting.def.id, next)
+      if (!next) options.cue?.()
+    }, { signal })
+    const unwatchMute = params.onChange(id => { if (id === mutedSetting.def.id) syncMute() })
+    signal.addEventListener('abort', unwatchMute)
+    this.dock.append(this.mute, this.menu, this.menuPanel)
 
     const nav = communityNav(this.version)
     this.versionDock.className = 'lobby-version-dock'
