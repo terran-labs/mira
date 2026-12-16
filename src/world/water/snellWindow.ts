@@ -55,7 +55,8 @@ export function snellWindowCpu(lookUp: readonly number[], normal: readonly numbe
   return (snellTransmitCpu(cosI - width, ior) + 2 * snellTransmitCpu(cosI, ior) + snellTransmitCpu(cosI + width, ior)) / 4
 }
 
-const transmit = (cosI: N, ior: N): N => {
+/** Exact transmission, emitted once per shader as its own function and called three times. */
+const transmit = Fn(([cosI, ior]: N[]) => {
   const c = cosI.clamp(0, 1)
   const sinT2 = ior.mul(ior).mul(float(1).sub(c.mul(c)))
   const cosT = sqrt(float(1).sub(sinT2).max(0))
@@ -64,7 +65,7 @@ const transmit = (cosI: N, ior: N): N => {
   const t = float(1).sub(rs.mul(rs).add(rp.mul(rp)).mul(0.5)).max(0)
   // Nothing gets out beyond the critical angle.
   return t.mul(select(sinT2.lessThan(1), float(1), float(0)))
-}
+}).setLayout({ name: 'snellTransmit', type: 'float', inputs: [{ name: 'cosI', type: 'float' }, { name: 'ior', type: 'float' }] })
 
 /**
  * The underside's window and its colour, from the camera's upward ray `lookUp` (unit) and the
@@ -105,3 +106,9 @@ export function snellUniforms(): { ior: N; minWidth: N; sunGlint: N } {
   const sunGlint = uniform(waterUnderSunGlint.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderSunGlint.value)
   return { ior, minWidth, sunGlint }
 }
+
+/** `snellUnderside` with its arguments typed loosely: vectors and scalars as TSL nodes (#734). */
+export const snellUndersideNode = (
+  lookUp: N, normal: N, slopeVariance: N, ior: N, minWidth: N,
+  shallowCol: N, deepCol: N, dayLight: N, sunDir: N, sunGlint: N,
+): N => (snellUnderside as unknown as (...a: N[]) => N)(lookUp, normal, slopeVariance, ior, minWidth, shallowCol, deepCol, dayLight, sunDir, sunGlint)

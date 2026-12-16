@@ -50,7 +50,7 @@ import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from 
 import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
-import { snellUnderside, snellUniforms } from './snellWindow'
+import { snellUndersideNode, snellUniforms } from './snellWindow'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
@@ -1619,7 +1619,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       // Snell's window from each point's own wave normal, exact Fresnel, filtered by the slope
       // variance under the pixel (snellWindow.ts, #734). The same function draws the phone's sea.
       const lookUp = toCam.negate().mul(invDist).toVar()
-      out.assign(snellUnderside(lookUp, upNormal, lost, snell.ior, snell.minWidth,
+      out.assign(snellUndersideNode(lookUp, upNormal, lost, snell.ior, snell.minWidth,
         shallowColour, deepColour, liquidDaylightNode, sunDir, snell.sunGlint))
     })
     return out

@@ -31,7 +31,7 @@ import { clipmapNodes } from './clipmap'
 import { bentGrazing } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
-import { snellUnderside, snellUniforms } from './snellWindow'
+import { snellUndersideNode, snellUniforms } from './snellWindow'
 import { waterSurfaceMaterials } from './underwater'
 import { mediumHere, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -752,7 +752,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       })
       // Snell's window from the local wave normal, exact Fresnel, filtered by slope variance: the
       // same function as the desktop sea (snellWindow.ts, #734).
-      const under = snellUnderside(viewDir.negate(), underNormal, lost, snell.ior, snell.minWidth,
+      const under = snellUndersideNode(viewDir.negate(), underNormal, lost, snell.ior, snell.minWidth,
         shallowColour, deepColour, liquidDaylightNode, sunDir, snell.sunGlint).toVar()
       out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
     })
