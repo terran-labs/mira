@@ -92,12 +92,14 @@ export function captionBlocked(box: ScreenBox, blockers: readonly ScreenBox[], m
 export function dockButtonBounds(buttons: readonly ScreenBox[]): ScreenBox | undefined {
   let bounds: ScreenBox | undefined
   for (const button of buttons) {
-    if (button.right <= button.left || button.bottom <= button.top) continue
-    if (!bounds) { bounds = { ...button }; continue }
-    bounds.left = Math.min(bounds.left, button.left)
-    bounds.top = Math.min(bounds.top, button.top)
-    bounds.right = Math.max(bounds.right, button.right)
-    bounds.bottom = Math.max(bounds.bottom, button.bottom)
+    const { left, top, right, bottom } = button
+    if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) continue
+    // DOMRect edges are inherited accessors. A spread loses them and poisons projection.
+    if (!bounds) { bounds = { left, top, right, bottom }; continue }
+    bounds.left = Math.min(bounds.left, left)
+    bounds.top = Math.min(bounds.top, top)
+    bounds.right = Math.max(bounds.right, right)
+    bounds.bottom = Math.max(bounds.bottom, bottom)
   }
   return bounds
 }
