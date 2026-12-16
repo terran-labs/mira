@@ -3,6 +3,7 @@ import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE
 import { planetCardById } from '../../world/planetFacts'
 import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
+import { FACT_ICONS } from './PlanetTooltip'
 import { activePlayersLabel } from './presence'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
@@ -34,6 +35,9 @@ export class BiomeBanner {
   private readonly title: HTMLElement
   private readonly facts: HTMLElement
   private readonly story: HTMLElement
+  private readonly scanSurface: HTMLElement
+  private scan?: Animation
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly worldsTitle: HTMLElement
   private readonly newWorld: HTMLButtonElement
   private readonly suggestion: HTMLElement
@@ -74,6 +78,7 @@ export class BiomeBanner {
     banner.hidden = true
     banner.setAttribute('aria-labelledby', 'biome-banner-title')
     banner.innerHTML = `<button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
+      <span class="biome-banner-scan" aria-hidden="true"></span>
       <section class="biome-banner-facts">
         <h2 id="biome-banner-title"></h2>
         <dl></dl>
@@ -92,6 +97,7 @@ export class BiomeBanner {
           <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>Dismiss</button>
         </div>
       </section>`
+    this.scanSurface = banner.querySelector('.biome-banner-scan')!
     this.title = banner.querySelector('#biome-banner-title')!
     this.facts = banner.querySelector('dl')!
     this.story = banner.querySelector('.biome-banner-facts p')!
@@ -179,20 +185,33 @@ export class BiomeBanner {
     const card = planetCardById(recipe)
     this.title.textContent = card?.name ?? recipe
     this.story.textContent = card?.history ?? ''
+    if (card) {
+      const [land, sea] = card.swatch
+      this.element.style.setProperty('--biome-land', `#${land.toString(16).padStart(6, '0')}`)
+      this.element.style.setProperty('--biome-sea', `#${sea.toString(16).padStart(6, '0')}`)
+    }
     this.facts.replaceChildren()
-    for (const key of ['gravity', 'day'] as const) {
-      const fact = card?.facts.find(fact => fact.key === key)
-      if (!fact) continue
+    for (const fact of card?.facts ?? []) {
       const item = document.createElement('div')
-      const label = document.createElement('dt'), value = document.createElement('dd')
+      item.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${FACT_ICONS[fact.key]}"/></svg><dt></dt><dd><span></span><small></small></dd>`
+      const label = item.querySelector('dt')!, value = item.querySelector('dd span')!
       label.textContent = fact.label
-      value.textContent = key === 'gravity'
+      value.textContent = fact.key === 'gravity'
         ? fact.value.split(' · ').map(measurement => measurement.replaceAll(' ', '\u00a0')).join('\u00a0· ')
         : fact.value
-      item.append(label, value)
+      item.querySelector('small')!.textContent = fact.detail
       this.facts.append(item)
     }
     this.element.hidden = false
+    this.element.scrollTop = 0
+    this.facts.parentElement!.scrollTop = 0
+    this.scan?.cancel()
+    this.scan = this.reducedMotion.matches ? undefined : this.scanSurface.animate([
+      { clipPath: 'inset(0 0 100% 0)', opacity: 0 },
+      { clipPath: 'inset(0 0 77% 0)', opacity: 0.8, offset: 0.18 },
+      { clipPath: 'inset(78% 0 0 0)', opacity: 0.7, offset: 0.8 },
+      { clipPath: 'inset(100% 0 0 0)', opacity: 0 },
+    ], { duration: 430, easing: 'ease-out' })
     this.newWorld.focus({ preventScroll: true })
     void this.load(null)
   }
@@ -216,6 +235,8 @@ export class BiomeBanner {
     if (!this.open) return
     const opener = this.opener
     this.element.hidden = true
+    this.scan?.cancel()
+    this.scan = undefined
     this.recipe = undefined
     this.opener = undefined
     this.resetDirectory()

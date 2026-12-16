@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
   PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
@@ -14,6 +15,35 @@ function row(slot: number, patch: Partial<RankedPublicRoom> = {}): RankedPublicR
 
 describe('biome banner directory', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('scans on opening and biome changes, while keeping refreshes and reduced motion quiet', () => {
+    const scan = { cancel: vi.fn() }
+    const animate = vi.fn(() => scan)
+    const focus = vi.fn()
+    const reducedMotion = { matches: false }
+    const read = () => ({ textContent: '' })
+    vi.stubGlobal('document', { createElement: () => ({ querySelector: read }) })
+    const facts = { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }
+    const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
+      element: { hidden: true, style: { setProperty: vi.fn() } }, facts, story: read(), title: read(),
+      suggestion: read(), newWorld: { focus }, reducedMotion, scanSurface: { animate },
+      resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
+    })
+    banner.show('alpine')
+    expect(animate).toHaveBeenCalledOnce()
+    expect(facts.append).toHaveBeenCalledTimes(6)
+    banner.show('alpine', undefined, 'Updated suggestion')
+    expect(animate).toHaveBeenCalledOnce()
+    banner.show('ares')
+    expect(animate).toHaveBeenCalledTimes(2)
+    expect(scan.cancel).toHaveBeenCalledOnce()
+    banner.close(false)
+    expect(scan.cancel).toHaveBeenCalledTimes(2)
+    reducedMotion.matches = true
+    banner.show('ice')
+    expect(animate).toHaveBeenCalledTimes(2)
+    expect(focus).toHaveBeenCalledTimes(3)
+  })
 
   it('preserves server recommendation order while a newly full room moves behind joinable rows', () => {
     const reached = [row(3), row(8), row(9, { players: 0, active: 0, held: 1 })]
