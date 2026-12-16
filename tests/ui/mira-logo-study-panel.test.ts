@@ -58,8 +58,9 @@ function fixture() {
     '.mira-logo-study-move': handle, '.card-close': close, '.mira-logo-study-reset': reset,
     'input[type="range"]': range, output: readout, '[name="facing"]': facing, '[name="dissolve"]': dissolve,
   }
+  let visible = true
   const area = {
-    clientWidth: 260, clientHeight: 230, remove: vi.fn(), getClientRects: () => [1],
+    clientWidth: 260, clientHeight: 230, remove: vi.fn(), getClientRects: () => visible ? [1] : [],
     querySelector: (selector: string) => controls[selector], querySelectorAll: () => [hologram, far],
   }
   let resize = () => {}
@@ -72,8 +73,8 @@ function fixture() {
     disconnect = disconnect
   })
   const abort = new AbortController()
-  mountMiraLogoStudyPanel(parent as unknown as HTMLElement, abort.signal)
-  return { area, parent, panel, widget, launcher, hologram, far, range, facing, dissolve, reset, abort, disconnect, resize: () => resize() }
+  const escape = mountMiraLogoStudyPanel(parent as unknown as HTMLElement, abort.signal)
+  return { area, parent, panel, widget, launcher, hologram, far, range, facing, dissolve, reset, abort, disconnect, escape, hideArea: () => { visible = false }, resize: () => resize() }
 }
 
 describe('Mira logo study panel', () => {
@@ -102,7 +103,9 @@ describe('Mira logo study panel', () => {
       f.reset.dispatch('click')
       expect(getWordmarkStudy()).toBeNull()
       expect(f.reset.disabled).toBe(true)
-      expect(f.widget.dispatch('keydown', { key: 'Escape' }).defaultPrevented).toBe(true)
+      const escape = f.hologram.dispatch('keydown', { key: 'Escape' })
+      expect(f.escape?.(escape as KeyboardEvent)).toBe(true)
+      expect(escape.defaultPrevented).toBe(true)
       expect(f.panel.hidden).toBe(true)
       expect(f.launcher.focus).toHaveBeenCalled()
     } finally {
@@ -130,6 +133,20 @@ describe('Mira logo study panel', () => {
       expect(f.widget.style).toMatchObject({ left: '28px', top: '56px' })
       expect(f.widget.dispatch('pointerdown').cancelBubble).toBe(true)
       f.launcher.dispatch('click', { detail: 0 })
+      expect(f.panel.hidden).toBe(false)
+    } finally {
+      f.abort.abort()
+    }
+  })
+
+  it('leaves Escape to the overlay when the study area is hidden', () => {
+    const f = fixture()
+    try {
+      f.launcher.dispatch('click')
+      f.hideArea()
+      const escape = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' })
+      expect(f.escape?.(escape as KeyboardEvent)).toBe(false)
+      expect(escape.defaultPrevented).toBe(false)
       expect(f.panel.hidden).toBe(false)
     } finally {
       f.abort.abort()

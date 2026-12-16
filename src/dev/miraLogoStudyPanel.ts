@@ -22,7 +22,7 @@ const MOVE_KEYS: Partial<Record<string, Point>> = {
   ArrowDown: { x: 0, y: 16 },
 }
 
-export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal): void {
+export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal): ((event: KeyboardEvent) => boolean) | undefined {
   if (!import.meta.env.DEV || signal.aborted) return
   const area = document.createElement('div')
   area.className = 'mira-logo-study-area'
@@ -138,14 +138,7 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   facing.addEventListener('change', () => edit({ verticalFacing: facing.checked }), { signal })
   dissolve.addEventListener('change', () => edit({ dissolve: dissolve.checked }), { signal })
 
-  const escape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || panel.hidden || !area.getClientRects().length) return
-    event.preventDefault()
-    event.stopPropagation()
-    open(false)
-  }
-  window.addEventListener('keydown', escape, { signal })
-  widget.addEventListener('keydown', event => { escape(event); event.stopPropagation() }, { signal })
+  widget.addEventListener('keydown', event => event.stopPropagation(), { signal })
   for (const event of ['click', 'dblclick', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel']) {
     widget.addEventListener(event, event => event.stopPropagation(), { signal })
   }
@@ -155,4 +148,11 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   const unsubscribe = subscribeWordmarkStudy(sync)
   signal.addEventListener('abort', () => { observer.disconnect(); unsubscribe(); area.remove() }, { once: true })
   sync()
+  return event => {
+    if (signal.aborted || panel.hidden || !area.getClientRects().length) return false
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    open(false)
+    return true
+  }
 }
