@@ -216,6 +216,32 @@ export function lobbyWordmarkWipe(p: Placement, view: View, sunScreenY: number):
   return hermiteJs(elevation, clear, 1 / (full - clear))
 }
 
+export interface WordmarkDisc { x: number; y: number; radius: number }
+export interface WordmarkBox { x: number; y: number; width: number; height: number }
+
+export function wordmarkOverviewAnchor(top: number, sunY: number, discs: readonly WordmarkDisc[], height: number): number {
+  const edge = discs.reduce((highest, disc) => Math.min(highest, disc.y - disc.radius), Infinity)
+  const midpoint = (top + (Number.isFinite(edge) ? edge : sunY)) / 2
+  return Math.max(top + height / 2, midpoint)
+}
+
+export function followWordmarkAnchor(current: number, target: number, elapsed: number, dragging: boolean, reduced: boolean): number {
+  if (dragging) return current
+  if (reduced || Math.abs(target - current) < 0.05) return target
+  return current + (target - current) * (1 - Math.exp(-elapsed / 0.32))
+}
+
+/** The same sweep clears the whole mark as a globe approaches, independent of draw depth. */
+export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDisc[]): number {
+  let clearance = Infinity
+  for (const disc of discs) {
+    const dx = Math.max(mark.x - disc.x, 0, disc.x - mark.x - mark.width)
+    const dy = Math.max(mark.y - disc.y, 0, disc.y - mark.y - mark.height)
+    clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
+  }
+  return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * 0.45))
+}
+
 export function planeCutAtHeight(worldY: number, size: number): number {
   if (!Number.isFinite(worldY) || !Number.isFinite(size)) return 0
   const t = Math.max(0, Math.min(1, worldY / Math.max(1e-6, MARK_PLANE_FEATHER * Math.abs(size))))

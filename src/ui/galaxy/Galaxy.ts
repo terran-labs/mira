@@ -22,7 +22,13 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkCurvature, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, lobbyWordmarkWipe, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import {
+  followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
+  surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
+  wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH,
+  MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_TOP,
+  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
+} from '../brand/wordmarkScene'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
@@ -2949,8 +2955,8 @@ export class Galaxy {
     } else if (this.orbitCompression < 1) {
       for (const place of places) place.position = compress(place.position)
     }
-    const mark = this.stepMark(elapsed, still, view, usableTop, places)
-    this.markView = view; this.markPlaced = mark.placement; this.markBox = undefined
+    const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival)
+    this.markView = view; this.markPlaced = mark.placement; this.markBox = mark.box
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
     const pathShift = this.uPathShiftBuf
     pathShift.fill(0)
@@ -3334,23 +3340,60 @@ export class Galaxy {
     return lobbyBannerFrame(frame, this.hostWidth, this.hostHeight, top, bannerTop, sunSlope / view.tan, above, below, markHalf, globeRadius)
   }
   private overviewMarkRise = 0
-  private markBox: PixelRect | null | undefined
+  private overviewMarkAnchor?: number
+  private overviewMarkWidth = 0
+  private overviewMarkHeight = 0
+  private markBox: WordmarkBox | null | undefined
   private readonly markSamples = new Float64Array(36)
+  private wordmarkDiscs(places: readonly OrbitPlace[], arrival: Float32Array, view: ReturnType<typeof poseView>, halfShort: number): WordmarkDisc[] {
+    const width = this.hostWidth, height = this.hostHeight
+    const visible = ({ x, y, radius }: WordmarkDisc) =>
+      radius > 0 && x + radius > 0 && x - radius < width && y + radius > 0 && y - radius < height
+    // The landscape rail displaces globes after the mark has been placed. Use its last drawn screen.
+    if (this.landscapeLens > 0 && this.overviewMarkWidth === width && this.overviewMarkHeight === height && this.screen.length) {
+      return this.screen.filter(disc => disc.visible && visible(disc))
+    }
+    const discs: WordmarkDisc[] = []
+    const cx = width * this.framing[0], cy = height * (1 - this.framing[1])
+    for (let i = 0; i < Math.min(MAX, places.length); i++) {
+      const shown = arrival[i] ?? 1
+      if (shown < 0.3) continue
+      const delta = sub(places[i].position, view.eye)
+      const depth = dot(delta, view.forward)
+      if (depth <= 0) continue
+      const scale = halfShort / (depth * view.tan)
+      const disc = { x: cx + dot(delta, view.right) * scale, y: cy - dot(delta, view.up) * scale,
+        radius: Math.max(1e-3, places[i].radius * shown) * scale }
+      if (visible(disc)) discs.push(disc)
+    }
+    return discs
+  }
   /**
    * The wordmark in space (lobby.wordmark above 0): where it stands this frame, seen from a
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[]): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[], arrival: Float32Array): { mode: number; placement: ReturnType<typeof placeWordmark> | null; box?: WordmarkBox; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
     const sunZ = Math.max(0.001, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
     const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
     const halfShort = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
     const frameY = this.hostHeight * (1 - this.framing[1])
-    const anchor = lobbyWordmarkCenter(usableTop, frameY - sunScreenY * halfShort)
     const overview = this.chosen < 0 && !this.flight && !this.diving && this.dive === 0
-    if (overview) this.options.onWordmarkAnchor?.(anchor)
     const mode = placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
-    const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: false, layout }
+    const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort) : []
+    const goalAnchor = wordmarkOverviewAnchor(usableTop, frameY - sunScreenY * halfShort, discs, layout?.box.height ?? 0)
+    const dragging = this.drag !== null || this.pointers.size > 0
+    let anchorMoving = false
+    if (overview) {
+      const resized = this.overviewMarkWidth !== this.hostWidth || this.overviewMarkHeight !== this.hostHeight
+      this.overviewMarkWidth = this.hostWidth; this.overviewMarkHeight = this.hostHeight
+      this.overviewMarkAnchor = resized || this.overviewMarkAnchor === undefined ? goalAnchor
+        : followWordmarkAnchor(this.overviewMarkAnchor, goalAnchor, elapsed, dragging, this.reduced.matches)
+      anchorMoving = !dragging && this.overviewMarkAnchor !== goalAnchor
+      this.options.onWordmarkAnchor?.(this.overviewMarkAnchor)
+    }
+    const anchor = this.overviewMarkAnchor ?? goalAnchor
+    const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: anchorMoving, layout }
     if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
@@ -3388,16 +3431,18 @@ export class Galaxy {
       this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
     }
     const placement = this.aimLift(liftPlacement(raisePlacement(base, this.overviewMarkRise * (1 - lift)), lift), markView, lift)
-    // The midpoint can keep the entire mark above the shader plane while the camera dives.
-    // Use live elevation for the sweep and let the shader still feather each pixel at the plane.
-    const wipe = this.markWipe = mode >= 4 ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
+    const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
+    // Both the camera crossing and a globe approaching the mark drive the existing hologram.
+    const wipe = this.markWipe = projectedBox
+      ? Math.min(lobbyWordmarkWipe(placement, view, sunScreenY), wordmarkGlobeWipe(projectedBox, discs)) : 1
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
-    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
+    return { mode, placement, box: projectedBox, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1,
+      opacity, wipe, moving: rigMoving || anchorMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
   private restMarkCache?: { key: string; rise: number }
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
@@ -3467,6 +3512,10 @@ export class Galaxy {
     if (this.markBox !== undefined) return this.markBox
     const p = this.markPlaced, view = this.markView
     if (!p || !view) return this.markBox = null
+    return this.markBox = this.projectMarkBox(p, view)
+  }
+
+  private projectMarkBox(p: Placement, view: ReturnType<typeof poseView>): WordmarkBox {
     const width = this.hostWidth, height = this.hostHeight
     const scale = Math.min(width, height) * this.framing[2] / (2 * view.tan)
     const cx = width * this.framing[0], cy = height * (1 - this.framing[1])
@@ -3480,7 +3529,7 @@ export class Galaxy {
         top = Math.min(top, y); bottom = Math.max(bottom, y)
       }
     }
-    return this.markBox = { x: left, y: top, width: right - left, height: bottom - top }
+    return { x: left, y: top, width: right - left, height: bottom - top }
   }
   /**
    * The in-space wordmark's top, middle and bottom lines on screen, left to right, `steps` + 1

@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import {
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_FEATHER,
-  lobbyWordmarkWipe, logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
+  followWordmarkAnchor, lobbyWordmarkWipe, logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
   planeDissolveAtHeight, planeHeightAbove, planeWipeAtHeight, poseView, raisePlacement, surfacePoint,
-  wordmarkCurvature, wordmarkPlaneCrossingY, wordmarkRise, wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
+  wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
+  wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
 } from '../../src/ui/brand/wordmarkScene'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
@@ -248,6 +249,35 @@ describe('wordmark in space', () => {
     expect(wipe[3]).toBeLessThan(wipe[2])
     expect(wipe.slice(-2)).toEqual([0, 0])
     expect(descent.slice().reverse().map(atPitch)).toEqual(wipe.slice().reverse())
+  })
+
+  it('positions the overview mark halfway above the highest globe edge and holds it through a drag', () => {
+    const glacial = { x: 668, y: 309, radius: 24 }
+    const higherCenter = { x: 1100, y: 300, radius: 10 }
+    const start = wordmarkOverviewAnchor(0, 504, [glacial, higherCenter], 132)
+    expect(start).toBe(142.5)
+    const target = wordmarkOverviewAnchor(0, 504, [{ ...glacial, y: 220 }, higherCenter], 132)
+    expect(target).toBe(98)
+    expect(followWordmarkAnchor(start, target, 1 / 30, true, false)).toBe(start)
+    const released = followWordmarkAnchor(start, target, 1 / 30, false, false)
+    expect(released).toBeGreaterThan(target)
+    expect(released).toBeLessThan(start)
+    expect(followWordmarkAnchor(start, target, 1 / 30, false, true)).toBe(target)
+    expect(wordmarkOverviewAnchor(48, 190, [{ x: 40, y: 114, radius: 28 }], 64)).toBe(80)
+  })
+
+  it('starts the holographic sweep before a projected globe touches the mark and clears it at contact', () => {
+    const mark = { x: 640, y: 76.5, width: 420, height: 132 }
+    const wipe = (centre: number) => wordmarkGlobeWipe(mark, [{ x: 668, y: centre, radius: 24 }])
+    const descent = [309, 280, 250, 232.5]
+    const stages = descent.map(wipe)
+    expect(stages[0]).toBe(1)
+    expect(stages[1]).toBeLessThan(stages[0])
+    expect(stages[2]).toBeGreaterThan(0)
+    expect(stages[2]).toBeLessThan(stages[1])
+    expect(stages[3]).toBe(0)
+    expect(descent.slice().reverse().map(wipe)).toEqual(stages.slice().reverse())
+    expect(wordmarkGlobeWipe(mark, [{ x: 400, y: 150, radius: 24 }])).toBe(1)
   })
 
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {
