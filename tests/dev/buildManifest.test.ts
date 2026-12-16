@@ -89,17 +89,18 @@ describe('In This Build', () => {
   })
 
   it.each([
-    ['buggy-headlights', 'buggy-headlights', 'variant', 'nacelle'],
-    ['hover-sub', 'hover-sub-morph', 'scheme', 'lantern'],
-    ['jet-headlights', 'jet-headlights', 'scheme', 'wing-root'],
-  ])('links the pending %s card to its current study', (id, vehicle, key, choice) => {
+    ['buggy-headlights', 'Needs Sign-Off', { vehicle: 'buggy-headlights', design: 'nacelle-2', view: 'pair', lights: '0' }],
+    ['hover-sub', 'Needs Sign-Off', { vehicle: 'hover-sub-morph', scheme: 'lantern-shroud', morph: '100', env: 'underwater' }],
+    ['jet-headlights', 'Revision Requested', { vehicle: 'jet-headlights', scheme: 'wing-root', angle: 'front' }],
+  ] as const)('links the pending %s card to its current study', (id, status, query) => {
     const card = buildManifest.find(f => f.id === id)
-    expect(card?.status).toBe('Revision Requested')
+    expect(card?.status).toBe(status)
     const action = card?.actions[0]
-    expect(action).toMatchObject({ kind: 'inspect', section: 'Vehicles', query: { vehicle, [key]: choice } })
+    expect(action).toMatchObject({ kind: 'inspect', section: 'Vehicles' })
     if (action?.kind !== 'inspect') return
-    const route = forgeRoute(new URLSearchParams({ forge: vehicle, ...action.query }))
-    expect(route.get(key)).toBe(choice)
+    expect(action.query).toEqual(query)
+    const route = forgeRoute(new URLSearchParams({ forge: query.vehicle, ...action.query }))
+    expect(Object.fromEntries(route)).toEqual({ section: 'vehicles', ...query })
   })
 
   it.each([

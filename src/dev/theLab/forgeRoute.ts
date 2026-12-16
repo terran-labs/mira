@@ -85,10 +85,10 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         break
       case 'buggy-headlights':
         choice('variant', ['nacelle', 'slit', 'twin']); choice('lights', ['0', '1'])
-        choice('env', ['day', 'dusk', 'deep']); choice('view', ['nose', 'front', 'side']); choice('beam', ['cool', 'warm'])
+        choice('env', ['day', 'dusk', 'deep']); choice('view', ['nose', 'front', 'side', 'pair']); choice('beam', ['cool', 'warm'])
         break
       case 'hover-sub-morph':
-        choice('scheme', ['mantle', 'dive', 'veil', 'lantern', '0', '1', '2', '3'], 'mantle')
+        choice('scheme', ['mantle', 'dive', 'veil', 'lantern', 'lantern-shroud', 'lantern-venturi', 'lantern-keel', '0', '1', '2', '3'], 'mantle')
         choice('env', ['surface', 'underwater']); number('morph', 0, 100)
         break
     }

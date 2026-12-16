@@ -61,6 +61,26 @@ it('opens the actual workbench exhibits with their valid options', () => {
   })
 })
 
+it('preserves the revised Buggy design and its paired view without overriding the housing', () => {
+  expect(route('forge=buggy-headlights&design=nacelle-2&view=pair&lights=0')).toEqual({
+    section: 'vehicles', vehicle: 'buggy-headlights', design: 'nacelle-2', view: 'pair', lights: '0',
+  })
+  expect(route('forge=buggy-headlights&variant=unknown&view=unknown')).toEqual({
+    section: 'vehicles', vehicle: 'buggy-headlights',
+  })
+})
+
+it('preserves all Lantern comparison links and the original Lantern selectors', () => {
+  for (const scheme of ['lantern', '3', 'lantern-shroud', 'lantern-venturi', 'lantern-keel']) {
+    expect(route(`forge=hover-sub-morph&scheme=${scheme}&morph=100&env=underwater`)).toEqual({
+      section: 'vehicles', vehicle: 'hover-sub-morph', scheme, morph: '100', env: 'underwater',
+    })
+  }
+  expect(route('forge=hover-sub-morph&scheme=lantern-unknown')).toEqual({
+    section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'mantle',
+  })
+})
+
 it('drops foreign and malformed options and leaves the playtest free of entry routing and private tokens', () => {
   const entry = new URL('https://beta.mira.cc/v/26.12.7/?forge=planets&room=secret&creator=secret&planet=constructor&volcano=invalid&hour=NaN&seed=999999&webgl=1&gfx=4')
   expect(Object.fromEntries(forgeRoute(entry.searchParams))).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
