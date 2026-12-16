@@ -27,7 +27,7 @@ import {
   type LathePoint, type Paint, type RGB, type Ring, type SolidMesh, type V3,
 } from './reefShapes'
 import { HeightSampler } from './sampler'
-import { starshipFoil, starshipHull } from './starshipSkin'
+import { starshipFairing, starshipFoil, starshipHull } from './starshipSkin'
 
 export const worldSunkenGateBoost = defineParam({
   id: 'world.sunkenGateBoost',
@@ -395,6 +395,27 @@ function starship(b: SolidBuilder, d: Dice, salt: number, near: boolean): void {
   foil([stubRoot, add(stubRoot, add(mul(right, -3.4 * spec.side), [0, -0.8, 0] as V3))], t => 4.2 - 1.2 * t, 0.4, true)
   const fallen = add(mid, add(mul(right, -19 * spec.side), [0, 0.9, d.f(-6, 6)] as V3))
   pod(fallen, unit([Math.sin(spec.yaw + 0.9 * spec.side), 0.12, -Math.cos(spec.yaw + 0.9 * spec.side)]), 0.12)
+  // The mounts are visual skins. Their inner ends sit in the original hull or wing
+  // envelope, above the cargo ceiling and inside the existing collision wraps.
+  starshipFairing(b, add(mid, mul(spec.along, 0.65)), [0, 1, 0], spec.along, [
+    [5.76, 3.00, 0.73],
+    [6.42, 2.88, 0.69],
+    [7.20, 1.82, 0.40],
+    [8.12, 0.97, 0.10],
+  ], near)
+  const wingAxis = unit(sub(wingTip, wingRoot))
+  starshipFairing(b, wingRoot, wingAxis, spec.along, [
+    [0, 4.04, 0.76],
+    [0.86, 3.94, 0.71],
+    [1.50, 3.36, 0.49],
+    [2.44, 2.45, 0.19],
+  ], near)
+  starshipFairing(b, wingTip, mul(wingAxis, -1), spec.along, [
+    [0, 1.97, 0.48],
+    [1.46, 2.34, 0.45],
+    [2.04, 2.12, 0.33],
+    [2.90, 1.55, 0.10],
+  ], near)
 }
 
 /** Rings of a circular arc of a torus: centre `c`, in the plane (e1, e2), from `a0` to `a1`. */

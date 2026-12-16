@@ -117,6 +117,34 @@ export function starshipHull(
   })
 }
 
+// An even angular ellipse undersamples the rounded ends of a thin chord.
+function edgeChord(cosine: number): number {
+  return Math.sign(cosine) * (1 - (1 - Math.min(1, Math.abs(cosine))) ** 2.5)
+}
+
+/** Closed collars are sunk into both of the pieces they join. */
+export function starshipFairing(
+  b: SolidBuilder, origin: V3, axis: V3, chordAxis: V3,
+  profile: readonly (readonly [offset: number, halfChord: number, halfDepth: number])[], near: boolean,
+): void {
+  const { w, u, v } = frameFor(axis, chordAxis)
+  const rings = profile.map(([offset, r, depth], i): Ring => ({
+    o: add(origin, mul(w, offset)),
+    u,
+    v: mul(v, depth / r),
+    r,
+    c: mixc(ALLOY, INNER, i === 1 ? 0.30 : 0.43),
+    gloss: i === 1 ? 0.61 : 0.47,
+  }))
+  b.loft(rings, near ? 12 : 8, {
+    warp: (p, i) => {
+      const g = rings[i]
+      const cosine = dot(sub(p, g.o), u) / g.r
+      return add(p, mul(u, (edgeChord(cosine) - cosine) * g.r))
+    },
+  })
+}
+
 /** The collar is thick at its root, with thin chord edges and an uneven exposed end on the torn wing. */
 export function starshipFoil(b: SolidBuilder, base: readonly Ring[], thickness: number, torn: boolean, near: boolean): void {
   const last = base.length - 1
@@ -139,12 +167,8 @@ export function starshipFoil(b: SolidBuilder, base: readonly Ring[], thickness: 
       const g = foil[i]
       const relative = sub(p, g.o)
       const cosine = dot(relative, g.u) / g.r
-      const polar = Math.min(1, Math.abs(cosine))
-      const side = Math.sign(cosine)
-      // An even angular ellipse leaves a long, nearly flat triangle on each side
-      // of the thin edge. Concentrate chord samples into the rounded edges.
-      const chord = side * (1 - (1 - polar) ** 2.5)
-      const thicknessOffset = sub(relative, mul(g.u, g.r * side * polar))
+      const chord = edgeChord(cosine)
+      const thicknessOffset = sub(relative, mul(g.u, g.r * Math.max(-1, Math.min(1, cosine))))
       const curved = add(add(g.o, mul(g.u, g.r * chord)), mul(thicknessOffset, 0.82 + chord * 0.26))
       if (!torn || i !== end) return curved
       return add(curved, mul(axis, -(0.045 + 0.10 * (0.5 + 0.5 * Math.cos(chord * 8)) ** 2)))
