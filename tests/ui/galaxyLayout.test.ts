@@ -3,7 +3,7 @@ import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight,
 import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -518,6 +518,55 @@ describe('galaxy layout', () => {
       }
     } finally {
       params.set('lobby.resonantOrbits', original)
+    }
+  })
+
+  it.each([0, 1])('keeps compact outer globes on their guides with clearance in orbit mode %i', mode => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const moon = bodies.findIndex(body => body.parent !== undefined)
+    const parent = bodies.findIndex(body => body.id === bodies[moon].parent)
+    const originalMode = params.get('lobby.resonantOrbits')!.value
+    const originalTightness = orbitOuterTightness.value
+    const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0)
+    const distance = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((value, i) => value - b[i]))
+    try {
+      params.set('lobby.resonantOrbits', mode)
+      params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
+      const noMoon = bodies.filter(body => body.parent === undefined)
+      const reference = orbitLayout(noMoon, 120, false, 'lobby').sort((a, b) => a.orbit - b.orbit)
+      const tightened = balanceLobbyMoonLanes(reference, 1)
+      expect(tightened[0].orbit).toBe(reference[0].orbit)
+      expect(tightened.at(-1)!.orbit).toBeLessThan(reference.at(-1)!.orbit)
+
+      const first = orbitLayout(bodies, 0, false, 'lobby')
+      const outer = first.reduce((largest, body) => Math.max(largest, body.orbit), 0)
+      const outerBody = first.find(body => body.path && body.orbit === outer)!
+      const cycle = 2 * Math.PI * (outerBody.turns ?? 2) / outerBody.rate!
+      for (let i = 0; i < 192; i++) {
+        const safe = orbitLayout(bodies, cycle * i / 192, false, 'lobby')
+        const visible = balanceLobbyMoonLanes(safe, 1)
+        const primaries = visible.filter(place => place.path).sort((a, b) => a.orbit - b.orbit)
+        expect(distance(visible[moon].position, visible[parent].position))
+          .toBeCloseTo(distance(safe[moon].position, safe[parent].position), 12)
+        for (const [index, body] of visible.entries()) {
+          expect(body.rate).toBe(safe[index].rate)
+          if (index !== moon) {
+            expect(distance(body.position, visible[moon].position)).toBeGreaterThan(body.radius + visible[moon].radius)
+          }
+          if (!body.path) continue
+          expect(dot(body.position, body.path.normal)).toBeCloseTo(0, 11)
+          const r = Math.hypot(...body.position), e = body.path.eccentricity
+          expect(r).toBeCloseTo(body.orbit * (1 - e * e) / (1 + e * dot(body.position, body.path.nearest) / r), 11)
+        }
+        for (let j = 1; j < primaries.length; j++) {
+          const a = primaries[j - 1], b = primaries[j]
+          const gap = b.orbit * (1 - b.path!.eccentricity) - a.orbit * (1 + a.path!.eccentricity) - a.radius - b.radius
+          expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+        }
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', originalMode)
+      params.set(orbitOuterTightness.def.id, originalTightness)
     }
   })
 
