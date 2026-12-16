@@ -231,5 +231,38 @@ try {
     await page.evaluate(() => { window.mira.params.applySnapshot = window.__apply })
     assert.deepEqual(errors, [])
     console.log('Chromium: save/reload, direct moon drop, snapshot restore, room route and failure recovery OK')
+    const legacy = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'no-preference' })
+    try {
+      const bookmark = {
+        id: '8c378f18-14eb-4567-997d-35f1590884c4', savedAt: 1, recipeId: 'badlands', seed: 42,
+        world: { mira: 'world', version: 1, values: { 'world.seed': 42, 'world.nameSeed': 77, 'terrain.look': 6 } },
+      }
+      await legacy.addInitScript(entry => localStorage.setItem('mira.savedWorlds.v1', JSON.stringify({ version: 1, entries: [entry] })), bookmark)
+      const destination = new URL(origin)
+      const legacyRoom = `saved-badlands-${Date.now()}`
+      destination.searchParams.set('room', legacyRoom)
+      await legacy.goto(destination.href)
+      await readyPage(legacy)
+      await holdGalaxyAt(legacy)
+      await settledLobby(legacy)
+      assert.equal(await legacy.locator('.galaxy-label[data-world="badlands"]').count(), 0)
+      const moon = legacy.locator(`.saved-world-moon[data-saved-world="${bookmark.id}"]`)
+      assert.match(await moon.getAttribute('aria-label'), /Badlands/)
+      await moon.tap()
+      await enterSaved(legacy)
+      await waitForState(legacy, 'the original saved Badlands world after entry', () =>
+        window.miraNet?.connected && window.mira.shell.playing && !window.mira.shell.savedEntering, undefined, 120)
+      const restored = await legacy.evaluate(() => {
+        const { params, planets } = window.mira
+        return { look: params.get('terrain.look').value, seed: params.get('world.seed').value,
+          nameSeed: params.get('world.nameSeed').value, code: planets.encodeWorld(), room: window.miraNet.ctx.room }
+      })
+      assert.deepEqual({ look: restored.look, seed: restored.seed, nameSeed: restored.nameSeed, room: restored.room },
+        { look: 6, seed: 42, nameSeed: 77, room: legacyRoom })
+      assert.match(restored.code, /^badlands\.42~/)
+      assert.match(restored.code, /(?:~|,)world\.nameSeed=77(?:,|$)/)
+      assert.deepEqual(await savedEntries(legacy), [bookmark])
+    } finally { await legacy.close() }
+
   } finally { await browser.close() }
 } finally { /* the runner stops its servers */ }

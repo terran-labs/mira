@@ -3016,7 +3016,8 @@ export class Shell implements System {
       this.skyTooltip?.hide()
       this.savedEntering = true
       // Only the entry without a flight is cut here: a dive holds the sound itself and fades it over its length (issue 453).
-      const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      const flight = !!this.galaxy?.live && !LOBBY_ORBIT_HIDDEN.has(latest.recipeId) &&
+        !matchMedia('(prefers-reduced-motion: reduce)').matches
       if (!flight) releaseAudio = this.audio.holdLoadingAudio()
       if (!this.started) recordStartupPlayRequest()
       this.stopAttract()
@@ -3724,7 +3725,6 @@ export class Shell implements System {
       // Snapshot viewport dimensions once before any DOM style/class writes so computeAt never
       // triggers repeated Blink viewport/style checks mid-frame.
       const viewW = innerWidth, viewH = innerHeight
-      this.savedMoons?.layout(basePlaces, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
       if (!space) return
       const scene = this.galaxy
       const vectorBox = cachedLogoBox
@@ -3878,6 +3878,8 @@ export class Shell implements System {
         if (!cleared) break
       }
       for (const item of placedChips) this.placeChip(item.chip, item.x, item.y)
+      this.savedMoons?.layout(places, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 },
+        !!chosen || this.dropping || this.panels.active !== 'index', activeSpace.blockers, placedChips, sun)
       if (focusedKey || pointingSun) updateRing()
     }
     // Hover previews the planet. Selection holds the same card open with entry controls.
