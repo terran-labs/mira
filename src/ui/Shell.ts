@@ -73,7 +73,8 @@ import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
 import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
-import { diagnostics, interfaceMode, mapNorthUp } from './inspector/params'
+import { diagnostics, interfaceMode } from './inspector/params'
+import { mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
 import { hasCreatorAccess } from '../vehicles/available'
 import { resetButton } from './resetControl'
@@ -1426,7 +1427,7 @@ export class Shell implements System {
     this.padUnsub = terrain.onRegenerate?.(() => { this.padDirty = true })
     this.minimap?.dispose()
     this.minimap = new Minimap(terrain, this.element)
-    this.minimap.setVisible(effectiveMapShow(hasCreatorAccess()))
+    this.minimap.setVisible(showMinimap.value && effectiveMapShow(hasCreatorAccess()))
   }
   /** Overlap the deferred minimap terrain bake with entry pipeline compilation (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
@@ -4751,7 +4752,7 @@ export class Shell implements System {
     const now = performance.now()
     this.updateSkyTooltip(now)
     if (this.minimap) {
-      const mapVisible = effectiveMapShow(hasCreatorAccess())
+      const mapVisible = showMinimap.value && effectiveMapShow(hasCreatorAccess())
       this.minimap.setVisible(mapVisible)
       if (!this.menuVisible && mapVisible) {
         // The camera has moved for this frame already (the chase camera updates before the shell).

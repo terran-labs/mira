@@ -228,6 +228,37 @@ function waterPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'> = be
   return max(depth, 0).mul(inverseSqrt(up.mul(up).mul(INV_IOR2).add(ONE_MINUS_INV_IOR2)))
 }
 
+/** Least sine of the view angle a sight path is divided by: a ray along the surface still ends. */
+export const SIGHT_GRAZE_MIN = 0.012
+
+/**
+ * Metres a straight sight line runs under the surface before it meets a bed `depth` below (#731):
+ * what plain blending shows through this pixel. Looking straight down it is the depth; at a grazing
+ * angle it is many times that. The owner, 15 December 2026: transparency "as a function of the depth
+ * behind that visible pixel of water rather than as a function of depth of the water versus the
+ * terrain". Every shore, river and clarity term from above reads this (or, with refraction, the
+ * measured distance to the object seen), so sea, lakes and rivers share one rule.
+ */
+export function sightPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'>): THREE.Node<'float'> {
+  return max(depth, 0).div(abs(grazing).max(SIGHT_GRAZE_MIN))
+}
+/** CPU twin of `sightPath`, for tests. */
+export function sightPathCpu(depth: number, grazing: number): number {
+  return Math.max(depth, 0) / Math.max(Math.abs(grazing), SIGHT_GRAZE_MIN)
+}
+/** CPU twin of the shore fade on a sight path (`hermite(path, 0, 1 / fade)`), for tests. */
+export function shoreFadeCpu(path: number, fade: number): number {
+  const t = Math.min(1, Math.max(0, path / Math.max(1e-3, fade)))
+  return t * t * (3 - 2 * t)
+}
+/** CPU twin of the water's opacity from above (waterOpacityFn with no foam), for tests. */
+export function waterOpacityCpu(path: number, clarity: number, grazing: number): number {
+  const kept = Math.exp(-2.3 * Math.max(path, 0) / Math.max(1e-4, clarity))
+  const f1 = 1 - Math.min(1, Math.abs(grazing))
+  const mirror = f1 ** 5 * 0.98 + 0.02
+  return 1 - (1 - mirror) * kept
+}
+
 /**
  * How much of what lies behind the water a pixel keeps. Alpha blending shows the real bed
  * and anything opaque under the surface; there is no refraction pass or second scene render.
@@ -707,7 +738,7 @@ fn waterRoughnessF16(
 export function createWaterSurface(mode: WaterMode): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(mode, {
-      hermite, invHermite, waterPath, callWaterOpacity, waterNoise3DFn,
+      hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt: RIVER_SKIRT,
     })
@@ -1420,7 +1451,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // sight line, the deep colour once the line has crossed about a clarity's worth.
   // The same shallow-to-deep palette applies wherever this water flows or collects.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
-  const path = waterPath(depth, grazingHere).toVar()
+  // The water's own colour by the length of water along the sight line (#731), not the depth below.
+  const path = sightPath(depth, grazingHere).toVar()
   const grade = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
   // Water's optics (issue 442, opticalLook.ts): one switch for the crest light, the body's colour
   // with depth and the bed's colour loss. 0 with water.opticalLook off.
@@ -1461,14 +1493,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66)
   const capCrest = hermite(crestN, capParams.x, capParams.y)
   const mayCap = windCap.mul(capCrest).greaterThan(0.001)
-  // A vertical shoreline fade can span a large screen region at grazing views, exposing the sky
-  // behind distant shallow water. Narrow the blend at those angles without changing the nearby
-  // bank or drawing dry fragments. Transmission through the water still uses optical path length.
-  const distantShore = hermite(dist, 20, 1 / 30)
-  const shoreProjection = mix(float(1), abs(grazingHere).max(0.025), distantShore)
+  // The shore fade runs over metres of water along the sight line, not metres of depth (#731): a
+  // fade on depth left every pixel within 20 m over less than water.shoreFade of water partly see
+  // through, and at a grazing view the line behind it ran tens of metres down the shelf, unabsorbed.
+  // Looking straight down the two are the same, so the shallows the owner liked stay clear.
   const stillShore = (lapping: THREE.Node<'float'>) => {
     const shoreDepth = depth.add(lapping.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
-    return hermite(shoreDepth, 0, invShoreFade.div(shoreProjection))
+    return hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
   }
   // Unified shoreline, foam, whitecap, and river-breaking evaluator: still/settled shoreline
   // runs once for sea, still, and settled river mouths (deduplicating 3x 3D noise and shore foam),
@@ -1563,7 +1594,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           })
         })
       })
-      outRiverFade.assign(mix(hermite(depth, 0.02, 1 / 0.33), float(1), settle).mul(mix(hermite(edge, 0, 1 / RIVER_SKIRT), float(1), settle.mul(whole))).mul(thin))
+      outRiverFade.assign(mix(hermite(sightPath(depth, grazingHere), 0.02, 1 / 0.33), float(1), settle).mul(mix(hermite(edge, 0, 1 / RIVER_SKIRT), float(1), settle.mul(whole))).mul(thin))
     })
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
@@ -1843,6 +1874,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, negInvClarity1, grazingHere),
     absorb: distance => absorbExtra(distance),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
+    // With the object behind known, the shore fade runs on the measured metres of water to it (#731).
+    coverageAt: distance => max(hermite(distance, 0, invShoreFade), foamOpacity).mul(riverFade).mul(inAirSurface),
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom

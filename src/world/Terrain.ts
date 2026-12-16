@@ -10,6 +10,8 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
+import type { CavernKind } from './terrain/caves/cavernShape'
+import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
@@ -25,6 +27,8 @@ export interface TerrainLandmark {
   color?: string
   /** Landmark subtype for 3-tier iconography and layer filtering. Defaults to 'monument' (Tier 2). */
   kind?: LandmarkKind
+  /** Personal map layer for places sharing a host category and icon. */
+  feature?: 'arch' | 'inland' | 'sea' | 'grotto' | 'spring-cave' | Exclude<CavernKind, 'cavern'>
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
   heading?: number
 }
@@ -155,7 +159,7 @@ export interface Terrain {
    * ground palette by height and slope, snow above its snow line, its sea, lake and rivers as
    * water or lava, and ice where the sea is frozen. O(1) per call after a one-off bake.
    */
-  mapColourAt?(x: number, z: number): number
+  mapColourAt?(x: number, z: number, layers?: MapSurface): number
   /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.

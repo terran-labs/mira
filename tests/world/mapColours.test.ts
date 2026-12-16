@@ -12,6 +12,20 @@ const near = (a: number, b: number, tolerance: number) => Math.hypot(...hue(a).m
 describe('map colours', () => {
   const world = (id: string) => { const data = generateTerrain(7, settingsForRecipe(PLANETS.find(p => p.id === id)!), { resolution: 129 }); return { data, sampler: new HeightSampler(data) } }
   const deepest = (data: ReturnType<typeof world>['data']) => { let k = 0; for (let i = 1; i < data.heights.length; i++) if (data.heights[i] < data.heights[k]) k = i; return k }
+  it('hides ice without changing the world palette or the next unfiltered map', () => {
+    const { data, sampler } = world('ice')
+    const sea = { sea: 0, lava: false, frozen: true, snow: 0 }
+    const original = bakeMapColours(data, sampler, sea)
+    const water = bakeMapColours(data, sampler, { ...sea, frozen: false })
+    const filtered = bakeMapColours(data, sampler, sea, undefined, {
+      terrain: true, snow: true, shore: true, roads: true, sea: true, ice: false,
+      rivers: true, lakes: true, pools: true, lava: true,
+    })
+    expect(filtered.some((c, i) => c !== original[i])).toBe(true)
+    expect(filtered.every((c, i) => c === water[i])).toBe(true)
+    expect(bakeMapColours(data, sampler, sea).every((c, i) => c === original[i])).toBe(true)
+  })
+
   it('show each world in its own palette, its sea as its sea, and a frozen sea as ice', () => {
     for (const [id, opts] of [['alpine', { lava: false, frozen: false }], ['ice', { lava: false, frozen: true }], ['volcanic', { lava: true, frozen: false }]] as const) {
       const { data, sampler } = world(id), grid = bakeMapColours(data, sampler, { sea: 0, ...opts, snow: 1e6 })

@@ -24,6 +24,11 @@ import { wrapDelta } from '../../../shared/wrap'
 /** Cells across the baked grid: 8 m each on a 2 km world, finer than any minimap draws. */
 export const MAP_GRID = 256
 
+/** Immutable for the lifetime of a map bake. Omitted for the standard world palette. */
+export type MapSurface = Readonly<Record<
+  'terrain' | 'snow' | 'shore' | 'roads' | 'sea' | 'ice' | 'rivers' | 'lakes' | 'pools' | 'lava', boolean
+>>
+
 const mixHex = (a: number, b: number, t: number): number => {
   if (t <= 0) return a
   if (t >= 1) return b
@@ -41,7 +46,7 @@ const mixHex = (a: number, b: number, t: number): number => {
  */
 export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number },
   /** The river lines the water is drawn at (falls.ts waterRiverLines); planned lines if undefined. */
-  rivers?: readonly (readonly { x: number; y: number; z: number }[])[]): Uint32Array {
+  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Uint32Array {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
   const out = new Uint32Array(n * n), normal = new Vector3()
@@ -55,7 +60,15 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   const groundDark = pal.groundDark, groundLight = pal.groundLight
   const rockDark = pal.rockDark, shore = pal.shore, snow = pal.snow
   const seaDeep = pal.seaDeep, seaShallow = pal.seaShallow
-  const lavaData = data.lava
+  // Select whole bodies once. Never edit the world data or filter the river lines out of order.
+  const inland = !dry && (data.settings.kind !== KIND_VOLCANIC || layers?.lava !== false)
+  const lavaData = layers ? {
+    lake: layers.lakes ? data.lava.lake : null,
+    pools: layers.pools ? data.lava.pools : [],
+    rivers: layers.rivers ? data.lava.rivers : [],
+  } : data.lava
+  const showSea = seaLava ? layers?.lava !== false : layers?.sea !== false
+  const neutral = 0x28303c
   const isKalraith = data.settings.look === LOOK_KALRAITH
   const isBadlands = data.settings.look === LOOK_BADLANDS
   const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
@@ -93,10 +106,11 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
       }
       let c: number
       if (!dry && h <= seaLevel) {
-        if (seaLava) {
+        if (!showSea) c = neutral
+        else if (seaLava) {
           const d = 1 + (h - seaLevel) / 30
           c = mixHex(0x2a0703, 0xff7a1a, 0.35 + 0.4 * (d > 0 ? d : 0))
-        } else if (seaFrozen) {
+        } else if (seaFrozen && layers?.ice !== false) {
           c = frozenColor
         } else {
           c = mixHex(seaDeep, seaShallow, 1 + (h - seaLevel) / 40)
@@ -114,21 +128,22 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
           if (badProv.basalt > 0.02) c = mixHex(c, BADLANDS_PROVINCE_COLORS.basaltDark, badProv.basalt * (slope > 0.14 ? 0.85 : 0.45))
           if (badProv.hoodoo > 0.02) c = mixHex(c, BADLANDS_PROVINCE_COLORS.hoodooOchre, badProv.hoodoo * 0.65)
         }
-        if (!dry && h < shoreTop) c = mixHex(c, shore, (shoreTop - h) * 0.25)
-        if (h > snowLine && slope < 0.48) {
+        if (layers?.terrain === false) c = neutral
+        if (layers?.shore !== false && !dry && h < shoreTop) c = mixHex(c, shore, (shoreTop - h) * 0.25)
+        if (layers?.snow !== false && h > snowLine && slope < 0.48) {
           const snowSlope = (0.48 - slope) / 0.26
           const sFactor = snowSlope < 1 ? snowSlope : 1
           const hFactor = (h - snowLine) / 30
           c = mixHex(c, snow, (hFactor < 1 ? hFactor : 1) * sFactor)
         }
-        if (hasRoad) {
+        if (hasRoad && layers?.roads !== false) {
           const rd = sampleGrid(data, data.roadDist, x, z)
           if (rd < roadReach) {
             c = mixHex(c, roadColor, (1 - rd * invRoadReach) * 0.72)
           }
         }
         // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
-        if (!dry && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers) > h - 0.5) c = lakeColor
+        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers) > h - 0.5) c = lakeColor
       }
       out[rowOffset + ix] = c
     }
