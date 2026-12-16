@@ -402,26 +402,49 @@ function lobbyOrbitShape(lane: number): ReturnType<typeof orbitShape> {
 }
 const LOBBY_PASS_SHIFT = 0.075
 
-/** Pack the whole globe and moon envelopes around the compact lobby's ellipses. */
-function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], wide: readonly number[],
-  tightness: number, passShift: number, clearance: number): number[] {
-  // Leave room to move the innermost ring inward on a pass. The radius control uses
-  // the remaining space near the Sun, subject to the compact layout's radial budget.
-  const inner = orbitInnerRadius.value
-  const compactStart = Math.min(inner, INNER + 0.1) + passShift
-  let near = mix(wide[0] * (1 - lanes[0].eccentricity), compactStart, tightness)
+/** Pack whole globe and moon envelopes. Use any freed radial space on the shortest line gaps. */
+function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], trimmed: readonly number[],
+  wide: readonly number[], tightness: number, passShift: number, clearance: number): number[] {
+  const compactStart = Math.min(orbitInnerRadius.value, INNER + 0.1) + passShift
+  const near = mix(wide[0] * (1 - lanes[0].eccentricity), compactStart, tightness)
   const outer = lanes.length - 1
-  return lanes.map(({ span }, i) => {
-    const e = eccentricities[i], orbit = near / (1 - e)
-    if (i < outer) {
-      const next = lanes[i + 1]
-      const wideGap = wide[i + 1] * (1 - next.eccentricity) - wide[i] * (1 + lanes[i].eccentricity) - span - next.span
-      const taper = 1 - orbitGapTaper.value * i / Math.max(1, outer - 1)
-      const gap = Math.max(clearance, mix(wideGap, clearance + orbitMinGap.value * taper, tightness))
-      near = orbit * (1 + e) + span + next.span + gap
-    }
-    return orbit
+  const gaps = lanes.slice(0, outer).map(({ span, eccentricity }, i) => {
+    const next = lanes[i + 1]
+    const wideGap = wide[i + 1] * (1 - next.eccentricity) - wide[i] * (1 + eccentricity) - span - next.span
+    const taper = 1 - orbitGapTaper.value * i / Math.max(1, outer - 1)
+    return Math.max(clearance, mix(wideGap, clearance + orbitMinGap.value * taper, tightness))
   })
+  const orbits = new Array<number>(lanes.length)
+  const pack = (shape: readonly number[], lineGap: number) => {
+    orbits[0] = near / (1 - shape[0])
+    for (let i = 1; i <= outer; i++) {
+      const previous = orbits[i - 1]
+      const safeNear = previous * (1 + shape[i - 1]) + lanes[i - 1].span + lanes[i].span + gaps[i - 1]
+      orbits[i] = Math.max(previous + lineGap, safeNear / (1 - shape[i]))
+    }
+    return orbits[outer]
+  }
+
+  const reference = pack(eccentricities, 0), inner = orbits[0]
+  // Open the narrowest line gaps with the room saved by trimming the ellipses
+  // and a small part of the wide layout's margin. The lunar span still sets the
+  // lower limit on both of its neighboring gaps.
+  const lunarSpan = Math.max(0, ...lanes.map(lane => lane.span - PLANET))
+  const margin = Math.min(lunarSpan / 2, Math.max(0, wide[outer] - reference) / 4) * tightness
+  const limit = reference + margin
+  let floor = 0, ceiling = (limit - inner) / outer
+  for (let i = 0; i < 12; i++) {
+    const candidate = (floor + ceiling) / 2
+    if (pack(trimmed, candidate) <= limit) floor = candidate
+    else ceiling = candidate
+  }
+  pack(trimmed, floor)
+  return orbits
+}
+
+function lobbyBalancedEccentricities(eccentricities: readonly number[], tightness: number): number[] {
+  const outer = eccentricities.length - 1
+  return eccentricities.map((e, lane) => e * (1 - 0.4 * tightness * lane / Math.max(1, outer)))
 }
 
 /** v turned by angle a about the unit axis k (Rodrigues). */
@@ -511,23 +534,35 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
  */
 const chains = new Map<string, { orbits: number[]; turns: number[]; phases: readonly number[] } | null>()
 function resonantChain(lanes: readonly OrbitLane[], eccentricities: readonly number[], outerOrbit: number,
-  clearance = CLEAR, innerLeast = INNER, maxOuterOrbit = outerOrbit) {
+  clearance = CLEAR, innerLeast = INNER, maxOuterOrbit = outerOrbit, targetGap?: number) {
   if (!(lobbyResonantOrbits.value > 0) || lanes.length < 2) return null
-  const key = `${outerOrbit.toFixed(5)}|${maxOuterOrbit.toFixed(5)}|${clearance}|${innerLeast}|${lanes.map((l, i) => `${l.span.toFixed(5)}:${eccentricities[i].toFixed(5)}`).join(',')}`
+  const key = `${outerOrbit.toFixed(5)}|${maxOuterOrbit.toFixed(5)}|${clearance}|${innerLeast}|${targetGap ?? 0}|${lanes.map((l, i) => `${l.span.toFixed(5)}:${eccentricities[i].toFixed(5)}`).join(',')}`
   let chain = chains.get(key)
   if (chain === undefined) {
     const bands = lanes.map((l, i) => ({ span: l.span, eccentricity: eccentricities[i] }))
     const steps = maxOuterOrbit > outerOrbit ? 8 : 0
-    chain = null
-    // Integer turns may not fit the exact compact envelope. Try the smallest
-    // increase first and keep the wider limit bounded by the original lobby.
+    let best: { orbits: number[]; turns: number[]; score: number } | undefined
+    // Whole turns leave quantization slack. Look for a chain that spends some
+    // of it on close inner lanes. The padded trial only tightens the solver's
+    // constraints; the actual globe and moon envelopes stay unchanged.
+    const padded = targetGap === undefined ? bands : bands.map((band, i) => ({
+      ...band, span: band.span + (i < bands.length / 2 ? Math.max(0, targetGap - 2 * band.span) / 8 : 0),
+    }))
+    const trials = targetGap === undefined ? [bands] : [bands, padded]
     for (let step = 0; step <= steps; step++) {
       const outer = steps ? mix(outerOrbit, maxOuterOrbit, step / steps) : outerOrbit
-      const turns = resonantTurns(bands, outer, clearance, innerLeast)
-      if (!turns) continue
-      chain = { turns, orbits: turns.map(t => resonantOrbit(outer, turns[turns.length - 1], t)), phases: spreadPhases(turns) }
-      break
+      for (const trial of trials) {
+        const turns = resonantTurns(trial, outer, clearance, innerLeast)
+        if (!turns) continue
+        const orbits = turns.map(t => resonantOrbit(outer, turns[turns.length - 1], t))
+        const error = targetGap === undefined ? 0 : orbits.slice(1).reduce((sum, orbit, i) =>
+          sum + Math.abs(orbit - orbits[i] - targetGap), 0) / Math.max(1, orbits.length - 1)
+        const score = error + 0.25 * (outer - outerOrbit)
+        if (!best || score < best.score) best = { orbits, turns, score }
+      }
+      if (best && targetGap === undefined) break
     }
+    chain = best ? { orbits: best.orbits, turns: best.turns, phases: spreadPhases(best.turns) } : null
     if (chains.size > 64) chains.clear()
     chains.set(key, chain)
   }
@@ -756,23 +791,26 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   // Only the lobby draws each lane with its full ellipse. The physical sky keeps its existing shapes.
   const requestedTightness = canonical || outer < 3 ? 0 : orbitOuterTightness.value
   const ordinaryTightness = lobbyResonantOrbits.value > 0 ? 0 : requestedTightness
-  const eccentricities = lanes.map(({ eccentricity }, i) => {
+  const originalEccentricities = lanes.map(({ eccentricity }, i) => {
     if (!lobby) return i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
     const trim = 0.45 + 0.33 * i / Math.max(1, outer)
     return eccentricity * (1 - trim * requestedTightness)
   })
+  const eccentricities = lobby && requestedTightness > 0
+    ? lobbyBalancedEccentricities(originalEccentricities, requestedTightness) : originalEccentricities
   const passShift = lobby ? LOBBY_PASS_SHIFT * requestedTightness : 0
   // Passing offsets never decrease from an inner lane to an outer one. Only the
   // different eccentricities can shrink a radial gap, by at most this reserve.
-  const reserve = 2 * passShift * Math.max(0, ...eccentricities)
+  const reserve = 2 * passShift * Math.max(0, ...originalEccentricities)
   const clearance = orbitMinGap.value + reserve
   const wide = spaceOrbits(lanes, lobby ? lanes.map(lane => lane.eccentricity) : eccentricities,
     canonical, lobby ? 0 : ordinaryTightness)
   const spaced = lobby && requestedTightness > 0
-    ? compactLobbyOrbits(lanes, eccentricities, wide, requestedTightness, passShift, clearance) : wide
+    ? compactLobbyOrbits(lanes, originalEccentricities, eccentricities, wide, requestedTightness, passShift, clearance) : wide
   const chain = lobby && passShift > 0
     ? resonantChain(lanes, eccentricities, spaced[outer], mix(CLEAR, orbitMinGap.value, requestedTightness) + reserve,
-      (INNER + passShift) / (1 - eccentricities[0]), wide[outer])
+      (INNER + passShift) / (1 - eccentricities[0]), wide[outer],
+      (spaced[outer] - spaced[0]) / outer)
     : resonantChain(lanes, eccentricities, spaced[outer])
   const orbits = chain?.orbits ?? spaced
   const outerRate = chain ? RATE * Math.pow(INNER / orbits[outer], 1.5) : 0

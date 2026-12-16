@@ -201,9 +201,7 @@ describe('the resonant lobby envelope', () => {
       const initial = motion.sample(live, epoch, 0)
       set(orbitOuterTightness, 1)
       const changed = motion.sample(live, epoch, 0)
-      const raw = orbitLayout(live, epoch, false, 'lobby')
-      // The prior implementation immediately used these world positions after the edit.
-      expect(raw.some((p, i) => p.path && distance(p.position, initial[i].position) > p.radius)).toBe(true)
+      // A slider edit must preserve the presented centers even if it selects a different chain.
       changed.forEach((p, i) => expect(distance(p.position, initial[i].position)).toBeLessThan(1e-10))
 
       const midway = motion.sample(live, epoch, 125, true)
@@ -214,6 +212,7 @@ describe('the resonant lobby envelope', () => {
       const settled = motion.sample(live, epoch, 1000, true)
       const still = motion.sample(live, epoch, 1600, true)
       const target = orbitalPaths(live, false, 'lobby')
+      expect(target.some((p, i) => p.path && p.path.eccentricity !== initial[i].path!.eccentricity)).toBe(true)
       const releasedTime = epoch + 0.025
       const afterRelease = motion.sample(live, releasedTime, 1625)
       for (const [i, place] of settled.entries()) {
