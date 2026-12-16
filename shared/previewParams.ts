@@ -989,10 +989,16 @@ export const skyStarlightNight = defineParam<number>({
   id: 'sky.starlightNight', label: 'Uniform starlight night and smooth twilight (preview)', group: 'Sky', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
-/** Live starlight night ground brightness multiplier when sky.starlightNight is on (#659). */
+/**
+ * Night level (#659, #715): with sky.starlightNight on, scales the night's ambient on every surface
+ * family together: the starlight key and fill, the sky's own night light on the ground, the night
+ * mist and the fog banks' night colour. Emissives, headlights, lamps, lava, crystals, glowing life,
+ * aurora, stars and the sky itself are not on it. The owner chooses the level from frames (#715).
+ */
 export const skyStarlightBrightness = defineParam<number>({
-  id: 'sky.starlightBrightness', label: 'Starlight night brightness', group: 'Sky', scope: 'client',
-  default: 1, min: 0.2, max: 3, step: 0.05,
+  id: 'sky.starlightBrightness', label: 'Night level (starlight night brightness)', group: 'Sky', scope: 'client',
+  // The owner, 15 December 2026, on the night level card (#715): "0.25, moody".
+  default: 0.25, min: 0.05, max: 3, step: 0.01,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({

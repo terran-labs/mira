@@ -27,5 +27,6 @@ export const interfaceMode = defineParam<number>({ id: 'hud.mode', label: 'Inter
  * up is the way you look and the N travels round the rim. On: north up, a fixed map.
  */
 export const mapNorthUp = defineParam({ id: 'hud.mapNorthUp', label: 'Minimap north up', group: 'Interface', scope: 'client', default: false })
+export const mapWhaleSharks = defineParam({ id: 'hud.mapWhaleSharks', label: 'Whale sharks on minimap', group: 'Interface', scope: 'client', default: true })
 
 export const diagnostics = defineParam({ id: 'hud.diagnostics', label: 'Connection diagnostics', group: 'Interface', scope: 'client', default: false })

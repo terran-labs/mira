@@ -1,5 +1,6 @@
 /** Host-owned gear controllers reuse the player physics without reading player input. */
 import * as THREE from 'three/webgpu'
+import { botWhaleSharkMovers } from '../world/water/whaleSharks/movers'
 import type { CordWire, YoinkWire } from '../../shared/protocol'
 import type { Game } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
@@ -62,6 +63,8 @@ export class BotGear {
     }
     this.bungee = new Bungee(game, {
       ...common, idOfBody: hooks.idOfBody, now: hooks.now, surface: hooks.surface,
+      // Bots do not grapple whale sharks (#717): their hook passes through every one.
+      movers: () => botWhaleSharkMovers,
       reportInterval: 0.5,
       inHand: () => this.selected === 'bungee', send: cord => hooks.sendCord(id, cord), cue: hooks.cue,
       severedBy: hooks.severedBy,

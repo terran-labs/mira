@@ -11,8 +11,8 @@ export class VisualDayClock {
   private timeOffset = 0
   private hourOffset = 0
 
-  resume(): void {
-    this.pending = this.sampled
+  resume(catchUp = true): void {
+    this.pending = catchUp && this.sampled
     this.catchingUp = false
   }
 

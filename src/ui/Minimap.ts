@@ -1,6 +1,10 @@
 import { wrapDelta } from '../../shared/wrap'
 import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier } from '../../shared/mapParams'
 import type { Terrain } from '../world/Terrain'
+import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
+import { mapWhaleSharks } from './inspector/params'
+import { WhaleSharkMarks } from './whaleSharkMarks'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
 
@@ -424,6 +428,11 @@ export const FORMS: Record<'dart' | 'kite' | 'bot', Form> = {
 }
 
 export class Minimap {
+  private readonly sharkMarks = new WhaleSharkMarks()
+  private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  // Broad head, swept fins and forked tail. Construct once with the map, before play.
+  private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-10 -2 Q-10 -5 -4 -4 L2 -8 L1 -4 Q4 -3 7 -1 L11 -5 L10 0 L11 5 L7 1 Q4 3 1 4 L2 8 L-4 4 Q-10 5 -10 2 Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -749,6 +758,13 @@ export class Minimap {
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
     const order = this.order; order.length = 0
     const cosT = Math.cos(this.turn), sinT = Math.sin(this.turn)
+    this.sharkMarks.update(activeWhaleSharks, mapWhaleSharks.value && whaleSharkDrawn.value > 0)
+    for (let i = 0; i < this.sharkMarks.count; i++) {
+      const p = this.sharkMarks.points[i]
+      const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, -6 * m, this.sharkPlace)
+      this.drawShark(ctx, at, m)
+    }
     let anyRim = false
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
@@ -1369,6 +1385,26 @@ export class Minimap {
     ctx.beginPath(); ctx.moveTo(dx * r12, dy * r12); ctx.lineTo(dx * r78, dy * r78); ctx.stroke()
     ctx.globalAlpha = 1
   }
+  /** Keep the silhouette upright as the map turns. */
+  private drawShark(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number): void {
+    if (!this.shark) return
+    ctx.save()
+    ctx.translate(at.x, at.y)
+    ctx.scale(m, m)
+    ctx.globalAlpha = 1 - .2 * at.blend
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = '#06253b'
+    ctx.lineWidth = 3
+    ctx.stroke(this.shark)
+    ctx.fillStyle = '#87fff3'
+    ctx.fill(this.shark)
+    ctx.fillStyle = '#075470'
+    ctx.fillRect(-7, -1, 2, 2)
+    ctx.fillRect(-3, -2.5, 2, 2)
+    ctx.fillRect(-3, .5, 2, 2)
+    ctx.restore()
+  }
+
   /** Surf break curl mark rotated to swell heading inside the minimap. */
   private surfWaveMark(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, color: string, alpha: number, m: number): void {
     const k = this.marksK, c = UNITS * 0.5, rot = -(heading - this.turn)

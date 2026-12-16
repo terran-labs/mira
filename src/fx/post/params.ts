@@ -145,6 +145,9 @@ export const postCloudSkyHistory = defineParam({ id: 'post.cloudSkyHistory', lab
 export const postCloudFreshSmooth = defineParam({ id: 'post.cloudFreshSmooth', label: 'Smooth cloud newly in view', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.25 })
 /** Issue 709: how much of far cloud's new sample is its balanced neighbourhood mean, which cancels the march's 2x2 phase pattern (0 the raw sample as before; near cloud already takes the mean). */
 export const postCloudFarSmooth = defineParam({ id: 'post.cloudFarSmooth', label: 'Smooth the march pattern in far cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/** When Auto reduces effects, smooth the low resolution cloud pass over open sky (#709). */
+export const postCloudUpsample = defineParam({ id: 'post.cloudUpsample', label: 'Smooth reduced clouds', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudDetailFootprint = defineParam({ id: 'post.cloudDetailFootprint', label: 'Fade fine detail in reduced clouds', group: g, scope: c, default: 0, min: 0, max: 2, step: 0.1 })
 export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
 export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 16, min: 8, max: 32, step: 4, deferred: true })
 export const postCloudBase = defineParam({ id: 'post.cloudBase', label: 'Cloud base height (m)', group: g, scope: c, default: 300, min: 50, max: 1500, step: 10 })

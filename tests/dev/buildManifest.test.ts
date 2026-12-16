@@ -72,7 +72,7 @@ describe('In This Build', () => {
   })
 
   it('keeps every section of the Void reachable', () => {
-    expect([...sections]).toEqual(['In This Build', 'Planets', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects'])
+    expect([...sections]).toEqual(['In This Build', 'Planets', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'])
     for (const category of ['Vegetation', 'Creatures', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
     for (const id of ['hover-sub-morph', 'jet-headlights', 'buggy-headlights']) expect(vehicleExhibits.some(e => e.id === id), id).toBe(true)
   })

@@ -5,7 +5,7 @@ import { sunNightSkyFill } from '../../shared/params'
 import { skyStarlightBrightness, skyStarlightNight } from '../../shared/previewParams'
 import {
   MOON_RISE, autoExposure, diffuseSkyLevel, horizonColors, lowSunGrade, luminance,
-  moonAmount, nightTint, sanitizeRGB, smoothstep, sunE, sunlightColor, type RGB, type Vec3,
+  moonAmount, nightAmount, nightTint, sanitizeRGB, smoothstep, sunE, sunlightColor, type RGB, type Vec3,
 } from '../../src/world/sky/skyMath'
 import { SUN_SET_HEIGHT } from '../../src/world/sky/terminator'
 import { nightAmbient } from '../../src/world/sky/airlessLighting'
@@ -84,7 +84,9 @@ function evaluateGroundAt(
 
   const amb = Math.PI * sunAmbient.value
   const fill = low * LOW_SUN_FILL * amb
-  const natHemi: RGB = [z[0] * amb + m[0] * fill, z[1] * amb + m[1] * fill, z[2] * amb + m[2] * fill]
+  // The night level scales the sky's own light by the night's share too (Environment.ts, #715).
+  const level = starlightOn ? 1 + (brightness - 1) * nightAmount(sunY) : 1
+  const natHemi: RGB = [(z[0] * amb + m[0] * fill) * level, (z[1] * amb + m[1] * fill) * level, (z[2] * amb + m[2] * fill) * level]
   const directLum = luminance(direct)
   const directGround = directLum * directY
 
@@ -112,7 +114,8 @@ function evaluateGroundAt(
 describe('uniform starlight night and monotonic twilight handover (issue #659)', () => {
   it('enables uniform starlight night by default across channels (#680)', () => {
     expect(skyStarlightNight.def.default).toBe(1)
-    expect(skyStarlightBrightness.def.default).toBe(1)
+    // The night level is the owner's to tune (0.25 since 15 December 2026, #715): not pinned here.
+    expect(skyStarlightBrightness.def.default).toBeGreaterThan(0)
     expect(Math.hypot(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)).toBeCloseTo(1, 6)
     expect(NIGHT_SKY_DIR_Y).toBeGreaterThan(0.4)
   })
@@ -208,6 +211,32 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
       // Under uniform starlight (moon washout = 0), quiet-style aurora keeps its full clear-sky brightness.
       expect(auroraWeatherFade(0, 0.2)).toBe(1)
       expect(auroraWeatherFade(0, 0.2)).toBeGreaterThan(auroraWeatherFade(1, 0.2))
+    } finally {
+      applyPlanet('volcanic', 1)
+    }
+  })
+
+  it('keeps dusk monotonic with no trough at the shipped night level, whatever it is tuned to (#715)', () => {
+    try {
+      for (const level of [skyStarlightBrightness.def.default, skyStarlightBrightness.def.min ?? 0.05]) {
+        for (const planet of ['alpine', 'archipelago', 'volcanic', 'obsidian', 'moon'] as const) {
+          applyPlanet(planet, 7)
+          const night = evaluateGroundAt(Math.sin(-15 * Math.PI / 180), true, level, 0).exposed
+          expect(night, `${planet} night at level ${level}`).toBeGreaterThan(0)
+          let prev = evaluateGroundAt(Math.sin(10 * Math.PI / 180), true, level, 0).exposed
+          let least = Infinity
+          for (let deg = 9.5; deg >= -15; deg -= 0.5) {
+            const cur = evaluateGroundAt(Math.sin(deg * Math.PI / 180), true, level, 0).exposed
+            expect(Number.isFinite(cur), `${planet} ${deg} deg`).toBe(true)
+            // Never brighter again as the sun goes down (a dusk that rebounds reads as a flash).
+            expect(cur - prev, `${planet} level ${level} monotonic at ${deg} deg`).toBeLessThan(0.015)
+            least = Math.min(least, cur)
+            prev = cur
+          }
+          // No trough below the night it settles into.
+          expect(least, `${planet} level ${level} trough`).toBeGreaterThanOrEqual(0.95 * night)
+        }
+      }
     } finally {
       applyPlanet('volcanic', 1)
     }

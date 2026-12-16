@@ -14,7 +14,7 @@
  * loop from here; the shell shows its overlay and fades audio from the same subscription.
  */
 export type PauseReason = 'user' | 'hidden'
-export type PauseListener = (paused: boolean, reason: PauseReason | null) => void
+export type PauseListener = (paused: boolean, reason: PauseReason | null, resumedFrom: PauseReason | null) => void
 
 export interface PauseControl {
   readonly paused: boolean
@@ -29,6 +29,7 @@ export interface PauseControl {
 export class PauseState implements PauseControl {
   private readonly reasons = new Set<PauseReason>()
   private readonly listeners: PauseListener[] = []
+  private playerPaused = false
 
   get paused(): boolean { return this.reasons.size > 0 }
   get reason(): PauseReason | null { return this.reasons.has('user') ? 'user' : this.reasons.has('hidden') ? 'hidden' : null }
@@ -48,6 +49,10 @@ export class PauseState implements PauseControl {
     if (add) this.reasons.add(reasonArg)
     else this.reasons.delete(reasonArg)
     const nextPaused = this.paused, nextReason = this.reason
+    if (nextReason === 'user') this.playerPaused = true
+    // The player may close Pause while a browser hold is still active.
+    const resumedFrom = nextPaused ? null : this.playerPaused ? 'user' : 'hidden'
+    if (!nextPaused) this.playerPaused = false
     if (paused === nextPaused && reason === nextReason) return
     const count = this.listeners.length
     if (count === 0) return
@@ -55,11 +60,11 @@ export class PauseState implements PauseControl {
     // the others running, and one that fails to resume must not leave the rest stopped.
     let failure: unknown
     if (count === 1) {
-      try { this.listeners[0](nextPaused, nextReason) } catch (error) { failure = error }
+      try { this.listeners[0](nextPaused, nextReason, resumedFrom) } catch (error) { failure = error }
     } else {
       const snapshot = this.listeners.slice()
       for (let i = 0; i < snapshot.length; i++) {
-        try { snapshot[i](nextPaused, nextReason) } catch (error) { failure ??= error }
+        try { snapshot[i](nextPaused, nextReason, resumedFrom) } catch (error) { failure ??= error }
       }
     }
     if (failure !== undefined) console.error('A system failed to follow the game ' + (nextPaused ? 'pausing' : 'resuming'), failure)

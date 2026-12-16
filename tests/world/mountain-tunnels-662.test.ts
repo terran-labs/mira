@@ -35,7 +35,7 @@ import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import {
-  CaveFindsObject, FIND_SPACING, FINDS_PER_CAVE, buildFindGeometry, createCaveFindMaterial, planCaveFinds,
+  CaveFindsObject, FIND_FAMILIES_PLACED, FIND_SPACING, FINDS_PER_CAVE, buildFindGeometry, createCaveFindMaterial, planCaveFinds,
 } from '../../src/world/terrain/caves/caveFinds'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -213,7 +213,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     const finds = planCaveFinds(data, grand, vol)
     // The owner, 15 December 2026: vastly fewer, far more varied. A grand cathedral holds its stated few.
     expect(finds.length, 'grand cathedral finds').toBe(FINDS_PER_CAVE.grandCathedral)
-    expect(new Set(finds.map(f => f.family)).size, 'distinct families').toBeGreaterThanOrEqual(2)
+    expect(new Set(finds.map(f => f.family)).size, 'distinct families').toBeGreaterThanOrEqual(Math.min(2, FIND_FAMILIES_PLACED.length))
 
     // Every find stands inside the portals, above the driving floor, apart from the others.
     const loc = { s: 0, t: 0 }

@@ -60,6 +60,12 @@ export const FINDS_PER_CAVE = {
   tunnel: 2,
   sea: 3,
 } as const
+/**
+ * The families a cave is given. Step 1 on beta placed clusters only; this branch places all three
+ * once the geode and the quartz seam meet the art guide's standard for natural minerals (#724).
+ */
+export const FIND_FAMILIES_PLACED: readonly FindFamily[] = ['cluster', 'geode', 'slab']
+
 /** Least distance (m) between two finds in one cave. */
 export const FIND_SPACING = 7
 
@@ -602,8 +608,8 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
   const rock = volume.rock
   const n = rock.skin.length
   const want = findCount(c)
-  // Families in a seeded order, so a cave of three holds one of each.
-  const order: FindFamily[] = ['cluster', 'geode', 'slab']
+  // The placed families in a seeded order, so a cave of three holds one of each.
+  const order: FindFamily[] = [...FIND_FAMILIES_PLACED]
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]] }
   const sMin = c.portal + 6
   const finds: CaveFind[] = []

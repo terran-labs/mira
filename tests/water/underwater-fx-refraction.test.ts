@@ -22,6 +22,8 @@ import { ImpactPulses } from '../../src/weapons/pulse'
 import { SparkBatch } from '../../src/weapons/impact/SparkBatch'
 import { ScorchMarks } from '../../src/weapons/impact/ScorchMarks'
 import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
+import { WhaleSharks } from '../../src/world/water/whaleSharks/WhaleSharks'
+import { emptyPlan } from '../../src/world/water/whaleSharks/plan'
 import { UnderwaterBubbles } from '../../src/world/water/bubbles'
 import { Motes } from '../../src/world/water/motes'
 import { GroundGlow } from '../../src/weapons/fireworks/GroundGlow'
@@ -59,6 +61,26 @@ describe('underwater grapple drape and transparent effect water splits', () => {
       bubbles.dispose()
     }
     for (const mesh of batches) expect(trackedAcrossWater().has(mesh)).toBe(false)
+  })
+
+  it('sorts whale shark bubble rings as an underwater batch until disposal, and draws the bodies opaque (#717)', () => {
+    const scene = new THREE.Scene()
+    const sharks = new WhaleSharks(scene, {
+      plan: () => emptyPlan({ seed: 1, size: 2048, sea: 0 }), roomTime: () => 0, eye: out => out.set(0, 0, 0),
+      people: () => [], towed: () => false, game: {},
+    }, null)
+    try {
+      expect(trackedAcrossWater().get(sharks.bubbles)).toBe('below')
+      expect(orderFor(sharks.bubbles.renderOrder, true)).toBeLessThan(WATER_RENDER_ORDER)
+      expect(sharks.bubbles.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+      for (const mesh of sharks.meshes) {
+        if (mesh === sharks.bubbles) continue
+        expect((mesh.material as THREE.Material).transparent).toBe(false)
+      }
+    } finally {
+      sharks.dispose()
+    }
+    expect(trackedAcrossWater().has(sharks.bubbles)).toBe(false)
   })
 
   it('draws translucent crystal spires as underwater batches, and none with the preview off (#314)', async () => {

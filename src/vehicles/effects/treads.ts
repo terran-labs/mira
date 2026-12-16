@@ -114,7 +114,10 @@ export function dustStyleFor(look:number,kind:SurfaceKind,marsRealism=false):Dus
 }
 
 export interface DustStyle extends Tone {
-  /** Emission relative to dry soil: 0 none, above 1 more. */
+  /**
+   * Reference emission relative to dry soil. The live amount per surface is the registry table
+   * fx.dustAmount.* (dustSource.ts, #725); this only sets the Mars realism plume's share over it.
+   */
   amount:number
   /** Seconds a particle lives. */
   life:number
@@ -126,24 +129,24 @@ export interface DustStyle extends Tone {
 
 export const DUSTS:Readonly<Record<SurfaceKind,DustStyle>>={
   // Wet swamp peat: heavier earthy spray that hangs briefly and stays close to the ground hue.
-  mud:{shade:.85,sat:.82,frost:0,amount:.26,life:2.5,size:.36,rise:.75},
+  mud:{shade:.92,sat:.94,frost:0,amount:.26,life:2.5,size:.36,rise:.75},
   // Dry soil, ash, clay and highland dust: rich lingering wake plumes matching terrain albedo.
-  dust:{shade:1.04,sat:.88,frost:0,amount:1.05,life:4.0,size:.42,rise:1.18},
+  dust:{shade:1.04,sat:.95,frost:0,amount:1.05,life:4.0,size:.42,rise:1.18},
   // Sand hangs longest in the air and expands into large billowing plumes.
   sand:{shade:1.06,sat:.92,frost:0,amount:1.4,life:4.8,size:.46,rise:1.28},
-  // Turf kickup: subtle meadow/loam dust keeping the local grass hue rather than generic brown.
-  grass:{shade:.88,sat:.78,frost:0,earth:.22,amount:.45,life:2.5,size:.32,rise:.9},
+  // Turf kickup: the meadow's own hue, a touch of soil (#725: dust the colour of the ground it rose from).
+  grass:{shade:.95,sat:.9,frost:0,earth:.05,amount:.45,life:2.5,size:.32,rise:.9},
   // Fine pale powder spray: lifts cleanly and drifts smoothly in winter air.
   snow:{shade:1.05,sat:.45,frost:.82,amount:.8,life:2.9,size:.36,rise:1.05},
   ice:{shade:1.02,sat:.35,frost:.86,amount:.45,life:2.2,size:.30,rise:.8},
-  // Obsidian glass ash: smoky dark charcoal-violet volcanic dust readable over dark glass, never orange or grey.
-  glass:{shade:1.85,sat:.75,frost:0,amount:.55,life:2.9,size:.36,rise:.98},
+  // Obsidian glass ash: the glass's own charcoal-violet, a little lighter as fine ash is (#725).
+  glass:{shade:1.25,sat:.92,frost:0,amount:.55,life:2.9,size:.36,rise:.98},
   // Fine lunar regolith powder hanging smoothly in wide wakes.
   regolith:{shade:1.06,sat:1,frost:0,amount:1.25,life:4.5,size:.44,rise:1.1},
   // Mineral rock grit retaining the cliff/bedrock hue.
-  rock:{shade:1.02,sat:.65,frost:0,amount:.38,life:2.5,size:.32,rise:.85},
-  road:{shade:1,sat:.55,frost:0,amount:.24,life:2.2,size:.30,rise:.78},
-  track:{shade:1.05,sat:.88,frost:0,amount:1.05,life:3.9,size:.42,rise:1.15},
+  rock:{shade:1.02,sat:.92,frost:0,amount:.38,life:2.5,size:.32,rise:.85},
+  road:{shade:1,sat:.92,frost:0,amount:.24,life:2.2,size:.30,rise:.78},
+  track:{shade:1.05,sat:.95,frost:0,amount:1.05,life:3.9,size:.42,rise:1.15},
 }
 
 /**

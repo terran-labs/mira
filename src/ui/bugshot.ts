@@ -62,7 +62,7 @@ export function composeBugshot(frame: HTMLCanvasElement, sections: string[][]): 
   const ctx = output.getContext('2d')
   if (!ctx) throw new Error('Canvas unavailable')
   ctx.drawImage(frame, 0, 0)
-  drawShotWatermark(ctx, frame.width, frame.height, 'left')
+  drawShotWatermark(ctx, frame.width, frame.height)
   ctx.translate(frame.width, 0)
   ctx.scale(unit, unit)
   ctx.fillStyle = '#152029'
