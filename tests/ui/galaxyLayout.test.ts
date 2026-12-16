@@ -441,8 +441,8 @@ describe('galaxy layout', () => {
           .filter(({ place }) => place.parent === undefined)
           .sort((a, b) => a.place.orbit - b.place.orbit)
         expect(lanes.map(({ recipe }) => [recipe.id, recipe.label])).toEqual([
-          ['volcanic', 'Volcanic'], ['desert', 'Desert'], ['swamp', 'Mire'],
-          ['archipelago', 'Tropical'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
+          ['volcanic', 'Fire'], ['desert', 'Desert'], ['swamp', 'Mire'],
+          ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
         ])
         const moon = liveRecipes.findIndex(r => r.id === 'moon')
         expect(liveRecipes[moon].label).toBe('Moon')

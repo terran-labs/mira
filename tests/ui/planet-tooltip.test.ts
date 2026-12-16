@@ -389,10 +389,10 @@ describe('the card in the lobby', () => {
     expect(typeEl.textContent).toBe('Desert')
     expect(shownLog.at(-1)).toBe('desert~2')
 
-    // Switching to Tropical updates both header lines.
+    // Switching to Tropic updates both header lines.
     card.point('archipelago'); card.layout(dualPlaces)
     expect(nameEl.textContent).toBe('Ulveneth')
-    expect(typeEl.textContent).toBe('Tropical')
+    expect(typeEl.textContent).toBe('Tropic')
     expect(shownLog.at(-1)).toBe('archipelago')
 
     // Proper name matching biome type does not duplicate the word.
