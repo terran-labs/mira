@@ -239,7 +239,8 @@ export abstract class Vehicle implements System {
     this.planColliders = n
     return this.planRadius
   }
-  readonly object = new THREE.Group()
+  /** The drawn vehicle. Water sorts its transparent parts each frame (WaterEffects, acrossSurface.ts), so it is marked as sorted (#736). */
+  readonly object = Object.assign(new THREE.Group(), { userData: { acrossWaterVehicle: true } })
   /**
    * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each
    * owner sets and clears only its own reason, so an arrival's concealment and the round-world

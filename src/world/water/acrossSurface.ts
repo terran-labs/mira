@@ -191,3 +191,44 @@ function transparent(material: THREE.Material | THREE.Material[]): boolean {
   for (let i = 0; i < material.length; i++) if (material[i].transparent) return true
   return false
 }
+
+/**
+ * How a transparent mesh is kept right against the water surface, or null when nothing is (#736).
+ *
+ * The water is a transparent sheet at WATER_RENDER_ORDER that writes no depth. A transparent
+ * mesh that can be on the far side of it from the camera must be drawn before it, or it shows
+ * crisp on top of the sea (the owner on v26.12.1510: "These bubbles are showing through the
+ * water"). One of these must hold:
+ *  - 'tracked': it or an ancestor is registered with `registerAcrossWater` (any mode);
+ *  - 'split': it is a batch split by `attachWaterHalf` (sideOfSurface.ts);
+ *  - 'vehicle': it is part of a vehicle, whose parts WaterEffects sorts every frame;
+ *  - 'zorb': it is a zorb shield, which WaterEffects sorts on its own;
+ *  - 'before': its render order is below the water's, so it always draws first;
+ *  - 'water': it is a water or lava sheet itself;
+ *  - 'exempt': `userData.waterSortExempt` names why it can never be on the water's far side.
+ */
+export type WaterSort = 'tracked' | 'split' | 'vehicle' | 'zorb' | 'before' | 'water' | 'exempt'
+
+export function waterSortOf(mesh: THREE.Object3D): WaterSort | null {
+  if (mesh.userData.splitAcrossWater === true) return 'split'
+  if (mesh.userData.zorbShield) return 'zorb'
+  if (typeof mesh.userData.waterSortExempt === 'string' && mesh.userData.waterSortExempt) return 'exempt'
+  if (mesh.renderOrder === WATER_RENDER_ORDER) return 'water'
+  for (let o: THREE.Object3D | null = mesh; o; o = o.parent) {
+    if (acrossTracked.has(o)) return 'tracked'
+    if (o.userData.acrossWaterVehicle === true) return 'vehicle'
+  }
+  // A lowered part (part.far) has a stored base order: judge it by that, not by where it sits now.
+  const base = parts.get(mesh)?.base ?? mesh.renderOrder
+  return base < WATER_RENDER_ORDER ? 'before' : null
+}
+
+/** Every transparent mesh under `root` that nothing keeps right against the water (#736). */
+export function unsortedTransparent(root: THREE.Object3D): THREE.Mesh[] {
+  const out: THREE.Mesh[] = []
+  root.traverse(o => {
+    const mesh = o as THREE.Mesh
+    if ((mesh.isMesh || (o as THREE.Sprite).isSprite || (o as THREE.Points).isPoints) && mesh.material && transparent(mesh.material) && waterSortOf(mesh) === null) out.push(mesh)
+  })
+  return out
+}
