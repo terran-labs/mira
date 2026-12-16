@@ -425,7 +425,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   translate: -50% 0;
   pointer-events: none;
 }
-@media (max-width: 640px) {
+@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
   .mira-shell {
     --lobby-phone-menu-width: 62px;
     --lobby-phone-footer-bottom: max(10px, env(safe-area-inset-bottom));
@@ -679,6 +679,13 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
   .mira-shell button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { font-size: 8.5em; line-height: 1.25; letter-spacing: .04em; }
   .mira-shell:not(.galaxy-flat) button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { white-space: normal; max-width: 116px; }
   .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
+}
+
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+  .galaxy-open.biome-banner-open .shell-logo {
+    left: 50%;
+    translate: calc(var(--lobby-landscape-sky-x, 27vw) - 50vw - 50%) -50%;
+  }
 }
 
 /* Narrow phones in portrait: the same smaller captions. */

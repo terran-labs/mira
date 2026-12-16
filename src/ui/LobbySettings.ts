@@ -174,8 +174,8 @@ export class LobbySettings {
   private readonly closeBtn: HTMLButtonElement
   private readonly glassParam = params.get('hud.glass')
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-  private readonly compactMenu = matchMedia('(max-width: 640px)')
-  private readonly compactLinks = matchMedia('(max-width: 540px)')
+  private readonly compactMenu = matchMedia('(max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px)')
+  private readonly compactLinks = matchMedia('(max-width: 540px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px)')
 
   constructor(private readonly parent: HTMLElement, private readonly options: LobbySettingsOptions = {}) {
     const signal = this.abort.signal

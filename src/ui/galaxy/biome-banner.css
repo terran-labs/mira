@@ -90,3 +90,21 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-banner button:is(.bi
   }
   .biome-banner-facts { min-height: 0; overflow-y: auto; }
 }
+
+
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+  .mira-shell .biome-banner.modal-card:not([hidden]) {
+    inset: var(--lobby-compact-clear-top, max(10px, env(safe-area-inset-top))) max(10px, env(safe-area-inset-right))
+      calc(var(--lobby-phone-footer-bottom) + 52px) auto;
+    width: clamp(220px, 44vw, 360px);
+    max-height: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(36px, 1fr) auto;
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .biome-banner-facts { min-height: 0; overflow-y: auto; }
+  .biome-banner-facts h2 { padding-inline-end: 44px; }
+  .biome-banner-worlds { padding: 0; border: 0; }
+  .biome-banner-scroll { max-height: min(102px, 27dvh); }
+}

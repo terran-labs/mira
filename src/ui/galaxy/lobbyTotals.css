@@ -14,7 +14,7 @@
   color: #f9f5ed;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
   .lobby-totals {
     font-size: 10.5px;
     letter-spacing: .035em;

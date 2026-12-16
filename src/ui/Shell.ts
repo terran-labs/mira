@@ -3621,13 +3621,22 @@ export class Shell implements System {
         measureFrame = 0
         const layer = labels.getBoundingClientRect()
         if (!layer.width || !layer.height) { space = undefined; return }
+        const compactLandscape = this.mqShortLandscape.matches && layer.width <= 900
+        if (compactLandscape) {
+          const clearTop = Math.max(safeTop() + 10, this.updateBand())
+          this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
+        } else this.element.style.removeProperty('--lobby-compact-clear-top')
         const blockers: ScreenBox[] = []
+        let skyWidth: number | undefined
         bannerTop = undefined
         for (const control of settings ? [...controls, settings] : controls) {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element) bannerTop = top - layer.top
+          if (control === banner.element) {
+            bannerTop = top - layer.top
+            if (compactLandscape) skyWidth = left - layer.left
+          }
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3646,7 +3655,15 @@ export class Shell implements System {
           // In landscape the controls stand beside the scene. Keep its full height below the mark.
           this.linksTop = innerHeight - 8
           const top = this.brandBottom + 4
-          this.galaxyFrame = [0.5, 0.5, 1.5 * (this.linksTop - top) / innerHeight]
+          const scale = 1.5 * (this.linksTop - top) / innerHeight
+          if (skyWidth !== undefined) {
+            const skyCenter = skyWidth / 2
+            this.overlay.style.setProperty('--lobby-landscape-sky-x', `${skyCenter}px`)
+            this.galaxyFrame = [skyCenter / layer.width, 0.5, Math.min(scale, skyWidth / layer.height * 0.85)]
+          } else {
+            this.overlay.style.removeProperty('--lobby-landscape-sky-x')
+            this.galaxyFrame = [0.5, 0.5, scale]
+          }
         } else {
           const navTop = nav.getBoundingClientRect().top
           this.galaxyFrame = undefined

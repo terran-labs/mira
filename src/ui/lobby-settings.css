@@ -200,7 +200,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot { font-size: 11px; letter-spacing: .18em; gap: 8px; padding: 0 12px; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
   .lobby-gear-dock:not(.is-beside-sheet) {
     right: max(10px, env(safe-area-inset-right));
     bottom: var(--lobby-phone-footer-bottom);
@@ -220,7 +220,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     gap: 4px;
     box-sizing: border-box;
     width: min(164px, calc(100vw - max(10px, env(safe-area-inset-left)) - max(10px, env(safe-area-inset-right))));
-    max-height: calc(100dvh - var(--lobby-phone-footer-bottom) - 52px - var(--lobby-menu-clear-top, max(10px, env(safe-area-inset-top))));
+    max-height: calc(100dvh - var(--lobby-phone-footer-bottom) - 52px - var(--lobby-compact-clear-top, var(--lobby-menu-clear-top, max(10px, env(safe-area-inset-top)))));
     padding: 8px;
     overflow: auto;
     overscroll-behavior: contain;
