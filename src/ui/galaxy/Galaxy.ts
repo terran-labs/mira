@@ -160,6 +160,16 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
 
 export const shortLobbyLandscape = (width: number, height: number): boolean => width > height && width <= 900 && height <= 480
 
+/**
+ * The short sky column needs an open view of the orbit plane after a swipe. Back the
+ * camera away and narrow its field together to steady globe sizes across the near and far lanes.
+ */
+export function shortLandscapeOrbitView(pose: Parameters<typeof poseView>[0], amount = 1): ReturnType<typeof poseView> {
+  const lens = 1 + 2 * amount
+  const overviewPitch = 0.88 + 0.34 * Math.sin(pose.pitch)
+  return poseView({ ...pose, pitch: mix(pose.pitch, overviewPitch, amount), reach: pose.reach * lens }, VIEW_TAN / lens)
+}
+
 /** Reserve room for full-size globes, then fit the vertical travel of their centres. */
 export function lobbyBannerFrame(
   frame: Readonly<Vec>, width: number, height: number, top: number, bannerTop: number | undefined,
@@ -2490,9 +2500,19 @@ export class Galaxy {
     const usableTop = Math.max(this.options.safeTop?.() ?? 0, topInset)
     // The short landscape layout (Shell, SHORT_LANDSCAPE) supplies its own frame.
     const frame = this.options.frame?.() ?? [0.5, baseFrameY, 1 - inset]
-    const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
+    const places = this.places(time), worlds = this.options.worlds
+    const liveView = this.camera(places)
     const bannerTop = this.options.bannerTop?.()
     const compactLandscape = shortLobbyLandscape(this.hostWidth, this.hostHeight)
+    const landscapeOverview = compactLandscape && !behindVeil && !this.opening && !this.editing &&
+      this.chosen < 0 && !this.flight && !this.diving
+    const lensGoal = landscapeOverview ? 1 : 0
+    // The lens change belongs to opening/closing the overview, not to orbit speed.
+    const lensMoves = !this.reduced.matches && !behindVeil && Math.abs(this.landscapeLens - lensGoal) > 0.001
+    this.landscapeLens = lensMoves ? mix(this.landscapeLens, lensGoal, perFrame(0.2, elapsed)) : lensGoal
+    const view = this.landscapeLens > 0
+      ? shortLandscapeOrbitView({ yaw: this.yaw, pitch: this.pitch, reach: this.reach, target: this.target }, this.landscapeLens)
+      : liveView
     const fitBottom = compactLandscape ? this.hostHeight - 16 : bannerTop
     const fitBanner = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving &&
       fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
@@ -2602,7 +2622,7 @@ export class Galaxy {
     this.markView = view; this.markPlaced = mark.placement; this.markBox = undefined
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
     // Held still, draw only while something is moving; the last frame stays on the canvas.
-    const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
+    const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || lensMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
     const glassBackdrop = !!this.glass?.available && liquidSelected()
     const glassChanged = glassBackdrop !== this.drewGlassBackdrop
     const twinsVisible = !!this.twinRenderer && this.controllable && !veiled() && this.opening === null
@@ -2938,6 +2958,7 @@ export class Galaxy {
   private markStart: number | null = null
   private markMode = 0
   private orbitCompression = 1
+  private landscapeLens = 0
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
     top: number, bannerTop: number, sunSlope: number,
   ): ReturnType<typeof lobbyBannerFrame> {

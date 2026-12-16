@@ -3,7 +3,7 @@ import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, portraitLobbyArrival, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -131,6 +131,43 @@ describe('galaxy layout', () => {
         expect(x - body.radius * scale).toBeGreaterThan(0)
         expect(x + body.radius * scale).toBeLessThan(skyWidth)
       }
+    }
+  })
+
+  it.each([[625, 289], [667, 375]])('preserves centre targeting after a low landscape swipe at %i by %i', (width, height) => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const home = arrivalPose(bodies, width, height)
+    const half = height / 2, skyWidth = width * 0.56 - 18, sunX = skyWidth / 2
+    const frameScale = skyWidth / height * 0.85
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const count = (view: ReturnType<typeof poseView>) => {
+      const places = orbitLayout(bodies, 0)
+      const [above, below, radius] = lobbyOrbitExtent(places, view, half)
+      const [right, left] = lobbyOrbitExtent(places, view, half, view.right)
+      const { frame, compression } = lobbyBannerFrame([sunX / width, 0.5, frameScale], width, height, 72, height - 16,
+        0, above, below, 26, radius)
+      const horizontal = lobbyOrbitWidthCompression(skyWidth, sunX, frameScale, right, left, radius)
+      const sun = { x: sunX, y: height * (1 - frame[1]), radius: Math.max(6, height * frameScale * 0.02),
+        depth: -dot(view.eye, view.forward) }
+      let hits = 0
+      for (let time = 0; time < 1200; time += 17) {
+        const screen = orbitLayout(bodies, time).map((body, index) => {
+          const delta = body.position.map((value, i) => value - view.eye[i])
+          const depth = dot(delta, view.forward)
+          const scale = half / (depth * view.tan) * frameScale
+          return { id: String(index), x: sunX + dot(delta, view.right) * scale * horizontal,
+            y: sun.y - dot(delta, view.up) * scale * compression, radius: body.radius * scale, depth, visible: depth > 0 }
+        })
+        hits += screen.filter(disk => pickLobbyTarget(screen, sun, disk.x, disk.y, 22, undefined, true) === disk.id).length
+      }
+      return hits
+    }
+    for (const yaw of [-1.1, 0.2, 1.9]) {
+      const swiped = { yaw, pitch: -0.15, reach: home.distance, target: [0, 0, 0] as [number, number, number] }
+      const original = poseView(swiped, 0.62)
+      const overhead = shortLandscapeOrbitView(swiped)
+      expect(-dot(overhead.eye, overhead.forward) * overhead.tan).toBeCloseTo(-dot(original.eye, original.forward) * original.tan)
+      expect(count(overhead)).toBeGreaterThan(count(original))
     }
   })
 
