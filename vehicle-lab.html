@@ -150,6 +150,20 @@ body.still #side,body.still #status,body.still #hud{display:none}
 .lamp-study label:first-child{flex-grow:1.6}
 #hud .lamp-study{max-width:680px;padding:8px 12px}
 .lamp-study .btn{min-height:34px}
+@media (max-width:480px){
+  /* The Buggy lamp panel has several inline groups. The morph panel has only one. */
+  #hud .submorph:has(> .seg.inline ~ .seg.inline) .seg-track:has(> label:nth-of-type(3)) > label{
+    padding-inline:2px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    text-align:center;
+    text-wrap:balance;
+    line-height:1.2;
+  }
+  /* Native selects need room for the chosen label and their disclosure arrow. */
+  #hud .lamp-study > label:first-child{flex-basis:100%}
+  #hud .lamp-study > label:nth-child(2){flex-basis:150px}
+}
 .creation-studio{--panel:rgba(37,34,30,.91);--raise:#3b3833;--accent:#dcc797;--accent-ink:#2c261f;--line:#514b41;--muted:#d1c7b7;background:#f3e8d2}
 .creation-studio #side{border-radius:12px;border:1px solid #e7dbc744;overflow:hidden}
 .creation-studio .tree-item[aria-current=true],.creation-studio .seg-track input:checked+label{background:#575043}
