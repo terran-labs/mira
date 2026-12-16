@@ -4034,6 +4034,7 @@ export class Shell implements System {
         return true
       },
       landscapeSky: () => landscapeSky,
+      overviewBlockers: () => space?.blockers,
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
         if (next === wordmarkAnchor) return

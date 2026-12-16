@@ -141,6 +141,8 @@ export interface GalaxyOptions {
   /** Measure the new card layout synchronously. True when an open card needs the new fit immediately. */
   measureOpenBannerOnRotation?(): boolean
   landscapeSky?(): ReturnType<typeof compactLandscapeSky>
+  /** Visible lobby controls in host CSS pixels, already measured for caption placement. */
+  overviewBlockers?(): readonly ScreenBox[] | undefined
   onWordmarkAnchor?(y: number): void
   liftTop?(): number | undefined
   onPresence?(values: Populations, total: LobbyPopulationSnapshot | null): void
@@ -884,7 +886,8 @@ export function pickWorld(screen: readonly { id: string; x: number; y: number; r
   return onId ?? nearId
 }
 /** Keep overlapping centers independently reachable without altering radii or depth order. */
-export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: ScreenDisc): void {
+export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: ScreenDisc,
+  blockers: readonly ScreenBox[] = [], gap = 2): void {
   const move = (disc: LabelPlace, dx: number, dy: number) => {
     if (2 * disc.radius > Math.min(bounds.right - bounds.left, bounds.bottom - bounds.top)) return
     disc.x = Math.max(bounds.left + disc.radius, Math.min(bounds.right - disc.radius, disc.x + dx))
@@ -893,10 +896,28 @@ export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: 
   const push = (disc: LabelPlace, obstacle: ScreenDisc, share: number): boolean => {
     const dx = disc.x - obstacle.x, dy = disc.y - obstacle.y
     const distance = Math.hypot(dx, dy)
-    const overlap = disc.radius + obstacle.radius + 2 - distance
+    const overlap = disc.radius + obstacle.radius + gap - distance
     if (overlap <= 0.05) return false
     const outward = distance > 1e-5 ? [dx / distance, dy / distance] : [1, 0]
     move(disc, outward[0] * overlap * share, outward[1] * overlap * share)
+    return true
+  }
+  const avoidControl = (disc: LabelPlace, box: ScreenBox): boolean => {
+    const pad = disc.radius + gap
+    if (disc.x <= box.left - pad || disc.x >= box.right + pad ||
+        disc.y <= box.top - pad || disc.y >= box.bottom + pad) return false
+    // Use the nearest available exit. A dock flush with an edge can only be
+    // cleared on its open sides.
+    const exits: [number, number][] = []
+    const left = box.left - pad, right = box.right + pad, top = box.top - pad, bottom = box.bottom + pad
+    if (left >= bounds.left + disc.radius) exits.push([left - disc.x, 0])
+    if (right <= bounds.right - disc.radius) exits.push([right - disc.x, 0])
+    if (top >= bounds.top + disc.radius) exits.push([0, top - disc.y])
+    if (bottom <= bounds.bottom - disc.radius) exits.push([0, bottom - disc.y])
+    const exit = exits.reduce<[number, number] | undefined>((best, step) =>
+      !best || Math.abs(step[0] + step[1]) < Math.abs(best[0] + best[1]) ? step : best, undefined)
+    if (!exit) return false
+    move(disc, ...exit)
     return true
   }
   for (const disc of discs) if (disc.visible) move(disc, 0, 0)
@@ -906,6 +927,7 @@ export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: 
       const disc = discs[i]
       if (!disc.visible) continue
       if (push(disc, sun, 1)) crowded = true
+      for (const blocker of blockers) if (avoidControl(disc, blocker)) crowded = true
       for (let j = i + 1; j < discs.length; j++) {
         const other = discs[j]
         if (!other.visible) continue
@@ -916,6 +938,103 @@ export function separateLobbyDiscs(discs: LabelPlace[], bounds: ScreenBox, sun: 
       }
     }
     if (!crowded) break
+  }
+  // Honor controls even if a dense layout exhausts the separation iterations.
+  for (const disc of discs) if (disc.visible) for (const blocker of blockers) avoidControl(disc, blocker)
+}
+
+interface OverviewViewport {
+  width: number
+  height: number
+  frame: Readonly<Vec>
+  bounds: ScreenBox
+  blockers: readonly ScreenBox[]
+  landscape?: boolean
+}
+
+type OverviewView = ReturnType<typeof poseView>
+type OverviewPose = { yaw: number; pitch: number; distance: number }
+
+export function overviewProjection(view: OverviewView, viewport: OverviewViewport) {
+  const { width, height, frame } = viewport
+  const half = Math.min(width, height) * frame[2] / 2
+  const cx = width * frame[0], cy = height * (1 - frame[1])
+  const project = (point: Vec, radius: number) => {
+    const d = sub(point, view.eye), depth = dot(d, view.forward)
+    const scale = half / (Math.max(0.001, depth) * view.tan)
+    return { x: cx + dot(d, view.right) * scale, y: cy - dot(d, view.up) * scale, radius: radius * scale, depth, visible: depth > 0 }
+  }
+  const sun = { ...project([0, 0, 0], 0), radius: Math.max(6, half * 0.04) }
+  return { project, sun, half }
+}
+
+/** Choose a single arrival camera using the actual phase. No clock jump or per-frame reframing. */
+export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: OverviewPose, viewport: OverviewViewport): OverviewPose {
+  const { bounds, blockers } = viewport
+  if (!places.length) return home
+  let best = home, bestScore = -Infinity
+  for (const zoom of [1, 1.15, 1.32]) for (const pitch of [home.pitch, 0.48, 0.62]) for (let i = 0; i < 16; i++) {
+    const yaw = home.yaw + i * Math.PI / 8, distance = home.distance * zoom
+    const pose = { yaw, pitch, reach: distance, target: [0, 0, 0] as Vec }
+    const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
+    const { project, sun } = overviewProjection(view, viewport)
+    const discs = places.map(place => project(place.position, place.radius))
+    if (discs.some(disc => !disc.visible)) continue
+    let clearance = Infinity, meanX = 0
+    for (const [j, disc] of discs.entries()) {
+      meanX += disc.x
+      clearance = Math.min(clearance, disc.x - bounds.left - disc.radius, bounds.right - disc.x - disc.radius,
+        disc.y - bounds.top - disc.radius, bounds.bottom - disc.y - disc.radius)
+      clearance = Math.min(clearance, Math.hypot(disc.x - sun.x, disc.y - sun.y) - disc.radius - sun.radius)
+      for (let k = 0; k < j; k++) {
+        const other = discs[k]
+        clearance = Math.min(clearance, Math.hypot(disc.x - other.x, disc.y - other.y) - disc.radius - other.radius)
+      }
+      for (const blocker of blockers) {
+        const dx = Math.max(blocker.left - disc.x, disc.x - blocker.right, 0)
+        const dy = Math.max(blocker.top - disc.y, disc.y - blocker.bottom, 0)
+        clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
+      }
+    }
+    const imbalance = Math.abs(meanX / discs.length - sun.x)
+    // First protect the targets. Once clear, favor balance and the owner's zoom/tilt.
+    const score = Math.min(18, clearance) - imbalance * 0.16 - (zoom - 1) * 24 - Math.abs(pitch - home.pitch) * 12
+    if (score > bestScore) { bestScore = score; best = { yaw, pitch, distance } }
+  }
+  return best
+}
+
+/** Ease local render offsets without ever changing the simulation or camera. */
+export class LobbyOverviewOffsets {
+  private readonly offsets = new Map<string, { x: number; y: number }>()
+  get active(): boolean { return this.offsets.size > 0 }
+  moving = false
+
+  step(discs: LabelPlace[], viewport: OverviewViewport, sun: ScreenDisc, elapsed: number, enabled: boolean, snap: boolean): void {
+    const ease = snap ? 1 : 1 - Math.exp(-Math.max(0, elapsed) / 0.11)
+    const targets = enabled ? discs.map(disc => {
+      // Start from the visible side of a close pass, then relax toward the orbit.
+      // Two raw centers can cross without reversing the desired separation in one frame.
+      const offset = this.offsets.get(disc.id)
+      return { ...disc, x: disc.x + (offset?.x ?? 0) * (1 - ease), y: disc.y + (offset?.y ?? 0) * (1 - ease) }
+    }) : undefined
+    if (targets) separateLobbyDiscs(targets, viewport.bounds, sun, viewport.blockers, viewport.landscape ? 2 : 8)
+    this.moving = false
+    for (const [i, disc] of discs.entries()) {
+      const target = targets?.[i]
+      const x = target && disc.visible ? target.x - disc.x : 0, y = target && disc.visible ? target.y - disc.y : 0
+      const previous = this.offsets.get(disc.id) ?? { x: 0, y: 0 }
+      const distance = Math.hypot(x - previous.x, y - previous.y)
+      const settling = distance > 0.025
+      // A newly measured control or the end of a manual camera move can change
+      // the requested offset more than ordinary orbital motion does.
+      const blend = snap || !settling ? 1 : enabled ? Math.min(1, elapsed * 300 / distance) : ease
+      const next = { x: mix(previous.x, x, blend), y: mix(previous.y, y, blend) }
+      this.moving ||= settling && blend < 1
+      if (next.x || next.y) this.offsets.set(disc.id, next)
+      else this.offsets.delete(disc.id)
+      if (disc.visible) { disc.x += next.x; disc.y += next.y }
+    }
   }
 }
 
@@ -1991,6 +2110,11 @@ export class Galaxy {
   /** The first view is the resting view, so nothing has to move to reach it (reduced motion never moves by itself). */
   private pitch: number = REST.pitch
   private framed = false
+  private overviewHome?: OverviewPose
+  private overviewZoomScale = 1
+  private overviewInput = -Infinity
+  private overviewClock?: number
+  private readonly overviewOffsets = new LobbyOverviewOffsets()
   /**
    * How bright the galaxy is: 1 as the lobby, lower as the backdrop of an open panel, so
    * text on glass reads even where the browser's frost is weak (WebKit's is).
@@ -2156,7 +2280,9 @@ export class Galaxy {
   freshPose(): { yaw: number; pitch: number; distance: number } {
     const width = this.hostWidth > 1 ? this.hostWidth : this.host.clientWidth
     const height = this.hostHeight > 1 ? this.hostHeight : this.host.clientHeight
-    return arrivalPose(this.options.worlds.map(bodyOf), width, height)
+    const home = arrivalPose(this.options.worlds.map(bodyOf), width, height)
+    const overview = this.overviewHome
+    return overview ? { yaw: overview.yaw, pitch: overview.pitch, distance: home.distance * this.overviewZoomScale } : home
   }
   /** Apply the current graphics level and host thermal policy to ladder floor, render scale, and crisp pass. */
   syncQuality(): void {
@@ -2186,6 +2312,7 @@ export class Galaxy {
   private away = false
   private startReturn(): void {
     this.away = false
+    this.overviewInput = -Infinity
     const to = this.freshPose()
     if (this.reduced?.matches) { this.applyPose(to); this.returnTo = null; this.markRig.pose = null; return }
     this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach }
@@ -2483,16 +2610,24 @@ export class Galaxy {
       this.host.addEventListener('focusin', event => this.focusCaption(label(event.target) ?? null), options)
       this.host.addEventListener('focusout', () => this.focusCaption(null), options)
       for (const type of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(type, event => this.up(event, type === 'pointerup'), options)
-      canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; if (this.chosen < 0) this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) }, { signal, passive: false })
+      canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; if (this.chosen < 0) { this.overviewInput = this.handled; this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) } }, { signal, passive: false })
       // The first view is the arrival view for this screen (arrivalPose).
       if (!this.framed) {
         this.framed = true
         const { width, height } = this.host.getBoundingClientRect()
-        const pose = width <= 650 && width > 0 && height > width * 1.2
-          ? portraitLobbyArrival(this.options.worlds.map(bodyOf), width, height)
-          : undefined
-        if (pose && !this.clockHold) this.orbitClock = pose.time
-        this.applyPose(pose ?? this.freshPose()); this.reach = this.distance
+        const bodies = this.options.worlds.map(bodyOf)
+        const home = arrivalPose(bodies, width, height)
+        const sky = this.options.landscapeSky?.()
+        const top = Math.max(this.options.safeTop?.() ?? 0, this.options.topInset?.() ?? 0)
+        const frame = this.options.frame?.() ?? [0.5, FRAME_Y, 1 - Math.min(0.3, top / Math.max(1, height))]
+        const bounds = { left: 12, right: (sky?.width ?? width) - 12, top: (sky?.top ?? top) + 8, bottom: height - 24 }
+        const time = this.clockHold ? this.clock : this.orbitClock
+        const pose = chooseLobbyOverviewPose(orbitLayout(bodies, time, false, 'lobby'), home, {
+          width, height, frame, bounds, blockers: this.options.overviewBlockers?.() ?? [], landscape: sky !== undefined,
+        })
+        this.overviewHome = pose
+        this.overviewZoomScale = pose.distance / home.distance
+        this.applyPose(pose); this.reach = this.distance
       }
       this.show()
       flushWarmed(gl)
@@ -2954,24 +3089,33 @@ export class Galaxy {
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
     const pathShift = this.uPathShiftBuf
     pathShift.fill(0)
-    if (skyWidth !== undefined) {
-      const half = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
-      const cx = this.hostWidth * this.framing[0], cy = this.hostHeight * (1 - this.framing[1])
-      const sun = { x: cx + sunSlopeX * half / view.tan, y: cy - sunSlope * half / view.tan,
-        radius: Math.max(6, half * 0.04), depth: sunDepth }
-      const disks = places.map((place, i) => {
-        const d = sub(place.position, view.eye), depth = dot(d, view.forward)
-        const scale = half / (Math.max(0.001, depth) * view.tan)
-        return { id: worlds[i].id, x: cx + dot(d, view.right) * scale, y: cy - dot(d, view.up) * scale,
-          radius: place.radius * scale, depth, visible: depth > 0 }
-      })
+    const restingOverview = this.controllable && !behindVeil && !this.opening && !this.editing &&
+      !this.returnTo && !this.drag?.moved && this.pointers.size < 2 &&
+      (bannerTop === undefined || this.hostWidth > 650) &&
+      this.pitch > 0.12 && Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.3 &&
+      (this.reduced.matches ? this.overviewInput === -Infinity : (!Number.isFinite(this.overviewInput) ||
+        this.swingResting && performance.now() - this.overviewInput > Math.max(0.6, returnDelay.value) * 1000))
+    const avoid = skyWidth !== undefined || restingOverview
+    const captureSeek = this.clockHold && this.overviewClock !== time
+    this.overviewClock = time
+    if (avoid || this.overviewOffsets.active) {
       const wordmark = this.markShown > 0 ? this.wordmarkScreenBox() : null
+      const blockers = [...(this.options.overviewBlockers?.() ?? [])]
+      if (wordmark) blockers.push({ left: wordmark.x, top: wordmark.y, right: wordmark.x + wordmark.width,
+        bottom: wordmark.y + wordmark.height })
+      const viewport: OverviewViewport = {
+        width: this.hostWidth, height: this.hostHeight, frame: this.framing, blockers, landscape: skyWidth !== undefined,
+        bounds: { left: 8, right: (skyWidth ?? this.hostWidth) - 8, top: fitTop + 8, bottom: this.hostHeight - 16 },
+      }
+      const { project, sun, half } = overviewProjection(view, viewport)
+      if (skyWidth !== undefined) {
+        const markHalf = Math.max(mark.layout?.box.height ?? 0, wordmark?.height ?? 0) / 2
+        const reservedMarkBottom = lobbyWordmarkCenter(fitTop, sun.y) + markHalf
+        viewport.bounds.top = Math.max(fitTop, reservedMarkBottom + 4, wordmark ? wordmark.y + wordmark.height + 4 : 0)
+      }
+      const disks = places.map((place, i) => ({ id: worlds[i].id, ...project(place.position, place.radius) }))
       const before = disks.map(({ x, y }) => [x, y])
-      const markHalf = Math.max(mark.layout?.box.height ?? 0, wordmark?.height ?? 0) / 2
-      const reservedMarkBottom = lobbyWordmarkCenter(fitTop, sun.y) + markHalf
-      separateLobbyDiscs(disks, { left: 6, right: skyWidth - 6,
-        top: Math.max(fitTop, reservedMarkBottom + 4, wordmark ? wordmark.y + wordmark.height + 4 : 0),
-        bottom: this.hostHeight - 16 }, sun)
+      this.overviewOffsets.step(disks, viewport, sun, elapsed, avoid, snapBannerFit || captureSeek || this.frames === 0)
       for (let i = 0; i < disks.length; i++) {
         const { x, y, depth, visible } = disks[i]
         if (!visible) continue
@@ -2988,7 +3132,7 @@ export class Galaxy {
       }
     }
     // Held still, draw only while something is moving; the last frame stays on the canvas.
-    const moving = this.orbitMotion.moving || glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || lensMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
+    const moving = this.overviewOffsets.moving || this.orbitMotion.moving || glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || lensMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
     const glassBackdrop = !!this.glass?.available && liquidSelected()
     const glassChanged = glassBackdrop !== this.drewGlassBackdrop
     const twinsVisible = !!this.twinRenderer && this.controllable && !veiled() && this.opening === null
@@ -3530,7 +3674,7 @@ export class Galaxy {
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
   private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
-  private orbit(x: number, y: number, zoom: number): void { this.handled = performance.now();
+  private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now();
     // Keys and sticks move the aim; the view eases after it as it does after a finger.
     this.wake = 2; this.adopt()
     const yaw = this.swingYaw, pitch = this.swingPitch
@@ -3596,7 +3740,7 @@ export class Galaxy {
     // Never while a finger is down, round a chosen world, behind a sheet or under reduced motion.
     if (!this.reduced.matches && !held && this.pointers.size === 0 && this.chosen < 0 && !this.flight && this.opening === null && this.backdrop === 1) {
       // Past a tilt limit too (a drag stretches it there): the limit's own spring and this pull the same way, toward rest.
-      this.swingPitch = pitchHome(this.swingPitch, dt, REST.pitch, pitchReturn.value * SWING.coast)
+      this.swingPitch = pitchHome(this.swingPitch, dt, this.overviewHome?.pitch ?? REST.pitch, pitchReturn.value * SWING.coast)
     }
     if (this.reduced.matches) {
       // No spring, coast or stretch: the view is where the finger or key put it, within limits.
@@ -3712,13 +3856,17 @@ export class Galaxy {
     const dx = event.clientX - point.x, dy = event.clientY - point.y; point.x = event.clientX; point.y = event.clientY
     if (this.pointers.size === 2) {
       const [a, b] = [...this.pointers.values()], pdx = a.x - b.x, pdy = a.y - b.y, gap = Math.sqrt(pdx * pdx + pdy * pdy)
-      if (this.pinch > 0 && this.chosen < 0) this.distance = Math.min(this.farthest, Math.max(6, this.distance * this.pinch / Math.max(1, gap)))
+      if (this.pinch > 0 && this.chosen < 0) {
+        this.overviewInput = this.handled
+        this.distance = Math.min(this.farthest, Math.max(6, this.distance * this.pinch / Math.max(1, gap)))
+      }
       this.pinch = gap; return
     }
     if (!this.drag || this.drag.id !== event.pointerId) return
     const ddx = event.clientX - this.drag.x, ddy = event.clientY - this.drag.y
     if (ddx * ddx + ddy * ddy > 49) this.drag.moved = true
     if (!this.drag.moved) return
+    this.overviewInput = this.handled
     this.adopt()
     const yaw = this.swingYaw, pitch = this.swingPitch, turn = -dx * 0.006, tilt = dy * 0.005
     this.pull.pitch += tilt; this.pull.yaw += turn; yaw.aim += turn
