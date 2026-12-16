@@ -17,24 +17,61 @@ dialog.lobby-spotlight > header {
   padding: 6px 20px 12px;
 }
 .lobby-spotlight > header > h2 { margin: 0; white-space: nowrap; font: 600 17px/1.3 system-ui, sans-serif; }
-.lobby-spotlight > header > input {
+.mira-shell.exploration-ui .lobby-spotlight > header > input[type="search"] {
   grid-column: 1 / -1;
   box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px;
-  border: 1px solid var(--s3-line); border-radius: 10px; background: rgb(0 0 0 / .24);
-  color: inherit; font: 400 16px/1.35 system-ui, sans-serif;
+  border: 1px solid transparent; border-radius: 10px;
+  background: linear-gradient(rgb(22 24 27), rgb(15 17 20)) padding-box,
+    linear-gradient(160deg, rgb(222 229 236 / .44), rgb(204 214 223 / .17)) border-box;
+  color: var(--s3-ink); color-scheme: dark; font: 400 16px/1.35 system-ui, sans-serif;
+  box-shadow: none; transition: none;
+}
+.mira-shell.exploration-ui .lobby-spotlight > header > input[type="search"]:focus {
+  border-color: transparent;
+  outline: 2px solid color-mix(in srgb, var(--s3-accent-2) 68%, transparent);
+  outline-offset: -2px;
+}
+.lobby-spotlight input[type="search"]::placeholder { color: var(--s3-soft); }
+/* Tint Chromium and Safari's own clear button. Its appearance and hit area stay native. */
+.lobby-spotlight input[type="search"]::-webkit-search-cancel-button {
+  filter: grayscale(1) brightness(2);
+  cursor: pointer;
 }
 .lobby-spotlight-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 10px; }
 .lobby-spotlight-status { margin: 6px 8px; font-size: 13px; }
 .lobby-spotlight-status:empty { display: none; }
 .lobby-spotlight-refresh { margin: 4px 8px; min-height: 44px; }
 .lobby-spotlight-refresh[hidden] { display: none; }
-.lobby-spotlight-group h3 { margin: 8px 8px 4px; color: var(--s3-ink-dim, inherit); font: 500 12px/1.4 system-ui, sans-serif; }
-.lobby-spotlight-group button {
-  display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 6px 8px;
-  text-align: left; color: inherit; background: transparent; border: 1px solid transparent;
-  border-radius: 8px; cursor: pointer; overflow-wrap: anywhere;
+.lobby-spotlight-group { display: grid; gap: 3px; margin-block-start: 8px; }
+.lobby-spotlight-group h3 {
+  margin: 0 10px 2px; color: var(--s3-dim); font: 600 11px/1.4 system-ui, sans-serif;
+  letter-spacing: .1em; text-transform: uppercase;
 }
-.lobby-spotlight-group button small { font-weight: 400; opacity: .8; }
-.lobby-spotlight-group button:is(:hover, [aria-selected=true]) {
-  background: rgb(255 255 255 / .1); border-color: var(--s3-line-quiet);
+.mira-shell.exploration-ui .lobby-spotlight-group > button[role="option"] {
+  display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 7px 10px;
+  text-align: start; color: var(--s3-ink); font: 500 15px/1.3 system-ui, sans-serif;
+  letter-spacing: normal; background: transparent; border: 0;
+  border-inline-start: 2px solid transparent; border-radius: 6px; box-shadow: none; text-shadow: none;
+  cursor: pointer; overflow-wrap: anywhere; transition: none;
+}
+.lobby-spotlight-group button small { color: var(--s3-dim); font: 400 12px/1.35 system-ui, sans-serif; }
+.mira-shell.exploration-ui .lobby-spotlight-group > button[role="option"]:hover {
+  background: rgb(255 255 255 / .07);
+}
+.mira-shell.exploration-ui .lobby-spotlight-group > button[aria-selected="true"] {
+  background: linear-gradient(90deg, rgb(206 222 238 / .18), rgb(206 222 238 / .09));
+  border-inline-start-color: var(--s3-accent-2);
+}
+.mira-shell.exploration-ui .lobby-spotlight-group > button[role="option"]:focus-visible {
+  outline: 2px solid var(--s3-accent-2); outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .mira-shell.exploration-ui .lobby-spotlight > header > input[type="search"] {
+    background: Canvas; color: CanvasText; border-color: CanvasText; color-scheme: light dark;
+  }
+  .lobby-spotlight input[type="search"]::-webkit-search-cancel-button { filter: none; }
+  .mira-shell.exploration-ui .lobby-spotlight > header > input[type="search"]:focus,
+  .mira-shell.exploration-ui .lobby-spotlight-group > button:is([aria-selected="true"], [role="option"]:focus-visible) {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
 }
