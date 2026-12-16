@@ -47,6 +47,7 @@ const COMPILE_WAIT_MS = 20000
 export class UfoViews {
   readonly renderer: THREE.WebGPURenderer
   private readonly views = new Set<View>()
+  private readonly opaqueDepth = new Map<View, THREE.RenderTarget>()
   private readonly observer: IntersectionObserver
   private turn = 0
   private disposed = false
@@ -127,6 +128,37 @@ export class UfoViews {
   remove(view: View) {
     this.views.delete(view)
     this.observer.unobserve(view.canvas)
+    this.opaqueDepth.get(view)?.dispose()
+    this.opaqueDepth.delete(view)
+  }
+
+  /** Opt this view into a current-frame opaque depth texture for its transparent materials. */
+  enableOpaqueDepth(view: View): THREE.DepthTexture {
+    const existing = this.opaqueDepth.get(view)?.depthTexture
+    if (existing) return existing
+    const depth = new THREE.DepthTexture(1, 1)
+    // A separate single-sample pass avoids copying the shared MSAA depth attachment.
+    this.opaqueDepth.set(view, new THREE.RenderTarget(1, 1, { count: 0, samples: 0, depthTexture: depth }))
+    return depth
+  }
+
+  private drawOpaqueDepth(v: View, target: THREE.RenderTarget, w: number, h: number): void {
+    const depth = target.depthTexture!
+    // With no color attachment Three sizes the framebuffer from the depth image.
+    depth.image.width = w
+    depth.image.height = h
+    target.setSize(w, h)
+    const renderer = this.renderer
+    const previousTarget = renderer.getRenderTarget()
+    const transparent = renderer.transparent
+    renderer.setRenderTarget(target)
+    renderer.transparent = false
+    try {
+      renderer.render(v.scene, v.camera)
+    } finally {
+      renderer.transparent = transparent
+      renderer.setRenderTarget(previousTarget)
+    }
   }
 
   /** Build every pipeline an object needs, against the scene it will join, before it shows. */
@@ -184,6 +216,8 @@ export class UfoViews {
       v.camera.updateProjectionMatrix()
       v.update?.(v.last ? Math.min(0.25, (now - v.last) / 1000) : 0)
       v.last = now
+      const depth = this.opaqueDepth.get(v)
+      if (depth) this.drawOpaqueDepth(v, depth, w, h)
       this.renderer.setViewport(0, 0, w, h)
       this.renderer.render(v.scene, v.camera)
       v.surface.drawImage(backing, 0, 0, w, h, 0, 0, w, h)
@@ -199,6 +233,8 @@ export class UfoViews {
     this.disposed = true
     this.observer.disconnect()
     this.views.clear()
+    for (const target of this.opaqueDepth.values()) target.dispose()
+    this.opaqueDepth.clear()
     this.envTarget?.dispose()
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
