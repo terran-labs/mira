@@ -52,6 +52,8 @@ import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../veh
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
 import { BiomeBanner } from './galaxy/BiomeBanner'
+import { mountLobbyTotals } from './galaxy/LobbyTotals'
+import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { proposeNewWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
@@ -408,6 +410,7 @@ export class Shell implements System {
   private hostThermal: number | null = thermalStatus()
   private readonly isMobileDevice = deviceClassSync() !== 'desktop'
   private planetCards?: PlanetTooltip
+  private readonly lobbyTotals: ReturnType<typeof mountLobbyTotals>
   private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
 
@@ -541,6 +544,8 @@ export class Shell implements System {
     this.forwardHold = this.element.querySelector('.buggy-forward-hold')!
     this.panels = new SlidingPanels(this.element.querySelector('.lobby-panels')!)
     const shellMsgEl = this.element.querySelector<HTMLElement>('.shell-message')!
+    this.lobbyTotals = mountLobbyTotals(this.element.querySelector<HTMLElement>('.lobby-footer')!)
+    this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
     this.toastParamUnsub = params.onChange((id, _value, source) => {
@@ -3406,7 +3411,10 @@ export class Shell implements System {
     if (this.twins) {
       this.element.classList.add('lobby-twins')
       this.installTwinChooser()
-      this.flatTwinPresence = new PresenceFeed(orbitPlanets.map(planet => planet.id), values => this.updateTwinPresence(values))
+      this.flatTwinPresence = new PresenceFeed(orbitPlanets.map(planet => planet.id), (values, total) => {
+        this.lobbyTotals.setPopulation(total)
+        this.updateTwinPresence(values)
+      })
       document.addEventListener('visibilitychange', () => this.syncTwinLobby(), { signal: this.abort.signal })
     }
     const installCaption = (world: GalaxyWorld) => {
@@ -3496,7 +3504,8 @@ export class Shell implements System {
       }
     }
     for (const world of worlds) installCaption(world)
-    const updatePublicPresence = (values: Populations) => {
+    const updatePublicPresence = (values: Populations, total: LobbyPopulationSnapshot | null) => {
+      this.lobbyTotals.setPopulation(total)
       if (this.twins) { this.updateTwinPresence(values); return }
       for (const world of worlds) {
         if (world.forming || world.id === 'custom') continue

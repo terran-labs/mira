@@ -10,6 +10,7 @@
  * its WebGL context back when disabled.
  */
 import { readGamepads } from '../../../shared/gamepad'
+import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
 import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, surfaceObserver } from '../../world/sky/dayCycle'
 import { solarCoordinates } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
@@ -134,7 +135,7 @@ export interface GalaxyOptions {
    */
   safeTop?(): number
   liftTop?(): number | undefined
-  onPresence?(values: Populations): void
+  onPresence?(values: Populations, total: LobbyPopulationSnapshot | null): void
   presenceVisible?(): boolean
 }
 /**
@@ -1592,7 +1593,9 @@ export class Galaxy {
     // The first view frames every orbit.
     this.distance = this.reach = fitDistance(options.worlds.map(bodyOf))
     const recipes = [...new Set(options.worlds.filter(w => w.id !== 'custom').map(w => w.recipe ?? w.id))]
-    this.presence = new PresenceFeed(recipes, values => { this.population = values; this.wake = 2; options.onPresence?.(values) })
+    this.presence = new PresenceFeed(recipes, (values, total) => {
+      this.population = values; this.wake = 2; options.onPresence?.(values, total)
+    })
     // A held backdrop or reduced-motion frame still needs to reflect a visual setting edit.
     const unsubscribe = params.onChange(id => {
       if (id === wordmarkPlacement.def.id || id === wordmarkCrispPass.def.id) this.prepareWordmarkPass()
