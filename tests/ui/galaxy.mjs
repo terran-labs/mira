@@ -492,6 +492,40 @@ async function verifyLandscapeBiomeRail() {
         await page.touchscreen.tap(closed.target.x, closed.target.y)
         await panel.waitFor({ state: 'visible' })
         assert.equal(await page.evaluate(() => window.mira.shell.selectedBiome?.recipe), closed.target.id)
+
+        // Check before the next rAF, so a deferred banner measurement cannot hide a stale draw.
+        const commits = await page.evaluate(async () => {
+          const { shell } = window.mira
+          const { galaxy, biomeBanner } = shell
+          const labels = document.querySelector('.galaxy-labels')
+          biomeBanner.close(false)
+          const states = []
+          for (const recipe of ['volcanic', 'alpine']) {
+            const before = galaxy.frames
+            const previousTop = galaxy.options.bannerTop()
+            galaxy.activate(recipe)
+            await Promise.resolve()
+            const top = biomeBanner.element.getBoundingClientRect().top - labels.getBoundingClientRect().top
+            const canvas = galaxy.canvas
+            const bounds = canvas.getBoundingClientRect()
+            const pickable = galaxy.screen.some(place => {
+              const x = bounds.left + place.x, y = bounds.top + place.y
+              return place.visible && document.elementFromPoint(x, y) === canvas &&
+                galaxy.pointerTarget({ clientX: x, clientY: y, pointerId: -1 }, 16) === place.id
+            })
+            states.push({ recipe, selected: shell.selectedBiome?.recipe, top, previousTop,
+              measuredTop: galaxy.options.bannerTop(), drew: galaxy.frames > before,
+              sunBottom: galaxy.sunScreen.y + galaxy.sunScreen.radius, pickable })
+          }
+          return states
+        })
+        for (const state of commits) {
+          assert.equal(state.selected, state.recipe)
+          assert.equal(state.measuredTop, state.top, 'the visible card is measured before the next frame')
+          if (state.top !== state.previousTop) assert.ok(state.drew, 'a changed banner top publishes a new draw before paint')
+          assert.ok(state.sunBottom < state.top, 'the committed Sun fits above the visible card')
+          assert.ok(state.pickable, 'the committed draw has a reachable globe at its projected centre')
+        }
       }
       await page.setViewportSize(viewport)
       await notice.waitFor({ state: 'hidden' })

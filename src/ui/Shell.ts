@@ -3186,6 +3186,7 @@ export class Shell implements System {
 
   private biomeEntryPending?: AbortController
   private openingPublicWorld = false
+  private refreshOpenBiomeBanner?: () => void
 
   private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement): void {
     const recipe = cleanRecipeId(world.recipe)
@@ -3199,6 +3200,7 @@ export class Shell implements System {
       this.galaxy?.selectBiome(recipe)
       this.trackBiomeSelection()
       this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name)
+      this.refreshOpenBiomeBanner?.()
       return
     }
     this.showPlanetDetails({
@@ -3615,6 +3617,7 @@ export class Shell implements System {
               if (preview) {
                 selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
                 banner.show(recipe, undefined, selected.proposal.name)
+                this.refreshOpenBiomeBanner?.()
                 this.say('That suggestion is already in use. A new one is ready.')
                 return
               }
@@ -3743,12 +3746,29 @@ export class Shell implements System {
         read()
       } else measureFrame = requestAnimationFrame(read)
     }
-    redrawClosedBanner = () => {
-      measure()
+    const reducedBannerGalaxy = () => {
       if (!this.mqReduced.matches || innerWidth > 650 || innerWidth >= innerHeight ||
           !this.galaxy?.live || document.hidden || this.overlay.inert || this.dropping) return
+      return this.galaxy
+    }
+    redrawClosedBanner = () => {
+      const galaxy = reducedBannerGalaxy()
+      if (!galaxy) { measure(); return }
       measure(true)
-      this.galaxy.redrawNow()
+      galaxy.redrawNow()
+    }
+    this.refreshOpenBiomeBanner = () => {
+      const galaxy = reducedBannerGalaxy()
+      if (!galaxy) { measure(); return }
+      const previousTop = bannerTop
+      measure(true)
+      if (bannerTop === previousTop) return
+      const frames = galaxy.frames
+      // If the controller opened the card inside a draw, that draw already sees the new
+      // banner top. Otherwise publish the fitted sky and its hit targets before paint.
+      queueMicrotask(() => {
+        if (banner.open && galaxy === reducedBannerGalaxy() && galaxy.frames === frames) galaxy.redrawNow()
+      })
     }
     const logoMark = this.element.querySelector<SVGElement>('.shell-logo')!
     let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
@@ -3760,7 +3780,10 @@ export class Shell implements System {
       }
       return cachedLogoBox
     }
-    const captionSpace = new ResizeObserver(() => measure())
+    const captionSpace = new ResizeObserver(entries => {
+      if (banner.open && entries.some(entry => entry.target === banner.element)) this.refreshOpenBiomeBanner?.()
+      else measure()
+    })
     for (const element of [labels, brand, logoMark, this.overlay, ...controls]) captionSpace.observe(element)
     const captionControls = new MutationObserver(() => {
       const next = this.element.querySelector<HTMLElement>('#lobby-settings')
