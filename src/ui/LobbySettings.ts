@@ -118,6 +118,8 @@ export interface LobbySettingsOptions {
   build?: string
   /** A click cue. */
   cue?(): void
+  /** The compact menu takes over the same space as the biome banner. */
+  menuOpening?(): void
   /** Called as the card opens: the shell closes any lobby sheet. */
   opening?(): void
   /** Called right before the Dimensional portal modal opens so open lobby UI closes cleanly. */
@@ -141,6 +143,8 @@ const CARD_SHOWN_TO_HIDDEN: Keyframe[] = [{ opacity: 1, transform: 'none' }, { o
 export class LobbySettings {
   /** Settings, Welcome and Updates, for the lobby to place in its lower right. */
   readonly dock = document.createElement('div')
+  readonly menuPanel = document.createElement('div')
+  private readonly menu = document.createElement('button')
   private readonly foot = document.createElement('button')
   readonly gear = document.createElement('button')
   /** The version's own corner, the lower left, for the lobby to place beside the dock. */
@@ -170,6 +174,8 @@ export class LobbySettings {
   private readonly closeBtn: HTMLButtonElement
   private readonly glassParam = params.get('hud.glass')
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  private readonly compactMenu = matchMedia('(max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px)')
+  private readonly compactLinks = matchMedia('(max-width: 540px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px)')
 
   constructor(private readonly parent: HTMLElement, private readonly options: LobbySettingsOptions = {}) {
     const signal = this.abort.signal
@@ -185,9 +191,59 @@ export class LobbySettings {
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.setAttribute('aria-controls', 'lobby-settings')
     this.version.type = 'button'; this.version.className = 'lobby-version'; this.version.dataset.lobbyVersion = ''
     this.version.textContent = label; this.version.title = `Version ${label}: what is new`; this.version.setAttribute('aria-label', `Version ${label}, open Updates`); this.version.setAttribute('aria-haspopup', 'dialog')
-    this.dock.append(this.gear, this.about, this.keep)
-    // The version and community links share the lower-left dock.
-    this.versionDock.className = 'lobby-version-dock'; this.versionDock.append(communityNav(this.version))
+    this.menu.type = 'button'
+    this.menu.className = 'lobby-control lobby-menu-button liquid-glass'
+    this.menu.textContent = 'Menu'
+    this.menu.setAttribute('aria-expanded', 'false')
+    this.menu.setAttribute('aria-controls', 'lobby-menu-panel')
+    this.menuPanel.id = 'lobby-menu-panel'
+    this.menuPanel.className = 'lobby-menu-panel modal-card liquid-glass'
+    this.menuPanel.hidden = true
+    this.dock.append(this.menu, this.menuPanel)
+
+    const nav = communityNav(this.version)
+    this.versionDock.className = 'lobby-version-dock'
+    const menuLinks = document.createElement('div')
+    menuLinks.className = 'lobby-version-dock lobby-menu-links'
+    const syncFooter = () => {
+      const focused = document.activeElement
+      this.closeMenu()
+      const host = this.compactMenu.matches ? this.menuPanel : this.dock
+      host.append(this.gear, this.about, this.keep)
+      if (this.compactLinks.matches) {
+        this.menuPanel.append(menuLinks)
+        menuLinks.append(nav)
+      } else {
+        this.versionDock.append(nav)
+        menuLinks.remove()
+      }
+      if (focused instanceof HTMLElement && (this.dock.contains(focused) || this.versionDock.contains(focused))) {
+        const target = focused === this.menu && !this.compactMenu.matches ? this.gear : this.footerOpener(focused)
+        target.focus({ preventScroll: true })
+      }
+    }
+    syncFooter()
+    this.compactMenu.addEventListener('change', syncFooter, { signal })
+    this.compactLinks.addEventListener('change', syncFooter, { signal })
+    this.menu.addEventListener('click', () => {
+      if (!this.menuPanel.hidden) { this.closeMenu(); return }
+      options.menuOpening?.()
+      this.menuPanel.hidden = false
+      this.menu.setAttribute('aria-expanded', 'true')
+    }, { signal })
+    this.menuPanel.addEventListener('click', event => {
+      if (event.target instanceof Element && event.target.closest('a')) this.closeMenu(true)
+    }, { signal })
+    const dismissMenu = (event: Event) => {
+      if (event.target instanceof Node && !this.dock.contains(event.target)) this.closeMenu()
+    }
+    window.addEventListener('pointerdown', dismissMenu, { capture: true, signal })
+    window.addEventListener('focusin', dismissMenu, { signal })
+    window.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || this.menuPanel.hidden) return
+      event.preventDefault(); event.stopImmediatePropagation()
+      this.closeMenu(true)
+    }, { capture: true, signal })
 
     this.host.className = 'lobby-settings-host'
     // One section open at a time, and the card scrolls inside: on a short screen Graphics alone
@@ -382,6 +438,17 @@ export class LobbySettings {
 
   get isOpen(): boolean { return this.shown }
 
+  closeMenu(returnFocus = false): void {
+    if (this.menuPanel.hidden) return
+    this.menuPanel.hidden = true
+    this.menu.setAttribute('aria-expanded', 'false')
+    if (returnFocus) this.menu.focus({ preventScroll: true })
+  }
+
+  footerOpener(target: HTMLElement): HTMLElement {
+    return this.menuPanel.contains(target) ? this.menu : target
+  }
+
   /** The Liquid glass fold's frame: it opens out under Style and Tint at Liquid (lobby-settings.css). */
   private readonly liquid = document.createElement('div')
   private liquidGone = 0
@@ -415,7 +482,7 @@ export class LobbySettings {
 
   /** Where Settings stands, for the card's foot to sit on it (lobby-settings.css). */
   private anchor(): void {
-    const r = this.gear.getBoundingClientRect(), root = document.documentElement, s = this.inspector.element.style
+    const r = this.footerOpener(this.gear).getBoundingClientRect(), root = document.documentElement, s = this.inspector.element.style
     s.setProperty('--gear-bottom', `${root.clientHeight - r.bottom}px`); s.setProperty('--gear-right', `${root.clientWidth - r.right}px`)
     s.setProperty('--gear-width', `${r.width}px`); s.setProperty('--gear-height', `${r.height}px`)
   }
@@ -427,6 +494,7 @@ export class LobbySettings {
 
   open(): void {
     if (this.shown) return
+    this.closeMenu()
     this.shown = true; this.closing?.cancel(); this.closing = undefined
     this.options.cue?.(); this.options.opening?.()
     const group = (this.options.gameInspector?.() ?? this.parent).querySelector<HTMLElement>('.world-inspector:not(.lobby-settings) .wi-group[data-group="Glass"]')
@@ -462,7 +530,7 @@ export class LobbySettings {
     this.inspector.hideTooltip()
     // The button is back under the card at once; the card shrinks and fades into it.
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.classList.remove('is-current', 'is-under-card'); this.dock.classList.remove('is-open')
-    if (returnFocus) this.gear.focus({ preventScroll: true })
+    if (returnFocus) this.footerOpener(this.gear).focus({ preventScroll: true })
     const detach = () => { if (!this.shown) this.detach() }
     if (immediate || this.reducedMotion.matches) { detach(); return }
     // fill 'forwards': the shader's clock finishes the animation itself, and without a fill the

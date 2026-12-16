@@ -40,6 +40,8 @@ try {
       await page.waitForFunction(() => document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
       await page.locator('.boot-veil').waitFor({ state: 'hidden' })
       const welcome = page.getByRole('button', { name: 'Welcome', exact: true })
+      const menu = page.locator('.lobby-menu-button')
+      if (phone) await menu.tap()
       const dialog = page.locator('.lobby-sheet-about')
       const ring = dialog.locator('.welcome-ring')
       await welcome.waitFor({ state: 'visible' })
@@ -80,9 +82,10 @@ try {
       if (phone) await close.tap()
       else await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'hidden' })
-      assert.equal(await welcome.evaluate(button => button === document.activeElement), true, `${name}: closing restores focus`)
+      assert.equal(await (phone ? menu : welcome).evaluate(button => button === document.activeElement), true, `${name}: closing restores focus`)
       if (phone) {
-        for (const control of await page.locator('.lobby-gear-dock .lobby-control').all()) await control.tap({ trial: true })
+        await page.keyboard.press('Enter')
+        await welcome.focus()
       }
       await page.keyboard.press('Enter')
       await ring.waitFor({ state: 'visible' })

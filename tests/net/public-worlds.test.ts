@@ -73,6 +73,17 @@ describe('a planet\'s public world', () => {
     expect(publicRecipeOf('public-alpine')).toBe('alpine'); expect(publicRecipeOf('friends')).toBeNull()
     expect(canonicalRoom('public-alpine')).toBe('public-alpine')
   })
+
+  it('encodes exact invites and opens the named recipe even without a world link', () => {
+    for (const exact of ['public-alpine#1', 'public-alpine#834']) {
+      const url = new URL(inviteAddress(new URL('https://mira.cc/'), exact))
+      expect(url.searchParams.get('room')).toBe(exact)
+      expect(url.hash).toBe('')
+      expect(joinRoom(roomFromQuery(url.searchParams), 'desert')).toEqual({ room: exact, recipe: 'alpine' })
+      applyStartWorld(url.searchParams, null)
+      expect(currentPlanet().id).toBe('alpine')
+    }
+  })
 })
 
 describe('a link shared before planets had public worlds', () => {

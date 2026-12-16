@@ -27,6 +27,8 @@ export const CLOSE_REPLACED = 4003
 export const CLOSE_BUSY = 4005
 /** The room closes an ejected player's socket with this code, after sending 'ejected'. */
 export const CLOSE_EJECTED = 4006
+/** An exact public destination emptied or its address could not be resolved. */
+export const CLOSE_ROOM_UNAVAILABLE = 4007
 /** How long an eject keeps someone out of that one world (server/banish.ts). */
 export type BanishChoice = 'none' | '5m' | '30m' | '24h' | 'permanent'
 
@@ -505,8 +507,9 @@ export type ClientMessage =
    * webgpu or webgl2; quality: level 0 to 5; ref: the entry campaign tag (?ref=).
    * `creator`: the creator key this device holds (src/core/creatorKey.ts), sent so the room can
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
+   * `claim`: the short-lived proof for the first join of a generated public world.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
       shareLocation?: boolean; deviceLabel?: string; deviceModel?: string
       aid?: string; build?: string; device?: string; backend?: string; quality?: number; ref?: string; creator?: string

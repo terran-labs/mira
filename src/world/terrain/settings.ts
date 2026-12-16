@@ -8,6 +8,7 @@ import {
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
+import { LOOK_MARS } from './marsRegolith'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
 
@@ -158,6 +159,14 @@ export const terrainSnowLine = defineParam({
 export const terrainDry = defineParam({
   ...P, id: 'terrain.dry', label: 'Dry world: no lake or rivers (0 off, 1 on)', default: 0, min: 0, max: 1, step: 1,
 })
+/** Mars keeps its dry landforms and has sea water without river generation. */
+export const terrainMarsOceans = defineParam({
+  ...P, id: 'terrain.marsOceans', label: 'Mars: oceans without rivers', default: 0, min: 0, max: 1, step: 1,
+})
+
+export function hasMarsOceans(settings: Pick<TerrainSettings, 'look' | 'marsOceans'>): boolean {
+  return settings.look === LOOK_MARS && (settings.marsOceans ?? 0) > 0
+}
 /** Impact craters over the open ground: 0 none, 1 saturated. */
 export const terrainCraters = defineParam({
   ...P, id: 'terrain.craters', label: 'Impact craters', default: 0, min: 0, max: 1, step: 0.01,
@@ -212,6 +221,7 @@ export interface TerrainSettings {
   alpineIceLine?: number
   /** 1: no lake, rivers, pools or vents. */
   dry: number
+  marsOceans?: number
   /** 0..1 density and depth of impact craters. */
   craters: number
   /** 0..1 share of the tile that is land. */
@@ -260,6 +270,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   snowLine: terrainSnowLine,
   alpineIceLine,
   dry: terrainDry,
+  marsOceans: terrainMarsOceans,
   craters: terrainCraters,
   landShare: terrainLandShare,
   landforms: terrainLandforms,
@@ -315,6 +326,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     snowLine: terrainSnowLine.def.default,
     alpineIceLine: alpineIceLine.def.default,
     dry: terrainDry.def.default,
+    marsOceans: terrainMarsOceans.def.default,
     craters: terrainCraters.def.default,
     landShare: terrainLandShare.def.default,
     landforms: terrainLandforms.def.default,
@@ -355,6 +367,7 @@ export function currentTerrainSettings(): TerrainSettings {
     snowLine: terrainSnowLine.value,
     alpineIceLine: alpineIceLine.value,
     dry: terrainDry.value,
+    marsOceans: terrainMarsOceans.value,
     craters: terrainCraters.value,
     landShare: terrainLandShare.value,
     landforms: terrainLandforms.value,

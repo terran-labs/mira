@@ -1,0 +1,60 @@
+import { worldNameSeed, worldSeed } from '../../../shared/params'
+import type { RecipeId } from '../../../shared/recipes'
+import { randomSeed } from '../../world/planets'
+import { generatedWorldName, randomNameSeed, worldName } from '../../world/worldName'
+import { twinWorldCode } from './twinActions'
+
+export interface NewWorldProposal {
+  seed: number
+  nameSeed: number
+  name: string
+}
+
+/** One proposal per opened biome. Terrain and display name can change independently. */
+export function proposeNewWorld(
+  preview: { seed: number; nameSeed?: number },
+  drawTerrain = randomSeed,
+  drawName = randomNameSeed,
+  previous?: NewWorldProposal,
+): NewWorldProposal {
+  let seed = drawTerrain()
+  while (seed === preview.seed || seed === previous?.seed) seed = seed % worldSeed.def.max! + 1
+  const previewName = worldName(preview.nameSeed ?? 0, preview.seed)
+  let nameSeed = drawName()
+  let name = generatedWorldName(nameSeed)
+  while (nameSeed === preview.nameSeed || name === previewName || name === previous?.name) {
+    nameSeed = nameSeed % worldNameSeed.def.max! + 1
+    name = generatedWorldName(nameSeed)
+  }
+  return { seed, nameSeed, name }
+}
+
+interface NewWorldNavigation {
+  roomURL(room: string): URL
+  navigate(url: URL): void
+  claim(recipe: RecipeId, proposal: NewWorldProposal, attempt: string): Promise<{ room: string; seed: number; nameSeed: number }>
+  newAttempt?: () => string
+}
+
+/** A second click cannot claim another room. A retry of the same suggestion reuses its attempt. */
+export function createNewWorldForMe({ roomURL, navigate, claim, newAttempt = () => crypto.randomUUID() }: NewWorldNavigation) {
+  const attempts = new WeakMap<NewWorldProposal, string>()
+  let busy = false
+  return async (recipe: RecipeId, proposal: NewWorldProposal, stillSelected: () => boolean): Promise<boolean> => {
+    if (busy || !stillSelected()) return false
+    busy = true
+    let navigated = false
+    try {
+      const attempt = attempts.get(proposal) ?? newAttempt()
+      attempts.set(proposal, attempt)
+      const world = await claim(recipe, proposal, attempt)
+      if (!stillSelected()) return false
+      const url = roomURL(world.room)
+      url.searchParams.set('world', twinWorldCode(recipe, world.seed, world.nameSeed))
+      navigate(url)
+      return navigated = true
+    } finally {
+      busy = navigated
+    }
+  }
+}

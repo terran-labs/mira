@@ -17,6 +17,8 @@
   width: 100%; height: 44px; min-height: 44px; min-width: 0; margin: 0; padding: 0 16px 0 14px;
   font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; text-align: left;
 }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-menu-button,
+.lobby-menu-panel[hidden] { display: none; }
 .lobby-gear-dock .lobby-control-icon { width: 16px; height: 16px; flex: none; overflow: visible; opacity: .85; }
 .lobby-gear-dock .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock .lobby-control-word { white-space: nowrap; }
@@ -198,12 +200,63 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot { font-size: 11px; letter-spacing: .18em; gap: 8px; padding: 0 12px; }
 }
 
-/* A phone held upright: the same stack as on a desktop, in the lower right (the owner, 26 November
-   2026: "the settings and welcome button should continue to stack vertically in the lower right").
-   The links dock at the lower left (version, GitHub, Discord, terranlabs.com) takes up to 220 px;
-   where the screen is too narrow for both side by side, the stack stands above its 88 px. */
-@media (max-width: 381px) and (orientation: portrait) {
-  .lobby-gear-dock:not(.is-beside-sheet) { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 84px); }
+@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+  .lobby-gear-dock:not(.is-beside-sheet) {
+    right: max(10px, env(safe-area-inset-right));
+    bottom: var(--lobby-phone-footer-bottom);
+    width: var(--lobby-phone-menu-width);
+  }
+  .mira-shell.exploration-ui .lobby-gear-dock:not(.is-beside-sheet) .lobby-menu-button {
+    display: flex;
+    justify-content: center;
+    padding: 0;
+    letter-spacing: .08em;
+  }
+  .mira-shell.exploration-ui .lobby-menu-panel:not([hidden]) {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    display: grid;
+    gap: 4px;
+    box-sizing: border-box;
+    width: min(164px, calc(100vw - max(10px, env(safe-area-inset-left)) - max(10px, env(safe-area-inset-right))));
+    max-height: calc(100dvh - var(--lobby-phone-footer-bottom) - 52px - var(--lobby-compact-clear-top, var(--lobby-menu-clear-top, max(10px, env(safe-area-inset-top)))));
+    padding: 8px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+  }
+  .mira-shell:has(.update-banner:not([hidden])) {
+    --lobby-menu-clear-top: calc(max(12px, env(safe-area-inset-top)) + 72px);
+  }
+  .mira-shell.exploration-ui .lobby-menu-panel .lobby-control {
+    padding-inline: 8px;
+    letter-spacing: .1em;
+  }
+  .lobby-menu-panel .lobby-menu-links {
+    position: static;
+    justify-items: stretch;
+    pointer-events: auto;
+  }
+  .lobby-menu-links .lobby-community { grid-template-columns: 44px minmax(0, 1fr); }
+  .mira-shell.exploration-ui .lobby-menu-links .lobby-community > :is(a, button) {
+    max-width: 100%;
+    padding: 0 4px;
+    letter-spacing: normal;
+  }
+  .mira-shell.exploration-ui .lobby-menu-links .lobby-version {
+    white-space: normal;
+    text-align: left;
+    line-height: 1.2;
+  }
+  .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot {
+    justify-content: center;
+    padding: 0;
+    font-size: 10px;
+    letter-spacing: .04em;
+  }
+  .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon { display: none; }
+  dialog.lobby-sheet .lobby-gear-dock.is-beside-sheet .lobby-menu-button { display: none; }
 }
 /* Back from an open sheet, the stack fades in where it stands; it never slides there. */
 .lobby-gear-dock:not(.is-beside-sheet) { animation: lobby-dock-in .25s ease-out both; }
@@ -217,7 +270,7 @@ dialog.lobby-sheet .lobby-gear-dock { z-index: 2; }
 /* Welcome, Updates and Keep Mira on a small screen (the sheets' own phone layout): the buttons step
    out and the X is the way back (the owner, 26 and 28 November 2026). Hidden, they take no tap and no
    focus, and the sheet takes their room (LobbySheet.frame). */
-@media (max-width: 600px), (max-height: 500px) {
+@media (max-width: 640px), (max-height: 500px) {
   dialog:is(.lobby-sheet-about, .lobby-sheet-updates, .lobby-sheet-keep) .lobby-gear-dock.is-beside-sheet { visibility: hidden; opacity: 0; pointer-events: none; }
 }
 @media (max-width: 600px) and (orientation: portrait) {

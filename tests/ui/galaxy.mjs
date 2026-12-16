@@ -72,6 +72,8 @@ const views = [
   { name: 'phone', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
 ]
 
+const planetEntry = page => page.locator('.planet-card.is-pinned.is-shown .pc-enter')
+
 async function tabThroughWorlds(page, required, visit) {
   const worldControls = '.galaxy-label[data-world], .galaxy-world-key[data-world]'
   const visited = new Set()
@@ -142,14 +144,14 @@ async function verifyWorldInput(view) {
         return null
       }, id)
       if (!target) return false
-      if (view.hasTouch) {
-        await page.touchscreen.tap(target.x, target.y)
-        if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, id)) {
-          const cta = page.locator('.planet-card.is-pinned .pc-enter')
-          await cta.waitFor({ state: 'visible', timeout: 5000 })
-          await cta.tap()
-        }
-      } else await page.mouse.click(target.x, target.y)
+      const activate = () => view.hasTouch ? page.touchscreen.tap(target.x, target.y) : page.mouse.click(target.x, target.y)
+      await activate()
+      await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
+      assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
+      assert.equal(await page.evaluate(() => window.mira.shell.transitioning), false)
+      // A second pointer activation still inspects the same planet.
+      await activate()
+      assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
       return true
     }
     await open('pointer')
@@ -168,18 +170,28 @@ async function verifyWorldInput(view) {
       assert.equal(stops, 1, `${view.name}: ${id} has exactly one Tab stop`)
       // An offscreen or covered disc has no pointer target. Its keyboard route is checked below.
       if (!await tapDisc(id)) continue
+      assert.deepEqual(await page.evaluate(() => window.__worldInput.taps), [])
+      await planetEntry(page).click()
       assert.deepEqual(await page.evaluate(() => window.__worldInput.taps.splice(0)), [id],
         `${view.name}: the real disc pointer dispatches ${id} exactly once`)
     }
     await tabThroughWorlds(page, worlds, async id => {
       for (const key of ['Enter', 'Space']) {
         await page.keyboard.press(key)
+        await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
+        assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
+        assert.deepEqual(await page.evaluate(() => window.__worldInput.taps), [])
+        await page.keyboard.press('Escape')
+        await planetEntry(page).waitFor({ state: 'hidden' })
+        await page.keyboard.press(key)
+        await planetEntry(page).press('Enter')
         assert.deepEqual(await page.evaluate(() => window.__worldInput.taps.splice(0)), [id],
           `${view.name}: ${key} dispatches ${id} exactly once from its real Tab stop`)
       }
     })
     await page.evaluate(() => { window.mira.shell.tapWorld = window.__worldInput.original })
     assert.ok(await tapDisc('moon'), 'the held alignment offers a Moon disc for the real entry')
+    await planetEntry(page).click()
     await enteredWorld(page, 'moon')
 
     const omitted = await open('keyboard')
@@ -188,10 +200,129 @@ async function verifyWorldInput(view) {
       if (omitted.includes(id)) assert.equal(await page.locator(`.galaxy-world-key[data-world="${id}"]:focus`).count(), 1,
         `${view.name}: the real ${id} Tab stop is its separate world button`)
       await page.keyboard.press('Enter')
+      await planetEntry(page).press('Enter')
       await enteredWorld(page, id)
     })
   } finally {
     await context.close()
+  }
+}
+
+async function verifyPublicBiomeEntry() {
+  const context = await browser.newContext({ ...views[0], reducedMotion: 'reduce' })
+  try {
+    const page = await context.newPage()
+    const rows = [1, 2, 3].map(slot => ({
+      room: slot === 1 ? 'public-alpine' : `public-alpine#${slot}`,
+      recipeId: 'alpine', slot, players: slot === 3 ? 12 : 2, active: slot === 3 ? 12 : 2,
+      held: 0, capacity: 12, availableSeats: slot === 3 ? 0 : 10, joinable: slot !== 3,
+    }))
+    await page.route('**/public-rooms?*', async route => {
+      const query = new URL(route.request().url()).searchParams
+      await route.fulfill({ json: {
+        version: 1, generatedAt: Date.now(), ttlMs: 30_000, total: query.get('recipe') === 'alpine' ? rows.length : 0,
+        rows: query.get('recipe') === 'alpine' ? rows : [], next: null, nextCursor: null,
+      } })
+    })
+    for (const target of rows.slice(0, 2)) {
+      await page.goto(base)
+      await ready(page)
+      await holdGalaxyAt(page)
+      await page.waitForFunction(() => !window.mira.shell.deferEntry)
+      if (target.slot === 1) {
+        const title = await page.evaluate(() => {
+          const invite = window.mira.shell.invite
+          const room = 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d'
+          const url = new URL(location.href)
+          url.searchParams.set('room', room)
+          url.searchParams.set('world', 'alpine.390~world.nameSeed=621')
+          const roomLine = invite.element.querySelector('.join-room')
+          const qr = () => invite.element.querySelector('.invite-qr svg')
+          invite.update(url.href, room, 1, 'Atlas')
+          const originalQr = qr()
+          const first = roomLine.textContent
+          invite.update(url.href, room, 1, 'Atlas <Rim>')
+          return { first, updated: roomLine.textContent, children: roomLine.children.length, qrKept: !!originalQr && originalQr === qr() }
+        })
+        assert.deepEqual(title, { first: 'Atlas', updated: 'Atlas <Rim>', children: 0, qrKept: true })
+      }
+      const labels = await page.evaluate(rows => {
+        const { shell } = window.mira
+        window.biomeEntry = { entered: [], proposed: [] }
+        shell.play = () => { window.biomeEntry.entered.push(shell.room) }
+        shell.onNewWorldForMe = async (recipe, proposal) => {
+          window.biomeEntry.proposed.push({ recipe, proposal })
+          return false
+        }
+        return rows.map(row => shell.publicPlanetName(row))
+      }, rows)
+      await tabThroughWorlds(page, ['alpine'], async () => { await page.keyboard.press('Enter') })
+      await page.getByRole('button', { name: /New World for Me/i }).click()
+      const choices = await page.evaluate(() => ({
+        creation: window.biomeEntry.proposed[0],
+        entered: window.biomeEntry.entered,
+        preview: window.mira.shell.galaxyWorlds.find(world => world.id === 'alpine').seed,
+        orbitIds: window.mira.shell.galaxyWorlds.map(world => world.id),
+      }))
+      assert.deepEqual(choices.entered, [], 'opening a biome does not enter a public room')
+      assert.equal(choices.creation.recipe, 'alpine')
+      assert.notEqual(choices.creation.proposal.seed, choices.preview)
+      assert.equal(choices.orbitIds.some(id => id.startsWith('public-')), false, 'directory rows do not add orbiting globes')
+      assert.equal(await page.getByRole('button', { name: new RegExp(labels[2]) }).isDisabled(), true)
+      await page.getByRole('button', { name: new RegExp(labels[target.slot - 1]) }).click()
+      assert.deepEqual(await page.evaluate(() => window.biomeEntry.entered), [`public-alpine#${target.slot}`])
+    }
+  } finally { await context.close() }
+}
+
+async function verifyLandscapeBiomeRail() {
+  for (const viewport of [{ width: 625, height: 289 }, { width: 932, height: 430 }]) {
+    const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+    try {
+      const page = await context.newPage()
+      await page.route('**/presence', route => route.fulfill({ json: {
+        version: 1, generatedAt: Date.now(), ttlMs: 90_000, byRecipe: [], population: { online: 3, today: 4 },
+      } }))
+      await page.goto(base)
+      await ready(page)
+      const panel = page.locator('.biome-banner')
+      const dock = page.locator('.galaxy-ui > .lobby-gear-dock')
+      const notice = page.locator('.galaxy-ui > .update-banner')
+      const totals = page.locator('.galaxy-totals-footer')
+      await dock.waitFor({ state: 'visible' })
+      await page.evaluate(async () => {
+        const { shell } = window.mira
+        shell.lobbyTotals.setPopulation({ online: 1, today: 2 })
+        shell.galaxy.activate('alpine')
+        await shell.updateNotice.show('')
+        shell.lobbyTotals.setPopulation({ online: 3, today: 4 })
+      })
+      await panel.waitFor({ state: 'visible' })
+      for (const control of [dock, totals, notice]) await control.waitFor({ state: 'hidden' })
+      const state = await page.evaluate(() => {
+        const { shell } = window.mira
+        const box = shell.biomeBanner.element.getBoundingClientRect()
+        return { noticePending: !shell.updateNotice.banner.hidden, inset: shell.updateBand(),
+          top: box.top, bottom: innerHeight - box.bottom }
+      })
+      assert.equal(state.noticePending, true, 'a notice arriving during selection stays pending')
+      assert.equal(state.inset, 0, 'the hidden notice is outside the sky framing')
+      assert.ok(state.top <= 12 && state.bottom <= 12, 'the card uses the safe rail height')
+      await page.setViewportSize({ width: viewport.height, height: viewport.width })
+      await notice.waitFor({ state: 'visible' })
+      await totals.waitFor({ state: 'visible' })
+      assert.match(await totals.textContent(), /3 players online/)
+      assert.match(await totals.textContent(), /4 players today/)
+      await page.setViewportSize(viewport)
+      await notice.waitFor({ state: 'hidden' })
+      await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'hidden' })
+      await notice.waitFor({ state: 'visible' })
+      await dock.waitFor({ state: 'visible' })
+      await totals.waitFor({ state: 'visible' })
+    } finally {
+      await context.close()
+    }
   }
 }
 
@@ -305,9 +436,15 @@ try {
     }, before, 30)
     await page.evaluate(() => { window.mira.shell.galaxy.clockHold = false })
     await page.screenshot({ path: `${out}/${view.name}-swung.png` })
-    // Behind a panel the galaxy dims and stops drawing; back at the index it is bright again.
-    // About is a sheet from its icon above the gear: behind it the galaxy dims and holds still too.
-    await page.locator('.lobby-about').click()
+    // Welcome is under Menu on compact screens. Behind the sheet the galaxy dims and holds still.
+    const menu = page.locator('.lobby-menu-button')
+    const welcome = page.getByRole('button', { name: 'Welcome', exact: true })
+    if (await menu.isVisible()) {
+      if (view.hasTouch) await menu.tap()
+      else await menu.click()
+    }
+    if (view.hasTouch) await welcome.tap()
+    else await welcome.click()
     await page.locator('.lobby-sheet-about').waitFor({ state: 'visible' })
     await waitForState(page, 'the galaxy backdrop to settle', () => {
       const { galaxy } = window.mira.shell
@@ -350,14 +487,9 @@ try {
       observer.observe(game, { attributeFilter: ['style'], attributeOldValue: true })
     })
     const target = await reachableWorld(page, 'disc', 'alpine')
-    if (view.hasTouch) {
-      await page.touchscreen.tap(target.x, target.y)
-      if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, target.id)) {
-        const cta = page.locator('.planet-card.is-pinned .pc-enter')
-        await cta.waitFor({ state: 'visible', timeout: 5000 })
-        await cta.tap()
-      }
-    } else await page.mouse.click(target.x, target.y)
+    if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
+    else await page.mouse.click(target.x, target.y)
+    await planetEntry(page).click()
     const input = await page.evaluate(() => ({ press: window.__drop.press, release: window.__drop.release }))
     assert.deepEqual(input.press, { trusted: true, world: target.id }, `${view.name}: the physical disc press hits ${target.id}`)
     assert.equal(await page.evaluate(() => document.querySelector('.mira-shell').classList.contains('is-descending')), true,
@@ -408,12 +540,10 @@ try {
     await page.mouse.move(195, 140); await page.mouse.down(); await page.mouse.move(330, 170, { steps: 8 }); await page.mouse.up()
     await page.waitForFunction(frames => window.mira.shell.galaxy.frames > frames, idleWindow.frames)
     await page.screenshot({ path: `${out}/still-swung.png` })
-    // Held still or not, a tap is the whole drop, drawn as it goes (second tap confirms when tooltip pins).
+    // Minimal keeps the world card and the explicit drop control.
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()
-    if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, target.id)) {
-      await page.locator('.planet-card.is-pinned .pc-enter').tap()
-    }
+    await planetEntry(page).tap()
     await enteredWorld(page, target.id)
     await page.close()
   }
@@ -441,6 +571,7 @@ try {
       }
     })
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).click()
+    await planetEntry(page).click()
     await waitForState(page, 'covered graphics preparation', () => !!window.__skipEntry.release, undefined, 120)
     await page.keyboard.press('w')
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
@@ -456,8 +587,10 @@ try {
       'real graphics preparation finishes and the key skips the blurred fall')
     await page.close()
   }
+  await verifyPublicBiomeEntry()
+  await verifyLandscapeBiomeRail()
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
-  // as a row of buttons and a tap goes straight into that world.
+  // as a row of buttons and still opens the planet card.
   const flat = await browser.newPage({ viewport: { width: 390, height: 844 } })
   await flat.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return this.className === 'galaxy-canvas' ? null : get.call(this, kind, ...rest) } })
   await flat.goto(`${base}?room=galaxy-flat-${Date.now()}`, { waitUntil: 'load' }); await ready(flat)
@@ -467,6 +600,7 @@ try {
   for (const id of flatWorlds) await flat.locator(`.galaxy-label[data-world="${id}"]`).click({ trial: true })
   await flat.screenshot({ path: `${out}/flat.png` })
   await flat.locator('.galaxy-label[data-world=desert]').click()
+  await planetEntry(flat).click()
   await enteredWorld(flat, 'desert')
   await flat.close()
   // Without WebGL 2 at all the lobby says so plainly (the game cannot draw there either).

@@ -133,7 +133,7 @@
 .lobby-panels { animation: panel-arrival 1s cubic-bezier(.333,.667,.667,1) 1s backwards; }
 @media (prefers-reduced-motion: reduce) { .lobby-panels { animation: none; } }
 
-.mira-shell:not(.is-playing) .shell-toast { display: none; }
+.mira-shell:not(.is-playing, .biome-banner-open) .shell-toast { display: none; }
 /* In play, below the focus HUD's heading line (34 px down, about 30 px tall), not over it.
    Touch, match and race layouts place their toasts themselves. */
 .mira-shell.is-playing:not(.has-touch, .has-match, .has-landmark-race) .shell-toast { top: max(72px, env(safe-area-inset-top)); }
@@ -418,6 +418,24 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .galaxy-open .lobby-panels, .galaxy-open .lobby-footer { visibility: hidden; }
 .galaxy-ui { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 16px max(18px, env(safe-area-inset-bottom)); }
 .galaxy-ui > * { pointer-events: auto; }
+.galaxy-ui > .galaxy-totals-footer {
+  position: absolute;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: 50%;
+  translate: -50% 0;
+  pointer-events: none;
+}
+@media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px) {
+  .mira-shell {
+    --lobby-phone-menu-width: 62px;
+    --lobby-phone-footer-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .galaxy-ui > .galaxy-totals-footer {
+    bottom: calc(var(--lobby-phone-footer-bottom) + 22px);
+    translate: -50% 50%;
+    max-width: calc(100% - 2 * (var(--lobby-phone-menu-width) + 8px + max(10px, env(safe-area-inset-left), env(safe-area-inset-right))));
+  }
+}
 /* Keep the caption layer under the controls, with each caption anchored to its planet. */
 .galaxy-labels { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; contain: layout style; }
 /* `:not(#galaxy-caption)` lifts these over the shell's and themes' generic button rules (a
@@ -628,6 +646,18 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
 @media (max-height: 500px) and (orientation: landscape) { .race-hud { top: 10px; bottom: auto; width: 250px; padding-block: 5px; } .has-match .race-hud { top: 110px; } }
 
 /* The SVG retains its box and accessible name while Galaxy draws the same mark. */
+.galaxy-open .shell-logo {
+  position: absolute;
+  top: calc(var(--lobby-wordmark-center, calc(25dvh + env(safe-area-inset-top) / 2)) - max(12px, env(safe-area-inset-top)));
+  translate: 0 -50%;
+  max-width: 100%;
+}
+@media (max-width: 700px) {
+  .galaxy-open .shell-logo {
+    top: calc(var(--lobby-wordmark-center, calc(25dvh + env(safe-area-inset-top) / 2)) - max(8px, env(safe-area-inset-top)));
+  }
+}
+.mira-shell:not(.galaxy-open) .galaxy-totals-footer { visibility: hidden; }
 .has-animated-logo .shell-logo { opacity: 0; animation: none; }
 
 /* Short landscape phones (roughly 844x390 and smaller): the galaxy gets the height. The
@@ -649,6 +679,18 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
   .mira-shell button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { font-size: 8.5em; line-height: 1.25; letter-spacing: .04em; }
   .mira-shell:not(.galaxy-flat) button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { white-space: normal; max-width: 116px; }
   .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
+}
+
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
+  (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
+  .galaxy-open .shell-logo {
+    left: 50%;
+    translate: calc(var(--lobby-landscape-sky-x, 50vw) - 50vw - 50%) -50%;
+  }
+  /* The underlying controls keep their current state while the world card owns the rail. */
+  .mira-shell.galaxy-open.biome-banner-open .galaxy-ui > :is(.galaxy-totals-footer, .lobby-gear-dock, .update-banner) {
+    display: none;
+  }
 }
 
 /* Narrow phones in portrait: the same smaller captions. */

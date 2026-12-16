@@ -36,7 +36,7 @@ import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, hasMarsOceans, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
@@ -1493,10 +1493,13 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const resolution = options.resolution ?? Math.round(size / 4) + 1
   const timings: Record<string, number> = {}
   let t = now()
-  const layout = computeLayout(seed | 0, settings, size)
+  // Small Martian seas fill low ground after generation. Build the same shield, craters,
+  // roads and landmarks as on dry Mars, with no summit lake, spillway or rivers.
+  const terrainSettings = { ...settings, dry: hasMarsOceans(settings) ? 1 : settings.dry }
+  const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {
-    seed: seed | 0, settings: { ...settings }, size, resolution, cell: size / (resolution - 1),
+    seed: seed | 0, settings: terrainSettings, size, resolution, cell: size / (resolution - 1),
     heights: new Float32Array(resolution * resolution),
     volcanic: new Float32Array(resolution * resolution),
     roadDist: new Float32Array(resolution * resolution).fill(ROAD_DIST_CAP),
@@ -1514,6 +1517,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     pass.run(data)
     timings[pass.name] = now() - t
   }
+  // The sea renderer, maps and vehicle effects use the world's actual dry setting.
+  data.settings.dry = settings.dry
   return data
 }
 

@@ -317,6 +317,7 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
   }, null, { timeout: 30000 })
   const target = await alpine.jsonValue()
   await page.touchscreen.tap(target.x, target.y)
+  await page.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
   await page.evaluate(() => { window.mira.shell.galaxy.clockHold = false })
   await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-playing') && window.miraNet?.connected, null, { timeout: 60000 })
   await page.waitForTimeout(2500)

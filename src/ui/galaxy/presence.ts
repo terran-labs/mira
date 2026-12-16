@@ -1,5 +1,6 @@
 import { formatInt } from '../formatNumber'
 import type { PresenceSnapshot } from '../../../shared/presence'
+import { readLobbyPopulation, type LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
 import { lobbyTwinsEnabled } from '../../core/twinPreview'
 export type { PresenceSnapshot } from '../../../shared/presence'
 
@@ -27,7 +28,14 @@ export function readPresence(value: unknown): PresenceSnapshot | null {
     if (row.active !== undefined && !(Number.isSafeInteger(row.active) && row.active >= 0 && row.active <= row.players)) return null
     seen.add(row.recipeId)
   }
-  return v
+  const population = readLobbyPopulation(v.population)
+  return { ...v, population: population ?? undefined }
+}
+
+export function lobbyPopulation(snapshot: PresenceSnapshot | null, now = Date.now()): LobbyPopulationSnapshot | null {
+  return snapshot && snapshot.generatedAt <= now + 5000 && now - snapshot.generatedAt < PRESENCE_TTL
+    ? snapshot.population ?? null
+    : null
 }
 
 /** Report age, never receipt age. Missing rows in a fresh response mean zero. */
@@ -78,7 +86,7 @@ export class PresenceFeed {
   private expiryTimer?: ReturnType<typeof setTimeout>
   private timeout?: ReturnType<typeof setTimeout>
   private snapshot: PresenceSnapshot | null = null
-  constructor(private readonly recipes: readonly string[], private readonly changed: (values: Populations) => void, private readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis)) {}
+  constructor(private readonly recipes: readonly string[], private readonly changed: (values: Populations, total: LobbyPopulationSnapshot | null) => void, private readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis)) {}
 
   setActive(active: boolean): void {
     if (active === this.active) return
@@ -96,7 +104,7 @@ export class PresenceFeed {
     if (!this.active) return
     clearTimeout(this.expiryTimer)
     const now = Date.now()
-    this.changed(populations(this.snapshot, this.recipes, now))
+    this.changed(populations(this.snapshot, this.recipes, now), lobbyPopulation(this.snapshot, now))
     if (!this.snapshot || this.snapshot.generatedAt > now + 5000) return
     let earliest = Infinity
     const genDeadline = this.snapshot.generatedAt + PRESENCE_TTL

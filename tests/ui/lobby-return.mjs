@@ -70,6 +70,7 @@ try {
       const known = await page.evaluate(id => window.mira.planets.PLANETS.some(p => p.id === id), world)
       if (!known) continue
       await page.locator(`.galaxy-label[data-world="${world}"]`).dispatchEvent('click')
+      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
       await waitForState(page, `playing on ${world}`, () => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, undefined, 40)
       await page.waitForTimeout(1500)
       // Every frame from the exit until the lobby rests: the name's opacity and centre.
@@ -107,6 +108,7 @@ try {
     // A panel opened from play and closed again returns home the same way (desktop only: the HUD's Worlds button).
     if (view.name === 'desktop' && !reduced) {
       await page.locator('.galaxy-label[data-world="alpine"]').dispatchEvent('click')
+      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
       await waitForState(page, 'playing on alpine', () => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, undefined, 40)
       await page.evaluate(() => window.mira.shell.openMenu('worlds'))
       await page.evaluate(() => window.mira.shell.showPanel('index'))

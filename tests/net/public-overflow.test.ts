@@ -19,7 +19,7 @@ import {
 import { roomName } from '../../server/util'
 import * as entry from '../../server/worker'
 import worker, { forgetOverflowCache, RoomDO, roomNameFor } from '../../server/worker'
-import { CLOSE_BUSY, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
+import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
 import { Room } from '../../server/room'
 
 const CAP = MAX_ROOM_PLAYERS
@@ -42,6 +42,7 @@ describe('public seat assignment', () => {
       for (const due of reports.filter((x) => x.at <= now)) r.report(due.room, rooms.get(due.room)!, due.at)
       reports.splice(0, reports.length, ...reports.filter((x) => x.at > now))
       const seat = r.assign({ cap: CAP }, now)
+      if (!seat) { refused++; continue }
       const n = rooms.get(seat) ?? 0
       if (n >= CAP) { refused++; continue }
       rooms.set(seat, n + 1)
@@ -102,7 +103,7 @@ describe('public seat assignment', () => {
   })
 
   it('ignores a prefer or full that is not a public room', () => {
-    for (const name of ['secret-room', 'lobby-2', 'lobby#1', 'lobby#65', 'lobby#02', '../lobby', '']) {
+    for (const name of ['secret-room', 'lobby-2', 'lobby#1', 'lobby#1025', 'lobby#02', '../lobby', '']) {
       const r = new RoomRegistry()
       expect(r.assign({ cap: CAP, prefer: name }, 0)).toBe('lobby')
       expect(r.assign({ cap: CAP, full: name }, 0)).toBe('lobby')
@@ -135,12 +136,28 @@ describe('public seat assignment', () => {
     expect(r.assign({ cap: CAP }, ASSIGN_TTL_MS)).toBe('lobby')
   })
 
-  it("sends everyone to lobby (today's refusal) when every public room is full", () => {
+  it('reports no seat when every public room is full', () => {
     const r = new RoomRegistry()
     for (const room of publicRooms()) r.report(room, CAP, 0)
-    expect(r.assign({ cap: CAP }, 1)).toBe('lobby')
+    expect(r.assign({ cap: CAP }, 1)).toBeNull()
     expect(publicRooms()).toHaveLength(MAX_PUBLIC_ROOMS)
     expect(publicRooms().every((room) => isPublicRoom(room))).toBe(true)
+  })
+
+  it('assigns 10,000 simultaneous arrivals to one biome without overbooking', () => {
+    const r = new RoomRegistry()
+    const base = 'public-alpine'
+    const counts = new Map<string, number>()
+    for (let i = 0; i < 10_000; i++) {
+      const seat = r.assign({ base, cap: CAP }, 100)
+      if (!seat) throw new Error(`No seat for arrival ${i}`)
+      counts.set(seat, (counts.get(seat) ?? 0) + 1)
+    }
+    expect(counts.size).toBe(Math.ceil(10_000 / CAP))
+    expect(Math.max(...counts.values())).toBe(CAP)
+    expect(r.assign({ base: 'public-desert', cap: CAP }, 100)).toBe('public-desert')
+    // A cached full block must reopen at expiry even without a new room report.
+    expect(r.assign({ base, cap: CAP }, 100 + RESERVE_MS)).toBe(base)
   })
 
   it('keeps held-only rooms for seating but counts nobody playing in them', () => {
@@ -221,6 +238,8 @@ function registryObject(store: Store = new Map()): RoomDO {
   const state = {
     storage: {
       get: async (key: string) => store.get(key),
+      list: async ({ prefix, start, limit }: { prefix: string; start?: string; limit: number }) =>
+        new Map([...store].filter(([key]) => key.startsWith(prefix) && (!start || key >= start)).sort(([a], [b]) => a < b ? -1 : 1).slice(0, limit)),
       put: async (key: string, value: unknown) => { store.set(key, structuredClone(value)) },
       deleteAll: async () => { store.clear() },
       setAlarm: async () => {},
@@ -406,21 +425,89 @@ describe('public overflow in the Worker', () => {
     expect(reached.at(-1)!.room).toBe('lobby#2')
   })
 
-  it('fails open to lobby when the registry is unreachable and the flag is off or unknown', async () => {
+  it('fails open to lobby for new players while an unverified return receives busy', async () => {
+    const closed = stubSockets()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const down = environment('runtime', { fetch: async () => { throw new Error('registry down') } })
     await worker.fetch(join('room=lobby&assign=1'), down.env as never)
     await worker.fetch(join('room=lobby&assign=1&prefer=lobby%232'), down.env as never)
-    expect(down.reached.map((r) => r.room)).toEqual(['lobby', 'lobby#2'])
+    expect(down.reached.map((r) => r.room)).toEqual(['lobby'])
+    expect(closed[0].code).toBe(CLOSE_BUSY)
+  })
+
+  it('routes exact public invites with assignment disabled and refuses empty or invalid destinations', async () => {
+    const closed = stubSockets()
+    const registry = registryObject()
+    await report(registry, 'public-alpine#834', 1)
+    const { env, reached } = environment('off', registry)
+    await worker.fetch(join('room=public-alpine%231&assign=1'), env as never)
+    await worker.fetch(join('room=public-alpine%23834&assign=1&prefer=public-alpine%232'), env as never)
+    await worker.fetch(join('room=public-alpine%23835'), env as never)
+    await worker.fetch(join('room=public-alpine%2302'), env as never)
+    expect(reached.map(r => r.room)).toEqual(['public-alpine', 'public-alpine#834'])
+    expect(closed.map(c => c.code)).toEqual([CLOSE_ROOM_UNAVAILABLE, CLOSE_ROOM_UNAVAILABLE])
+  })
+
+  it('refuses an exact overflow hello if the last player left in the meantime', () => {
+    const room = new Room('public-alpine#834')
+    const hello = JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Driver', params: {} })
+    const host = { send() {}, close() {} }
+    let code = 0
+    const invitee = { send() {}, close(closed: number) { code = closed } }
+    room.connect(host)
+    room.receive(host, hello)
+    room.connect(invitee)
+    room.receive(host, JSON.stringify({ type: 'leave' }))
+    room.receive(invitee, hello, true)
+    expect(code).toBe(CLOSE_ROOM_UNAVAILABLE)
+    expect(room.playerCount).toBe(0)
+  })
+
+  it('lists and searches only active public slots, including after a registry wake', async () => {
+    const store: Store = new Map()
+    const registry = registryObject(store)
+    for (let slot = 2; slot < 33; slot++) await report(registry, `public-alpine#${slot}`, 1)
+    await report(registry, 'public-alpine', 1)
+    await report(registry, 'public-alpine-35', 12)
+    await report(registry, 'public-kalraith', 12)
+    await report(registry, 'public-alpine#33', 0)
+    const { env } = environment('runtime', registryObject(store))
+    const directory = async (query = '') =>
+      (await worker.fetch(new Request(`https://mira.cc/public-rooms${query}`), env as never)).json()
+    const summary = await directory() as { byRecipe: { total: number; sample: { slot: number }[] }[] }
+    expect(summary.byRecipe.map(row => [row.total, row.sample.map(room => room.slot)])).toEqual([[32, [1, 2, 3]]])
+    const first = await directory('?recipe=alpine') as { next: number; rows: unknown[] }
+    expect(first.rows).toHaveLength(24)
+    expect(first.next).toBe(24)
+    const rest = await directory('?recipe=alpine&after=24') as { next: number | null; rows: { slot: number }[] }
+    expect(rest.rows.map(row => row.slot)).toEqual([25, 26, 27, 28, 29, 30, 31, 32])
+    expect(rest.next).toBeNull()
+    const search = await directory('?recipe=alpine&q=alw') as { rows: { slot: number }[] }
+    expect(search.rows.map(row => row.slot)).toEqual([32])
+  })
+
+  it('loads a legacy snapshot and keeps a departure removed across registry wakes', async () => {
+    const store: Store = new Map([['counts', { 'public-alpine#3': { at: Date.now(), players: 2 } }]])
+    const registry = registryObject(store)
+    const query = new Request('https://registry/public-rooms?recipe=alpine&slot=3')
+    const before = await (await registry.fetch(query)).json() as { rows: { players: number }[] }
+    expect(before.rows.map(row => row.players)).toEqual([2])
+    await report(registry, 'public-alpine#3', 0)
+    const after = await (await registryObject(store).fetch(query)).json() as { rows: unknown[] }
+    expect(after.rows).toEqual([])
   })
 
   it('a retry naming its room as full is not sent back there when the registry fails', async () => {
+    const closed = stubSockets()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const down = environment('runtime', { fetch: async () => { throw new Error('registry down') } })
     await worker.fetch(join('room=lobby&assign=1&prefer=lobby%232&full=lobby%232'), down.env as never)
     expect(down.reached.map((r) => r.room)).toEqual(['lobby'])
+    await worker.fetch(join('room=lobby&assign=1&full=lobby'), down.env as never)
+    expect(down.reached).toHaveLength(1)
+    expect(closed[0].code).toBe(CLOSE_BUSY)
   })
 
   it('closes a new client as busy (to retry once) when overflow is on and the registry fails', async () => {

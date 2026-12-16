@@ -61,6 +61,13 @@ export function captionNeedsSnap(returning: boolean, drawn: { x: number; y: numb
   const lim = Math.min(96, shortSide * .12)
   return dx * dx + dy * dy > lim * lim
 }
+/** Once a fade has begun, a newly clear path can place the caption directly. */
+export function captionMove(still: boolean, crossing: boolean, fading: boolean): 'snap' | 'fade' | 'glide' {
+  if (still) return 'snap'
+  if (crossing) return 'fade'
+  return fading ? 'snap' : 'glide'
+}
+
 const CAPTION_SEPARATION = 2
 const MOON_CLEARANCE = 5
 // The bright bloom extends beyond the physical solar core, even on the near side of its depth.
@@ -93,23 +100,23 @@ function boxClearance(a: ScreenBox, b: ScreenBox): number {
   return m
 }
 
-/** Signed distance from the printed caption box to the closest foreground limb. */
+/** Signed distance from the caption to the closest planet limb or the sun. */
 export function captionClearance(box: ScreenBox, place: LabelPlace, places: readonly LabelPlace[], sun?: ScreenDisc): number {
   let gap = Infinity
   for (let i = 0; i < places.length; i++) {
     const disc = places[i]
-    if (!disc.visible || disc.depth >= place.depth) continue
+    if (!disc.visible || disc.id === place.id) continue
     const g = discClearance(box, disc)
     if (g < gap) gap = g
   }
-  if (sun && sun.depth !== undefined && sun.depth < place.depth) {
+  if (sun) {
     const g = discClearance(box, sun)
     if (g < gap) gap = g
   }
   return gap
 }
 
-function discClearance(box: ScreenBox, disc: ScreenDisc): number {
+export function discClearance(box: ScreenBox, disc: ScreenDisc): number {
   let dx = box.left - disc.x
   const dx2 = disc.x - box.right
   if (dx2 > dx) dx = dx2
@@ -236,13 +243,12 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
   const { width, height, blockers } = space
   const { scale, name, biome, count, moon, twinOf } = metrics
   if (screenDiscClearance(width, height, place) >= 0) return []
-  const foreground: LabelPlace[] = []
+  const otherBodies: LabelPlace[] = []
   for (let i = 0; i < places.length; i++) {
     const other = places[i]
-    if (other.visible && other.depth < place.depth) {
-      if (coversDisc(other, place)) return []
-      foreground.push(other)
-    }
+    if (!other.visible || other.id === place.id) continue
+    if (other.depth < place.depth && coversDisc(other, place)) return []
+    otherBodies.push(other)
   }
   if (sun?.depth !== undefined && sun.depth < place.depth && coversDisc(sun, place)) return []
 
@@ -259,7 +265,6 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     return Math.min(discClearance(box, glare), boxClearance(ink, streak))
   }
   const clear: CaptionOption[] = [], bright: CaptionOption[] = []
-  const otherBodies = moon ? places.filter(other => other.visible && other.id !== place.id) : foreground
   const bodyGap = moon ? MOON_CLEARANCE : 1
   const alternatives: { content: CaptionContent; rows: CaptionSize[] }[] = [
     { content: 'full', rows: count ? [name, biome, count] : [name, biome] },
@@ -354,9 +359,9 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
       return out
     }
     const choices = build(anchors)
-    // A dock corner can cover the space directly below and to one side.
-    // Try the corners before suppressing the planet's name.
-    if (content === 'name' && blockers.length && !choices.length) {
+    // Compact diagonal positions can fit when the cardinal placements are tied up by
+    // another label or globe, especially for close pairs on portrait screens.
+    if (content === 'name') {
       const corner = (place.radius + gap) / Math.SQRT2
       choices.push(...build([
         [place.x - corner - size.width / 2, place.y - corner - size.height, 'upper-left'],
@@ -376,6 +381,22 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
         const edge = [streak.top - nameHeight - 1, streak.bottom + 1]
         choices.push(...build(edge.filter(y => Math.abs(y - middleY) <= size.height).map((y, i) => [outward, y, i ? 'streak-below' : 'streak-above'] as const)))
       }
+    }
+    if (content === 'name' && !moon && width <= 650 && height > width) {
+      // On a narrow portrait screen a neighbor can cover an anchor's far edge while
+      // the space along the same limb is clear. Try a one-line slide with the same hit box.
+      const slide = nameHeight
+      const aboveY = anchors[1][1]
+      choices.push(...build([
+        [place.x - slide, belowY, 'below-shift-left'],
+        [place.x + slide, belowY, 'below-shift-right'],
+        [place.x - slide, aboveY, 'above-shift-left'],
+        [place.x + slide, aboveY, 'above-shift-right'],
+        [place.x - side, middleY - slide, 'left-shift-up'],
+        [place.x - side, middleY + slide, 'left-shift-down'],
+        [place.x + side, middleY - slide, 'right-shift-up'],
+        [place.x + side, middleY + slide, 'right-shift-down'],
+      ]))
     }
     for (const { solarGap, ...choice } of choices) {
       const { box } = choice

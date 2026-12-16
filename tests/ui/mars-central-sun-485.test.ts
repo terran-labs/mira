@@ -1,26 +1,22 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BIOME_NAMES } from '../../shared/recipes'
-import { LOBBY_ORBIT_HIDDEN, PLANETS, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
+import { BIOME_NAMES, recipeIdForLook } from '../../shared/recipes'
+import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
 import { applyStartWorld } from '../../src/core/startWorld'
-import { currentPlanet } from '../../src/world/planets'
-import { joinRoom, namesItsOwnWorld } from '../../src/core/publicWorlds'
+import { currentPlanet, currentWorldName } from '../../src/world/planets'
+import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from '../../src/core/publicWorlds'
 import { DEFAULT_ROOM, roomFromQuery } from '../../src/core/roomAddress'
-import { worldSeed } from '../../shared/params'
+import { worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
+import { worldName } from '../../src/world/worldName'
 import { bodyOf, orbitLayout } from '../../src/ui/galaxy/Galaxy'
 
 describe('#698 Mars graduation from Solar Laboratory to primary orbiting planet (supersedes #485)', () => {
-  it('graduates Mars into the primary 9-world orbiting lobby while keeping legacy Obsidian hidden for #690 links', () => {
+  it('keeps Mars in the orbiting lobby after the Badlands merger', () => {
     const orbit = lobbyOrbitPlanets()
-    expect(LOBBY_ORBIT_HIDDEN.has('ares')).toBe(false)
-    expect(LOBBY_ORBIT_HIDDEN.has('obsidian')).toBe(true)
-    expect(orbit.some(p => p.id === 'ares')).toBe(true)
-    expect(orbit.some(p => p.id === 'obsidian')).toBe(false)
-    expect(orbit).toHaveLength(PLANETS.length - 1)
-    expect(orbit.map(p => p.id)).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'badlands', 'moon', 'swamp', 'ares'])
+    expect(orbit.map(p => p.id)).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp', 'ares'])
 
-    // Orbit layout places 8 orbiting planet lanes in physical heat order (with Mars between Alpine and Ice) + Alpine's Moon.
+    // Mars stays between Alpine and Ice, and the Moon keeps Alpine as its parent.
     const bodies = orbit.map(p => bodyOf({ id: p.id, recipe: p.id, label: p.label, land: p.swatch[0], sea: p.swatch[1], glow: false, seed: 1 }))
     const places = orbitLayout(bodies, 0)
     const lanes = orbit
@@ -28,13 +24,31 @@ describe('#698 Mars graduation from Solar Laboratory to primary orbiting planet 
       .filter(entry => entry.place.parent === undefined)
       .sort((a, b) => a.place.orbit - b.place.orbit)
       .map(entry => entry.id)
-    expect(lanes).toEqual(['volcanic', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    expect(lanes).toEqual(['volcanic', 'desert', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
     expect(places[orbit.findIndex(p => p.id === 'moon')].parent).toBe(orbit.findIndex(p => p.id === 'alpine'))
 
     const mars = orbit.find(p => p.id === 'ares')!
     expect(mars.label).toBe('Mars')
     expect(mars.body?.moonlets).toBe(2)
-    expect(mars.values['world.gravity']).toBe(3.72)
+    const gravityKey = worldGravity.def.id
+    expect(mars.values[gravityKey]).toBe(planetById('badlands')!.values[gravityKey] ?? worldGravity.def.default)
+  })
+
+  it('loads retired Badlands links and public rooms with their original identities', () => {
+    const link = new URLSearchParams('world=badlands.42~world.nameSeed=77')
+    expect(applyStartWorld(link, null).source).toBe('link')
+    expect(currentPlanet().id).toBe('badlands')
+    expect(recipeIdForLook(6)).toBe('badlands')
+    expect(worldSeed.value).toBe(42)
+    expect(worldNameSeed.value).toBe(77)
+    expect(namesItsOwnWorld(link, worldSeed.value)).toBe(true)
+    const roomLink = new URLSearchParams('room=public-badlands')
+    expect(applyStartWorld(roomLink, null).source).toBe('link')
+    expect(currentPlanet().id).toBe('badlands')
+    expect(worldSeed.value).toBe(canonicalSeed('badlands'))
+    expect(worldNameSeed.value).toBe(canonicalNameSeed('badlands'))
+    expect(currentWorldName()).toBe(worldName(canonicalNameSeed('badlands'), canonicalSeed('badlands')))
+    expect(joinRoom(roomFromQuery(roomLink), currentPlanet().id)).toEqual({ room: 'public-badlands', recipe: 'badlands' })
   })
 
   it('keeps canonical ?planet=ares links routing cleanly into the public Mars world', () => {

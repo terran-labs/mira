@@ -14,6 +14,12 @@ export const orbitGapTaper = defineParam({
   default: 0.25, min: 0.05, max: 0.35, step: 0.01,
 })
 
+/** How far the two outer rings tighten while the inner rings keep their clearance. */
+export const orbitOuterTightness = defineParam({
+  ...P, id: 'lobby.orbitOuterTightness', label: 'Lobby orbits: outer ring tightness',
+  default: 1, min: 0, max: 1, step: 0.01,
+})
+
 /** Physical gap between neighboring lane envelopes, including their moons. */
 export const orbitMinGap = defineParam({
   ...P, id: 'lobby.orbitMinGap', label: 'Lobby orbits: minimum physical gap',

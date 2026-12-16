@@ -1,6 +1,7 @@
 import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, type CreatedPublicWorld } from '../shared/publicRooms'
 import { legalPage } from './legalPages'
 /**
  * Cloudflare Worker: serves the built client from `dist/` and routes `/ws?room=<name>` to one
@@ -10,17 +11,18 @@ import { legalPage } from './legalPages'
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import { CLOSE_BUSY, MAX_ROOM_PLAYERS, type PlayerInfo } from '../shared/protocol'
+import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, type PlayerInfo } from '../shared/protocol'
 import {
-  ACTIVE_SAVE_MS, ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
+  ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
   isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER,
-  RoomRegistry, type RegistryEntry, STALE_MS,
+  PRESENCE_TTL_MS, RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
   type AnalyticsSink, cleanClientPost, dataPoint, endRows, GEO_HEADER, geoFromHeader, geoHeader, geoOf,
   POST_MAX_BYTES, postKey, PostLimiter, PRESENCE_SNAPSHOT_MS, readCapped, ROOM_ROWS_PER_MINUTE, RowBudget, type SessionRecord,
 } from './analytics'
 import { PresenceReporter } from './presenceReporter'
+import { LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
 import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
@@ -28,7 +30,8 @@ import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { createReportSender, type SendEmailBinding } from './report'
 import { roomName } from './util'
 import { channelOf, type Channel } from '../shared/channel'
-import { logError, logEvent } from './log'
+import { logError, logEvent, sha256Hex } from './log'
+import { cleanPublicWorldProposal, PUBLIC_WORLD_HEADER, PUBLIC_WORLD_STORAGE_PREFIX, PublicWorldClaims, publicWorldReservation, readPublicWorldHeader, type PublicWorldClaim } from './publicWorldCreation'
 
 interface DurableObjectId {}
 interface DurableObjectStub {
@@ -42,7 +45,11 @@ interface Fetcher {
   fetch(req: Request): Promise<Response>
 }
 interface DurableObjectStorage {
+  sql?: PopulationSql
+  transactionSync?<T>(callback: () => T): T
+  getAlarm?(): Promise<number | null>
   get<T>(key: string): Promise<T | undefined>
+  list?<T>(options: { prefix: string; start?: string; limit: number }): Promise<Map<string, T>>
   put(key: string, value: unknown): Promise<void>
   delete?(key: string): Promise<boolean>
   deleteAll(): Promise<void>
@@ -54,6 +61,7 @@ interface HibernatingWebSocket extends WebSocket {
   deserializeAttachment(): unknown
 }
 interface DurableObjectState {
+  id?: DurableObjectId
   storage: DurableObjectStorage
   waitUntil(promise: Promise<unknown>): void
   acceptWebSocket(ws: WebSocket): void
@@ -120,6 +128,9 @@ interface Env {
 
 interface Attachment {
   room: string
+  requireOccupied?: true
+  createdWorld?: CreatedPublicWorld
+  creationPending?: true
   /** This socket's hostname channel, so its hello can choose a vacant room's defaults. */
   channel?: Channel
   info?: PlayerInfo
@@ -210,8 +221,27 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // and the channel by hostname, never the address. Only this Worker sets GEO_HEADER and PUBLIC_ROOM_HEADER.
     const headers = new Headers(req.headers)
     headers.delete(PUBLIC_ROOM_HEADER)
+    headers.delete(PUBLIC_WORLD_HEADER)
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
-    const name = roomName(url.searchParams.get('room'))
+    const asked = url.searchParams.get('room') ?? ''
+    const exactBase = exactPublicBase(asked)
+    if (exactBase) {
+      const exact = exactPublicRoom(asked)
+      if (!exact) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      if (createdPublicRoom(exact)) {
+        const target = await publicWorldSocket(env, exact)
+        if (target === 'busy') return busy()
+        if (!target) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        headers.set(PUBLIC_WORLD_HEADER, JSON.stringify(target))
+      } else if (exact !== exactBase) {
+        const active = await publicRoomInUse(env, exact)
+        if (active === null) return busy()
+        if (!active) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      }
+      headers.set(PUBLIC_ROOM_HEADER, exact)
+      return env.ROOMS.get(env.ROOMS.idFromName(exact)).fetch(new Request(req, { headers }))
+    }
+    const name = roomName(asked)
     // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
     if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
       const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'))
@@ -227,6 +257,20 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (url.pathname === '/e') return clientPost(req, url, env)
   // The overflow runtime switch: GET reads it, POST {"on": boolean} sets it. Bearer only.
   if (url.pathname === '/overflow') return overflowSwitch(req, env)
+  if (url.pathname === '/public-worlds') {
+    const registry = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+    if (req.method === 'GET') return registry.fetch(new Request(`https://registry/public-worlds${url.search}`))
+    if (req.method !== 'POST') return new Response('GET or POST only', { status: 405, headers: { allow: 'GET, POST' } })
+    const origin = req.headers.get('Origin')
+    if (origin && origin !== url.origin) return new Response('forbidden origin', { status: 403 })
+    const proposal = await readCapped(req.body, 512)
+    if (proposal === null) return new Response('invalid public world proposal', { status: 400 })
+    return registry.fetch(new Request('https://registry/public-worlds', { method: 'POST', body: proposal }))
+  }
+  if (url.pathname === '/public-rooms') {
+    if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: { allow: 'GET' } })
+    return env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID)).fetch(new Request(`https://registry/public-rooms${url.search}`))
+  }
   // How many people are playing, in total: counts only. Read before a release.
   if (url.pathname === '/status' || url.pathname === '/presence') {
     if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: { allow: 'GET' } })
@@ -259,9 +303,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   const room = url.searchParams.get('room')
   if (room) {
     try {
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomName(room)))
-      const live = await stub.fetch(new Request('https://room/preview', { signal: AbortSignal.timeout(2000) }))
-      if (live.ok) world = (await live.json() as PreviewWorld | null) ?? world
+      const base = exactPublicBase(room)
+      const exact = exactPublicRoom(room)
+      if (!base || exact && (exact === base || await publicRoomInUse(env, exact))) {
+        const stub = env.ROOMS.get(env.ROOMS.idFromName(exact ?? roomName(room)))
+        const live = await stub.fetch(new Request('https://room/preview', { signal: AbortSignal.timeout(2000) }))
+        if (live.ok) world = (await live.json() as PreviewWorld | null) ?? world
+      }
     } catch { /* The invite still describes the world encoded in the link. */ }
   }
   return invitePreview(page, url, world)
@@ -271,6 +319,30 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 let flag: { on: boolean; at: number } | null = null
 /** Tests run many deployments in one isolate. */
 export function forgetOverflowCache(): void { flag = null }
+
+async function publicWorldSocket(env: Env, room: string): Promise<{ world: CreatedPublicWorld; pending: boolean } | 'busy' | null> {
+  try {
+    const url = new URL('https://registry/public-world-socket')
+    url.searchParams.set('room', room)
+    const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+      .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
+    if (response.ok) return await response.json() as { world: CreatedPublicWorld; pending: boolean }
+    if (response.status === 404) return null
+  } catch { /* A registry interruption is retryable at the same exact address. */ }
+  return 'busy'
+}
+
+async function publicRoomInUse(env: Env, room: string): Promise<boolean | null> {
+  try {
+    const url = new URL('https://registry/public-room-in-use')
+    url.searchParams.set('room', room)
+    const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+      .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
+    if (response.status === 204) return true
+    if (response.status === 404) return false
+  } catch { /* Transient registry failure: the socket can retry the same exact address. */ }
+  return null
+}
 
 /**
  * The public room this arrival should join (server/registry.ts PublicSeats), or null for
@@ -282,7 +354,6 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
   let timer: ReturnType<typeof setTimeout> | undefined
   const started = Date.now()
   let outcome = 'ok'
-  let seat: string | null = null
   try {
     const body: AssignRequest = { base, prefer, full, cap: MAX_ROOM_PLAYERS }
     const asked = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
@@ -290,13 +361,14 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
       .then(async (r) => {
         const said = r.headers.get('x-overflow')
         if (said === 'on' || said === 'off') flag = { on: said === 'on', at: Date.now() }
+        if (said === 'on' && r.status === 503) outcome = 'full'
         return r.ok ? r.text() : null
       })
     const patience = new Promise<null>((resolve) => { timer = setTimeout(() => { outcome = 'timeout'; resolve(null) }, ASSIGN_PATIENCE_MS) })
     const answer = await Promise.race([asked, patience])
     if (isPublicRoom(answer, base)) {
       if (Date.now() - started > ASSIGN_PATIENCE_MS) outcome = 'late'
-      return (seat = answer)
+      return answer
     }
     if (outcome === 'ok') outcome = 'nonsense'
   } catch (error) {
@@ -305,10 +377,9 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
   } finally {
     clearTimeout(timer)
     const ms = Date.now() - started
-    if (outcome !== 'ok' || ms > ASSIGN_SLOW_MS) logEvent('assign_slow', { ms, outcome })
+    if ((outcome !== 'ok' && outcome !== 'full') || ms > ASSIGN_SLOW_MS) logEvent('assign_slow', { ms, outcome })
   }
-  if (seat) return seat
-  if (returning) return returning
+  if (returning || full === base) return null
   const on = flag !== null && flag.on && Date.now() - flag.at < FLAG_TRUST_MS
   return on ? null : base
 }
@@ -324,11 +395,15 @@ export function roomNameFor(req: Request): string {
 
 /** A socket that says the server is busy and closes (CLOSE_BUSY): the client retries once. */
 function busy(): Response {
+  return socketRefusal(CLOSE_BUSY, 'busy')
+}
+
+function socketRefusal(code: number, reason: string): Response {
   const pair = new WebSocketPair()
   const socket = pair[1] as HibernatingWebSocket & { accept(): void }
   socket.accept()
-  socket.send(JSON.stringify({ type: 'error', message: 'busy' }))
-  socket.close(CLOSE_BUSY, 'busy')
+  socket.send(JSON.stringify({ type: 'error', message: reason }))
+  socket.close(code, reason)
   return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
 }
 
@@ -594,11 +669,13 @@ function unknownVersion(asked: string, versions: string[]): Response {
  * a-z, 0-9, _ and - (roomName), and this has neither only those nor comes from a URL.
  */
 const REGISTRY_ID = '#status'
+const OCCUPANCY_PREFIX = 'occupancy:'
 
 export class RoomDO {
   private room: Room | null = null
   private snapshot: RoomSnapshot | undefined
   private readonly peers = new WeakMap<WebSocket, Peer>()
+  private readonly openingWorld = new WeakSet<WebSocket>()
   /** When each socket's attachment last took a pause/session change (ms): see ATTACHMENT_PAUSE_MS. */
   private readonly pauseWrittenAt = new WeakMap<WebSocket, number>()
   /** When each socket's attachment last refreshed its compact vehicle state (ms). */
@@ -636,17 +713,143 @@ export class RoomDO {
 
   /** Counting never blocks gameplay; hold the event alive until ordered delivery finishes. */
   private report(room: Room): void {
-    const { seed, ...presence } = room.presence()
+    const presence = room.presence(true)
     // The channel its players connected through (launch analytics' presence rows), if known.
-    this.state.waitUntil(this.reporter.report({ room: room.name, ...presence, ...(this.channel ? { channel: this.channel } : {}) }, seed))
+    const report = { room: room.name, ...presence, nameSeed: room.worldNameSeed, ...(this.channel ? { channel: this.channel } : {}) }
+    this.state.waitUntil(this.reporter.report(report, [presence.seed, report.nameSeed]))
   }
 
   /** Only on the registry instance: the counts, loaded from storage on first use. */
   private registryReady: Promise<RoomRegistry> | null = null
+  private publicWorldsReady: Promise<PublicWorldClaims> | null = null
+  private population: LobbyPopulation | null = null
+  private populationStoreFailed = false
+
+  private populationStore(): LobbyPopulationStore | null {
+    const { sql } = this.state.storage
+    return sql ? new LobbyPopulationStore(sql, PRESENCE_TTL_MS) : null
+  }
+
+  private async schedulePopulationExpiry(store: LobbyPopulationStore): Promise<void> {
+    const storage = this.state.storage
+    const scheduled = await storage.getAlarm?.()
+    const next = store.nextExpiry()
+    if (next === null) return
+    if (scheduled == null || next < scheduled) await storage.setAlarm(Math.max(Date.now() + 1000, next))
+  }
+
+  private async recordPopulation(room: string, active: number, keys: unknown, now: number): Promise<void> {
+    // A live room with a legacy or incomplete report cannot confirm a global zero.
+    const members = active === 0 ? [] : Array.isArray(keys) && keys.length > 0
+      && keys.length <= MAX_ROOM_PLAYERS && keys.length <= active
+      && keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key)) ? keys : null
+    const storage = this.state.storage
+    const store = this.populationStore()
+    if (!store || !storage.transactionSync) return
+    const roomKey = sha256Hex(`lobby-room:${room}`)
+    try {
+      if (!this.population) {
+        if (!store.exists()) storage.transactionSync(() => store.create())
+        this.population = store.load(now)
+      }
+      storage.transactionSync(() => store.report(roomKey, members, now))
+      if (members) this.population.report(roomKey, members, now)
+      else this.population.awaitReport(roomKey, now)
+      await this.schedulePopulationExpiry(store)
+      this.populationStoreFailed = false
+    } catch {
+      // Keep seat assignment and room presence available if population storage is unhealthy.
+      this.population = null
+      this.populationStoreFailed = true
+      logEvent('error', { where: 'lobby_population_store' })
+    }
+  }
+
+  private populationSnapshot(now: number, hasKnownRooms: boolean) {
+    if (this.populationStoreFailed) return undefined
+    if (!this.population) {
+      try {
+        const store = this.populationStore()
+        if (!store) return undefined
+        if (!store.exists()) return hasKnownRooms ? undefined : { online: 0, today: 0 }
+        this.population = store.load(now)
+      } catch {
+        return undefined
+      }
+    }
+    return this.population.ready(now) ? this.population.snapshot(now) : undefined
+  }
   /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
   private overflowReady: Promise<boolean> | null = null
-  /** Only on the registry instance: when the counts were last stored (ms), see ACTIVE_SAVE_MS. */
-  private countsSavedAt = -Infinity
+  /** Legacy snapshot entries need a tombstone until the old value expires. */
+  private readonly legacyCounts = new Map<string, number>()
+
+  private async loadPublicWorlds(registry: RoomRegistry): Promise<PublicWorldClaims> {
+    const storage = this.state.storage
+    const saved: PublicWorldClaim[] = []
+    if (storage.list) {
+      let start: string | undefined
+      for (;;) {
+        const page = await storage.list<PublicWorldClaim | null>({ prefix: PUBLIC_WORLD_STORAGE_PREFIX, start, limit: 128 })
+        for (const [key, claim] of page) {
+          start = key + '\0'
+          if (claim) saved.push(claim)
+        }
+        if (page.size < 128) break
+      }
+    }
+    return new PublicWorldClaims(room => registry.entry(room), (room, now) => registry.publicInUse(room, now),
+      (recipe, now) => registry.publicWorldsInBiome(recipe, now), {
+        put: claim => storage.put(PUBLIC_WORLD_STORAGE_PREFIX + claim.room, claim),
+        remove: async room => {
+          const key = PUBLIC_WORLD_STORAGE_PREFIX + room
+          if (storage.delete) await storage.delete(key)
+          else await storage.put(key, null)
+        },
+      }, saved)
+  }
+
+  private publicWorlds(registry: RoomRegistry): Promise<PublicWorldClaims> {
+    return this.publicWorldsReady ??= this.loadPublicWorlds(registry)
+  }
+
+  private async loadRegistry(): Promise<RoomRegistry> {
+    const storage = this.state.storage
+    const now = Date.now()
+    const old = await storage.get<Record<string, RegistryEntry>>('counts')
+    const counts = new Map<string, RegistryEntry>()
+    for (const [name, entry] of Object.entries(old ?? {})) {
+      if (entry && now - entry.at <= STALE_MS) {
+        this.legacyCounts.set(name, entry.at)
+        counts.set(name, entry)
+      }
+    }
+    if (storage.list) {
+      let start: string | undefined
+      for (;;) {
+        const page = await storage.list<RegistryEntry | null>({ prefix: OCCUPANCY_PREFIX, start, limit: 128 })
+        for (const [key, entry] of page) {
+          start = key + '\0'
+          const name = key.slice(OCCUPANCY_PREFIX.length)
+          if (entry && now - entry.at <= STALE_MS) counts.set(name, entry)
+          else counts.delete(name)
+        }
+        if (page.size < 128) break
+      }
+    }
+    return new RoomRegistry(Object.fromEntries(counts))
+  }
+
+  private async saveOccupancy(room: string, entry: RegistryEntry | null, now: number): Promise<void> {
+    const key = OCCUPANCY_PREFIX + room
+    const legacyAt = this.legacyCounts.get(room) ?? -Infinity
+    if (entry || now - legacyAt <= STALE_MS || !this.state.storage.delete) {
+      await this.state.storage.put(key, entry)
+    } else {
+      this.legacyCounts.delete(room)
+      await this.state.storage.delete(key)
+    }
+  }
   /** Only on the registry instance: when the last presence snapshot was written (ms). */
   private presenceAt = -Infinity
   /**
@@ -703,9 +906,41 @@ export class RoomDO {
 
   /** The registry instance's requests; see REGISTRY_ID. */
   private async registryFetch(req: Request, path: string): Promise<Response> {
-    this.registryReady ??= this.state.storage.get<Record<string, RegistryEntry>>('counts').then(saved => new RoomRegistry(saved))
+    this.registryReady ??= this.loadRegistry()
     this.overflowReady ??= this.state.storage.get<boolean>('overflow').then(on => on === true)
     const registry = await this.registryReady
+    if (path === '/public-worlds' || path === '/public-world-socket' || path === '/public-world-claim') {
+      const worlds = await this.publicWorlds(registry)
+      const room = new URL(req.url).searchParams.get('room') ?? ''
+      const headers = { 'cache-control': 'no-store' }
+      if (path === '/public-world-socket') {
+        const target = worlds.forSocket(room, Date.now())
+        if (target === 'joining') return new Response(null, { status: 503, headers })
+        return target ? Response.json(target, { headers }) : new Response(null, { status: 404, headers })
+      }
+      if (path === '/public-world-claim') {
+        const attempt = await req.text()
+        return new Response(null, { status: await worlds.consume(room, attempt, Date.now()) ? 204 : 409, headers })
+      }
+      if (req.method === 'GET') {
+        const world = worlds.forGuest(room, Date.now())
+        return world ? Response.json(world, { headers }) : new Response(null, { status: 404, headers })
+      }
+      const proposal = cleanPublicWorldProposal(await req.json().catch(() => null))
+      const result = proposal ? await worlds.reserve(proposal, Date.now()) : 'invalid-proposal'
+      if (typeof result !== 'string') return Response.json(publicWorldReservation(result), { headers })
+      return Response.json({ code: result }, { status: result === 'capacity' ? 503 : result === 'invalid-proposal' ? 400 : 409, headers })
+    }
+    if (path === '/public-rooms') {
+      const result = registry.publicDirectory(new URL(req.url).searchParams, Date.now(), MAX_ROOM_PLAYERS)
+      if (result === 'expired') return new Response('public room ranking expired', { status: 409, headers: { 'cache-control': 'no-store' } })
+      if (!result) return new Response('invalid public room query', { status: 400 })
+      return Response.json(result, { headers: { 'cache-control': 'no-store' } })
+    }
+    if (path === '/public-room-in-use') {
+      const room = new URL(req.url).searchParams.get('room')
+      return new Response(null, { status: isAnyPublicRoom(room) && registry.publicInUse(room, Date.now()) ? 204 : 404 })
+    }
     if (path === '/assign' && req.method === 'POST') {
       // Overflow off (the default): draining. New arrivals go to the base room and nothing is
       // reserved; a returning player still goes back to an overflow room that exists.
@@ -714,7 +949,7 @@ export class RoomDO {
       const base = isPublicBase(body?.base) ? body.base : PUBLIC_BASE
       const cap = typeof body?.cap === 'number' && Number.isInteger(body.cap) && body.cap > 0 ? body.cap : MAX_ROOM_PLAYERS
       const seat = registry.assign({ base, prefer: body?.prefer ?? null, full: body?.full ?? null, cap, open }, Date.now())
-      return new Response(seat, { headers: { 'x-overflow': open ? 'on' : 'off' } })
+      return new Response(seat, { status: seat === null ? 503 : 200, headers: { 'x-overflow': open ? 'on' : 'off' } })
     }
     if (path === '/overflow') {
       if (req.method === 'POST') {
@@ -728,19 +963,27 @@ export class RoomDO {
       return new Response(JSON.stringify({ on: await this.overflowReady }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
     }
     if (path === '/report' && req.method === 'POST') {
-      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown } | null
+      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown; seed?: unknown; nameSeed?: unknown; populationKeys?: unknown } | null
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
-        const durability = registry.report(body.room, body.players, Date.now(), body.recipeId, body.active, body.held)
+        const now = Date.now()
+        const held = typeof body.held === 'number' ? body.held : 0
+        const worlds = createdPublicRoom(body.room) ? await this.publicWorlds(registry) : null
+        if (worlds && !worlds.canReport(body.room, body.players, held, now)) return new Response(null, { status: 204 })
+        const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held, body.seed, body.nameSeed)
+        const entry = registry.entry(body.room)
         this.noteChannel(body.room, body.players, body.channel)
         this.presenceSnapshot(registry)
-        if (durability === 'save' || (durability === 'later' && Date.now() - this.countsSavedAt >= ACTIVE_SAVE_MS)) {
-          this.countsSavedAt = Date.now()
-          await this.state.storage.put('counts', registry.save())
-        }
+        if (durability === 'save') await this.saveOccupancy(body.room, entry, now)
+        if (worlds && !entry) await worlds.retire(body.room)
+        await this.recordPopulation(body.room, typeof body.active === 'number' ? body.active : body.players, body.populationKeys, Date.now())
       }
       return new Response(null, { status: 204 })
     }
-    return new Response(JSON.stringify(path === '/presence' ? registry.presence(Date.now()) : registry.totals(Date.now())), {
+    const now = Date.now()
+    const presence = path === '/presence' ? registry.presence(now) : null
+    return new Response(JSON.stringify(presence
+      ? { ...presence, population: this.populationSnapshot(now, presence.byRecipe.length > 0) }
+      : registry.totals(now)), {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })
   }
@@ -757,14 +1000,31 @@ export class RoomDO {
       } : null
       return Response.json(world)
     }
-    if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow') return this.registryFetch(req, path)
+    if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow'
+        || path === '/public-rooms' || path === '/public-room-in-use' || path === '/public-worlds'
+        || path === '/public-world-socket' || path === '/public-world-claim') return this.registryFetch(req, path)
     const name = roomNameFor(req)
     const channel = channelOf(url.hostname)
-    const room = this.ensureRoom(name, channel)
+    const authorization = req.headers.get(PUBLIC_WORLD_HEADER)
+    let createdWorld: CreatedPublicWorld | undefined
+    let pending = false
+    if (createdPublicRoom(name)) {
+      try {
+        const data = JSON.parse(authorization ?? '') as { world: CreatedPublicWorld; pending: boolean }
+        createdWorld = readPublicWorldHeader(JSON.stringify(data.world), name)
+        pending = data.pending === true
+      } catch { /* The exact generated room requires authorization from the Worker. */ }
+      if (!createdWorld) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+    }
+    const room = this.ensureRoom(name, channel, createdWorld)
     const pair = new WebSocketPair()
     const server = pair[1]
     this.state.acceptWebSocket(server)
-    server.serializeAttachment({ room: name, channel, at: Date.now() } satisfies Attachment)
+    const requireOccupied = name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
+    server.serializeAttachment({
+      room: name, channel, at: Date.now(), ...(requireOccupied ? { requireOccupied: true } : {}),
+      ...(createdWorld ? { createdWorld } : {}), ...(pending ? { creationPending: true } : {}),
+    } satisfies Attachment)
     const geo = geoFromHeader(req.headers.get(GEO_HEADER))
     if (geo.channel) this.channel = geo.channel
     room.setGeo(this.peer(server), geo)
@@ -773,15 +1033,49 @@ export class RoomDO {
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
   }
 
-  webSocketMessage(ws: HibernatingWebSocket, message: string | ArrayBuffer): void {
+  webSocketMessage(ws: HibernatingWebSocket, message: string | ArrayBuffer): void | Promise<void> {
+    const att = ws.deserializeAttachment() as Attachment | null
+    if (!att) return
+    if (att.creationPending) return this.openPublicWorld(ws, message, att)
+    this.deliver(ws, message, att)
+  }
+
+  private async openPublicWorld(ws: HibernatingWebSocket, message: string | ArrayBuffer, att: Attachment): Promise<void> {
+    if (this.openingWorld.has(ws)) return
+    const hello = typeof message === 'string' ? parseJson<{ type?: unknown; v?: unknown; claim?: unknown }>(message, 'hello') : null
+    if (hello?.type !== 'hello' || hello.v !== PROTOCOL_VERSION || !isPublicWorldAttempt(hello.claim) || !att.createdWorld) {
+      ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      return
+    }
+    this.openingWorld.add(ws)
+    try {
+      const url = new URL('https://registry/public-world-claim')
+      url.searchParams.set('room', att.room)
+      const result = await this.env.ROOMS.get(this.env.ROOMS.idFromName(REGISTRY_ID))
+        .fetch(new Request(url, { method: 'POST', body: hello.claim }))
+      if (ws.readyState !== 1) return
+      if (!result.ok || Date.now() >= att.createdWorld.expiresAt) {
+        ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        return
+      }
+      const { creationPending: _spent, ...joined } = att
+      ws.serializeAttachment(joined)
+      this.deliver(ws, message, joined, true)
+    } catch {
+      if (ws.readyState === 1) ws.close(CLOSE_BUSY, 'busy')
+    } finally {
+      this.openingWorld.delete(ws)
+    }
+  }
+
+  private deliver(ws: HibernatingWebSocket, message: string | ArrayBuffer, att: Attachment, opening = false): void {
     const room = this.roomFor(ws)
     if (!room) return
     try {
       const peer = this.peer(ws)
-      room.receive(peer, message)
+      room.receive(peer, message, !opening && att.requireOccupied === true)
       this.report(room)
       this.keepClock(room)
-      const att = ws.deserializeAttachment() as Attachment
       if (!att.info) {
         const info = room.info(peer)
         if (info) {
@@ -900,6 +1194,15 @@ export class RoomDO {
    */
   async alarm(): Promise<void> {
     try {
+      if (this.state.id && this.state.id.toString() === this.env.ROOMS.idFromName(REGISTRY_ID).toString()) {
+        const store = this.populationStore()
+        if (store?.exists()) {
+          store.expireBatch(Date.now())
+          const next = store.nextExpiry()
+          if (next !== null) await this.state.storage.setAlarm(Math.max(Date.now() + 1000, next))
+        }
+        return
+      }
       await this.runAlarm()
     } catch (error) {
       // Logged, then thrown on so the runtime retries the alarm as before.
@@ -948,6 +1251,8 @@ export class RoomDO {
       // Every held place has expired: end their sessions as of when the room last saved them
       // (Room's analytics comment lists every ending).
       this.endRosterSessions()
+      const created = this.snapshot?.createdWorld
+      if (created) await this.reporter.report({ room: created.room, players: 0, held: 0, recipeId: created.recipeId }, created.seed)
     }
     logEvent('room_cleanup', { room: this.tag(), reason: 'holds_expired' })
     if (this.state.storage.delete) await this.state.storage.delete('room')
@@ -978,13 +1283,14 @@ export class RoomDO {
   private roomFor(ws: HibernatingWebSocket): Room | null {
     if (this.room) return this.room
     const att = ws.deserializeAttachment() as Attachment | null
-    return att ? this.ensureRoom(att.room, attachmentChannel(att)) : null
+    return att ? this.ensureRoom(att.room, attachmentChannel(att), att.createdWorld) : null
   }
 
-  private ensureRoom(name: string, channel?: Channel): Room {
+  private ensureRoom(name: string, channel?: Channel, createdWorld = this.snapshot?.createdWorld): Room {
     if (this.room) return this.room
     const room = new Room(name, {
       channel,
+      createdWorld,
       onPersist: (s) => { this.snapshot = s; void this.state.storage.put('room', s) },
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),

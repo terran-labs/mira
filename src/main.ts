@@ -17,12 +17,16 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld } from './core/startWorld'
+import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
+import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
 import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
+import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
+import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
+import { twinWorldCode } from './ui/galaxy/twinActions'
 import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
@@ -49,7 +53,7 @@ import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, closePreconnectedSocket, net, preconnectRoom, startNetworking } from './net'
+import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE } from '../shared/protocol'
@@ -98,7 +102,38 @@ async function main(): Promise<void> {
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  const { saved } = applyStartWorld(query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null, navigator.webdriver ? () => 1 : randomSeed)
+  const room = exactPublicRoom(roomFromQuery(query)) ?? ''
+  const returnLobbyURL = () => {
+    const url = new URL(location.href)
+    for (const key of ['room', 'world', 'planet', 'seed', 'autoplay']) url.searchParams.delete(key)
+    return url
+  }
+  let publicWorld: PublicWorldPreset | undefined
+  // A creator's first hello admits the world. Its sealed seed pair is already in the play URL.
+  // Other exact links can be bare, stale, or edited. Ask the directory for the pinned pair.
+  if (createdPublicRoom(room) && !publicWorldClaim(room)) {
+    try {
+      publicWorld = await lookupPublicWorld(room)
+    } catch (error) {
+      const retired = error instanceof PublicWorldError && error.code === 'unavailable'
+      showStartFailure({
+        kind: 'failed',
+        text: retired ? 'This public world is no longer available.' : 'This public world could not be reached.',
+        steps: [],
+        reload: !retired,
+        details: '',
+      })
+      if (retired) {
+        const link = document.createElement('a')
+        link.href = returnLobbyURL().href
+        link.textContent = 'Return to the lobby'
+        document.getElementById('fatal')?.append(link)
+      }
+      return
+    }
+  }
+  const { saved } = applyStartWorld(query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null,
+    navigator.webdriver ? () => 1 : randomSeed, publicWorld)
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
@@ -157,6 +192,7 @@ async function main(): Promise<void> {
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
+  shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
   }
@@ -574,7 +610,11 @@ async function main(): Promise<void> {
     // So does a link that names its world by seed with no room (a link shared before planets had
     // public worlds): it still shows the world it names.
     if (!joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)) asked = parallelRoomName()
-    lobbyAddress.showPlay(joinedRoom ?? asked)
+    const playRoom = joinedRoom ?? asked
+    const created = createdPublicRoom(playRoom)
+    lobbyAddress.showPlay(playRoom, created && !joined
+      ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value)
+      : undefined)
     if (joined) return
     const player = slot.current
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
@@ -601,7 +641,7 @@ async function main(): Promise<void> {
     const target = joinRoom(asked, currentPlanet().id)
     joinedRoom = target.room
     let appliedPreset = false
-    if (target.recipe) {
+    if (target.recipe && !createdPublicRoom(target.room)) {
       const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
       if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
         applyPlanet(target.recipe, seed, {
@@ -644,9 +684,13 @@ async function main(): Promise<void> {
       colors: { body: shell.bodyColor, accent: shell.accentColor, trim: shell.trimColor },
       name,
       room: target.room,
-      // A full room: on to a parallel universe (or, failing every room, the local play
-      // networking has already started). Any other status is shown as it is.
-      onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
+      // Only automatic requests can fall through to a parallel universe.
+      onJoinStatus: message => {
+        if (exactPublicRoom(joinedRoom ?? target.room)) {
+          const actions = [{ label: 'Return to the lobby', run: () => location.replace(returnLobbyURL().href) }]
+          shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
+        } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
+      },
       onWelcome: () => universes.onWelcome(),
       restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
@@ -794,15 +838,21 @@ async function main(): Promise<void> {
     preconnectRoom(target.room)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
-    if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
-    const next = joinRoom(DEFAULT_ROOM, recipe)
+  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
+    if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
+    const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
+    if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
     if (next.room === joinedRoom && currentPlanet().id === recipe) return false
+    if (address && sessionNetwork.actualRoomName && publicRoomAddress(sessionNetwork.actualRoomName) === address) return false
+    const created = createdPublicRoom(next.room)
+    if (created && (!preset || created.recipeId !== recipe)) return false
+    const seed = preset?.seed ?? canonicalSeed(recipe)
+    const nameSeed = preset?.nameSeed ?? canonicalNameSeed(recipe)
     joinedRoom = next.room
-    lobbyAddress.showPlay(joinedRoom)
+    lobbyAddress.showPlay(joinedRoom, created ? twinWorldCode(created.recipeId, seed, nameSeed) : undefined)
     sessionNetwork.switchRoom(next.room, () => {
-      applyPlanet(recipe, canonicalSeed(recipe), {
-        nameSeed: canonicalNameSeed(recipe), source: 'preset',
+      applyPlanet(recipe, seed, {
+        nameSeed, source: 'preset',
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
     })

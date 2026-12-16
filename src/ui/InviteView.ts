@@ -2,6 +2,8 @@ import { wordmarkSvg } from './brand/logo'
 import { qrSvg } from './QrCode'
 import { isDefaultRoom } from '../core/roomAddress'
 import { inviteAddress } from './LobbyAddress'
+import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
+import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 /** A link into a room (none named for the public room). With `world`, an empty room rebuilds that world. */
 export function inviteUrl(origin:string, room:string, world?:string):string { return inviteAddress(new URL('/',origin),room,world) }
 export class InviteView {
@@ -14,6 +16,7 @@ export class InviteView {
   private readonly closeBtn:HTMLButtonElement
   private url=''
   private room:string|undefined
+  private generatedTitle?:string
   private roomIsDefault=false
   private count=-1
   constructor(parent:HTMLElement, close:()=>void, copy:()=>void) {
@@ -27,14 +30,25 @@ export class InviteView {
     this.closeBtn=this.element.querySelector<HTMLButtonElement>('.join-close')!
     this.closeBtn.addEventListener('click',close);this.element.querySelector('.join-copy')!.addEventListener('click',copy);parent.append(this.element)
   }
-  update(url:string,room:string,count:number):void {
+  update(url:string,room:string,count:number,generatedTitle?:string):void {
     if(url!==this.url){this.url=url;renderQr(this.qrHost,url);this.linkEl.textContent=url}
     // Called often; write the DOM only when the text changes.
     // The public room is described in words; its internal name is never shown.
     if(room!==this.room){
-      this.room=room;this.count=-1;const open=isDefaultRoom(room);this.roomIsDefault=open;const title=open?'Join this world':'Join this room'
+      this.room=room;this.count=-1
+      const exact = exactPublicRoom(room)
+      const created = createdPublicRoom(room)
+      const [base, slot] = room.split('#')
+      const planet = exact && !created && publicPlanetIdentity(base.slice('public-'.length), Number(slot))
+      const open = isDefaultRoom(room) || exact !== null
+      this.roomIsDefault=open
+      const title=open?'Join this world':'Join this room'
       this.titleEl.textContent=title;this.element.setAttribute('aria-label',title)
-      this.roomEl.textContent=open?'Public room':room
+      this.generatedTitle = created ? generatedTitle : undefined
+      this.roomEl.textContent=this.generatedTitle || (planet ? planet.name : open ? 'Public room' : room)
+    } else if (generatedTitle !== this.generatedTitle && createdPublicRoom(room)) {
+      this.generatedTitle = generatedTitle
+      this.roomEl.textContent = generatedTitle || 'Public room'
     }
     if(count!==this.count){this.count=count;this.countEl.textContent=`${count} ${count===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
   }

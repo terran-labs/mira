@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
-import { orbitGapTaper, orbitInnerRadius, orbitMinGap } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, fitDistance, GALAXY_MAX, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
+import { arrivalPose, bodyOf, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -52,8 +53,167 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
-  it('keeps the tuned physical gap between lane envelopes and the same framing at every phase and tuning extreme', () => {
+  it.each([[289, 625], [375, 667], [390, 844]])('starts with the planet discs visible and separate at %i by %i', (width, height) => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const pose = portraitLobbyArrival(bodies, width, height)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const disks = orbitLayout(bodies, pose.time).map(place => {
+      const delta = place.position.map((value, i) => value - view.eye[i])
+      const scale = width / 2 / (dot(delta, view.forward) * view.tan)
+      return { x: width / 2 + dot(delta, view.right) * scale, y: height / 2 - dot(delta, view.up) * scale,
+        radius: place.radius * scale }
+    })
+    for (const [i, disk] of disks.entries()) {
+      expect(disk.x - disk.radius).toBeGreaterThan(0)
+      expect(disk.x + disk.radius).toBeLessThan(width)
+      expect(disk.y - disk.radius).toBeGreaterThan(0)
+      expect(disk.y + disk.radius).toBeLessThan(height)
+      for (const other of disks.slice(0, i)) {
+        expect(Math.hypot(disk.x - other.x, disk.y - other.y)).toBeGreaterThan(disk.radius + other.radius)
+      }
+    }
+  })
+
+  it('compresses vertical planet centres while preserving horizontal position and projected radius', () => {
+    const view = poseView({ yaw: 0.48, pitch: 0.29, reach: 40, target: [1, 2, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const sunSlope = dot(view.eye, view.up) / dot(view.eye, view.forward)
+    const axis: [number, number, number] = [
+      view.up[0] - sunSlope * view.forward[0],
+      view.up[1] - sunSlope * view.forward[1],
+      view.up[2] - sunSlope * view.forward[2],
+    ]
+    const point: [number, number, number] = [7, 2, -4]
+    const flattened = compressLobbyOrbitPoint(point, axis, view.up, 0.35)
+    expect(dot(flattened, view.forward)).toBeCloseTo(dot(point, view.forward), 12)
+    expect(dot(flattened, view.right)).toBeCloseTo(dot(point, view.right), 12)
+    expect(dot(flattened, axis)).toBeCloseTo(dot(point, axis) * 0.35, 12)
+    const restored = compressLobbyOrbitPoint(flattened, axis, view.up, 1 / 0.35)
+    restored.forEach((value, i) => expect(value).toBeCloseTo(point[i], 12))
+  })
+
+  it('bounds rotating planet and moon silhouettes across their orbits', () => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const pose = arrivalPose(bodies, 375, 667)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const half = 375 / 2
+    const sun = dot(view.eye, view.up) / dot(view.eye, view.forward) * half / view.tan
+    const [above, below, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0), view, half)
+    for (let time = 0; time < 720; time += 7) {
+      for (const body of orbitLayout(bodies, time)) {
+        const delta = body.position.map((value, i) => value - view.eye[i])
+        const scale = half / (dot(delta, view.forward) * view.tan)
+        const y = dot(delta, view.up) * scale - sun
+        expect(body.radius * scale).toBeLessThanOrEqual(radius + 1e-9)
+        expect(y + body.radius * scale).toBeLessThan(above)
+        expect(-y + body.radius * scale).toBeLessThan(below)
+      }
+    }
+  })
+
+  it.each([[625, 289], [667, 375]])('keeps the round globe silhouettes inside the landscape sky at %i by %i', (width, height) => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const pose = arrivalPose(bodies, width, height)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const half = height / 2
+    const skyWidth = width - width * 0.44 - 18, sunX = skyWidth / 2
+    const frameScale = skyWidth / height * 0.85
+    const [right, left, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0), view, half, view.right)
+    const compression = lobbyOrbitWidthCompression(skyWidth, sunX, frameScale, right, left, radius)
+    for (let time = 0; time < 720; time += 7) {
+      for (const body of orbitLayout(bodies, time)) {
+        const delta = body.position.map((value, i) => value - view.eye[i])
+        const scale = half / (dot(delta, view.forward) * view.tan) * frameScale
+        const x = sunX + dot(delta, view.right) * scale * compression
+        expect(x - body.radius * scale).toBeGreaterThan(0)
+        expect(x + body.radius * scale).toBeLessThan(skyWidth)
+      }
+    }
+  })
+
+  it.each([[625, 289], [667, 375]])('preserves centre targeting after a low landscape swipe at %i by %i', (width, height) => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const home = arrivalPose(bodies, width, height)
+    const half = height / 2, skyWidth = width * 0.56 - 18, sunX = skyWidth / 2
+    const frameScale = skyWidth / height * 0.85
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const count = (view: ReturnType<typeof poseView>) => {
+      const places = orbitLayout(bodies, 0)
+      const [above, below, radius] = lobbyOrbitExtent(places, view, half)
+      const [right, left] = lobbyOrbitExtent(places, view, half, view.right)
+      const { frame, compression } = lobbyBannerFrame([sunX / width, 0.5, frameScale], width, height, 72, height - 16,
+        0, above, below, 26, radius)
+      const horizontal = lobbyOrbitWidthCompression(skyWidth, sunX, frameScale, right, left, radius)
+      const sun = { x: sunX, y: height * (1 - frame[1]), radius: Math.max(6, height * frameScale * 0.02),
+        depth: -dot(view.eye, view.forward) }
+      let hits = 0
+      for (let time = 0; time < 1200; time += 17) {
+        const screen = orbitLayout(bodies, time).map((body, index) => {
+          const delta = body.position.map((value, i) => value - view.eye[i])
+          const depth = dot(delta, view.forward)
+          const scale = half / (depth * view.tan) * frameScale
+          return { id: String(index), x: sunX + dot(delta, view.right) * scale * horizontal,
+            y: sun.y - dot(delta, view.up) * scale * compression, radius: body.radius * scale, depth, visible: depth > 0 }
+        })
+        hits += screen.filter(disk => pickLobbyTarget(screen, sun, disk.x, disk.y, 22, undefined, true) === disk.id).length
+      }
+      return hits
+    }
+    for (const yaw of [-1.1, 0.2, 1.9]) {
+      const swiped = { yaw, pitch: -0.15, reach: home.distance, target: [0, 0, 0] as [number, number, number] }
+      const original = poseView(swiped, 0.62)
+      const overhead = shortLandscapeOrbitView(swiped)
+      expect(-dot(overhead.eye, overhead.forward) * overhead.tan).toBeCloseTo(-dot(original.eye, original.forward) * original.tan)
+      expect(count(overhead)).toBeGreaterThan(count(original))
+    }
+  })
+
+  it.each([
+    {
+      label: '625 notice before the swipe', bounds: { left: 6, right: 326, top: 163, bottom: 273 },
+      sun: { x: 166, y: 210, radius: 6, depth: 40 },
+      sample: [
+        ['volcanic', 171.5, 203.9, 8.2, 36], ['desert', 168.9, 201.7, 8.8, 37],
+        ['alpine', 207.4, 194.2, 8.4, 38], ['archipelago', 206.7, 198.6, 7.9, 35],
+        ['ice', 249.4, 238.2, 6.1, 42], ['moon', 197.2, 193.9, 4, 39],
+        ['swamp', 105.8, 210.2, 11.2, 34], ['ares', 48.7, 220.1, 6.7, 44],
+      ] as const,
+      missed: ['desert', 'alpine'],
+    },
+    {
+      label: '667 after the swipe', bounds: { left: 6, right: 350, top: 192, bottom: 359 },
+      sun: { x: 178, y: 261, radius: 7, depth: 40 },
+      sample: [
+        ['volcanic', 209.9, 266.4, 9.3, 37], ['desert', 225.3, 260.1, 9.9, 38],
+        ['alpine', 280.7, 256.3, 9.8, 35], ['archipelago', 259.2, 264.2, 9.2, 38],
+        ['ice', 119.1, 323.7, 6.6, 43], ['moon', 273.1, 252.5, 4.6, 36],
+        ['swamp', 154.2, 240.1, 11.3, 34], ['ares', 75, 239.9, 6.4, 44],
+      ] as const,
+      missed: ['moon'],
+    },
+  ])('makes every globe center targetable in $label', ({ sample, bounds, sun, missed }) => {
+    // Rounded screen positions and radii from the browser reproduction. Depth order models the recorded occluders.
+    const screen = sample.map(([id, x, y, radius, depth]) => ({ id, x, y, radius, depth, visible: true }))
+    const pick = (place: typeof screen[number]) => pickLobbyTarget(screen, sun, place.x, place.y, 16, undefined, true)
+    const skyOrder = screen.map(({ radius, depth }) => [radius, depth])
+    for (const id of missed) expect(pick(screen.find(place => place.id === id)!)).not.toBe(id)
+    separateLobbyDiscs(screen, bounds, sun)
+    for (const disc of screen) {
+      expect(pick(disc)).toBe(disc.id)
+      expect(disc.x - disc.radius).toBeGreaterThanOrEqual(bounds.left - 1e-9)
+      expect(disc.x + disc.radius).toBeLessThanOrEqual(bounds.right + 1e-9)
+      expect(disc.y - disc.radius).toBeGreaterThanOrEqual(bounds.top - 1e-9)
+      expect(disc.y + disc.radius).toBeLessThanOrEqual(bounds.bottom + 1e-9)
+    }
+    expect(screen.map(({ radius, depth }) => [radius, depth])).toEqual(skyOrder)
+  })
+
+  it('keeps the tuned physical gap between lane envelopes at the tuning extremes', () => {
     const originalRadius = orbitInnerRadius.value, originalTaper = orbitGapTaper.value, originalGap = orbitMinGap.value
+    const originalTightness = orbitOuterTightness.value
     const originalResonant = params.get('lobby.resonantOrbits')?.value
     try {
       params.set('lobby.resonantOrbits', 0)
@@ -69,13 +229,14 @@ describe('galaxy layout', () => {
             params.set(orbitMinGap.def.id, requestedGap)
             expect(orbitMinGap.value).toBeGreaterThanOrEqual(orbitMinGap.def.min!)
             expect(orbitMinGap.value).toBeLessThanOrEqual(orbitMinGap.def.max!)
-            for (const bodies of systems()) {
-              const gaps = laneGaps(bodies)
-              for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
-              for (let i = 1; i < gaps.length; i++) expect(gaps[i]).toBeLessThan(gaps[i - 1])
-              const places = orbitLayout(bodies, 0)
-              for (const place of places) if (place.path) expect(place.orbit * (1 - place.path.eccentricity)).toBeGreaterThan(0)
-              expect(Math.max(...places.map(place => place.reach))).toBeCloseTo(referenceOuterOrbit(bodies).reach, 12)
+            for (const tightness of [orbitOuterTightness.def.min!, orbitOuterTightness.def.max!]) {
+              params.set(orbitOuterTightness.def.id, tightness)
+              for (const bodies of systems()) {
+                for (const gap of laneGaps(bodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+                for (const place of orbitLayout(bodies, 0)) {
+                  if (place.path) expect(place.orbit * (1 - place.path.eccentricity)).toBeGreaterThan(0)
+                }
+              }
             }
           }
         }
@@ -84,12 +245,15 @@ describe('galaxy layout', () => {
       params.set(orbitInnerRadius.def.id, originalRadius)
       params.set(orbitGapTaper.def.id, originalTaper)
       params.set(orbitMinGap.def.id, originalGap)
+      params.set(orbitOuterTightness.def.id, originalTightness)
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
     }
   })
-  it('opens the inner radius while preserving the exact outer Ice orbit and camera reach', () => {
+  it('restores the reference Ice orbit when outer ring tightening is off', () => {
     const originalResonant = params.get('lobby.resonantOrbits')?.value
+    const originalTightness = orbitOuterTightness.value
     if (originalResonant !== undefined) params.set('lobby.resonantOrbits', 0)
+    params.set(orbitOuterTightness.def.id, 0)
     try {
       const places = orbitLayout(recipeBodies, 0)
       const volcanic = places[recipeBodies.findIndex(body => body.id === 'volcanic')]
@@ -102,7 +266,38 @@ describe('galaxy layout', () => {
       expect(ice.reach).toBeCloseTo(reference.reach, 12)
       expect(fitDistance(recipeBodies)).toBeCloseTo(reference.reach * 1.08 / 0.62, 12)
     } finally {
+      params.set(orbitOuterTightness.def.id, originalTightness)
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
+    }
+  })
+  it('keeps the inner clearances and the Moon envelope while reducing the outer reach', () => {
+    const previous = recipeBodies.filter(body => body.id !== 'obsidian')
+    const live = previous.filter(body => body.id !== 'badlands')
+    const originalTightness = orbitOuterTightness.value
+    const originalResonant = params.get('lobby.resonantOrbits')!.value
+    try {
+      params.set('lobby.resonantOrbits', 0)
+      params.set(orbitOuterTightness.def.id, 0)
+      const oldGaps = laneGaps(previous)
+      const uncompressed = orbitLayout(live, 0)
+      const distance = openingDistance(live, 390, 844)
+      params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
+      const tightened = orbitLayout(live, 0)
+      const newGaps = laneGaps(live)
+      // Volcanic / Desert, Mire / Archipelago and Archipelago / Alpine were already neighbors.
+      for (const [before, after] of [[0, 0], [3, 2], [4, 3]]) {
+        expect(newGaps[after]).toBeGreaterThanOrEqual(oldGaps[before] - 1e-10)
+      }
+      const ice = live.findIndex(body => body.id === 'ice')
+      const alpine = live.findIndex(body => body.id === 'alpine')
+      const moon = live.findIndex(body => body.id === 'moon')
+      expect(tightened[ice].reach).toBeLessThan(uncompressed[ice].reach)
+      expect(tightened[alpine].reach - tightened[alpine].orbit).toBeCloseTo(uncompressed[alpine].reach - uncompressed[alpine].orbit, 12)
+      expect(tightened[moon].parent).toBe(alpine)
+      expect(openingDistance(live, 390, 844)).toBeCloseTo(distance, 12)
+    } finally {
+      params.set(orbitOuterTightness.def.id, originalTightness)
+      params.set('lobby.resonantOrbits', originalResonant)
     }
   })
   it('contains the previously visible public discs on the portrait resting view within the approved crop', () => {
@@ -211,7 +406,7 @@ describe('galaxy layout', () => {
       for (const place of orbitLayout(bodies, 7)) expect(Math.hypot(...place.position) + place.radius).toBeLessThan(reach)
     }
   })
-  it('places the live 9-world lobby galaxy (including graduated Mars, excluding merged Obsidian) cleanly with zero lane overlap', () => {
+  it('places the current lobby destinations cleanly with zero lane overlap', () => {
     const liveRecipes = lobbyOrbitPlanets()
     expect(liveRecipes.map(r => r.id)).toContain('ares')
     expect(liveRecipes.map(r => r.id)).not.toContain('obsidian')
@@ -222,7 +417,7 @@ describe('galaxy layout', () => {
       .filter(l => l.place.parent === undefined)
       .sort((a, b) => a.place.orbit - b.place.orbit)
       .map(l => l.id)
-    expect(lanes).toEqual(['volcanic', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    expect(lanes).toEqual(['volcanic', 'desert', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
     for (const gap of laneGaps(liveBodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
     // Desktop and portrait phone opening distances remain finite and frame the graduated system cleanly.
     const reach = fitDistance(liveBodies) * 0.62

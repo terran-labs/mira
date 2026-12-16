@@ -43,7 +43,7 @@ import { HeightSampler } from './sampler'
 import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
-import { worldSeaKind } from './settings'
+import { hasMarsOceans, worldSeaKind } from './settings'
 import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
@@ -364,7 +364,7 @@ export function buildSeabedLifeLayout(
   const kelp: SeabedKelpItem[] = []
   const seaweed: SeabedSeaweedItem[] = []
   const lanterns: SeabedSeaweedItem[] = []
-  if (data.settings.dry > 0 || seaKind !== 1 || frozen || !Number.isFinite(sea)) {
+  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || seaKind !== 1 || frozen || !Number.isFinite(sea)) {
     return { cobbles, grass, fish, kelp, seaweed, lanterns, vents: [] }
   }
 
@@ -3090,7 +3090,7 @@ export class SeabedLife implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.built) {
       const data = this.sampler.data
-      if (data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || seaFrozen()) return
+      if (data.settings.dry > 0 || hasMarsOceans(data.settings) || (worldSeaKind.value as number) !== 1 || seaFrozen()) return
       // Chimneys share cobbleMat and exact stone vertex attributes with seabed-cobbles.
       yield this.chimneys.mesh
       for (const mesh of this.ensureWarmMeshes()) yield mesh

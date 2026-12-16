@@ -16,6 +16,7 @@ const entry = new URL(origin)
 entry.searchParams.set('room', room)
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const savedEntries = page => page.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries)
+const enterSaved = page => page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
 const visibleToast = page => page.locator('.shell-toast:not([hidden])').allTextContents()
 async function worldSaveControl(page) {
   await page.locator('.mira-shell.is-playing:not(.is-descending)').waitFor({ state: 'attached', timeout: 120000 })
@@ -86,6 +87,7 @@ try {
     // An invitation cannot be replaced by different saved settings, even with the same recipe.
     await page.evaluate(() => { window.mira.shell.invited = true })
     await page.locator('.saved-world-moon').dispatchEvent('click')
+    await enterSaved(page)
     assert.equal(await page.evaluate(() => window.mira.shell.dropping), false)
     assert.equal(await page.evaluate(() => window.mira.params.get('world.seed').value), 888)
     await page.evaluate(() => { window.mira.shell.invited = false })
@@ -95,6 +97,8 @@ try {
     const roomBefore = await page.evaluate(() => window.mira.shell.roomInput.value)
     assert.equal(roomBefore, room)
     await page.mouse.click(moonBox.x + moonBox.width / 2, moonBox.y + moonBox.height / 2)
+    assert.equal(await page.evaluate(() => window.mira.shell.dropping), false)
+    await enterSaved(page)
     await page.waitForFunction(() => window.mira.shell.dropping)
     // The room can welcome the host while terrain and graphics still prepare behind the descent.
     await waitForState(page, 'the host playing the restored world after covered entry', () =>
@@ -172,6 +176,7 @@ try {
       await guest.emulateMedia({ reducedMotion: 'reduce' })
       const [beforeJoin] = await visibleToast(guest)
       await guest.locator('.saved-world-moon').dispatchEvent('click')
+      await enterSaved(guest)
       await waitForState(guest, 'the guest connected and playing with saved-world feedback', previous => {
         const text = document.querySelector('.shell-toast:not([hidden])')?.textContent.trim()
         return window.miraNet?.connected && window.mira.shell.playing && !window.mira.shell.savedEntering && text && text !== previous
@@ -188,6 +193,7 @@ try {
       assert.equal(await guest.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries.length), 2)
       const firstId = await guest.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries[0].id)
       await guest.locator(`.saved-world-moon[data-saved-world="${firstId}"]`).dispatchEvent('click')
+      await enterSaved(guest)
       assert.equal(await guest.evaluate(() => window.mira.shell.dropping), false)
       assert.equal(await guest.evaluate(() => window.mira.params.get('world.seed').value), 777)
       // (Deleting and entering a bookmark from the Worlds panel was checked here; that panel is
@@ -212,6 +218,7 @@ try {
     const moon = await page.locator('.saved-world-moon').boundingBox()
     const [beforeRestore] = await visibleToast(page)
     await page.mouse.click(moon.x + moon.width / 2, moon.y + moon.height / 2)
+    await enterSaved(page)
     // The failed restore ends the drop at once (too quickly to catch it under way): the player is
     // told, and nothing is left held.
     await waitForState(page, 'the failed drop to recover and say so', previous => {

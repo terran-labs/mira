@@ -2,8 +2,18 @@ import { PRESENCE_REFRESH_MS } from './registry'
 import type { RecipeId } from '../shared/recipes'
 
 /** `active`: connected players not paused; `held`: places kept for dropped players (public room overflow). */
-export interface RoomPresenceReport { room: string; players: number; active?: number; held?: number; recipeId: RecipeId | null; channel?: string }
-interface Pending { report: RoomPresenceReport; core: string; active: number | undefined }
+export interface RoomPresenceReport {
+  room: string
+  players: number
+  active?: number
+  held?: number
+  recipeId: RecipeId | null
+  channel?: string
+  populationKeys?: readonly string[]
+  seed?: number | boolean | null
+  nameSeed?: number | boolean
+}
+interface Pending { report: RoomPresenceReport; core: string; active: string }
 
 /**
  * A change in only the active count (a player pausing or resuming) is reported at most once
@@ -23,7 +33,7 @@ export const ACTIVE_REPORT_MS = 10_000
 export class PresenceReporter {
   private latest: Pending | null = null
   private deliveredCore = ''
-  private deliveredActive: number | undefined = undefined
+  private deliveredActive = ''
   private deliveredAt = -Infinity
   private retryAt = -Infinity
   private running: Promise<void> | null = null
@@ -34,7 +44,9 @@ export class PresenceReporter {
     private readonly failed: (error: unknown) => void = () => {}) {}
 
   report(report: RoomPresenceReport, seed: unknown): Promise<void> {
-    this.latest = { report: { ...report }, core: JSON.stringify([report.players, report.held ?? 0, report.recipeId, seed]), active: report.active }
+    // The room sorts its keys, so swaps at unchanged headcount trigger a report.
+    const core = JSON.stringify([report.players, report.held ?? 0, report.recipeId, seed])
+    this.latest = { report: { ...report }, core, active: JSON.stringify([report.active, report.populationKeys]) }
     if (this.running) return this.running
     if (this.now() < this.retryAt || !this.due(this.latest)) return Promise.resolve()
     this.running = this.flush().finally(() => { this.running = null })
