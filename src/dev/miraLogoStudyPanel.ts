@@ -49,11 +49,11 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
               <button class="liquid-glass" type="button" data-preset="hologram" aria-pressed="false">Hologram</button>
               <button class="liquid-glass" type="button" data-preset="far" aria-pressed="false">Distant</button>
             </div>
-            <label class="mira-logo-study-depth">
-              <span>Distance</span>
+            <div class="mira-logo-study-depth">
+              <label for="mira-study-logo-distance">Distance</label>
               <output aria-hidden="true"></output>
-              <input type="range" min="${WORDMARK_STUDY_DEPTH.min}" max="${WORDMARK_STUDY_DEPTH.max}" step="${WORDMARK_STUDY_DEPTH.step}">
-            </label>
+              <input id="mira-study-logo-distance" type="range" min="${WORDMARK_STUDY_DEPTH.min}" max="${WORDMARK_STUDY_DEPTH.max}" step="${WORDMARK_STUDY_DEPTH.step}">
+            </div>
             <label class="mira-logo-study-option"><span>Face camera vertically</span><input type="checkbox" name="facing"></label>
             <label class="mira-logo-study-option"><span>Holographic dissolve</span><input type="checkbox" name="dissolve"></label>
             <button class="mira-logo-study-reset liquid-glass" type="button">Reset to standard</button>
