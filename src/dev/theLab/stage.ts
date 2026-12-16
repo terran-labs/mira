@@ -101,7 +101,7 @@ export class Stage {
       const underwater = (exhibit.category === 'Creatures' && !nightGlade) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
       scene.background = new THREE.Color(underwater ? 0xc6dbd6 : 0xf5e7cb)
         .lerp(new THREE.Color(underwater ? palette.seaDeep : palette.groundDark), .06)
-      if (nightGlade) scene.background.set(0x111a22)
+      if (nightGlade || (underwater && model.daylight !== undefined && model.daylight < .1)) scene.background.set(0x0a1418)
       scene.fog = new THREE.FogExp2(scene.background, .001)
       scene.add(model.object, new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15))
       const key = new THREE.DirectionalLight(0xffedcf, 2.7)
@@ -188,7 +188,7 @@ export class Stage {
     tile.model.update?.(tile.last ? Math.min(.25, (now - tile.last) / 1000) : 0)
     tile.last = now
     cameraInWater.value = Number(tile.underwater)
-    liquidDaylight.value = tile.underwater ? .15 : 1
+    liquidDaylight.value = tile.underwater ? (tile.model.daylight ?? .15) : 1
     this.renderer.render(tile.scene, camera)
     tile.surface.drawImage(backing, 0, 0)
     if (!canvas.dataset.drawn) {

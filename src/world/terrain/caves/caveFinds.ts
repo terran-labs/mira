@@ -36,6 +36,7 @@ import {
   smoothstep, time, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
@@ -60,6 +61,12 @@ export const FINDS_PER_CAVE = {
   tunnel: 2,
   sea: 3,
 } as const
+/**
+ * The families a cave is given. Step 1 on beta placed clusters only; this branch places all three
+ * once the geode and the quartz seam meet the art guide's standard for natural minerals (#724).
+ */
+export const FIND_FAMILIES_PLACED: readonly FindFamily[] = ['cluster', 'geode', 'slab']
+
 /** Least distance (m) between two finds in one cave. */
 export const FIND_SPACING = 7
 
@@ -602,8 +609,8 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
   const rock = volume.rock
   const n = rock.skin.length
   const want = findCount(c)
-  // Families in a seeded order, so a cave of three holds one of each.
-  const order: FindFamily[] = ['cluster', 'geode', 'slab']
+  // The placed families in a seeded order, so a cave of three holds one of each.
+  const order: FindFamily[] = [...FIND_FAMILIES_PLACED]
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]] }
   const sMin = c.portal + 6
   const finds: CaveFind[] = []
@@ -680,7 +687,8 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
     // Each find breathes on its own slow rhythm (art guide 4: a staggered symphony, never in step).
     const breathe = sin(time.mul(0.35).add(phase.mul(6.2832))).mul(0.25).add(0.75)
     const held = inner.mul(0.05).add(0.012).mul(breathe).add(grazing.mul(0.05))
-    return col.mul(held).mul(crystal).mul(fade)
+    // Never fully black in the dark (#715): the same least light as the rock it is set in.
+    return col.mul(held).mul(crystal).mul(fade).add(caveSurfaceMinimumAt(positionWorld))
   })(), vec3(0))
   applyCurve(mat)
   return mat

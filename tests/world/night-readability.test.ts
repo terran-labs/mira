@@ -1,6 +1,7 @@
 import { Color, HemisphereLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
+import { skyStarlightBrightness } from '../../shared/previewParams'
 import type { Game } from '../../src/core/Game'
 import { createEnvironment } from '../../src/world/Environment'
 import type { Terrain } from '../../src/world/Terrain'
@@ -34,8 +35,10 @@ it.each(PLANETS)('keeps $label terrain readable at midnight', recipe => {
         env.update!(1, 0)
         const direct = env.sunColor.clone().multiply(basalt)
         const ambient = hemi.color.clone().multiply(basalt)
-        // A linear response below one display code at sRGB black is effectively lost.
-        const displayStep = 1 / (255 * 12.92)
+        // A linear response below one display code at sRGB black is effectively lost. Calibrated at night
+        // level 1; the owner tunes the night level (0.25 since 15 December 2026, #715), and the night's
+        // light on rock scales with it, so the expectation moves with the registry.
+        const displayStep = skyStarlightBrightness.def.default / (255 * 12.92)
         expect(direct.g).toBeGreaterThan(displayStep)
         if (celestial) expect(ambient.g).toBeGreaterThan(displayStep)
         else expect(ambient.g).toBeGreaterThan(0)

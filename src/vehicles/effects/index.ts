@@ -48,8 +48,9 @@ import {RibbonBatch,trailAnchor,trailWidthAt} from './RibbonBatch'
 import {dustSprite,fireBodyValue,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
-import {DEFAULT_TREAD,DUSTS,SILT,TREADS,dustStyleFor,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
+import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
 import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
+import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
 import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
@@ -135,8 +136,6 @@ export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul
 const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,tint:0,wet:false}
 const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color(),puffDust=new T.Color(),splashColor=new T.Color()
 const dustRgb:RGB=[0,0,0]
-/** Spray, not dust, off wet ground by the water: pale, and very little of it. */
-const SPRAY=new T.Color(.72,.78,.84),WET_DUST=.08
 /** The tank's two tracks: half the distance between them, metres, and their mark's width. */
 const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
 /** Quads kept per wheel for fading a mark's end: enough to cover the end fade. */
@@ -944,16 +943,19 @@ class VehicleEffects {
     if(t.liquidKindAt&&!t.liquidKindAt(p.x,p.z))return false
     return (t.liquidHeightAt?.(p.x,p.z)??-Infinity)>ground-.6
   }
-  /** The dust colour of the ground at `p`, into `out`, matching regional geology (#684). */
-  private dustAt(p:T.Vector3,out:T.Color):number {
-    const look=this.terrain.lookIndex?.()??0
-    const marsReal=marsRealismActive(look,terrainMarsRealism.value)
-    const kind=(this.terrain.surfaceAt?.(p.x,p.z)??'dust') as SurfaceKind,style=dustStyleFor(look,kind,marsReal)
-    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-    if(kind!=='rock'&&(!t.liquidKindAt||t.liquidKindAt(p.x,p.z))&&(t.liquidHeightAt?.(p.x,p.z)??-Infinity)>t.heightAt(p.x,p.z)-.6){out.copy(SPRAY);return WET_DUST}
-    terrainDustColour(look,kind,p.x,p.z,this.terrain.size,style,marsReal,dustRgb)
-    out.setRGB(dustRgb[0],dustRgb[1],dustRgb[2])
-    return style.amount
+  /**
+   * The dust the ground gives off where it rises from (x, y, z), its colour into `out`: the one
+   * shared lookup (dustSource.ts, #725), so caves, decks and clean rock give none.
+   */
+  private dustAt(x:number,y:number,z:number,out:T.Color):number {
+    const src=dustSourceAt(this.terrain as unknown as DustTerrain,x,y,z)
+    out.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
+    return src.amount
+  }
+  /** Where dust rises under a craft that touches nothing: the ground, or a deck or rock over it (#725). */
+  private surfaceUnder(p:T.Vector3,ground:number,depth:number):number {
+    const deck=deckBelow(this.world.game.world,p.x,p.y,p.z,depth,this.vehicle.body)
+    return deck>ground?deck:ground
   }
   private dry(p:T.Vector3){
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
@@ -1038,7 +1040,7 @@ class VehicleEffects {
     let ground=0,height=0,isDry=false
     if(impact>2||needsHoverWash){
       ground=this.terrain.heightAt(p.x,p.z);height=p.y-ground;isDry=liquid<ground-.01
-      if(impact>2&&isDry){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact*.125)*Math.min(1,.4+amount*.6),groundDust)}
+      if(impact>2&&isDry){const under=this.surfaceUnder(p,ground,4);at.set(p.x,under+.15,p.z);const amount=this.dustAt(p.x,under,p.z,groundDust);if(amount>0)w.puff(at,Math.min(2,impact*.125)*Math.min(1,.4+amount*.6),groundDust)}
     }
     this.pendingLanding=0
     const inside=p.y<liquid+.15
@@ -1104,7 +1106,7 @@ class VehicleEffects {
           // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
           // short lived trough (treads.ts wheelMark, issue 331).
           const style=this.terrain.surfaceAt?treadStyleFor(look,kind,marsReal,pressedSnow):DEFAULT_TREAD
-          const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid),wet=laid.wet
+          const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid)
           if(needsMark){
             const alpha=laid.alpha
             // Carry the surface's authored contrast into the tyre shader.
@@ -1129,7 +1131,8 @@ class VehicleEffects {
             // Silt stirred from a soft bed: a slow bed coloured cloud left hanging where the wheel
             // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
             // takes that batch's budget and its two halves across the water's surface.
-            if(w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
+            const bed=dustSourceAt(this.terrain as unknown as DustTerrain,wp.x,wp.y,wp.z)
+            if(bed.surface!=='cave'&&bed.surface!=='deck'&&w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
               terrainDustColour(look,kind,wp.x,wp.z,this.terrain.size,DUSTS[kind],false,dustRgb)
               groundDust.setRGB(dustRgb[0]*SILT.shade,dustRgb[1]*SILT.shade,dustRgb[2]*SILT.shade)
               velocity.set(raw.x*.02+(w.noise()-.5)*2*SILT.kick,SILT.rise+w.noise()*SILT.rise,raw.z*.02+(w.noise()-.5)*2*SILT.kick)
@@ -1141,13 +1144,12 @@ class VehicleEffects {
           }else if(dustDue){
             // Multi-scale AAA wake dust (#684): compact tyre kick-up cores layered with broader,
             // longer-lived atmospheric billows that decelerate into the wake and expand 3x..4.5x.
-            const marsPlume=marsReal&&(kind==='dust'||kind==='track'||kind==='sand')
-            const ds=dustStyleFor(look,kind,marsReal),amount=wet?WET_DUST:ds.amount
-            if(wet)groundDust.copy(SPRAY)
-            else{
-              terrainDustColour(look,kind,wp.x,wp.z,this.terrain.size,ds,marsReal,dustRgb)
-              groundDust.setRGB(dustRgb[0],dustRgb[1],dustRgb[2])
-            }
+            // The shared lookup (dustSource.ts, #725): the surface under this wheel says how much
+            // dust and of what colour; cave floors, decks and clean rock give none.
+            const src=dustSourceAt(this.terrain as unknown as DustTerrain,wp.x,wp.y,wp.z)
+            const marsPlume=marsReal&&src.surface===kind&&(kind==='dust'||kind==='track'||kind==='sand')
+            const ds=src.style,amount=src.amount
+            groundDust.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
             const speedFactor=clamp((speed-1.8)*.125,.2,1)
             const effAmount=amount*(.45+.55*speedFactor+clamp(slip*.12,0,.5))
             const n=Math.floor(effAmount)+(w.noise()<effAmount%1?1:0),scale=ds.size*(1/.34)
@@ -1172,9 +1174,12 @@ class VehicleEffects {
     }else if(needsHoverWash&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&isDry){
       const maxDust=v.kind==='hovercraft'?hoverPadRange.value:20
       this.dustTimer=0;const strength=clamp(1-height/maxDust,0,1)*(v.kind==='jet'?this.throttle:1)
-      if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.9:2.2)*w.noise();at.set(p.x+Math.cos(a)*r,ground+.45,p.z+Math.sin(a)*r)
-        // The ground under the craft colours the dust and says how much of it there is.
-        const amount=this.dustAt(at,groundDust)
+      if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.9:2.2)*w.noise()
+        // The surface under the craft (the ground, or a deck or cave rock over it) colours the
+        // dust and says how much of it there is (#725).
+        const under=this.surfaceUnder(p,ground,maxDust+1)
+        at.set(p.x+Math.cos(a)*r,under+.45,p.z+Math.sin(a)*r)
+        const amount=this.dustAt(at.x,under,at.z,groundDust)
         if(w.noise()<Math.min(1,amount)){
           const life=2.9+w.noise()*1.1
           const birth=.65+strength*.85

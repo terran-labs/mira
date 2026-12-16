@@ -18,7 +18,7 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { isVolcanoChamber } from '../../src/world/terrain/caves/cavernShape'
-import { FIND_SPACING, buildFindGeometry, findCount, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
+import { FIND_FAMILIES_PLACED, FIND_SPACING, buildFindGeometry, findCount, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 
 function world(planet: string, seed: number): TerrainData {
   applyPlanet(planet, seed, { nameSeed: 1 })
@@ -56,7 +56,7 @@ describe('cave light comes from something visible; finds are few and varied (#72
         const finds = planCaveFinds(data, c, buildCavernVolume(data, c, 1))
         const label = `${planet} ${seed} ${c.kind ?? c.archetype}`
         expect(finds.length, `${label} count`).toBeLessThanOrEqual(findCount(c))
-        if (finds.length >= 2) expect(new Set(finds.map(f => f.family)).size, `${label} families`).toBeGreaterThanOrEqual(2)
+        if (finds.length >= 2) expect(new Set(finds.map(f => f.family)).size, `${label} families`).toBeGreaterThanOrEqual(Math.min(2, FIND_FAMILIES_PLACED.length))
         for (const f of finds) for (const g of finds) {
           if (f !== g) expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z), `${label} spacing`).toBeGreaterThanOrEqual(FIND_SPACING)
         }

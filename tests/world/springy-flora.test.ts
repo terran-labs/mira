@@ -288,7 +288,9 @@ it('keeps bushes passable with spring physics off and removes their colliders wh
       params.set(setting, enabled)
       trees.syncColliders(0, 0)
       trees.interact(b.body, FIXED_DT)
-      expect(world.colliders.len()).toBe(baseline + enabled)
+      // Off, passable: none of its own. On, solid: one or more (a bush on chains has one a band, issue 710).
+      if (enabled) expect(world.colliders.len()).toBeGreaterThan(baseline)
+      else expect(world.colliders.len()).toBe(baseline)
     }
   } finally {
     trees.dispose()

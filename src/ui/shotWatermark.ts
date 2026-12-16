@@ -1,7 +1,11 @@
 import { WORDMARK_HEIGHT, WORDMARK_PATH, WORDMARK_WIDTH } from './brand/wordmarkPath'
 
-/** Stamp the export's scene rectangle. Bugshot passes the scene width alone. */
-export function drawShotWatermark(ctx: CanvasRenderingContext2D, width: number, height: number, side: 'left' | 'right' = 'right'): void {
+/**
+ * Stamp the export's scene rectangle with the wordmark, in its lower left corner: every screenshot,
+ * ultra shot and bug shot (the owner, 15 December 2026, #730: "you should move it to the lower left
+ * for all screenshots"). Bugshot passes the scene width alone, so the diagnostics panel stays clear.
+ */
+export function drawShotWatermark(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   if (width < 1 || height < 1) return
 
   const shortSide = Math.min(width, height)
@@ -17,7 +21,7 @@ export function drawShotWatermark(ctx: CanvasRenderingContext2D, width: number, 
     ctx.textAlign = 'left'
     ctx.textBaseline = 'alphabetic'
     const scale = markWidth / (suffixX + ctx.measureText(suffix).width)
-    const x = side === 'left' ? margin : width - markWidth - margin
+    const x = margin
     const y = height - WORDMARK_HEIGHT * scale - margin
     const left = Math.floor(x), top = Math.floor(y)
     const pixels = ctx.getImageData(left, top, Math.ceil(x + markWidth) - left, Math.ceil(height - margin) - top).data

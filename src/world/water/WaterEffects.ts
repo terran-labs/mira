@@ -18,7 +18,7 @@ import { net } from '../../net'
 import { Ripples, rippleField, waterRipples } from './ripples'
 import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { VehicleLiquidFx, localBox } from './vehicleWaterFx'
-import { setSplash } from './splash'
+import { setBodySplash, setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
 import { Motes } from './motes'
 import { setLavaContacts, type LavaContact } from '../../fx/material'
@@ -104,6 +104,8 @@ export class WaterEffects implements System {
     this.unfollow=slot.onChange((next,previous)=>{this.listen(previous,false);this.listen(next,true)})
     // A shot hitting the surface splashes through the same sprays (splash.ts).
     setSplash(game,(at,kind,speed)=>(kind==='lava'?this.lavaSpray:this.spray).impact(at,speed))
+    // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
+    setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass))
   }
   private onTileShift=({dx,dz}:{dx:number;dz:number})=>{this.spray.shift(dx,dz);this.lavaSpray.shift(dx,dz)}
   /** `?water=1` preview switch: applied once play has begun, after any room state lands. */
@@ -722,5 +724,5 @@ export class WaterEffects implements System {
   }
   precompileQualityMeshes(){return this.precompileMeshes()}
   private readonly unwarmSpray: () => void
-  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

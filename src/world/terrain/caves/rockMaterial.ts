@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, diffuseColor, float, Fn, If, max, mix, normalGeometry, normalView, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -20,6 +20,8 @@ import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
+import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
+import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
@@ -76,6 +78,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const mouthGain = uniform(caveMouthSkyGain.value).setGroup(renderGroup)
   mouthGain.onRenderUpdate(() => caveMouthSkyGain.value)
   bounce.onRenderUpdate(() => caveBounce.value)
+  // How much the light bounced in through the mouth fades with the cave's sky access (#715).
+  const fillFollows = uniform(caveFillFollowsAccess.value).setGroup(renderGroup)
+  fillFollows.onRenderUpdate(() => Math.min(1, Math.max(0, caveFillFollowsAccess.value)))
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
     isArch ? 1.3 : 1.25,
@@ -182,6 +187,20 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // small shadows inside either keep their darkness. Zero in front of the portal, outside the
     // cave, on arches and hot lava springs (no fill baked), at night, and with the setting at 0.
     // Cold water spring caves (`waterBounce > 0.5`) use their own upward water-bounce path below (#660).
+    // Light that came in through the mouth fades with depth like the rest of the sky's (#715), by
+    // light.caveFillFollowsAccess: 0 keeps #602's fill at full depth.
+    const access = caveSkyAccess(p).toVar()
+    const reach = mix(float(1), access, fillFollows).toVar()
+    // Walls never go fully black (#715, the owner 15 December 2026): a faint cool light on every cave
+    // rock surface under cover (walls, roof, floor, and the hill's own ground where it runs inside),
+    // never an arch, scaled by neither the night level, the depth nor the rock's colour, strongest where
+    // the rock faces the eye so the passage keeps its shape. Gone in open air (sky access 1).
+    const within = caveInside(access).toVar()
+    If(archOn.not().and(within.greaterThan(0.001)), () => {
+      const facing = normalView.dot(positionViewDirection).clamp(0, 1)
+      const form = facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)
+      out.addAssign(caveMinimumRadiance.mul(form.mul(within)))
+    })
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
@@ -201,7 +220,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const received = light.mul(skyLum).add(sunShare.mul(sunLum))
       const target = sunLum.mul(kneeShare).max(1e-5)
       const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
-      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(1 / Math.PI)))
+      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(reach).mul(1 / Math.PI)))
     })
     // Daylight reflected upward off a cold water spring's sunlit mouth and water surface onto its
     // curved rock walls and overhead vault (#660). Driven strictly by `sunOnGround` (zero at night
@@ -213,7 +232,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // while fading gently deeper into the back of the vault via `light` (0.38..1.0).
       const ceilingWall = float(1).sub(normalGeometry.y.mul(0.35)).clamp(0.65, 1.35)
       const depthFade = light.mul(0.55).add(0.45)
-      out.addAssign(rgb.mul(sunOnGround).mul(fill.mul(ceilingWall).mul(depthFade).mul(0.55 / Math.PI)))
+      out.addAssign(rgb.mul(sunOnGround).mul(fill.mul(ceilingWall).mul(depthFade).mul(reach).mul(0.55 / Math.PI)))
     })
     return out
   })(), vec3(0))

@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
+import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -786,7 +787,8 @@ export class Spray {
       oldFoam.dispose()
       if (!dropMesh.parent) this.scene.add(dropMesh, foamMesh)
     } else {
-      const light = sprayLight(), tint = waterTint()
+      // Spray inside a cave is lit only by the sky light that reaches it (#715).
+      const light = sprayLight().mul(caveSkyAccess(positionWorld)), tint = waterTint()
       dropMesh = new T.Mesh(d.g, dropletMaterial(light, tint, lava, octaves))
       foamMesh = new T.Mesh(f.g, foamMaterial(light, tint, lava, octaves))
       dropMesh.name = `${this.liquid}-spray`; foamMesh.name = `${this.liquid}-foam`
@@ -896,6 +898,17 @@ export class Spray {
    * A splash where something that is not a vehicle hits the surface (a shot): the same crown,
    * column and foam ring as an entry at `speed` m/s straight down, with ripples on water.
    */
+  /** A big body that is not a vehicle crossing the surface (a breaching whale shark, #717): as a vehicle entry of that mass and beam. */
+  bodyEntry(position: T.Vector3, velocity: T.Vector3, halfBeam: number, mass: number) {
+    if (this.liquid !== 'lava') {
+      const v = velocity.length()
+      this.ripples.splash(position.x, position.z, 2 + halfBeam * 1.5, waterRippleEffects.value * Math.min(3, .8 + v * .12))
+    }
+    if (!waterSpray.value) return
+    if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
+    this.sim!.bodyEntry(position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, waterSprayScale.value, halfBeam, mass)
+  }
+
   impact(position: T.Vector3, speed: number) {
     // Rings of ripples whether or not spray is drawn: a crater ringed by a raised lip.
     if (this.liquid !== 'lava' && Number.isFinite(speed)) {

@@ -60,6 +60,7 @@ import {
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
+import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
 import { cloudCompositeHdr, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
@@ -1035,6 +1036,10 @@ export class PostChain {
       ;(u.lift.value as THREE.Vector3).set(g.lift[0], g.lift[1], g.lift[2])
       u.contrast.value = g.contrast
       u.saturation.value = g.saturation
+      // The cave walls' minimum is held on screen through this grade (#715, skyAccessParams.ts).
+      liveGrade.gain = 0.2126 * g.gain[0] + 0.7152 * g.gain[1] + 0.0722 * g.gain[2]
+      liveGrade.lift = 0.2126 * g.lift[0] + 0.7152 * g.lift[1] + 0.0722 * g.lift[2]
+      liveGrade.contrast = g.contrast
     }
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value
@@ -1697,6 +1702,9 @@ export class PostChain {
     for (const node of graph.disposables) node.dispose?.()
   }
 
+  /** Seed the next draw from the new scene even after a short background interval. */
+  invalidateHistory(): void { this.hasPrev = false }
+
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()
@@ -2188,7 +2196,7 @@ export class PostChain {
     let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N } | null = null
     if (cloudsOn) {
-      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal })
+      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base' })
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
       cloudPasses.push(marched)
@@ -2198,7 +2206,7 @@ export class PostChain {
         volume = cloudHistory.outputTexture
         disposables.push(marched, cloudHistory)
       } else if (cloudLook) {
-        const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale)
+        const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale, 'box', tier === 'base')
         if (cloudScale <= 0.25) {
           volume = averaged
           disposables.push(marched)
@@ -2363,7 +2371,7 @@ export class PostChain {
         const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
+          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           cloud.assign(layers.mul(vis))
         })
@@ -2421,7 +2429,7 @@ export class PostChain {
         const result = vec3(inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
+          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           const cloud = layers.mul(vis).toVar()
           result.assign(cloudCompositeHdr(result, cloud))

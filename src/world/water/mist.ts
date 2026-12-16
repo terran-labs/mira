@@ -6,13 +6,14 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, renderGroup,
+  Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, positionWorld, renderGroup,
   select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { defineParam, params } from '../../../shared/params'
 import { applyCurve } from '../curve'
+import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { paletteFor } from '../terrain/palettes'
 import { windDrift } from '../weather'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
@@ -304,7 +305,9 @@ export class WaterfallMist {
     })
     material.positionNode = centre.add(right.mul(q.x.mul(halfSize))).add(up.mul(q.y.mul(halfSize)))
 
-    const light = createMistLighting()
+    // Mist inside a cave is lit only by the sky light that reaches it (#715).
+    const lit = createMistLighting(), access = caveSkyAccess(positionWorld)
+    const light = { sunDir: lit.sunDir, sunRad: lit.sunRad.mul(access), skyRad: lit.skyRad.mul(access), groundRad: lit.groundRad.mul(access) }
     const tint = waterTint()
     // Carry per-vertex rotated quad coords, age, distance, billboard basis, fade, and forward sun
     // scatter as varyings so mist fragments skip all billboard trig, cross products, and 4 smoothsteps.

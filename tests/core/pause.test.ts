@@ -29,6 +29,34 @@ describe('pause state', () => {
     expect(seen).toEqual([[true, 'hidden'], [true, 'user'], [false, null]])
   })
 
+  it('reports a background-only return separately from closing the pause dialog', () => {
+    const pause = new PauseState()
+    const listener = vi.fn()
+    pause.subscribe(listener)
+
+    pause.pause('hidden')
+    pause.resume('hidden')
+    expect(listener).toHaveBeenLastCalledWith(false, null, 'hidden')
+
+    pause.pause('user')
+    pause.pause('hidden')
+    pause.resume('hidden')
+    expect(pause.reason).toBe('user')
+    pause.resume('user')
+    expect(listener).toHaveBeenLastCalledWith(false, null, 'user')
+
+    pause.pause('user')
+    pause.pause('hidden')
+    pause.resume('user')
+    expect(listener).toHaveBeenLastCalledWith(true, 'hidden', null)
+    pause.resume('hidden')
+    expect(listener).toHaveBeenLastCalledWith(false, null, 'user')
+
+    pause.pause('hidden')
+    pause.resume('hidden')
+    expect(listener).toHaveBeenLastCalledWith(false, null, 'hidden')
+  })
+
   it('is idempotent and cannot be left stuck by repeated or unmatched calls', () => {
     const p = new PauseState(), listener = vi.fn()
     p.subscribe(listener)
@@ -46,7 +74,7 @@ describe('pause state', () => {
     p.subscribe(() => { throw new Error('audio refused') })
     const off = p.subscribe(gone); p.subscribe(later); off()
     p.pause('user')
-    expect(later).toHaveBeenCalledWith(true, 'user'); expect(gone).not.toHaveBeenCalled(); expect(error).toHaveBeenCalledOnce()
+    expect(later).toHaveBeenCalledWith(true, 'user', null); expect(gone).not.toHaveBeenCalled(); expect(error).toHaveBeenCalledOnce()
     error.mockRestore()
   })
 })

@@ -123,7 +123,8 @@ export const STORM_LIFT = 0.3
 export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
 let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
 let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
-export function updateFogLighting(night: number): void {
+/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; 1 leaves it. */
+export function updateFogLighting(night: number, nightLevel = 1): void {
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
   const rgb = fogLighting.scatter
   if (night <= 0) {
@@ -142,7 +143,7 @@ export function updateFogLighting(night: number): void {
     const invMax = maxRaw / (maxC > 1e-6 ? maxC : 1e-6)
     cachedNightR = r4 * invMax; cachedNightG = g4 * invMax; cachedNightB = b4 * invMax
   }
-  const scale = night * fogNightLight.value
+  const scale = night * fogNightLight.value * Math.max(0, nightLevel)
   rgb.set(cachedNightR * scale, cachedNightG * scale, cachedNightB * scale)
 }
 
@@ -193,6 +194,8 @@ export interface FogSun {
   place?: N
   /** Lazy builder for `place` so evalInScope skips fogScaleAt on zero-haze / airless fragments. */
   placeFn?: (world?: N) => N
+  /** Lazy builder for a colour added to the fog's colour at a point: the cave minimum's floor (#715). */
+  floorFn?: (world?: N) => N
   /** Optional single-scope horizon colour builder reusing apply()'s view dir and distance. */
   baseColorFn?: (dir: N, dist: N) => N
   /** Optional single-scope airLit builder reusing apply()'s distance. */
@@ -1146,7 +1149,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const skyHorizonCol = vec3(0).toVar() as N
     If(hasAir, () => {
       const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL) : (color as N)).toVar() as N
-      const baseCol = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol).toVar() as N
+      const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
+      const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
       skyHorizonCol.assign(baseCol)
       If((tintAmountU as N).greaterThan(0.001), () => {
         const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N

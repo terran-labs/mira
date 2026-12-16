@@ -18,10 +18,11 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraFar, cameraNear, clamp, float, perspectiveDepthToViewZ, positionView, renderGroup,
+  Fn, If, cameraFar, cameraNear, clamp, float, perspectiveDepthToViewZ, positionView, positionWorld, renderGroup,
   uniform,
 } from 'three/tsl'
 import { defineParam, params } from '../../shared/params'
+import { caveSkyAccess } from '../world/terrain/caves/skyAccessNodes'
 import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../core/midPassCopy'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -359,6 +360,16 @@ export function particleLightingNodes(): ParticleLightingNodes {
       sync(frame.scene as THREE.Scene | undefined, frame.frameId ?? -1)
       return sunDayValue
     }),
+  }
+  // Inside a cave the sky's light on smoke and dust falls with the cave's sky access (#715). These
+  // particles have no shadows, so the sun's share takes it too: deep in a cave nothing lights them
+  // but what glows. 1 everywhere outside a cave.
+  const access = caveSkyAccess(positionWorld)
+  sharedLighting = {
+    ...sharedLighting,
+    sunRad: (sharedLighting.sunRad as N).mul(access),
+    skyRad: (sharedLighting.skyRad as N).mul(access),
+    groundRad: (sharedLighting.groundRad as N).mul(access),
   }
   return sharedLighting
 }
