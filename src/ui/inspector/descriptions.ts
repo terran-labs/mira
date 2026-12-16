@@ -31,7 +31,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'fx.dustAmount.wet': 'Pale spray thrown up from wet ground by the water, relative to dry soil.',
   'fx.flameSoftness': 'Controls how softly flames, volcanic smoke, lava bank fumes, and magma geysers blend into nearby rock, lava, and vehicles. Higher values widen the depth-feather band.',
   'world.seed': 'The number the whole planet grows from. The same seed and settings always make the same world, on every device.',
-  'world.gravity': 'How hard the planet pulls. Lower it and vehicles float over jumps; raise it and they hug the ground.',
+  'world.gravity': 'How hard this world pulls. Choose Earth or Moon gravity, or use the slider for a custom value. Lower gravity keeps vehicles in the air longer.',
   'world.lavaAltitude': 'How high the sea stands. Raise it and the coast floods; lower it and more land appears.',
   'world.seaKind': 'What fills the sea: glowing, sticky lava or ordinary water.',
   'world.sunkenGateBoost': 'Strength of the gentle underwater current and buoyant lift inside sunken alien ring gates.',
