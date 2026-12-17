@@ -91,8 +91,8 @@ it('retains old saved values, fills omissions, and honors explicit link off on r
   // The link names its destination, and a legacy lobby save cannot prove it is the same world
   // (#757): gravity is the destination's default from the registry, and the save itself is kept.
   const gravity = params.get('world.gravity')!
-  expect(gravity.value).toBe(planetById('alpine')?.values['world.gravity'] ?? gravity.def.default)
-  expect(snapshot.world['world.gravity']).toBe(4)
+  expect(gravity.value).toBe(planetById('alpine')!.values['world.gravity'] ?? gravity.def.default)
+  expect(saved?.world['world.gravity']).toBe(4)
   applyStartWorld(new URLSearchParams('world=alpine.43'), noSession)
   expect(early.value).toBe(1)
   // An exact host resume with no world link, in a named private room, restores the saved gravity.
