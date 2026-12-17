@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, float, normalWorldGeometry, texture, uniform, vec2 } from 'three/tsl'
+import { Fn, float, mix, normalWorldGeometry, texture, uniform, vec2 } from 'three/tsl'
 import type { PlanetRecipe } from '../../world/planetRecipes'
 import { AlienSkyMesh } from '../../world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../world/sky/SkyEnvironmentMap'
@@ -25,7 +25,11 @@ function installRoadShadowFilter(shadow: T.DirectionalLightShadow, renderer: T.W
     const cosine = normal.dot(axis)
     const signedCosine = cosine.lessThan(0).select(cosine.min(-0.18), cosine.max(0.18))
     const gradient = vec2(normal.dot(right), normal.dot(up).negate()).mul(uvToDepth.div(signedCosine)).toVar()
-    const center = shadowCoord.xy.mul(mapSize).floor().add(0.5).toVar()
+    // Interpolate the four corrected comparisons around this fragment. Snapping
+    // a fixed filter to the nearest texel squares off the thin handrail shadows.
+    const grid = shadowCoord.xy.mul(mapSize).sub(0.5).toVar()
+    const center = grid.floor().add(0.5).toVar()
+    const weight = grid.fract().toVar()
     const sample = (x: number, y: number) => {
       // Sampling texel centres also aligns the comparison on backends that use
       // linear comparison filtering. Three handles the reversed-depth compare.
@@ -33,8 +37,11 @@ function installRoadShadowFilter(shadow: T.DirectionalLightShadow, renderer: T.W
       const correction = gradient.dot(uv.sub(shadowCoord.xy))
       return float(texture<'float'>(depthTexture, uv).compare(shadowCoord.z.add(correction)))
     }
-    return sample(0, 0).mul(0.36)
-      .add(sample(-1, 0).add(sample(1, 0)).add(sample(0, -1)).add(sample(0, 1)).mul(0.16))
+    return mix(
+      mix(sample(0, 0), sample(1, 0), weight.x),
+      mix(sample(0, 1), sample(1, 1), weight.x),
+      weight.y,
+    )
   })
   // LightShadow exposes filterNode in Three r187; the local type package omits it.
   Object.assign(shadow, { filterNode: filter })

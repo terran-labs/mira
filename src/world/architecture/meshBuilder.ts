@@ -97,6 +97,7 @@ export const OPAQUE_ARCH_ROLES: readonly ArchMaterialRole[] = [
 ]
 
 type V3 = [number, number, number]
+const GUARD_HALF_THICKNESS = 0.26
 type RailSection = { left: V3; right: V3 }
 
 function footingBottomY(
@@ -199,7 +200,7 @@ class MeshCollector {
 
   /** Derive the crash beam, handrail and welded contact slab from common mitered sections. */
   private emitGuardChain({ points: chain, edges }: GuardChain, lod: SpaceBaseLod): void {
-    const halfThick = 0.26
+    const halfThick = GUARD_HALF_THICKNESS
     const closed = chain[0] === chain[chain.length - 1]
     const points = closed ? chain.slice(0, -1) : chain
     const height = Math.max(...edges.map(edge => edge.height))
@@ -699,6 +700,29 @@ function emitRibbon(
   if (n < 2) return
   const count = closed ? n : n - 1
   const { left: edgeL, right: edgeR, rightVecs } = road.edges
+  // A low spot in the centreline can be surrounded by exposed shoulders.
+  // Keep each side continuous from its first drop to its last. RouteGuards
+  // cuts the actual intersections afterwards, including the landing mouths.
+  const guardSpan = (side: V3[], sign: number): [number, number] => {
+    let first = count, last = -1
+    if (!guardRails) return [first, last]
+    for (let i = 0; i < n; i++) {
+      const [x, y, z] = side[i]
+      const [nx, nz] = rightVecs[i]
+      const p = pts[i]
+      const exposed = localGroundY
+        ? p[1] - localGroundY(p[0], p[2]) > 0.45 ||
+          y - localGroundY(x + sign * nx * GUARD_HALF_THICKNESS, z + sign * nz * GUARD_HALF_THICKNESS) > 0.45
+        : y > 0.35
+      if (!exposed) continue
+      if (closed) return [0, count - 1]
+      first = Math.min(first, i - 1)
+      last = i
+    }
+    return [first, last]
+  }
+  const [firstL, lastL] = guardSpan(edgeL, -1)
+  const [firstR, lastR] = guardSpan(edgeR, 1)
   const up: V3 = [0, 1, 0]
   const normals = m.clearanceOnly ? new Map<V3, V3>() : ribbonNormals(road.sections.flat())
   for (let i = 0; i < count; i++) {
@@ -734,14 +758,11 @@ function emitRibbon(
     // The donor approach still defines the opening in the recipient's guard.
     m.addGuardApproach(i, road.approach[i])
     const groundEntryFlare = !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
-    const railedHere = guardRails && !groundEntryFlare && !(openTip && i === count - 1) && (
-      localGroundY ? (p0[1] - localGroundY(p0[0], p0[2]) > 0.45 || p1[1] - localGroundY(p1[0], p1[2]) > 0.45) : (p0[1] > 0.35 || p1[1] > 0.35)
-    )
-    if (railedHere) {
+    if (guardRails && !groundEntryFlare && !(openTip && i === count - 1)) {
       const outwardX = r0[0] + r1[0], outwardZ = r0[1] + r1[1]
       const adjacent: [number, number, number] = [i, closed ? (i + count - 1) % count : i - 1, closed ? (i + 1) % count : i + 1]
-      m.addGuard(edgeL[i], edgeL[j], railHeight, curbHeight, glowRails, -outwardX, -outwardZ, adjacent)
-      m.addGuard(edgeR[i], edgeR[j], railHeight, curbHeight, glowRails, outwardX, outwardZ, adjacent)
+      if (i >= firstL && i <= lastL) m.addGuard(edgeL[i], edgeL[j], railHeight, curbHeight, glowRails, -outwardX, -outwardZ, adjacent)
+      if (i >= firstR && i <= lastR) m.addGuard(edgeR[i], edgeR[j], railHeight, curbHeight, glowRails, outwardX, outwardZ, adjacent)
     }
   }
   if (supportEvery > 0) {
