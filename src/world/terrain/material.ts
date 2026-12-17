@@ -27,7 +27,7 @@ import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
-import { ascentGranite, ascentGraniteColour, ascentSnow } from './alpineAscentMaterial'
+import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -1118,7 +1118,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalY: any,
     rockMask: any,
     rockOnly: boolean | GroundNode = false,
-    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
+    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
   ) => {
     const isDynamicRock = typeof rockOnly !== 'boolean'
     const slow = at === p ? terrainSlow : slowNoise(at).toVar()
@@ -1269,7 +1269,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
     // Compile-time omit snow calculation on snowless worlds, and gate by slope and height bounds.
     const ascentSnowPack = opts.ascent && opts.snow
-      ? ascentSnow(at.y, slope, snowLine, huge, big, mid, grit)
+      ? ascentSnow(at.y, slope, snowLine, huge, big, mid, grit, opts.roadWeather)
       : null
     let snow: GroundNode = ascentSnowPack ? ascentSnowPack.x : float(0)
     if (opts.snow && !ascentSnowPack) {
@@ -1622,7 +1622,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * On Mobile Minimal..High (`leanMobile`), omit the 3x3 Voronoi `cells()` loops; omit Look 2
    * hexagonal decking unless `includeDecking` is active (`alpineRoadLook === 3`).
    */
-  const makeLookPat = (leanMobileRoute: boolean, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode) => Fn(() => {
+  const makeLookPat = (
+    leanMobileRoute: boolean, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode,
+    roadWeather: GroundNode | null = null,
+  ) => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const d = roadDist.toVar()
     const dCam = camDist.toVar()
@@ -1718,11 +1721,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
         }
         const ruts = invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
+        const stone = roadWeather ? max(float(slab), float(roadWeather.x).mul(0.9)) : slab
+        const rutOnStone = ruts.mul(float(1).sub(slab.mul(0.6)))
+        const tyreShade = roadWeather ? rutOnStone.mul(float(1).sub(roadWeather.x.mul(1.45).min(1))) : rutOnStone
         out.assign(vec4(
-          slab,
+          stone,
           stoneShade,
           invHermite(d.add(m.mul(1.9)).add(f.mul(0.55)), edge - 2.1, 1 / 2.8),
-          ruts.mul(float(1).sub(slab.mul(0.6))),
+          tyreShade,
         ))
       }
       if (includeDecking) {
@@ -1785,7 +1791,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * x: roughness of the road surface, y: snow lying on it or its verge, z: light from the decking's
    * kerb markers, w: the verge beside the road (1, 3) or the decking's wheel troughs (2).
    */
-  const makeLookAux = (curSnow: GroundNode, lookPatNode: GroundNode, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode) => Fn(() => {
+  const makeLookAux = (
+    curSnow: GroundNode, lookPatNode: GroundNode, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode,
+    roadWeather: GroundNode | null = null,
+  ) => Fn(() => {
     const out = vec4(0.8, 0, 0, 0).toVar()
     const d = roadDist.toVar()
     const dCam = camDist.toVar()
@@ -1824,6 +1833,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const lie = hermite(m.add(f.mul(0.4)), -0.25, 1 / 0.7).mul(0.5).add(0.3).sub(pat.x.mul(0.2))
           const shoulder = hermite(d.add(m), edge - 2.6, 1 / 3.2)
           snow.assign(hermite(sn.mul(max(lie, shoulder)).mul(float(1).sub(pat.w.mul(0.9))).mul(float(1).sub(pat.y.mul(0.5))), 0.3, 2.5))
+          if (roadWeather) {
+            // Carry the same drifts onto the granite layer. Sparse dust stays
+            // over the swept stone, while the lee pockets join verge snow.
+            const dust = sn.mul(mix(float(0.26), float(0.78), roadWeather.y))
+            snow.assign(mix(snow, dust, max(roadWeather.x, roadWeather.y)))
+          }
         })
         // Bare trodden soil under the loose stone, to both sides.
         const scree = hermite(d.add(m), edge - 3.0, 1 / 2.2).mul(invHermite(d.add(m.mul(0.8)), edge + 0.9, 0.4))
@@ -3168,9 +3183,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       shadedNormal = saved.normalNode
       material.emissiveNode = saved.emissiveNode
     } else {
+      const roadWeather = biomeAscent && biomeSnow
+        ? ascentRoadWeather(p.y, snowLine, surfaceNormal, roadDist, edge, big, mid, fine)
+        : null
       base = ground(p, surfaceNormal.y, volcanic, false, {
         alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
+        roadWeather: roadWeather ?? undefined,
       })
       curCloseGrain = makeCloseGrain(!leanMobile)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
@@ -3191,8 +3210,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curVein = biomeSeam ? makeVein(curRoadPad.paved) : float(0)
       const curSnowNode = biomeSnow ? base.snow : null
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
-      curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong) : vec4(0, 0, 0, 0)
-      curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong) : vec4(0.8, 0, 0, 0)
+      curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0, 0, 0, 0)
+      curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
       curGeo = geologyOn ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
       curKalraithObs = biomeKalraith ? makeKalraithObsidian() : float(0)
