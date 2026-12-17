@@ -472,6 +472,71 @@ function forwardRunoutDistance(x: number, z: number, end: Point, fx: number, fz:
   return Math.hypot(x - end.x - t * fx, z - end.z - t * fz)
 }
 
+/** The surveyed spine leaves the east side of the upper road. Give the other
+ * ridge its own earlier departure and wrap it west around the spine's turn. */
+function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion, preserve: (p: Point) => boolean) {
+  const spine = region.branches.find(branch => branch.id === 'spine')
+  const surveyedJunction = { x: 79.6847, z: -414.448 }
+  const index = nearest(region.route, surveyedJunction)
+  const junction = region.route[index]
+  if (!spine || distance(junction, surveyedJunction) > data.cell || index < 2) return
+
+  const join = stockJoin(region.route, index)
+  const controlA = { x: 91, z: -423 }
+  const controlB = { x: 54, z: -457 }
+  const end = { x: 29, z: -464, y: junction.y - 8, turnRadius: 16 }
+  const points: RoadPoint[] = []
+  const count = Math.ceil((distance(junction, controlA) + distance(controlA, controlB) + distance(controlB, end)) / 2.8)
+  for (let i = 0; i <= count; i++) {
+    const t = i / count, u = 1 - t
+    const a = u ** 3, b = 3 * u * u * t, c = 3 * u * t * t, d = t ** 3
+    const x = junction.x * a + controlA.x * b + controlB.x * c + end.x * d
+    const z = junction.z * a + controlA.z * b + controlB.z * c + end.z * d
+    const y = junction.y + (end.y - junction.y) * smoothstep(.12, .9, t)
+    points.push({ x, y, z })
+  }
+  const clearance = (p: Point, width: number) => Math.max(Math.abs(p.x), Math.abs(p.z)) + width + 16 < data.size / 2
+    && !wet(data, p.x, p.z) && !protectedSite(data, p.x, p.z, width) && !preserve(p)
+    && !conflictsWithRoad(data, p, width + ROAD_FLAT_HALF, join)
+  if (end.y <= terrainSnowHeight(data) || points.slice(1).some(p => !clearance(p, ROAD_FLAT_HALF))) return
+  const ring = Array.from({ length: 16 }, (_, i) => {
+    const angle = i * Math.PI / 8
+    return { x: end.x + Math.cos(angle) * (end.turnRadius - data.cell), z: end.z + Math.sin(angle) * (end.turnRadius - data.cell) }
+  })
+  if (!clearance(end, end.turnRadius) || ring.some(p => !clearance(p, data.cell))) return
+
+  const road: Road = { kind: 'hill', surface: 'granite', closed: false, width: ROAD_WIDTH, points, fords: [] }
+  const saved = new Map<number, [number, number]>()
+  cutCrest(data, road, end, null, 'shoulder', preserve, i => {
+    saved.set(i, [data.heights[i], data.roadDist[i]])
+  }, join)
+  const turnHeight = sampler.heightAt(end.x, end.z)
+  // Check the final collider including both sides of the driving line. A failed
+  // site leaves the existing spine and all height and road data intact.
+  const wheels = [-1.1, 1.1].map(side => points.map((p, i) => {
+    const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)]
+    const span = distance(a, b)
+    const x = p.x + (b.z - a.z) * side / span, z = p.z - (b.x - a.x) * side / span
+    return { x, z, y: sampler.heightAt(x, z) }
+  }))
+  const wheelGrade = [...wheels, points].map(line => sampledGrade(sampler, line))
+  const excessCrossfall = wheels[0].some((left, i) => Math.abs(left.y - wheels[1][i].y) > .15 * 2.2)
+  const turnGrade = ring.some(p => Math.abs(sampler.heightAt(p.x, p.z) - turnHeight) > .20 * (end.turnRadius - data.cell))
+  if (Math.max(...wheelGrade) > .30 || excessCrossfall || turnGrade) {
+    for (const [i, [height, roadDist]] of saved) {
+      data.heights[i] = height
+      data.roadDist[i] = roadDist
+    }
+    return
+  }
+
+  const sampled = points.map(point => ({ ...point, y: sampler.heightAt(point.x, point.z) }))
+  const length = points.reduce((sum, p, i) => i === 0 ? sum : sum + distance(p, points[i - 1]), 0)
+  data.roads.push(road)
+  region.branches.unshift({ id: 'shoulder', points: sampled, length,
+    junctionStation: region.stations[index], turnaround: { ...end, y: turnHeight } })
+}
+
 function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion): void {
   const towardLake = Math.atan2(-Math.sin(region.lookout.heading), -Math.cos(region.lookout.heading))
   const lookX = Math.sin(towardLake), lookZ = Math.cos(towardLake)
@@ -576,6 +641,7 @@ function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAsce
       turnaround: { ...best.end, y: sampler.heightAt(best.end.x, best.end.z) },
     })
   }
+  if (!region.branches.some(branch => branch.id === 'shoulder')) addSurveyedShoulder(data, sampler, region, protectsReveal)
 }
 
 function planLakes(data: TerrainData, sampler: HeightSampler, approach: readonly RoadPoint[]): LavaPool[] {
