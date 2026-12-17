@@ -8,7 +8,7 @@ const idle: ReyPoseInput = {
   grounded: true, steer: 0, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
 }
 
-function fixture(level: 0 | 1 | 2) {
+function fixture(level: 0 | 1) {
   const rig = new ReyRig()
   const drape = new ReyDrape(rig, level)
   rig.object.add(drape.object)
@@ -17,7 +17,7 @@ function fixture(level: 0 | 1 | 2) {
   return { rig, drape, geometry, positions: geometry.getAttribute('position') }
 }
 
-it.each([[0, 1200], [1, 300], [2, 70]] as const)(
+it.each([[0, 1200], [1, 300]] as const)(
   'keeps both continuous surfaces in one mesh within the level %i triangle budget', (level, max) => {
     const { drape, geometry, positions } = fixture(level)
     const index = geometry.getIndex()!
@@ -77,7 +77,7 @@ it('holds the collar seam and moves the free cloth through walking, towing, and 
 })
 
 it('applies the cloth and skin palettes independently', () => {
-  const { drape, geometry } = fixture(2)
+  const { drape, geometry } = fixture(1)
   const color = geometry.getAttribute('color')
   const cloth = new T.Color().fromBufferAttribute(color, 0)
   const tip = color.count - 1

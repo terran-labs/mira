@@ -40,7 +40,7 @@ import {
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } from './boardContact'
-import type { ReyGroundContact, ReyMotionInput } from './motion'
+import type { ReyGroundContact } from './motion'
 import { EnergyHoverboard } from './hoverboard'
 import {
   REY_REST_HEIGHT,
@@ -136,6 +136,7 @@ export class Rey extends Vehicle {
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
   private detachBoardDetail?: () => void
   private resetMotion = true
+  private readonly remoteContact = { point: new THREE.Vector3(), normal: new THREE.Vector3() }
   private readonly supportOffset = new THREE.Vector3()
   private readonly supportTorque = new THREE.Vector3()
   private readonly footProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact): boolean => {
@@ -267,8 +268,7 @@ export class Rey extends Vehicle {
     this.body.setLinearDamping(0.08)
     this.body.setAngularDamping(2.0)
 
-    const Rig: new (owner?: THREE.Object3D) => ReyRig = ReyRig
-    this.rig = new Rig(this.object)
+    this.rig = new ReyRig(this.object)
     this.object.add(this.rig.object)
     // Apply shared showroom on the vehicle root (`this.object`) so `heatOwner(this.object)` matches
     // and Rey shares the existing heated showroom & plain-palette shaders instead of compiling a copy.
@@ -310,8 +310,7 @@ export class Rey extends Vehicle {
     this.hoverboard.object.visible = true
     this.shieldVisual.mesh.visible = true
     try {
-      if ('drawCoveredParts' in this.rig && typeof this.rig.drawCoveredParts === 'function') this.rig.drawCoveredParts(draw)
-      else draw()
+      this.rig.drawCoveredParts(draw)
     } finally {
       this.hoverboard.setDetail(prevDetail)
       this.hoverboard.object.visible = prevBoard
@@ -1031,7 +1030,9 @@ export class Rey extends Vehicle {
     const renderedBank = -Math.asin(Math.max(-1, Math.min(1, this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion).y)))
     this.hoverboard.update(dt, showBoard, horizSpd, Math.max(-1, Math.min(1, this.input.x + this.input.w * 0.45)), this.maglevFlare)
     this.shieldVisual.update(dt, this.shieldReachVisual)
-    const pose: ReyPoseInput & ReyMotionInput = {
+    const { x, y, z } = this.object.position
+    const near = this.hoverboard.detail === 0
+    const pose: ReyPoseInput = {
       dt,
       speed: horizSpd,
       forwardSpeed: fwdSpd,
@@ -1040,8 +1041,7 @@ export class Rey extends Vehicle {
       steer: this.input.x,
       grounded: this.isLocal
         ? this.groundedNow
-        : Math.abs(v.y) < 1.8 && (showBoard || this.object.position.y - REY_REST_HEIGHT
-          - (this.terrain.heightAt?.(this.object.position.x, this.object.position.z) ?? 0) < 0.28),
+        : Math.abs(v.y) < 1.8 && (showBoard || !near || this.footProbe(x, z, y, this.remoteContact)),
       boardBlend: this.hoverboard.deployed,
       bankRad: this.isLocal ? this.bankRad : renderedBank,
       glideBlend: this.glideBlend,
@@ -1049,7 +1049,9 @@ export class Rey extends Vehicle {
       crouch: this.crouchPulse,
       boardActive: showBoard,
       physicalBank: true,
-      terrain: this.footProbe,
+      // Remote silhouettes do not need collision queries for each boot.
+      terrain: near ? this.footProbe : undefined,
+      swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y - 0.55,
       reset: this.resetMotion,
     }
     this.rig.update(pose)

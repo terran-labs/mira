@@ -7,7 +7,6 @@ const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.
 const DETAIL = [
   { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10, folds: 1 },
   { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6, folds: 0.55 },
-  { width: 4, shoulder: 2, drop: 3, rings: 3, sides: 4, folds: 0 },
 ] as const
 
 const { clamp, lerp } = T.MathUtils
@@ -43,7 +42,7 @@ export class ReyDrape {
   private tow = 0
   private tailTurn = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'>, level: 0 | 1 | 2) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'>, level: 0 | 1) {
     this.detail = DETAIL[level]
     const { width, shoulder, drop, rings, sides } = this.detail
     this.tailStart = (width + 1) * (shoulder + drop + 1)
@@ -85,7 +84,7 @@ export class ReyDrape {
     this.material.userData.noScales = true
     this.object = new T.Mesh(geometry, this.material)
     this.object.name = 'rey-drape'
-    this.object.castShadow = level < 2
+    this.object.castShadow = true
     this.object.receiveShadow = true
     this.setColors(LINEN, SKIN)
     this.update({
@@ -132,7 +131,7 @@ export class ReyDrape {
     const glide = bounded(p.glideBlend, 0, 1)
     const crouch = bounded(p.crouch, 0, 1)
     const bank = bounded(p.bankRad, -1, 1)
-    const ease = 1 - Math.exp(-5.5 * dt)
+    const ease = p.reset ? 1 : 1 - Math.exp(-5.5 * dt)
     const falling = p.grounded ? 0 : Math.max(0, -vertical)
     const yaw = this.rig.pelvis.rotation.y
     const rearFlow = forward * Math.cos(yaw) - lateral * Math.sin(yaw)
