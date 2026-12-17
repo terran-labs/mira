@@ -7,7 +7,7 @@
  * the Geodesic Overpass and the Spiral Skydeck for every vehicle. Rather than placing gaps by hand
  * per design, this pass finds every such join from the plan itself and adds a rail gap there.
  */
-import { RAMP_APPROACH, type ArchPrimitive, type RailGap, type SpaceBasePlan } from './grammar'
+import { type ArchPrimitive, type RailGap, type SpaceBasePlan } from './grammar'
 
 type V3 = readonly [number, number, number]
 
@@ -138,48 +138,4 @@ export function withRouteRailGaps(plan: SpaceBasePlan): SpaceBasePlan {
     return { ...p, railGaps: [...old, ...gaps] } as ArchPrimitive
   })
   return { ...plan, primitives }
-}
-
-/** A drivable route's centre line and half width, for keeping its lane clear of supports. */
-export interface RouteLane { readonly points: readonly V3[]; readonly halfWidth: number }
-
-export function routeLanes(plan: SpaceBasePlan): RouteLane[] {
-  const lanes: RouteLane[] = routesOf(plan).map(r => ({ points: r.points, halfWidth: r.halfWidth }))
-  // A ground-entry ramp is reached across open ground: its approach lane, straight out from the
-  // toe at ground level, is kept clear of supports too (a satellite deck's column stood in one).
-  for (const p of plan.primitives) {
-    if (p.kind !== 'ramp' || p.openTip || p.points.length < 2 || p.points[0][1] > 1.5) continue
-    const a = p.points[0], b = p.points[1], l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
-    const pts: V3[] = []
-    for (let u = 1; u <= RAMP_APPROACH; u += 1) pts.push([a[0] + (a[0] - b[0]) / l * u, 0, a[2] + (a[2] - b[2]) / l * u])
-    lanes.push({ points: pts, halfWidth: p.halfWidth })
-  }
-  return lanes
-}
-
-/**
- * True when a support of radius r at (x, z), holding up something whose underside is at topY,
- * would stand in another route's lane: the route passes within reach of it, lower than what the
- * support holds up. A skybridge pylon in a ramp it crosses stopped every vehicle (#542).
- */
-export function standsInLane(lanes: readonly RouteLane[], x: number, z: number, r: number, topY: number): boolean {
-  for (const lane of lanes) {
-    // Judge each lane by its nearest point: directly over a ramp's own support that is the ramp
-    // itself, above the support, so a route never clears away its own supports.
-    const reach = lane.halfWidth + r + 0.3
-    let best = Infinity, at = 0
-    lane.points.forEach((q, i) => {
-      const d = Math.hypot(q[0] - x, q[2] - z)
-      if (d < best) { best = d; at = i }
-    })
-    if (best >= reach) continue
-    if (lane.points[at][1] < topY - 0.5) return true
-    // A route that winds back beneath itself (a spiral's lower turn under its upper one): any other
-    // stretch of it, more than a lane's width along from the nearest point, counts as another route.
-    for (let i = 0; i < lane.points.length; i++) {
-      const q = lane.points[i]
-      if (Math.abs(i - at) > 2 * reach + 2 && q[1] < topY - 0.5 && Math.hypot(q[0] - x, q[2] - z) < reach) return true
-    }
-  }
-  return false
 }
