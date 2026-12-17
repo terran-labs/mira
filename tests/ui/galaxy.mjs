@@ -719,20 +719,33 @@ try {
           offsets.some(([dx, dy]) => document.elementFromPoint(x + dx * place.radius, y + dy * place.radius) === canvas)
       }).map(place => ({ id: place.id, x: host.left + place.x, y: host.top + place.y, radius: place.radius }))
       const seats = discs.map(place => ({ id: place.id, x: host.left + place.x, y: host.top + place.y, radius: place.radius }))
-      return { open: document.querySelector('.mira-shell').classList.contains('galaxy-open'), live: galaxy.live, view, labels, suppressed, required, seats, ids: chips.map(chip => chip.dataset.world) }
+      // Whether the view has settled, read from the page: where the globes stand (to half a pixel),
+      // and how many names are still being placed or faded (a finite caption transition or
+      // animation running, or a placement class still on).
+      const geometry = discs.map(place => `${place.id}:${Math.round(place.x * 2)},${Math.round(place.y * 2)},${Math.round(place.radius * 2)}`).join(' ')
+      const moving = chips.filter(chip => /\bis-(reflowing|reanchoring|caption-arriving)\b/.test(chip.className) ||
+        chip.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity)).map(chip => chip.dataset.world)
+      // For a failure message: the heading, the clock, the frame, and every name's state.
+      const detail = { yaw: galaxy.swingYaw.view, pitch: galaxy.swingPitch.view, clock: galaxy.clock, clockHold: galaxy.clockHold, frames: galaxy.frames,
+        captions: chips.map(chip => ({ id: chip.dataset.world, class: chip.className, opacity: getComputedStyle(chip).opacity, visibility: getComputedStyle(chip).visibility })) }
+      return { open: document.querySelector('.mira-shell').classList.contains('galaxy-open'), live: galaxy.live, view, labels, suppressed, required, seats, ids: chips.map(chip => chip.dataset.world), geometry, moving, detail }
     })
-    let first
-    const settleDeadline = Date.now() + 30000
-    for (let settledAt = 0; ; ) {
+    let first, previous, settledAt = 0
+    const started = Date.now(), settleDeadline = started + 30000
+    for (;;) {
       first = await state()
       const opened = await page.evaluate(() => !window.mira.shell.galaxy.opening && !document.documentElement.dataset.opening)
-      if (opened && first.labels.length > 0) {
-        settledAt ||= Date.now()
-        // Wait past Shell's CAPTION_SHOW_HOLD_MS reveal hold for captions unblocked when opening skips.
+      // The view has settled once the opening is over, names are up, the globes stand where they
+      // stood one sample before (after the clock jump and the first frame), and no name is still
+      // being placed or faded. Whether every name is present does not decide it.
+      if (!settledAt && opened && first.labels.length > 0 && previous?.geometry === first.geometry && first.moving.length === 0) settledAt = Date.now()
+      previous = first
+      if (settledAt) {
+        // Then wait past Shell's CAPTION_SHOW_HOLD_MS reveal hold for captions unblocked when opening skips.
         const missingNow = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
         if (first.required.length > 0 && (missingNow.length === 0 || Date.now() - settledAt >= 1000)) break
       }
-      assert.ok(Date.now() < settleDeadline, `${view.name}: gave up after 30 s waiting for captions after opening`)
+      assert.ok(Date.now() < settleDeadline, `${view.name}: gave up after 30 s waiting for a settled view with captions after opening: ${JSON.stringify({ moving: first.moving, ...first.detail })}`)
       await page.waitForTimeout(50)
     }
     assert.equal(first.open, true); assert.equal(first.live, true)
@@ -740,7 +753,7 @@ try {
     assert.deepEqual(planets.filter(id => !first.ids.includes(id)), [], `${view.name}: a caption for each recipe`)
     assert.ok(first.required.length, `${view.name}: the default arrival has reachable, unoccluded discs`)
     const missing = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
-    assert.deepEqual(missing, [], `${view.name}: every reachable, unoccluded planet disc has a visible name (unless discs overlap)`)
+    assert.deepEqual(missing, [], `${view.name}: every reachable, unoccluded planet disc has a visible name (unless discs overlap): ${JSON.stringify({ settledAfterMs: settledAt - started, ...first.detail })}`)
     for (const { id, rows } of first.labels) {
       assert.ok(rows.length > 0 && rows.every(row => row.width > 0 && row.height > 0 &&
         row.left >= first.view.left && row.right <= first.view.right && row.top >= first.view.top && row.bottom <= first.view.bottom),
