@@ -71,6 +71,14 @@ function cabin() {
   ]
 }
 
+/** Where the inside of the body closes across a cabin trim section. */
+function cabinWallX(y: number, z: number): number {
+  return Math.min(...stockCyberEnvelope().cabin.flatMap(({ plane }) => {
+    const { x, y: ny, z: nz } = plane.normal
+    return x > 1e-6 ? [-(ny * y + nz * z + plane.constant) / x] : []
+  })) + 0.003
+}
+
 function dashboard(interior: StockParts, screen: StockParts) {
   const matte = 'CyberInterior'
   const satin = 'CyberInteriorLight'
@@ -90,20 +98,13 @@ function dashboard(interior: StockParts, screen: StockParts) {
     const sideReturn = i === 0 || i === stations.length - 1 ? endReturn : 0
     return [x, y - sideReturn, z]
   }))
-  // The central brow ends at the door strip. Continue its skin down into the
-  // A-pillar's inner wall so the eye cannot see through the outboard wedge.
-  const { cabin: walls } = stockCyberEnvelope()
+  // The windshield-side shoulder needs to pass in front of the upper cladding
+  // from the driver's eye. The deeper underside seats into the door cap.
   const corner = (side: number, section: Point[]): Point[] => section.map(([, y, z], i) => {
-    const height = z - (i >= 7 ? 0.058 : 0.013)
-    let halfWidth = Infinity
-    for (const { plane } of walls) {
-      const { x, y: ny, z: nz } = plane.normal
-      if (x <= 1e-6) continue
-      halfWidth = Math.min(halfWidth, -(ny * y + nz * height + plane.constant) / x)
-    }
-    // Seat the outside edge just inside the sidewall while keeping the return
-    // below the shelf and the glass's lower edge.
-    return [side * (halfWidth + 0.003), y, height]
+    const shoulder = 1.085 + (y - 1.39) * (1.124 - 1.085) / (1.80 - 1.39)
+    const height = i < 2 ? Math.max(z, shoulder) + 0.014 : z + (i < 4 ? 0.014 : i < 7 ? 0 : -0.020)
+    const station = i >= 7 ? y + 0.052 : y
+    return [side * cabinWallX(station, height), station, height]
   })
   sections.unshift(corner(-1, sections[0]))
   sections.push(corner(1, sections.at(-1)!))
@@ -159,7 +160,7 @@ function displayFace(parts: StockParts, size: Point, at: Point, pitch: number) {
 function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: number, top: Pair, bottom: Pair) {
   for (const side of [-1, 1]) {
     const back = (y: number): Point[] => section(0.885, y, y)
-    const points = [...back(-0.29), ...back(0.38), ...section(dashEdge - 0.002, top[0], bottom[0])]
+    const points = [...back(-0.29), ...back(0.38), ...section(dashEdge - 0.002, top[0], bottom[0], 0.076)]
     const count = points.length / 3
     const faces = [Array.from({ length: count }, (_, i) => i)]
     const roles = [matte]
@@ -168,7 +169,7 @@ function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: nu
         const a = row * count + i
         const b = row * count + (i + 1) % count
         faces.push([a, a + count, b + count, b])
-        roles.push(row === 1 && i === 4 ? satin : matte)
+        roles.push(row === 1 && i === 4 ? satin : i === 2 ? 'CyberLiner' : matte)
       }
     }
     faces.push(Array.from({ length: count }, (_, i) => points.length - 1 - i))
@@ -176,12 +177,15 @@ function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: nu
     roles.push(matte)
     parts.surface(roles, points, faces, 0)
 
-    function section(x: number, topY: number, bottomY: number): Point[] {
+    function section(x: number, topY: number, bottomY: number, overlap = 0): Point[] {
       const [zTop, zBottom] = [top[1], bottom[1]]
+      // Back the dash seam with the door cap itself. Only the outer edge
+      // extends under the brow, so the inset strip still meets its original end.
+      const wallY0 = bottomY + overlap, wallY1 = topY + overlap
       return [
         [side * x, bottomY, 0.63],
-        [side * (x + 0.033), bottomY, 0.63],
-        [side * (x + 0.033), topY, zTop + 0.016],
+        [side * cabinWallX(wallY0, 0.63), wallY0, 0.63],
+        [side * cabinWallX(wallY1, zTop + 0.016), wallY1, zTop + 0.016],
         [side * x, topY, zTop + 0.009],
         [side * (x + 0.002), topY, zTop],
         [side * (x + 0.002), bottomY, zBottom],
