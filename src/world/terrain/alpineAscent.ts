@@ -40,7 +40,11 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 type Lookout = AlpineAscentRegion['lookout']
 type Crest = AlpineAscentRegion['crest']
 type SaveCell = (index: number) => void
-type RoadJoin = { parent: readonly RoadPoint[]; origin: Point }
+type RoadJoin = {
+  parent: readonly RoadPoint[]
+  origin: Point
+  sharedRoads?: readonly { road: Road; points: readonly RoadPoint[] }[]
+}
 
 /** Final approach from the upper-road junction, in driving order. */
 export function alpineLookoutLine(region: AlpineAscentRegion): readonly RoadPoint[] {
@@ -393,8 +397,10 @@ function conflictsWithRoad(data: TerrainData, p: Point, clearance: number, join:
           || Math.min(a.z, b.z) - clearance > p.z || Math.max(a.z, b.z) + clearance < p.z) continue
       const sample = roadSample([a, b], p.x, p.z)
       if (sample.distance >= clearance) continue
-      const shared = distance(p, join.origin) < 33
-        && join.parent.some(q => distance(q, a) < .6) && join.parent.some(q => distance(q, b) < .6)
+      const shared = distance(p, join.origin) < 33 && (
+        (join.parent.some(q => distance(q, a) < .6) && join.parent.some(q => distance(q, b) < .6))
+        || join.sharedRoads?.some(s => s.road === road && s.points.includes(a) && s.points.includes(b))
+      )
       if (!shared) return true
     }
   }
@@ -426,14 +432,20 @@ function cutCrest(
     const end = distance(crest, p)
     const turning = end - (crest.turnRadius - ROAD_FLAT_HALF)
     const flat = Math.min(ramp.distance, Math.max(0, turning))
-    const junction = join && distance(p, join.origin) < 33 && ramp.distance < ROAD_FLAT_HALF + ROAD_SHOULDER
-      ? roadSample(join.parent, x, z).distance : Infinity
+    const crossesJoin = distance(p, join?.origin ?? first) < 33 && ramp.distance < ROAD_FLAT_HALF + ROAD_SHOULDER
+    const parentDistance = crossesJoin && join ? roadSample(join.parent, x, z).distance : Infinity
+    const sharedDistance = crossesJoin && join?.sharedRoads
+      ? join.sharedRoads.reduce((d, s) => Math.min(d, roadSample(s.points, x, z).distance), Infinity) : Infinity
+    const junction = Math.min(parentDistance, sharedDistance)
     const joinsParent = junction < ROAD_FLAT_HALF + data.cell && join && !conflictsWithRoad(data, p, ROAD_FLAT_HALF, join)
     if (flat >= bankReach || (data.roadDist[i] <= ROAD_FLAT_HALF && !joinsParent) || preserve?.(p)
         || protectedSite(data, x, z, 6) || wet(data, x, z)) return
     const lakeward = lookout ? -(x - crest.x) * Math.sin(lookout.heading) - (z - crest.z) * Math.cos(lookout.heading) : 0
     const roll = .60 * smoothstep(4, crest.turnRadius - 3, lakeward)
-    const turnWeight = smoothstep(crest.turnRadius + data.cell, crest.turnRadius - data.cell, end)
+    const fixedTurn = form === 'shoulder' && join?.sharedRoads
+    const turnWeight = fixedTurn
+      ? smoothstep(crest.turnRadius + 2 * data.cell, crest.turnRadius, end)
+      : smoothstep(crest.turnRadius + data.cell, crest.turnRadius - data.cell, end)
     const y = ramp.height + (crest.y - roll - ramp.height) * turnWeight
     const shoulder = Math.max(0, flat - ROAD_FLAT_HALF)
     const blend = smoothstep(bankReach, ROAD_FLAT_HALF + ROAD_SHOULDER, flat)
@@ -449,7 +461,9 @@ function cutCrest(
     if (joinsParent) {
       // Keep the parent centre undisturbed and blend across the shared lane over
       // several cells. An on/off road mask here left a steep step at the fork.
-      height = data.heights[i] + (height - data.heights[i]) * smoothstep(2, ROAD_FLAT_HALF + data.cell, junction)
+      // Keep a native cell around the existing tyre lines in the shared fork.
+      const protectedHalfWidth = sharedDistance < ROAD_FLAT_HALF + data.cell ? 7 : 2
+      height = data.heights[i] + (height - data.heights[i]) * smoothstep(protectedHalfWidth, ROAD_FLAT_HALF + data.cell, junction)
     }
     if (brakesHere) {
       const dx = x - last.x, dz = z - last.z
@@ -477,15 +491,26 @@ function forwardRunoutDistance(x: number, z: number, end: Point, fx: number, fz:
  * ridge its own earlier departure and wrap it west around the spine's turn. */
 function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion, preserve: (p: Point) => boolean) {
   const spine = region.branches.find(branch => branch.id === 'spine')
-  const surveyedJunction = { x: 79.6847, z: -414.448 }
-  const index = nearest(region.route, surveyedJunction)
+  const rim = data.roads.find(road => road.kind === 'rim')
+  if (!spine || !rim || rim === region.road) return
+  // The main route leaves the stock rim here. Start the west arm at the same
+  // splice, where the stock rim and lookout spur already share the roadbed.
+  const rimIndex = nearest(rim.points, region.road.points[0])
+  const index = nearest(region.route, rim.points[rimIndex])
   const junction = region.route[index]
-  if (!spine || distance(junction, surveyedJunction) > data.cell || index < 2) return
+  if (index < 2 || distance(junction, rim.points[rimIndex]) > .6
+      || distance(junction, region.road.points[0]) > .6 || region.stations[index] >= spine.junctionStation) return
 
-  const join = stockJoin(region.route, index)
-  const controlA = { x: 91, z: -423 }
-  const controlB = { x: 54, z: -457 }
-  const end = { x: 29, z: -464, y: junction.y - 8, turnRadius: 16 }
+  const join: RoadJoin = {
+    ...stockJoin(region.route, index),
+    sharedRoads: [
+      { road: rim, points: rim.points.slice(Math.max(0, rimIndex - 8), rimIndex + 10) },
+      { road: region.road, points: region.road.points.slice(0, 15) },
+    ],
+  }
+  const controlA = { x: 60, z: -427 }
+  const controlB = { x: 20, z: -445 }
+  const end = { x: 33, z: -464, y: junction.y - 3, turnRadius: 16 }
   const points: RoadPoint[] = []
   const count = Math.ceil((distance(junction, controlA) + distance(controlA, controlB) + distance(controlB, end)) / 2.8)
   for (let i = 0; i <= count; i++) {

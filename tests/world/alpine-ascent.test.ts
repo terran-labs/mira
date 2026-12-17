@@ -109,8 +109,8 @@ describe('Alpine ascent playtest', () => {
     }
 
     expect(region.branches.map(branch => branch.id)).toEqual(['shoulder', 'spine'])
-    expect(new Set(region.branches.map(branch => branch.junctionStation)).size).toBe(2)
     const [shoulder, spine] = region.branches
+    expect(shoulder.junctionStation).toBeLessThan(spine.junctionStation)
     expect(Math.hypot(shoulder.turnaround.x - spine.turnaround.x, shoulder.turnaround.z - spine.turnaround.z))
       .toBeGreaterThan(shoulder.turnaround.turnRadius + spine.turnaround.turnRadius)
     for (const branch of region.branches) {
