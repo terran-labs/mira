@@ -236,6 +236,14 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       expect(galaxy['markRiseLayoutStale']).toBe(true)
       creep(); step(false)
       expect(galaxy['markRiseLayoutStale']).toBe(true)
+      // The rotation's re-check chose a steeper tilt: its framing ease still carries the view there, with
+      // the rail ready and the framing settled. The moving pitch is not the player's: still stale.
+      galaxy['selectionPose'] = { yaw: 0.25, pitch: 0.2, distance: 16.3 }
+      galaxy['returnTo'] = { start: 0, from: { yaw: 0.25, pitch: 0.16, distance: 16.3 }, to: { yaw: 0.25, pitch: 0.2, distance: 16.3 }, target: [0, 0, 0], reach: 16.3, framing: true }
+      creep(); step()
+      expect(galaxy['markRiseLayoutStale']).toBe(true)
+      // Landed: solved on this frame, in the view it landed on.
+      galaxy['returnTo'] = null; galaxy['pitch'] = 0.2
       creep(); rotated = step()
     }
     const solved = galaxy['overviewMarkRise'] as number
@@ -251,8 +259,8 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     // Into the rail: the whole name stands clear of the globes, so their wipe leaves it drawn in full.
     if (short(w1, h1)) {
       const box = rotated.box!
-      // The star stands above the letters by 5% of their height (MARK_STAR): on screen too.
-      expect(box.y - 0.05 * box.height).toBeGreaterThanOrEqual(0)
+      // The box's top is the star's tip (7799835075): the whole name, star included, on screen.
+      expect(box.y).toBeGreaterThanOrEqual(0)
       expect(box.y + box.height).toBeLessThan(195)
       expect(wordmarkGlobeWipe(box, rail)).toBe(1)
     }

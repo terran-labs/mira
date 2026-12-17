@@ -4481,8 +4481,18 @@ export class Galaxy {
     // some 360 px above a landscape screen (#747).
     if (this.selectedBiome === undefined) this.markRiseLayoutStale = false
     else if (this.markRiseLayoutStale && overview && !lift && halfShort > 0) {
+      const rail = this.options.landscapeSky?.() !== undefined
+      // The selection's own framing ease (frameName or easeTo, or one waiting for the tap's finger to lift)
+      // still tilting the view to the selected pitch: wait for it to land rather than read the moving
+      // pitch as the player's. An ease to another pitch, a yaw-only turn and a drag (which drops the
+      // pending ease) do not wait.
+      const ease = this.returnTo?.framing ? this.returnTo.to : this.pendingEase
+      const tilting = ease !== undefined && this.selectionPose !== undefined &&
+        Math.abs(ease.pitch - this.selectionPose.pitch) < 1e-3 && Math.abs(this.pitch - ease.pitch) >= 1e-3
       const automatic = !dragging && this.selectionPose !== undefined && Math.abs(this.pitch - this.selectionPose.pitch) < 1e-3
-      if (automatic && this.options.landscapeSky?.() !== undefined) {
+      if (rail && tilting) {
+        // Held stale until the tilt lands; the readiness below is checked again then.
+      } else if (automatic && rail) {
         // Into the short landscape rail with the automatic view: the overview's own height would stand
         // the name among the rail's globes, where their wipe dissolves it. Solve it once in the drawn
         // layout instead, by the overview's anchor rule against the rail's drawn globes and this frame's
