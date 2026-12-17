@@ -869,6 +869,7 @@ export class Shell implements System {
         }
       },
       settings: () => this.lobbySettings.spotlightSettings(),
+      placeholder: () => this.playing ? 'Settings' : 'Settings, worlds, players',
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
         // In a world, Search finds settings only: a saved or public world is the lobby's to open.
