@@ -22,6 +22,7 @@ import {
   type ArchPrimitive,
   type BaseArchetypeId,
   type BiosphereSpec,
+  type DeckSpec,
   type DesertSanctuaryId,
   type RailGap,
   type SpaceBaseArchetypeId,
@@ -31,9 +32,6 @@ import {
   buildStraightRampPoints,
   arcAvoids,
   rampsConflict,
-  RAMP_APPROACH,
-  TERRACE_SKIRT,
-  findClearSpot,
   isClearOfDrivables,
   placeClear,
   paletteForLook,
@@ -49,29 +47,52 @@ function angleDist(a: number, b: number): number {
   return Math.abs(d)
 }
 
-/** Keep the companion terrace and its grading clear of every protected approach lane. */
-function companionTerrace(
-  angle: number, preferredDistance: number, radius: number, primitives: readonly ArchPrimitive[],
-): { x: number; z: number } {
-  const clearance = radius + TERRACE_SKIRT
-  let routeReach = preferredDistance
-  for (const p of primitives) {
-    if (p.kind === 'deck') routeReach = Math.max(routeReach, Math.hypot(p.x, p.z) + p.radius)
-    if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'skybridge') continue
-    const points = p.kind === 'skybridge' ? [p.from, p.to] : p.points
-    for (const q of points) routeReach = Math.max(routeReach, Math.hypot(q[0], q[2]) + p.halfWidth)
-    if (p.kind !== 'ramp' || p.openTip || p.points[0][1] > 1.5) continue
-    const [toe, inside] = p.points
-    const dx = toe[0] - inside[0], dz = toe[2] - inside[2]
-    const reach = RAMP_APPROACH / (Math.hypot(dx, dz) || 1)
-    routeReach = Math.max(routeReach, Math.hypot(toe[0] + reach * dx, toe[2] + reach * dz) + p.halfWidth)
+/** Attach the second greenhouse beside the existing wing without grading another ground pad. */
+function addCompanionBiosphere(
+  primitives: ArchPrimitive[], wing: DeckSpec, domeRadius: number, biosphere: BiosphereSpec,
+): number {
+  const halfWidth = 4.6
+  const radius = domeRadius + 5.2
+  const separation = wing.radius + radius + 3.5
+  const bearing = Math.atan2(wing.z, wing.x)
+  const at = (angle: number, distance: number) => ({
+    x: wing.x + Math.cos(angle) * distance, z: wing.z + Math.sin(angle) * distance,
+  })
+  const other = primitives.filter(p => p !== wing)
+  // A tangent is compact. Test both sides and slight turns before using the outer face of the wing.
+  const offsets = [1.75, -1.75, Math.PI / 2, -Math.PI / 2, 1.30, -1.30, 0.92, -0.92, 0]
+  const angle = offsets.map(offset => bearing + offset).find(candidate => {
+    const center = at(candidate, separation)
+    if (!isClearOfDrivables(center.x, center.z, radius + 0.6, other)) return false
+    for (let d = wing.radius - 1.4; d < separation - radius + 1.4; d += 1) {
+      const q = at(candidate, d)
+      if (!isClearOfDrivables(q.x, q.z, halfWidth + 0.4, other)) return false
+    }
+    return true
+  }) ?? bearing
+  const center = at(angle, separation)
+  const from = at(angle, wing.radius - 1.4)
+  const to = at(angle, separation - radius + 1.4)
+  const opening = (r: number) => Math.asin((halfWidth + 0.45) / r) + Math.PI / 16
+  const index = primitives.indexOf(wing)
+  primitives[index] = {
+    ...wing,
+    railOpenings: [...(wing.railOpenings ?? []), { angle, halfArc: opening(wing.radius) }],
   }
-  const outer = routeReach + clearance + 1
-  for (let distance = preferredDistance; distance < outer; distance += 18) {
-    const spot = findClearSpot(0, 0, angle, distance, clearance, primitives)
-    if (spot) return spot
-  }
-  return { x: Math.cos(angle) * outer, z: Math.sin(angle) * outer }
+  primitives.push(
+    {
+      kind: 'skybridge', from: [from.x, wing.y + 0.015, from.z], to: [to.x, wing.y + 0.015, to.z],
+      halfWidth, thickness: 0.95, pylons: 0, guardRails: true, glowRails: true,
+    },
+    {
+      kind: 'deck', ...center, y: wing.y, radius, sides: 24, thickness: 1.0, columns: 5,
+      guardRails: true, glowRim: true, railOpenings: [{ angle: angle + Math.PI, halfArc: opening(radius) }],
+    },
+    {
+      kind: 'dome', ...center, y: wing.y + 0.1, radius: domeRadius, subdivisions: 2, haloRing: true, biosphere,
+    },
+  )
+  return Math.hypot(center.x, center.z) + radius
 }
 
 function makeBiosphere(next: () => number, seed: number, radius: number, mistColor: string): BiosphereSpec {
@@ -221,13 +242,14 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     guardRails: true,
     glowRails: true,
   })
-  primitives.push({
+  const greenhouseWing: DeckSpec = {
     kind: 'deck',
     x: bioX, y: upperY, z: bioZ,
     radius: bioDeckR, sides: 16, thickness: 1.15, columns: 6, glowRim: true,
     guardRails: true,
     railOpenings: [{ angle: wingA + Math.PI, halfArc: 0.44 }],
-  })
+  }
+  primitives.push(greenhouseWing)
   primitives.push({
     kind: 'dome',
     x: bioX, y: upperY + 0.1, z: bioZ,
@@ -237,26 +259,9 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     biosphere: makeBiosphere(next, seed ^ 0x51a7, bioRadius, palette.mist),
   })
 
-  // Companion ground-terrace mini-biosphere dome flanking the sanctuary (verified clear of ramps & skybridge).
-  const subA = wingA + chirality * 0.72
-  const subDomeR = range(next, 5.8, 7.0)
-  const subDist = upperOuterR + 15.5
-  const { x: subX, z: subZ } = companionTerrace(subA, subDist, subDomeR, primitives)
-  primitives.push({
-    kind: 'plinth', x: subX, y: 0.45, z: subZ,
-    topRadius: subDomeR + 2.6, bottomRadius: subDomeR + 6.8, depth: 8.5, sides: 16,
-  })
-  primitives.push({
-    kind: 'deck', x: subX, y: 0.45, z: subZ, radius: subDomeR + 2.2, sides: 16, thickness: 0.7, glowRim: true,
-  })
-  primitives.push({
-    kind: 'dome',
-    x: subX, y: 0.55, z: subZ,
-    radius: subDomeR,
-    subdivisions: 2,
-    haloRing: true,
-    biosphere: makeBiosphere(next, seed ^ 0x82b3, subDomeR, palette.mist),
-  })
+  const companionRadius = range(next, 5.8, 7.0)
+  const companionExtent = addCompanionBiosphere(primitives, greenhouseWing, companionRadius,
+    makeBiosphere(next, seed ^ 0x82b3, companionRadius, palette.mist))
 
   // Central soaring bioluminescent beacon spire + glowing sanctuary mini-spires clear of every deck opening.
   const mainSpireH = range(next, 46, 60)
@@ -311,7 +316,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     seed,
     palette,
     primitives,
-    footprintRadius: Math.ceil(Math.max(bioDist + bioDeckR + 4, Math.hypot(subX, subZ) + subDomeR + 6.8)),
+    footprintRadius: Math.ceil(Math.max(bioDist + bioDeckR + 4, companionExtent)),
     scaleVehiclePose: {
       x: Math.cos(entryA) * (rampR + 9.5),
       y: 0,
@@ -648,6 +653,7 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
   })
 
   let maxExtent = spiralR + 18
+  let greenhouseAnnex: DeckSpec | undefined
   for (const info of tierInfos) {
     const { t, y, a, rAtT, deckR } = info
     const isTop = t === tierCount
@@ -737,13 +743,14 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
         guardRails: true,
         glowRails: true,
       })
-      primitives.push({
+      greenhouseAnnex = {
         kind: 'deck',
         x: ax, y, z: az,
         radius: annexDeckR, sides: 16, thickness: 1.1, columns: 6, glowRim: true,
         guardRails: true,
         railOpenings: [{ angle: annexA + Math.PI, halfArc: 0.44 }],
-      })
+      }
+      primitives.push(greenhouseAnnex)
       primitives.push({
         kind: 'dome',
         x: ax, y: y + 0.1, z: az,
@@ -755,27 +762,11 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
     }
   }
 
-  // Ground companion geodesic biosphere conservatory beside the entry plaza (verified clear of ramps).
-  const groundBioA = baseYaw + Math.PI * 0.95
-  const groundBioR = range(next, 6.4, 7.8)
-  const groundBioDist = spiralR + 16.5
-  const { x: gbx, z: gbz } = companionTerrace(groundBioA, groundBioDist, groundBioR, primitives)
-  maxExtent = Math.max(maxExtent, Math.hypot(gbx, gbz) + groundBioR + 7.2)
-  primitives.push({
-    kind: 'plinth', x: gbx, y: 0.4, z: gbz,
-    topRadius: groundBioR + 2.8, bottomRadius: groundBioR + 7.2, depth: 8.5, sides: 16,
-  })
-  primitives.push({
-    kind: 'deck', x: gbx, y: 0.4, z: gbz, radius: groundBioR + 2.5, sides: 16, thickness: 0.7, glowRim: true,
-  })
-  primitives.push({
-    kind: 'dome',
-    x: gbx, y: 0.5, z: gbz,
-    radius: groundBioR,
-    subdivisions: 2,
-    haloRing: true,
-    biosphere: makeBiosphere(next, seed ^ 0x44f1, groundBioR, palette.mist),
-  })
+  if (greenhouseAnnex) {
+    const companionRadius = range(next, 6.4, 7.8)
+    maxExtent = Math.max(maxExtent, addCompanionBiosphere(primitives, greenhouseAnnex, companionRadius,
+      makeBiosphere(next, seed ^ 0x44f1, companionRadius, palette.mist)))
+  }
 
   // Central sky-reaching beacon spire rising through the hollow top sky-deck oculus.
   primitives.push({
@@ -797,7 +788,6 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
     const spot = placeClear(Math.cos(a) * tr, Math.sin(a) * tr, baseR + 4.5, primitives)
     if (!spot) continue
     const sx = spot.x, sz = spot.z
-    if (Math.hypot(sx - gbx, sz - gbz) < groundBioR + baseR + 3) continue
     primitives.push({
       kind: 'spire',
       x: sx,
