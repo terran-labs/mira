@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { brushTexture, makeForest, makeUnderstory, needleTexture } from './forest'
+import { brushTexture, distantNeedleTexture, makeForest, makeUnderstory, needleTexture } from './forest'
 import { clamp, contactMap, ground, terrain, type Contact } from './land'
 import { climate, makeSky } from './light'
 import { cover } from './shore'
@@ -38,8 +38,9 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   const camera = new T.PerspectiveCamera(54, 1, .21, 1200)
   const contacts: Contact[] = []
   const needleMap = needleTexture()
+  const distantMap = distantNeedleTexture(needleMap)
   const brushMap = brushTexture()
-  const forest = makeForest(bark(light.uniforms), plants(light.uniforms, needleMap), contacts)
+  const forest = makeForest(bark(light.uniforms), plants(light.uniforms, needleMap), plants(light.uniforms, distantMap), contacts)
   const understory = makeUnderstory(plants(light.uniforms, brushMap), contacts)
   const rocks = stone(light.uniforms, null, false)
   const shore = cover(rocks, plants(light.uniforms), contacts)
@@ -315,6 +316,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
       for (const material of materials) material.dispose()
       water.dispose()
       needleMap.dispose()
+      distantMap.dispose()
       brushMap.dispose()
       contact.dispose()
       renderer.dispose()
