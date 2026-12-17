@@ -844,26 +844,5 @@ describe('galaxy layout', () => {
     expect(gap, `${vp.name}: pitch ${pose.pitch.toFixed(2)}, zoom ${(pose.distance / home.distance).toFixed(2)}`).toBeGreaterThan(0)
   })
 
-  it.each(lapViewports)('tilts a selected world up only as far as the lap needs in the $name view', vp => {
-    const bodies = lapBodies(), start = 1_797_444_000
-    const viewport = { width: vp.width, height: vp.height, frame: [0.5, 0.5, 1] as const, landscape: vp.landscape, squeeze: vp.squeeze }
-    const home = arrivalPose(bodies, vp.width, vp.height)
-    const places = orbitLayout(bodies, start, false, 'lobby-display'), cycle = lap(bodies, start, 24)
-    const margin = LOBBY_PAIR_MIN_GAP
-    for (const id of ['alpine', 'ice', 'moon']) {
-      const index = bodies.findIndex(body => body.id === id)
-      const flat = { yaw: home.yaw, pitch: 0.16, distance: home.distance }
-      const pose = selectedWorldPose(places, index, flat, 0.35, viewport, cycle, home.pitch)
-      expect(pose.pitch).toBeGreaterThanOrEqual(flat.pitch)
-      expect(pose.pitch).toBeLessThanOrEqual(home.pitch + 1e-9)
-      if (pose.pitch > flat.pitch) {
-        // Raised: clear over the lap, and the step below it was not.
-        expect(lobbyLapPairGap(cycle, pose.pitch, pose.distance, pose.yaw, viewport)).toBeGreaterThanOrEqual(margin)
-        expect(lobbyLapPairGap(cycle, pose.pitch - 0.02, pose.distance, pose.yaw, viewport)).toBeLessThan(margin)
-        // And clear on denser, independent sampling.
-        expect(lobbyLapPairGap(lap(bodies, start, 120), pose.pitch, pose.distance, pose.yaw, viewport, 32), `${vp.name} ${id}`).toBeGreaterThan(0)
-      }
-    }
-  })
 
 })

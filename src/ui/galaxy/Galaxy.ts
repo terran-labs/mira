@@ -1348,30 +1348,8 @@ export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: Ove
  * The view for a selected world: the given (flatter) tilt and distance at the current heading,
  * turned by the smallest step up to `yawMax` only when the world is blocked there: overlapped
  * by a nearer globe, or crowded by another globe or the sun. Judged once, at selection.
- *
- * The worlds keep circling and the view keeps drifting while a card is open, so no heading keeps
- * two globes apart for long: only the tilt does. With `cycle` (the formation over one period) and
- * `maxPitch` (the overview's tilt), when unrelated globes would cross over the lap at the flat
- * selection tilt, the view tilts up by the smallest step that keeps them apart (lobbyLapPairGap).
- * If no tilt up to the overview's does, the selection tilt is kept and the pairs are left to
- * honest occlusion (#747).
  */
 export function selectedWorldPose(places: readonly OrbitPlace[], index: number, pose: OverviewPose, yawMax: number,
-  viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame' | 'landscape' | 'squeeze'>,
-  cycle: readonly (readonly OrbitPlace[])[] = [], maxPitch = pose.pitch): OverviewPose {
-  const chosen = selectedWorldHeading(places, index, pose, yawMax, viewport)
-  if (!cycle.length || maxPitch <= pose.pitch) return chosen
-  const margin = LOBBY_PAIR_MIN_GAP
-  if (lobbyLapPairGap(cycle, pose.pitch, pose.distance, chosen.yaw, viewport) >= margin) return chosen
-  for (let pitch = pose.pitch + SELECT_PITCH_STEP; pitch <= maxPitch + 1e-9; pitch += SELECT_PITCH_STEP) {
-    if (lobbyLapPairGap(cycle, pitch, pose.distance, chosen.yaw, viewport) >= margin) return { ...chosen, pitch }
-  }
-  return chosen
-}
-/** The tilt step, rad, by which a selected view rises to keep unrelated globes apart. */
-const SELECT_PITCH_STEP = 0.02
-
-function selectedWorldHeading(places: readonly OrbitPlace[], index: number, pose: OverviewPose, yawMax: number,
   viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame' | 'landscape' | 'squeeze'>): OverviewPose {
   // Judged as drawn: the short landscape view, and a portrait screen's width squeeze.
   const clearanceAt = (yaw: number) => {
@@ -4544,13 +4522,10 @@ export class Galaxy {
     const width = this.hostWidth, height = this.hostHeight
     const home = arrivalPose(this.options.worlds.map(bodyOf), width, height)
     const distance = home.distance * this.overviewZoomScale * selectZoom.value
-    const paths = orbitalPaths(this.options.worlds.map(bodyOf), false, 'lobby-display')
-    const places = placesAt(paths, this.orbitClock)
-    const cycle = Array.from({ length: 24 }, (_, k) => placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / 24))
+    const places = orbitLayout(this.options.worlds.map(bodyOf), this.orbitClock, false, 'lobby-display')
     const landscape = this.options.landscapeSky?.() !== undefined
     this.selectionPose = selectedWorldPose(places, index, { yaw: this.yaw, pitch: selectPitch.value, distance }, selectYawMax.value,
-      { width, height, frame: this.framing, landscape, squeeze: !landscape && width < height && portraitSqueeze.value > 0 },
-      cycle, Math.max(selectPitch.value, this.overviewHome?.pitch ?? REST.pitch))
+      { width, height, frame: this.framing, landscape, squeeze: !landscape && width < height && portraitSqueeze.value > 0 })
     // Tell the host where the scene will end in the view being eased to, so the card is placed
     // once, before it shows, rather than moving when the ease lands.
     this.reportSceneBottom(this.selectionPose)
