@@ -34,6 +34,7 @@ import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
   removeSpaceBaseCollider,
+  translateSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
@@ -556,7 +557,7 @@ export class SpaceBaseSystem implements System {
         entry.colTileZ = wz
         if (entry.collider?.isValid()) {
           pos.x = wx; pos.y = p.y; pos.z = wz
-          entry.collider.setTranslation(pos)
+          translateSpaceBaseCollider(entry.collider, pos)
         }
       }
       return
@@ -614,7 +615,7 @@ export class SpaceBaseSystem implements System {
         entry.colTileZ = wz
         if (entry.collider?.isValid()) {
           pos.x = wx; pos.y = p.y; pos.z = wz
-          entry.collider.setTranslation(pos)
+          translateSpaceBaseCollider(entry.collider, pos)
         }
         continue
       }
@@ -662,7 +663,7 @@ export class SpaceBaseSystem implements System {
           entry.colTileZ = tz
           if (entry.collider.isValid()) {
             pos.x = tx; pos.y = p.y; pos.z = tz
-            entry.collider.setTranslation(pos)
+            translateSpaceBaseCollider(entry.collider, pos)
           }
         }
         continue

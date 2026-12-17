@@ -2124,6 +2124,16 @@ export function attachSpaceBaseCollider(
   return surface
 }
 
+/** A world wrap moves the road and its guard to the same tile without recreating either. */
+export function translateSpaceBaseCollider(
+  surface: RAPIER.Collider,
+  position: { readonly x: number; readonly y: number; readonly z: number },
+): void {
+  surface.setTranslation(position)
+  const rail = attachedGuards.get(surface)
+  if (rail?.isValid()) rail.setTranslation(position)
+}
+
 /** Remove both fixed colliders while keeping the primary handle as the base identity. */
 export function removeSpaceBaseCollider(world: RAPIER.World, surface: RAPIER.Collider): void {
   const rail = attachedGuards.get(surface)
