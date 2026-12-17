@@ -19,6 +19,9 @@ import { HoverSubRig, SUB_SCHEMES } from '../hoverSub/rig'
 import type { LabExhibit } from '../types'
 import * as ui from '../ui'
 
+/** Phones and short landscape screens, where the panel over the view folds (keep in step with vehicle-lab.html). */
+const SMALL_SCREEN = '(max-width: 699px), (max-height: 500px)'
+
 /** Seconds for a whole morph, hover to submarine. */
 const SECONDS = 5
 /** Seconds Auto rests at each end before morphing back. */
@@ -128,6 +131,21 @@ export const hoverSubMorph: LabExhibit = {
       const water = ui.segmented('Lighting', ['Surface', 'Underwater'], underwater ? 1 : 0, i => setUnderwater(i === 1))
       water.root.classList.add('inline')
       root.append(pick.root, tagline, row, water.root, earlier.root, about)
+      // Over the view on a small or short screen the panel starts folded to Hover, Sub and a button
+      // that opens the rest, so the craft has the screen (#373); the sidebar keeps every setting. The
+      // lab refits the view when the panel's height changes. Desktop never shows the button.
+      if (compact) {
+        const fold = ui.button('Mechanisms', () => setFolded(!root.classList.contains('is-folded')), 'btn submorph-fold')
+        row.append(fold)
+        const setFolded = (on: boolean) => {
+          root.classList.toggle('is-folded', on)
+          fold.setAttribute('aria-expanded', String(!on))
+          fold.title = on ? 'Show the mechanisms, lighting and studies' : 'Fold the mechanisms away'
+        }
+        const small = typeof matchMedia === 'function' ? matchMedia(SMALL_SCREEN) : undefined
+        setFolded(!!small?.matches)
+        small?.addEventListener('change', () => setFolded(small.matches))
+      }
       let shown = -1, percent = -1
       const one = {
         root,

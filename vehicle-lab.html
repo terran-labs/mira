@@ -131,6 +131,16 @@ body.collapsed #hud{left:calc(var(--rail) + 12px)}
 .submorph-row input[type=range]{flex:1 1 90px;min-width:0;height:var(--target)}
 #options .submorph-row input[type=range]{flex-basis:100%}
 #hud .submorph{max-width:620px}
+/* The Hover-Sub panel's fold (#373): only on phones and short landscape screens (hoverSubMorph.ts SMALL_SCREEN). */
+.submorph-fold{display:none}
+@media (max-width:699px),(max-height:500px){
+  #hud .submorph-fold{display:inline-flex}
+  #hud .submorph.is-folded{padding-top:8px;padding-bottom:8px}
+  #hud .submorph.is-folded > :not(.submorph-row){display:none}
+  #hud .submorph.is-folded .submorph-row{margin-top:0}
+  #hud .submorph.is-folded .submorph-row > input[type=range],#hud .submorph.is-folded .submorph-row > .btn:nth-child(3){display:none}
+  #hud .submorph-row .submorph-fold{margin-left:auto}
+}
 
 /* Bottom sheet: narrow or portrait screens. Keep in step with SHEET in lab.ts. */
 @media (max-width:699px),(orientation:portrait) and (max-width:1100px){
