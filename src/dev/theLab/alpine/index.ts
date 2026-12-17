@@ -1,5 +1,6 @@
 import './alpine.css'
 import { waitForLabRelease } from '../lifetime'
+import { alpineAscentPlaytestURL } from './entry'
 import { mountCalculator, mountWildlife } from './models'
 import references from './references.json'
 import systems from './systems.json'
@@ -155,6 +156,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     </div>
     <p class="alpine-vista-help">Drag or use the arrow keys to look around. Zoom with Shift + wheel or the + and − keys. Compare the high ridges at 55% and 100% of each look’s haze.</p>
     <nav class="alpine-jumps" aria-label="Alpine study sections">
+      <a data-alpine-drive>Drive Alpine Ascent</a>
       <a href="#alpine-looks-title">Looks</a>
       <a href="#alpine-terrain-title">Terrain</a>
       <a href="#alpine-field-title">References</a>
@@ -266,6 +268,16 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     <a class="alpine-back" href="#alpine-vista">Return to vista ↑</a>
   `
   panel.append(page)
+  const entry = new URL(location.href)
+  const drive = page.querySelector<HTMLAnchorElement>('[data-alpine-drive]')!
+  drive.href = alpineAscentPlaytestURL(entry).href
+  drive.addEventListener('click', event => {
+    drive.href = alpineAscentPlaytestURL(entry).href
+    if (entry.searchParams.get('portal') !== '1' || window.parent === window) return
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    window.parent.postMessage({ type: 'mira-lab-playtest', href: drive.href }, entry.origin)
+  }, { signal })
   for (const host of page.querySelectorAll<HTMLElement>('[data-notes]')) {
     addNotes(host, host.dataset.notes!)
   }
