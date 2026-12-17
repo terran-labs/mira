@@ -165,6 +165,10 @@ When any vehicle leaves open water, keep the wet line on the vehicle as it drive
 - A fog bank lying across a shore looks the same on land and water, at the horizon too.
 - The lit mist of the volumetric fog stops where a sight line meets water: at the sea's surface (`#612`), and at lakes, rivers and pools by the inland water level map (`src/world/weather/waterLevelMap.ts`, Cinematic and Ultra).
 
+**Everything in the world takes the same air (owner, 15 December 2026, `#743`).** A lava river, a cave wall, a Buggy and its smoke all lose contrast through the same air as the land beside them. Compare at matching depth and height on the same sight line. Lava still glows and rock still looks like rock. Both take the same atmospheric transmission. Smoke keeps its soft edges, and sparks fade without drawing their sprite rectangles. A ridge hides everything behind it even with clear air.
+
+Check near and distant forms, including LOD changes, in fog alone on lite and with the full graph at the same pose and weather. Volumetric light can add shape to the mist. Switching graphs or LODs must never make something jump out of the haze. The review and regression requirements are in [Distance fog and occlusion](../AGENTS.md#distance-fog-and-occlusion).
+
 **Far land takes the colour of its planet's air (the owner, 8 December 2026, from 408 m over the Desert in clear weather, `#427`; `weather.aerialScattering`).** "Even without any fog, shouldn't distant mountainsides right near the horizon be much more blue than close ones? You need to simulate planetary atmospheric Mie scattering in a way that is realistic to the atmosphere of each planet."
 
 - With the preview on, the air between the camera and a surface is the sky's own (`src/world/sky/aerialPerspective.ts`): the same Rayleigh and Mie settings, round the same sphere, so distance is blue on the Desert, Alpine, Archipelago and Ice, rust on Volcanic and the Badlands, violet on Obsidian, green on the Mire, and nothing at all on the Moon.

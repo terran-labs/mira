@@ -196,13 +196,8 @@ function buildPooledParticleMaterial(
     return v
   })().toVar() : null
   const m = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending })
-  // Non-fire batches always compile with scene fog enabled and gate haze per object via
-  // `userData.fogScaleNode` (read by Underwater's lightweight FX fogNode) so unfogged fireworks
-  // smoke/flash batches share the exact compiled pipeline with fogged dust/additive FX (#151).
-  m.fog = fire ? false : true
-  if (!fire) {
-    m.userData.fogScaleNode = uniform(1).onObjectUpdate(({ object }) => readBatchState(object).fogScale)
-  }
+  // Draws with an explicit fog override still share the particle material and program.
+  m.userData.fogScaleNode = uniform(1).onObjectUpdate(({ object }) => readBatchState(object).fogScale)
   // Vertex work only: see vertexStage.ts (the fragment stage builds a zero for the curve's unread copy).
   m.positionNode = vertexStageOnly(positionNode, vec3(0))
   // Evaluate waterHalfWeight only on live particle vertices (skipping 10 wave sines on dead
@@ -326,8 +321,6 @@ function buildPooledParticleMaterial(
     // Fire comes in fast and dies away slowly, and carries its own cover: the colour is added
     // whole and the alpha hides the background, so both take the same weight.
     applyFireBlend(m)
-    // Scene fog would be added across the whole quad, which this blend shows as a square of haze.
-    m.fog = false
     m.colorNode = vPart.xyz.mul(looked.xyz)
     m.opacityNode = looked.w
   } else {
@@ -384,10 +377,9 @@ export class ParticleBatch {
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false,fog=true}=motion
     this.lift=lift;this.drag=drag
     const meta = (sprite as Sprite & { pooledSprite?: PooledSpriteMeta }).pooledSprite
-    const effectiveFog = fire ? false : fog
     this.batchState = {
       clock: this.clock, opacity: this.opacity, spriteParam: meta?.param ?? 0,
-      fogScale: effectiveFog ? 1 : 0,
+      fogScale: fog ? 1 : 0,
       motionA: new T.Vector4(lift, drag, drag > 0 ? 1 / drag : 0, wander),
       motionB: new T.Vector2(streak, aspect),
     }

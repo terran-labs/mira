@@ -20,7 +20,7 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, modelWorldMatrix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
@@ -31,7 +31,7 @@ import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '../sky/aerialPerspective'
 import { HORIZON_BALANCED_A, horizonBlendWeight, horizonTerrainUniform, horizonWaterUniform, veilGrazing, veilGrazingNode } from './horizonBlend'
-import { horizonMeltWidth, horizonState } from '../curve'
+import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from '../curve'
 import { seaShieldLevel } from '../water/seaShield'
 
 type N = any // TSL node
@@ -626,7 +626,7 @@ export interface FogLayers {
    * camera and `at` (this fragment when absent), as one transmit and in-scatter pair. Land and
    * every kind of water take this same evaluation (src/world/weather/atmosphere.ts, #631).
    */
-  airAt?: (at?: AirPoint) => AirSample
+  airAt?: (at?: AirPoint, scatter?: boolean) => AirSample
   /**
    * The fog banks' optical depth along a sight line that ends on nothing (the sky's), by the
    * same sums as a surface's, and the sea level they stand on. Absent with no banks.
@@ -642,9 +642,63 @@ export interface AirPoint { world: N; dist: N; dir?: N }
 /** A sight line from `cam` to the flat world place `pXZ` at height `y`, `L` metres long. */
 export interface BankRay { cam: N; pXZ: N; y: N; L: N }
 const layersByNode = new WeakMap<object, FogLayers>()
+
+/** SpriteNodeMaterial builds the billboard in view space, bypassing positionLocal. Recover
+ * the drawn world point and undo the same centre offset applyCurve used for all four vertices. */
+export function airAtFragment(layers: FogLayers, material: N): AirSample {
+  const scatter = material.blending !== THREE.AdditiveBlending
+  if (!material.isSpriteNodeMaterial) return layers.airAt!(undefined, scatter)
+  const drawn = cameraWorldMatrix.mul(vec4(positionView, 1)).xyz
+  const center = modelWorldMatrix.mul(vec4(vec3(material.positionNode ?? 0), 1)).xyz
+  const world = material.curved
+    ? drawn.sub(curveWorldOffset(center, curveStateNode).toVarying('vFogSpriteOffset'))
+    : drawn
+  return layers.airAt!({ world: world.toVar(), dist: fogLength, dir: fogDir }, scatter)
+}
+
+/** Compose linear air with the source coverage that the blend actually replaces. */
+export function fogSource(source: N, air: AirSample, material: THREE.Material): N {
+  return vec4(fogSourceRgb(source, air, material), source.a)
+}
+
+export function fogSourceRgb(source: N, air: AirSample, material: THREE.Material): N {
+  const transmitted = source.rgb.mul(air.transmit)
+  if (material.blending === THREE.AdditiveBlending) return transmitted
+  // Custom One / OneMinusSrcAlpha materials already store covered (premultiplied) RGB.
+  // Three's premultipliedAlpha flag is handled later by setupOutput.
+  const covered = material.blending === THREE.CustomBlending
+    && material.blendSrc === THREE.OneFactor && material.blendDst === THREE.OneMinusSrcAlphaFactor
+  return transmitted.add(covered ? air.inscatter.mul(source.a) : air.inscatter)
+}
+
+/** Per-draw fog control for pooled materials, shared by air-only and liquid scenes. */
+export function scaleSourceFog(source: N, material: THREE.Material, fogged: () => N): N {
+  const scale = material.userData.fogScaleNode as N
+  if (!scale && !material.transparent) return fogged()
+  const result = vec4(source).toVar()
+  // A custom premultiplied blend can emit RGB independently of alpha.
+  const visible = material.transparent && material.blending !== THREE.CustomBlending
+    ? source.a.greaterThan(0)
+    : undefined
+  const enabled = scale ? scale.greaterThan(0) : undefined
+  const assign = () => {
+    const seen = fogged()
+    result.assign(scale ? mix(source, seen, scale) : seen)
+  }
+  if (visible || enabled) If(visible && enabled ? visible.and(enabled) : visible ?? enabled, assign)
+  else assign()
+  return result
+}
+
 /** The weather fog node for `layers`, remembered so fogLayersOf can find the layers again. */
 export function weatherFog(layers: FogLayers): N {
-  const node = layers.apply
+  const node = layers.airAt
+    ? Fn(([], builder: N) => {
+        const source = vec4(output).toVar()
+        return scaleSourceFog(source, builder.material, () =>
+          fogSource(source, airAtFragment(layers, builder.material), builder.material))
+      })()
+    : layers.apply
     ? Fn(() => vec4(layers.apply!((output as N).rgb), (output as N).a))()
     : weatherFogNode(layers.color, layers.factor)
   layersByNode.set(node, layers)
@@ -1123,7 +1177,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // duplicating them across separate color/factor or above/underwater fog trees.
   // `at` measures the air to another point (the water's bed behind its surface, #631); absent,
   // this fragment. Every term reads the point's height, place and distance from `at` alike.
-  const evalAt = (at?: AirPoint): FogLayerValues => {
+  const evalAt = (at?: AirPoint, scatter = true): FogLayerValues => {
     const lenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
     const invL = inverseSqrt(lenSq).toVar() as N
     const distL = (at ? (at.dist as N) : lenSq.mul(invL)).toVar() as N
@@ -1141,13 +1195,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
     const hasAir = (sun ? hasH.or(aerialOn) : hasH).toVar() as N
-    If(hasAir, () => {
-      dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
-      if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
-    })
     const fCol = vec3(0).toVar() as N
     const skyHorizonCol = vec3(0).toVar() as N
-    If(hasAir, () => {
+    if (scatter) If(hasAir, () => {
+      dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
+      if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
       const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL) : (color as N)).toVar() as N
       const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
       const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
@@ -1174,11 +1226,13 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const hFac: N = vec3(1, 1, 1).sub(tG).toVar() as N
     if (sun) {
       If(aerialOn, () => {
-        const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, litOnceFn, placeVal)
+        const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, litOnceFn, placeVal, scatter)
         const tA = tG.mul(airOnce.through)
         hFac.assign(vec3(1, 1, 1).sub(tA))
-        const mean = dot(tG, vec3(1 / 3)).mul(0.5).add(0.5)
-        fCol.assign(fCol.mul(vec3(1, 1, 1).sub(tG)).add(airOnce.light.mul(mean)).div(max(hFac, vec3(1e-4))))
+        if (scatter) {
+          const mean = dot(tG, vec3(1 / 3)).mul(0.5).add(0.5)
+          fCol.assign(fCol.mul(vec3(1, 1, 1).sub(tG)).add(airOnce.light.mul(mean)).div(max(hFac, vec3(1e-4))))
+        }
       })
     }
     if (!banks) {
@@ -1229,11 +1283,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     return out
   }
 
-  const airAt = (at?: AirPoint): AirSample => {
+  const airAt = (at?: AirPoint, scatter = true): AirSample => {
     const transmit = vec3(1).toVar() as N
     const inscatter = vec3(0).toVar() as N
     {
-      const L = evalAt(at)
+      const L = evalAt(at, scatter)
       const py = (at ? (at.world as N).y : surfaceHeight) as N
       // The foreground haze reduction belongs to the horizon treatment. Keep the
       // full height haze when looking down into it, over land and water alike.
@@ -1241,7 +1295,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       const hazeKeep = float(1).sub(horizonTerrainUniform.w.mul(horizonShare))
       const a = clamp(L.hazeFactor.mul(hazeKeep), vec3(0), vec3(1)).toVar()
       transmit.assign(vec3(1).sub(a))
-      inscatter.assign(L.hazeColor.mul(a))
+      if (scatter) inscatter.assign(L.hazeColor.mul(a))
       // The open-water horizon (the owner, 11 December 2026: "I love how it looks ... when it's just
       // water to the horizon"). Near the sea's own horizon a sight line takes its whole haze path toward
       // the horizon colour. It is read from the sight line, not the surface: a ray dipping d below level
@@ -1254,9 +1308,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       // island's foot and just under the sea's tangent, #631).
       const melt = seaHorizonMelt(at?.dir, L.dist).mul(float(1).sub(smoothstep(SEA_MELT_SHORE.from, SEA_MELT_SHORE.to, py.sub(sea))))
       const hF = L.hazeFactor
-      const target = mix(L.hazeColor, L.skyHorizonColor, horizonWaterUniform.z)
       transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
-      inscatter.assign(mix(inscatter, target.mul(hF), melt))
+      if (scatter) {
+        const target = mix(L.hazeColor, L.skyHorizonColor, horizonWaterUniform.z)
+        inscatter.assign(mix(inscatter, target.mul(hF), melt))
+      }
       const aerialDens = horizonTerrainUniform.y
       const veilLimit = L.veilLimit.toVar()
       If(aerialDens.greaterThan(0).and(veilLimit.greaterThan(0)), () => {
@@ -1267,14 +1323,14 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           const veil = min(float(1).sub(exp(tauAerial.negate())), min(horizonTerrainUniform.z, veilLimit))
             .mul(horizonShare)
           transmit.mulAssign(float(1).sub(veil))
-          inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
+          if (scatter) inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
         })
       })
       // A fog bank lying across a shore reads the same on land and water, at the horizon too. (Easing it
       // out under the melt, as the old sea path did, left a dark band along the waterline, #631.)
       if (L.hasBanks) {
         transmit.mulAssign(float(1).sub(L.bankFactor))
-        inscatter.assign(mix(inscatter, L.bankColor, L.bankFactor))
+        if (scatter) inscatter.assign(mix(inscatter, L.bankColor, L.bankFactor))
       }
     }
     return { transmit, inscatter }
