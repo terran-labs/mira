@@ -22,7 +22,7 @@ import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
-import { dayToPosition, fillDayLengthRow, showDay } from './dayLength'
+import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
 import { defaultOf, differs, NOT_RESET, type ResetTarget } from './defaults'
 import { resetAllButton, resetButton, type ResetAllButton, type ResetButton } from '../resetControl'
@@ -31,7 +31,7 @@ import { localHourOr } from '../../world/sky/localHour'
 import { currentHour } from '../../world/sky/dayCycle'
 import './inspector.css'
 import './motion.css'
-import { bindSwitch } from './switch'
+import { bindSwitch, createSwitch, type Switch } from './switch'
 import { bindStepRange } from './stepRange'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
@@ -383,6 +383,10 @@ export class Inspector {
       this.build()
     }
     this.unsubscribe = params.onChange((id, value) => {
+      if (id === sunDayLength.def.id || id === 'world.seed' || id === 'terrain.look') {
+        const paused = this.dayPause.sync()
+        this.pauseSwitch?.set(paused)
+      }
       if (this.dirty) return
       this.rows.get(id)?.sync(value)
       if (id === 'gfx.quality') this.rows.get('hud.glass')?.sync(params.get('hud.glass')!.value)
@@ -520,6 +524,8 @@ export class Inspector {
   private readonly sectionFallbackSum = new Map<string, string>()
   private readonly cardRows: { id: string; extra: ExtraCard | undefined; sum: HTMLElement; fallback: string; lastText?: string }[] = []
   private clockRow: { sync(value: ParamValue): void } | undefined
+  private readonly dayPause = createDayPause()
+  private pauseSwitch: Switch | undefined
 
   private ensureBuilt(): void {
     if (this.dirty || params.count !== this.known) {
@@ -539,6 +545,7 @@ export class Inspector {
         for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable
       }
       for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable
+      this.pauseSwitch?.lock(!editable)
       this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets()
     }
     // Cached flat array built in build(): zero live-HTMLCollection, dataset, or Map lookups per frame.
@@ -650,7 +657,6 @@ export class Inspector {
     // Cards that did not come back are no longer open.
     const present = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section!))
     for (let i = this.openOrder.length - 1; i >= 0; i--) if (!present.has(this.openOrder[i])) this.openOrder.splice(i, 1)
-    this.restoreView(view)
     this.cardRows.length = 0
     const liveCards = this.live.cards
     for (let i = 0; i < liveCards.length; i++) {
@@ -674,16 +680,27 @@ export class Inspector {
     // Under the planet's hour (UTC), the hour where you stand (#651): a line the row always has,
     // so nothing moves when it fills in, in the day length row's note style and the row's format.
     this.localClock = undefined; this.lastLocalHour = NaN
+    this.pauseSwitch = undefined
     const clockEntry = this.clockRow ? this.rows.get(sunTimeOfDay.def.id) : undefined
     const clockFormat = clockEntry ? this.resets.get(clockEntry.row)?.format : undefined
     if (clockEntry && clockFormat) {
       clockEntry.row.classList.add('wi-clock')
+      // The live update leaves a focused slider alone. Refresh it on blur even if time stopped.
+      clockEntry.row.querySelector('input[type=range]')?.addEventListener('blur', () => { this.lastClockHour = NaN })
       const note = document.createElement('small'); note.className = 'wi-day-note'
       const name = document.createElement('span'); name.textContent = 'Your local time'
       const out = document.createElement('output'); out.setAttribute('aria-label', 'Your local time')
       note.append(name, out); clockEntry.row.append(note)
       this.localClock = { out, format: clockFormat }
+      const pause = createSwitch('Pause time', {
+        className: 'wi-pause-time', word: false, checked: this.dayPause.sync(),
+        onChange: paused => { this.dayPause.set(paused); pause.set(this.dayPause.sync()) },
+      })
+      pause.input.setAttribute('aria-label', 'Pause time')
+      clockEntry.row.append(pause.element)
+      this.pauseSwitch = pause
     }
+    this.restoreView(view)
     this.editable = !canEditWorld(); this.update()
     this.refreshResets()
     const query = this.pendingQuery || this.element.querySelector<HTMLInputElement>('.wi-search')?.value || ''
@@ -1939,7 +1956,11 @@ export class Inspector {
           // not searched while the group is absent.
           for (const row of fold.querySelectorAll<HTMLElement>('.wi-row')) {
             if (row.closest('.wi-group.is-absent')) continue
-            const hit = headingHit || matches(haystack(row, () => { const def = this.rows.get(row.dataset.id!)!.def; return `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)}` }))
+            const hit = headingHit || matches(haystack(row, () => {
+              const def = this.rows.get(row.dataset.id!)!.def
+              const clockControls = def.id === sunTimeOfDay.def.id ? 'your local time pause time' : ''
+              return `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)} ${clockControls}`
+            }))
             hide(row, words.length > 0 && !hit); if (hit) hits++
           }
           // Controls built by hand in a section (the vehicle picker and Name in Game > Me) match by
