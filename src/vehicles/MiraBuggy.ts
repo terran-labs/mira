@@ -31,6 +31,7 @@ import {
 } from './buggyParams'
 import { applyLava, floatPoints, lavaThickness } from './lava'
 import { gripAt } from './surfaceGrip'
+import { buggySteerTrial, followTrial, type FollowTrialInput, type FollowTrialOut } from './buggySteerTrial'
 import type { BuggySkin } from './skins/BuggySkin'
 import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
@@ -521,6 +522,8 @@ const BLOW_GAP = 0.12
 const FOLLOW_DEAD = 3
 /** Furthest (degrees) the front wheels swing to follow it. */
 const FOLLOW_MAX = 45
+const FOLLOW_TRIAL_IN: FollowTrialInput = { target: 0, travel: 0, lastTravel: 0, dt: 0, tau: 0, held: 0, grip: 1, follow: 0, dead: 0, max: 0 }
+const FOLLOW_TRIAL_OUT: FollowTrialOut = { target: 0, tau: 0 }
 /** Speeds (m/s) over which the counter-steer and stability assists come in. */
 const ASSIST_SPEED_MIN = 10
 const ASSIST_SPEED_FULL = 20
@@ -698,6 +701,18 @@ export class MiraBuggy extends Vehicle {
   readonly podRock: number[]
   /** The counter-steer assist's front-wheel swing, degrees, smoothed (buggy.followSmoothing). */
   private followPast = 0
+  /** Comparison trial (#4): last step's travel angle, degrees. */
+  private trialLastTravel = 0
+  /** Comparison trial (#4): mean surface grip under the grounded wheels (1 dry, 0.35 ice; 1 with none). */
+  private groundedGrip(): number {
+    // Last step's contacts: each grounded wheel's surface where it touches, as its tyre reads it.
+    let sum = 0, n = 0
+    for (const eff of this.wheelEffects) {
+      if (!eff.grounded) continue
+      sum += gripAt(this.terrain, eff.point.x, eff.point.z); n++
+    }
+    return n ? sum / n : 1
+  }
   /** Next-gen tyres: sliding flag and brush wind up (wheel frame, Unity x lateral, z forward). */
   readonly sliding: boolean[]
   private readonly windX: number[]
@@ -1307,7 +1322,7 @@ export class MiraBuggy extends Vehicle {
       const holdFrac = roughAssist > 0 && this.bumpGroundHold > 0 ? Math.min(1, this.bumpGroundHold / 0.18) : 0
       const groundShare = Math.max(rawGroundShare, rawGroundShare + (this.peakGroundShare - rawGroundShare) * holdFrac * roughAssist)
       const baseFollow = crabbing ? 0 : buggySteerFollow.value * handbrakeEase * followVel * groundShare
-      let target = 0
+      let target = 0, trialTravel = 0, trialFollow = 0
       if (baseFollow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
         const travel = Math.atan2(-(vl.x - this.hubZ * yawRate), vl.z) * DEG
         // When a rough-ground bump kicks the tail past 12 deg while holding turn lock (never during
@@ -1320,8 +1335,19 @@ export class MiraBuggy extends Vehicle {
         if (follow > 0) {
           target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
         }
+        trialTravel = travel; trialFollow = follow
       }
-      const tau = buggyFollowSmoothing.value
+      let tau = buggyFollowSmoothing.value
+      // Comparison trial (#4, buggySteerTrial.ts): stock unless a test selects another response.
+      const trialMode = buggySteerTrial.mode
+      if (trialMode !== 'stock') {
+        FOLLOW_TRIAL_IN.target = target; FOLLOW_TRIAL_IN.travel = trialTravel; FOLLOW_TRIAL_IN.lastTravel = this.trialLastTravel
+        FOLLOW_TRIAL_IN.dt = dt; FOLLOW_TRIAL_IN.tau = tau; FOLLOW_TRIAL_IN.held = this.followPast; FOLLOW_TRIAL_IN.grip = this.groundedGrip()
+        FOLLOW_TRIAL_IN.follow = trialFollow; FOLLOW_TRIAL_IN.dead = FOLLOW_DEAD; FOLLOW_TRIAL_IN.max = Math.min(FOLLOW_MAX, buggyFollowMax.value)
+        const out = followTrial(trialMode, FOLLOW_TRIAL_IN, FOLLOW_TRIAL_OUT)
+        target = out.target; tau = out.tau
+      }
+      this.trialLastTravel = trialTravel
       let followAlpha = 1
       if (tau > 0) {
         if (dt !== this.lastFollowDt || tau !== this.lastFollowTau) {
