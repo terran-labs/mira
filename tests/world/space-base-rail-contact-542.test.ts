@@ -79,6 +79,27 @@ describe('Space-base guardrails (#542)', () => {
     }
   })
 
+  it('guards both sides of a level bend before the climb and keeps the entry open', () => {
+    const plan = fixture({
+      ...RAMP, halfWidth: 4, terrainSeated: true,
+      points: [[0, 0.15, -32], [0, 0.15, -20], [0, 0.15, -8], [6, 0.15, 0], [16, 0.15, 2], [28, 3, 2]],
+    })
+    const { world } = harness(9.81, false)
+    try {
+      attachSpaceBaseCollider(world, buildSpaceBaseGeometry(plan, 1, true, () => 0))
+      world.step()
+      const bend = { x: 3, y: 1, z: -4 }
+      for (const side of [-1, 1]) {
+        const across = new RAPIER.Ray(bend, { x: 0.8 * side, y: 0, z: -0.6 * side })
+        expect(world.castRay(across, 6, true)).not.toBeNull()
+      }
+      const entry = new RAPIER.Ray({ x: 0, y: 1, z: -36 }, { x: 0, y: 0, z: 1 })
+      expect(world.castRay(entry, 26, true)).toBeNull()
+    } finally {
+      world.free()
+    }
+  })
+
   it('opens only the level road join and removes all of the base contacts together', () => {
     const { world } = harness(9.81, false)
     const built = buildSpaceBaseGeometry(landing)

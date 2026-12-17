@@ -700,6 +700,12 @@ function emitRibbon(
   if (n < 2) return
   const count = closed ? n : n - 1
   const { left: edgeL, right: edgeR, rightVecs } = road.edges
+  // The two Geodesic climbs meet on a level bend before either starts to
+  // rise. Guard the curve all the way to the adjoining road, but leave the
+  // straight approach apron open. The join solver trims both at the crossing.
+  const firstTurn = !closed && guardRails && !openTip
+    ? rightVecs.findIndex(([x, z], i) => i > 0 && x * rightVecs[i - 1][0] + z * rightVecs[i - 1][1] < 1 - 1e-6)
+    : -1
   // A low spot in the centreline can be surrounded by exposed shoulders.
   // Keep each side continuous from its first drop to its last. RouteGuards
   // cuts the actual intersections afterwards, including the landing mouths.
@@ -719,6 +725,7 @@ function emitRibbon(
       first = Math.min(first, i - 1)
       last = i
     }
+    if (last >= 0 && firstTurn >= 0) first = Math.min(first, firstTurn)
     return [first, last]
   }
   const [firstL, lastL] = guardSpan(edgeL, -1)
