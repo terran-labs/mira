@@ -57,8 +57,10 @@
   position: relative;
   min-width: 0;
   padding: 30px 0 0 18px;
+  /* The rules' gradient, faintly tinted by the world's atmosphere (#747); neutral without air. */
+  --pc-divider: color-mix(in srgb, color-mix(in srgb, var(--pc-air, rgb(232 232 232)) 55%, rgb(232 232 232)) 28%, transparent);
   border-left: 1px solid transparent;
-  border-image: linear-gradient(180deg, transparent, var(--rule-line) 20%, var(--rule-line) 80%, transparent) 1;
+  border-image: linear-gradient(180deg, transparent, var(--pc-divider) 20%, var(--pc-divider) 80%, transparent) 1;
 }
 .biome-banner-worlds > header { margin-block: 8px 0; padding-block: 0 5px; }
 .biome-banner-scroll { position: relative; max-height: min(260px, 32dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }

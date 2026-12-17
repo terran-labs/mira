@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BANNER_RETIRE_MS, BANNER_REVEAL_MS, hologramMaskPosition } from '../../src/ui/brand/hologramReveal'
-import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
+import { atmosphereTint, BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
   PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
@@ -38,6 +38,16 @@ function paneSurface(...initialClasses: string[]) {
   }
 }
 
+describe('biome banner atmosphere tint', () => {
+  // Bug it catches: a card for an airless world tinted as if it had air, or a world's tint lost.
+  it('tints worlds with air by their own atmosphere and leaves the airless Moon neutral', () => {
+    const fire = atmosphereTint('volcanic'), alpine = atmosphereTint('alpine')
+    for (const tint of [fire, alpine]) expect(tint).toMatch(/^rgb\(\d{1,3} \d{1,3} \d{1,3}\)$/)
+    expect(fire).not.toBe(alpine)
+    expect(atmosphereTint('moon')).toBeUndefined()
+  })
+})
+
 describe('biome banner directory', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -50,6 +60,7 @@ describe('biome banner directory', () => {
       const scroller = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
       const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
         element: { hidden: false }, recipe: 'alpine', rows: [], emptyUntil: 0, emptyHint, scroller,
+        options: { name: (room: RankedPublicRoom) => room.room },
         landscapeRail: { matches: false }, availableUntil: new Map(), controls: new Map(),
         visibleRooms: new Set(),
         list: { insertBefore: vi.fn() }, worldsTitle: {}, more: { setAttribute: vi.fn() }, status: {},

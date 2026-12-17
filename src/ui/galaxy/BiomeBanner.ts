@@ -1,5 +1,6 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
+import { lobbyLook } from '../../world/lobbyLook'
 import { planetCardById } from '../../world/planetFacts'
 import { BANNER_RETIRE_MS, BANNER_REVEAL_EASE, BANNER_REVEAL_MS, bannerHologramImages, hologramMaskPosition } from '../brand/hologramReveal'
 import { CARD_CLOSE } from '../cardClose'
@@ -42,6 +43,13 @@ function applyBannerMask(pane: HTMLElement): boolean {
 }
 
 /** The non-modal world picker. Shell owns the selected biome and both entry actions. */
+/** A world's atmosphere colour for its card, as CSS, or undefined for an airless world. */
+export function atmosphereTint(recipe: string): string | undefined {
+  const look = lobbyLook(recipe)
+  if (!(look.airDepth > 0)) return undefined
+  return `rgb(${look.air.map(c => Math.round(Math.min(1, Math.max(0, c)) * 255)).join(' ')})`
+}
+
 export class BiomeBanner {
   readonly element = document.createElement('aside')
   private readonly title: HTMLElement
@@ -222,6 +230,11 @@ export class BiomeBanner {
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
     }
+    // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the title glyph and
+    // the divider, nothing else (#747). An airless world has none and both stay neutral.
+    const air = atmosphereTint(recipe)
+    if (air) this.element.style.setProperty('--pc-air', air)
+    else this.element.style.removeProperty('--pc-air')
     this.facts.replaceChildren()
     for (const fact of card?.facts ?? []) {
       const item = document.createElement('div')
