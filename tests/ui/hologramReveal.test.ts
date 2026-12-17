@@ -77,17 +77,22 @@ describe('shared logo and biome banner reveal', () => {
   })
 
   // A fresh copy of the module per test (its band cache is module state), with canvases, blob URLs and
-  // image decoding stubbed; `run` plays the queued idle slices and settles the encodes.
+  // image decoding stubbed; `run` plays the queued idle slices and settles the encodes. The rig's band
+  // is RIG_UNIT pixels per logo height instead of the real 96: the same frames, shape, scheduler, cancel,
+  // encode and decode paths at a small fraction of the pixel work. Only this fresh module copy changes;
+  // the real defaults (checked full size above) stand. Its clock steps per read, so the rows a slice
+  // does depend on the code, not on this machine's speed.
+  const RIG_UNIT = 4
   async function bandRig(decode: (src: string) => Promise<void> = () => Promise.resolve(), deadline?: () => IdleDeadline) {
     vi.resetModules()
     const canvases: { width: number; height: number }[] = []
     const revoke = vi.fn()
-    let urls = 0
+    let urls = 0, puts = 0, now = 0
     vi.stubGlobal('CSS', { supports: () => true, registerProperty: () => {} })
     vi.stubGlobal('document', {
       createElement: () => {
         const canvas = { width: 0, height: 0, toBlob: (done: (blob: Blob) => void) => done(new Blob(['png'])),
-          getContext: () => ({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: () => {} }) }
+          getContext: () => ({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: () => { puts++ } }) }
         canvases.push(canvas)
         return canvas
       },
@@ -97,10 +102,12 @@ describe('shared logo and biome banner reveal', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revoke)
     vi.stubGlobal('Image', class { src = ''; decode() { return decode(this.src) } })
     const m = await import('../../src/ui/brand/hologramReveal')
+    Object.assign(m.BANNER_BAND, { pixelsPerUnit: RIG_UNIT })
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.25))
     const queue: (() => void)[] = []
-    let peak = 0, slices = 0
+    let peak = 0
     const live = () => canvases.filter(c => c.height > 0).length / 2
-    const schedule = (work: (deadline?: IdleDeadline) => void) => { slices++; queue.push(() => work(deadline?.())) }
+    const schedule = (work: (deadline?: IdleDeadline) => void) => { queue.push(() => work(deadline?.())) }
     const prepare = (ratio: number) => { m.prepareBannerHologram(ratio, schedule); peak = Math.max(peak, live()) }
     const step = () => { queue.shift()?.(); peak = Math.max(peak, live()) }
     const run = async () => {
@@ -110,36 +117,35 @@ describe('shared logo and biome banner reveal', () => {
         if (!queue.length) return
       }
     }
-    return { m, prepare, step, run, live, peak: () => peak, pairs: () => canvases.length / 2, revoke, slices: () => slices }
+    // Frames written so far: each finished frame of rows is put once on the matte and once on the light.
+    return { m, prepare, step, run, live, peak: () => peak, pairs: () => canvases.length / 2, revoke, framesDone: () => puts / 2 }
   }
 
   // Bug caught (#747): with the lobby animating every frame no idle period comes, so each slice ran from
   // its timeout with timeRemaining() 0 and did one row: a band took minutes and every card kept the still
-  // reveal. A timed-out slice spends the same wall-clock budget as one with no deadline; a real idle
-  // period that runs short still stops early. The clock steps per read, so nothing waits.
-  it('lets a timed-out idle slice spend its time budget while a short idle period still stops early', async () => {
-    const slicesFor = async (deadline?: () => IdleDeadline) => {
-      let now = 0
-      vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.25))
-      const rig = await bandRig(undefined, deadline)
-      rig.prepare(4)
-      await rig.run()
-      expect(rig.m.bannerHologramBand(4)?.ratio).toBe(4)
-      vi.restoreAllMocks()
-      return rig.slices()
-    }
+  // reveal. A slice run from its timeout now spends its time budget: whole frames of rows, yet not the
+  // whole band. A real idle period that runs short still stops after a row.
+  it('lets a timed-out idle slice make real progress while a short idle period still yields each row', async () => {
     try {
-      const rows = BANNER_BAND.frames * BANNER_BAND.pixelsPerUnit
-      const free = await slicesFor()
-      const timedOut = await slicesFor(() => ({ didTimeout: true, timeRemaining: () => 0 }))
-      const shortIdle = await slicesFor(() => ({ didTimeout: false, timeRemaining: () => 0.5 }))
-      // Bounded and yielding: the same slices as the wall-clock budget alone, many of them, not one.
-      expect(timedOut).toBe(free)
-      expect(timedOut).toBeGreaterThan(1)
-      // Useful progress: far fewer slices than rows (it did one row per slice before).
-      expect(timedOut).toBeLessThan(rows / 2)
-      // A real idle period that runs short still yields after a row.
-      expect(shortIdle).toBeGreaterThanOrEqual(rows)
+      const timedOut = await bandRig(undefined, () => ({ didTimeout: true, timeRemaining: () => 0 }))
+      const { frames, pixelsPerUnit } = timedOut.m.BANNER_BAND
+      timedOut.prepare(4)
+      timedOut.step()
+      expect(timedOut.framesDone()).toBeGreaterThanOrEqual(1)      // more than one row (it was one before)
+      expect(timedOut.framesDone()).toBeLessThan(frames)            // bounded: it yielded
+      expect(timedOut.m.bannerHologramBand(4)).toBeUndefined()
+      await timedOut.run()
+      expect(timedOut.m.bannerHologramBand(4)?.ratio).toBe(4)
+      // A clean rig for the second case: fresh module, globals and spies (bandRig makes them again).
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+
+      const shortIdle = await bandRig(undefined, () => ({ didTimeout: false, timeRemaining: () => 0.5 }))
+      shortIdle.prepare(4)
+      for (let i = 1; i < pixelsPerUnit; i++) shortIdle.step()
+      expect(shortIdle.framesDone()).toBe(0)                         // a row per slice: no frame yet
+      await shortIdle.run()
+      expect(shortIdle.m.bannerHologramBand(4)?.ratio).toBe(4)
     } finally {
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
