@@ -2570,8 +2570,20 @@ const RETURN_MS = RETURN_VIEW_SECONDS * 1000
 const MARK_STAR = 0.05
 /** Milliseconds frameName takes to bring the name into view behind a lobby sheet. */
 const FRAME_MS = 900
-/** Milliseconds a frame may spend on the selected view's heading choice (stepFollowSearch). */
+/**
+ * Milliseconds a frame may spend on the selected view's heading choice (stepFollowSearch): the same
+ * share of each frame's time at any frame rate, within these bounds, so a slow phone finishes the
+ * choice in about the same seconds as a fast one rather than one 3 ms slice per long frame.
+ */
 const FOLLOW_SEARCH_MS = 3
+const FOLLOW_SEARCH_MAX_MS = 16
+const FOLLOW_SEARCH_SHARE = 0.18
+/**
+ * How far the framing may sit from its goal, or move from where a heading search began, before the
+ * search waits or starts again (frame units, compression, and the card top as a share of the height).
+ * The goal is what the search scores; a framing still easing onto it by less than this draws the same.
+ */
+const FOLLOW_FIT_TOLERANCE = 0.004
 const smootherstep = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (t * 6 - 15) + 10) }
 const rgb = (hex: number): [number, number, number] => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]
 type Vec = [number, number, number]
@@ -2750,6 +2762,8 @@ export class Galaxy {
   private followAnchor: number | null = null
   private followSearch: Generator<undefined, FollowChoice> | null = null
   private followChoice: FollowChoice | null = null
+  /** The framing, compression and card top a heading search in progress is scoring. */
+  private followFit: { framing: Readonly<Vec>; compression: number; cardTop: number | undefined } | null = null
   private swingPitch: SwingAxis = { aim: REST.pitch, aimSpeed: 0, view: REST.pitch, viewSpeed: 0 }
   /** When the view was last handled (a pointer, key, wheel or stick, or a world chosen or left), on the frame clock. */
   private handled = performance.now()
@@ -2936,7 +2950,7 @@ export class Galaxy {
     this.pendingEase = undefined
     this.handled = performance.now(); this.wake = 2
     if (this.reduced?.matches) { this.applyPose(to); this.target = [0, 0, 0]; this.reach = to.distance; this.markRig.pose = null; return }
-    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach, framing: true }
+    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to: { ...to }, target: [...this.target], reach: this.reach, framing: true }
   }
   /** Apply the current graphics level and host thermal policy to ladder floor, render scale, and crisp pass. */
   syncQuality(): void {
@@ -3762,11 +3776,15 @@ export class Galaxy {
     const framingMoves = !snapBannerFit && !behindVeil && !this.reduced.matches && (Math.abs(this.orbitCompression - compressionGoal) > 0.001 ||
       Math.abs(this.detailsPanShown - detailsPanGoal) > 0.05 ||
       this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001))
+    // How far the framing still is from its goal, for the selected view's heading choice.
+    const framingLag = framingMoves ? Math.max(Math.abs(this.orbitCompression - compressionGoal),
+      Math.abs(this.detailsPanShown - detailsPanGoal) / Math.max(1, this.hostHeight),
+      ...this.framing.map((v, i) => Math.abs(v - frameGoal[i]))) : 0
     const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
     this.detailsPanShown = mix(this.detailsPanShown, detailsPanGoal, frameEase)
-    this.stepFollowSearch(framingMoves)
+    this.stepFollowSearch({ lag: framingLag, framing: frameGoal, compression: compressionGoal }, elapsed)
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
     // The short landscape sky column, or a portrait screen's width (lobby.portraitSqueeze).
     const squeezeWidth = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
@@ -4579,21 +4597,32 @@ export class Galaxy {
   private get swingResting(): boolean { return swingResting(this.swingYaw) && swingResting(this.swingPitch) }
   /** Step the view's spring and coast by the real time since the last frame. */
   private swing(elapsed: number, drift: boolean, restElapsed = elapsed): void {
+    // While a card is open the view turns with the display formation by the orbit clock's own signed
+    // change (#747), in place of the drift, so its framing holds as the worlds circle. Only where the
+    // drift would run (no drag, held clock, opening or reduced motion), and never across a clock jump.
+    // The clock is read every frame, the frames of an ease included: a frame's own time (at most a
+    // quarter second) is never a jump, however long the ease ran.
+    const clockStep = this.orbitClock - (this.followClock ?? this.orbitClock)
+    this.followClock = this.orbitClock
+    const jump = Math.abs(clockStep) >= 1
+    if (jump && this.selectedBiome !== undefined) this.cancelFollowSearch()
+    const following = drift && this.followSelected && this.selectionPose !== undefined && this.selectedBiome !== undefined && this.displayFormation()
+    const followTurn = following && !jump ? -LOBBY_FOLLOW_RATE * clockStep : 0
+    // An ease into or within the selected view turns with the formation as well: both of its ends move
+    // by the same turn, so the view's turn beyond the formation's stays between its two ends throughout.
+    // So does an ease still waiting for the tap's finger to lift (pendingEase), so it does not undo the
+    // turn the view followed while the finger was down.
+    const ease = this.returnTo
+    if (followTurn !== 0 && ease?.framing) { ease.from.yaw += followTurn; ease.to.yaw += followTurn }
+    if (followTurn !== 0 && this.pendingEase) this.pendingEase = { ...this.pendingEase, yaw: this.pendingEase.yaw + followTurn }
     // Returning to the fresh-load view after leaving a world writes the view itself.
     if (this.stepReturn()) return
     // A flight or the settle round a chosen world writes the view itself; adopt() hands it over.
     this.adopt()
     // Left alone, the view drifts very slowly round, aim and view together.
     // (Held still with the orbits while a planet is being read: motionScale.)
-    // While a card is open the view turns with the display formation by the orbit clock's own signed
-    // change (#747), in place of the drift, so its framing holds as the worlds circle. Only where the
-    // drift would run (no drag, held clock, opening or reduced motion), and never across a clock jump.
-    const clockStep = this.orbitClock - (this.followClock ?? this.orbitClock)
-    this.followClock = this.orbitClock
-    if (Math.abs(clockStep) >= 1 && this.selectedBiome !== undefined) this.cancelFollowSearch()
-    if (drift && this.followSelected && this.selectionPose && this.selectedBiome !== undefined && this.displayFormation()) {
-      if (Math.abs(clockStep) < 1) { const turn = -LOBBY_FOLLOW_RATE * clockStep; this.swingYaw.aim += turn; this.swingYaw.view += turn }
-    } else if (drift) { const turn = 0.018 * Math.min(0.1, elapsed) * this.motionScale; this.swingYaw.aim += turn; this.swingYaw.view += turn }
+    if (following) { this.swingYaw.aim += followTurn; this.swingYaw.view += followTurn }
+    else if (drift) { const turn = 0.018 * Math.min(0.1, elapsed) * this.motionScale; this.swingYaw.aim += turn; this.swingYaw.view += turn }
     const dt = Math.min(0.25, elapsed), held = this.drag !== null
     // Left alone on the whole system, the tilt settles to the resting view: aim and view
     // together, as the drift moves them, so the spring stays at rest and nothing fights.
@@ -4709,7 +4738,9 @@ export class Galaxy {
     return !this.options.worlds.some(world => { const id = bodyOf(world).id; return id !== undefined && getMotionStudy(id, 'orbit') !== null })
   }
   /** Manual camera input while a card is open: no heading choice for this selection after it. */
-  private cancelFollowSearch(): void { this.followSearch = null; this.followPending = false }
+  private cancelFollowSearch(): void { this.followSearch = null; this.followFit = null; this.followPending = false }
+  /** The view's turn beyond the formation's since the tap, rad: what the one turn budget has spent. */
+  private get followTurned(): number { return this.followAnchor === null ? 0 : this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock - this.followAnchor }
   /**
    * The selected view's heading (#747): once its card has settled (framing still, the selection's ease
    * done, no drag, a running clock, motion allowed), followHeadingSearch runs a few candidates a frame
@@ -4717,38 +4748,55 @@ export class Galaxy {
    * the chosen turn and tilt, allowing for the formation's turn during the ease. A choice that would
    * hide the selected world stops the view from following.
    */
-  private stepFollowSearch(framingMoves: boolean): void {
+  private stepFollowSearch(fit: { lag: number; framing: Readonly<Vec>; compression: number }, elapsed: number): void {
     if (!this.followPending || !this.selectionPose || this.selectedBiome === undefined) return
     if (!this.displayFormation()) { this.cancelFollowSearch(); return }
     if (this.reduced.matches || this.clockHold || this.drag || this.pointers.size > 0) return
-    // The framing moving again (the card or the screen changed) makes a search in progress stale.
-    if (this.followSearch && framingMoves) this.followSearch = null
+    const landscape = this.options.landscapeSky?.() !== undefined
+    const cardTop = landscape ? undefined : this.options.bannerDrawnTop?.()
+    // The framing moving again (the card or the screen changed) makes a search in progress stale. A
+    // framing that only creeps within the tolerance (an easing pan, a goal that drifts with the worlds)
+    // does not: restarting on every such frame never let a phone's search finish.
+    const scored = this.followSearch ? this.followFit : null
+    const moved = fit.lag > FOLLOW_FIT_TOLERANCE || (scored !== null && (
+      scored.framing.some((v, i) => Math.abs(v - fit.framing[i]) > FOLLOW_FIT_TOLERANCE) ||
+      Math.abs(scored.compression - fit.compression) > FOLLOW_FIT_TOLERANCE ||
+      (scored.cardTop === undefined) !== (cardTop === undefined) ||
+      Math.abs((scored.cardTop ?? 0) - (cardTop ?? 0)) > FOLLOW_FIT_TOLERANCE * this.hostHeight))
+    if (this.followSearch && moved) { this.followSearch = null; this.followFit = null }
     if (!this.followSearch) {
-      if (framingMoves || this.returnTo || this.pendingEase) return
+      if (moved || this.returnTo || this.pendingEase) return
       const index = this.options.worlds.findIndex(world => world.id === this.selectedBiome)
       if (index < 0) { this.followPending = false; return }
-      const landscape = this.options.landscapeSky?.() !== undefined
       // A small steeper tilt only from the default flat one, never over a chosen lobby.select.pitch.
       const atDefault = Math.abs(selectPitch.value - selectPitch.def.default) < 1e-9 && Math.abs(this.pitch - selectPitch.value) < 1e-3
+      // Scored at the framing's goal, the one the frame settles on and draws the lap with.
+      this.followFit = { framing: [...fit.framing], compression: fit.compression, cardTop }
       this.followSearch = followHeadingSearch({
         bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
         pose: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
-        turned: this.followAnchor === null ? 0 : this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock - this.followAnchor,
+        turned: this.followTurned,
         pitchMax: atDefault ? LOBBY_FOLLOW_MAX_PITCH : this.pitch, width: this.hostWidth, height: this.hostHeight,
-        framing: this.framing, compression: this.orbitCompression, squeezeWidth: this.drawnSqueezeWidth, landscape,
-        cardTop: landscape ? undefined : this.options.bannerDrawnTop?.(),
+        framing: fit.framing, compression: fit.compression, squeezeWidth: this.drawnSqueezeWidth, landscape, cardTop,
       })
     }
     const started = performance.now()
-    while (performance.now() - started < FOLLOW_SEARCH_MS) {
+    const budget = Math.min(FOLLOW_SEARCH_MAX_MS, Math.max(FOLLOW_SEARCH_MS, elapsed * 1000 * FOLLOW_SEARCH_SHARE))
+    while (performance.now() - started < budget) {
       const step = this.followSearch.next()
       if (!step.done) continue
-      this.followSearch = null; this.followPending = false
-      const choice = this.followChoice = step.value
+      this.followSearch = null; this.followFit = null
+      const choice = step.value
+      // The budget is spent from the tap: if the view has turned since the search began (a frame that
+      // did not follow), choose again from here rather than exceed it.
+      if (Math.abs(this.followTurned + choice.turn) > selectYawMax.value + 1e-9 && choice.turn !== 0) return
+      this.followPending = false
+      this.followChoice = choice
       this.followSelected = choice.selectedShown
       if (!choice.selectedShown || (choice.turn === 0 && Math.abs(choice.pitch - this.pitch) < 1e-6)) return
-      // The view has been following meanwhile, so the turn applies from where it is now.
-      const to = { yaw: this.yaw + choice.turn - LOBBY_FOLLOW_RATE * this.motionScale * FRAME_MS / 1000, pitch: choice.pitch, distance: this.distance }
+      // The view has been following meanwhile, so the turn applies from where it is now; the ease
+      // turns with the formation on its own (swing), so its end is the chosen turn exactly.
+      const to = { yaw: this.yaw + choice.turn, pitch: choice.pitch, distance: this.distance }
       this.selectionPose = { ...this.selectionPose, pitch: choice.pitch }
       this.easeTo(to)
       return

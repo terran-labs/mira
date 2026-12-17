@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -941,4 +941,117 @@ describe('galaxy layout', () => {
     expect(result.value.pitch).toBe(0.16)
   })
 
+
+  // #747: the heading choice driven frame by frame through the tap, the selection's ease, the search and
+  // the chosen turn's ease, on the ordinary clock (the browser check on 17 December 2026: on a phone the
+  // choice was cancelled with no input, or still pending at 6 s, and on desktop the turn beyond the
+  // formation's reached 0.3557 against 0.35). The frame's own state is set as the live frame has it.
+  const followRig = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }) => {
+    const worlds = lobbyOrbitPlanets().map(recipe => ({ id: recipe.id }))
+    const pose = { yaw: c.yaw, pitch: 0.16, distance: 16.263 }
+    const g: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
+      options: { worlds, bannerDrawnTop: () => c.cardTop }, hostWidth: c.w, hostHeight: c.h, framing: [...c.framing], orbitCompression: c.compression,
+      drawnSqueezeWidth: c.w < c.h ? c.w : undefined, reduced: { matches: false }, chosen: -1, drag: null, pointers: new Set([1]), backdrop: 1,
+      opening: null, flight: undefined, clockHold: false, present: { now: 0 }, target: [0, 0, 0], reach: pose.distance, markRig: { pose: null },
+      returnTo: null, motionScale: 1, orbitClock: c.clock, followClock: c.clock, yaw: pose.yaw, pitch: pose.pitch, distance: pose.distance,
+      swingYaw: { aim: pose.yaw, aimSpeed: 0, view: pose.yaw, viewSpeed: 0 }, swingPitch: { aim: pose.pitch, aimSpeed: 0, view: pose.pitch, viewSpeed: 0 },
+      shown: { yaw: pose.yaw, pitch: pose.pitch }, restSpeed: { pitch: 0, zoom: 0 }, handled: performance.now(), freshPose: () => ({ ...pose }),
+    })
+    // The tap: selectBiome, then frameSelection's flat pose (the heading kept) eased to once the finger lifts.
+    g.selectBiome(c.id)
+    Object.assign(g, { followPending: true, selectionPose: { ...pose }, pendingEase: { ...pose } })
+    const anchor = g['followAnchor'] as number
+    // What the heading choice reads as already spent, the last time it read it (when it commits a choice).
+    const readSpent = Object.getOwnPropertyDescriptor(Galaxy.prototype, 'followTurned')!.get!
+    let lastSpent = 0
+    Object.defineProperty(g, 'followTurned', { get() { return (lastSpent = readSpent.call(this)) } })
+    const beyond = () => g['yaw'] + LOBBY_FOLLOW_RATE * g['orbitClock'] - anchor
+    const fit = { lag: 0, framing: c.framing, compression: c.compression }
+    const frame = (ms: number, f = fit) => {
+      g['present'].now += ms
+      if (!g['clockHold']) g['orbitClock'] += Math.min(0.25, ms / 1000) * g['motionScale']
+      g['swing'](ms / 1000, !g['drag'] && !g['reduced'].matches && !g['clockHold'])
+      g['stepFollowSearch'](f, ms / 1000)
+    }
+    return { g, beyond, frame, fit, spent: () => lastSpent }
+  }
+  const tropicTap = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
+  const alpineTap = { w: 1706, h: 988, id: 'alpine', framing: [0.5, 0.5, 1] as const, compression: 1, cardTop: 611, yaw: 0.25, clock: 1_797_444_000 }
+
+  it.each([
+    ['phone Tropic at 60 fps', tropicTap, 1000 / 60], ['phone Tropic at 8 fps', tropicTap, 125],
+    ['desktop Alpine at 60 fps', alpineTap, 1000 / 60], ['desktop Alpine at 7 fps', alpineTap, 150],
+  ])('finishes the heading choice through the eases on the ordinary clock, within one turn budget: %s', (_, c, ms) => {
+    const { g, beyond, frame, spent } = followRig(c)
+    const yawMax = 0.35
+    let most = 0, t = 0
+    for (let i = 0; i < 3; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+    g['pointers'].clear()
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) {
+      // The turn already spent when the (last) search begins, which it counts against the budget; a
+      // following frame keeps it, and a slow frame may begin and finish the search at once.
+      frame(ms); t += ms; most = Math.max(most, Math.abs(beyond()))
+    }
+    // No input was given: the choice is made, never cancelled by the eases' own time.
+    expect(g['followPending'], 'still pending').toBe(false)
+    const choice = g['followChoice'] as { turn: number } | null
+    expect(choice, 'cancelled without input').not.toBeNull()
+    // The turn beyond the formation's, from the tap, never passes the registry's limit, its eases included,
+    // and once the chosen turn lands the view holds it while the worlds circle.
+    // The chosen turn lands on top of what the budget had spent when the choice was made, within
+    // rounding of the epoch-sized display clock (about 1e-8 rad a frame).
+    const landed = beyond()
+    expect(Math.abs(landed - (spent() + choice!.turn))).toBeLessThan(1e-5)
+    for (let i = 0; i < 4000 / ms; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+    expect(most).toBeLessThanOrEqual(yawMax + 1e-6)
+    expect(Math.abs(beyond() - landed)).toBeLessThan(1e-5)
+  })
+
+  it('lets the heading choice finish while the frame fit only creeps, and starts again when it really moves', () => {
+    const { g, frame, fit } = followRig(tropicTap)
+    g['pointers'].clear()
+    // A goal that drifts slowly with the worlds and an easing lag that comes and goes, all under a pixel.
+    let t = 0
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) {
+      t += 1000 / 60
+      frame(1000 / 60, { ...fit, lag: Math.round(t / 50) % 2 ? 0.003 : 0, framing: [0.5, 0.7774 + 0.0001 * t / 1000, 1] })
+    }
+    expect(g['followPending']).toBe(false)
+    expect(g['followChoice']).not.toBeNull()
+    // A card that changes size moves the fit for real: a search in progress is dropped and begun again.
+    const { g: h, frame: step } = followRig(tropicTap)
+    h['pointers'].clear()
+    for (let i = 0; i < 80 && !h['followSearch']; i++) step(1000 / 60)
+    expect(h['followSearch']).not.toBeNull()
+    step(1000 / 60, { ...fit, lag: 0.05, framing: [0.5, 0.72, 1] })
+    expect(h['followSearch']).toBeNull()
+    expect(h['followPending']).toBe(true)
+  })
+
+  it('still cancels the heading choice on a clock jump and manual input, and leaves reduced motion alone', () => {
+    // A jump of the orbit clock (a held clock let go, a long hidden tab) inside one frame.
+    const jumped = followRig(tropicTap)
+    jumped.g['pointers'].clear()
+    for (let i = 0; i < 70; i++) jumped.frame(1000 / 60)
+    expect(jumped.g['followPending'], 'the choice is still under way').toBe(true)
+    jumped.g['orbitClock'] += 30
+    for (let i = 0; i < 600; i++) jumped.frame(1000 / 60)
+    expect(jumped.g['followPending']).toBe(false)
+    expect(jumped.g['followChoice']).toBeNull()
+    // The player's own control: no choice after it, however long the card stays open.
+    const manual = followRig(tropicTap)
+    manual.g['pointers'].clear()
+    for (let i = 0; i < 60; i++) manual.frame(1000 / 60)
+    manual.g['cancelFollowSearch']()
+    for (let i = 0; i < 600; i++) manual.frame(1000 / 60)
+    expect(manual.g['followPending']).toBe(false)
+    expect(manual.g['followChoice']).toBeNull()
+    // Reduced motion: no search and no turn of its own.
+    const still = followRig(tropicTap)
+    Object.assign(still.g, { reduced: { matches: true } })
+    still.g['pointers'].clear()
+    for (let i = 0; i < 300; i++) still.frame(1000 / 60)
+    expect(still.g['followSearch']).toBeNull()
+    expect(still.g['followChoice']).toBeNull()
+  })
 })
