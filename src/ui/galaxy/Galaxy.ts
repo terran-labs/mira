@@ -311,6 +311,9 @@ export function squeezeLobbyPlaces(places: readonly OrbitPlace[], view: ReturnTy
   })
 }
 
+/** Room below a globe for its name and kind (two caption lines) when placing the open card. */
+const SCENE_LABEL_ROOM = 36
+
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
 const ZERO_VEC4 = new Float32Array(4)
@@ -1288,17 +1291,26 @@ export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: Ove
  * by a nearer globe, or crowded by another globe or the sun. Judged once, at selection.
  */
 export function selectedWorldPose(places: readonly OrbitPlace[], index: number, pose: OverviewPose, yawMax: number,
-  viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame'>): OverviewPose {
+  viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame' | 'landscape' | 'squeeze'>): OverviewPose {
+  // Judged as drawn: the short landscape view, and a portrait screen's width squeeze.
   const clearanceAt = (yaw: number) => {
-    const view = poseView({ yaw, pitch: pose.pitch, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
+    const at = { yaw, pitch: pose.pitch, reach: pose.distance, target: [0, 0, 0] as Vec }
+    const view = viewport.landscape ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
     const { project, sun } = overviewProjection(view, viewport)
-    const discs = places.map(place => project(place.position, place.radius))
+    const centres = viewport.squeeze ? squeezeLobbyPlaces(places, view, lobbyWidthSqueeze(places, view, viewport.width, viewport.height, viewport.frame))
+      : places.map(place => place.position)
+    const discs = places.map((place, k) => project(centres[k], place.radius))
     const own = discs[index]
     if (!own?.visible) return -Infinity
     let clearance = Math.hypot(own.x - sun.x, own.y - sun.y) - own.radius - sun.radius
     for (const [k, disc] of discs.entries()) {
-      if (k === index || !disc.visible || places[k].parent === index || places[index].parent === k) continue
-      clearance = Math.min(clearance, Math.hypot(own.x - disc.x, own.y - disc.y) - own.radius - disc.radius)
+      if (k === index || !disc.visible) continue
+      // A moon and its planet always sit close: only one actually covering the selected globe
+      // (nearer, overlapping) blocks it. Any other globe blocks by crowding it too.
+      const pair = places[k].parent === index || places[index].parent === k
+      if (pair && disc.depth >= own.depth) continue
+      const gap = Math.hypot(own.x - disc.x, own.y - disc.y) - own.radius - disc.radius
+      clearance = Math.min(clearance, pair ? gap + Math.max(8, own.radius * 0.5) : gap)
     }
     return clearance - Math.max(8, own.radius * 0.5)
   }
@@ -4428,7 +4440,8 @@ export class Galaxy {
     this.wake = 2
     // Frame the selected world once, at selection (no per-frame correction), and go back on close.
     if (id !== undefined) this.frameSelection()
-    else if (previous !== undefined && this.selectionPose) {
+    else if (previous !== undefined && (this.selectionPose || this.pendingEase)) {
+      this.pendingEase = undefined
       this.selectionPose = undefined
       this.easeTo({ ...this.freshPose(), yaw: this.yaw })
     } else this.selectionPose = undefined
@@ -4451,11 +4464,12 @@ export class Galaxy {
     const home = arrivalPose(this.options.worlds.map(bodyOf), width, height)
     const distance = home.distance * this.overviewZoomScale * selectZoom.value
     const places = orbitLayout(this.options.worlds.map(bodyOf), this.orbitClock, false, 'lobby-display')
+    const landscape = this.options.landscapeSky?.() !== undefined
     this.selectionPose = selectedWorldPose(places, index, { yaw: this.yaw, pitch: selectPitch.value, distance }, selectYawMax.value,
-      { width, height, frame: this.framing })
+      { width, height, frame: this.framing, landscape, squeeze: !landscape && width < height && portraitSqueeze.value > 0 })
     // Tell the host where the scene will end in the view being eased to, so the card is placed
     // once, before it shows, rather than moving when the ease lands.
-    this.reportSceneBottom(this.selectionPose, places)
+    this.reportSceneBottom(this.selectionPose)
     this.easeTo(this.selectionPose)
   }
   /**
@@ -4463,12 +4477,21 @@ export class Galaxy {
    * to the host for the open card. From the chosen pose, never the live view, so a drag or a
    * planet's motion does not move the card; again only when the screen or its frame changes.
    */
-  private reportSceneBottom(pose: OverviewPose, places = orbitLayout(this.options.worlds.map(bodyOf), this.orbitClock, false, 'lobby-display')): void {
+  private reportSceneBottom(pose: OverviewPose): void {
     const width = this.hostWidth, height = this.hostHeight
-    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
-    const { sun } = overviewProjection(view, { width, height, frame: this.framing })
-    const [, below] = lobbyOrbitExtent(places, view, Math.min(width, height) / 2)
-    this.sceneBottom = sun.y + below * this.framing[2] * this.orbitCompression
+    const at = { ...pose, reach: pose.distance, target: [0, 0, 0] as Vec }
+    const view = this.options.landscapeSky?.() !== undefined ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
+    const { project, sun } = overviewProjection(view, { width, height, frame: this.framing })
+    // The lowest any globe actually reaches over a whole lap in this view (sampled from one set of
+    // display paths), plus room for its name below it: static for the pose, so the card never
+    // follows a planet and no planet later runs into it. The orbits' silhouette overstated this.
+    const paths = orbitalPaths(this.options.worlds.map(bodyOf), false, 'lobby-display')
+    let lowest = sun.y + sun.radius
+    for (let k = 0; k < 24; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / 24)) {
+      const disc = project(place.position, place.radius)
+      if (disc.visible) lowest = Math.max(lowest, sun.y + (disc.y - sun.y) * this.orbitCompression + disc.radius + SCENE_LABEL_ROOM)
+    }
+    this.sceneBottom = lowest
     this.sceneBottomKey = [width, height, ...this.framing, this.orbitCompression].map(v => v.toFixed(3)).join()
     this.options.onSceneBottom?.(this.sceneBottom)
   }
