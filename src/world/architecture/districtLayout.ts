@@ -18,11 +18,11 @@ const SHAPES: Record<DistrictStyle, DistrictShape> = {
   'arrival-court': { form: 'crescent', reach: 38, spread: 31, lift: 6, satellites: [1] },
   'mire-spire-atrium': { form: 'fold', reach: 48, spread: 29, lift: 6.0, satellites: [-1] },
   'geodesic-overpass': { form: 'oval', reach: 46, spread: 37, lift: 9, satellites: [-1, 1] },
-  'spiral-skydeck': { form: 'fold', reach: 55, spread: 38, lift: 10, satellites: [1] },
-  'pavilion-hangar': { form: 'crescent', reach: 42, spread: 35, lift: 7, satellites: [-1] },
+  'spiral-skydeck': { form: 'fold', reach: 58, spread: 31, lift: 7.0, satellites: [1] },
+  'pavilion-hangar': { form: 'crescent', reach: 42, spread: 35, lift: 6.3, satellites: [-1] },
   'celestial-onion-citadel': { form: 'oval', reach: 44, spread: 49, lift: 8, satellites: [1] },
   'oasis-colonnade-bridge': { form: 'crescent', reach: 57, spread: 24, lift: 5, satellites: [-1, 1] },
-  'star-pavilion-biosphere': { form: 'fold', reach: 49, spread: 35, lift: 7, satellites: [1] },
+  'star-pavilion-biosphere': { form: 'fold', reach: 53, spread: 28, lift: 6.2, satellites: [1] },
 }
 
 const HALF_WIDTH = 5.8
@@ -308,7 +308,7 @@ export function withSpaceBaseDistrict(
   addEntry(outerLocal.u, outerLocal.v, outer, 1)
 
   for (const { u, v, angle, radius } of satelliteSites) {
-    // Folded roads cross at these bearings. Take the spur near the outer turnaround instead.
+    // Folded roads branch at the outer turnaround, clear of the crossing.
     const junction = folded ? outer : routeAt(angle)
     const satellite = at(u, junction[1], v)
     if (!folded) addStation(junction, STATION_RADIUS, 5, angle)
@@ -327,4 +327,22 @@ export function withSpaceBaseDistrict(
     footprintRadius: Math.ceil(boundary),
     primitives: [...plan.primitives, ...district],
   }
+}
+
+/** Reject slopes that would push the district beyond the land reserved for this design. */
+export function fitSpaceBaseDistrict(
+  core: SpaceBasePlan,
+  style: DistrictStyle,
+  terrainY: (x: number, z: number) => number,
+): SpaceBasePlan | null {
+  const nominal = withSpaceBaseDistrict(core, style)
+  const fitted = withSpaceBaseDistrict(core, style, terrainY)
+  if (fitted.footprintRadius > nominal.footprintRadius + 55) return null
+  const groundRuns = (plan: SpaceBasePlan) => plan.primitives.slice(core.primitives.length).flatMap(p => {
+    if (p.kind !== 'ramp' || !('groundEntry' in p) || !p.groundEntry) return []
+    const from = p.points[0], to = p.points[p.points.length - 1]
+    return Math.hypot(to[0] - from[0], to[2] - from[2])
+  })
+  const nominalRuns = groundRuns(nominal)
+  return groundRuns(fitted).every((run, i) => run <= nominalRuns[i] * 1.6) ? fitted : null
 }
