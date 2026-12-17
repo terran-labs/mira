@@ -23,12 +23,18 @@ const FRAMING_CONTROLS = [
   { id: 'lobby.select.zoom', label: 'Distance' },
   { id: 'lobby.select.yawMax', label: 'Turn to clear (rad)' },
   { id: 'lobby.logo.planeFadeTop', label: 'Name solid above (°)' },
+  // Stored as the sine of the tilt (its registry unit, kept for saved settings); shown and edited in degrees.
+  { id: 'lobby.logo.planeFade', label: 'Name gone below plane (°)', degrees: true },
 ] as const
+const toDegrees = (sine: number) => Math.asin(Math.max(-1, Math.min(1, sine))) * 180 / Math.PI
+const toSine = (degrees: number) => Math.sin(degrees * Math.PI / 180)
 /** Starting points for the owner's flat hand-framed Tropic view (#747, 16 December 2026). */
 const FRAMING_PRESETS: Record<string, Record<string, number>> = {
-  'Owner target': { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.14, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.35, 'lobby.logo.planeFadeTop': 4 },
-  Gentle: { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.22, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.25, 'lobby.logo.planeFadeTop': 6 },
-  Before: { 'lobby.select.framing': 0, 'lobby.logo.planeFadeTop': 19 },
+  // Each preset sets both dissolve edges, so none inherits the last one's lower edge.
+  'Owner target': { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.14, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.35, 'lobby.logo.planeFadeTop': 7, 'lobby.logo.planeFade': 0.05 },
+  Gentle: { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.22, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.25, 'lobby.logo.planeFadeTop': 6, 'lobby.logo.planeFade': 0.05 },
+  // Before ended the dissolve 1.4 degrees above the plane; the nearest the control reaches is its least span under it.
+  Before: { 'lobby.select.framing': 0, 'lobby.logo.planeFadeTop': 19, 'lobby.logo.planeFade': 0.01 },
 }
 
 /** True while every selected-world control holds its shipped default (Reset has nothing of these to restore). */
@@ -218,13 +224,19 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
 
   const framingButtons = [...area.querySelectorAll<HTMLButtonElement>('[data-framing]')].filter(button => button.dataset?.framing)
   const framingRows = [...area.querySelectorAll<HTMLElement>('[data-param]')].filter(row => row.dataset?.param)
+  const degreeRows = new Set(framingRows.filter(row => FRAMING_CONTROLS.some(c => c.id === row.dataset.param && 'degrees' in c)))
   const syncFraming = () => {
     for (const row of framingRows) {
       const p = params.get(row.dataset.param!)
       if (!p) continue
       const input = row.querySelector('input')!, out = row.querySelector('output')!
-      input.min = String(p.def.min); input.max = String(p.def.max); input.step = String(p.def.step)
-      input.value = String(p.value); out.value = String(p.value)
+      if (degreeRows.has(row)) {
+        input.min = toDegrees(p.def.min).toFixed(1); input.max = toDegrees(p.def.max).toFixed(1); input.step = '0.1'
+        input.value = toDegrees(p.value).toFixed(1); out.value = `${toDegrees(p.value).toFixed(1)}°`
+      } else {
+        input.min = String(p.def.min); input.max = String(p.def.max); input.step = String(p.def.step)
+        input.value = String(p.value); out.value = String(p.value)
+      }
     }
     for (const button of framingButtons) {
       const preset = FRAMING_PRESETS[button.dataset.framing!]
@@ -234,7 +246,8 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   }
   for (const row of framingRows) {
     row.querySelector('input')!.addEventListener('input', event => {
-      params.set(row.dataset.param!, (event.target as HTMLInputElement).valueAsNumber); syncFraming()
+      const value = (event.target as HTMLInputElement).valueAsNumber
+      params.set(row.dataset.param!, degreeRows.has(row) ? toSine(value) : value); syncFraming()
     }, { signal })
   }
   for (const button of framingButtons) button.addEventListener('click', () => {

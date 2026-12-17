@@ -9,6 +9,7 @@ import {
 } from '../../src/ui/brand/wordmarkScene'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
+import { selectPitch } from '../../src/ui/galaxy/cameraRest'
 
 describe('wordmark in space', () => {
   // Bugs caught: the name pinned at a hard edge and snapping across when a turn reverses (the
@@ -246,12 +247,17 @@ describe('wordmark in space', () => {
     try {
       const bounds = () => {
         const top = logoPlaneFadeTop.value
-        const clear = deg(Math.asin(Math.min(logoPlaneFade.value, Math.sin(top * Math.PI / 180) / 2)))
+        const clear = -deg(Math.asin(logoPlaneFade.value))
         return { top, clear }
       }
       const { top, clear } = bounds()
-      // Fully solid above the bound, including a flat framed view a little above it.
-      for (const pitch of [top + 0.5, top + 3, 20]) expect(atPitch(pitch), `${pitch} degrees`).toBe(1)
+      // Fully solid above the bound, including a flat framed view a little above it and the selected
+      // world's view (#747: the owner's flat framed Tropic view keeps the whole name).
+      for (const pitch of [top + 0.5, top + 3, 20, deg(selectPitch.value)]) expect(atPitch(pitch), `${pitch} degrees`).toBe(1)
+      // It dissolves through the plane, not above it (#747: slowly as the view approaches and crosses it).
+      expect(clear).toBeLessThan(0)
+      expect(atPitch(0)).toBeGreaterThan(0)
+      expect(atPitch(0)).toBeLessThan(1)
       // Gradual between: strictly decreasing, never 0 or 1 inside the band.
       const between = [0.8, 0.6, 0.4, 0.2].map(k => clear + (top - clear) * k)
       const stages = between.map(atPitch)
@@ -260,17 +266,17 @@ describe('wordmark in space', () => {
         expect(w, `${between[i]} degrees`).toBeLessThan(1)
         if (i > 0) expect(w).toBeLessThan(stages[i - 1])
       }
-      // Clear at and below the lower edge, on both sides of the plane.
-      for (const pitch of [clear * 0.5, 0, -3.65]) expect(atPitch(pitch), `${pitch} degrees`).toBe(0)
+      // Clear at and below the lower edge, and never back further down (no reappearance under the plane).
+      for (let pitch = clear; pitch >= -40; pitch -= 0.5) expect(atPitch(pitch), `${pitch} degrees`).toBe(0)
       // Reversible: the same tilt gives the same dissolve going up as coming down.
-      const path = [top + 3, ...between, clear * 0.5, -3.65]
+      const path = [top + 3, ...between, clear, clear - 3]
       expect(path.slice().reverse().map(atPitch)).toEqual(path.map(atPitch).reverse())
       // Finite, bounded and never increasing on the way down at the extremes of both controls.
       for (const t of [logoPlaneFadeTop.def.min, logoPlaneFadeTop.def.max]) for (const f of [logoPlaneFade.def.min, logoPlaneFade.def.max]) {
         params.set('lobby.logo.planeFadeTop', t); params.set('lobby.logo.planeFade', f)
         const b = bounds()
         expect(b.clear).toBeLessThan(b.top)
-        const descent = Array.from({ length: 25 }, (_, i) => b.top + 2 - (b.top + 6) * i / 24).map(atPitch)
+        const descent = Array.from({ length: 25 }, (_, i) => b.top + 2 - (b.top - b.clear + 4) * i / 24).map(atPitch)
         for (const [i, w] of descent.entries()) {
           expect(Number.isFinite(w), `top ${t} fade ${f}`).toBe(true)
           expect(w).toBeGreaterThanOrEqual(0); expect(w).toBeLessThanOrEqual(1)
