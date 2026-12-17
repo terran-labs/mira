@@ -67,6 +67,30 @@ export function plate(outline: readonly [number, number][], surface: (x: number,
   return g
 }
 
+/** Front-only cap or band. Rings run outside in with no hidden back faces. */
+export function frontPatch(center: readonly [number, number], rings: readonly (readonly [number, number, number])[],
+  surface: (x: number, y: number) => number, sides: number, phase = 0): T.BufferGeometry {
+  const positions: number[] = [], indices: number[] = []
+  for (const [i, [rx, ry, lift]] of rings.entries()) {
+    for (let j = 0; j < sides; j++) {
+      const angle = phase + j * 2 * Math.PI / sides
+      const x = center[0] + rx * Math.cos(angle), y = center[1] + ry * Math.sin(angle)
+      positions.push(x, y, surface(x, y) - lift)
+      if (!i) continue
+      const outer = (i - 1) * sides
+      const next = (j + 1) % sides
+      indices.push(outer + j, outer + sides + j, outer + next)
+      if (rx > 0) indices.push(outer + next, outer + sides + j, outer + sides + next)
+    }
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
 /** Z of the front of an elliptical loft, used to seat raised armor and the smile. */
 export function frontOf(sections: readonly Section[], x: number, y: number): number {
   const upper = sections.findIndex(section => section[0] >= y)
