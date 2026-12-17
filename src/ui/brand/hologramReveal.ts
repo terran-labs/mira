@@ -129,11 +129,12 @@ export const BANNER_HOLOGRAM_MS = 800
  * original wipe, a logo height tall and two logo heights wide, centred on the frontier. Grain, scan,
  * seam and sparks keep the logo's size on screen because the band is drawn at the logo's height in
  * CSS pixels (`unit`); it tiles across the card, the noise wrapping at the tile so the seams never show.
- * One frame per 60 Hz display frame of the 0.8 s reveal, each with its own clock, ease and frontier.
+ * 36 frames over the 0.8 s reveal (45 a second), each with its own clock, ease and frontier. Three logo
+ * heights per tile keeps its repeat from reading as a pattern; two did (a regular bright zig-zag).
  * Above the band the card is shown, below it hidden (biome-banner.css composites the three).
  */
 const SLICE_MS = 6
-export const BANNER_BAND = { frames: 48, pixelsPerUnit: 96, tileUnits: 2, clockStart: 7.3 } as const
+export const BANNER_BAND = { frames: 36, pixelsPerUnit: 96, tileUnits: 3, clockStart: 7.3 } as const
 export interface BannerHologramBand { mask: string; light: string; frames: number; tileUnits: number; ratio: number }
 /** Where the frontier sits on a card `height` px tall with the logo `unit` px tall, `wipe` 0 to 1, px from its top. */
 export function bannerBandFront(wipe: number, height: number, unit: number): number {
@@ -193,14 +194,16 @@ const HOLO_CYAN = [0.56 + (1 - 0.56) * 0.28, 0.90 + (0.94 - 0.90) * 0.28, 1 + (0
 
 /** Card height over logo height, the one shape a band depends on (how fast the frontier crosses the grain). */
 const ratioKey = (ratio: number) => Math.max(2, Math.min(8, Math.round(Number.isFinite(ratio) ? ratio : 4)))
-const bands = new Map<number, BannerHologramBand | 'pending'>()
+const bands = new Map<number, BannerHologramBand | 'pending' | 'failed'>()
+/** Ready bands kept: this screen's card and one other shape (a rotated phone). Each is 7.6 MiB decoded. */
+const KEEP_BANDS = 2
 
 /** The band for a card this many logo heights tall: its own once generated, else the nearest ready one. */
 export function bannerHologramBand(ratio: number): BannerHologramBand | undefined {
   const key = ratioKey(ratio)
   let best: BannerHologramBand | undefined, gap = Infinity
   for (const [k, band] of bands) {
-    if (band === 'pending') continue
+    if (typeof band === 'string') continue
     if (Math.abs(k - key) < gap) { gap = Math.abs(k - key); best = band }
   }
   return best
@@ -253,18 +256,44 @@ export function prepareBannerHologram(ratio: number, schedule: (work: (deadline?
     schedule(step)
   }
   const finish = async () => {
+    const urls: string[] = []
     try {
-      const [mask, glow] = await Promise.all([encode(matte), encode(light)])
+      for (const canvas of [matte, light]) urls.push(await encode(canvas))
+      store(key, { mask: `url(${urls[0]})`, light: `url(${urls[1]})`, frames, tileUnits, ratio: key })
+    } catch {
+      // A band that failed to encode or decode is never stored; the still reveal stays in its place.
+      for (const url of urls) release(url)
+      bands.set(key, 'failed')
+    } finally {
       matte.width = matte.height = light.width = light.height = 0
-      bands.set(key, { mask: `url(${mask})`, light: `url(${glow})`, frames, tileUnits, ratio: key })
-    } catch { bands.delete(key) }
+    }
   }
   schedule(step)
+}
+function store(key: number, band: BannerHologramBand): void {
+  bands.delete(key)
+  bands.set(key, band)
+  const ready = [...bands].filter(([, b]) => typeof b !== 'string') as [number, BannerHologramBand][]
+  for (const [k, old] of ready.slice(0, Math.max(0, ready.length - KEEP_BANDS))) {
+    bands.delete(k)
+    for (const image of [old.mask, old.light]) release(image.slice(4, -1))
+  }
+}
+/** Revoke a band image once no card shows it: a revealing or retiring card keeps its own until done. */
+function release(url: string): void {
+  if (!url.startsWith('blob:')) return
+  const inUse = () => typeof document !== 'undefined' && !!document.querySelector?.(`.biome-pane[style*="${url}"]`)
+  const later = () => inUse() ? setTimeout(later, 1000) : URL.revokeObjectURL(url)
+  setTimeout(later, 1000)
 }
 async function encode(canvas: HTMLCanvasElement): Promise<string> {
   const blob = await new Promise<Blob | null>(done => canvas.toBlob ? canvas.toBlob(done, 'image/png') : done(null))
   const url = blob ? URL.createObjectURL(blob) : canvas.toDataURL()
-  if (typeof Image === 'function') { const image = new Image(); image.src = url; await image.decode().catch(() => {}) }
+  if (typeof Image === 'function') {
+    const image = new Image()
+    image.src = url
+    try { await image.decode() } catch (error) { release(url); throw error }
+  }
   return url
 }
 function idle(work: (deadline?: IdleDeadline) => void): void {

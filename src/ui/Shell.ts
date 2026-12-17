@@ -3663,6 +3663,8 @@ export class Shell implements System {
     }
     let redrawClosedBanner: (() => void) | undefined
     const banner = this.biomeBanner = new BiomeBanner(this.overlay, this.abort.signal, {
+      // The drawn logo's height, from the box its last frame projected (Distance included); none while hidden.
+      markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {

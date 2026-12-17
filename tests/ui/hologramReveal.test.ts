@@ -101,4 +101,34 @@ describe('shared logo and biome banner reveal', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  // Bug caught: a band whose image failed to decode was saved and shown as a blank or broken card, and
+  // its object URL leaked. A failed band is dropped, its URL revoked, and the cards keep what worked.
+  it('drops a band that fails to decode and keeps serving the one that works', async () => {
+    const working = bannerHologramBand(3.5)
+    const revoke = vi.fn()
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    vi.stubGlobal('CSS', { supports: () => true, registerProperty: () => {} })
+    vi.stubGlobal('document', {
+      createElement: () => ({ width: 0, height: 0, toBlob: (done: (blob: Blob) => void) => done(new Blob(['png'])),
+        getContext: () => ({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: () => {} }) }),
+      querySelector: () => null,
+    })
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:broken', revokeObjectURL: revoke })
+    vi.stubGlobal('Image', class { src = ''; decode() { return Promise.reject(new Error('decode')) } })
+    try {
+      const queued: (() => void)[] = []
+      prepareBannerHologram(7, work => queued.push(work))
+      while (queued.length) queued.shift()!()
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+      vi.advanceTimersByTime(1500)
+      expect(revoke).toHaveBeenCalledWith('blob:broken')
+      expect(bannerHologramBand(7)).toBe(working)
+      prepareBannerHologram(7, work => queued.push(work))   // not retried on every open
+      expect(queued).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
 })
