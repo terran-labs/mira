@@ -4263,6 +4263,7 @@ export class Shell implements System {
       // safe area) on every viewport so the sheet contents scroll freely below it.
       safeTop,
       bannerTop: () => bannerTop,
+      bannerDrawnTop: () => bannerTop === undefined ? undefined : bannerTop - cardLift,
       measureOpenBannerOnResize: () => {
         if (!banner.open) return false
         safeEdges = undefined

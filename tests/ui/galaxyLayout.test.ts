@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -845,4 +845,270 @@ describe('galaxy layout', () => {
   })
 
 
+
+  // #747: an open card's view turns with the formation, and its heading is chosen once for the lap
+  // ahead as the frame draws it. Live settled states measured on 16 December 2026 (card open,
+  // framing, orbit compression, card top, pose and display clock), from the issue's calibrated run.
+  const followBodies = () => lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+  const followCase = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }, yawMax: number, pitchMax: number) => {
+    const bodies = followBodies()
+    return chooseFollowHeading({
+      bodies, index: bodies.findIndex(body => body.id === c.id), clock: c.clock, pose: { yaw: c.yaw, pitch: 0.16, distance: 16.263 },
+      yawMax, pitchMax, width: c.w, height: c.h, framing: c.framing, compression: c.compression, squeezeWidth: c.w, landscape: false, cardTop: c.cardTop,
+    })
+  }
+  const tropic390 = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
+  const fire320 = { w: 320, h: 568, id: 'volcanic', framing: [0.5, 0.7567, 1] as const, compression: 0.6732, cardTop: 252, yaw: 2.8972, clock: 1797490426.529 }
+
+  it('turns a crowded phone selection to the nearest clear heading within the registry limit', () => {
+    // The flat heading as it is: unrelated globes cross, or a globe meets the card or the Sun, over the lap.
+    const unturned = followCase(tropic390, 0, 0.16)
+    expect(unturned.hard).toBeLessThan(0)
+    const chosen = followCase(tropic390, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+    expect(chosen.rule).not.toBe('least-bad')
+    expect(chosen.hard).toBeGreaterThanOrEqual(0)
+    expect(chosen.selectedShown).toBe(true)
+    expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    expect(chosen.pitch).toBe(0.16)
+  })
+
+  it('spends one turn budget from the tap, counting what the view has turned already', () => {
+    const bodies = followBodies()
+    const base = {
+      bodies, index: bodies.findIndex(body => body.id === tropic390.id), clock: tropic390.clock, pose: { yaw: tropic390.yaw, pitch: 0.16, distance: 16.263 },
+      yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: tropic390.w, height: tropic390.h, framing: tropic390.framing,
+      compression: tropic390.compression, squeezeWidth: tropic390.w, landscape: false, cardTop: tropic390.cardTop,
+    }
+    // Already turned most of the way (the first framing and the orbits' drift since the tap):
+    // whatever is chosen, the total from the tap stays within the registry's limit.
+    for (const turned of [0.3, -0.3, 0.35]) {
+      const chosen = chooseFollowHeading({ ...base, turned })
+      expect(Math.abs(turned + chosen.turn), String(turned)).toBeLessThanOrEqual(0.35 + 1e-9)
+    }
+    // A jump past the budget (a clock discontinuity): no further turn, and no long enumeration.
+    for (const turned of [0.5, -2, 1e6]) {
+      let steps = 0
+      const search = followHeadingSearch({ ...base, turned })
+      let step = search.next()
+      while (!step.done) { steps++; step = search.next() }
+      expect(step.value.turn, String(turned)).toBe(0)
+      expect(steps, String(turned)).toBeLessThanOrEqual(5)
+    }
+  })
+
+  it('tilts up from the default flat view only as far as needed, and never past a chosen tilt', () => {
+    const withFallback = followCase(fire320, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+    // The flat view cannot keep this lap clear within the limit; a slightly steeper one can.
+    expect(withFallback.pitch).toBeGreaterThan(0.16)
+    expect(withFallback.hard).toBeGreaterThanOrEqual(0)
+    expect(withFallback.pitch).toBeLessThanOrEqual(LOBBY_FOLLOW_MAX_PITCH + 1e-9)
+    expect(Math.abs(withFallback.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // A tilt chosen in the studies (pitchMax = the tilt itself) is kept, whatever the result.
+    const held = followCase(fire320, 0.35, 0.16)
+    expect(held.pitch).toBe(0.16)
+    // Where nothing meets the requirements, the least bad is ranked by its true worst gap.
+    expect(held.rule).toBe('least-bad')
+    expect(held.hard).toBeGreaterThan(followCase(fire320, 0, 0.16).hard)
+  })
+
+  it('never calls a pose clear when the selected world is not drawn', () => {
+    const bodies = followBodies()
+    const tiny = chooseFollowHeading({
+      bodies, index: bodies.findIndex(body => body.id === 'ice'), clock: 1797490444.424, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
+      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
+    })
+    expect(tiny.rule).toBe('least-bad')
+    expect(tiny.hard).toBeLessThan(0)
+  })
+
+  it('keeps a clear desktop selection and spreads the search over frames', () => {
+    const bodies = followBodies()
+    const input = {
+      bodies, index: bodies.findIndex(body => body.id === 'alpine'), clock: 1_797_444_000, pose: { yaw: 0.25, pitch: 0.16, distance: 16.31 },
+      yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: 1706, height: 988, framing: [0.5, 0.5, 1] as const, compression: 1, squeezeWidth: undefined, landscape: false, cardTop: 611,
+    }
+    let steps = 0
+    const search = followHeadingSearch(input)
+    let result = search.next()
+    while (!result.done) { steps++; result = search.next() }
+    expect(steps).toBeGreaterThan(0)
+    expect(result.value).toEqual(chooseFollowHeading(input))
+    expect(Math.abs(result.value.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // Unturned, this desktop lap is not clear; a turn within the limit is, at the flat tilt.
+    expect(chooseFollowHeading({ ...input, yawMax: 0, pitchMax: 0.16 }).hard).toBeLessThan(0)
+    expect(result.value.rule).not.toBe('least-bad')
+    expect(result.value.hard).toBeGreaterThanOrEqual(0)
+    expect(result.value.pitch).toBe(0.16)
+  })
+
+
+  // #747: the heading choice driven frame by frame through the tap, the selection's ease, the search and
+  // the chosen turn's ease, on the ordinary clock (the browser check on 17 December 2026: on a phone the
+  // choice was cancelled with no input, or still pending at 6 s, and on desktop the turn beyond the
+  // formation's reached 0.3557 against 0.35). The frame's own state is set as the live frame has it.
+  const followRig = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }) => {
+    const worlds = lobbyOrbitPlanets().map(recipe => ({ id: recipe.id }))
+    const pose = { yaw: c.yaw, pitch: 0.16, distance: 16.263 }
+    const g: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
+      options: { worlds, bannerDrawnTop: () => c.cardTop }, hostWidth: c.w, hostHeight: c.h, framing: [...c.framing], orbitCompression: c.compression,
+      drawnSqueezeWidth: c.w < c.h ? c.w : undefined, reduced: { matches: false }, chosen: -1, drag: null, pointers: new Set([1]), backdrop: 1,
+      opening: null, flight: undefined, clockHold: false, present: { now: 0 }, target: [0, 0, 0], reach: pose.distance, markRig: { pose: null },
+      returnTo: null, motionScale: 1, orbitClock: c.clock, followClock: c.clock, yaw: pose.yaw, pitch: pose.pitch, distance: pose.distance,
+      swingYaw: { aim: pose.yaw, aimSpeed: 0, view: pose.yaw, viewSpeed: 0 }, swingPitch: { aim: pose.pitch, aimSpeed: 0, view: pose.pitch, viewSpeed: 0 },
+      shown: { yaw: pose.yaw, pitch: pose.pitch }, restSpeed: { pitch: 0, zoom: 0 }, handled: performance.now(), freshPose: () => ({ ...pose }),
+    })
+    // The tap: selectBiome, then frameSelection's flat pose (the heading kept) eased to once the finger lifts.
+    g.selectBiome(c.id)
+    Object.assign(g, { followPending: true, selectionPose: { ...pose }, pendingEase: { ...pose } })
+    const anchor = g['followAnchor'] as number
+    // What the heading choice reads as already spent, the last time it read it (when it commits a choice).
+    const readSpent = Object.getOwnPropertyDescriptor(Galaxy.prototype, 'followTurned')!.get!
+    let lastSpent = 0
+    Object.defineProperty(g, 'followTurned', { get() { return (lastSpent = readSpent.call(this)) } })
+    const beyond = () => g['yaw'] + LOBBY_FOLLOW_RATE * g['orbitClock'] - anchor
+    const fit = { lag: 0, framing: c.framing, compression: c.compression }
+    const frame = (ms: number, f = fit) => {
+      g['present'].now += ms
+      if (!g['clockHold']) g['orbitClock'] += Math.min(0.25, ms / 1000) * g['motionScale']
+      g['swing'](ms / 1000, !g['drag'] && !g['reduced'].matches && !g['clockHold'])
+      g['stepFollowSearch'](f, ms / 1000)
+    }
+    return { g, beyond, frame, fit, spent: () => lastSpent }
+  }
+  const tropicTap = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
+  const alpineTap = { w: 1706, h: 988, id: 'alpine', framing: [0.5, 0.5, 1] as const, compression: 1, cardTop: 611, yaw: 0.25, clock: 1_797_444_000 }
+
+  it.each([
+    ['phone Tropic at 60 fps', tropicTap, 1000 / 60], ['phone Tropic at 8 fps', tropicTap, 125],
+    ['desktop Alpine at 60 fps', alpineTap, 1000 / 60], ['desktop Alpine at 7 fps', alpineTap, 150],
+  ])('finishes the heading choice through the eases on the ordinary clock, within one turn budget: %s', (_, c, ms) => {
+    const { g, beyond, frame, spent } = followRig(c)
+    const yawMax = 0.35
+    let most = 0, t = 0
+    for (let i = 0; i < 3; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+    g['pointers'].clear()
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) {
+      // The turn already spent when the (last) search begins, which it counts against the budget; a
+      // following frame keeps it, and a slow frame may begin and finish the search at once.
+      frame(ms); t += ms; most = Math.max(most, Math.abs(beyond()))
+    }
+    // No input was given: the choice is made, never cancelled by the eases' own time.
+    expect(g['followPending'], 'still pending').toBe(false)
+    const choice = g['followChoice'] as { turn: number } | null
+    expect(choice, 'cancelled without input').not.toBeNull()
+    // The turn beyond the formation's, from the tap, never passes the registry's limit, its eases included,
+    // and once the chosen turn lands the view holds it while the worlds circle.
+    // The chosen turn lands on top of what the budget had spent when the choice was made, within
+    // rounding of the epoch-sized display clock (about 1e-8 rad a frame).
+    const landed = beyond()
+    expect(Math.abs(landed - (spent() + choice!.turn))).toBeLessThan(1e-5)
+    for (let i = 0; i < 4000 / ms; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+    expect(most).toBeLessThanOrEqual(yawMax + 1e-6)
+    expect(Math.abs(beyond() - landed)).toBeLessThan(1e-5)
+  })
+
+  it('lets the heading choice finish while the frame fit only creeps, and starts again when it really moves', () => {
+    const { g, frame, fit } = followRig(tropicTap)
+    g['pointers'].clear()
+    // A goal that drifts slowly with the worlds and an easing lag that comes and goes, all under a pixel.
+    let t = 0
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) {
+      t += 1000 / 60
+      frame(1000 / 60, { ...fit, lag: Math.round(t / 50) % 2 ? 0.003 : 0, framing: [0.5, 0.7774 + 0.0001 * t / 1000, 1] })
+    }
+    expect(g['followPending']).toBe(false)
+    expect(g['followChoice']).not.toBeNull()
+    // A card that changes size moves the fit for real: a search in progress is dropped and begun again.
+    const { g: h, frame: step } = followRig(tropicTap)
+    h['pointers'].clear()
+    for (let i = 0; i < 80 && !h['followSearch']; i++) step(1000 / 60)
+    expect(h['followSearch']).not.toBeNull()
+    step(1000 / 60, { ...fit, lag: 0.05, framing: [0.5, 0.72, 1] })
+    expect(h['followSearch']).toBeNull()
+    expect(h['followPending']).toBe(true)
+  })
+
+  it('still cancels the heading choice on a clock jump and manual input, and leaves reduced motion alone', () => {
+    // A jump of the orbit clock (a held clock let go, a long hidden tab) inside one frame.
+    const jumped = followRig(tropicTap)
+    jumped.g['pointers'].clear()
+    for (let i = 0; i < 70; i++) jumped.frame(1000 / 60)
+    expect(jumped.g['followPending'], 'the choice is still under way').toBe(true)
+    jumped.g['orbitClock'] += 30
+    for (let i = 0; i < 600; i++) jumped.frame(1000 / 60)
+    expect(jumped.g['followPending']).toBe(false)
+    expect(jumped.g['followChoice']).toBeNull()
+    // The player's own control: no choice after it, however long the card stays open.
+    const manual = followRig(tropicTap)
+    manual.g['pointers'].clear()
+    for (let i = 0; i < 60; i++) manual.frame(1000 / 60)
+    manual.g['cancelFollowSearch']()
+    for (let i = 0; i < 600; i++) manual.frame(1000 / 60)
+    expect(manual.g['followPending']).toBe(false)
+    expect(manual.g['followChoice']).toBeNull()
+    // Reduced motion: no search and no turn of its own.
+    const still = followRig(tropicTap)
+    Object.assign(still.g, { reduced: { matches: true } })
+    still.g['pointers'].clear()
+    for (let i = 0; i < 300; i++) still.frame(1000 / 60)
+    expect(still.g['followSearch']).toBeNull()
+    expect(still.g['followChoice']).toBeNull()
+  })
+
+  // #747 (7799421161): at 320x568 Fire the choice was scored with the banner fit of the view it started
+  // from (compression 0.923); the turned view draws a different fit (0.700) and the same pose went from
+  // +0.14 to -2.33 px. Each scored moment must draw the fit its own view gives (lobbyBannerFit).
+  const liveFitScore = (bodies: OrbitBody[], index: number, c: { w: number; h: number; clock: number; cardTop: number },
+    fit: { frame: readonly [number, number, number]; top: number; bannerTop: number; markHalf: number; pan: number },
+    yaw: number, pitch: number, distance: number) => {
+    let worst = Infinity
+    for (let k = 0; k < 24; k++) {
+      const t = LOBBY_ORBIT_PERIOD * k / 24
+      const places = orbitLayout(bodies, c.clock + t, false, 'lobby-display')
+      const view = poseView({ yaw: yaw - LOBBY_FOLLOW_RATE * t, pitch, reach: distance, target: [0, 0, 0] }, 0.62)
+      const live = lobbyBannerFit(fit.frame, places, view, c.w, c.h, fit.top, fit.bannerTop, fit.markHalf)
+      const framing = [live.frame[0], live.frame[1] + fit.pan / c.h, live.frame[2]] as const
+      const { project, sun } = overviewProjection(view, { width: c.w, height: c.h, frame: framing })
+      const transform = lobbyOrbitTransform(places, view, c.w, c.h, framing, c.w)
+      const drawn = lobbyDrawnPositions(places, view, transform, live.compression, true)
+      const discs = places.map((place, i) => project(drawn[i], place.radius))
+      for (let a = 0; a < discs.length; a++) {
+        const A = discs[a]
+        if (!A.visible) return -Infinity
+        worst = Math.min(worst, A.x - A.limb, c.w - A.x - A.limb, A.y - A.limb, c.h - A.y - A.limb, c.cardTop - (A.y + A.limb))
+        if (a === index) worst = Math.min(worst, Math.hypot(A.x - sun.x, A.y - sun.y) - A.limb - sun.radius)
+        for (let b = 0; b < a; b++) {
+          if (places[a].parent === b || places[b].parent === a || !discs[b].visible) continue
+          worst = Math.min(worst, Math.hypot(A.x - discs[b].x, A.y - discs[b].y) - A.limb - discs[b].limb)
+        }
+      }
+    }
+    return worst
+  }
+  // A heading where scoring every moment with the starting view's fit (the previous search) passed a pose
+  // as all-clear (+0.43 px) that the live fit draws overlapping (-0.73 px), found on 17 December 2026.
+  const fireTap = { w: 320, h: 568, id: 'volcanic', clock: 1797490426.529, yaw: 2 * Math.PI / 3, cardTop: 250 }
+  const fireFit = { frame: [0.5, 0.5, 1] as const, top: 20, bannerTop: 250, markHalf: 14, pan: 0 }
+
+  it('never passes a pose as clear that the live banner fit of its own view overlaps', () => {
+    const bodies = followBodies(), index = bodies.findIndex(body => body.id === fireTap.id), distance = 16.263
+    // The fit the starting view draws, which the previous search used for every moment.
+    const start = lobbyBannerFit(fireFit.frame, orbitLayout(bodies, fireTap.clock, false, 'lobby-display'),
+      poseView({ yaw: fireTap.yaw, pitch: 0.16, reach: distance, target: [0, 0, 0] }, 0.62), fireTap.w, fireTap.h, fireFit.top, fireFit.bannerTop, fireFit.markHalf)
+    const input = {
+      bodies, index, clock: fireTap.clock, pose: { yaw: fireTap.yaw, pitch: 0.16, distance }, yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH,
+      width: fireTap.w, height: fireTap.h, framing: start.frame, compression: start.compression, squeezeWidth: fireTap.w, landscape: false,
+      cardTop: fireTap.cardTop,
+    }
+    const chosen = chooseFollowHeading({ ...input, bannerFit: fireFit })
+    // This case has a clear pose within the limits (the search found one on 17 December 2026), so the
+    // choice must be a clear one and the check below is not vacuous.
+    expect(chosen.rule).not.toBe('least-bad')
+    expect(chosen.selectedShown).toBe(true)
+    expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // What the player sees: the chosen pose redrawn independently over the lap, each moment with the
+    // live fit its own view draws (the Moon at its own phase), keeps every globe apart and on screen.
+    const live = liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + chosen.turn, chosen.pitch, distance)
+    expect(live, `${chosen.rule} turn ${chosen.turn.toFixed(3)} pitch ${chosen.pitch}`).toBeGreaterThanOrEqual(-0.05)
+  })
 })
