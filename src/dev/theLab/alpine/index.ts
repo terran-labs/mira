@@ -1,6 +1,8 @@
 import './alpine.css'
 import { waitForLabRelease } from '../lifetime'
 import { mountCalculator, mountWildlife } from './models'
+import references from './references.json'
+import systems from './systems.json'
 
 type Quality = 'auto' | 'low' | 'high'
 type Stats = Record<string, string | number>
@@ -10,9 +12,6 @@ interface Scene {
   setQuality(quality: Quality): void
   dispose(): void
 }
-interface SceneModule {
-  mountScene(host: HTMLElement, onStats: (stats: Stats) => void): Scene | Promise<Scene>
-}
 interface Note {
   id: string
   title: string
@@ -20,9 +19,10 @@ interface Note {
   sections: { title: string; paragraphs: string[]; links: { title: string; url: string }[] }[]
 }
 
-// The page branch can be inspected before its companion study branches are integrated.
-const scenes = import.meta.glob<SceneModule>('./scene/index.ts')
-const notes = import.meta.glob<Note[]>(['./references.json', './systems.json'], { import: 'default', eager: true })
+const notes: readonly Note[] = [...references, ...systems]
+const formatReading = (value: Stats[string]) => typeof value === 'number'
+  ? Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'Unavailable'
+  : value
 
 const looks = [
   { name: 'Sierra gold', color: '#b08653', description: 'Warm light rakes pale granite. Open pine stands give the shoreline room to breathe.' },
@@ -31,7 +31,7 @@ const looks = [
 ]
 
 function addNotes(host: HTMLElement, id: string) {
-  const note = Object.values(notes).flat().find(item => item.id === id)
+  const note = notes.find(item => item.id === id)
   if (!note) return
   const prose = document.createElement('div')
   prose.className = 'alpine-source'
@@ -70,48 +70,64 @@ export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
   page.setAttribute('aria-labelledby', 'alpine-title')
   page.innerHTML = `
     <header class="alpine-head">
-      <div><p class="alpine-label">Solar Laboratory · Field study</p><h2 id="alpine-title">Alpine</h2></div>
-      <p>Follow the forest up to the tree line, then read the fractures in the granite above it. Three looks for the same high country.</p>
+      <div><p class="alpine-label">Solar Laboratory · Field study</p><h2 id="alpine-title" tabindex="-1">Alpine</h2></div>
+      <p>Follow the forest up to the tree line, then read the fractures in the granite above it. Three looks for the same high country. This isolated lab concept is separate from gameplay.</p>
     </header>
-    <div class="alpine-vista">
+    <div class="alpine-vista" id="alpine-vista" tabindex="-1" aria-label="Alpine vista">
       <div class="alpine-canvas" role="group" aria-label="Procedurally rendered Alpine vista"></div>
       <p class="alpine-loading" role="status">Preparing the live vista…</p>
       <div class="alpine-vista-label" hidden><span>Live vista</span><strong></strong></div>
     </div>
-    <div class="alpine-controls">
-      <label>Look <select id="alpine-look"></select></label>
-      <label>View <select id="alpine-view"><option value="0">Lake</option><option value="1">Forest</option><option value="2">Granite</option></select></label>
-      <label>Quality <select id="alpine-quality"><option value="auto">Auto</option><option value="low">Low</option><option value="high">High</option></select></label>
+    <div class="alpine-vista-tools">
+      <div class="alpine-controls">
+        <label>Look <select id="alpine-look"></select></label>
+        <label>View <select id="alpine-view"><option value="0">Lake</option><option value="1">Forest</option><option value="2">Granite</option></select></label>
+        <label>Quality <select id="alpine-quality"><option value="auto">Auto</option><option value="low">Low</option><option value="high">High</option></select></label>
+      </div>
+      <p class="alpine-stat-summary" aria-label="Live renderer summary">Waiting for the renderer.</p>
     </div>
+    <p class="alpine-vista-help">Swipe horizontally to look around. On desktop, drag or focus the vista and use the arrow keys. Zoom with Shift + wheel or the + and − keys.</p>
+    <nav class="alpine-jumps" aria-label="Alpine study sections">
+      <a href="#alpine-looks-title">Looks</a>
+      <a href="#alpine-terrain-title">Terrain</a>
+      <a href="#alpine-field-title">References</a>
+      <a href="#alpine-performance-title">Performance</a>
+      <a href="#alpine-delivery-title">Delivery</a>
+      <a href="#alpine-wildlife-title">Wildlife</a>
+    </nav>
+    <aside class="alpine-takeaway" aria-labelledby="alpine-takeaway-title">
+      <h3 id="alpine-takeaway-title">What to carry forward</h3>
+      <p>Start with Sierra gold and borrow the misty look’s depth. Keep the baseline generated, pilot an optional bough pack, and let the room own shared wildlife encounters.</p>
+    </aside>
     <section class="alpine-section" aria-labelledby="alpine-looks-title">
-      <h3 id="alpine-looks-title">Compare the three looks</h3>
+      <h3 id="alpine-looks-title" tabindex="-1">Compare the three looks</h3>
       <p>Keep the view fixed as you switch looks to compare colour, light and depth.</p>
       <div class="alpine-looks" role="group" aria-label="Landscape look"></div>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-terrain-title">
-      <h3 id="alpine-terrain-title">Forest below, granite above</h3>
+      <h3 id="alpine-terrain-title" tabindex="-1">Forest below, granite above</h3>
       <div class="alpine-columns">
         <div><h4>Forest structure</h4><p>Read the skyline first. Vary age, crown width and spacing in clusters, with gaps around exposed rock. Keep individual branches near the camera and preserve the canopy outline at a distance.</p></div>
         <div><h4>Granite relief</h4><p>Group broad, curved exfoliation sheets. Break some against oblique joints and leave lighter faces between the groups. Set snow on sheltered shelves and hold the big ledges in the far silhouette.</p></div>
       </div>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-field-title">
-      <h3 id="alpine-field-title">Field references</h3>
+      <h3 id="alpine-field-title" tabindex="-1">Field references</h3>
       <p>The references inform the landforms, forest structure and light. The vista is generated locally.</p>
       <div data-notes="field"></div>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-performance-title">
-      <h3 id="alpine-performance-title">What a frame can afford</h3>
+      <h3 id="alpine-performance-title" tabindex="-1">What a frame can afford</h3>
       <div class="alpine-columns">
         <div class="alpine-instrument">
           <h4>Live renderer stats</h4>
-          <p>Readings from this vista on this device.</p>
+          <p>Last sample from this device. Rendering pauses while the vista is offscreen.</p>
           <p class="alpine-stats-empty">Waiting for the renderer.</p>
           <dl class="alpine-stats"></dl>
         </div>
         <div>
           <h4>Mira game budgets</h4>
-          <p>At 60 fps, the game allows 16.7 ms for the whole frame and about 14 ms for GPU work. At 120 fps those budgets are 8.3 ms and about 6.5 ms. The release gate caps deployed files at 21.0 MiB raw and 8.2 MiB gzip.</p>
+          <p>Levels 0 and 1 target 30 fps. Levels 2 through 5 target 60 fps. Sustained phone performance depends on heat and the device’s settled clocks. At 60 fps, the game allows 16.7 ms for the whole frame and about 14 ms for GPU work. At 120 fps those budgets are 8.3 ms and about 6.5 ms. The release gate caps deployed files at 21.0 MiB raw and 8.2 MiB gzip.</p>
           <p><a href="https://github.com/terran-labs/mira/blob/main/docs/PERFORMANCE-STANDARDS.md" target="_blank" rel="noopener noreferrer">Mira performance standards</a></p>
         </div>
       </div>
@@ -119,26 +135,26 @@ export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
       <ol>
         <li>On a real phone, open Alpine in Chrome with remote DevTools. Record phone model, OS, browser version and viewport. With cache disabled, record transfer bytes and time from navigation to the first presented vista. Enable cache, prime it once and repeat.</li>
         <li>Capture desktop and phone pairs at the same seed, view and quality. Switch through Lake, Forest and Granite at Low and High. Check canopy shimmer, granite legibility and shoreline transitions, and confirm the controls work by touch.</li>
-        <li>For steady-state cost, let the phone run the vista for one minute before each sample. Repeat matched Low and High runs in ABBA order and record median and 95th-percentile frame times, GPU time where supported, draw calls, triangles and render resolution. Use a quiet desktop for the matching desktop run.</li>
+        <li>For steady-state cost, let the phone run the vista for one minute before each sample. Repeat matched Low and High runs in ABBA order and record median, 90th- and 99th-percentile frame times, GPU time where supported, draw calls, triangles and render resolution. Use a quiet desktop for the matching desktop run.</li>
       </ol>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-delivery-title">
-      <h3 id="alpine-delivery-title">Optional delivery</h3>
+      <h3 id="alpine-delivery-title" tabindex="-1">Optional delivery</h3>
       <p>The base vista generates locally. Use the calculator to explore what an optional payload could cost a visitor.</p>
       <div data-model="delivery"></div>
       <div data-notes="delivery"></div>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-wildlife-title">
-      <h3 id="alpine-wildlife-title">Wildlife encounters</h3>
-      <p>Move both players along the trail. The model lets the animal start its return once both players have cleared the outer boundary.</p>
+      <h3 id="alpine-wildlife-title" tabindex="-1">Wildlife encounters</h3>
+      <p>Move two players along the trail and compare who simulates the encounter. Pause or drop the current owner to see how each approach recovers.</p>
       <div data-model="wildlife"></div>
       <div data-notes="wildlife"></div>
     </section>
+    <a class="alpine-back" href="#alpine-vista">Return to vista ↑</a>
   `
   main.prepend(page)
   for (const host of page.querySelectorAll<HTMLElement>('[data-notes]')) {
     addNotes(host, host.dataset.notes!)
-    if (!host.childElementCount && host.dataset.notes === 'field') host.textContent = 'Reference notes are pending integration.'
   }
   mountCalculator(page.querySelector('[data-model="delivery"]')!, signal)
   mountWildlife(page.querySelector('[data-model="wildlife"]')!, signal)
@@ -149,6 +165,7 @@ export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
   const lookControls = page.querySelector('.alpine-looks')!
   const caption = page.querySelector<HTMLElement>('.alpine-vista-label')!
   const status = page.querySelector<HTMLElement>('.alpine-loading')!
+  const statSummary = page.querySelector<HTMLElement>('.alpine-stat-summary')!
   const stats = page.querySelector<HTMLElement>('.alpine-stats')!
   const statsEmpty = page.querySelector<HTMLElement>('.alpine-stats-empty')!
   let look = 0
@@ -186,6 +203,21 @@ export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
   const statRows = new Map<string, HTMLElement>()
   function updateStats(readings: Stats) {
     if (signal.aborted) return
+    if (typeof readings.status === 'string') {
+      status.textContent = readings.status + '.'
+      status.hidden = false
+      caption.hidden = true
+      statSummary.textContent = readings.status + '.'
+      statsEmpty.textContent = readings.error ? 'Renderer unavailable.' : readings.status + '.'
+      statsEmpty.hidden = false
+      stats.hidden = true
+      if (readings.error) console.error(readings.error)
+      return
+    }
+    if (!Object.keys(readings).length) return
+    status.hidden = true
+    caption.hidden = false
+    stats.hidden = false
     for (const [name, value] of Object.entries(readings)) {
       let row = statRows.get(name)
       if (!row) {
@@ -196,22 +228,24 @@ export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
         statRows.set(name, row)
         stats.append(row)
       }
-      row.lastElementChild!.textContent = typeof value === 'number'
-        ? Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'Unavailable'
-        : value
+      row.lastElementChild!.textContent = formatReading(value)
     }
     statsEmpty.hidden = statRows.size > 0
+    const summary = [
+      ['fps', 'fps'],
+      ['drawCalls', 'draw calls'],
+      ['triangles', 'triangles'],
+    ].flatMap(([key, unit]) => {
+      const value = readings[key]
+      return value === undefined ? [] : [formatReading(value) + ' ' + unit]
+    })
+    const reading = summary.length ? summary.join(' · ') : 'Renderer active'
+    if (statSummary.textContent !== reading) statSummary.textContent = reading
   }
 
   async function start() {
-    const load = scenes['./scene/index.ts']
-    if (!load) {
-      status.textContent = 'The live vista is pending integration.'
-      statsEmpty.textContent = 'Renderer pending integration.'
-      return
-    }
     try {
-      const { mountScene } = await load()
+      const { mountScene } = await import('./scene/index')
       if (signal.aborted) return
       const mounted = await mountScene(page.querySelector('.alpine-canvas')!, updateStats)
       if (signal.aborted) {
@@ -223,14 +257,15 @@ export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
       if (view.value !== '0') scene.setView(Number(view.value))
       if (quality.value !== 'auto') scene.setQuality(quality.value as Quality)
       updateCaption()
-      caption.hidden = false
-      status.hidden = true
     } catch (error) {
       scene?.dispose()
       scene = undefined
       if (signal.aborted) return
       status.textContent = 'The live vista could not start on this device.'
+      status.hidden = false
+      caption.hidden = true
       statsEmpty.textContent = 'Renderer unavailable.'
+      statSummary.textContent = 'Renderer unavailable.'
       statsEmpty.hidden = false
       stats.hidden = true
       console.error(error)

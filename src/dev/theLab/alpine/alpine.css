@@ -232,3 +232,82 @@
 @media (max-width: 480px) {
   .alpine-looks { grid-template-columns: 1fr }
 }
+
+.alpine-vista-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 9px 20px;
+}
+
+.alpine-stat-summary {
+  color: var(--alpine-muted);
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+  margin: 0 0 5px;
+}
+
+.alpine-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 19px;
+  margin: 16px 0 8px;
+  border-block: 1px solid var(--alpine-line);
+}
+
+.alpine-jumps a, .alpine-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #315649;
+  text-underline-offset: 3px;
+}
+
+.alpine-back { margin-top: 18px }
+
+.alpine-takeaway {
+  margin-top: 20px;
+  padding: 15px 19px;
+  border-left: 3px solid #637866;
+  background: #e9ede3;
+}
+
+.alpine-takeaway h3 {
+  font: 400 1.45rem/1.15 var(--alpine-serif);
+  margin: 0 0 5px;
+}
+
+.alpine-takeaway p { margin: 0; max-width: 76ch }
+
+.alpine-wildlife .alpine-map { margin-top: 12px }
+.alpine-map [data-offline] { opacity: .44 }
+
+.alpine-players fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 7px 10px 10px;
+  border: 1px solid #879186;
+  border-radius: 8px;
+}
+
+.alpine-players legend { padding-inline: 4px; font-weight: 600 }
+.alpine-players select { grid-column: 1 / -1; min-height: 44px }
+
+.alpine-encounter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 14px 0 8px;
+  font-size: .86rem;
+}
+
+.alpine-encounter dt { color: var(--alpine-muted) }
+.alpine-encounter dd { margin: 0; font-weight: 650 }
+
+.alpine-vista-help {
+  color: var(--alpine-muted);
+  font-size: .84rem;
+  margin: 8px 0 0;
+}
