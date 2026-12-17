@@ -60,7 +60,7 @@ function spray(builder: MeshBuilder, from: T.Vector3, to: T.Vector3, width: numb
     const t = i / ledge
     const point = from.clone().lerp(to, t)
     point.y -= Math.sin(Math.PI * t) * width * .30
-    const tapered = width * mix(.46, 1.03, Math.sin(t * Math.PI))
+    const tapered = width * mix(.65, 1.04, Math.sin(t * Math.PI))
     const left = point.clone().addScaledVector(lateral, -tapered)
     const right = point.clone().addScaledVector(lateral, tapered)
     const edges = [builder.vertex(left, t, 0)]
@@ -83,57 +83,43 @@ export function needleTexture() {
   // Store foliage coverage separately from the needle tone so mipmaps retain clean cutout edges.
   for (let i = 0; i < size * size; i++) bytes.set([112, 125, 92], i * 4)
   const rand = random(seed + 115)
-  function line(x: number, y: number, xx: number, yy: number, width: number, color: number) {
-    const steps = Math.ceil(Math.hypot(xx - x, yy - y) * 1.6)
-    for (let i = 0; i <= steps; i++) {
-      const u = mix(x, xx, i / Math.max(1, steps)), v = mix(y, yy, i / Math.max(1, steps))
-      for (let j = Math.max(0, Math.floor(v - width - 1)); j <= Math.min(size - 1, v + width + 1); j++) {
-        for (let k = Math.max(0, Math.floor(u - width - 1)); k <= Math.min(size - 1, u + width + 1); k++) {
-          const alpha = Math.round(255 * Math.max(0, Math.min(1, width + .6 - Math.hypot(k - u, j - v))))
-          const offset = (j * size + k) * 4
-          if (alpha > bytes[offset + 3]) {
-            bytes[offset] = color
-            bytes[offset + 1] = Math.round(color * 1.16)
-            bytes[offset + 2] = Math.round(color * .77)
-            bytes[offset + 3] = alpha
-          }
-        }
+  // UV.x points from trunk to limb tip. Pack overlapping fans along the
+  // whole length with dense centers and porous needle edges.
+  function fan(cx: number, cy: number, rx: number, ry: number, lean: number, tone: number) {
+    const xExtent = rx + Math.abs(lean) * ry
+    for (let y = Math.max(4, Math.floor(cy - ry)); y < Math.min(size - 4, cy + ry); y++) {
+      const v = (y - cy) / ry
+      for (let x = Math.max(4, Math.floor(cx - xExtent)); x < Math.min(size - 4, cx + xExtent); x++) {
+        const u = (x - cx - (y - cy) * lean) / rx
+        const radial = u * u + v * v
+        if (radial > 1.18) continue
+        const striation = noise(x * .48 + y * .32, y * .63)
+        const lobes = noise(x * .11, y * .13)
+        const edge = .83 + .33 * lobes + .17 * (striation - .5)
+        const open = Math.max(0, Math.min(1, (edge - radial) * 4.6))
+        const alpha = Math.round(255 * open * (.82 + .18 * striation))
+        const offset = (y * size + x) * 4
+        if (alpha <= bytes[offset + 3]) continue
+        const value = tone * (.77 + .31 * lobes + .25 * striation)
+        bytes[offset] = Math.min(255, value)
+        bytes[offset + 1] = Math.min(255, value * 1.17)
+        bytes[offset + 2] = Math.min(255, value * .77)
+        bytes[offset + 3] = alpha
       }
     }
   }
-  // Leaflets cluster around short curved spurs. Vary their density and
-  // endpoints so both the interior holes and the silhouette survive the mip.
-  for (let cluster = 0; cluster < 24; cluster++) {
-    const t = (cluster + .25 + rand() * .77) / 24
-    const side = cluster % 2 === 0 ? -1 : 1
-    const x = mix(14, 225, t)
-    const y = 128 + Math.sin(t * 8.7) * 9
-    const envelope = Math.sin(t * Math.PI) ** .54
-    const reach = mix(16, 75, rand()) * envelope + 8
-    const endX = x + mix(9, 28, rand())
-    const endY = y + reach * side
-    line(x, y, endX, endY, .85, 108)
-    for (let twig = 0; twig < 6; twig++) {
-      const phase = (twig + mix(.3, .88, rand())) / 6
-      const tx = mix(x, endX, phase)
-      const ty = mix(y, endY, phase)
-      const fan = mix(.57, 1.0, Math.sin(phase * Math.PI))
-      const spread = mix(13, 23, rand()) * fan
-      const lead = twig % 2 === 0 ? -1 : 1
-      const ex = tx + lead * spread
-      const ey = ty + side * spread * mix(.14, .64, rand())
-      for (let needle = 0; needle < 19; needle++) {
-        const p = (needle + rand()) / 19
-        const bell = Math.sin(Math.PI * mix(.16,.96,p))
-        const nx = mix(tx,ex,p)
-        const ny = mix(ty,ey,p) + side * bell * 4
-        const length = mix(4.0, 12.0, rand()) * bell
-        const direction = mix(-1, 1, rand())
-        const tone = mix(99,184,rand()) + 25 * p
-        line(nx,ny,nx + length * direction,ny + side * length * mix(-.48, .87, rand()),
-          mix(1.02,1.72,rand()),Math.round(tone))
-      }
+  for (let i = 0; i < 9; i++) {
+    const t = (i + .42) / 9
+    const x = mix(10, 247, t)
+    const sweep = Math.sin(t * Math.PI)
+    for (const side of [-1,1]) {
+      const cy = 128 + side * mix(24, 58, sweep) + mix(-10, 10, rand())
+      fan(x + mix(-6, 8, rand()), cy, mix(23, 34, rand()), mix(33, 53, rand()),
+        side * mix(.23,.55,rand()), mix(113,162,rand()))
+      fan(x + mix(1, 18, rand()), cy + side * mix(15,29,rand()), mix(12,21,rand()), mix(17,31,rand()),
+        side * mix(.12,.43,rand()), mix(132,176,rand()))
     }
+    fan(x, 128 + mix(-9,9,rand()), mix(26,35,rand()), mix(25,37,rand()), .17, mix(93,132,rand()))
   }
   return needleMap(bytes, size)
 }
@@ -156,17 +142,25 @@ export function distantNeedleTexture(source: T.DataTexture) {
   for (let y = 3; y < height - 3; y++) for (let x = 3; x < width - 3; x++) {
     const i = (y * width + x) * 4
     let coverage = original[i + 3]
+    let best = i
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
       const distance = Math.abs(dx) + Math.abs(dy)
       if (distance > 4) continue
-      coverage = Math.max(coverage, original[i + (dy * width + dx) * 4 + 3] - distance * 29)
+      const neighbor = i + (dy * width + dx) * 4
+      const candidate = original[neighbor + 3] - distance * 25
+      if (candidate > coverage) {
+        coverage = candidate
+        best = neighbor
+      }
     }
+    for (let channel = 0; channel < 3; channel++) bytes[i + channel] = original[best + channel]
     bytes[i + 3] = coverage
   }
   return needleMap(bytes, width)
 }
 
 function needleMips(base: Uint8Array, size: number) {
+  // plants() discards alpha below .39, which is 100 on the byte grid.
   const cutoff = 100
   let covered = 0
   for (let i = 3; i < base.length; i += 4) if (base[i] >= cutoff) covered++
@@ -180,10 +174,15 @@ function needleMips(base: Uint8Array, size: number) {
       const dst = (y * width + x) * 4
       const top = (y * width * 4 + x * 2) * 4
       const bottom = top + width * 8
-      for (let channel = 0; channel < 4; channel++) {
-        data[dst + channel] = Math.round((previous[top + channel] + previous[top + channel + 4] +
-          previous[bottom + channel] + previous[bottom + channel + 4]) * .25)
+      const a = previous[top + 3], b = previous[top + 7]
+      const c = previous[bottom + 3], d = previous[bottom + 7]
+      const weight = a + b + c + d
+      for (let channel = 0; channel < 3; channel++) {
+        const color = previous[top + channel] * a + previous[top + channel + 4] * b +
+          previous[bottom + channel] * c + previous[bottom + channel + 4] * d
+        data[dst + channel] = weight ? Math.round(color / weight) : previous[top + channel]
       }
+      data[dst + 3] = Math.round(weight * .25)
       histogram[data[dst + 3]]++
     }
     let count = 0
@@ -193,7 +192,7 @@ function needleMips(base: Uint8Array, size: number) {
       if (count >= targetCoverage * width * width) break
       threshold--
     }
-    const scale = Math.max(1, Math.min(1.85, cutoff / threshold))
+    const scale = Math.max(.82, Math.min(1.85, cutoff / threshold))
     const adjusted = data.slice()
     for (let i = 3; i < adjusted.length; i += 4) adjusted[i] = Math.min(255, Math.round(data[i] * scale))
     mips.push({ data: adjusted, width, height: width })
@@ -216,10 +215,10 @@ function crown(form: number, lod: number) {
     const height = mix(bare, .985, progress)
     const azimuth = windward + i * 2.39996 + (rand() - .5) * .62
     const exposed = mix(.68, 1.22, .5 + .5 * Math.cos(azimuth - windward))
-    const gap = .71 + .29 * Math.sin(progress * 23.1 + form * 1.8) ** 2
-    const reach = Math.pow(1 - progress, .69) * .35 * breadth * exposed * gap * mix(.63, 1.19, rand())
+    const gap = .83 + .17 * Math.sin(progress * 23.1 + form * 1.8) ** 2
+    const reach = Math.pow(1 - progress, .64) * .35 * breadth * exposed * gap * mix(.63, 1.19, rand())
     const roll = (rand() - .46) * .84
-    const sweep = mix(-.52, .28, rand())
+    const sweep = mix(-.48, .12, rand())
     const forkRandom = random(seed + form * 563 + i * 331)
     if (lod === 2 && i % 2 === 1) continue
     const base = center(height)
@@ -229,25 +228,30 @@ function crown(form: number, lod: number) {
     const tip = base.clone().addScaledVector(dir, reach)
     tip.y += reach * (sweep + .2)
     if (lod < 2) {
-      const branchEnd = base.clone().lerp(tip, .81)
-      stem(wood, lod === 0 ? [base, elbow, branchEnd] : [base, branchEnd], reach * .030, reach * .0017, 4)
+      const branchEnd = base.clone().lerp(tip, .64)
+      stem(wood, lod === 0 ? [base, elbow, branchEnd] : [base, branchEnd], reach * .025, reach * .0013, 4)
     }
-    const farPitch = i % 4 > 1 ? -.88 : .88
-    const mainRoot = lod === 0 ? .43 : .18
-    spray(needles, base.clone().lerp(tip, mainRoot), tip, reach * (lod === 2 ? .48 : .29),
-      lod === 2 ? roll * .55 + farPitch : roll * .65, lod === 2 ? 1 : 2)
+    const farPitch = i % 4 > 1 ? -.74 : .74
+    // Use the existing planes for longer, broader fans, with a second
+    // pitched layer covering the root and drooping over the bare limb.
+    const mainStart = base.clone().lerp(tip, .035)
+    const mainEnd = tip.clone()
+    mainEnd.y -= reach * .11
+    const nearPitch = roll * .54 + (i % 2 ? -.29 : .29)
+    spray(needles, mainStart, mainEnd, reach * (lod === 2 ? .59 : .40),
+      lod === 2 ? roll * .32 + farPitch : nearPitch, lod === 2 ? 1 : 2)
     const forks = lod === 0 ? 5 : lod === 1 ? 3 : 1
     for (let fork = 0; fork < forks; fork++) {
-      const t = lod === 0 ? .33 + fork * .121 : .27 + fork * .16
+      const t = lod === 0 ? .09 + fork * .151 : lod === 1 ? .08 + fork * .24 : .10
       const split = base.clone().lerp(tip, t)
-      split.y -= Math.sin(t * Math.PI) * reach * .055
+      split.y -= Math.sin(t * Math.PI) * reach * .072
       const side = fork % 2 ? 1 : -1
-      const twig = dir.clone().applyAxisAngle(up, side * mix(.37,.96,forkRandom()))
-      const length = lod === 0 ? mix(.22,.40,forkRandom()) : mix(.34,.60,forkRandom())
-      const end = split.clone().addScaledVector(twig, reach * length)
-      end.y += reach * mix(-.13,.21,forkRandom())
-      const spread = mix(.145,.235,forkRandom()) * (lod === 2 ? 1.5 : 1)
-      const pitch = lod === 2 ? -farPitch : roll * .45 + side * .55
+      const twig = dir.clone().applyAxisAngle(up, side * mix(.39,.95,forkRandom()))
+      const extent = lod === 0 ? mix(.28,.48,forkRandom()) : mix(.47,.67,forkRandom())
+      const end = split.clone().addScaledVector(twig, reach * extent)
+      end.y -= reach * mix(.035,.24,forkRandom())
+      const spread = mix(.185,.285,forkRandom()) * (lod === 2 ? 1.83 : 1)
+      const pitch = lod === 2 ? -farPitch : nearPitch + side * .52
       spray(needles, split, end, reach * spread, pitch, lod === 0 ? 2 : 1)
     }
 
