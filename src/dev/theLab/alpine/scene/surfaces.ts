@@ -9,6 +9,7 @@ const stoneMaps = new WeakMap<Climate, { map: T.DataTexture; users: number }>()
 function graniteMap() {
   const size = 256
   const pixels = new Uint8Array(size * size * 4)
+  const heights = new Float32Array(size * size)
   // Blend opposite edges of a larger seeded field. Smooth blend weights
   // keep the corner and its slope continuous when the map repeats.
   function tile(u: number, v: number, xScale: number, yScale: number, seed: number) {
@@ -29,11 +30,24 @@ function graniteMap() {
       const crushed = tile(u, v, 63, 49, 18)
       const pyrite = tile(u, v, 105, 101, 81)
       const seam = clamp(1 - Math.abs(ribs + .32 * (warped - .5) - .54) * 13) * clamp((packet - .31) * 2.7)
-      const offset = (j * size + i) * 4
-      pixels[offset] = Math.round(clamp(.48 + .37 * (ribs - .5) + .25 * (crushed - .5) - .30 * seam) * 255)
-      pixels[offset + 1] = Math.round(warped * 255)
-      pixels[offset + 2] = Math.round(mix(crushed, pyrite, .6) * 255)
+      const index = j * size + i
+      const offset = index * 4
+      heights[index] = .37 * ribs + .24 * crushed - .22 * seam
+      pixels[offset + 2] = Math.round(mix(warped, mix(crushed, pyrite, .60), .32) * 255)
       pixels[offset + 3] = Math.round(seam * 255)
+    }
+  }
+  // Store central differences of the same periodic field. Mips now average
+  // the signed slopes, so shading does not depend on screen-space quads.
+  for (let j = 0; j < size; j++) {
+    const previous = (j + size - 1) % size
+    const next = (j + 1) % size
+    for (let i = 0; i < size; i++) {
+      const index = j * size + i
+      const dx = heights[j * size + (i + 1) % size] - heights[j * size + (i + size - 1) % size]
+      const dy = heights[next * size + i] - heights[previous * size + i]
+      pixels[index * 4] = Math.round(255 * (.5 + .5 * clamp(dx * 5.5, -1, 1)))
+      pixels[index * 4 + 1] = Math.round(255 * (.5 + .5 * clamp(dy * 5.5, -1, 1)))
     }
   }
   const map = new T.DataTexture(pixels, size, size)
@@ -69,53 +83,62 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
       uniform sampler2D contact, granite;
       uniform vec4 bounds;
 
-      vec4 projection(vec3 p, vec3 n) {
+      vec2 slopes(vec4 graniteSample) {
+        return (graniteSample.rg - vec2(128.0 / 255.0)) * 2.0;
+      }
+
+      vec2 projection(vec3 p, vec3 n, out vec3 gradient) {
         vec3 weights = abs(n);
         weights *= weights;
         weights *= weights;
         weights /= max(.0001, weights.x + weights.y + weights.z);
-        vec4 x = texture2D(granite, vec2(p.z - p.y * .43,p.y + p.z * .24) + .13);
-        vec4 y = texture2D(granite, vec2(p.x - p.z * .37,p.z + p.x * .26) + .47);
-        vec4 z = texture2D(granite, vec2(p.x + p.y * .29,p.y - p.x * .31));
-        return x * weights.x + y * weights.y + z * weights.z;
-      }
-
-      vec3 rockNormal(vec3 n, float bumpHeight) {
-        vec3 u = dFdx(world), v = dFdy(world);
-        vec3 ru = cross(v,n), rv = cross(n,u);
-        float determinant = dot(u,ru);
-        vec3 gradient = (ru * dFdx(bumpHeight) + rv * dFdy(bumpHeight)) / max(abs(determinant),.000001);
-        gradient *= sign(determinant);
-        gradient /= max(1.0, length(gradient) * 1.28);
-        return normalize(n - gradient);
+        vec4 x = texture2D(granite, vec2(p.z - p.y * .43,p.y + p.z * .24) + .13, .5);
+        vec4 y = texture2D(granite, vec2(p.x - p.z * .37,p.z + p.x * .26) + .47, .5);
+        vec4 z = texture2D(granite, vec2(p.x + p.y * .29,p.y - p.x * .31), .5);
+        vec2 sx = slopes(x), sy = slopes(y), sz = slopes(z);
+        gradient = weights.x * vec3(0.0, sx.y - .43 * sx.x, sx.x + .24 * sx.y)
+                 + weights.y * vec3(sy.x + .26 * sy.y, 0.0, sy.y - .37 * sy.x)
+                 + weights.z * vec3(sz.x - .31 * sz.y, sz.y + .29 * sz.x, 0.0);
+        return x.ba * weights.x + y.ba * weights.y + z.ba * weights.z;
       }
 
       void main() {
         vec3 n = normalize(surfaceNormal);
         float distanceToEye = length(world - eye);
         float slope = clamp(n.y,0.0,1.0);
-        vec4 slab = projection(world * .039, n);
-        vec4 chips = texture2D(granite, world.xz * .38 + world.y * vec2(.20,.27));
-        float chipAmount = 1.0 - smoothstep(mix(13.0,29.0,detail), mix(62.0,89.0,detail), distanceToEye);
-        float mineral = mix(slab.b, chips.b, chipAmount);
-        float wetShore = 1.0 - smoothstep(.00,.86,world.y + chips.g * .23);
-        float seam = slab.a * (.47 + .53 * smoothstep(.26,.63,chips.g));
-        float wash = smoothstep(.48,.77,slab.g + .15 * slab.a);
-        float wetStreak = wash * seam * (1.0 - smoothstep(.31,.77,slope));
-        float cavity = smoothstep(.28,.50,slab.r);
-        vec3 rock = mix(vec3(.26,.265,.249),vec3(.54,.512,.452),smoothstep(.19,.79,slab.g));
-        rock *= (.84 + .30 * mineral) * (1.0 - .39 * seam - .16 * wetStreak);
-        float quartz = smoothstep(.60,.78,mineral) * (1.0 - .64 * seam);
-        rock += quartz * vec3(.058,.058,.052);
+        vec3 gradient;
+        vec2 slab = projection(world * .026, n, gradient);
+        vec4 chips = texture2D(granite, world.xz * .32 + world.y * vec2(.15,.24), .6);
+        float chipAmount = 1.0 - smoothstep(mix(11.0,21.0,detail), mix(49.0,74.0,detail), distanceToEye);
+        float mineral = mix(slab.x,chips.b,chipAmount * .64);
+        float wetShore = 1.0 - smoothstep(.00,.86,world.y + chips.b * .23);
+        float seam = smoothstep(.06,.53,slab.y) * (.59 + .41 * slab.x);
+        float cliff = (1.0 - smoothstep(.27,.71,slope)) * smoothstep(10.0,43.0,world.y);
+        // Long discontinuous fractures are nearly vertical with an oblique dip.
+        // Adjacent kernels contribute unequal widths and depths.
+        float fractureField = noise2(world.xz * vec2(.045,.037) + world.y * vec2(.012,-.023));
+        float fracture = smoothstep(.66,.85,fractureField) * cliff;
+        float wetStreak = (seam * .70 + fracture * .52) * (1.0 - smoothstep(.31,.77,slope));
+        float cavity = 1.0 - clamp(seam * .30 + fracture * .46,0.0,.55);
+        vec3 rock = mix(vec3(.20,.226,.225),vec3(.54,.518,.463),smoothstep(.19,.79,slab.x));
+        rock *= (.83 + .32 * mineral) * (1.0 - .36 * seam - .30 * fracture - .14 * wetStreak);
+        float quartz = smoothstep(.58,.74,mineral) * (1.0 - .64 * seam);
+        rock += quartz * vec3(.072,.069,.058);
+        float lichen = smoothstep(.53,.68,slab.x) * smoothstep(.45,.64,chips.b)
+          * chipAmount * (1.0 - .71 * seam) * (1.0 - .80 * wetShore);
+        vec3 lichenColor = mix(vec3(.16,.181,.067), vec3(.35,.274,.113), smoothstep(.50,.73,chips.b));
+        rock = mix(rock,lichenColor,lichen * .66);
         float ao = 1.0;
         vec3 albedo = rock * tint;
+        float rockExposure = 1.0;
         #if LAND
           float grass = smoothstep(.49,.92,slope) * smoothstep(.56,2.8,world.y)
-            * (1.0 - smoothstep(27.0,62.0,world.y)) * smoothstep(.17,.51,slab.g);
-          vec3 meadow = mix(vec3(.036,.054,.019), vec3(.127,.167,.061), chips.g);
+            * (1.0 - smoothstep(27.0,62.0,world.y)) * smoothstep(.17,.51,slab.x);
+          vec3 meadow = mix(vec3(.036,.054,.019), vec3(.127,.167,.061), chips.b);
           albedo = mix(rock, meadow, grass);
-          float snow = smoothstep(snowline - 6.0, snowline + 18.0, world.y + slab.g * 14.0)
-            * smoothstep(.51,.81,slope + .13 * slab.g);
+          rockExposure = mix(1.0,.06,grass);
+          float snow = smoothstep(snowline - 6.0, snowline + 18.0, world.y + slab.x * 14.0)
+            * smoothstep(.51,.81,slope + .13 * slab.x);
           albedo = mix(albedo, vec3(.66,.72,.78) * (.83 + .17 * cavity), snow);
           vec2 coverUV = (world.xz - bounds.xy) / bounds.zw;
           if (all(greaterThan(coverUV,vec2(0.0))) && all(lessThan(coverUV,vec2(1.0)))) {
@@ -123,8 +146,11 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
           }
         #endif
 
-        float relief = slab.r * mix(.53,1.30,detail) + chipAmount * .19 * chips.r;
-        vec3 roughNormal = rockNormal(n,relief);
+        vec2 fine = slopes(chips) * chipAmount * .15;
+        gradient += vec3(fine.x, .47 * fine.x + .75 * fine.y, fine.y);
+        vec3 tangentGradient = gradient - n * dot(n,gradient);
+        float relief = mix(.10,.19,detail) * rockExposure;
+        vec3 roughNormal = normalize(n - tangentGradient * relief);
         float incidence = max(0.0,dot(roughNormal,sunDir));
         float crevice = mix(.53,1.0,cavity) * (1.0 - .18 * seam);
         vec3 halfVector = normalize(sunDir + normalize(eye - world));
