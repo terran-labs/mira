@@ -31,7 +31,7 @@ const up = new T.Vector3(0, 1, 0)
 const across = new T.Vector3(1, 0, 0)
 
 function stem(builder: MeshBuilder, path: T.Vector3[], root: number, tip: number, sides: number) {
-  let prior = 0
+  let previousRing = 0
   for (let i = 0; i < path.length; i++) {
     const point = path[i]
     const axis = path[Math.min(i + 1, path.length - 1)].clone().sub(path[Math.max(i - 1, 0)]).normalize()
@@ -39,13 +39,15 @@ function stem(builder: MeshBuilder, path: T.Vector3[], root: number, tip: number
     const v = new T.Vector3().crossVectors(axis, u)
     const t = i / (path.length - 1)
     const r = mix(root, tip, t)
+    let ring = 0
     for (let side = 0; side <= sides; side++) {
       const angle = (side % sides) / sides * Math.PI * 2
       const edge = point.clone().addScaledVector(u, Math.cos(angle) * r).addScaledVector(v, Math.sin(angle) * r)
       const index = builder.vertex(edge, side / sides, t)
-      if (i && side) builder.quad(prior + side - 1, prior + side, index - 1, index)
+      if (!side) ring = index
+      if (i && side) builder.quad(previousRing + side - 1, previousRing + side, index - 1, index)
     }
-    prior += i === 0 ? 0 : sides + 1
+    previousRing = ring
   }
 }
 
@@ -89,23 +91,23 @@ export function needleTexture() {
       }
     }
   }
-  line(11, 128, 250, 126, 1.8, 112)
-  for (let branch = 0; branch < 17; branch++) {
-    const t = (branch + 1 + rand() * .7) / 19
+  line(11, 128, 250, 126, 1.9, 112)
+  for (let branch = 0; branch < 21; branch++) {
+    const t = (branch + 1 + rand() * .7) / 23
     const side = branch % 2 ? 1 : -1
     const x = mix(13, 223, t)
     const y = 128 + Math.sin(t * 7.1) * 4
-    const length = (23 + 75 * Math.sin(t * Math.PI) ** .72) * mix(.68, 1, rand())
+    const length = (27 + 91 * Math.sin(t * Math.PI) ** .72) * mix(.68, 1, rand())
     const endX = Math.min(250, x + mix(17, 45, rand()))
     const endY = y + side * length
     line(x, y, endX, endY, 1.25, 134)
-    for (let needle = 0; needle < 30; needle++) {
-      const s = (needle + rand()) / 30
+    for (let needle = 0; needle < 39; needle++) {
+      const s = (needle + rand()) / 39
       const nx = mix(x, endX, s), ny = mix(y, endY, s)
       const fan = Math.sin(Math.PI * mix(.14, .98, s))
-      const reach = (8 + 15 * rand()) * fan
-      line(nx, ny, nx + reach * (needle % 2 ? .96 : -.60), ny + side * reach * .60,
-        mix(.82, 1.55, rand()), Math.round(mix(110, 234, rand())))
+      const reach = (10 + 17 * rand()) * fan
+      line(nx, ny, nx + reach * (needle % 2 ? .96 : -.66), ny + side * reach * .63,
+        mix(1.05, 1.65, rand()), Math.round(mix(98, 221, rand())))
     }
   }
   const texture = new T.DataTexture(bytes, size, size, T.RGBAFormat)
@@ -120,19 +122,20 @@ function crown(form: number, lod: number) {
   const rand = random(seed + form * 141)
   const wood = new MeshBuilder(), needles = new MeshBuilder()
   const sway = (rand() - .47) * .23
-  const breadth = mix(.78, 1.25, rand())
-  const bare = mix(.13, .34, rand())
+  const breadth = mix(.96, 1.28, rand())
+  const bare = mix(.09, .22, rand())
   const center = (t: number) => new T.Vector3(sway * t ** 1.45, t, .026 * Math.sin(t * 4.5) * t)
   stem(wood, Array.from({ length: 6 }, (_, i) => center(i / 5)), .029, .002, lod === 0 ? 9 : 5)
   const windward = rand() * Math.PI * 2
-  for (let i = 0; i < 30; i++) {
-    const progress = (i + rand() * .71) / 30
+  for (let i = 0; i < 34; i++) {
+    const progress = (i + rand() * .71) / 34
     const height = mix(bare, .985, progress)
     const azimuth = windward + i * 2.39996 + (rand() - .5) * .62
     const exposed = mix(.68, 1.22, .5 + .5 * Math.cos(azimuth - windward))
-    const reach = Math.pow(1 - progress, .71) * .29 * breadth * exposed * mix(.62, 1.23, rand())
+    const reach = Math.pow(1 - progress, .70) * .30 * breadth * exposed * mix(.64, 1.23, rand())
     const roll = (rand() - .46) * .84
     const sweep = mix(-.60, .12, rand())
+    const forkRandom = random(seed + form * 563 + i * 331)
     if (lod === 2 && i % 3 === 1) continue
     const base = center(height)
     const dir = new T.Vector3(Math.cos(azimuth), 0, Math.sin(azimuth))
@@ -141,17 +144,17 @@ function crown(form: number, lod: number) {
     const tip = base.clone().addScaledVector(dir, reach)
     tip.y += reach * (sweep + .2)
     if (lod < 2) stem(wood, [base, elbow, tip], reach * .056, reach * .006, lod === 0 ? 5 : 4)
-    spray(needles, base.clone().lerp(elbow, .39), tip, reach * .32, roll, 2)
-    if (lod === 2) continue
-    for (let fork = 0; fork < (lod === 0 ? 4 : 2); fork++) {
-      const t = .25 + fork * .16
+    spray(needles, base.clone().lerp(elbow, .31), tip, reach * .40, roll, lod === 2 ? 1 : 2)
+    const forks = lod === 0 ? 5 : lod === 1 ? 3 : 1
+    for (let fork = 0; fork < forks; fork++) {
+      const t = .19 + fork * .14
       const split = base.clone().lerp(tip, t)
       split.y -= Math.sin(t * Math.PI) * reach * .073
-      const twig = dir.clone().applyAxisAngle(up, (fork % 2 ? 1 : -1) * mix(.48, 1.0, rand()))
-      const end = split.clone().addScaledVector(twig, reach * mix(.39, .66, rand()))
-      end.y += reach * mix(-.22, .14, rand())
-      spray(needles, split, end, reach * mix(.12, .22, rand()), roll + (fork % 2 ? -.66 : .66), 2)
-      if (lod === 0 && fork < 2) stem(wood, [split, end], reach * .012, reach * .002, 4)
+      const twig = dir.clone().applyAxisAngle(up, (fork % 2 ? 1 : -1) * mix(.48, 1.0, forkRandom()))
+      const end = split.clone().addScaledVector(twig, reach * mix(.39, .66, forkRandom()))
+      end.y += reach * mix(-.22, .14, forkRandom())
+      spray(needles, split, end, reach * mix(.17, .27, forkRandom()), roll + (fork % 2 ? -.81 : .81), lod === 2 ? 1 : 2)
+      if (lod === 0 && fork < 2) stem(wood, [split, end], reach * .013, reach * .002, 4)
     }
   }
   return { wood: wood.finish(), needles: needles.finish() }
@@ -182,8 +185,10 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
     contacts.push({ x, z, radius: h * .27, shade: .70 })
   }
   for (const [x, z, h, turn] of [
-    [-14, 24, 17, 2.6], [-18, 20, 12, .7], [-19, 11, 15, 1.9],
-    [15, 25, 13, .5], [23, 19, 17, 3.3], [27, 8, 14, 1.0],
+    [-10, 14, 17, 2.6], [-13, 7, 12, .7], [-17, 14, 15, 1.9],
+    [-9, 22, 13, .2], [-16, 5, 10, 1.4], [-13, 24, 16, 2.2],
+    [13, 11, 15, .5], [17, 1, 17, 3.3], [17, 14, 14, 1.0],
+    [15, 21, 12, 2.3], [12, 32, 18, .8], [21, -7, 15, 1.6],
     [-35, 1, 20, 2.1], [-29, -9, 16, 3.5], [-42, 1, 22, .2],
   ]) add(x, z, h, turn)
   for (let i = 0; i < 1420; i++) {
