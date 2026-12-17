@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
+import { withDrawnHeights } from './caves/openingMask'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -144,7 +145,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
  * either way.
  */
 export function packClipmap(data: TerrainData, cavity = false): Float32Array {
-  return packClipmapWithRelief(data, cavity).rgba
+  return withDrawnHeights(data, () => packClipmapWithRelief(data, cavity)).rgba
 }
 
 export interface ClipmapUpdateOptions {
@@ -202,7 +203,8 @@ export class ClipmapField {
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
-    const packed = packClipmapWithRelief(data, wantCavity)
+    // The atlas holds the surface the player sees: the hill over a cave, not its carved floor (#705).
+    const packed = withDrawnHeights(data, () => packClipmapWithRelief(data, wantCavity))
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
@@ -220,7 +222,7 @@ export class ClipmapField {
     const data = this.data
     const rgba = this.atlas.image.data as Float32Array | null | undefined
     if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
-    const baked = bakeCavity(data)
+    const baked = withDrawnHeights(data, () => bakeCavity(data))
     for (let i = 0; i < baked.ao.length; i++) {
       rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
     }

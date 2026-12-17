@@ -26,6 +26,7 @@ import { horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainData } from './generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { refineCliffs, type CliffDetail } from './cliffSubdivision'
+import { drawnHeightLifts, withDrawnHeights } from './caves/openingMask'
 
 export const cliffSubdiv = defineParam<number>({
   id: 'terrain.cliffSubdiv', label: 'Subdivide steep cliffs', group: 'Terrain',
@@ -409,6 +410,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   group.matrixWorldAutoUpdate = false
   const cellsPerSide = data.resolution - 1
   const cells = Math.min(CHUNK_CELLS, cellsPerSide)
+  // The surface the player sees: the hill over a cave, not its carved floor (#705).
+  const lifts = drawnHeightLifts(data)
   if (cellsPerSide % cells !== 0) throw new Error(`terrain cells ${cellsPerSide} not a multiple of ${cells}`)
   const perSide = cellsPerSide / cells
   const baseLevel0Template = chunkIndices(cells, 1)
@@ -441,7 +444,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const flipped = new Uint8Array(cells * cells)
       const x0 = cx * cells
       const z0 = cz * cells
-      const metrics = fillChunk(base, data, x0, z0, cells, level0Index, flipped)
+      const metrics = withDrawnHeights(data, () => fillChunk(base, data, x0, z0, cells, level0Index, flipped), lifts)
       const chunk: Chunk = {
         source: data,
         x0,
@@ -616,10 +619,12 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       for (const _ of this.updateSteps(next)) { /* One chunk per step. */ }
     },
     *updateSteps(next) {
+      // The surface the player sees (#705): lifted per chunk, never across a yield.
+      const nextLifts = drawnHeightLifts(next)
       for (const ch of chunks) {
         const spanStart = longFrames.start()
         try {
-          const metrics = fillChunk(ch.base, next, ch.x0, ch.z0, ch.cells, ch.level0Index, ch.flipped)
+          const metrics = withDrawnHeights(next, () => fillChunk(ch.base, next, ch.x0, ch.z0, ch.cells, ch.level0Index, ch.flipped), nextLifts)
           ch.err1 = metrics.err1
           ch.source = next
           applyDetail(ch)

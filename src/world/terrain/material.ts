@@ -16,6 +16,7 @@ import {
   normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { openingKeep } from './caves/openingMask'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
@@ -3208,6 +3209,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (on && !rich) { rich = true; rebuild() }
   }
   if (clipmap) material.positionNode = clipmap.position
+  // The hill over a cave is this surface; it is cut only where the cave opens (caves/openingMask.ts,
+  // #705). three applies a material's mask in its colour, depth and shadow passes alike.
+  material.maskNode = openingKeep(positionWorld.xz)
   material.name = 'terrain'
   applyCurve(material)
 

@@ -45,8 +45,6 @@ const SHAPE = {
   chamberLong: 19, chamberWide: 16, chamberHeight: 12, apron: 12, bend: 9,
 } as const
 
-/** The ground is sunk by up to this much in a ring round the pit, so the hill's skin stands clear of it. */
-const RING_DEPTH = 1.2
 const CHAMBER_RING_COS = new Float64Array(9)
 const CHAMBER_RING_SIN = new Float64Array(9)
 for (let k = 0; k < 8; k++) {
@@ -641,12 +639,11 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix
       const before = data.heights[i]
-      // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
-      // No ring where the hill is no higher than the floor: nothing is roofed over there.
+      // The floor inside, then the pit's side back up to the untouched ground at PIT_EDGE. No
+      // shallow ring beyond it (#705): that ring only gave the old drawn copy of the hill room to
+      // dive under, and left the drivable ground lower than the hill the terrain now draws.
       const floor = floorAt(c, local.s) - magmaBasinDrop(c, wx, wz)
-      const ring = isOutlet ? before
-        : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
-      const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
+      const target = floor + (before - floor) * smoothstep(floorMargin, pitEdge, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
       if (target < before) data.heights[i] = target
       // Dark, damp rock underfoot once inside either open portal.

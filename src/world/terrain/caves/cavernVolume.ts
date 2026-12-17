@@ -82,6 +82,8 @@ const VOLUME_MARGIN = 9
 const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
+/** How far drawn rock that is wholly the hill's skin is sunk under the terrain's surface (m). */
+const DRAW_TUCK = 0.6
 
 /**
  * Exact local `#428` cavity AO (`cavity.ts`) over a cavern's uncarved hill patch using a 2D prefix
@@ -483,9 +485,8 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     if (gridIndex[i] >= 0) return gridIndex[i]
     const x = -half + (g.ix0 + ix) * cell, z = -half + (g.iz0 + iz) * cell
     // Dive under the terrain toward the edge: it was sunk less than this there, so they cross.
-    const sink = Math.max(2.5 * smoothstep(SKIN_DIVE, limit, pv[i]), openGroundSink(g.heights[i] - floorAt(c, ps[i])))
     const i3 = i * 3
-    gPos.push(x - c.centreX, g.heights[i] - sink, z - c.centreZ)
+    gPos.push(x - c.centreX, hillCopyHeight(c, g.heights[i], ps[i], pv[i]), z - c.centreZ)
     gNor.push(groundNormals[i3], groundNormals[i3 + 1], groundNormals[i3 + 2])
     gVol.push(g.volcanic[i])
     gAo.push(patchAo[i])
@@ -564,9 +565,18 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]; rock.glow[i] = vGlow[v]
   }
 
-  // One triangle list for physics: the ground first, then the rock without its floor.
+  // One triangle list for physics: the ground first, then the rock without its floor. It takes the
+  // rock where the field put it; only the drawn copy below is tucked.
   const vertices = new Float32Array((groundCount + rockCount) * 3)
   vertices.set(ground.positions); vertices.set(rock.positions, groundCount * 3)
+  // The terrain draws the hill now (openingMask.ts), so rock that is mostly the hill's own skin would
+  // lie on it, face to face, and fight it for depth. Drawn only: it sinks under the terrain by its skin
+  // weight, so the rock rises out of the ground at a clean crossing and the hill is drawn once (#705).
+  for (let i = 0; i < rockCount; i++) {
+    const v = rockPart.order[i]
+    if (floorVertex[v]) continue
+    rock.positions[i * 3 + 1] -= DRAW_TUCK * vSkin[v]
+  }
   const indices = new Uint32Array(ground.indices.length + solidRockIndices)
   indices.set(ground.indices)
   for (let i = 0; i < solidRockIndices; i++) indices[ground.indices.length + i] = rock.indices[i] + groundCount
@@ -578,6 +588,15 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   assertFinite(ground.positions); assertFinite(ground.normals)
   assertFinite(rock.positions); assertFinite(rock.normals); assertFinite(rock.glow)
   return { ground, rock, collider: { vertices, indices }, ms: performance.now() - start }
+}
+
+/**
+ * Where the hill's copy over a cavern stood (#705): the pre-carve ground `before`, sunk where the hill
+ * is no higher than the floor (open ground, nothing to roof) and toward the edge of the cavern's reach.
+ * The collider keeps these triangles; the terrain draws the same surface (openingMask.ts).
+ */
+export function hillCopyHeight(c: CavernPlacement, before: number, s: number, planDist: number): number {
+  return before - Math.max(2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, planDist), openGroundSink(before - floorAt(c, s)))
 }
 
 /** Height of the hill's surface over a cavern at a world position, as it was before the carve. */

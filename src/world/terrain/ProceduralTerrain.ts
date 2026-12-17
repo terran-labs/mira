@@ -83,6 +83,7 @@ import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
 import { type AccessGrid } from './caves/skyAccessParams'
 import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
+import { updateOpeningMask } from './caves/openingMask'
 import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** Groundcover reads vehicle physics. A detached departure mesh can still be drawn. */
@@ -164,6 +165,8 @@ export class ProceduralTerrain implements Terrain {
   private waterLevelMapVersion = -1
 
   private makeMeshes(deferCavity = false): TerrainMeshes {
+    // The cave openings the terrain is cut at, for whichever terrain path draws it (#705).
+    updateOpeningMask(this.data)
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
     const field = new ClipmapField()
     const look = createTerrainMaterial(field.nodes(), this.look.roadField)
@@ -980,6 +983,7 @@ export class ProceduralTerrain implements Terrain {
       this.sunken.rebuild()
       this.caves.rebuild()
       this.arches.rebuild()
+      updateOpeningMask(this.data)
       this.caverns.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
