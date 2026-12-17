@@ -1670,6 +1670,17 @@ export function* followHeadingSearch(input: FollowHeadingInput): Generator<undef
   return allClear ?? clear ?? best ?? { hard: -Infinity, otherSun: -Infinity, selectedShown: false, turn: 0, pitch: pose.pitch, rule: 'least-bad' }
 }
 
+/**
+ * The heading choice again after a rotation (#747): the current pose first, alone; kept when it is still
+ * clear in the new layout, else the full search, with the same limits and the turn already spent since
+ * the tap (`turned`), so the budget is the original one.
+ */
+export function* followRecheckSearch(input: FollowHeadingInput): Generator<undefined, FollowChoice> {
+  const current = yield* followHeadingSearch({ ...input, yawMax: 0, pitchMax: input.pose.pitch })
+  if (current.selectedShown && current.hard >= 0) return current
+  return yield* followHeadingSearch(input)
+}
+
 /** followHeadingSearch run to the end at once (tests and other synchronous callers). */
 export function chooseFollowHeading(input: FollowHeadingInput): FollowChoice {
   const search = followHeadingSearch(input)
@@ -2875,6 +2886,10 @@ export class Galaxy {
   private followAnchor: number | null = null
   private followSearch: Generator<undefined, FollowChoice> | null = null
   private followChoice: FollowChoice | null = null
+  /** Manual control, a clock jump or an orbit study ended this selection's automatic heading: nothing re-chooses it. */
+  private followCancelled = false
+  /** The pending search is a rotation's re-check (followRecheckSearch), not the selection's first choice. */
+  private followRecheck = false
   /** The framing, compression and card top a heading search in progress is scoring. */
   private followFit: { framing: Readonly<Vec>; compression: number; cardTop: number | undefined; banner?: FollowBannerFit } | null = null
   private swingPitch: SwingAxis = { aim: REST.pitch, aimSpeed: 0, view: REST.pitch, viewSpeed: 0 }
@@ -2952,6 +2967,7 @@ export class Galaxy {
       // A world's card open across a rotation: the name's height above the Sun was found at the other
       // layout's rest, so stepMark solves it once for this one (#747). Not on other resizes.
       if (rotated && this.selectedBiome !== undefined) this.markRiseLayoutStale = true
+      if (rotated) this.recheckOnRotation()
       this.hostWidth = w
       this.hostHeight = h
       const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
@@ -4944,7 +4960,7 @@ export class Galaxy {
     this.selectionManual = false
     this.wake = 2
     // Frame the selected world once, at selection (no per-frame correction), and go back on close.
-    this.followSearch = null; this.followChoice = null
+    this.followSearch = null; this.followChoice = null; this.followCancelled = false; this.followRecheck = false
     this.followAnchor = id !== undefined ? this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock : null
     this.followSelected = id !== undefined
     if (id === undefined) this.followPending = false
@@ -4961,7 +4977,18 @@ export class Galaxy {
     return !this.options.worlds.some(world => { const id = bodyOf(world).id; return id !== undefined && getMotionStudy(id, 'orbit') !== null })
   }
   /** Manual camera input while a card is open: no heading choice for this selection after it. */
-  private cancelFollowSearch(): void { this.followSearch = null; this.followFit = null; this.followPending = false }
+  private cancelFollowSearch(): void { this.followSearch = null; this.followFit = null; this.followPending = false; this.followRecheck = false; this.followCancelled = true }
+  /**
+   * A rotation with a settled automatic choice (#747): the chosen pose was judged in the other layout. Check it
+   * once in the new one and choose again, from the tap's own budget, only if it fails there. Never after manual
+   * control, a clock jump or a study, under reduced motion, or while a choice is still pending.
+   */
+  private recheckOnRotation(): void {
+    if (this.followCancelled || this.followPending || !this.followChoice || !this.followSelected) return
+    if (this.selectedBiome === undefined || !this.selectionPose || this.reduced.matches || !this.displayFormation()) return
+    this.followSearch = null; this.followFit = null
+    this.followPending = true; this.followRecheck = true
+  }
   /** The view's turn beyond the formation's since the tap, rad: what the one turn budget has spent. */
   private get followTurned(): number { return this.followAnchor === null ? 0 : this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock - this.followAnchor }
   /**
@@ -5005,7 +5032,7 @@ export class Galaxy {
       // The mark's half height, read once here (frameForBanner reads it each frame) for the modelled fit.
       const bannerFit = fit.banner ? { ...fit.banner, markHalf: (this.options.logo?.()?.box.height ?? 0) / 2,
         markAbove: landscape ? undefined : this.selectedMarkAbove(fit.banner.frame[2]) } : undefined
-      this.followSearch = followHeadingSearch({
+      this.followSearch = (this.followRecheck ? followRecheckSearch : followHeadingSearch)({
         bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
         pose: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
         turned: this.followTurned,
@@ -5023,7 +5050,7 @@ export class Galaxy {
       // The budget is spent from the tap: if the view has turned since the search began (a frame that
       // did not follow), choose again from here rather than exceed it.
       if (Math.abs(this.followTurned + choice.turn) > selectYawMax.value + 1e-9 && choice.turn !== 0) return
-      this.followPending = false
+      this.followPending = false; this.followRecheck = false
       this.followChoice = choice
       this.followSelected = choice.selectedShown
       if (!choice.selectedShown || (choice.turn === 0 && Math.abs(choice.pitch - this.pitch) < 1e-6)) return
@@ -5061,6 +5088,7 @@ export class Galaxy {
     const formation = this.displayFormation(), search = !this.reduced.matches && formation
     this.followSearch = null
     this.followPending = search
+    this.followRecheck = false
     this.selectionPose = selectedWorldPose(places, index, { yaw: this.yaw, pitch: selectPitch.value, distance }, search || !formation ? 0 : selectYawMax.value,
       { width, height, frame: this.framing, landscape, squeeze: !landscape && width < height && portraitSqueeze.value > 0 })
     // Tell the host where the scene will end in the view being eased to, so the card is placed

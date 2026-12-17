@@ -1111,4 +1111,75 @@ describe('galaxy layout', () => {
     const live = liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + chosen.turn, chosen.pitch, distance)
     expect(live, `${chosen.rule} turn ${chosen.turn.toFixed(3)} pitch ${chosen.pitch}`).toBeGreaterThanOrEqual(-0.05)
   })
+
+  // #747 (7800476195): a settled automatic choice kept across a rotation was judged in the other layout. One
+  // re-check on the orientation change: the pose is kept while it is still clear, else chosen again from the
+  // tap's own budget; nothing after manual control.
+  const settleRig = (ms = 1000 / 60) => {
+    const rig = followRig(tropicTap)
+    rig.g['pointers'].clear()
+    for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += ms) rig.frame(ms)
+    for (let i = 0; i < 30; i++) rig.frame(ms)
+    return rig
+  }
+  const rotate = (rig: ReturnType<typeof settleRig>, cardTop: number) => {
+    Object.assign(rig.g, { options: { ...rig.g['options'], bannerDrawnTop: () => cardTop } })
+    rig.g['recheckOnRotation']()
+  }
+  const runOut = (rig: ReturnType<typeof settleRig>) => {
+    let most = 0
+    for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += 1000 / 60) { rig.frame(1000 / 60); most = Math.max(most, Math.abs(rig.beyond())) }
+    for (let i = 0; i < 120; i++) { rig.frame(1000 / 60); most = Math.max(most, Math.abs(rig.beyond())) }
+    return most
+  }
+
+  it('keeps a settled automatic pose across a rotation while it is still clear there', () => {
+    const rig = settleRig()
+    const first = rig.g['followChoice'] as { turn: number; hard: number }
+    expect(first.hard).toBeGreaterThanOrEqual(0)
+    const before = rig.beyond()
+    rotate(rig, tropicTap.cardTop)
+    expect(rig.g['followPending']).toBe(true)
+    runOut(rig)
+    expect(rig.g['followPending']).toBe(false)
+    expect((rig.g['followChoice'] as { turn: number }).turn).toBe(0)
+    expect(Math.abs(rig.beyond() - before)).toBeLessThan(1e-5)
+  })
+
+  it('chooses again after a rotation that breaks the pose, once, from the turn budget of the tap', () => {
+    const rig = settleRig()
+    // A layout where the kept pose fails: the card's top now sits above the scene.
+    rotate(rig, 150)
+    const most = runOut(rig)
+    expect(rig.g['followPending']).toBe(false)
+    expect(rig.g['followRecheck']).toBe(false)
+    // The re-check searched with what the tap's budget had already spent, not a fresh one.
+    const second = rig.g['followChoice'] as { turn: number; hard: number }
+    // The kept pose failed here (else it would be kept clear, unturned), so the full search ran.
+    expect(second.turn !== 0 || second.hard < 0).toBe(true)
+    expect(Math.abs(rig.spent() + second.turn)).toBeLessThanOrEqual(0.35 + 1e-6)
+    expect(most).toBeLessThanOrEqual(0.35 + 1e-6)
+    // Once: nothing pending afterwards, however long the card stays open.
+    for (let i = 0; i < 300; i++) rig.frame(1000 / 60)
+    expect(rig.g['followPending']).toBe(false)
+  })
+
+  it('never re-chooses after manual control, a clock jump or under reduced motion', () => {
+    const manual = settleRig()
+    manual.g['cancelFollowSearch']()
+    const held = manual.beyond()
+    rotate(manual, 300)
+    expect(manual.g['followPending']).toBe(false)
+    for (let i = 0; i < 120; i++) manual.frame(1000 / 60)
+    expect(Math.abs(manual.beyond() - held)).toBeLessThan(1e-5)
+    const jumped = settleRig()
+    jumped.g['orbitClock'] += 30
+    jumped.frame(1000 / 60)
+    rotate(jumped, 300)
+    expect(jumped.g['followPending']).toBe(false)
+    const still = settleRig()
+    Object.assign(still.g, { reduced: { matches: true } })
+    rotate(still, 300)
+    expect(still.g['followPending']).toBe(false)
+  })
 })
