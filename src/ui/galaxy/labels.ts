@@ -215,6 +215,8 @@ export interface CaptionOption {
   inline?: 'start' | 'end'
   blockEnd?: true
   fallback?: true
+  /** The name in two lines at a word break, at the same size: the last resort (CaptionMetrics.wrap). */
+  wrap?: true
 }
 
 interface CaptionMetrics {
@@ -225,6 +227,13 @@ interface CaptionMetrics {
   moon?: boolean
   /** Paired public globe for a private twin companion, used to try parent-clearing outward anchors. */
   twinOf?: ScreenDisc
+  /**
+   * The name's two lines at its most even word break, each measured as drawn, before the scale.
+   * Given, a name that has no single-line place may wrap there as a last resort (#747: a planet
+   * beside its moon, a neighbour's name below and another globe above can leave no line long
+   * enough). Absent for a name of one word.
+   */
+  wrap?: readonly [CaptionSize, CaptionSize]
 }
 
 export interface CaptionSpace extends CaptionSize {
@@ -296,7 +305,7 @@ export function captionRows(box: ScreenBox, rows: readonly CaptionSize[], inline
 /** Candidate hit boxes. Keep the richer text if it fits near the disc. */
 export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space: CaptionSpace, places: readonly LabelPlace[], sun?: ScreenDisc): CaptionOption[] {
   const { width, height, blockers } = space
-  const { scale, name, biome, count, moon, twinOf } = metrics
+  const { scale, name, biome, count, moon, twinOf, wrap } = metrics
   if (screenDiscClearance(width, height, place) >= 0) return []
   const otherBodies: LabelPlace[] = []
   for (let i = 0; i < places.length; i++) {
@@ -322,12 +331,15 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
   const clear: CaptionOption[] = [], bright: CaptionOption[] = []
   const fallback: CaptionOption[] = []
   const bodyGap = moon ? MOON_CLEARANCE : 1
-  const alternatives: { content: CaptionContent; rows: CaptionSize[] }[] = [
+  const wrapped: CaptionOption[] = []
+  const alternatives: { content: CaptionContent; rows: readonly CaptionSize[]; wraps?: true }[] = [
     { content: 'full', rows: count ? [name, biome, count] : [name, biome] },
     ...(count ? [{ content: 'with-count' as const, rows: [name, count] }] : []),
     { content: 'name', rows: [name] },
+    // Last: the name alone in two lines, offered only behind every single-line place.
+    ...(wrap && !moon && !twinOf ? [{ content: 'name' as const, rows: wrap, wraps: true as const }] : []),
   ]
-  for (const { content, rows } of alternatives) {
+  for (const { content, rows, wraps } of alternatives) {
     const inkSizes = new Array<CaptionSize>(rows.length)
     let maxRowWidth = MIN_CAPTION_WIDTH * scale
     let totalRowHeight = 0
@@ -456,6 +468,17 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
         [place.x + side, middleY + slide, 'right-shift-down'],
       ]))
     }
+    if (wraps) {
+      // A wrapped name is a fallback, clear of the glare: captionLayout takes it only for a name
+      // that has no other place, so every ordinary placement is kept and returns once it is free.
+      for (const { solarGap, ...choice } of choices) {
+        const { box } = choice
+        if (solarGap <= 0 || wrapped.some(option => option.box.left === box.left && option.box.top === box.top &&
+          option.box.right === box.right && option.box.bottom === box.bottom)) continue
+        wrapped.push({ ...choice, anchor: `wrap-${choice.anchor}`, fallback: true, wrap: true })
+      }
+      continue
+    }
     for (const { solarGap, ...choice } of choices) {
       const { box } = choice
       if (moon && solarGap <= 0) continue
@@ -495,7 +518,7 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     clear.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
     bright.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
   }
-  return [...clear, ...bright, ...fallback]
+  return [...clear, ...bright, ...fallback, ...wrapped]
 }
 
 function captionAnchorRank(option: CaptionOption): number {
