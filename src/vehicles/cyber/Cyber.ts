@@ -827,6 +827,7 @@ export class Cyber extends Vehicle {
     const handbrakeEase = this.handbrake ? 1 - HANDBRAKE_EASE : 1
     this.driftTrial.step(CYBER_DRIFT_BUILD[build.config] ?? null, this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
+    const driftFront = this.driftTrial.frontSteer()
 
     const grip = build.grip
     const crabbing = this.crabWalkActive
@@ -857,7 +858,7 @@ export class Cyber extends Vehicle {
       const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
       for (let i = 0; i < n; i++) {
         const wheel = this.wheels[i]
-        const targetYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw)
+        const targetYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
         this.steer[i] = smoothWheelSteer(this.steer[i], targetYaw, dt)
       }
     }

@@ -723,6 +723,7 @@ export class Omega extends Vehicle {
     const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
     this.driftTrial.step(this.build.gear === 'tracks' ? null : driftBuildOf('omega', this.build.name), this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
+    const driftFront = this.driftTrial.frontSteer()
 
     // Steering (chassis/SteeringRig.ts). In the air every wheel reaches for its slow-speed lock
     // (#513, omega.airSteerReach); the step a wheel lands it takes the ground's angle again.
@@ -814,7 +815,7 @@ export class Omega extends Vehicle {
     let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
-      const groundYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, STEER), -trackMaxYaw, trackMaxYaw)
+      const groundYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, STEER), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
       const airYaw = this.airReach > 0 ? clamp(wheelYaw(wheel.front, wheel.steerShare, AIR_STEER), -trackMaxYaw, trackMaxYaw) : groundYaw
       const lx = wheel.side * hubX, lz = wheelZ(wheel)
       // The hub at its bump stop: the suspension's own, or lower where the arch over it demands (chassis fenderHubCap).

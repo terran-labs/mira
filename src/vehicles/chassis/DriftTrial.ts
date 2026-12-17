@@ -34,6 +34,12 @@ export interface DriftTrialTune {
    * returns to full, so a slide that runs away is still caught.
    */
   readonly side?: number
+  /**
+   * Front steering under a sustained pull, as a multiple of the driver's own front wheel angle (1 or
+   * unset is stock), reached over the same `fade` once the bite is over. Only while the handbrake is
+   * held; the instant it is released the front steers as stock again. A comparison setting (#550).
+   */
+  readonly frontSteer?: number
 }
 
 /** The seven wheeled builds that carry the rear handbrake. Tracks (lab only) stay stock. */
@@ -106,6 +112,14 @@ export class DriftTrialState {
     if (this.held <= tune.bite) return 1
     const u = tune.fade > 0 ? Math.min(1, (this.held - tune.bite) / tune.fade) : 1
     return 1 + (tune.sustain - 1) * smooth(u)
+  }
+
+  /** Multiplier on the front wheels' steering target: 1 unless a sustained pull is past its bite. */
+  frontSteer(): number {
+    const tune = this.tune
+    if (!tune || !this.active || tune.frontSteer === undefined || tune.frontSteer === 1 || this.held <= tune.bite) return 1
+    const u = tune.fade > 0 ? Math.min(1, (this.held - tune.bite) / tune.fade) : 1
+    return 1 + (tune.frontSteer - 1) * smooth(u)
   }
 
   /** The loose rear grip floor for a handbraked rear wheel: `hbBase` when stock, eased toward `side` times it. */

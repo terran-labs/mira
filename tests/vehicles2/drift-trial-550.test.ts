@@ -107,6 +107,46 @@ describe('sustained rear side grip', () => {
   })
 })
 
+describe('front steering under a sustained pull (#550 comparison)', () => {
+  it('is stock when off, during the bite, unset, and the moment the pull ends', () => {
+    const keep = DRIFT_TRIAL_TUNES['cyber.leviathan']
+    try {
+      const s = new DriftTrialState()
+      s.step('cyber.leviathan', true, false, 2)
+      expect(s.frontSteer()).toBe(1)
+      setDriftTrial(true)
+      s.step('cyber.leviathan', true, false, 2)
+      expect(s.frontSteer(), 'unset in the shipped tune').toBe(1)
+      DRIFT_TRIAL_TUNES['cyber.leviathan'] = { ...keep, frontSteer: 0.8 }
+      const t = new DriftTrialState()
+      t.step('cyber.leviathan', true, false, keep.bite * 0.5)
+      expect(t.frontSteer(), 'during the bite').toBe(1)
+      t.step('cyber.leviathan', true, false, keep.bite + keep.fade)
+      expect(t.frontSteer()).toBeCloseTo(0.8)
+      t.step('cyber.leviathan', false, false, 1 / 60)
+      expect(t.frontSteer(), 'released').toBe(1)
+    } finally { DRIFT_TRIAL_TUNES['cyber.leviathan'] = keep }
+  })
+})
+
+describe.each([['omega', 3], ['cyber', 3]] as [VehicleKind, number][])('%s config %i with a front steering reduction set', (kind, config) => {
+  const build = kind === 'omega' ? 'omega.leviathan' : 'cyber.leviathan'
+  const same: [string, number, Drive][] = [
+    ['straight service brake', 20, () => ({ x: 0, y: 0, brakes: true })],
+    ['service brake while steering', 20, () => ({ x: 1, y: 0, brakes: true })],
+    ['reverse from rest', 0, () => ({ x: 0.5, y: -1, brakes: false })],
+    ['creep below the gate', 0, () => ({ x: 1, y: 1, brakes: true })],
+    ['plain powered turn', 20, () => ({ x: 1, y: 1, brakes: false })],
+  ]
+  it.each(same)('%s is unchanged', (_name, entry, drive) => {
+    const keep = DRIFT_TRIAL_TUNES[build]
+    try {
+      DRIFT_TRIAL_TUNES[build] = { ...keep, frontSteer: 0.8 }
+      expect(run(kind, config, true, entry, drive, 3)).toEqual(run(kind, config, false, entry, drive, 3))
+    } finally { DRIFT_TRIAL_TUNES[build] = keep }
+  })
+})
+
 describe.each(BUILDS)('%s config %i under the drift trial', (kind, config) => {
   const same: [string, number, Drive][] = [
     ['straight service brake', 20, () => ({ x: 0, y: 0, brakes: true })],
