@@ -22,6 +22,7 @@ type Beat = {
 }
 
 const DURATION = 1.85
+const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
 const EXIT_JOIN_SECONDS = .32
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
@@ -135,6 +136,7 @@ export class OmegaTransfer {
   private started = false
   private time = 0
   private waiting = 0
+  private settled = 0
   private closed = false
 
   static start(scene: T.Scene, rey: Rey, omega: Omega, entering: boolean, terrain: TerrainSample): OmegaTransfer | null {
@@ -179,27 +181,41 @@ export class OmegaTransfer {
       this.cancel()
       return true
     }
-    const body = current.body, p = body.translation(), v = body.linvel(), spin = body.angvel()
-    if (Math.abs(p.y - this.launchPosition.y) > 6
-      || Math.hypot(p.x - this.launchPosition.x, p.z - this.launchPosition.z) > .25
-      || Math.hypot(v.x, v.z) > .22 || Math.hypot(spin.x, spin.y, spin.z) > .3
-      || !Number.isFinite(dryGround(this.terrain, p.x, p.z))) {
+    const body = current.body, p = body.translation(), v = body.linvel(), spin = body.angvel(), q = body.rotation()
+    const angularSpeed = Math.hypot(spin.x, spin.y, spin.z)
+    const waitingForLanding = this.entering && !this.started
+    if (!Number.isFinite(p.y + v.y + q.y + q.w + angularSpeed)
+      || !(1 - 2 * (q.x * q.x + q.z * q.z) > .94)
+      || Math.abs(p.y - this.launchPosition.y) > 6
+      || !(Math.hypot(p.x - this.launchPosition.x, p.z - this.launchPosition.z) <= .25)
+      || !(Math.hypot(v.x, v.z) <= .22)
+      || Math.abs(spin.y) > .3 || angularSpeed > (waitingForLanding ? 1.5 : .3)
+      || !Number.isFinite(dryGround(this.terrain, p.x, p.z))
+      || (this.entering && this.omega.underwaterSeal)) {
       this.cancel()
       return true
     }
-    // At rest the usual scan can hold Omega well above the step's reachable height.
-    // Wait on the ground during the scan and let the normal suspension land before climbing.
-    if (this.entering && !this.started && (arrivalHeld || !this.omega.object.visible || this.omega.wheelsGrounded === 0 || Math.abs(v.y) > .26)) {
+
+    if (waitingForLanding) {
       this.waiting += dt
+      // A moment of low vertical speed at the top of a suspension bounce can still have wheel
+      // contact. Require quiet support across several frames before lifting either boot.
+      const supported = !arrivalHeld && this.omega.object.visible && this.omega.wheelsGrounded > 0
+      this.settled = supported && Math.abs(v.y) <= .26 && angularSpeed <= .3
+        ? this.settled + Math.min(dt, .05)
+        : 0
       if (this.waiting > 6) { this.cancel(); return true }
-      this.rig.syncPose(dt)
+      if (this.settled < LANDING_SETTLE_SECONDS) {
+        this.rig.syncPose(dt)
+        return false
+      }
+      if (!this.sampleGround(true)) { this.cancel(); return true }
+      this.started = true
+      this.draw(0, dt)
       return false
     }
-    if (!this.started) {
-      if (this.entering && !this.sampleGround(true)) { this.cancel(); return true }
-      this.started = true
-    }
-    if (this.entering && (this.omega.underwaterSeal || Math.abs(v.y) > .5)) {
+
+    if (this.entering && Math.abs(v.y) > .5) {
       this.cancel()
       return true
     }

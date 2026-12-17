@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import type { System } from '../../src/core/Game'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
@@ -55,6 +55,7 @@ describe('local Rey / Omega transfer', () => {
       frame(.25)
       expect(rey.rig.object.position).toEqual(start)
       omega.wheelsGrounded = 4
+      for (let i = 0; i < 4; i++) frame(.05)
       frame(.49)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       const sole = omega.object.worldToLocal(rey.rig.leftLeg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
@@ -119,7 +120,50 @@ describe('local Rey / Omega transfer', () => {
     } finally { dispose() }
   })
 
-  it('keeps the normal arrival hold and cleans up a climb interrupted by another swap', async () => {
+  it('waits through a resting arrival rebound and then completes the climb', async () => {
+    const { game, terrain, world, rey, omega, swapper, presentation, frame, dispose } = await setup()
+    const materialize = new Materialize(game, terrain)
+    try {
+      rey.wheelsGrounded = 2
+      const pose = capturePlayerSwap(rey, world)
+      swapper.swap('omega', 0, pose, { ...presentation, isHeld: v => materialize.isHeld(v) })
+      void materialize.begin(omega, { swap: 'resting', holdSeconds: 2 * FIXED_DT, hover: 1.5 })
+      const start = rey.rig.object.position.clone()
+      frame(FIXED_DT)
+      expect(materialize.isHeld(omega)).toBe(true)
+      materialize.fixedUpdate(FIXED_DT)
+      materialize.fixedUpdate(FIXED_DT)
+      expect(materialize.isHeld(omega)).toBe(false)
+
+      const q = omega.object.quaternion.clone()
+      const p = omega.object.position.clone()
+      const landingFrame = (height: number, velocity: number, contacts: number) => {
+        omega.snapPose(p.setY(height), q)
+        omega.update(FIXED_DT, 1)
+        omega.body.setLinvel({ x: 0, y: velocity, z: 0 }, true)
+        omega.wheelsGrounded = contacts
+        frame(FIXED_DT)
+        expect(rey.rig.object.parent).toBe(game.scene)
+        expect(omega.craft.driver.object.visible).toBe(false)
+      }
+
+      // Browser trace: the same X/Z through the fall from 2.51 m to .93 m above ground.
+      // Replay an apex with wheel contact, then renewed vertical motion before settling.
+      landingFrame(1.8, -6 / 3.6, 0)
+      landingFrame(.93, .04, 4)
+      landingFrame(.95, .65, 4)
+      expect(rey.rig.object.position).toEqual(start)
+      for (let i = 0; i < 12; i++) landingFrame(1, 0, 4)
+
+      frame(.49)
+      expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
+      frame(1.5)
+      expect(rey.rig.object.parent).toBe(rey.object)
+      expect(omega.craft.driver.object.visible).toBe(true)
+    } finally { materialize.dispose(); dispose() }
+  })
+
+  it('cancels on drive input during the hold without controlling the arrival physics', async () => {
     const { game, terrain, world, rey, omega, swapper, presentation, frame, dispose } = await setup()
     const materialize = new Materialize(game, terrain)
     try {
@@ -133,6 +177,11 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(restingOnGround)
       expect(rey.rig.object.parent).toBe(game.scene)
       expect(omega.craft.driver.object.visible).toBe(false)
+      omega.input.y = 1
+      frame(FIXED_DT)
+      expect(rey.rig.object.parent).toBe(rey.object)
+      expect(omega.craft.driver.object.visible).toBe(true)
+      expect(materialize.isHeld(omega)).toBe(true)
       materialize.cancel(omega)
       swapper.swap('rey', 0, undefined, { ...presentation, wasHeld: true })
       expect(rey.rig.object.parent).toBe(rey.object)
