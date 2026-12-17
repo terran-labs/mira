@@ -41,6 +41,7 @@ import {
 import type { SpaceBasePlan } from '../../world/architecture/grammar'
 import {
   attachSpaceBaseCollider,
+  removeSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
@@ -426,7 +427,7 @@ export async function mountSpaceBases(
     currentBase.butterflyMesh?.geometry.dispose()
     scene.remove(currentBase.root)
     retire(currentBase.root)
-    if (currentBase.collider.isValid()) world.removeCollider(currentBase.collider, true)
+    removeSpaceBaseCollider(world, currentBase.collider)
     currentBase = null
   }
 
