@@ -282,7 +282,7 @@ export class Rey extends Vehicle {
     })
     this.object.add(this.shieldVisual.mesh)
 
-    this.ridePosition.position.set(0, 0.74, -0.14)
+    this.ridePosition.position.set(0, 0.835, -0.14)
     this.object.add(this.ridePosition)
     this.rig.head.userData.hideInRide = true
     // Rey is a humanoid Space Gecko with his own glowing chest core, collar, and boot lights:
@@ -1053,6 +1053,7 @@ export class Rey extends Vehicle {
       bankRad: this.isLocal ? this.bankRad : renderedBank,
       glideBlend: this.glideBlend,
       towed: this.towTimer > 0,
+      towDirection: this.towDir,
       crouch: this.crouchPulse,
       boardActive: showBoard,
       physicalBank: true,
@@ -1062,8 +1063,13 @@ export class Rey extends Vehicle {
       reset: this.resetMotion,
     }
     this.rig.update(pose)
-    // The eye follows the crouch while staying in the chassis frame for stable steering.
-    this.ridePosition.position.y = 0.74 + (this.rig.pelvis.position.y + 0.02) * 0.7
+    // Follow the eye midpoint through a crouch or glide. The camera retains chassis
+    // aim so the neck can turn toward the tow without steering the player's view.
+    const { head, torso, pelvis } = this.rig
+    this.ridePosition.position.set(0, 0.255, -0.14)
+      .applyQuaternion(head.quaternion).add(head.position)
+      .applyQuaternion(torso.quaternion).add(torso.position)
+      .applyQuaternion(pelvis.quaternion).add(pelvis.position)
     this.resetMotion = false
   }
 
