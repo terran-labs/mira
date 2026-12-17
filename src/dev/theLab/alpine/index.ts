@@ -43,8 +43,13 @@ function addNotes(host: HTMLElement, id: string) {
   appendText(prose, 'h4', note.title)
   appendText(prose, 'p', note.lead)
   for (const section of note.sections) {
-    appendText(prose, 'h5', section.title)
-    for (const paragraph of section.paragraphs) appendText(prose, 'p', paragraph)
+    const chapter = document.createElement('div')
+    chapter.className = 'alpine-chapter'
+    const copy = document.createElement('div')
+    appendText(copy, 'h5', section.title)
+    for (const paragraph of section.paragraphs) appendText(copy, 'p', paragraph)
+    chapter.append(copy)
+    prose.append(chapter)
     const links = document.createElement('ul')
     for (const link of section.links) {
       let url: URL
@@ -59,7 +64,7 @@ function addNotes(host: HTMLElement, id: string) {
       item.append(anchor)
       links.append(item)
     }
-    if (links.childElementCount) prose.append(links)
+    if (links.childElementCount) chapter.append(links)
   }
   host.append(prose)
 }
@@ -71,7 +76,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   page.innerHTML = `
     <header class="alpine-head">
       <div><p class="alpine-label">Solar Laboratory · Field study</p><h2 id="alpine-title" tabindex="-1">Alpine</h2></div>
-      <p>Follow the forest up to the tree line, then read the fractures in the granite above it. Three looks for the same high country. This isolated lab concept is separate from gameplay.</p>
+      <p>Three takes on a Sierra lake, from the waterline to the granite above it. This is a standalone scene. The Alpine drive is unchanged.</p>
     </header>
     <div class="alpine-vista" id="alpine-vista" tabindex="-1" aria-label="Alpine vista">
       <div class="alpine-canvas" role="group" aria-label="Procedurally rendered Alpine vista"></div>
@@ -97,7 +102,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     </nav>
     <aside class="alpine-takeaway" aria-labelledby="alpine-takeaway-title">
       <h3 id="alpine-takeaway-title">What to carry forward</h3>
-      <p>Start with Sierra gold and borrow the misty look’s depth. Keep the baseline generated, pilot an optional bough pack, and let the room own shared wildlife encounters.</p>
+      <p>Start with Sierra gold and borrow the misty forest’s depth. Generate the whole valley, then test whether a small download improves the closest branches. Let the room take control when two players can touch the same animal.</p>
     </aside>
     <section class="alpine-section" aria-labelledby="alpine-looks-title">
       <h3 id="alpine-looks-title" tabindex="-1">Compare the three looks</h3>
@@ -128,7 +133,8 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
         <div>
           <h4>Mira game budgets</h4>
           <p>Levels 0 and 1 target 30 fps. Levels 2 through 5 target 60 fps. Sustained phone performance depends on heat and the device’s settled clocks. At 60 fps, the game allows 16.7 ms for the whole frame and about 14 ms for GPU work. At 120 fps those budgets are 8.3 ms and about 6.5 ms. The release gate caps deployed files at 21.0 MiB raw and 8.2 MiB gzip.</p>
-          <p><a href="https://github.com/terran-labs/mira/blob/main/docs/PERFORMANCE-STANDARDS.md" target="_blank" rel="noopener noreferrer">Mira performance standards</a></p>
+          <p>This scene uses WebGL 2. Its Low and High controls change detail and resolution independently of the game. Frame intervals include browser scheduling. First submit measures scene construction through the first render call. It excludes the page download and the wait for pixels on screen.</p>
+          <p><a href="https://github.com/terran-labs/mira/blob/0b62fd9da3bd462047f6e55ec16e81b67c312d2d/docs/PERFORMANCE-STANDARDS.md" target="_blank" rel="noopener noreferrer">Mira performance standards</a></p>
         </div>
       </div>
       <h4>Proposed benchmark</h4>
@@ -137,10 +143,21 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
         <li>Capture desktop and phone pairs at the same seed, view and quality. Switch through Lake, Forest and Granite at Low and High. Check canopy shimmer, granite legibility and shoreline transitions, and confirm the controls work by touch.</li>
         <li>For steady-state cost, let the phone run the vista for one minute before each sample. Repeat matched Low and High runs in ABBA order and record median, 90th- and 99th-percentile frame times, GPU time where supported, draw calls, triangles and render resolution. Use a quiet desktop for the matching desktop run.</li>
       </ol>
+      <p>For the game decision, repeat the climb on seed 373048 with the same vehicle, weather and camera. Compare the treeless drive, generated forest and enhanced forest. Count how often Auto drops resolution or detail. A steady frame rate can hide a blurrier road.</p>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-delivery-title">
       <h3 id="alpine-delivery-title" tabindex="-1">Optional delivery</h3>
       <p>The base vista generates locally. Use the calculator to explore what an optional payload could cost a visitor.</p>
+      <table class="alpine-cost">
+        <caption>Extra payload time at 5 Mbit/s, before latency</caption>
+        <thead><tr><th scope="col">Art source</th><th scope="col">Transfer</th><th scope="col">Main cost</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Local generator</th><td>0 s</td><td>CPU work and uploads</td></tr>
+          <tr><th scope="row">80 KiB recipe</th><td>0.13 s</td><td>Still builds locally</td></tr>
+          <tr><th scope="row">512 KiB branches</th><td>0.84 s</td><td>Decode and GPU memory</td></tr>
+          <tr><th scope="row">Full Sierra atlas</th><td>2.79 s</td><td>Texture memory and overdraw</td></tr>
+        </tbody>
+      </table>
       <div data-model="delivery"></div>
       <div data-notes="delivery"></div>
     </section>

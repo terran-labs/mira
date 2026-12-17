@@ -197,7 +197,27 @@
 .alpine-estimate { display: block; font: 400 clamp(1.5rem, 3vw, 2.4rem)/1.12 var(--alpine-serif); margin: 16px 0 }
 .alpine-source { margin-top: 22px }
 .alpine-source h4 { font: 400 clamp(1.3rem, 2vw, 1.7rem)/1.2 var(--alpine-serif) }
-.alpine-source h5 { margin: 14px 0 5px; font-size: .95rem }
+.alpine-source h5 { margin: 0 0 10px; font: 600 1.25rem/1.2 var(--alpine-serif) }
+.alpine-chapter {
+  display: grid;
+  grid-template-columns: minmax(0, 74ch) minmax(0, 1fr);
+  gap: 0 clamp(16px, 4vw, 60px);
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--alpine-line);
+}
+.alpine-chapter ul { list-style: none; padding: 0; margin: 0; overflow-wrap: anywhere }
+.alpine-chapter li + li { margin-top: 12px }
+.alpine-cost { width: 100%; border-collapse: collapse; margin: 20px 0 26px; text-align: left }
+.alpine-cost caption { text-align: left; color: var(--alpine-muted); font-size: .9rem; padding-bottom: 8px }
+.alpine-cost :is(th,td) { padding: 10px 6px; vertical-align: top; border-bottom: 1px solid var(--alpine-line) }
+.alpine-cost td:first-of-type { white-space: nowrap; font-variant-numeric: tabular-nums }
+@media (max-width: 1050px) {
+  .alpine-chapter { grid-template-columns: minmax(0, 1fr) }
+  .alpine-chapter ul { display: flex; flex-wrap: wrap; gap: 10px 18px }
+  .alpine-chapter li + li { margin-top: 0 }
+  .alpine-cost { font-size: .85rem; overflow-wrap: anywhere }
+}
 
 .alpine-map {
   display: block;
