@@ -66,6 +66,10 @@ async function mount() {
     const { mountPlanet } = await import('./planetWorkbench')
     if (signal.aborted) return
     await mountPlanet(panel, query, signal)
+  } else if (section === 'Alpine') {
+    const { mountAlpine } = await import('./alpine')
+    if (signal.aborted) return
+    mountAlpine(main, signal)
   } else if (section === 'Atmosphere') {
     const panel = document.querySelector<HTMLElement>('#atmosphere-panel')!
     panel.hidden = false
