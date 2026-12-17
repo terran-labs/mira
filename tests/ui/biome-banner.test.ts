@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BANNER_RETIRE_MS, BANNER_REVEAL_MS, hologramMaskPosition } from '../../src/ui/brand/hologramReveal'
-import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
+import { atmosphereTint, BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
   PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
@@ -38,8 +38,81 @@ function paneSurface(...initialClasses: string[]) {
   }
 }
 
+describe('biome banner atmosphere tint', () => {
+  // Bug it catches: a card for an airless world tinted as if it had air, or a world's tint lost.
+  it('tints worlds with air by their own atmosphere and leaves the airless Moon neutral', () => {
+    const fire = atmosphereTint('volcanic'), alpine = atmosphereTint('alpine')
+    for (const tint of [fire, alpine]) expect(tint).toMatch(/^rgb\(\d{1,3} \d{1,3} \d{1,3}\)$/)
+    expect(fire).not.toBe(alpine)
+    expect(atmosphereTint('moon')).toBeUndefined()
+  })
+})
+
 describe('biome banner directory', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('shows the hint only while a complete empty first page is fresh', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('document', { hidden: false })
+      vi.stubGlobal('HTMLButtonElement', class {})
+      const emptyHint = { hidden: true }
+      const scroller = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
+      const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
+        element: { hidden: false }, recipe: 'alpine', rows: [], emptyUntil: 0, emptyHint, scroller,
+        options: { name: (room: RankedPublicRoom) => room.room },
+        landscapeRail: { matches: false }, availableUntil: new Map(), controls: new Map(),
+        visibleRooms: new Set(),
+        list: { insertBefore: vi.fn() }, worldsTitle: {}, more: { setAttribute: vi.fn() }, status: {},
+        roomObserver: { observe: vi.fn() }, scheduleRefresh: vi.fn(),
+        makeControl: () => ({
+          item: {}, button: { setAttribute: vi.fn() }, name: {}, occupancy: {}, seats: {},
+        }),
+        queueRender: () => banner['render'](),
+      })
+      const page = (patch = {}) => Response.json({
+        version: 1, generatedAt: Date.now(), ttlMs: 1000,
+        total: 0, rows: [], next: null, nextCursor: null, ...patch,
+      })
+      let deliver!: (response: Response) => void
+      const fetcher = vi.fn()
+        .mockImplementationOnce(() => new Promise<Response>(resolve => { deliver = resolve }))
+        .mockImplementationOnce(() => page())
+        .mockImplementationOnce(() => new Promise<Response>(resolve => { deliver = resolve }))
+        .mockImplementationOnce(() => page({ generatedAt: Date.now() - 2000 }))
+        .mockImplementationOnce(() => page({ total: 1, nextCursor: 'more' }))
+        .mockImplementationOnce(() => page())
+        .mockImplementationOnce(() => page({ total: 1, rows: [row(2)] }))
+      vi.stubGlobal('fetch', fetcher)
+
+      const loading = banner['load'](null)
+      expect(emptyHint.hidden).toBe(true)
+      deliver(page())
+      await loading
+      expect(emptyHint.hidden).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(emptyHint.hidden).toBe(true)
+
+      await banner['load'](null)
+      expect(emptyHint.hidden).toBe(false)
+      const refresh = banner['load'](null)
+      expect(emptyHint.hidden).toBe(true)
+      deliver(new Response(null, { status: 503 }))
+      await refresh
+      expect(emptyHint.hidden).toBe(true)
+
+      await banner['load'](null)
+      expect(emptyHint.hidden).toBe(true) // stale response
+      await banner['load'](null)
+      expect(emptyHint.hidden).toBe(true) // incomplete first page
+      await banner['load']('more')
+      expect(emptyHint.hidden).toBe(true) // a continuation cannot establish absence
+      await banner['load'](null)
+      expect(emptyHint.hidden).toBe(true) // populated response
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('reveals the banner, retires only on a biome switch, and skips motion when requested', async () => {
     const first = pendingAnimation(), next = pendingAnimation(), completed = pendingAnimation()

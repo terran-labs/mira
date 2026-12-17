@@ -1,5 +1,6 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
+import { lobbyLook } from '../../world/lobbyLook'
 import { planetCardById } from '../../world/planetFacts'
 import { BANNER_RETIRE_MS, BANNER_REVEAL_EASE, BANNER_REVEAL_MS, bannerHologramImages, hologramMaskPosition } from '../brand/hologramReveal'
 import { CARD_CLOSE } from '../cardClose'
@@ -42,6 +43,13 @@ function applyBannerMask(pane: HTMLElement): boolean {
 }
 
 /** The non-modal world picker. Shell owns the selected biome and both entry actions. */
+/** A world's atmosphere colour for its card, as CSS, or undefined for an airless world. */
+export function atmosphereTint(recipe: string): string | undefined {
+  const look = lobbyLook(recipe)
+  if (!(look.airDepth > 0)) return undefined
+  return `rgb(${look.air.map(c => Math.round(Math.min(1, Math.max(0, c)) * 255)).join(' ')})`
+}
+
 export class BiomeBanner {
   readonly element = document.createElement('aside')
   private readonly title: HTMLElement
@@ -55,6 +63,7 @@ export class BiomeBanner {
   private readonly worldsTitle: HTMLElement
   private readonly newWorld: HTMLButtonElement
   private readonly suggestion: HTMLElement
+  private readonly emptyHint: HTMLElement
   private readonly scroller: HTMLElement
   private readonly list: HTMLElement
   private readonly status: HTMLElement
@@ -70,6 +79,8 @@ export class BiomeBanner {
   private frame = 0
   private request?: AbortController
   private refresh?: ReturnType<typeof setTimeout>
+  private emptyUntil = 0
+  private emptyExpiry?: ReturnType<typeof setTimeout>
   private availabilityRequest?: AbortController
   private visibleRefresh?: ReturnType<typeof setTimeout>
   private lastAvailabilityRequest = -Infinity
@@ -105,6 +116,7 @@ export class BiomeBanner {
         </section>
         <section class="biome-banner-worlds" aria-label="Worlds">
           <button type="button" class="pc-enter biome-banner-new"><span aria-hidden="true">+</span><span><strong>New World for Me</strong><small></small></span></button>
+          <p class="biome-banner-empty" hidden>Be the first to explore. Other players’ public worlds will appear here.</p>
           <header data-scroll-header-rule hidden><h3>Worlds</h3></header>
           <div class="biome-banner-scroll" data-scroll-header-body hidden>
             <ul></ul>
@@ -124,6 +136,7 @@ export class BiomeBanner {
     this.worldsTitle = banner.querySelector('[data-scroll-header-rule]')!
     this.newWorld = banner.querySelector('.biome-banner-new')!
     this.suggestion = this.newWorld.querySelector('small')!
+    this.emptyHint = banner.querySelector('.biome-banner-empty')!
     this.scroller = banner.querySelector('.biome-banner-scroll')!
     this.list = this.scroller.querySelector('ul')!
     this.status = banner.querySelector('.biome-banner-status')!
@@ -217,6 +230,11 @@ export class BiomeBanner {
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
     }
+    // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the title glyph and
+    // the divider, nothing else (#747). An airless world has none and both stay neutral.
+    const air = atmosphereTint(recipe)
+    if (air) this.element.style.setProperty('--pc-air', air)
+    else this.element.style.removeProperty('--pc-air')
     this.facts.replaceChildren()
     for (const fact of card?.facts ?? []) {
       const item = document.createElement('div')
@@ -330,9 +348,17 @@ export class BiomeBanner {
     this.spaceHeld = false
   }
 
+  private clearEmptyHint(): void {
+    clearTimeout(this.emptyExpiry)
+    this.emptyExpiry = undefined
+    this.emptyUntil = 0
+    this.emptyHint.hidden = true
+  }
+
   private resetDirectory(): void {
     this.request?.abort()
     this.request = undefined
+    this.clearEmptyHint()
     this.cancelAvailability()
     clearTimeout(this.refresh)
     this.refresh = undefined
@@ -357,6 +383,7 @@ export class BiomeBanner {
   private async load(cursor: string | null): Promise<void> {
     const recipe = this.recipe
     if (!recipe || this.request || document.hidden) return
+    this.clearEmptyHint()
     clearTimeout(this.refresh)
     this.refresh = undefined
     this.cancelAvailability()
@@ -383,6 +410,11 @@ export class BiomeBanner {
       this.cursor = page.nextCursor
       this.extended = append
       this.hasPage = true
+      // Only a complete first page can establish a biome-wide empty directory.
+      if (!append && page.total === 0 && page.rows.length === 0 && page.nextCursor === null) {
+        this.emptyUntil = page.generatedAt + page.ttlMs
+        this.emptyExpiry = setTimeout(() => this.clearEmptyHint(), Math.max(0, this.emptyUntil - Date.now()))
+      }
     } catch {
       if (request === this.request) this.failed = true
     } finally {
@@ -540,6 +572,7 @@ export class BiomeBanner {
     this.controls.clear()
     for (const [id, control] of ordered) this.controls.set(id, control)
     const hasRows = this.rows.length > 0
+    this.emptyHint.hidden = hasRows || Date.now() >= this.emptyUntil
     this.worldsTitle.hidden = !hasRows
     this.scroller.hidden = !hasRows && this.cursor === null && !this.failed
     this.more.hidden = this.cursor === null && !this.failed
