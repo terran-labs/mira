@@ -39,6 +39,12 @@ export interface LobbySheetOptions {
   /** The reading column's widest, in CSS px, on a computer or a tablet (680 unless set). */
   width?: number
   /**
+   * Welcome and Keep Mira (#758): the space under the wordmark's ink matches the space above it,
+   * so the name stands evenly between the screen's top and the scroll region, whose top fade it
+   * meets, and the X stands just above that region's upper right. Updates keeps its own header.
+   */
+  balance?: boolean
+  /**
    * The body reaches out sideways past the column to both screen edges, so a row may draw there
    * (Welcome's carousel puts its side pictures there). The column itself, the panel, its shade
    * and its X stay where they are; a tap out there still closes. How far, in px past the
@@ -137,13 +143,20 @@ export class LobbySheet {
     const width = phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48)
     // Leave room between the live wordmark and the scroll fade, even in short landscape.
     const edges = this.options.edges?.()
-    let logoBottom = -Infinity
+    let logoBottom = -Infinity, logoTop = Infinity
     if (edges && edges.bottom.length) {
       for (const [, y] of edges.bottom) if (Number.isFinite(y)) logoBottom = Math.max(logoBottom, y)
     }
-    const gap = phone ? 10 : Math.min(28, Math.max(16, h * 0.025))
+    if (edges && edges.top.length) {
+      for (const [, y] of edges.top) if (Number.isFinite(y)) logoTop = Math.min(logoTop, y)
+    }
+    let gap = phone ? 10 : Math.min(28, Math.max(16, h * 0.025))
+    // Balanced (#758): the gap under the ink is the margin above it, kept between 8 px and 48 px.
+    if (this.options.balance && Number.isFinite(logoTop) && logoTop >= 0) gap = Math.min(48, Math.max(8, logoTop))
     const bottom = h - (phone ? 4 : 12), fallback = phone ? (h < 500 ? 8 : Math.round(h * 0.14)) : Math.round(h * 0.1)
-    const top = Math.min(Math.max(0, bottom - 120), logoBottom >= 0 ? logoBottom + gap : fallback)
+    let top = Math.min(Math.max(0, bottom - 120), logoBottom >= 0 ? logoBottom + gap : fallback)
+    // The balanced sheets' X stands above the region (lobby-sheet.css): keep it on the screen.
+    if (this.options.balance) top = Math.max(top, Math.min(Math.max(0, bottom - 120), 48))
     const frame = { left: (w - width) / 2, top, width, height: bottom - top }
     // The lobby's buttons stand beside an open sheet (Shell moves them into it): keep clear of
     // them, above a row of them on a phone held upright, left of their column otherwise.

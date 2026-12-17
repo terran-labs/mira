@@ -91,18 +91,23 @@
   .mira-shell.exploration-ui .lobby-sheet .about-columns { grid-template-columns: 1fr; gap: 16px; }
 }
 
-/* Keep the close in the right gutter of the full-width sheet and above the masked scroller. */
+/* Welcome and Keep Mira (#758, the owner, 17 December 2026: "the close button needs to be
+   immediately above the top right of the scrollable region"). The panel's top is the scroll
+   region's top, set by LobbySheet (balance) so the wordmark has the same space under its ink as
+   above it, and the region's top fade starts there. The X stands on that edge, its right edge on
+   the column's, as Updates' X stands at its column's right. */
 .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close {
-  top: 0;
-  right: calc((100% - 100vw) / 2 + var(--sheet-close-inset));
+  top: calc(-1 * var(--card-close-size));
+  right: 8px;
 }
 .mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body {
   --scroll-fade-start: 16px;
-  margin-top: var(--card-close-size);
+  margin-top: 0;
   padding: 6px 8px 24px;
   scroll-padding-top: var(--scroll-fade-start);
 }
 @media (max-width: 600px), (max-height: 500px) {
+  .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close { right: max(4px, calc(env(safe-area-inset-right) - 8px)); }
   .mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body {
     padding-inline: max(12px, calc(env(safe-area-inset-left) - 8px)) max(12px, calc(env(safe-area-inset-right) - 8px));
   }
@@ -110,8 +115,11 @@
 
 /* Text behind the sheet would read through it and tangle with the sheet's own: the planet
    captions, the corner icons, the hint, the lobby's buttons, the update banner and the bottom
-   notice stack step aside while one is open. Only the sun and the stars stay, dimmed. */
-.mira-shell.exploration-ui:has(dialog.lobby-sheet[open]) :is(.galaxy-labels, .lobby-version-dock, .galaxy-hint, .lobby-links, .update-banner, .bottom-stack) { visibility: hidden; }
+   notice stack step aside while one is open. Only the sun and the stars stay, dimmed.
+   The lobby's buttons (Settings, Welcome, Keep Mira) hide too and stay in their corner: while a
+   sheet is open nothing else shows until it closes (the owner, 17 December 2026). The modal dialog
+   makes them inert; hidden, they cannot take focus either. Closing restores each as it was. */
+.mira-shell.exploration-ui:has(dialog.lobby-sheet[open]) :is(.galaxy-labels, .lobby-version-dock, .galaxy-hint, .lobby-links, .update-banner, .bottom-stack, .lobby-gear-dock) { visibility: hidden; }
 /* The player count fades out under an open sheet, where it read over captions and scrolled text,
    and fades back on close (#758). The count itself is unchanged (lobbyTotals.css). */
 .mira-shell.exploration-ui:has(dialog.lobby-sheet[open]) .galaxy-ui > .galaxy-totals-footer {

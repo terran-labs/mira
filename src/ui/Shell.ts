@@ -913,9 +913,6 @@ export class Shell implements System {
     // ...and the name moves back down from over it (Galaxy.markLift).
     const closed = () => {
       if (this.lobbySheets.some(s => s.isOpen)) return
-      // The buttons go back to their corner of the lobby.
-      const dock = this.lobbySettings.dock
-      this.element.querySelector('.galaxy-ui')!.append(dock); dock.classList.remove('is-beside-sheet')
       this.lobbySettings.about.classList.remove('is-current'); this.lobbySettings.about.removeAttribute('aria-current')
       this.lobbySettings.keep.classList.remove('is-current'); this.lobbySettings.keep.removeAttribute('aria-current')
       if (this.galaxy) { this.galaxy.markLift = 0; this.galaxy.worlds = 1 }
@@ -927,7 +924,7 @@ export class Shell implements System {
     // it will land, so the sheet holds still.)
     const following = () => !!this.galaxy && this.galaxy.liftShown !== (this.galaxy.markLift > 0 ? 1 : 0)
     // The Welcome guide's content (src/ui/welcome): mounted on first open, its images loading on each.
-    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
+    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, balance: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
     const aboutHeading = this.aboutSheet.element.querySelector('h2')!
     bindPortalHeading(aboutHeading, signal, () => {
       openPortal(aboutHeading, signal, {
@@ -935,7 +932,7 @@ export class Shell implements System {
         onClose: () => this.mobileNudge?.sync(),
       })
     })
-    this.keepSheet = new LobbySheet(this.element, { name: 'keep', title: 'Keep Mira', width: KEEP_WIDTH, edges, following, home: () => this.lobbySettings.keep, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyKeep = mountKeep(body) }, opened: () => this.lobbyKeep?.refresh() })
+    this.keepSheet = new LobbySheet(this.element, { name: 'keep', title: 'Keep Mira', width: KEEP_WIDTH, balance: true, edges, following, home: () => this.lobbySettings.keep, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyKeep = mountKeep(body) }, opened: () => this.lobbyKeep?.refresh() })
     this.updatesSheet = new LobbySheet(this.element, {
       name: 'updates', title: 'Updates', edges, following, home: () => this.lobbySettings.version, closed, cue: () => this.audio.cue('click'),
       fill: (body, panel) => {
@@ -1426,10 +1423,9 @@ export class Shell implements System {
     // Wherever the player had swiped, the view eases to where the name reads well, so it stands
     // over the sheet and is already in place when the sheet closes (Galaxy.frameName).
     if (this.galaxy) { this.galaxy.backdrop = SHEET_BACKDROP; this.galaxy.markLift = 1; this.galaxy.worlds = 0; this.galaxy.frameName() }
-    // The right-hand buttons stay beside the open sheet, above its backdrop, to switch between them;
-    // the open one is marked.
-    const dock = this.lobbySettings.dock
-    sheet.element.append(dock); dock.classList.add('is-beside-sheet')
+    // The lobby's buttons stay in their corner, hidden and behind the modal sheet until it closes
+    // (the owner, 17 December 2026: "When one of these views is open, everything else should hide
+    // until it is closed"; lobby-sheet.css). The open one is still marked for when they return.
     const about = this.lobbySettings.about, isAbout = sheet === this.aboutSheet
     about.classList.toggle('is-current', isAbout); if (isAbout) about.setAttribute('aria-current', 'true'); else about.removeAttribute('aria-current')
     const keep = this.lobbySettings.keep, isKeep = sheet === this.keepSheet
