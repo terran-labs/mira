@@ -68,8 +68,13 @@ function fenderSkin(rows: number[][], vertical: number, width: number, depth: nu
   }))
 }
 
-/** Sections along the front deck, nose to where the rear fender's leading flare begins (FENDER[0]). */
-const LIP = { z0: -1.52, z1: -.76, steps: 24, y0: .07, y1: .22 }
+/**
+ * Sections along the front deck, from where the lip leaves the nose's curve to where the rear fender's
+ * leading flare begins (FENDER[0]). It started at -1.52, so the front half of the lip, the part the
+ * fitted view sees, had no light and only its rear end showed beside the fender plate (#373). Ahead of
+ * about -1.70 the outermost point in the band climbs onto the nose and leaves the lip.
+ */
+export const LIP = { z0: -1.66, z1: -.76, steps: 24, y0: .07, y1: .22 }
 
 /**
  * Sample the visible outer lip of the stock front fender: on each section the outermost point of the
@@ -157,18 +162,27 @@ export class VenturiDress {
       : glow
     this.lights = innerGlow === glow ? [glow] : [glow, innerGlow]
     const lip = fenderLip(body)
-    const upperLip = design.lighting === 'twin' ? fenderLip(body, .022) : []
+    // Trim's second line runs higher on the fender's top face, far enough above the lip to read as a
+    // pair. Toward the nose the top face falls away inboard; it starts where it still runs beside the lip.
+    const upperLip = design.lighting === 'twin'
+      ? fenderLip(body, .04).filter(point => { const edge = lip.find(q => Math.abs(q.z - point.z) < 1e-6); return !!edge && edge.x - point.x <= .17 })
+      : []
     const fender = FENDER.map(([z, x, y, span]) =>
       [z, x, y, span + design.fenderFlare * Math.max(0, 1 - Math.abs(z + .36) / .60)])
 
-    const lines = (parent: THREE.Group, path: THREE.Vector3[], secondPath?: THREE.Vector3[]) => {
+    // The front treatments read at the fitted view (#373); the rear keeps its own spacing and widths.
+    const FRONT = { every: 4, lit: 3, segment: .014, ribbon: .016, ribbonEnds: .6, second: .011 }
+    const REAR = { every: 5, lit: 4, segment: .009, ribbon: .012, ribbonEnds: .55, second: .006 }
+    const lines = (parent: THREE.Group, path: THREE.Vector3[], secondPath?: THREE.Vector3[], look = REAR) => {
       if (path.length < 3) return
       const normals = path.map(() => new V(1, .6, 0))
       if (design.lighting === 'segments') {
         const segments: THREE.BufferGeometry[] = []
-        for (let i = 0; i < path.length - 2; i += 5) {
-          const band = path.slice(i, i + 4)
-          segments.push(sweep(band, () => .009, {
+        // Front: lit and dark spans of equal length (two sections each, about 9 cm), so the break reads
+        // at the fitted view; three lit to one dark closed up into a line there.
+        for (let i = 0; i < path.length - 2; i += look.every) {
+          const band = path.slice(i, i + look.lit)
+          segments.push(sweep(band, () => look.segment, {
             around: 6, squash: .55, normals: normals.slice(0, band.length),
           }))
         }
@@ -176,12 +190,12 @@ export class VenturiDress {
         for (const geometry of segments) geometry.dispose()
         return
       }
-      attach(parent, 'Fender inlay', sweep(path, u => .012 * (.55 + .45 * Math.sin(Math.PI * u)), {
+      attach(parent, 'Fender inlay', sweep(path, u => look.ribbon * (look.ribbonEnds + (1 - look.ribbonEnds) * Math.sin(Math.PI * u)), {
         around: 6, squash: .55, normals,
       }), glow.material)
       if (design.lighting === 'twin') {
         const lower = secondPath && secondPath.length >= 3 ? secondPath : path.map(point => point.clone().add(new V(-.006, -.024, 0)))
-        attach(parent, 'Lower fender inlay', sweep(lower, () => .006, {
+        attach(parent, 'Lower fender inlay', sweep(lower, () => look.second, {
           around: 6, squash: .55, normals,
         }), innerGlow.material)
       }
@@ -193,7 +207,7 @@ export class VenturiDress {
       side.scale.x = sign
 
       const front = group(side, `front-fender-light-${suffix}`)
-      lines(front, lip, upperLip)
+      lines(front, lip, upperLip, FRONT)
       const aft = group(side, `rear-fender-root-${suffix}`)
       attach(aft, 'Upper fender shell', fenderSkin(fender, .055, 1, .028), materials.paint)
       attach(aft, 'Lower fender shell', fenderSkin(fender, -.052, .91, .021), materials.paint)

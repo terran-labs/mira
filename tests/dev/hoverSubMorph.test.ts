@@ -128,23 +128,37 @@ describe('hover to submarine study', () => {
       const blockers: THREE.Mesh[] = []
       rig.object.traverse(o => { if (o instanceof THREE.Mesh && shown(o, rig.object) && !/inlay/i.test(o.name)) blockers.push(o) })
       const views = { side: new THREE.Vector3(sign, .14, 0), above: new THREE.Vector3(sign * .6, .8, 0) }
-      const clear = { side: 0, above: 0 }; let total = 0, gap = 0
+      const clear = { side: 0, above: 0 }; let total = 0, gap = 0, worst = ''
       for (const inlay of frontInlays(suffix)) {
         const position = inlay.geometry.getAttribute('position')
         for (let i = 0; i < position.count; i += 9) {
           total++; p.fromBufferAttribute(position, i).applyMatrix4(inlay.matrixWorld)
           for (const [view, d] of Object.entries(views)) { ray.set(p.clone().addScaledVector(d.clone().normalize(), .03), d.clone().normalize()); ray.far = 6; if (!ray.intersectObjects(blockers, false).length) clear[view as 'side' | 'above']++ }
-          // The nearest hull surface in the section, looking all round the point.
-          let near = Infinity
-          for (let k = 0; k < 16; k++) {
-            const angle = k / 16 * Math.PI * 2
-            ray.set(p, new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0)); ray.far = 1
-            near = Math.min(near, ray.intersectObjects(blockers, false)[0]?.distance ?? Infinity)
-          }
-          gap = Math.max(gap, near)
         }
       }
-      return { side: clear.side / total, above: clear.above / total, gap }
+      // No floating ribbon: each section of every line (the centre of its ring of vertices) lies within a
+      // few centimetres of the hull, looking all round the section. Measured from the line's centre, not
+      // its surface: the lip is a knife edge that a ray from a vertex on a thick tube can pass by.
+      for (const inlay of frontInlays(suffix)) {
+        const position = inlay.geometry.getAttribute('position'), rings = new Map<number, THREE.Vector3[]>()
+        for (let i = 0; i < position.count; i++) {
+          const v = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(inlay.matrixWorld)
+          const key = Math.round(v.z / .004); rings.set(key, [...(rings.get(key) ?? []), v])
+        }
+        for (const ring of rings.values()) {
+          if (ring.length < 4) continue
+          const centre = ring.reduce((sum, v) => sum.add(v), new THREE.Vector3()).divideScalar(ring.length)
+          // The section is on the hull if its centre or any point of its ring is: a floating line has none.
+          let near = Infinity
+          for (const from of [centre, ...ring]) for (let k = 0; k < 16; k++) {
+            const angle = k / 16 * Math.PI * 2
+            ray.set(from, new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0)); ray.far = 1
+            near = Math.min(near, ray.intersectObjects(blockers, false)[0]?.distance ?? Infinity)
+          }
+          if (near > gap) { gap = near; worst = `${inlay.name} ${centre.toArray().map(v => v.toFixed(3))}` }
+        }
+      }
+      return { side: clear.side / total, above: clear.above / total, gap, worst }
     }
     const frontAt = (suffix: string) => { rig.object.updateMatrixWorld(true); return new THREE.Box3().setFromObject(part(`front-fender-light-${suffix}`)) }
     for (const suffix of ['R', 'L']) {
@@ -271,5 +285,73 @@ describe('hover to submarine study', () => {
     rig.pose(scheme, 0, 3)
     expect(rig.matrices()).toEqual(rest)
     expect(vertices(rig.body.object)).toEqual(hull)
+  })
+
+  // Bug caught (#373, the owner could not tell the three front lights apart, even close): the front
+  // inlays began behind the visible half of the lip, Intake's breaks closed up into a line and Trim's
+  // pair ran nearly together. Wrap is one unbroken line, Intake breaks into lit spans with dark gaps at
+  // least 0.6 as long as them (the old three lit to one dark was about 0.2), Trim is two lines with a dark band between them at least as wide as the second line,
+  // and all three reach the front half of the deck's lip.
+  it('gives the three front fender lights distinct patterns along the front half of the lip', () => {
+    const part = (name: string) => rig.object.getObjectByName(name)!
+    const sectionsOf = (mesh: THREE.Mesh) => {
+      rig.object.updateMatrixWorld(true)
+      const position = mesh.geometry.getAttribute('position'), p = new THREE.Vector3()
+      const points: THREE.Vector3[] = []
+      for (let i = 0; i < position.count; i++) points.push(p.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).clone())
+      return points
+    }
+    const byLighting = (lighting: string) => mechanical.find(([, scheme]) => SUB_SCHEMES[scheme].venturi?.lighting === lighting)![1]
+    rig.setHelm(0)
+    for (const lighting of ['ribbon', 'segments', 'twin']) {
+      rig.pose(byLighting(lighting), 0)
+      const nose = new THREE.Box3().setFromObject(rig.body.object).min.z
+      const meshes: THREE.Mesh[] = []
+      part('front-fender-light-R').traverse(o => { if (o instanceof THREE.Mesh) meshes.push(o) })
+      const all = meshes.flatMap(sectionsOf)
+      const reach = Math.min(...all.map(v => v.z)), end = Math.max(...all.map(v => v.z))
+      // The light starts within the front 35% of the lip between the nose and the rear fender (the old
+      // start, -1.52, was behind that and the fitted view saw only its rear end).
+      expect(reach, lighting).toBeLessThan(end - .65 * (end - nose))
+      // Lit pieces along the lip: connected parts of the meshes (a sweep's triangles join its own
+      // vertices only), with their extent along the lip.
+      const pieces: [number, number][] = []
+      for (const mesh of meshes) {
+        const index = mesh.geometry.getIndex()!, points = sectionsOf(mesh), parent = points.map((_, i) => i)
+        const root = (i: number): number => parent[i] === i ? i : (parent[i] = root(parent[i]))
+        for (let t = 0; t < index.count; t += 3) { const [x, y, z] = [index.getX(t), index.getX(t + 1), index.getX(t + 2)]; parent[root(y)] = root(x); parent[root(z)] = root(x) }
+        const spans = new Map<number, [number, number]>()
+        points.forEach((v, i) => { const r = root(i), s = spans.get(r); spans.set(r, s ? [Math.min(s[0], v.z), Math.max(s[1], v.z)] : [v.z, v.z]) })
+        pieces.push(...spans.values())
+      }
+      // A sweep's end caps are their own few vertices, a few millimetres long: only spans longer than
+      // 2 cm are lit pieces.
+      const lengthy = pieces.filter(([a, b]) => b - a > .02).sort((p, q) => p[0] - q[0])
+      pieces.length = 0; pieces.push(...lengthy)
+      if (lighting === 'ribbon') {
+        expect(meshes, lighting).toHaveLength(1)
+        expect(pieces.length, `${lighting} ${JSON.stringify(pieces)}`).toBe(1)
+      }
+      if (lighting === 'segments') {
+        expect(pieces.length, lighting).toBeGreaterThanOrEqual(5)
+        const lit = pieces.map(([a, b]) => b - a), dark = pieces.slice(1).map(([a], i) => a - pieces[i][1])
+        const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]
+        expect(median(dark), lighting).toBeGreaterThanOrEqual(.6 * median(lit))
+      }
+      if (lighting === 'twin') {
+        expect(meshes, lighting).toHaveLength(2)
+        // Per section along the lip: each line's centre and half width, and the dark band between them.
+        const [a, b] = meshes.map(sectionsOf)
+        const gaps: number[] = []
+        for (let z = reach + .1; z < end - .1; z += .05) {
+          const at = (v: THREE.Vector3[]) => { const near = v.filter(q => Math.abs(q.z - z) < .012); const c = near.reduce((s, q) => s.add(q), new THREE.Vector3()).divideScalar(near.length); return { c, r: Math.max(...near.map(q => Math.hypot(q.x - c.x, q.y - c.y))) } }
+          const [p, q] = [at(a), at(b)]
+          if (!Number.isFinite(p.r) || !Number.isFinite(q.r)) continue
+          gaps.push((Math.hypot(p.c.x - q.c.x, p.c.y - q.c.y) - p.r - q.r) / Math.min(p.r, q.r))
+        }
+        expect(gaps.length, lighting).toBeGreaterThan(5)
+        for (const g of gaps) expect(g, lighting).toBeGreaterThanOrEqual(2)
+      }
+    }
   })
 })
