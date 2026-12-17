@@ -1,7 +1,7 @@
 import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyWordmarkCenter, orbitLayout, orbitalPaths, overviewProjection, portraitBannerFitTop, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -136,6 +136,47 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const way = lobbyInkSunFloor(cutSun - 30, cutSun, top, bottom, inkAt(0.4, rise), inkGoal)
     expect(way - inkAt(0.4, rise)).toBeCloseTo(cutSun - inkGoal, 6)
     expect(lobbyInkSunFloor(0, 200, top, bottom, 10_000, 10)).toBe(bottom)
+  })
+
+  // #747: on a phone the card's centring used a scene bottom projected with the overview framing still
+  // drawn at the tap, then stepped up about 21 px when the ease landed and the portrait fit had raised
+  // the scene. The first report now uses the landing fit, so the landed report finds nothing to change.
+  it('reports the landing scene bottom for a new portrait selection before the ease lands', () => {
+    const worlds = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp'].map(id => ({ id, seed: 1 }))
+    const bodies = worlds.map(world => bodyOf(world as Parameters<typeof bodyOf>[0]))
+    const width = 390, height = 844, top = 12, bannerTop = 374
+    const reported: (number | undefined)[] = []
+    const galaxy: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
+      options: { worlds, onSceneBottom: (y: number | undefined) => reported.push(y) },
+      hostWidth: width, hostHeight: height, orbitClock: 40, framing: [0.5, 0.5, 1], orbitCompression: 1,
+    })
+    const pose = { yaw: 0.7, pitch: 0.17, distance: 16.263 }
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const places = orbitLayout(bodies, 40, false, 'lobby-display')
+    // The selected pose's landing framing, as the frame's goal builds it: the card fit, then its pan.
+    const fit = lobbyBannerFit([0.5, 0.5, 1], places, view, width, height, top, bannerTop, 24)
+    const details = galaxy['detailsPan'](fit.frame, places, view, bannerTop, top, fit.compression, false)
+    const landing: [number, number, number] = [fit.frame[0], fit.frame[1] + details.pan / height, fit.frame[2]]
+    // At the tap: the overview framing (what was reported before), then the landing framing (now).
+    galaxy['reportSceneBottom'](pose)
+    const overview = reported.at(-1)!
+    galaxy['reportSceneBottom'](pose, landing, fit.compression)
+    const first = reported.at(-1)!, firstKey = galaxy['sceneBottomKey']
+    // Landed: the live framing on its goal, as the resting check reports it.
+    Object.assign(galaxy, { framing: landing, orbitCompression: fit.compression })
+    galaxy['reportSceneBottom'](pose)
+    const landed = reported.at(-1)!
+    // The overview framing really gave another bottom (the step), the first report now gives the landed one,
+    // and the resting check's key is already current, so landing does not report again.
+    expect(Math.abs(overview - landed)).toBeGreaterThan(2)
+    expect(first).toBe(landed)
+    expect(galaxy['sceneBottomKey']).toBe(firstKey)
+    // Clearance: the reported bottom still bounds every globe drawn in the landing framing, with label room.
+    const { project, sun } = overviewProjection(view, { width, height, frame: landing })
+    for (const place of places) {
+      const disc = project(place.position, place.radius)
+      if (disc.visible) expect(first).toBeGreaterThanOrEqual(sun.y + (disc.y - sun.y) * fit.compression + disc.radius)
+    }
   })
 
   it.each([
