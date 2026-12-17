@@ -3,10 +3,10 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
-import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
+import type { ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { REY_BOARD_CAMBER, REY_BOARD_Y } from '../../src/vehicles/rey/boardContact'
 import { ReyMotion, type ReyMotionInput, type ReyMotionRig } from '../../src/vehicles/rey/motion'
-import { REY_REST_HEIGHT, reyHoverHeight } from '../../src/vehicles/rey/params'
+import { REY_REST_HEIGHT, reyHoverHeight, reyRunSpeed, reyStrafeSpeed, reyWalkSpeed } from '../../src/vehicles/rey/params'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { harness } from './harness'
 
@@ -22,72 +22,148 @@ function sole(ankle: T.Object3D): T.Vector3 {
 }
 
 function rigFixture() {
-  const source = new ReyRig()
-  // Exercise the production joint coordinates while the motion and sculpt branches are separate.
-  const rig = source as unknown as ReyMotionRig
-  return { rig, motion: new ReyMotion(), dispose: () => source.dispose() }
+  const object = new T.Group()
+  const pelvis = new T.Group()
+  const torso = new T.Group()
+  const head = new T.Group()
+  const boardAnchor = new T.Group()
+  object.add(pelvis, boardAnchor)
+  pelvis.add(torso)
+  torso.add(head)
+  // Build just the joint chain, with the same pivots and segments as the production rig.
+  function leg(side: number) {
+    const hip = new T.Group(), knee = new T.Group(), ankle = new T.Group()
+    hip.position.set(side * 0.115, -0.05, 0)
+    knee.position.y = -0.38
+    ankle.position.y = -0.36
+    pelvis.add(hip)
+    hip.add(knee)
+    knee.add(ankle)
+    return { hip, knee, ankle }
+  }
+  function arm(side: number) {
+    const shoulder = new T.Group(), elbow = new T.Group()
+    shoulder.position.set(side * 0.23, 0.38, 0.005)
+    elbow.position.y = -0.26
+    torso.add(shoulder)
+    shoulder.add(elbow)
+    return { shoulder, elbow }
+  }
+  const rig: ReyMotionRig = {
+    object, pelvis, head, boardAnchor, leftLeg: leg(-1), rightLeg: leg(1),
+    leftArm: arm(-1), rightArm: arm(1),
+  }
+  return { rig, motion: new ReyMotion() }
 }
 
 describe('Rey’s planted gait', () => {
   it('keeps a world-space support foot during forward, backward and sideways steps on a slope', () => {
     for (const [dx, dz] of [[0, -1], [0, 1], [1, 0]]) {
-      const { rig, motion, dispose } = rigFixture()
-      try {
-        const height = (x: number, z: number) => x * 0.15 + z * 0.1
-        const pose: ReyPoseInput & ReyMotionInput = {
-          ...basePose, forwardSpeed: -3 * dz, lateralSpeed: 3 * dx, speed: 3,
-          terrain(x, z, _y, out) {
-            out.point.set(x, height(x, z), z)
-            out.normal.set(-0.15, 1, -0.1).normalize()
-            return true
-          },
-        }
-        let previous = [new T.Vector3(), new T.Vector3()]
-        let plants = 0
-        let lifted = 0
-        for (let frame = 0; frame < 95; frame++) {
-          const x = dx * frame * 0.05, z = dz * frame * 0.05
-          rig.object.position.set(x, height(x, z) + REY_REST_HEIGHT, z)
-          motion.update({ ...pose, reset: frame === 0 }, rig)
-          const feet = [sole(rig.leftLeg.ankle), sole(rig.rightLeg.ankle)]
-          let held = false
-          let clear = false
-          for (const [i, foot] of feet.entries()) {
-            const gap = foot.y - height(foot.x, foot.z)
-            expect(gap).toBeGreaterThan(-0.015)
-            held ||= Math.abs(gap) < 0.015 && foot.distanceTo(previous[i]) < 0.005
-            clear ||= gap > 0.04
-          }
-          if (held) plants++
-          if (clear) lifted++
-          previous = feet
-        }
-        expect(plants).toBeGreaterThan(60)
-        expect(lifted).toBeGreaterThan(15)
-      } finally {
-        dispose()
+      const { rig, motion } = rigFixture()
+      const height = (x: number, z: number) => x * 0.15 + z * 0.1
+      const pose: ReyPoseInput & ReyMotionInput = {
+        ...basePose, forwardSpeed: -3 * dz, lateralSpeed: 3 * dx, speed: 3,
+        terrain(x, z, _y, out) {
+          out.point.set(x, height(x, z), z)
+          out.normal.set(-0.15, 1, -0.1).normalize()
+          return true
+        },
       }
+      let previous = [new T.Vector3(), new T.Vector3()]
+      let plants = 0
+      let lifted = 0
+      for (let frame = 0; frame < 95; frame++) {
+        const x = dx * frame * 0.05, z = dz * frame * 0.05
+        rig.object.position.set(x, height(x, z) + REY_REST_HEIGHT, z)
+        motion.update({ ...pose, reset: frame === 0 }, rig)
+        const feet = [sole(rig.leftLeg.ankle), sole(rig.rightLeg.ankle)]
+        let held = false
+        let clear = false
+        for (const [i, foot] of feet.entries()) {
+          const gap = foot.y - height(foot.x, foot.z)
+          expect(gap).toBeGreaterThan(-0.015)
+          held ||= Math.abs(gap) < 0.015 && foot.distanceTo(previous[i]) < 0.005
+          clear ||= gap > 0.04
+        }
+        if (held) plants++
+        if (clear) lifted++
+        previous = feet
+      }
+      expect(plants).toBeGreaterThan(60)
+      expect(lifted).toBeGreaterThan(15)
+    }
+  })
+
+  it('keeps a human-scale cadence with measurable world plants and flight at default travel speeds', () => {
+    const cases = [
+      { forward: reyWalkSpeed.def.default, lateral: 0 },
+      { forward: 0, lateral: reyStrafeSpeed.def.default },
+      { forward: reyRunSpeed.def.default, lateral: 0 },
+    ]
+    const seconds = 3
+    for (const { forward, lateral } of cases) {
+      const { rig, motion } = rigFixture()
+      const speed = Math.hypot(forward, lateral)
+      let takeoffs = 0, flightFrames = 0, plantedPairs = 0
+      const previous = [new T.Vector3(), new T.Vector3()]
+      for (let frame = 0; frame < seconds * 60; frame++) {
+        rig.object.position.set(lateral * frame * basePose.dt, REY_REST_HEIGHT, -forward * frame * basePose.dt)
+        motion.update({ ...basePose, speed, forwardSpeed: forward, lateralSpeed: lateral, reset: frame === 0 }, rig)
+        const feet = [sole(rig.leftLeg.ankle), sole(rig.rightLeg.ankle)]
+        if (feet.every(point => point.y > 0.025)) flightFrames++
+        for (const [i, point] of feet.entries()) {
+          const held = Math.abs(point.y) < 0.006
+          const wasHeld = frame > 0 && Math.abs(previous[i].y) < 0.006
+          if (!held && wasHeld) takeoffs++
+          if (held && wasHeld && point.distanceTo(previous[i]) < 0.002) plantedPairs++
+          expect(Math.abs(point.z - rig.object.position.z)).toBeLessThan(0.45)
+          expect(Math.abs(point.x - rig.object.position.x)).toBeLessThan(0.5)
+          expect(point.y).toBeGreaterThan(-0.015)
+          previous[i].copy(point)
+        }
+      }
+      // A sprint may have brief contacts, but it cannot chatter through a dozen contacts per second.
+      expect(takeoffs / seconds).toBeGreaterThan(2)
+      expect(takeoffs / seconds).toBeLessThan(6)
+      expect(plantedPairs).toBeGreaterThanOrEqual(takeoffs / 2)
+      expect(flightFrames).toBeGreaterThan(0)
+    }
+  })
+
+  it('discards world plants during jumping and swimming and seats fresh contacts on landing', () => {
+    for (const swimming of [false, true]) {
+      const { rig, motion } = rigFixture()
+      rig.object.position.y = REY_REST_HEIGHT
+      motion.update({ ...basePose, reset: true }, rig)
+      const initial = sole(rig.leftLeg.ankle)
+      for (let frame = 1; frame <= 12; frame++) {
+        rig.object.position.set(0, swimming ? REY_REST_HEIGHT : REY_REST_HEIGHT + 0.4, -0.18 * frame)
+        motion.update({ ...basePose, swimming, grounded: swimming, verticalSpeed: swimming ? 0 : 6 }, rig)
+        const point = sole(rig.leftLeg.ankle)
+        expect(Math.abs(point.z - rig.object.position.z)).toBeLessThan(0.4)
+      }
+      rig.object.position.set(0, REY_REST_HEIGHT, -2.2)
+      motion.update(basePose, rig)
+      const landed = sole(rig.leftLeg.ankle)
+      expect(landed.y).toBeCloseTo(initial.y, 3)
+      expect(landed.z - initial.z).toBeCloseTo(-2.2, 3)
     }
   })
 
   it('holds both soles at the banked deck through steering and crouch without applying body bank twice', () => {
-    const { rig, motion, dispose } = rigFixture()
-    try {
-      rig.object.position.y = 1.5
-      rig.object.rotation.z = 0.43
-      for (const crouch of [0, 0.5, 1]) {
-        motion.update({ ...basePose, boardActive: true, boardBlend: 1, bankRad: 0.43, physicalBank: true, steer: 0.8, crouch }, rig)
-        expect(rig.boardAnchor.rotation.z).toBe(0)
-        expect(rig.boardAnchor.position.y).toBeCloseTo(REY_BOARD_Y)
-        for (const leg of [rig.leftLeg, rig.rightLeg]) {
-          const point = rig.boardAnchor.worldToLocal(sole(leg.ankle))
-          expect(point.y).toBeCloseTo(REY_BOARD_CAMBER, 3)
-          expect(Math.abs(point.z)).toBeGreaterThan(0.25)
-          expect(Math.abs(point.x)).toBeLessThan(0.06)
-        }
+    const { rig, motion } = rigFixture()
+    rig.object.position.y = 1.5
+    rig.object.rotation.z = 0.43
+    for (const crouch of [0, 0.5, 1]) {
+      motion.update({ ...basePose, boardActive: true, boardBlend: 1, bankRad: 0.43, physicalBank: true, steer: 0.8, crouch }, rig)
+      expect(rig.boardAnchor.rotation.z).toBe(0)
+      expect(rig.boardAnchor.position.y).toBeCloseTo(REY_BOARD_Y)
+      for (const leg of [rig.leftLeg, rig.rightLeg]) {
+        const point = rig.boardAnchor.worldToLocal(sole(leg.ankle))
+        expect(point.y).toBeCloseTo(REY_BOARD_CAMBER, 3)
+        expect(Math.abs(point.z)).toBeGreaterThan(0.25)
+        expect(Math.abs(point.x)).toBeLessThan(0.06)
       }
-    } finally {
-      dispose()
     }
   })
 })
@@ -103,6 +179,7 @@ describe('Rey’s board support', () => {
     h.world.step()
     const rey = new Rey(h.game, h.terrain, new T.Vector3(0, reyHoverHeight.value - REY_BOARD_Y, 0))
     try {
+      rey.isLocal = false
       rey.input.special = true
       rey.input.y = 1
       h.step(rey, 120)
