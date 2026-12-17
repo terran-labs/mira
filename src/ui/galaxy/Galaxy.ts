@@ -2896,6 +2896,10 @@ export class Galaxy {
   private reliefCloseKey?: string
   private reliefCloseIndex = -1
   private reliefFrame: ReliefFrame = NO_RELIEF
+  /** The job the worker is painting now (shifted off the queue), so a request for it is not queued again. */
+  private paintingJob?: { key: string; relief: boolean }
+  /** Maps whose worker reply came without usable relief though it was asked for: never asked again. */
+  private readonly reliefRefused = new Set<string>()
   /** Which small map each texture array layer holds, and which map the close texture holds. */
   private layers: (string | undefined)[] = []
   private closeKey?: string
@@ -3617,7 +3621,7 @@ export class Galaxy {
     this.markOverlay?.remove(); this.markOverlay = null
     this.markCrisp?.dispose(); this.markCrisp = null
     cancelAnimationFrame(this.frame); this.worker?.terminate(); this.worker = null; this.queue.length = 0; this.painting = false
-    this.array = this.close = null; this.reliefArray = this.reliefClose = null; this.reliefLayers = []; this.reliefCloseKey = undefined; this.reliefCloseIndex = -1; this.reliefFrame = NO_RELIEF; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
+    this.array = this.close = null; this.paintingJob = undefined; this.reliefArray = this.reliefClose = null; this.reliefLayers = []; this.reliefCloseKey = undefined; this.reliefCloseIndex = -1; this.reliefFrame = NO_RELIEF; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
     this.gl?.getExtension('WEBGL_lose_context')?.loseContext(); this.gl = null; this.canvas.remove(); this.pointers.clear(); this.drag = null
   }
   /** Each world's small map, painted off the main thread, one after another. */
@@ -3630,8 +3634,12 @@ export class Galaxy {
   private request(world: GalaxyWorld, size: readonly [number, number], first = false): void {
     const key = this.mapKey(world, size), relief = this.reliefWanted()
     const have = this.maps.get(key)
-    // A map already painted stays; it is painted again only to add relief it lacks, keeping the old one meanwhile.
-    if (have && (have.relief || !relief)) return
+    // A map already painted stays; it is painted again only to add relief it lacks (once: a reply without usable
+    // relief is not asked for again), keeping the old one meanwhile.
+    if (have && (have.relief || !relief || this.reliefRefused.has(key))) return
+    // The job being painted now covers this request, unless it was asked without relief that is now wanted:
+    // then one relief job waits in the queue behind it, and the find below keeps it single.
+    if (this.paintingJob?.key === key && (this.paintingJob.relief || !relief)) return
     const queued = this.queue.find(job => job.key === key)
     if (queued) { if (relief) queued.relief = true; return }
     const job = { key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief }
@@ -3652,13 +3660,15 @@ export class Galaxy {
           const ok = relief && relief.data instanceof Uint8Array && relief.width === width >> 1 && relief.height === height >> 1 && relief.data.length === relief.width * relief.height
           // A repaint that only adds relief keeps the map's first painted time, so its site glow does not fade in again.
           const before = this.maps.get(key)
+          if (this.paintingJob?.key === key && this.paintingJob.relief && !ok) this.reliefRefused.add(key)
+          this.paintingJob = undefined
           if (this.options.worlds.some(world => !world.forming && this.mapKey(world, [width, height]) === key)) this.maps.set(key, { data, width, height, site, paintedAt: before?.paintedAt ?? performance.now(), relief: ok ? relief : before?.relief })
           this.painting = false; this.wake = 2; this.next()
         }
-        worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.queue.length = 0 }
+        worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.paintingJob = undefined; this.queue.length = 0 }
       }
-      this.painting = true; this.worker.postMessage(job)
-    } catch { this.worker = null; this.painting = false }
+      this.painting = true; this.paintingJob = { key: job.key, relief: !!job.relief }; this.worker.postMessage(job)
+    } catch { this.worker = null; this.painting = false; this.paintingJob = undefined }
   }
   /** Upload what has been painted: small maps into their layers, the chosen world's close map. */
   /**
@@ -3702,6 +3712,25 @@ export class Galaxy {
     const tier = this.options.quality?.()?.relief
     if (!tier || tier.worlds <= 0) return false
     const half = [SMALL[0] >> 1, SMALL[1] >> 1] as const, closeHalf = [CLOSE[0] >> 1, CLOSE[1] >> 1] as const
+    // Find the one upload due, without touching GL state: most frames there is none.
+    const world = this.chosen >= 0 ? this.options.worlds[this.chosen] : undefined
+    const closeKey = world && !world.forming ? this.mapKey(world, CLOSE) : undefined
+    const closeMap = closeKey ? this.maps.get(closeKey) : undefined
+    let due: { relief: PlanetRelief; layer: number; key: string } | undefined
+    if (closeKey && closeMap?.relief && closeKey !== this.reliefCloseKey && closeMap.relief.width === closeHalf[0] && closeMap.relief.height === closeHalf[1]) {
+      due = { relief: closeMap.relief, layer: -1, key: closeKey }
+    } else {
+      // Relief switched on after maps were painted without it: ask for each (request keeps it to one job).
+      if (world && closeMap && !closeMap.relief) this.request(world, CLOSE, true)
+      for (const [i, key] of this.layers.entries()) {
+        if (!key || this.reliefLayers[i] === key) continue
+        const relief = this.maps.get(key)?.relief, w = this.options.worlds[i]
+        if (!relief) { if (w && !w.forming) this.request(w, SMALL); continue }
+        if (relief.width !== half[0] || relief.height !== half[1]) continue
+        due = { relief, layer: i, key }; break
+      }
+    }
+    if (!due) return false
     const setParams = (target: number) => {
       gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
@@ -3712,37 +3741,23 @@ export class Galaxy {
       gl.activeTexture(gl.TEXTURE4); this.reliefClose = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.reliefClose)
       gl.texStorage2D(gl.TEXTURE_2D, mipCount(closeHalf[0], closeHalf[1]), gl.R8, closeHalf[0], closeHalf[1]); setParams(gl.TEXTURE_2D)
     }
-    const world = this.chosen >= 0 ? this.options.worlds[this.chosen] : undefined
-    const closeKey = world && !world.forming ? this.mapKey(world, CLOSE) : undefined
-    const close = closeKey ? this.maps.get(closeKey)?.relief : undefined
     // Narrow mip levels (1 to 3 bytes a row) need byte alignment; the previous setting is put back after.
     const alignment = gl.getParameter(gl.UNPACK_ALIGNMENT) as number
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
     try {
-      if (close && closeKey !== this.reliefCloseKey && close.width === closeHalf[0] && close.height === closeHalf[1]) {
+      const mips = reliefMips(due.relief.data, due.relief.width, due.relief.height)
+      if (due.layer < 0) {
         gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.reliefClose)
-        for (const [level, mip] of reliefMips(close.data, close.width, close.height).entries()) {
-          gl.texSubImage2D(gl.TEXTURE_2D, level, 0, 0, mip.width, mip.height, gl.RED, gl.UNSIGNED_BYTE, mip.data)
-        }
-        this.reliefCloseKey = closeKey; this.wake = Math.max(this.wake, 2)
-        return true
-      }
-      // Relief switched on after maps were painted without it: ask for each once (the queue keeps it unique).
-      if (closeKey && world && !this.maps.get(closeKey)?.relief && this.maps.has(closeKey)) this.request(world, CLOSE, true)
-      for (const [i, key] of this.layers.entries()) {
-        if (!key || this.reliefLayers[i] === key) continue
-        const relief = this.maps.get(key)?.relief
-        if (!relief && this.options.worlds[i] && !this.options.worlds[i].forming) this.request(this.options.worlds[i], SMALL)
-        if (!relief || relief.width !== half[0] || relief.height !== half[1]) continue
+        for (const [level, mip] of mips.entries()) gl.texSubImage2D(gl.TEXTURE_2D, level, 0, 0, mip.width, mip.height, gl.RED, gl.UNSIGNED_BYTE, mip.data)
+        this.reliefCloseKey = due.key
+      } else {
         gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.reliefArray)
-        for (const [level, mip] of reliefMips(relief.data, relief.width, relief.height).entries()) {
-          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, i, mip.width, mip.height, 1, gl.RED, gl.UNSIGNED_BYTE, mip.data)
-        }
-        this.reliefLayers[i] = key; this.wake = Math.max(this.wake, 2)
-        return true
+        for (const [level, mip] of mips.entries()) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, due.layer, mip.width, mip.height, 1, gl.RED, gl.UNSIGNED_BYTE, mip.data)
+        this.reliefLayers[due.layer] = due.key
       }
     } finally { gl.pixelStorei(gl.UNPACK_ALIGNMENT, alignment) }
-    return false
+    this.wake = Math.max(this.wake, 2)
+    return true
   }
   /** Sizes the canvas to the host; true when its size changed (which clears it). */
   private resize(): boolean {
