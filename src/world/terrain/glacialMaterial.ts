@@ -119,9 +119,11 @@ export function glacialSurface(
       const tilt = facetTilt(id)
       const halfway = sun.add(view).toVar()
       const facing = n.add(tilt).normalize().dot(halfway.div(halfway.length().max(1e-4))).toVar()
-      const flashed = smoothstep(0.45, 0.91, facing).mul(lit)
-      const shardLit = smoothstep(0.70, 0.92, id).mul(shard).mul(lit).mul(resolution).mul(signals.x).toVar()
-      out.assign(vec4(shardLit.mul(flashed), shardLit, id, 0))
+      // Lit once, in the shard both weights share. The colour weight adds only the facing: the ice
+      // coverage is applied by the ice blend in material.ts. The gloss weight adds the coverage.
+      const lightShard = smoothstep(0.70, 0.92, id).mul(shard).mul(lit).mul(resolution).toVar()
+      const facingSun = smoothstep(0.45, 0.91, facing)
+      out.assign(vec4(lightShard.mul(facingSun), lightShard.mul(signals.x), id, 0))
     })
     return out
   })().toVar()
