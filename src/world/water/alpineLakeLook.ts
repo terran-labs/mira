@@ -19,7 +19,8 @@ export const alpineLakeLook = {
         .and(path.lessThan(4)).and(distance.lessThan(14)), () => {
         // Project the pattern onto the real shallow bed along the viewing ray. Fade it
         // before the strokes become subpixel and leave the opaque terrain visible through it.
-        const bed = xz.sub(toEye.xz.mul(depth.div(toEye.y.max(0.3)))).mul(3.3).toVar()
+        const eye = vec3(toEye)
+        const bed = vec2(xz).sub(eye.xz.mul(float(depth).div(eye.y.max(0.3)))).mul(3.3).toVar()
         const cell = bed.floor().toVar()
         const hash = fract(cell.mul(vec2(0.1031, 0.11369))).toVar()
         const stone = fract(dot(hash, hash.yx.add(19.19)).mul(7.31)).toVar()
