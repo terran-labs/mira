@@ -73,10 +73,11 @@ export function shoreProfile(h: number, cracks = 0): number {
 }
 
 /**
- * The ground's shore glow before the pulse: the larger of the sea's (scaled by `seaGlow`, the
- * terrain's glow, 1 only with a lava sea or crater lake) and the local lava's, each by its own height.
+ * The ground's shore glow before the pulse and the terrain's `glow` (1 on every world with banks:
+ * volcanic worlds always have their crater lake): the larger of the sea's and the local lava's,
+ * each by its own height.
  */
-export function contactGlow(aboveSea: number, hLocal: number, weight: number, cracks = 0, seaGlow = 1): number {
-  const sea = seaGlow > 0.001 && aboveSea < 3 ? shoreProfile(aboveSea, cracks) * seaGlow : 0
+export function contactGlow(aboveSea: number, hLocal: number, weight: number, cracks = 0): number {
+  const sea = aboveSea < 3 ? shoreProfile(aboveSea, cracks) : 0
   return Math.max(sea, weight > 0.001 && hLocal < 3 ? shoreProfile(hLocal, cracks) * weight : 0)
 }

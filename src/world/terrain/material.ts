@@ -572,6 +572,8 @@ export interface TerrainMaterial {
    * so those keep the shipped shader.
    */
   setLavaBanks(): void
+  /** Whether the last build wired the #685 lava contact trial into the emissive and the roughness. */
+  readonly lavaContactWired: { readonly emissive: boolean; readonly gloss: boolean }
   readonly roadField: RoadField
   readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
@@ -2618,18 +2620,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * (bankGround: height over the nearest lava's own level, weight) the larger of that and the same
    * profile by the local height times its weight, never their sum. One source for both: the cracks
    * noise is read once and the pulse applied once. Without `contact` (no banks drawn) the graph is
-   * the shipped one and the caller scales it by `glow`; with `contact` the sea's part carries `glow`
-   * here and the local part does not, since `glow` is on only with a lava sea or crater lake while a
-   * world of pools and rivers alone still has its banks. With the trial off the weight is 0 and the
-   * value is the shipped one.
+   * the shipped one; with the trial off the weight is 0 and the value is the shipped one. Both are
+   * gated and scaled by `glow` as before: banks have sources only on volcanic worlds, which always
+   * have their crater lake (lava.ts lavaPass), so `glow` is 1 wherever the contact can act.
    */
   const makeShoreGlow = (contact: GroundNode | null) => Fn(() => {
     const out = float(0).toVar()
     const h = aboveSea.toVar()
     const hl = contact ? contact.x.toVar() : null
     const local = contact ? contact.y.greaterThan(0.001).and(hl!.lessThan(3.0)).toVar() : null
-    const sea = glow.greaterThan(0.001).and(h.lessThan(3.0)).toVar()
-    If(local ? sea.or(local) : sea, () => {
+    If(glow.greaterThan(0.001).and(local ? h.lessThan(3.0).or(local) : h.lessThan(3.0)), () => {
       const cracks = float(0).toVar()
       If(local ? h.lessThan(1.2).or(local.and(hl!.lessThan(1.2))) : h.lessThan(1.2), () => {
         cracks.assign(hermite(mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
@@ -2639,7 +2639,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return shoreS.mul(shoreS).mul(0.55).add(invHermite(x, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
       }
       const level: GroundNode = local
-        ? max(select(sea, profile(h).mul(glow), float(0)), select(local, profile(hl!).mul(contact!.y), float(0)))
+        ? max(select(h.lessThan(3.0), profile(h), float(0)), select(local, profile(hl!).mul(contact!.y), float(0)))
         : profile(h)
       out.assign(level.mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95)))
     })
@@ -2709,14 +2709,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
+  /** Whether the last build put the #685 trial contact into the emissive and the roughness (tests). */
+  const lavaContactWired = { emissive: false, gloss: false }
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
-    if (withLava) {
-      em = em.add(contact
-        ? vec3(1.0, 0.2, 0.02).mul(makeShoreGlow(contact).add(lakeGlow.mul(glow)))
-        : vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
-    }
+    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
+    lavaContactWired.emissive = withLava && contact !== null
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
     if (withKalraith) {
       // Glowing crimson-magenta magma fissures strictly inside Kalraith's obsidian glass provinces (#690).
@@ -3099,17 +3098,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // added to the emissive. Called after every build of those two from the ground up.
   let banks = false
   const applyBank = () => {
+    lavaContactWired.emissive = false; lavaContactWired.gloss = false
     if (!banks) {
       material.emissiveNode = buildBaseEmissive()
       wrapPrePassOutputs()
       return
     }
     // The #685 trial's shore gloss: the sea's (buildRoughness shoreGloss) by height over the local
-    // level instead, only by what it exceeds the sea's (which carries `glow`), and only where that
-    // applies. 0 to 0.12; bankGround never takes roughness below CONTACT_GLOSS_FLOOR with it.
+    // level instead, only by what it exceeds the sea's, and only where the sea's applies (rich tiers
+    // of a lava world). 0 to 0.12; bankGround never takes roughness below CONTACT_GLOSS_FLOOR with it.
     const contactGloss = biomeLava && rich
-      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11).mul(glow)), 0).mul(0.12)
+      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
+    lavaContactWired.gloss = contactGloss !== undefined
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
@@ -3143,6 +3144,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalNode: material.normalNode,
     roughnessNode: material.roughnessNode,
     emissiveNode: material.emissiveNode,
+    wired: { ...lavaContactWired },
   })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
   const rebuild = () => {
@@ -3163,6 +3165,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlacial = saved.curGlacial
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
+      Object.assign(lavaContactWired, saved.wired)
       material.colorNode = saved.colorNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
@@ -3322,7 +3325,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
 
   return {
-    material, roadField,
+    material, roadField, lavaContactWired,
     get coverShade() { return coverShade },
     setSummit(height) {
       summit.value = Math.max(20, height)
