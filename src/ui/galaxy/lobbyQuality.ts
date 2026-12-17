@@ -49,13 +49,12 @@ export const lobbyRelief = defineParam({
   default: 1, min: 0, max: 1, step: 1,
 })
 /**
- * The real terrain span against the world's display radius (planetMap.ts worldRadiusM, size / pi: a nominal
- * scale, not a physical radius), times this, as a share of the drawn radius, capped at 4%. At 0.05 a 400 m span
- * on a 2048 m tile (radius about 652 m) displaces about 3%.
+ * Strength of the skylines: the share of the largest displacement (4% of the drawn radius) a rugged world takes;
+ * flatter worlds take down to a third of it (planetRelief.ts reliefShare).
  */
 export const lobbyReliefExaggeration = defineParam({
-  ...G, id: 'lobby.reliefExaggeration', label: 'Lobby planet relief exaggeration',
-  default: 0.05, min: 0, max: 0.5, step: 0.005,
+  ...G, id: 'lobby.reliefExaggeration', label: 'Lobby planet relief strength',
+  default: 0.85, min: 0, max: 1, step: 0.01,
 })
 
 /** Registry IDs whose changes should trigger a lobby quality refresh. */
@@ -95,10 +94,11 @@ export function lobbyReliefTier(level: number, phone: boolean, thermal: number |
   if (lobbyRelief.value < 0.5 || level < 3) return RELIEF_OFF
   const hot = thermalGuardOn && thermal !== null && Number.isFinite(thermal) ? thermal : 0
   if (hot >= 3) return RELIEF_OFF
+  // Steps are spent only on rays near the rim (planetRelief.ts RIM_COS): enough there that a peak is not stepped over.
   let tier: ReliefTier = phone
-    ? { worlds: 1, steps: level >= 4 ? 10 : 8, refine: 3, clouds: true }
-    : level >= 4 ? { worlds: 2, steps: 12, refine: 4, clouds: true } : { worlds: 1, steps: 10, refine: 3, clouds: true }
-  if (hot >= 2) tier = { worlds: 1, steps: Math.max(6, tier.steps - 2), refine: 2, clouds: false }
+    ? { worlds: 1, steps: level >= 4 ? 14 : 12, refine: 3, clouds: true }
+    : level >= 4 ? { worlds: 2, steps: 16, refine: 4, clouds: true } : { worlds: 1, steps: 14, refine: 3, clouds: true }
+  if (hot >= 2) tier = { worlds: 1, steps: Math.max(8, tier.steps - 4), refine: 2, clouds: false }
   return tier
 }
 
