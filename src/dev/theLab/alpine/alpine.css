@@ -1,0 +1,234 @@
+#alpine-study {
+  --alpine-paper: #f8f5ec;
+  --alpine-ink: #25352e;
+  --alpine-muted: #526057;
+  --alpine-line: #c6c9b9;
+  --alpine-serif: Georgia, 'Times New Roman', serif;
+  max-width: 1360px;
+  margin: 0 auto 40px;
+  padding: clamp(16px, 3vw, 48px);
+  background: var(--alpine-paper);
+  color: var(--alpine-ink);
+  border: 1px solid var(--alpine-line);
+}
+
+.alpine-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 24px;
+  margin: 0 0 clamp(16px, 2vw, 30px);
+}
+
+.alpine-head h2 {
+  margin: 0;
+  font: 400 clamp(3.8rem, 9vw, 8rem)/.89 var(--alpine-serif);
+  letter-spacing: -.075em;
+}
+
+.alpine-head > p {
+  color: var(--alpine-muted);
+  max-width: 35ch;
+  margin: 0;
+  font-size: clamp(.97rem, 1.4vw, 1.22rem);
+  line-height: 1.5;
+}
+
+.alpine-label {
+  margin: 0 0 12px;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
+.alpine-vista {
+  border-radius: var(--halo-r, 16px);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  height: clamp(300px, 56svh, 720px);
+  background: #213931;
+  color: #fff9ed;
+}
+
+.alpine-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.alpine-canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.alpine-loading, .alpine-vista-label {
+  position: absolute;
+  pointer-events: none;
+  background: #142921e8;
+  border: 1px solid #e4ebd966;
+  border-radius: 9px;
+  padding: 9px 12px;
+}
+
+.alpine-loading {
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  width: max-content;
+  max-width: calc(100% - 30px);
+  margin: 0;
+}
+
+.alpine-vista-label {
+  left: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 1px;
+}
+
+.alpine-vista-label span {
+  font-size: .7rem;
+  color: #e4ebd9;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+}
+
+.alpine-vista-label strong { font-weight: 600 }
+
+.alpine-controls {
+  display: flex;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  align-items: end;
+  margin: 12px 0 0;
+}
+
+.alpine-controls label, .alpine-players label {
+  display: grid;
+  gap: 5px;
+  font-size: .86rem;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.alpine-controls label.alpine-check {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+}
+
+.alpine-controls input:not([type='checkbox']), .alpine-controls select, .alpine-controls button {
+  font: inherit;
+  color: var(--alpine-ink);
+  background: #fffdf7;
+  border: 1px solid #879186;
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-height: 44px;
+}
+
+.alpine-controls input[type='number'] { width: 8em; max-width: 100% }
+.alpine-controls input[type='checkbox'] { width: 18px; height: 18px; accent-color: #345649 }
+
+.alpine-section {
+  margin: clamp(24px, 5vw, 62px) 0 0;
+  padding-top: clamp(16px, 2vw, 27px);
+  border-top: 1px solid var(--alpine-line);
+}
+
+.alpine-section h3 {
+  margin: 0 0 8px;
+  font: 400 clamp(1.9rem, 4vw, 3.3rem)/1 var(--alpine-serif);
+  letter-spacing: -.04em;
+}
+
+.alpine-section h4 { margin: 17px 0 5px; font-size: 1rem }
+.alpine-section p, .alpine-section ol { max-width: 74ch; margin: 0 0 12px; line-height: 1.58 }
+.alpine-section a { color: #315649; text-underline-offset: 3px }
+.alpine-section li + li { margin-top: 5px }
+
+.alpine-looks, .alpine-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(10px, 2vw, 24px);
+}
+
+.alpine-columns { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+
+.alpine-looks button {
+  padding: 14px 15px 15px;
+  background: #fffdf6;
+  color: inherit;
+  border: 1px solid var(--alpine-line);
+  border-top: 5px solid var(--alpine-swatch);
+  border-radius: 7px;
+  text-align: left;
+}
+
+.alpine-looks button[aria-pressed='true'] {
+  background: #e3eadd;
+  box-shadow: inset 0 0 0 1px #4a6654;
+}
+
+.alpine-looks strong {
+  display: block;
+  margin-bottom: 5px;
+  font: 600 clamp(1rem, 1.6vw, 1.35rem)/1.1 var(--alpine-serif);
+}
+
+.alpine-looks span { display: block; color: var(--alpine-muted); font-size: .89rem }
+
+.alpine-instrument {
+  background: #e9ede3;
+  border: 1px solid var(--alpine-line);
+  border-radius: var(--halo-r, 16px);
+  padding: clamp(14px, 2vw, 24px);
+}
+
+.alpine-instrument h4 { margin-top: 0 }
+.alpine-instrument > :last-child { margin-bottom: 0 }
+.alpine-stats { margin: 0; font-variant-numeric: tabular-nums }
+.alpine-stats div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0 }
+.alpine-stats dt { text-transform: capitalize }
+.alpine-stats dd { margin: 0; text-align: right; overflow-wrap: anywhere; min-width: 0 }
+.alpine-estimate { display: block; font: 400 clamp(1.5rem, 3vw, 2.4rem)/1.12 var(--alpine-serif); margin: 16px 0 }
+.alpine-source { margin-top: 22px }
+.alpine-source h4 { font: 400 clamp(1.3rem, 2vw, 1.7rem)/1.2 var(--alpine-serif) }
+.alpine-source h5 { margin: 14px 0 5px; font-size: .95rem }
+
+.alpine-map {
+  display: block;
+  width: min(100%, 38rem);
+  height: auto;
+  border-radius: 9px;
+  background: #233c33;
+  color: #f5f2e7;
+}
+
+.alpine-map text { text-anchor: middle; fill: currentColor; font: 600 11px system-ui }
+.alpine-contours { fill: none; stroke: #527265; stroke-width: 1 }
+.alpine-clear { fill: #294d3e; stroke: #a9c5ab; stroke-dasharray: 4 4 }
+.alpine-alert { fill: #54452d; stroke: #f0ce92 }
+.alpine-trail { stroke: #c9d8c1; opacity: .55 }
+.alpine-home { fill: #e4e8d4 }
+.alpine-player-a { color: #182c23; fill: #b2e1ce }
+.alpine-player-b { color: #362619; fill: #f8ce8f }
+.alpine-animal { fill: #fff6de }
+.alpine-players { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; max-width: 38rem; margin: 14px 0 10px }
+.alpine-players label { grid-template-columns: 1fr auto; align-items: center }
+.alpine-players input { grid-column: 1 / -1; margin: 0; width: 100%; height: 35px; accent-color: #345649 }
+.alpine-model-state { min-height: 3.2em; font-variant-numeric: tabular-nums }
+
+@media (max-width: 660px) {
+  #alpine-study { margin-bottom: 20px }
+  .alpine-head { display: grid; gap: 14px }
+  .alpine-vista { height: clamp(250px, 45svh, 430px) }
+  .alpine-columns { grid-template-columns: 1fr }
+}
+
+@media (max-width: 480px) {
+  .alpine-looks { grid-template-columns: 1fr }
+}
