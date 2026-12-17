@@ -21,6 +21,7 @@ import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { gripAt } from '../surfaceGrip'
+import { DriftTrialState, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
 import type { ChassisSpec, SkinFactory, WheelSpec } from '../MiraBuggy'
@@ -300,6 +301,10 @@ const HANDBRAKE_STOP = 5.0
 const HANDBRAKE_GRIP = 0.36
 const HANDBRAKE_EASE = 0.45
 const HANDBRAKE_RECOVERY_ANGLE = 35 * Math.PI / 180
+/** Each configuration's own drift trial tune (#550); Tracks (lab only) stays stock. */
+const CYBER_DRIFT_BUILD: Partial<Record<CyberConfigId, DriftBuild>> = {
+  [CYBER_CONFIG.standard]: 'cyber.standard', [CYBER_CONFIG.knobby]: 'cyber.behemoth', [CYBER_CONFIG.leviathan]: 'cyber.leviathan',
+}
 /** Specific electric motor power (W/kg = m^2/s^3 at cyber.power = 1; ~1,200 hp / 3,100 kg Cyberbeast). */
 const BASE_SPECIFIC_POWER = 290
 const REVERSE_BRAKE_G = 2.4
@@ -422,6 +427,8 @@ export class Cyber extends Vehicle {
   /** High-speed Shift + throttle rear handbrake drift (issue 463). */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
+  /** The powered drift trial's per-pull state (#550; stock unless the trial is selected). */
+  private readonly driftTrial = new DriftTrialState()
   /** Slow-speed Shift + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -818,6 +825,8 @@ export class Cyber extends Vehicle {
     this.handbrake = brakes && human && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && human && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - HANDBRAKE_EASE : 1
+    this.driftTrial.step(CYBER_DRIFT_BUILD[build.config] ?? null, this.handbrake, brakes && !this.handbrake && !this.creep, dt)
+    const driftLock = this.driftTrial.lock()
 
     const grip = build.grip
     const crabbing = this.crabWalkActive
@@ -1011,7 +1020,7 @@ export class Cyber extends Vehicle {
           : 1
         along = brushForce(this.windF, i, vF - creepBaseTarget * diffScale, dt, share, BRUSH)
       } else if (hold) {
-        along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) : vF, dt, share, BRUSH)
+        along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) * driftLock : vF, dt, share, BRUSH)
       } else if (freeRoll && throttle === 0) {
         this.windF[i] = 0
         along = 0
@@ -1028,7 +1037,7 @@ export class Cyber extends Vehicle {
       const hbBase = n > 4
         ? HANDBRAKE_GRIP + (1 - HANDBRAKE_GRIP) * (wheel.steerShare < 1 ? 0.5 : 0.35)
         : HANDBRAKE_GRIP
-      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : grip
+      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
       const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
@@ -1515,6 +1524,7 @@ export class Cyber extends Vehicle {
     this.thrusters.refill()
     this.thrusterFuel = 1
     this.handbrake = false
+    this.driftTrial.reset()
     this.creep = false
     this.airReach = 0
     this.airTime = 0

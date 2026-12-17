@@ -1,0 +1,89 @@
+// #550 powered drift trial. The trial may change only a held or just-released throttle-on e-brake:
+// the service brake, creep, reverse and plain driving must stay bit for bit stock, and a held
+// pull must keep every build upright, finite and on its wheels.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { initPhysics } from '../../src/core/physics'
+import { createVehicle, type VehicleKind } from '../../src/vehicles'
+import { DriftTrialState, setDriftTrial } from '../../src/vehicles/chassis/DriftTrial'
+import { harness } from './harness'
+
+const BUILDS: [VehicleKind, number][] = [['buggy', 0], ['omega', 0], ['omega', 1], ['omega', 3], ['cyber', 0], ['cyber', 1], ['cyber', 3]]
+type Drive = (t: number) => { x: number; y: number; brakes: boolean }
+
+function run(kind: VehicleKind, config: number, trial: boolean, entry: number, drive: Drive, seconds: number) {
+  for (const p of params.all()) params.set(p.def.id, p.def.default)
+  setDriftTrial(trial)
+  const h = harness()
+  const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.5, 0), 0, config, false)
+  v.isLocal = false
+  try {
+    const b = v.body
+    for (let i = 0; i < 60; i++) { v.input.x = 0; v.input.y = 0; v.input.brakes = false; h.step(v) }
+    for (let i = 0; i < 1200; i++) {
+      const l = b.linvel()
+      if (Math.hypot(l.x, l.z) >= entry) break
+      v.input.x = 0; v.input.y = 1; v.input.brakes = false; h.step(v)
+    }
+    let minGrounded = Infinity
+    for (let i = 0; i < seconds * 60; i++) {
+      const c = drive(i / 60)
+      v.input.x = c.x; v.input.y = c.y; v.input.brakes = c.brakes
+      h.step(v)
+      const a = v as unknown as { wheelsGrounded?: number; getWheelEffects?: () => readonly { grounded: boolean }[] }
+      minGrounded = Math.min(minGrounded, a.wheelsGrounded ?? (a.getWheelEffects?.() ?? []).filter(e => e.grounded).length)
+    }
+    const p = b.translation(), l = b.linvel(), q = b.rotation()
+    return { p: [p.x, p.y, p.z], speed: Math.hypot(l.x, l.z), upY: 1 - 2 * (q.x * q.x + q.z * q.z), minGrounded }
+  } finally { v.dispose(); h.world.free(); setDriftTrial(false) }
+}
+
+beforeAll(async () => { await initPhysics() })
+afterEach(() => setDriftTrial(false))
+
+describe('drift trial state', () => {
+  it('is stock while the trial is off', () => {
+    const s = new DriftTrialState()
+    for (let i = 0; i < 300; i++) {
+      s.step('omega.leviathan', i < 200, false, 1 / 60)
+      expect(s.lock()).toBe(1)
+      expect(s.releaseGrip(0.4)).toBe(1)
+    }
+  })
+  it('keeps the stock bite, eases the drag, and ramps the grip back after release', () => {
+    setDriftTrial(true)
+    const s = new DriftTrialState()
+    s.step('cyber.leviathan', true, false, 0.1)
+    expect(s.lock()).toBe(1)
+    for (let i = 0; i < 30; i++) s.step('cyber.leviathan', true, false, 0.1)
+    expect(s.lock()).toBeLessThan(0.5)
+    s.step('cyber.leviathan', false, false, 1 / 60)
+    const first = s.releaseGrip(0.4)
+    expect(first).toBeLessThan(1)
+    for (let i = 0; i < 60; i++) s.step('cyber.leviathan', false, false, 1 / 60)
+    expect(s.releaseGrip(0.4)).toBe(1)
+    s.step('cyber.leviathan', true, false, 0.5)
+    s.step('cyber.leviathan', false, true, 1 / 60)
+    expect(s.releaseGrip(0.4)).toBe(1)
+  })
+})
+
+describe.each(BUILDS)('%s config %i under the drift trial', (kind, config) => {
+  const same: [string, number, Drive][] = [
+    ['straight service brake', 20, () => ({ x: 0, y: 0, brakes: true })],
+    ['service brake while steering', 20, () => ({ x: 1, y: 0, brakes: true })],
+    ['reverse from rest', 0, () => ({ x: 0.5, y: -1, brakes: false })],
+    ['creep below the gate', 0, () => ({ x: 1, y: 1, brakes: true })],
+    ['plain powered turn', 20, () => ({ x: 1, y: 1, brakes: false })],
+  ]
+  it.each(same)('%s is unchanged', (_name, entry, drive) => {
+    expect(run(kind, config, true, entry, drive, 3)).toEqual(run(kind, config, false, entry, drive, 3))
+  })
+  it('a held powered pull at speed stays upright, finite and on its wheels', () => {
+    const r = run(kind, config, true, 28, () => ({ x: 1, y: 1, brakes: true }), 4)
+    expect(r.p.every(Number.isFinite)).toBe(true)
+    expect(r.upY).toBeGreaterThan(0.7)
+    expect(r.minGrounded).toBeGreaterThanOrEqual(2)
+  })
+})

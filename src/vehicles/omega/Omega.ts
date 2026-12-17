@@ -63,6 +63,7 @@ import { finStability, reliefArm, type FinOut, type FinState, type FinTune } fro
 import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
+import { DriftTrialState, driftBuildOf } from '../chassis/DriftTrial'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
@@ -316,6 +317,8 @@ export class Omega extends Vehicle {
   /** High-speed Shift + throttle rear handbrake drift (issue 463). */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
+  /** The powered drift trial's per-pull state (#550; stock unless the trial is selected). */
+  private readonly driftTrial = new DriftTrialState()
   /** Slow-speed / stopped Shift + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -718,6 +721,8 @@ export class Omega extends Vehicle {
     this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
+    this.driftTrial.step(this.build.gear === 'tracks' ? null : driftBuildOf('omega', this.build.name), this.handbrake, brakes && !this.handbrake && !this.creep, dt)
+    const driftLock = this.driftTrial.lock()
 
     // Steering (chassis/SteeringRig.ts). In the air every wheel reaches for its slow-speed lock
     // (#513, omega.airSteerReach); the step a wheel lands it takes the ground's angle again.
@@ -956,7 +961,7 @@ export class Omega extends Vehicle {
           : 1
         along = brushForce(this.windF, i, vF - creepBaseTarget * diffScale, dt, share, BRUSH)
       } else if (hold) {
-        along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) : vF, dt, share, BRUSH)
+        along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) * driftLock : vF, dt, share, BRUSH)
       } else {
         this.windF[i] = 0
         along = motorForce(throttle, vF, share, G0, top, power, MOTOR)
@@ -965,7 +970,7 @@ export class Omega extends Vehicle {
       // On 6x6 (4 rear wheels vs 2 front), keep a higher rear-grip floor so tapping the e-brake
       // does not dump two-thirds of the truck's total lateral stability at once.
       const hbBase = n > 4 ? omegaHandbrakeGrip.value + (1 - omegaHandbrakeGrip.value) * (wheel.steerShare < 1 ? 0.5 : 0.35) : omegaHandbrakeGrip.value
-      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : grip
+      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
       const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? frontBrakeBias : 1
@@ -1300,6 +1305,7 @@ export class Omega extends Vehicle {
     super.teleport(position, heading)
     this.contactNormals.resetAll()
     this.handbrake = false
+    this.driftTrial.reset()
     this.creep = false
     this.followPast = 0
     this.airReach = 0
