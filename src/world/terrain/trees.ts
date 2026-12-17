@@ -25,6 +25,7 @@ import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { shadowQuality } from '../sky/skyParams'
 import { alpineAscentActive } from './alpineValley'
+import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from './alpineNeedleAtlas'
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -220,6 +221,7 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   const tree = near ? rooted(species, bark) : new Builder()
     .tube(V(-stem.lean * 0.12, -0.5, 0), V(0, 0.55, 0), stem.radius * 1.56, stem.radius, 6, bark, bark)
     .tube(V(0, 0.55, 0), V(stem.lean, stem.height, 0), stem.radius, stem.tip, 6, bark, bark)
+  const sprayStarts: number[] | undefined = near ? [] : undefined
   const roll = (i: number, salt: number) => (hash2(i, salt, species * 1193) & 65535) / 65535
   const axis = (t: number) => V(stem.lean + bend * t ** 2, stem.height + (height - stem.height) * t, 0.45 * t ** 3)
   tree.tube(axis(0), axis(0.59), stem.tip, stem.tip * 0.47, near ? 8 : 5, bark, bark)
@@ -231,6 +233,7 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
     const shoulder = start.clone().lerp(end, 0.42)
     const top = shoulder.clone().add(V(0, width * 0.32, 0))
     const left = shoulder.clone().add(cross), right = shoulder.clone().sub(cross)
+    sprayStarts?.push(tree.pos.length / 3)
     tree.tri(start, top, left, shade, tint)
     tree.tri(start, right, top, shade, tint)
     tree.tri(left, top, end, tint)
@@ -271,7 +274,24 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   spray(axis(0.82), leader, spread * 0.12, 0.2, needles)
   const fork = axis(fir ? 0.79 : 0.72)
   spray(fork, fork.clone().add(V(-spread * 0.32, height * 0.14, spread * 0.16)), spread * 0.13, -0.6, needles)
-  return tree.build()
+  const geometry = tree.build()
+  if (sprayStarts) {
+    const uv = new Float32Array(geometry.getAttribute('position').count * 2)
+    for (let at = 0; at < uv.length; at += 2) {
+      uv[at] = NEEDLE_BARK_U
+      uv[at + 1] = 0.5
+    }
+    const root = needleSprayU(0), middle = needleSprayU(0.42), tip = needleSprayU(1)
+    const sprayUV = [
+      root, 0.5, middle, 0.5, middle, 0.04,
+      root, 0.5, middle, 0.96, middle, 0.5,
+      middle, 0.04, middle, 0.5, tip, 0.5,
+      middle, 0.5, middle, 0.96, tip, 0.5,
+    ]
+    for (const vertex of sprayStarts) uv.set(sprayUV, vertex * 2)
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  }
+  return geometry
 }
 
 /** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
@@ -415,6 +435,8 @@ export class Trees implements System {
   private readonly cullSphere = new THREE.Sphere()
   private readonly lastCamMat = new Float64Array(16)
   private lastProj0 = NaN
+  private needleMaterial?: THREE.MeshStandardNodeMaterial
+  private canopyWarmMeshes?: [THREE.InstancedMesh, THREE.InstancedMesh]
   private canopyView?: { box: THREE.Box3; nearby: CanopyPatch[] }
   private lastCanopyDetail = -1
   private lastCanopyShadow = -1
@@ -479,6 +501,46 @@ export class Trees implements System {
     return g
   }
 
+  private prepareCanopyMaterial(near: THREE.BufferGeometry, far: THREE.BufferGeometry): void {
+    if (!this.needleMaterial) {
+      const material = new THREE.MeshStandardNodeMaterial({
+        vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide,
+        alphaMap: alpineNeedleAtlas(), alphaTest: 0.42,
+      })
+      material.name = 'Alpine close needles'
+      const leaf = vertexColor()
+      useSubsurfaceLighting(material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
+      useRoughEnvironment(material)
+      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      material.positionNode = landChainPosition()
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material, 'instance')
+      this.needleMaterial = material
+      this.canopyWarmMeshes = [new THREE.InstancedMesh(near, material, 1), new THREE.InstancedMesh(far, this.material, 1)]
+      for (const mesh of this.canopyWarmMeshes) {
+        mesh.name = 'Alpine canopy warmup'
+        mesh.visible = false
+        mesh.frustumCulled = false
+        mesh.castShadow = mesh.receiveShadow = true
+        mesh.scale.setScalar(0.001)
+        mesh.setColorAt(0, C(0xffffff))
+        this.group.add(mesh)
+      }
+    }
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (!this.canopyWarmMeshes) return
+    for (const mesh of this.canopyWarmMeshes) {
+      this.camera.getWorldDirection(mesh.position).multiplyScalar(4).add(this.camera.position)
+      yield mesh
+    }
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
   rebuild(): void {
     this.clear()
     const data = this.sampler.data
@@ -529,6 +591,7 @@ export class Trees implements System {
       let instanceBounds: THREE.Box3 | undefined
       if (near) {
         const far = mesh.geometry
+        this.prepareCanopyMaterial(near, far)
         if (!near.boundingBox) near.computeBoundingBox()
         if (!far.boundingBox) far.computeBoundingBox()
         canopyBounds = near.boundingBox!.clone().union(far.boundingBox!)
@@ -863,7 +926,10 @@ export class Trees implements System {
         if (p.visible && distance2 < reach * reach) {
           canopy.distance2 = distance2
           canopyView.nearby.push(canopy)
-        } else p.geometry = canopy.far
+        } else {
+          p.geometry = canopy.far
+          p.material = this.material
+        }
         continue
       }
       if (hasFrustum) {
@@ -892,7 +958,11 @@ export class Trees implements System {
         if (cost <= triangles) {
           triangles -= cost
           patch.mesh.geometry = patch.near
-        } else patch.mesh.geometry = patch.far
+          patch.mesh.material = this.needleMaterial!
+        } else {
+          patch.mesh.geometry = patch.far
+          patch.mesh.material = this.material
+        }
       }
     }
   }
@@ -920,6 +990,18 @@ export class Trees implements System {
     this.lastX = this.lastZ = Infinity
     this.patches = []
     this.canopyView = undefined
+    if (this.canopyWarmMeshes) {
+      for (const mesh of this.canopyWarmMeshes) {
+        mesh.removeFromParent()
+        mesh.dispose()
+      }
+      this.canopyWarmMeshes = undefined
+    }
+    if (this.needleMaterial) {
+      this.needleMaterial.alphaMap?.dispose()
+      this.needleMaterial.dispose()
+      this.needleMaterial = undefined
+    }
     this.patchCX = new Float64Array(0)
     this.patchCY = new Float64Array(0)
     this.patchCZ = new Float64Array(0)
