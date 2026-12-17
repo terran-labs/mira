@@ -1148,8 +1148,8 @@ describe('galaxy layout', () => {
 
   it('chooses again after a rotation that breaks the pose, once, from the turn budget of the tap', () => {
     const rig = settleRig()
-    // A layout where the kept pose fails: the card now covers the lower half of the screen.
-    rotate(rig, 300)
+    // A layout where the kept pose fails: the card's top now sits above the scene.
+    rotate(rig, 150)
     const most = runOut(rig)
     expect(rig.g['followPending']).toBe(false)
     expect(rig.g['followRecheck']).toBe(false)
