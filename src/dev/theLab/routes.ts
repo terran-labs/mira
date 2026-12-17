@@ -1,5 +1,13 @@
-export const sections = ['In This Build', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'] as const
+export const sections = ['In This Build', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'NPCs', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'] as const
 export type Section = (typeof sections)[number]
+
+export const NPC_STUDIES = [{ id: 'omega-pilot', label: 'Rey, Omega pilot' }] as const
+
+export function npcStudyFromQuery(query: URLSearchParams) {
+  const item = query.get('item')
+  return NPC_STUDIES.find(study => study.id === item) ?? NPC_STUDIES[0]
+}
+
 export function sectionFromQuery(query: URLSearchParams): Section | undefined {
   const requested = query.get('section') ?? query.get('tab')
   return sections.find((section) => section.toLowerCase() === requested?.toLowerCase())
