@@ -1,0 +1,198 @@
+import { alpineAscentActive, ALPINE_VALLEY_START } from './alpineValley'
+import { nearCavern } from './caves/cavernLayout'
+import type { TerrainData } from './generate'
+import { lavaSurfaceAt, type LavaPool } from './lava'
+import { smoothstep } from './noise'
+import { distanceToPolylineCapped } from './raster'
+import { MAX_GRADE, PAD_SURFACE_RADIUS, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
+import type { Road, RoadPoint } from './roads'
+import { HeightSampler } from './sampler'
+
+type Point = Pick<RoadPoint, 'x' | 'z'>
+type Edit = { index: number; before: number; height: number; distance: number }
+
+const VERGE = ROAD_FLAT_HALF + ROAD_SHOULDER
+const LAKE_APRON = 14
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
+
+function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction: number): RoadPoint[] {
+  const run = distance(start, end)
+  const tangent = distance(end, next)
+  const a = { x: start.x + Math.sin(direction) * run * 0.36, z: start.z - Math.cos(direction) * run * 0.36 }
+  const b = { x: end.x - (next.x - end.x) / tangent * run * 0.32, z: end.z - (next.z - end.z) / tangent * run * 0.32 }
+  const n = Math.ceil(run / 1.5)
+  const points: RoadPoint[] = [start]
+  const stations = [0]
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, s = 1 - t
+    const p = {
+      x: start.x * s ** 3 + 3 * a.x * t * s * s + 3 * b.x * t * t * s + end.x * t ** 3,
+      z: start.z * s ** 3 + 3 * a.z * t * s * s + 3 * b.z * t * t * s + end.z * t ** 3,
+      y: start.y,
+    }
+    stations.push(stations[i - 1] + distance(points[i - 1], p))
+    points.push(p)
+  }
+
+  // Keep the staging apron level. Ease into the descent and back onto the foot road.
+  const taper = 8
+  const length = stations[n] - PAD_SURFACE_RADIUS
+  const slope = (end.y - start.y) / (length - taper)
+  if (length <= taper * 2 || Math.abs(slope) > MAX_GRADE) return []
+  for (let i = 1; i <= n; i++) {
+    const d = Math.max(0, stations[i] - PAD_SURFACE_RADIUS)
+    const fall = d < taper ? d * d / (2 * taper)
+      : d > length - taper ? length - taper - (length - d) ** 2 / (2 * taper)
+        : d - taper * 0.5
+    points[i].y = start.y + fall * slope
+  }
+  return points
+}
+
+function dry(data: TerrainData, x: number, z: number, y: number): boolean {
+  return y > 1 && !Number.isFinite(lavaSurfaceAt(data.lava, x, z, -Infinity))
+}
+
+function protectedGround(data: TerrainData, x: number, z: number): boolean {
+  const near = (p: Point, radius: number) => Math.hypot(p.x - x, p.z - z) < radius
+  return nearCavern(data, x, z, 5)
+    || !!data.caves?.some(c => near(c, c.clearRadius + 5))
+    || data.layout.spawns.some(p => near(p, 22))
+    || !!data.monument && near(data.monument, data.monument.radius + 6)
+    || !!data.arches?.some(a => near(a, a.halfSpan + 2 * a.pierRadius))
+    || !!data.architectures?.some(a => near(a, a.radius * a.scale))
+    || !!data.spaceBases?.some(p => near(p, Math.max(p.footprintRadius, p.gradeRadius ?? 0)))
+}
+
+/** The standard flat strip and feathered road shoulder, sampled only around this late road.
+ * The early flattenRoads pass assumes an empty distance raster and would regrade existing roads. */
+function grade(data: TerrainData, points: RoadPoint[], lake: LavaPool): Edit[] | undefined {
+  const { size, cell, resolution, roadDist, heights } = data
+  const half = size * 0.5
+  const col = (x: number) => (x + half) / cell
+  const minX = Math.floor(col(Math.min(...points.map(p => p.x)) - VERGE))
+  const maxX = Math.ceil(col(Math.max(...points.map(p => p.x)) + VERGE))
+  const minZ = Math.floor(col(Math.min(...points.map(p => p.z)) - VERGE))
+  const maxZ = Math.ceil(col(Math.max(...points.map(p => p.z)) + VERGE))
+  if (minX < 0 || minZ < 0 || maxX >= resolution || maxZ >= resolution) return undefined
+  const edits: Edit[] = []
+  for (let row = minZ; row <= maxZ; row++) for (let column = minX; column <= maxX; column++) {
+    const x = column * cell - half, z = row * cell - half
+    const index = row * resolution + column
+    const before = heights[index]
+    let best = VERGE * VERGE, target = before
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i]
+      const dx = b.x - a.x, dz = b.z - a.z
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)))
+      const distance2 = (x - a.x - dx * t) ** 2 + (z - a.z - dz * t) ** 2
+      if (distance2 >= best) continue
+      best = distance2
+      target = a.y + (b.y - a.y) * t
+    }
+    if (best >= VERGE * VERGE) continue
+    const d = Math.sqrt(best)
+    if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + LAKE_APRON || !dry(data, x, z, before) || protectedGround(data, x, z)) {
+      if (d < ROAD_FLAT_HALF) return undefined
+      continue
+    }
+    // Preserve the old strip even where the new road leaves or joins it.
+    const original = smoothstep(ROAD_FLAT_HALF, VERGE, roadDist[index])
+    const weight = smoothstep(VERGE, ROAD_FLAT_HALF, d) * original
+    const height = before + weight * (target - before)
+    if (Math.abs(height - before) > 8) return undefined
+    edits.push({ index, before, height, distance: Math.min(d, roadDist[index]) })
+  }
+  return edits
+}
+
+function sightScore(sampler: HeightSampler, points: readonly RoadPoint[], lake: LavaPool): number {
+  let best = 0, travelled = 0, openRun = 0
+  for (let i = 0; i < points.length - 1 && travelled <= 42; i++) {
+    const p = points[i], next = points[i + 1]
+    const span = distance(p, next)
+    const fx = (next.x - p.x) / span, fz = (next.z - p.z) / span
+    travelled += span
+    // Use the stock Buggy chase envelope from the arrival capture. Never re-aim the camera.
+    const eye = { x: p.x - fx * 9, z: p.z - fz * 9, y: sampler.heightAt(p.x, p.z) + 2.2 }
+    let visible = 0
+    for (const offset of [0, -0.4, 0.4]) {
+      const x = lake.x + fz * lake.radius * offset, z = lake.z - fx * lake.radius * offset
+      if (sampler.heightAt(x, z) >= lake.surface) continue
+      const dx = x - eye.x, dz = z - eye.z, run = Math.hypot(dx, dz)
+      if (fx * dx + fz * dz < run * 0.88) continue
+      const count = Math.ceil(run / (sampler.data.cell * 0.5))
+      let open = true
+      for (let k = 0; k < count; k++) {
+        const t = k / count
+        if (sampler.heightAt(eye.x + dx * t, eye.z + dz * t) + 0.15 < eye.y + (lake.surface - eye.y) * t) continue
+        open = false
+        break
+      }
+      if (open) visible++
+    }
+    openRun = visible >= 2 ? openRun + span : 0
+    if (openRun >= 6) best = Math.max(best, visible)
+  }
+  return best
+}
+
+function colliderGrade(sampler: HeightSampler, points: readonly RoadPoint[]): boolean {
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i]
+    const run = distance(a, b)
+    const steps = Math.ceil(run)
+    let y = sampler.heightAt(a.x, a.z)
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps
+      const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t
+      const next = sampler.heightAt(x, z)
+      if (Math.abs(next - y) > (MAX_GRADE + 0.001) * run / steps || !dry(sampler.data, x, z, next)) return false
+      y = next
+    }
+  }
+  return true
+}
+
+/** Keep the physical lake and stock roads. Commit a valid lake-facing prefix only
+ * after grading the real collider and checking a view from the stock chase envelope. */
+export function alpineLakesideApproach(data: TerrainData, stock: readonly RoadPoint[], lake: LavaPool | null): RoadPoint[] | undefined {
+  if (!alpineAscentActive(data) || data.settings.dry > 0 || !lake || stock.length < 3 || distance(stock[0], ALPINE_VALLEY_START) > 0.01) return undefined
+  const sampler = new HeightSampler(data)
+  const start = { ...ALPINE_VALLEY_START, y: sampler.heightAt(ALPINE_VALLEY_START.x, ALPINE_VALLEY_START.z) }
+  const heading = Math.atan2(lake.x - start.x, start.z - lake.z)
+  let station = 0
+  let best: { points: RoadPoint[]; edits: Edit[]; index: number; score: number } | undefined
+  for (let index = 1; index < stock.length - 1; index++) {
+    station += distance(stock[index - 1], stock[index])
+    if (station > 155) break
+    if (station < 100 || distance(stock[index], stock[index + 1]) < 1) continue
+    const end = { ...stock[index], y: sampler.heightAt(stock[index].x, stock[index].z) }
+    for (const offset of [-0.30, -0.44, -0.16, 0]) {
+      const points = connector(start, end, stock[index + 1], heading + offset)
+      if (!points.length || distanceToPolylineCapped(points, false, lake.x, lake.z, lake.radius + LAKE_APRON + VERGE) < Infinity) continue
+      const edits = grade(data, points, lake)
+      if (!edits) continue
+      let visible = 0
+      try {
+        for (const edit of edits) data.heights[edit.index] = edit.height
+        if (colliderGrade(sampler, [...points, stock[index + 1]])) visible = sightScore(sampler, points, lake)
+      } finally {
+        for (const edit of edits) data.heights[edit.index] = edit.before
+      }
+      if (visible < 2) continue
+      const earthwork = edits.reduce((sum, edit) => sum + Math.abs(edit.height - edit.before), 0)
+      const score = visible * 10 - earthwork * 0.005 - distance(start, end) * 0.03
+      if (!best || score > best.score) best = { points, edits, index, score }
+    }
+  }
+  if (!best) return undefined
+  for (const edit of best.edits) {
+    data.heights[edit.index] = edit.height
+    data.roadDist[edit.index] = edit.distance
+  }
+  const points = best.points.map(p => ({ ...p, y: sampler.heightAt(p.x, p.z) }))
+  const road: Road = { kind: 'plain', closed: false, width: ROAD_WIDTH, points, fords: [] }
+  data.roads.push(road)
+  return [...points, ...stock.slice(best.index + 1)]
+}
