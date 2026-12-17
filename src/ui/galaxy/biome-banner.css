@@ -39,6 +39,22 @@
   pointer-events: none;
 }
 
+/* The original hologram's motion (#747): an atlas of frames side by side, stepped by
+   --biome-hologram-frame while the frontier slides by --biome-hologram-position. */
+@property --biome-hologram-frame {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+.biome-pane.is-hologram-revealing.is-hologram-animated {
+  mask-size: calc(var(--biome-hologram-frames) * 100%) 300%;
+  mask-position: calc(var(--biome-hologram-frame) * 100% / (var(--biome-hologram-frames) - 1)) var(--biome-hologram-position);
+}
+.biome-pane.is-hologram-revealing.is-hologram-animated > .biome-hologram-seam {
+  background-size: calc(var(--biome-hologram-frames) * 100%) 300%;
+  background-position: calc(var(--biome-hologram-frame) * 100% / (var(--biome-hologram-frames) - 1)) var(--biome-hologram-position);
+}
+
 .biome-pane-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);

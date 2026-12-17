@@ -1,7 +1,10 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
 import { planetCardById } from '../../world/planetFacts'
-import { BANNER_RETIRE_MS, BANNER_REVEAL_EASE, BANNER_REVEAL_MS, bannerHologramImages, hologramMaskPosition } from '../brand/hologramReveal'
+import {
+  BANNER_RETIRE_MS, BANNER_REVEAL_EASE, BANNER_REVEAL_MS, bannerHologramAtlas, bannerHologramImages, hologramMaskPosition,
+  originalMaskPosition, prepareBannerHologram,
+} from '../brand/hologramReveal'
 import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
 import { FACT_ICONS } from './PlanetTooltip'
@@ -31,14 +34,30 @@ interface RoomControl {
 const REFRESH_MS = 20_000
 const MIN_SCROLL_REFRESH_MS = 1000
 const REVEAL_POSITION = '--biome-hologram-position'
+const REVEAL_FRAME = '--biome-hologram-frame'
 
-function applyBannerMask(pane: HTMLElement): boolean {
-  const images = bannerHologramImages()
+/** The pane's width over its height, for the hologram atlas (one per rounded aspect). */
+const paneAspect = (pane: HTMLElement) => {
+  const r = typeof pane.getBoundingClientRect === 'function' ? pane.getBoundingClientRect() : undefined
+  if (r && r.height > 0) return r.width / r.height
+  return typeof innerWidth === 'number' ? innerWidth / Math.max(1, innerHeight * .45) : 3
+}
+
+/**
+ * Mask a pane for its reveal: the original moving hologram's atlas when it is ready (#747), else the
+ * still pattern. Returns which, or false when masks are unsupported.
+ */
+function applyBannerMask(pane: HTMLElement, animated = true): 'animated' | 'still' | false {
+  const atlas = animated ? bannerHologramAtlas(paneAspect(pane)) : undefined
+  const images = atlas ?? bannerHologramImages()
   if (!images) return false
   pane.style.setProperty('--biome-hologram-mask', images.mask)
   pane.style.setProperty('--biome-hologram-light', images.seam)
+  if (atlas) pane.style.setProperty('--biome-hologram-frames', String(atlas.frames))
   pane.classList.add('is-hologram-revealing')
-  return true
+  if (atlas) pane.classList.add('is-hologram-animated')
+  else pane.classList.remove('is-hologram-animated')
+  return atlas ? 'animated' : 'still'
 }
 
 /** The non-modal world picker. Shell owns the selected biome and both entry actions. */
@@ -49,6 +68,7 @@ export class BiomeBanner {
   private readonly story: HTMLElement
   private readonly scrollBody: HTMLElement
   private fade?: Animation
+  private frameFade?: Animation
   private retiring?: HTMLElement
   private retireFade?: Animation
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -187,6 +207,12 @@ export class BiomeBanner {
         }
       }
     }, listeners)
+    // Generate the original hologram's frames in idle time for the pane this screen will show, so the
+    // first reveal already moves (#747). Reduced motion never plays them.
+    if (!this.reducedMotion.matches) {
+      const phone = innerWidth <= 650
+      prepareBannerHologram(phone ? (innerWidth - 20) / Math.max(1, innerHeight * .52) : Math.min(1016, innerWidth - 44) / 342)
+    }
     this.reducedMotion.addEventListener('change', () => {
       if (this.reducedMotion.matches) this.clearFade()
     }, listeners)
@@ -233,17 +259,29 @@ export class BiomeBanner {
     this.element.hidden = false
     this.scrollBody.scrollTop = 0
     this.facts.parentElement!.scrollTop = 0
-    if (!this.reducedMotion.matches) this.revealPane()
+    if (!this.reducedMotion.matches) {
+      this.revealPane()
+      // A pane of another shape (a rotated phone, a resized window) has its frames ready next time.
+      prepareBannerHologram(paneAspect(this.element))
+    }
     this.newWorld.focus({ preventScroll: true })
     void this.load(null)
   }
 
   private revealPane(): void {
     const pane = this.element
-    const keyframes = applyBannerMask(pane)
-      ? [0, 1].map(progress => ({ [REVEAL_POSITION]: `${hologramMaskPosition(progress)}%` }))
+    const mask = applyBannerMask(pane)
+    // The original frontier's range when the moving atlas plays, the still pattern's otherwise.
+    const position = mask === 'animated' ? originalMaskPosition : hologramMaskPosition
+    const keyframes = mask
+      ? [0, 1].map(progress => ({ [REVEAL_POSITION]: `${position(progress)}%` }))
       : [{ opacity: 0 }, { opacity: 1 }]
     const animation = this.fade = pane.animate(keyframes, { duration: BANNER_REVEAL_MS, easing: BANNER_REVEAL_EASE, fill: 'both' })
+    // One pass through the frames, each held for its share of the reveal; never looped.
+    const frames = Number(pane.style.getPropertyValue('--biome-hologram-frames'))
+    this.frameFade = mask === 'animated'
+      ? pane.animate([{ [REVEAL_FRAME]: 0 }, { [REVEAL_FRAME]: frames - 1 }], { duration: BANNER_REVEAL_MS, easing: `steps(${frames}, jump-none)`, fill: 'both' })
+      : undefined
     void animation.finished.then(() => {
       if (this.fade === animation) this.clearReveal()
     }, () => {})
@@ -252,7 +290,10 @@ export class BiomeBanner {
   private clearReveal(): void {
     this.fade?.cancel()
     this.fade = undefined
-    this.element.classList.remove('is-hologram-revealing')
+    this.frameFade?.cancel()
+    this.frameFade = undefined
+    this.element.classList.remove('is-hologram-revealing', 'is-hologram-animated')
+    this.element.style.removeProperty('--biome-hologram-frames')
     this.element.style.removeProperty('--biome-hologram-mask')
     this.element.style.removeProperty('--biome-hologram-light')
   }
@@ -269,6 +310,8 @@ export class BiomeBanner {
     const style = this.open && !this.reducedMotion.matches ? getComputedStyle(this.element) : undefined
     const opacity = style ? Number(style.opacity) : 0
     const position = this.element.classList.contains('is-hologram-revealing') ? style?.getPropertyValue(REVEAL_POSITION) : undefined
+    const animated = this.element.classList.contains('is-hologram-animated')
+    const frame = animated ? style?.getPropertyValue(REVEAL_FRAME) : undefined
     this.clearFade()
     if (!(opacity > 0)) return
     // Keep the outgoing pane at its old anchor with its scroll position and palette.
@@ -276,7 +319,10 @@ export class BiomeBanner {
     pane.classList.remove('biome-banner')
     pane.classList.add('is-retiring')
     // A fast switch keeps the exiting pane's currently visible frontier as it fades out.
-    if (position && applyBannerMask(pane)) pane.style.setProperty(REVEAL_POSITION, position)
+    if (position && applyBannerMask(pane, animated)) {
+      pane.style.setProperty(REVEAL_POSITION, position)
+      if (frame) pane.style.setProperty(REVEAL_FRAME, frame)
+    }
     pane.inert = true
     pane.setAttribute('aria-hidden', 'true')
     pane.removeAttribute('aria-labelledby')

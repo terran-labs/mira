@@ -17,20 +17,30 @@ function project(p: Vec3, view: View): Vec3 {
 }
 
 describe('distant Mira wordmark', () => {
-  it.each([false, true])('keeps the resting projection while increasing every ray distance (curved: %s)', cylinder => {
+  // Bug caught (#747): Distance scaled the mark about the eye, so at any fixed pose it looked exactly
+  // the same at 3x as at 1x. Now it moves away in world space at its physical size.
+  it.each([false, true])('moves farther in world space at its physical size, smaller on screen, on its anchor (curved: %s)', cylinder => {
     const base: Placement = cylinder ? curved : { ...curved, shape: { ...curved.shape, kind: 0 } }
-    const factor = WORDMARK_STUDY_PRESETS.far.depth
-    const distant = deepenWordmark(base, resting.eye, factor)
-    for (const x of [-1.1, 0, 1.1]) for (const y of [-0.5, 0, 0.5]) {
-      const original = project(surfacePoint(base, x, y), resting)
-      const point = surfacePoint(distant, x, y)
-      const projected = project(point, resting)
-      expect(projected[0]).toBeCloseTo(original[0], 10)
-      expect(projected[1]).toBeCloseTo(original[1], 10)
-      expect(projected[2]).toBeCloseTo(factor * original[2], 10)
-      expect(Math.hypot(point[0], point[2])).toBeGreaterThan(10)
+    const height = (p: Placement, view: View) => project(surfacePoint(p, 0, 0.5), view)[1] - project(surfacePoint(p, 0, -0.5), view)[1]
+    const depthOf = (p: Placement, view: View) => project(p.centre, view)[2]
+    for (const factor of [1.5, WORDMARK_STUDY_PRESETS.far.depth, 5]) {
+      const distant = deepenWordmark(base, resting.eye, factor)
+      // Farther along the reference ray: the centre stays on its anchor as seen from there.
+      const [ax, ay] = project(base.centre, resting), [bx, by] = project(distant.centre, resting)
+      expect(bx).toBeCloseTo(ax, 10)
+      expect(by).toBeCloseTo(ay, 10)
+      expect(depthOf(distant, resting)).toBeCloseTo(factor * depthOf(base, resting), 8)
+      // The same physical letters: height and width unchanged in the world.
+      expect(Math.hypot(...distant.up)).toBeCloseTo(Math.hypot(...base.up), 10)
+      expect(Math.hypot(...distant.right)).toBeCloseTo(Math.hypot(...base.right), 10)
+      // So it looks smaller by about the depth.
+      const ratio = height(distant, resting) / height(base, resting)
+      expect(ratio).toBeGreaterThan(0.85 / factor)
+      expect(ratio).toBeLessThan(1.15 / factor)
     }
+    // Default and reset: depth 1 is the mark unchanged, and the same inputs give the same mark (no drift).
     expect(deepenWordmark(base, resting.eye, 1)).toBe(base)
+    expect(deepenWordmark(base, resting.eye, 3)).toEqual(deepenWordmark(base, resting.eye, 3))
   })
 
   it('pitches vertically toward a raised camera and keeps the center and physical height', () => {
