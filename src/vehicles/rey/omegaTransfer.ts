@@ -8,11 +8,7 @@ import type { Vehicle } from '../Vehicle'
 import type { Rey } from './Rey'
 
 type Point = readonly [number, number, number]
-type Leg = { hip: T.Group; knee: T.Group; ankle: T.Group }
-type Arm = { shoulder: T.Group; elbow: T.Group }
-// The base rig declares these limbs private in TypeScript. They are ordinary object fields.
-// Keep the dependency structural so a rig without the expected joints can use the standard swap.
-type TransferRig = Pick<Rey['rig'], 'object' | 'pelvis' | 'torso' | 'head' | 'boardAnchor'> & { leftLeg: Leg; rightLeg: Leg; leftArm: Arm; rightArm: Arm }
+type Leg = Rey['rig']['leftLeg']
 type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt'>
 type Beat = {
   time: number
@@ -26,6 +22,9 @@ type Beat = {
 }
 
 const DURATION = 1.85
+const EXIT_WALK_SECONDS = 1
+const EXIT_JOIN_SECONDS = .32
+const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
 const DOWN = new T.Vector3(0, -1, 0)
 const FORWARD = new T.Vector3(0, 0, -1)
@@ -121,6 +120,17 @@ export class OmegaTransfer {
   private readonly rootRotation: T.Quaternion
   private readonly boardVisible: boolean
   private readonly launchPosition: T.Vector3
+  private readonly exitStart = new T.Vector3()
+  private readonly exitFacing = new T.Quaternion()
+  private readonly walkFacing = new T.Quaternion()
+  private readonly livePosition = new T.Vector3()
+  private readonly liveFacing = new T.Quaternion()
+  private readonly soleOffset = new T.Vector3()
+  private exitRootHeight = 0
+  private walkTime = 0
+  private settleTime = 0
+  private joinTime = 0
+  private exitWalk = false
   private poses: readonly Beat[] = []
   private started = false
   private time = 0
@@ -129,16 +139,14 @@ export class OmegaTransfer {
 
   static start(scene: T.Scene, rey: Rey, omega: Omega, entering: boolean, terrain: TerrainSample): OmegaTransfer | null {
     if (!omega.craft.sculpted || omega.craft.level !== 0 || omega.underwaterSeal || (!entering && !omega.object.visible)) return null
-    const rig = rey.rig as unknown as TransferRig
-    if (!rig.leftLeg?.ankle || !rig.rightLeg?.ankle || !rig.leftArm?.elbow || !rig.rightArm?.elbow) return null
-    const transfer = new OmegaTransfer(rey, omega, entering, terrain, rig)
-    // Validate both foot positions before exposing the parked render root.
-    if (!transfer.sampleGround()) return null
+    const transfer = new OmegaTransfer(rey, omega, entering, terrain)
+    // Validate both foot positions now. Check rocker reach once an arriving truck has landed.
+    if (!transfer.sampleGround(!entering)) return null
     if (!entering) scene.add(omega.object)
-    scene.add(rig.object)
-    rig.boardAnchor.visible = false
+    scene.add(rey.rig.object)
+    rey.rig.boardAnchor.visible = false
     omega.craft.setTransferDriverHidden(true)
-    transfer.draw(0)
+    transfer.draw(0, 0)
     return transfer
   }
 
@@ -147,18 +155,19 @@ export class OmegaTransfer {
     readonly omega: Omega,
     readonly entering: boolean,
     private readonly terrain: TerrainSample,
-    private readonly rig: TransferRig,
   ) {
-    const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = rig
+    const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.rig
     this.joints = [pelvis, torso, head, leftLeg.hip, leftLeg.knee, leftLeg.ankle, rightLeg.hip, rightLeg.knee,
       rightLeg.ankle, leftArm.shoulder, leftArm.elbow, rightArm.shoulder, rightArm.elbow]
       .map(joint => ({ joint, rotation: joint.quaternion.clone() }))
     this.pelvisPosition = pelvis.position.clone()
-    this.rootPosition = rig.object.position.clone()
-    this.rootRotation = rig.object.quaternion.clone()
-    this.boardVisible = rig.boardAnchor.visible
+    this.rootPosition = this.rig.object.position.clone()
+    this.rootRotation = this.rig.object.quaternion.clone()
+    this.boardVisible = this.rig.boardAnchor.visible
     this.launchPosition = new T.Vector3().copy(this.active.body.translation())
   }
+
+  private get rig(): Rey['rig'] { return this.rey.rig }
 
   get active(): Vehicle { return this.entering ? this.omega : this.rey }
 
@@ -181,50 +190,128 @@ export class OmegaTransfer {
     if (this.entering && !this.started && (arrivalHeld || !this.omega.object.visible || this.omega.wheelsGrounded === 0 || Math.abs(v.y) > .26)) {
       this.waiting += dt
       if (this.waiting > 6) { this.cancel(); return true }
+      this.rig.syncPose(dt)
       return false
     }
     if (!this.started) {
-      if (this.entering && !this.sampleGround()) { this.cancel(); return true }
+      if (this.entering && !this.sampleGround(true)) { this.cancel(); return true }
       this.started = true
     }
-    this.time += dt
-    if (this.time >= DURATION || (this.entering && (this.omega.underwaterSeal || Math.abs(v.y) > .5))) {
+    if (this.entering && (this.omega.underwaterSeal || Math.abs(v.y) > .5)) {
       this.cancel()
       return true
     }
-    this.draw(this.time)
+    if (this.exitWalk) return this.walkToRey(dt, arrivalHeld)
+
+    this.time += dt
+    if (this.time < DURATION) {
+      this.draw(this.time, dt)
+      return false
+    }
+    if (this.entering) {
+      this.cancel()
+      return true
+    }
+
+    this.draw(DURATION, dt)
+    const root = this.rig.object
+    this.exitStart.copy(root.position)
+    this.exitFacing.copy(root.quaternion)
+    this.exitRootHeight = root.position.y - dryGround(this.terrain, root.position.x, root.position.z)
+    if (!Number.isFinite(this.exitRootHeight)) {
+      this.cancel()
+      return true
+    }
+    this.exitWalk = true
+    this.parkTruckLook()
     return false
+  }
+
+  private parkTruckLook(): void {
+    if (!this.entering) this.omega.object.removeFromParent()
+    this.omega.craft.setRoofOpen(this.omega.roofOpen)
+    this.omega.craft.setTransferDriverHidden(false)
+  }
+
+  private walkToRey(dt: number, arrivalHeld: boolean): boolean {
+    const rig = this.rig, root = rig.object
+    const previous = this.walkTime / EXIT_WALK_SECONDS
+    const walkDt = Math.min(dt, EXIT_WALK_SECONDS - this.walkTime)
+    this.walkTime += walkDt
+    const progress = this.walkTime / EXIT_WALK_SECONDS
+    const blend = T.MathUtils.smoothstep(progress, 0, 1)
+
+    // Follow the drawn pose through the ordinary arrival and suspension drop. Walk on
+    // the ground first, then align to the live rig as the hold releases.
+    this.livePosition.copy(this.rootPosition)
+    this.rey.object.localToWorld(this.livePosition)
+    this.rey.object.getWorldQuaternion(this.liveFacing).multiply(this.rootRotation)
+    const dx = this.livePosition.x - this.exitStart.x, dz = this.livePosition.z - this.exitStart.z
+    const x = this.exitStart.x + dx * blend, z = this.exitStart.z + dz * blend
+    const ground = dryGround(this.terrain, x, z)
+    const startGround = this.exitStart.y - this.exitRootHeight
+    if (!Number.isFinite(ground) || Math.abs(ground - startGround) > .28) {
+      this.cancel()
+      return true
+    }
+    const walkY = ground + this.exitRootHeight
+    if (progress === 1 && !arrivalHeld) {
+      this.settleTime += dt - walkDt
+      if (this.joinTime > 0 || Math.abs(this.livePosition.y - walkY) < .55 || this.settleTime > 1.3) {
+        this.joinTime += dt - walkDt
+      }
+    }
+    const join = T.MathUtils.smoothstep(this.joinTime, 0, EXIT_JOIN_SECONDS)
+    root.position.set(x, T.MathUtils.lerp(walkY, this.livePosition.y, join), z)
+    this.walkFacing.setFromAxisAngle(UP, Math.atan2(-dx, -dz))
+    root.quaternion.copy(this.exitFacing)
+      .slerp(this.walkFacing, T.MathUtils.smoothstep(progress, 0, .22))
+      .slerp(this.liveFacing, T.MathUtils.smoothstep(progress, .65, 1))
+
+    const speed = dt > 0 ? Math.hypot(dx, dz) * (blend - T.MathUtils.smoothstep(previous, 0, 1)) / dt : 0
+    rig.update({
+      dt, speed, forwardSpeed: speed, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
+      grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
+    })
+    if (join < 1) return false
+    this.cancel()
+    return true
   }
 
   cancel(): void {
     if (this.closed) return
     this.closed = true
-    if (!this.entering) this.omega.object.removeFromParent()
-    this.omega.craft.setRoofOpen(this.omega.roofOpen)
-    this.omega.craft.setTransferDriverHidden(false)
+    if (!this.exitWalk) this.parkTruckLook()
     this.rey.object.add(this.rig.object)
     this.rig.object.position.copy(this.rootPosition)
     this.rig.object.quaternion.copy(this.rootRotation)
     this.rig.boardAnchor.visible = this.boardVisible
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
+    this.rig.syncPose(0)
   }
 
   private groundAt(x: number, z: number): number {
     const root = this.omega.object
-    const ground = root.localToWorld(this.groundPoint.set(x, 0, z))
-    ground.y = dryGround(this.terrain, ground.x, ground.z)
-    return root.worldToLocal(ground).y
+    const upY = this.groundPoint.copy(UP).applyQuaternion(root.quaternion).y
+    let y = 0
+    // Sample the same truck-local column at ground height, including when the chassis is tilted.
+    for (let pass = 0; pass < 3; pass++) {
+      const point = root.localToWorld(this.groundPoint.set(x, y, z))
+      y += (dryGround(this.terrain, point.x, point.z) - point.y) / upY
+    }
+    return y
   }
 
-  private sampleGround(): boolean {
+  private sampleGround(requireReach: boolean): boolean {
     const left = this.groundAt(-1.36, -.39), right = this.groundAt(-1.58, -.12)
-    if (!Number.isFinite(left + right) || Math.abs(left - right) > .18 || left < -1.35 || left > -.55) return false
+    if (!Number.isFinite(left + right) || Math.abs(left - right) > .18) return false
+    if (requireReach && (Math.min(left, right) < -1.35 || Math.max(left, right) > -.55)) return false
     this.poses = transferBeats(left, right)
     return true
   }
 
-  private draw(elapsed: number): void {
+  private draw(elapsed: number, dt: number): void {
     const rig = this.rig
     const truck = this.omega.object
     const beats = this.poses
@@ -251,6 +338,7 @@ export class OmegaTransfer {
     this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, .25)
     this.target(from.rightHand, to.rightHand, t)
     this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, BACK, .25)
+    rig.syncPose(dt)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {
@@ -261,7 +349,8 @@ export class OmegaTransfer {
 
   private foot(leg: Leg, from: Point, to: Point, t: number): void {
     const swing = from === to ? 0 : .11 * Math.sin(Math.PI * t)
-    this.target(from, to, t, .109 + swing)
+    this.target(from, to, t, swing)
+    this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.rig.object.quaternion))
     this.ik.solve(leg.hip, leg.knee, this.point, FORWARD, leg.ankle.position.length())
     // Keep the boot's sole parallel to the contact surface while the knee bends.
     leg.knee.getWorldQuaternion(this.inverse).invert()
