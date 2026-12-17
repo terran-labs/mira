@@ -1150,6 +1150,10 @@ export class Shell implements System {
         || this.lobbySheets.some(s => s.isOpen)
         || Boolean(this.element.querySelector('dialog.creator-portal[open]'))
         || !this.updateNotice.banner.hidden
+        // A world's card open (#747): the selected view raises the wordmark to the top edge,
+        // under the prompt's glass, and holds its height there. The prompt waits and returns on
+        // close while still due.
+        || !!this.biomeBanner?.open
         || document.documentElement.dataset.opening === 'playing',
     })
     if (isMobilePwaPlatform(pwaInstall.snapshot().platform)) {
