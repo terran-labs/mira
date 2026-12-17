@@ -31,14 +31,15 @@ export function addDistrictLandmark(
 
   switch (style) {
     case 'mire-spire-atrium':
-      // Three leaning ribs cradle the light well like the upper lobes of a Mire fern.
+    case 'spiral-skydeck':
+      // Sweeping ribs cradle the light well while drivers circle the outside.
       for (let i = 0; i < 3; i++) {
         const bearing = yaw + i * Math.PI * 2 / 3
-        const dx = Math.cos(bearing), dz = Math.sin(bearing)
         out.push({
-          kind: 'spire', x: x + dx * 5.5, y, z: z + dz * 5.5,
-          baseRadius: 1.65, height: range(next, 23, 38), fins: 4, haloRings: 3,
-          leanX: -dx * range(next, 4, 7), leanZ: -dz * range(next, 4, 7),
+          kind: 'arch', x, y, z, yaw: bearing, halfSpan: 7.2,
+          height: style === 'spiral-skydeck' ? 12 + i * 6 : range(next, 23, 34),
+          thickness: 1.2, sweep: style === 'spiral-skydeck' ? 2.5 + i * 1.3 : 5.5,
+          glowSpine: true,
         })
       }
       break
@@ -52,12 +53,11 @@ export function addDistrictLandmark(
       break
     case 'oasis-colonnade-bridge':
       out.push({ kind: 'oasis-pool', x, y: y + 0.015, z, radius: 7, sides: 12, fountain: true })
-      for (const sign of [-1, 1]) {
-        const dx = Math.cos(yaw) * sign, dz = Math.sin(yaw) * sign
+      for (const offset of [-2.8, 2.8]) {
         out.push({
-          kind: 'minaret', x: x + dx * 6.8, y, z: z + dz * 6.8,
-          baseRadius: 1.15, height: range(next, 14, 22), flutes: 12, balconies: 2,
-          haloRings: 3, finialHeight: 2.4,
+          kind: 'ogee-arch', x: x + Math.cos(yaw) * offset, y, z: z + Math.sin(yaw) * offset,
+          yaw, halfSpan: 7.6, height: range(next, 10, 13),
+          frameWidth: 0.8, depth: 1.5, lantern: true, horseshoe: true,
         })
       }
       break
@@ -69,8 +69,7 @@ export function addDistrictLandmark(
       break
     case 'arrival-court':
     case 'star-pavilion-biosphere':
-    case 'geodesic-overpass':
-    case 'spiral-skydeck': {
+    case 'geodesic-overpass': {
       const radius = style === 'star-pavilion-biosphere' ? 10.8 : range(next, 8.1, 10.2)
       out.push({
         kind: 'dome', x, y, z, radius, subdivisions: 3, haloRing: true,
