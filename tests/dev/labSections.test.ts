@@ -2,7 +2,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
 const views = vi.hoisted(() => ({ alpine: vi.fn(), planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), ufoStudies: vi.fn(), collection: vi.fn() }))
-vi.mock('../../src/dev/theLab/lifetime', () => ({ labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn() }))
+vi.mock('../../src/dev/theLab/lifetime', () => ({
+  labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn(), disposeLabDocument: vi.fn(),
+}))
 vi.mock('../../src/ui/scrollBoundaryFade', () => ({ mountScrollBoundaryFades: vi.fn() }))
 vi.mock('../../src/ui/cardClose', () => ({ CARD_CLOSE: '', trackFocusModality: vi.fn() }))
 vi.mock('../../src/dev/theLab/showcaseView', () => ({ mountShowcase: vi.fn() }))
@@ -105,4 +107,37 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
     expect(signal.aborted).toBe(false)
   }
   expect(error).not.toHaveBeenCalled()
+})
+
+it('opens a legacy vehicle link from the standalone shell and returns to a clean Galaxy URL', async () => {
+  vi.resetModules()
+  const assign = vi.fn()
+  const url = Object.assign(new URL('https://mira.cc/?forge=hover-sub&room=private-room&v=26.12.1601&webgl=1'), { assign })
+  const nodes = new Map<string, Element>()
+  const get = (id: string) => {
+    if (!nodes.has(id)) nodes.set(id, new Element())
+    return nodes.get(id)!
+  }
+  const window = new EventTarget()
+  vi.stubGlobal('window', window)
+  vi.stubGlobal('parent', window)
+  vi.stubGlobal('location', url)
+  vi.stubGlobal('history', { replaceState: (_state: unknown, _title: string, href: string) => { url.href = href } })
+  vi.stubGlobal('document', Object.assign(new EventTarget(), {
+    querySelector: (selector: string) => selector.startsWith('meta') ? { content: '/assets/creation-pinned' } : get(selector),
+    getElementById: (id: string) => get('#' + id),
+    createElement: () => new Element(),
+    body: new Element(),
+  }))
+  await import('../../src/dev/theLab/shell')
+  await vi.waitFor(() => expect(get('main').dataset.ready).toBe('true'))
+  expect(url.pathname).toBe('/forge')
+  expect(url.searchParams.get('section')).toBe('vehicles')
+  expect(url.searchParams.has('room')).toBe(false)
+  const vehicle = new URL(get('#showroom').children[0].src)
+  expect(vehicle.pathname).toBe('/v/26.12.1601/assets/creation-pinned/vehicle-lab.html')
+  expect(vehicle.searchParams.get('vehicle')).toBe('hover-sub-morph')
+  expect(vehicle.searchParams.has('room')).toBe(false)
+  get('.card-close').dispatchEvent(new Event('click'))
+  expect(assign).toHaveBeenCalledExactlyOnceWith('https://mira.cc/?v=26.12.1601&webgl=1')
 })
