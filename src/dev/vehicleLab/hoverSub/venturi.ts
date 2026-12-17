@@ -157,7 +157,10 @@ export class VenturiDress {
     const innerGlow = design.lighting === 'twin'
       ? materials.glow(0xb682ff, { to: 0x53e4f5, seed: index, strength: 1.35 })
       : glow
-    this.lights = innerGlow === glow ? [glow] : [glow, innerGlow]
+    // The front lip stays amber through the whole morph (#373): the shared glow grades toward cyan along
+    // the craft, and the deployed lip moves into that grade. Same strength and rhythm, its own handle.
+    const frontGlow = materials.glow(0xffcb83, { seed: index, strength: 1.7 })
+    this.lights = innerGlow === glow ? [glow, frontGlow] : [glow, innerGlow, frontGlow]
     const lip = fenderLip(body)
     const fender = FENDER.map(([z, x, y, span]) =>
       [z, x, y, span + design.fenderFlare * Math.max(0, 1 - Math.abs(z + .36) / .60)])
@@ -165,22 +168,24 @@ export class VenturiDress {
     // The front treatments read at the fitted view (#373); the rear keeps its own spacing and widths. On
     // the front lip Trim is two long bars with one dark break, on the same lip: the fender face inside the
     // lip is open for only 2 to 3 cm before the deck overhangs it, too narrow for a parallel pair.
-    const FRONT = { every: 4, lit: 3, segment: .012, ribbon: .013, ribbonEnds: .6, second: .006, bars: true }
-    const REAR = { every: 5, lit: 4, segment: .009, ribbon: .012, ribbonEnds: .55, second: .006, bars: false }
+    // Front: a taller section (about 3.2 cm across the lip) so the light reads on the dark lip at the fitted
+    // view; Intake lit for two sections and dark for three; Trim's break spans six sections.
+    const FRONT = { every: 5, lit: 3, segment: .016, ribbon: .016, ribbonEnds: .6, second: .006, bars: true, gap: 3, glow: frontGlow }
+    const REAR = { every: 5, lit: 4, segment: .009, ribbon: .012, ribbonEnds: .55, second: .006, bars: false, gap: 0, glow }
     const lines = (parent: THREE.Group, path: THREE.Vector3[], secondPath?: THREE.Vector3[], look = REAR) => {
       if (path.length < 3) return
       const normals = path.map(() => new V(1, .6, 0))
       if (design.lighting === 'segments') {
         const segments: THREE.BufferGeometry[] = []
-        // Front: lit and dark spans of equal length (two sections each, about 9 cm), so the break reads
-        // at the fitted view; three lit to one dark closed up into a line there.
+        // Front: two lit sections (about 8 cm) and three dark (about 12 cm), so each dash stands apart
+        // at the fitted view; equal lit and dark spans still closed up into a line there.
         for (let i = 0; i < path.length - 2; i += look.every) {
           const band = path.slice(i, i + look.lit)
           segments.push(sweep(band, () => look.segment, {
             around: 6, squash: .55, normals: normals.slice(0, band.length),
           }))
         }
-        attach(parent, 'Fender inlay segments', mergeGeometries(segments), glow.material)
+        attach(parent, 'Fender inlay segments', mergeGeometries(segments), look.glow.material)
         for (const geometry of segments) geometry.dispose()
         return
       }
@@ -188,14 +193,15 @@ export class VenturiDress {
         around: 6, squash: .55, normals: normals.slice(0, run.length),
       })
       if (design.lighting === 'twin' && look.bars) {
-        // Two bars end to end, split by a dark break of three sections (about 13 cm) at the middle.
+        // Two bars end to end from both ends of the lip, split by a dark break of 2 * gap sections (about
+        // 24 cm) at the middle; each bar stays longer than the break.
         const middle = Math.floor(path.length / 2)
-        const bars = [path.slice(0, middle - 1), path.slice(middle + 2)].map(ribbon)
-        attach(parent, 'Fender inlay bars', mergeGeometries(bars), glow.material)
+        const bars = [path.slice(0, middle - look.gap + 1), path.slice(middle + look.gap)].map(ribbon)
+        attach(parent, 'Fender inlay bars', mergeGeometries(bars), look.glow.material)
         for (const geometry of bars) geometry.dispose()
         return
       }
-      attach(parent, 'Fender inlay', ribbon(path), glow.material)
+      attach(parent, 'Fender inlay', ribbon(path), look.glow.material)
       if (design.lighting === 'twin') {
         const lower = secondPath && secondPath.length >= 3 ? secondPath : path.map(point => point.clone().add(new V(-.006, -.024, 0)))
         attach(parent, 'Lower fender inlay', sweep(lower, () => look.second, {
