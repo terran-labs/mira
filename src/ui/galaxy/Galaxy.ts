@@ -226,6 +226,20 @@ export function lobbyBannerFrame(
   return { frame: [frame[0], 1 - (sun + offset) / height, scale], compression }
 }
 
+/**
+ * The banner fit a view draws with: the orbits' extent in that view and the Sun's slope, fitted
+ * between the top and the card's fitting top (lobbyBannerFrame). The live frame (frameForBanner) and
+ * the selected view's heading choice (followHeadingSearch, each scored moment at its own view) share it.
+ */
+export function lobbyBannerFit(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
+  width: number, height: number, top: number, bannerTop: number, markHalf: number,
+): ReturnType<typeof lobbyBannerFrame> {
+  const [above, below, globeRadius] = lobbyOrbitExtent(places, view, Math.min(width, height) / 2)
+  const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
+  const sunSlope = -dot(view.eye, view.up) / sunDepth
+  return lobbyBannerFrame(frame, width, height, top, bannerTop, sunSlope / view.tan, above, below, markHalf, globeRadius)
+}
+
 /** Compress centre positions along one screen axis, preserving their depth and radius. */
 export function compressLobbyOrbitPoint(point: Vec, axis: Vec, direction: Vec, compression: number): Vec {
   const delta = dot(point, axis) * (1 - compression)
@@ -1472,6 +1486,13 @@ export interface FollowHeadingInput {
   landscape: boolean
   /** The open card's drawn top, px, when it sits below the scene (not beside it on the landscape rail). */
   cardTop?: number
+  /**
+   * The live banner fit's inputs, when the frame fits the scene above a card (portrait phones and the
+   * short landscape rail): each scored moment then draws with the fit its own view gives
+   * (lobbyBannerFit), not the one the starting view had. `bannerTop` is the top the fit uses, which can
+   * differ from the drawn `cardTop` that is scored; `pan` is the details pan, held as it is.
+   */
+  bannerFit?: { frame: Readonly<Vec>; top: number; bannerTop: number; markHalf: number; pan: number }
 }
 
 /** The worst gaps of one pose over the lap ahead, px. `hard` must not be negative; `otherSun` is preferred. */
@@ -1519,14 +1540,25 @@ export function* followHeadingSearch(input: FollowHeadingInput): Generator<undef
     const t = LOBBY_ORBIT_PERIOD * k / 24
     lap.push({ t, places: placesAt(paths, input.clock + t, undefined, paths.map((_, i) => moons.includes(i) ? m * Math.PI / 4 : undefined)) })
   }
+  const fitInput = input.bannerFit
   const score = (yaw: number, pitch: number, giveUpBelow: number): FollowScore => {
     let hard = Infinity, otherSun = Infinity, selectedShown = true
+    const fits = new Map<number, { framing: Readonly<Vec>; compression: number }>()
     for (const { t, places, opening } of lap) {
       const at = { yaw: yaw - LOBBY_FOLLOW_RATE * t, pitch, reach: pose.distance, target: [0, 0, 0] as Vec }
       const view = input.landscape ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
-      const { project, sun } = overviewProjection(view, { width, height, frame: input.framing })
-      const transform = lobbyOrbitTransform(places, view, width, height, input.framing, input.squeezeWidth)
-      const drawn = lobbyDrawnPositions(places, view, transform, input.compression, input.squeezeWidth !== undefined)
+      let fit = fits.get(t)
+      if (!fit) {
+        if (fitInput) {
+          const live = lobbyBannerFit(fitInput.frame, places, view, width, height, fitInput.top, fitInput.bannerTop, fitInput.markHalf)
+          fit = { framing: [live.frame[0], live.frame[1] + fitInput.pan / height, live.frame[2]], compression: live.compression }
+        } else fit = { framing: input.framing, compression: input.compression }
+        fits.set(t, fit)
+      }
+      const { framing, compression } = fit
+      const { project, sun } = overviewProjection(view, { width, height, frame: framing })
+      const transform = lobbyOrbitTransform(places, view, width, height, framing, input.squeezeWidth)
+      const drawn = lobbyDrawnPositions(places, view, transform, compression, input.squeezeWidth !== undefined)
       const discs = places.map((place, k) => project(drawn[k], place.radius))
       for (let a = 0; a < discs.length; a++) {
         const A = discs[a]
@@ -2584,6 +2616,8 @@ const FOLLOW_SEARCH_SHARE = 0.18
  * The goal is what the search scores; a framing still easing onto it by less than this draws the same.
  */
 const FOLLOW_FIT_TOLERANCE = 0.004
+/** The live banner fit's inputs the frame hands the heading choice (FollowHeadingInput.bannerFit, without the mark). */
+type FollowBannerFit = { frame: Readonly<Vec>; top: number; bannerTop: number; pan: number }
 const smootherstep = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (t * 6 - 15) + 10) }
 const rgb = (hex: number): [number, number, number] => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]
 type Vec = [number, number, number]
@@ -2763,7 +2797,7 @@ export class Galaxy {
   private followSearch: Generator<undefined, FollowChoice> | null = null
   private followChoice: FollowChoice | null = null
   /** The framing, compression and card top a heading search in progress is scoring. */
-  private followFit: { framing: Readonly<Vec>; compression: number; cardTop: number | undefined } | null = null
+  private followFit: { framing: Readonly<Vec>; compression: number; cardTop: number | undefined; banner?: FollowBannerFit } | null = null
   private swingPitch: SwingAxis = { aim: REST.pitch, aimSpeed: 0, view: REST.pitch, viewSpeed: 0 }
   /** When the view was last handled (a pointer, key, wheel or stick, or a world chosen or left), on the frame clock. */
   private handled = performance.now()
@@ -3739,14 +3773,12 @@ export class Galaxy {
     const fitBottom = compactLandscape ? this.hostHeight - 16 : bannerTop
     const fitOverview = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving
     const fitBanner = fitOverview && fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
-    const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
-    const sunSlope = -dot(view.eye, view.up) / sunDepth
     // The rail hides the notice. Keep its sky reservation through both states.
     const fitTop = landscapeSky?.top ?? usableTop
     const fitAt = (detailsTop: number | undefined) => {
       const bottom = compactLandscape ? fitBottom : detailsTop
       const portrait = fitBanner && bottom !== undefined
-        ? this.frameForBanner(frame, places, view, fitTop, bottom, sunSlope) : undefined
+        ? this.frameForBanner(frame, places, view, fitTop, bottom) : undefined
       const fitted: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing
         ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
       const compression = portrait?.compression ?? 1
@@ -3784,7 +3816,10 @@ export class Galaxy {
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
     this.detailsPanShown = mix(this.detailsPanShown, detailsPanGoal, frameEase)
-    this.stepFollowSearch({ lag: framingLag, framing: frameGoal, compression: compressionGoal }, elapsed)
+    // The banner fit's inputs as this frame used them (fitAt), for the heading choice to model per view.
+    const fitBottomUsed = compactLandscape ? fitBottom : appliedTop
+    const bannerFit = fitBanner && fitBottomUsed !== undefined ? { frame, top: fitTop, bannerTop: fitBottomUsed, pan: extraPan } : undefined
+    this.stepFollowSearch({ lag: framingLag, framing: frameGoal, compression: compressionGoal, banner: bannerFit }, elapsed)
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
     // The short landscape sky column, or a portrait screen's width (lobby.portraitSqueeze).
     const squeezeWidth = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
@@ -4292,11 +4327,10 @@ export class Galaxy {
     return { pan, bottom: sceneBottom - pan }
   }
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
-    top: number, bannerTop: number, sunSlope: number,
+    top: number, bannerTop: number,
   ): ReturnType<typeof lobbyBannerFrame> {
-    const [above, below, globeRadius] = lobbyOrbitExtent(places, view, Math.min(this.hostWidth, this.hostHeight) / 2)
     const markHalf = (this.options.logo?.()?.box.height ?? 0) / 2
-    return lobbyBannerFrame(frame, this.hostWidth, this.hostHeight, top, bannerTop, sunSlope / view.tan, above, below, markHalf, globeRadius)
+    return lobbyBannerFit(frame, places, view, this.hostWidth, this.hostHeight, top, bannerTop, markHalf)
   }
   private overviewMarkRise = 0
   private overviewMarkAnchor?: number
@@ -4748,7 +4782,7 @@ export class Galaxy {
    * the chosen turn and tilt, allowing for the formation's turn during the ease. A choice that would
    * hide the selected world stops the view from following.
    */
-  private stepFollowSearch(fit: { lag: number; framing: Readonly<Vec>; compression: number }, elapsed: number): void {
+  private stepFollowSearch(fit: { lag: number; framing: Readonly<Vec>; compression: number; banner?: FollowBannerFit }, elapsed: number): void {
     if (!this.followPending || !this.selectionPose || this.selectedBiome === undefined) return
     if (!this.displayFormation()) { this.cancelFollowSearch(); return }
     if (this.reduced.matches || this.clockHold || this.drag || this.pointers.size > 0) return
@@ -4758,11 +4792,18 @@ export class Galaxy {
     // framing that only creeps within the tolerance (an easing pan, a goal that drifts with the worlds)
     // does not: restarting on every such frame never let a phone's search finish.
     const scored = this.followSearch ? this.followFit : null
+    // With a banner fit the search draws each moment's own fit, which turns with the view; what makes it
+    // stale is a change of the fit's inputs (the card's fitting top, the frame, the pan), not of its result.
+    const px = FOLLOW_FIT_TOLERANCE * this.hostHeight
+    const fitMoved = (a: FollowBannerFit | undefined, b: FollowBannerFit | undefined) => (a === undefined) !== (b === undefined) ||
+      (a !== undefined && b !== undefined && (a.frame.some((v, i) => Math.abs(v - b.frame[i]) > FOLLOW_FIT_TOLERANCE) ||
+        Math.abs(a.top - b.top) > px || Math.abs(a.bannerTop - b.bannerTop) > px || Math.abs(a.pan - b.pan) > px))
     const moved = fit.lag > FOLLOW_FIT_TOLERANCE || (scored !== null && (
-      scored.framing.some((v, i) => Math.abs(v - fit.framing[i]) > FOLLOW_FIT_TOLERANCE) ||
-      Math.abs(scored.compression - fit.compression) > FOLLOW_FIT_TOLERANCE ||
+      (scored.banner ? fitMoved(scored.banner, fit.banner) : fit.banner !== undefined ||
+        scored.framing.some((v, i) => Math.abs(v - fit.framing[i]) > FOLLOW_FIT_TOLERANCE) ||
+        Math.abs(scored.compression - fit.compression) > FOLLOW_FIT_TOLERANCE) ||
       (scored.cardTop === undefined) !== (cardTop === undefined) ||
-      Math.abs((scored.cardTop ?? 0) - (cardTop ?? 0)) > FOLLOW_FIT_TOLERANCE * this.hostHeight))
+      Math.abs((scored.cardTop ?? 0) - (cardTop ?? 0)) > px))
     if (this.followSearch && moved) { this.followSearch = null; this.followFit = null }
     if (!this.followSearch) {
       if (moved || this.returnTo || this.pendingEase) return
@@ -4771,13 +4812,15 @@ export class Galaxy {
       // A small steeper tilt only from the default flat one, never over a chosen lobby.select.pitch.
       const atDefault = Math.abs(selectPitch.value - selectPitch.def.default) < 1e-9 && Math.abs(this.pitch - selectPitch.value) < 1e-3
       // Scored at the framing's goal, the one the frame settles on and draws the lap with.
-      this.followFit = { framing: [...fit.framing], compression: fit.compression, cardTop }
+      this.followFit = { framing: [...fit.framing], compression: fit.compression, cardTop, banner: fit.banner }
+      // The mark's half height, read once here (frameForBanner reads it each frame) for the modelled fit.
+      const bannerFit = fit.banner ? { ...fit.banner, markHalf: (this.options.logo?.()?.box.height ?? 0) / 2 } : undefined
       this.followSearch = followHeadingSearch({
         bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
         pose: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
         turned: this.followTurned,
         pitchMax: atDefault ? LOBBY_FOLLOW_MAX_PITCH : this.pitch, width: this.hostWidth, height: this.hostHeight,
-        framing: fit.framing, compression: fit.compression, squeezeWidth: this.drawnSqueezeWidth, landscape, cardTop,
+        framing: fit.framing, compression: fit.compression, squeezeWidth: this.drawnSqueezeWidth, landscape, cardTop, bannerFit,
       })
     }
     const started = performance.now()

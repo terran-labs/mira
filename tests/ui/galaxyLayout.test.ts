@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -1053,5 +1053,65 @@ describe('galaxy layout', () => {
     for (let i = 0; i < 300; i++) still.frame(1000 / 60)
     expect(still.g['followSearch']).toBeNull()
     expect(still.g['followChoice']).toBeNull()
+  })
+
+  // #747 (7799421161): at 320x568 Fire the choice was scored with the banner fit of the view it started
+  // from (compression 0.923); the turned view draws a different fit (0.700) and the same pose went from
+  // +0.14 to -2.33 px. Each scored moment must draw the fit its own view gives (lobbyBannerFit).
+  const liveFitScore = (bodies: OrbitBody[], index: number, c: { w: number; h: number; clock: number; cardTop: number },
+    fit: { frame: readonly [number, number, number]; top: number; bannerTop: number; markHalf: number; pan: number },
+    yaw: number, pitch: number, distance: number) => {
+    let worst = Infinity
+    for (let k = 0; k < 24; k++) {
+      const t = LOBBY_ORBIT_PERIOD * k / 24
+      const places = orbitLayout(bodies, c.clock + t, false, 'lobby-display')
+      const view = poseView({ yaw: yaw - LOBBY_FOLLOW_RATE * t, pitch, reach: distance, target: [0, 0, 0] }, 0.62)
+      const live = lobbyBannerFit(fit.frame, places, view, c.w, c.h, fit.top, fit.bannerTop, fit.markHalf)
+      const framing = [live.frame[0], live.frame[1] + fit.pan / c.h, live.frame[2]] as const
+      const { project, sun } = overviewProjection(view, { width: c.w, height: c.h, frame: framing })
+      const transform = lobbyOrbitTransform(places, view, c.w, c.h, framing, c.w)
+      const drawn = lobbyDrawnPositions(places, view, transform, live.compression, true)
+      const discs = places.map((place, i) => project(drawn[i], place.radius))
+      for (let a = 0; a < discs.length; a++) {
+        const A = discs[a]
+        if (!A.visible) return -Infinity
+        worst = Math.min(worst, A.x - A.limb, c.w - A.x - A.limb, A.y - A.limb, c.h - A.y - A.limb, c.cardTop - (A.y + A.limb))
+        if (a === index) worst = Math.min(worst, Math.hypot(A.x - sun.x, A.y - sun.y) - A.limb - sun.radius)
+        for (let b = 0; b < a; b++) {
+          if (places[a].parent === b || places[b].parent === a || !discs[b].visible) continue
+          worst = Math.min(worst, Math.hypot(A.x - discs[b].x, A.y - discs[b].y) - A.limb - discs[b].limb)
+        }
+      }
+    }
+    return worst
+  }
+  // A heading where scoring every moment with the starting view's fit (the previous search) passed a pose
+  // as all-clear (+0.43 px) that the live fit overlaps (-0.73 px), found on 17 December 2026.
+  const fireTap = { w: 320, h: 568, id: 'volcanic', clock: 1797490426.529, yaw: 2 * Math.PI / 3, cardTop: 250 }
+  const fireFit = { frame: [0.5, 0.5, 1] as const, top: 20, bannerTop: 250, markHalf: 14, pan: 0 }
+
+  it('never passes a pose as clear that the live banner fit of its own view overlaps', () => {
+    const bodies = followBodies(), index = bodies.findIndex(body => body.id === fireTap.id), distance = 16.263
+    // The fit the starting view draws, which the previous search used for every moment.
+    const start = lobbyBannerFit(fireFit.frame, orbitLayout(bodies, fireTap.clock, false, 'lobby-display'),
+      poseView({ yaw: fireTap.yaw, pitch: 0.16, reach: distance, target: [0, 0, 0] }, 0.62), fireTap.w, fireTap.h, fireFit.top, fireFit.bannerTop, fireFit.markHalf)
+    const input = {
+      bodies, index, clock: fireTap.clock, pose: { yaw: fireTap.yaw, pitch: 0.16, distance }, yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH,
+      width: fireTap.w, height: fireTap.h, framing: start.frame, compression: start.compression, squeezeWidth: fireTap.w, landscape: false,
+      cardTop: fireTap.cardTop,
+    }
+    // The case is the observed failure: one fit for the whole lap calls a pose clear that the live fit overlaps.
+    const fixedFit = chooseFollowHeading(input)
+    expect(fixedFit.hard).toBeGreaterThanOrEqual(0)
+    expect(liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + fixedFit.turn, fixedFit.pitch, distance)).toBeLessThan(0)
+    const chosen = chooseFollowHeading({ ...input, bannerFit: fireFit })
+    // An independent redraw of the chosen pose over the lap, each moment with its own live fit.
+    const live = liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + chosen.turn, chosen.pitch, distance)
+    if (chosen.rule !== 'least-bad') expect(live, `${chosen.rule} turn ${chosen.turn.toFixed(3)} pitch ${chosen.pitch}`).toBeGreaterThanOrEqual(-0.05)
+    // A feasible turn at the flat tilt (by the same independent redraw) is taken rather than reporting none.
+    let feasible = false
+    for (let i = -20; i <= 20 && !feasible; i++) feasible = liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + i * Math.PI / 180, 0.16, distance) >= 0.5
+    if (feasible) expect(chosen.rule).not.toBe('least-bad')
+    else if (chosen.rule === 'least-bad') expect(chosen.hard).toBeLessThan(0)
   })
 })
