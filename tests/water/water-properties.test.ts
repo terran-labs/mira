@@ -4,7 +4,8 @@
  * carries nothing. Synthetic worlds; the resolver is pure.
  */
 import { describe, expect, it } from 'vitest'
-import { buildWaterBodies, explainWaterAt, newWaterProperties, waterBodiesFor, waterPropertiesAt, type WaterWorld } from '../../src/world/water/waterProperties'
+import { buildWaterBodies, explainWaterAt, inlandBodyClaims, newWaterProperties, waterBodiesFor, waterPropertiesAt, type WaterWorld } from '../../src/world/water/waterProperties'
+import { isOceanWaterAt, type FaunaWater } from '../../src/world/water/AbyssalFauna'
 import { underwaterLayers } from '../../src/audio/UnderwaterAmbience'
 import type { LavaFeatures, LavaPool, LavaRiver } from '../../src/world/terrain/lava'
 import type { LiquidBody } from '../../src/world/water/liquidWaves'
@@ -98,5 +99,34 @@ describe('water body properties (#563)', () => {
     expect(underwaterLayers(30, 2, 2, true, undefined, true).whale).toBeGreaterThan(0)
     expect(underwaterLayers(30, 2, 2, true, undefined, false).whale).toBe(0)
     expect(underwaterLayers(30, 2, 2, true, undefined, false).creak).toBeGreaterThan(0)
+  })
+
+  it('an inland body claims its ground only while its own surface stands above the sea', () => {
+    const high = pool(0, 0, 30, 12), low = pool(500, 0, 30, -0.5)
+    const run = river([[300, 40, 300], [300, 2, 600], [300, -1, 700]], low)
+    const index = buildWaterBodies(world(3, { lake: null, rivers: [run], pools: [high, low] }))
+    expect(inlandBodyClaims(index, 0, 0, 0)).toBe(true)
+    expect(inlandBodyClaims(index, 500, 0, 0)).toBe(false)
+    expect(inlandBodyClaims(index, 300, 320, 0)).toBe(true)
+    expect(inlandBodyClaims(index, 300, 700, 0)).toBe(false)
+    expect(inlandBodyClaims(index, -800, -800, 0)).toBe(false)
+  })
+
+  it('fauna eligibility only ever narrows: known non-sea water excludes, pending keeps the old answer', () => {
+    const sea = { kind: 'sea', liquid: 'water', frozen: false } as const
+    const base = { heightAt: () => -30, liquidHeightAt: () => 0, liquidLevelAt: () => 0, liquidKindAt: () => 'water' as const, liquidBodyAt: () => sea }
+    const props = (cls: 'ocean' | 'tarn' | null) => (_x: number, _z: number, out?: ReturnType<typeof newWaterProperties>) => {
+      if (!cls) return null
+      const o = out ?? newWaterProperties(); o.class = cls; return o
+    }
+    expect(isOceanWaterAt(base as unknown as FaunaWater, 0, 0)).toBe(true)
+    expect(isOceanWaterAt({ ...base, waterPropertiesAt: props('ocean') } as unknown as FaunaWater, 0, 0)).toBe(true)
+    expect(isOceanWaterAt({ ...base, waterPropertiesAt: props('tarn') } as unknown as FaunaWater, 0, 0)).toBe(false)
+    expect(isOceanWaterAt({ ...base, waterPropertiesAt: props(null) } as unknown as FaunaWater, 0, 0)).toBe(true)
+    // Never widens: a body the old test rejects stays rejected whatever the properties say.
+    const lake = { ...base, liquidBodyAt: () => ({ kind: 'inland', liquid: 'water', frozen: false }), waterPropertiesAt: props('ocean') }
+    expect(isOceanWaterAt(lake as unknown as FaunaWater, 0, 0)).toBe(false)
+    const frozen = { ...base, liquidBodyAt: () => ({ ...sea, frozen: true }), waterPropertiesAt: props('ocean') }
+    expect(isOceanWaterAt(frozen as unknown as FaunaWater, 0, 0)).toBe(false)
   })
 })

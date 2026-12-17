@@ -107,6 +107,8 @@ interface Entry {
   sediment: number
   /** Why, for explainWaterAt only. */
   reasons: readonly string[]
+  /** A circle holding the whole body (centre and radius, metres), for a cheap first test. */
+  bx: number; bz: number; br: number
 }
 
 export interface WaterBodyIndex {
@@ -144,7 +146,7 @@ export function buildWaterBodies(world: WaterWorld): WaterBodyIndex {
     const salinityProxy = cls === 'terminalLake' ? (arid ? 1.2 : 0.08) : cls === 'hotSpring' ? 0.3 : cls === 'tarn' && !toSea && arid ? 0.5 : 0.02
     const sediment = Math.min(1, (cls === 'terminalLake' ? (arid ? 0.4 : 0.25) : cls === 'tarn' || cls === 'cavePool' ? 0.05 : 0.15) + mire)
     if (cls === 'terminalLake' && arid) reasons.push('arid climate: a terminal lake concentrates salt (proxy)')
-    entries.push({ kind: 'disc', cls, x, z, radius, surface, river: null, drainsToSea: toSea, salinityProxy, sediment, reasons })
+    entries.push({ kind: 'disc', cls, x, z, radius, surface, river: null, drainsToSea: toSea, salinityProxy, sediment, reasons, bx: x, bz: z, br: radius })
   }
   const lake = lava.lake
   if (lake && (world.dry || lake.surface > world.seaLevel + 0.02)) {
@@ -169,7 +171,9 @@ export function buildWaterBodies(world: WaterWorld): WaterBodyIndex {
   }
   for (const r of rivers) {
     const toSea = drains.get(r) ?? false
+    const b = r.bounds, bx = (b.minX + b.maxX) / 2, bz = (b.minZ + b.maxZ) / 2
     entries.push({
+      bx, bz, br: Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + r.width,
       kind: 'river', cls: 'river', x: 0, z: 0, radius: r.width / 2, surface: 0, river: r, drainsToSea: toSea, salinityProxy: 0.02,
       sediment: Math.min(1, (r.cascade ? 0.6 : 0.45) + mire),
       reasons: [r.cascade ? 'cascading river' : r.tributary ? 'tributary river' : 'river', r.seaMouth ? 'its mouth is in the sea' : toSea ? 'drains to the sea through the pools it feeds' : 'ends inland'],
@@ -201,6 +205,9 @@ function inlandAt(index: WaterBodyIndex, x: number, z: number, margin = 2): Entr
   const size = index.world.size
   let best: Entry | null = null, bestD = Infinity
   for (const e of index.entries) {
+    // Cheap first test against the body's bounding circle, with the world's wrap.
+    const cx = wrap(x - e.bx, size), cz = wrap(z - e.bz, size), reach = e.br + margin
+    if (cx * cx + cz * cz > reach * reach) continue
     let d: number
     if (e.river) {
       const r = e.river
@@ -260,6 +267,42 @@ export function waterPropertiesAt(index: WaterBodyIndex, x: number, z: number, p
   h.pelagic = false; h.whales = false; h.jellies = false; h.reef = false
   h.freshwaterLife = !!e && out.salinityProxy < 0.1 && out.class !== 'hotSpring'
   return out
+}
+
+/**
+ * True where a recorded inland body (summit lake, pool, river, spring cave pool) standing above `sea` claims
+ * (x, z): fresh or terminal water, never the sea. Data only, so it works during generation before the local
+ * water field exists. Marine placement adds this to its own checks as a further exclusion (#563), so it can
+ * only keep marine life out, never let it in.
+ */
+export function inlandBodyClaims(index: WaterBodyIndex, x: number, z: number, sea: number, margin = 0): boolean {
+  const e = inlandAt(index, x, z, margin)
+  if (!e) return false
+  if (e.river) {
+    // The river's own surface at its nearest point, as the existing per-point test reads it.
+    const pts = e.river.points, size = index.world.size
+    let best = Infinity, y = -Infinity
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i]
+      const px = wrap(x - a.x, size), pz = wrap(z - a.z, size), dx = wrap(b.x - a.x, size), dz = wrap(b.z - a.z, size)
+      const len2 = dx * dx + dz * dz
+      const t = len2 > 0 ? Math.max(0, Math.min(1, (px * dx + pz * dz) / len2)) : 0
+      const ex = px - dx * t, ez = pz - dz * t, d2 = ex * ex + ez * ez
+      if (d2 < best) { best = d2; y = a.y + (b.y - a.y) * t }
+    }
+    return y > sea
+  }
+  return e.surface > sea
+}
+
+/** The index for a placement pass's data, cached with the data's water: no allocation once built. */
+export function waterBodiesForData(data: Parameters<typeof waterWorldOf>[0], sea: number): WaterBodyIndex {
+  return indexByLava.get(data.lava) ?? waterBodiesFor(waterWorldOf(data, sea))
+}
+
+/** The data a placement pass holds, as a WaterWorld (sea given by the caller, as its own checks take it). */
+export function waterWorldOf(data: { size: number; lava: LavaFeatures; caves?: readonly SpringCavePlacement[]; settings: { look: number; dry: number; snowLine?: number }; layout?: { summitHeight?: number } }, sea: number): WaterWorld {
+  return { look: Math.round(data.settings.look), seaLevel: sea, dry: data.settings.dry > 0, size: data.size, lava: data.lava, caves: data.caves ?? [], summit: data.layout?.summitHeight, snowLine: data.settings.snowLine }
 }
 
 /** Why a point's water is what it is, in words. Allocates: for diagnostics and records, never per frame. */
