@@ -110,6 +110,9 @@ describe('Alpine ascent playtest', () => {
 
     expect(region.branches.map(branch => branch.id)).toEqual(['shoulder', 'spine'])
     expect(new Set(region.branches.map(branch => branch.junctionStation)).size).toBe(2)
+    const [shoulder, spine] = region.branches
+    expect(Math.hypot(shoulder.turnaround.x - spine.turnaround.x, shoulder.turnaround.z - spine.turnaround.z))
+      .toBeGreaterThan(shoulder.turnaround.turnRadius + spine.turnaround.turnRadius)
     for (const branch of region.branches) {
       const onward = alpineAscentBranchRoute(data, branch.id)
       const wayBack = alpineAscentBranchRoute(data, branch.id, true)
@@ -123,9 +126,18 @@ describe('Alpine ascent playtest', () => {
       expectDryTurnaround(branch.turnaround)
       for (let i = 1; i < onward.length; i++) {
         const a = onward[i - 1], b = onward[i]
-        expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeLessThan(data.cell * 1.5)
+        const length = Math.hypot(b.x - a.x, b.z - a.z)
+        expect(length).toBeGreaterThan(0)
         expect(Number.isFinite(b.y)).toBe(true)
-        expect(sampler.heightAt(b.x, b.z)).toBeGreaterThan(lavaSurfaceAt(data.lava, b.x, b.z, -Infinity))
+        const steps = Math.ceil(length)
+        let previous = sampler.heightAt(a.x, a.z)
+        for (let j = 1; j <= steps; j++) {
+          const x = a.x + (b.x - a.x) * j / steps, z = a.z + (b.z - a.z) * j / steps
+          const height = sampler.heightAt(x, z)
+          expect(height).toBeGreaterThan(lavaSurfaceAt(data.lava, x, z, -Infinity))
+          expect(Math.abs(height - previous) * steps / length).toBeLessThanOrEqual(MAX_GRADE * 1.5)
+          previous = height
+        }
       }
     }
   })
