@@ -431,7 +431,7 @@ describe('Omega sculpted meshes mounted', () => {
     const [base] = await loadOmegaShape(0)
     const h = harness()
     const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
-    const chase = new ChaseCamera({ ...h.game, camera: new THREE.PerspectiveCamera(60) }, h.terrain)
+    const chase = new ChaseCamera(Object.assign(h.game, { camera: new THREE.PerspectiveCamera(60) }), h.terrain)
     const savedMode = camMode.value, savedVisibility = rideVehicleVisibility.value
     try {
       truck.mountSculpted(base)
