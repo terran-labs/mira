@@ -50,7 +50,7 @@ it('reloads a Vite rebuild from either control without queuing the published cha
   const notice = new UpdateNotice(new AbortController().signal, undefined, reload)
   window.dispatchEvent(new Event('mira:new-build'))
   expect(notice.banner.hidden).toBe(false)
-  notice.banner.querySelector('.update-reload').dispatchEvent(new Event('click'))
+  notice.banner.querySelector('.update-reload')!.dispatchEvent(new Event('click'))
   notice.chip.dispatchEvent(new Event('click'))
   expect(reload).toHaveBeenCalledTimes(2)
   expect(setItem).not.toHaveBeenCalled()

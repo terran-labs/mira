@@ -1293,7 +1293,7 @@ export class Shell implements System {
     else if (destination) {
       const world = this.galaxyWorlds.find(world => world.id === destination)
       const saved = destination.startsWith('saved:')
-        ? this.savedWorlds.read().find(world => `saved:${world.id}` === destination)
+        ? this.savedWorlds.read().entries.find(world => `saved:${world.id}` === destination)
         : undefined
       if (world) this.activateGalaxyWorld(world)
       else if (saved) this.showSavedPlanetDetails(saved)
