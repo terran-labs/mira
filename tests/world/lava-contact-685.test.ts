@@ -3,10 +3,12 @@
 // the ground's ember at the wet line not matching the lava's; the sea and a local body both lighting
 // one shore (a double count); glow spreading sideways along a level plateau, onto the floor under the
 // lava or down a valley below a perched river; a step where a pool's mapped disc ends; the trial on
-// by default; and the level coming from a body hidden under another.
+// by default; the level coming from a body hidden under another; a world of pools and rivers with
+// no lava sea left unlit; and a bank field keeping levels written before the trial changed.
 import { describe, expect, it } from 'vitest'
-import { CONTACT_BELOW_REACH, CONTACT_LATERAL, CONTACT_UNDER, contactGlow, contactWeight, lavaContactLocal, shoreProfile } from '../../src/world/terrain/lavaContact'
-import { bankAt, type BankHit } from '../../src/world/terrain/lavaBanks'
+import { CONTACT_BELOW_REACH, CONTACT_LATERAL, CONTACT_UNDER, contactAway, contactGlow, contactWeight, lavaContactLocal, shoreProfile } from '../../src/world/terrain/lavaContact'
+import { bankAt, LavaBankField, type BankHit } from '../../src/world/terrain/lavaBanks'
+import { params } from '../../shared/params'
 import { LAVA_SHORE_CHILL } from '../../src/fx/material'
 
 describe('lava contact trial (#685)', () => {
@@ -15,8 +17,12 @@ describe('lava contact trial (#685)', () => {
   })
 
   it('puts the lava edge ember on the wet line of a pool far above the sea', () => {
+    // The base ember only: the cracks, the pulse and the bank's scorch and light come after.
     const ember = LAVA_SHORE_CHILL.contactEmber[0]
     expect(shoreProfile(0)).toBeCloseTo(ember, 3)
+    // On a world with no lava sea or crater lake (the sea's glow off) too.
+    expect(contactGlow(0, 0, 1, 0, 0)).toBeCloseTo(ember, 3)
+    expect(contactGlow(0, 9, 1, 0, 0)).toBe(0)
     // A pool 18 m above the sea: the sea gives nothing, the local level gives the seam's ember.
     expect(contactGlow(18, 0, contactWeight(0, 0))).toBeCloseTo(ember, 3)
     expect(contactGlow(18, 0, 0)).toBe(0) // the trial off: as shipped
@@ -37,6 +43,14 @@ describe('lava contact trial (#685)', () => {
     for (let a = 0; a <= CONTACT_LATERAL; a += 0.25) { const w = contactWeight(a, 0.5); expect(w).toBeLessThanOrEqual(last + 1e-9); last = w }
     // Ground high above the level (a hilltop beside the lava) has no glow.
     expect(contactGlow(40, 3, 1, 1)).toBe(0)
+  })
+
+  it('counts height over the level as distance, as the shader does', () => {
+    expect(contactAway(3, 4)).toBeCloseTo(Math.hypot(3, 2.4), 9)
+    expect(contactAway(3, -2)).toBe(3)
+    // Dry ground inside a pool's mapped disc, well above its level, is away from the lava.
+    expect(contactWeight(contactAway(0, 7), 7)).toBe(0)
+    expect(contactWeight(contactAway(0, 2), 2)).toBeLessThan(contactWeight(contactAway(0, 0.5), 0.5))
   })
 
   it('leaves the floor under the lava and a valley below a perched river unlit', () => {
@@ -82,6 +96,31 @@ describe('lava contact trial (#685)', () => {
       bankAt({ worldSize: 0, discs, strips: [] }, 2, 0, 28, hit)
       expect(hit.insideSurface).toBe(6)
       expect(hit.inside).toBeCloseTo(3)
+    }
+  })
+
+  it('rewrites each field\'s levels when the trial changes, whichever field is updated first', () => {
+    // A river (surface 8) over a pool (surface 5): off, the texel holds the first body found (the
+    // pool); on, the visible one (the river).
+    const sources = { worldSize: 0, discs: [{ x: 0, z: 0, radius: 10, surface: 5 }], strips: [{ points: [{ x: 2, y: 8, z: -30 }, { x: 2, y: 8, z: 30 }], half: 3 }] }
+    const a = new LavaBankField(), b = new LavaBankField()
+    const level = (f: LavaBankField) => f.near.texelAt(2.25, 0.25)[3]
+    try {
+      a.setSources(sources); b.setSources(sources)
+      params.set(lavaContactLocal.def.id, false)
+      a.update(0, 0, 1); b.update(0, 0, 1)
+      expect([level(a), level(b)]).toEqual([5, 5])
+      params.set(lavaContactLocal.def.id, true)
+      a.update(0, 0, 1)
+      expect(level(a)).toBe(8)
+      b.update(0, 0, 1)
+      expect(level(b)).toBe(8)
+      params.set(lavaContactLocal.def.id, false)
+      b.update(0, 0, 1); a.update(0, 0, 1)
+      expect([level(a), level(b)]).toEqual([5, 5])
+    } finally {
+      params.set(lavaContactLocal.def.id, false)
+      a.dispose(); b.dispose()
     }
   })
 })

@@ -23,7 +23,7 @@ import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, tex
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
-import { CONTACT_BELOW_REACH, CONTACT_LATERAL, CONTACT_UNDER, lavaContactLocal } from './lavaContact'
+import { CONTACT_BELOW_REACH, CONTACT_GLOSS_FLOOR, CONTACT_LATERAL, CONTACT_UNDER, lavaContactLocal } from './lavaContact'
 
 type N = any // TSL node; the published types do not compose across calls
 
@@ -134,8 +134,6 @@ export interface BankSources { strips: readonly BankStrip[]; discs: readonly Ban
  */
 export interface BankHit { distance: number; dirX: number; dirZ: number; surface: number; inside?: number; insideSurface?: number }
 const NO_HIT = 1e9
-/** The #685 trial as the fields were last written (LavaBankField.update rewrites them when it changes). */
-let contactLocalOn = false
 
 /**
  * The nearest lava edge to (x, z) within `reach` metres. Returns false when there is none, and
@@ -286,6 +284,8 @@ class BankWindow {
   private dirtyRects = new Int32Array(32)
   private dirtyCount = 0
   private subWrites = false
+  /** The #685 trial mode these texels were written in. */
+  private local = false
   constructor(readonly cell: number, readonly reach: number, private readonly texture: THREE.DataArrayTexture, readonly layer: number) {
     const length = FIELD_N * FIELD_N * 4
     this.data = (texture.image.data as Uint16Array).subarray(layer * length, (layer + 1) * length)
@@ -294,6 +294,12 @@ class BankWindow {
     this.clear()
   }
   get span(): number { return FIELD_N * this.cell }
+  /** The texel holding world point (x, z), decoded: (distance, direction x, direction z, level). For tests. */
+  texelAt(x: number, z: number): [number, number, number, number] {
+    const o = (((Math.floor(z / this.cell) & FIELD_MASK) * FIELD_N) + (Math.floor(x / this.cell) & FIELD_MASK)) * 4, d = this.data
+    const f = THREE.DataUtils.fromHalfFloat
+    return [f(d[o]), f(d[o + 1]), f(d[o + 2]), f(d[o + 3])]
+  }
   clear(): void {
     const d = this.data
     for (let i = 0; i < d.length; i += 4) { d[i] = this.far; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0 }
@@ -415,7 +421,12 @@ class BankWindow {
     this.dirtyCount = 0
   }
   /** Bring the window round (x, z). Returns the texels written. */
-  update(sources: BankSources, x: number, z: number): number {
+  /**
+   * `local`: the #685 trial (lavaContact.ts), which changes the level a texel holds inside lava. Each
+   * window keeps the mode it was written in and rewrites itself whole when that changes.
+   */
+  update(sources: BankSources, x: number, z: number, local = false): number {
+    if (local !== this.local) { this.local = local; this.clear() }
     const nx = Math.floor(x / this.cell) - FIELD_N / 2, nz = Math.floor(z / this.cell) - FIELD_N / 2
     const known = Number.isFinite(this.ox) && Number.isFinite(this.oz)
     if (known && Math.abs(nx - this.ox) < HYSTERESIS && Math.abs(nz - this.oz) < HYSTERESIS) return 0
@@ -471,7 +482,7 @@ class BankWindow {
           continue
         }
         // The level: with the #685 trial on, the visible body's inside lava (not whichever came first).
-        const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(contactLocalOn && hit.inside! > 0 ? hit.insideSurface! : hit.surface)
+        const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(this.local && hit.inside! > 0 ? hit.insideSurface! : hit.surface)
         if (d[o] !== h0 || d[o + 1] !== h1 || d[o + 2] !== h2 || d[o + 3] !== h3) {
           d[o] = h0; d[o + 1] = h1; d[o + 2] = h2; d[o + 3] = h3
           changed = true
@@ -698,8 +709,10 @@ export function bankGround(
     })
     return out
   })().toVar()
-  // The trial's gloss goes on before the scorch, as the sea's does in the terrain's own roughness.
-  const roughIn: N = contactGloss ? float(roughness).sub(contact.z) : roughness
+  // The trial's gloss goes on before the scorch, as the sea's does in the terrain's own roughness. It
+  // never takes the ground below CONTACT_GLOSS_FLOOR (the sea's own lowest, 0.52 - 0.12), and never
+  // touches ground already smoother than that (obsidian, glass), so it cannot go negative.
+  const roughIn: N = contactGloss ? max(float(roughness).sub(contact.z), min(float(roughness), CONTACT_GLOSS_FLOOR)) : roughness
   // (scorch share, sinter share, ash share, pitted) and the light, each a variable of the fragment stage.
   const shares = Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -844,8 +857,6 @@ export class LavaBankField {
   /** Returns the texels written this call (0 on most frames). */
   update(cameraX: number, cameraZ: number, dim: number): number {
     const on = this.active && bankStyleNow() > 0
-    const local = lavaContactLocal.value === true
-    if (local !== contactLocalOn) { contactLocalOn = local; this.near.clear(); this.far.clear() }
     published.on = on ? 1 : 0
     if (!on) {
       if (bankMap.value === this.texture) bankMap.value = blank
@@ -856,7 +867,8 @@ export class LavaBankField {
     bankLookNow(published.look)
     bankMap.value = this.texture
     activeBankUpload = this.boundUpload
-    return this.near.update(this.sources, cameraX, cameraZ) + this.far.update(this.sources, cameraX, cameraZ)
+    const local = lavaContactLocal.value === true
+    return this.near.update(this.sources, cameraX, cameraZ, local) + this.far.update(this.sources, cameraX, cameraZ, local)
   }
   dispose(): void {
     if (bankMap.value === this.texture) bankMap.value = blank

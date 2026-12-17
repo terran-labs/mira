@@ -2613,46 +2613,39 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
   applyLightingModel()
 
-  const shoreGlow = Fn(() => {
+  /**
+   * The lava's glow on the shore: by height over the lava sea, and with the #685 trial's `contact`
+   * (bankGround: height over the nearest lava's own level, weight) the larger of that and the same
+   * profile by the local height times its weight, never their sum. One source for both: the cracks
+   * noise is read once and the pulse applied once. Without `contact` (no banks drawn) the graph is
+   * the shipped one and the caller scales it by `glow`; with `contact` the sea's part carries `glow`
+   * here and the local part does not, since `glow` is on only with a lava sea or crater lake while a
+   * world of pools and rivers alone still has its banks. With the trial off the weight is 0 and the
+   * value is the shipped one.
+   */
+  const makeShoreGlow = (contact: GroundNode | null) => Fn(() => {
     const out = float(0).toVar()
     const h = aboveSea.toVar()
-    If(glow.greaterThan(0.001).and(h.lessThan(3.0)), () => {
+    const hl = contact ? contact.x.toVar() : null
+    const local = contact ? contact.y.greaterThan(0.001).and(hl!.lessThan(3.0)).toVar() : null
+    const sea = glow.greaterThan(0.001).and(h.lessThan(3.0)).toVar()
+    If(local ? sea.or(local) : sea, () => {
       const cracks = float(0).toVar()
-      If(h.lessThan(1.2), () => {
-        cracks.assign(hermite(mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
-      })
-      const shoreS = invHermite(h, -1.5, 1 / 4.5).toVar()
-      out.assign(
-        shoreS.mul(shoreS).mul(0.55)
-          .add(invHermite(h, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
-          .mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95)),
-      )
-    })
-    return out
-  })()
-  // The #685 trial (lavaContact.ts): the same glow by height over the nearest lava's own level, with
-  // that contact's weight, beside the sea's. The larger of the two, never their sum; the cracks noise
-  // is read once. With the trial off the weight is 0 and this is shoreGlow exactly.
-  const shoreGlowWithContact = (contact: GroundNode) => Fn(() => {
-    const out = float(0).toVar()
-    const h = aboveSea.toVar()
-    const hl = contact.x.toVar(), wl = contact.y.toVar()
-    const local = wl.greaterThan(0.001).and(hl.lessThan(3.0)).toVar()
-    If(glow.greaterThan(0.001).and(h.lessThan(3.0).or(local)), () => {
-      const cracks = float(0).toVar()
-      If(h.lessThan(1.2).or(local.and(hl.lessThan(1.2))), () => {
+      If(local ? h.lessThan(1.2).or(local.and(hl!.lessThan(1.2))) : h.lessThan(1.2), () => {
         cracks.assign(hermite(mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
       })
       const profile = (x: GroundNode) => {
         const shoreS = invHermite(x, -1.5, 1 / 4.5).toVar()
         return shoreS.mul(shoreS).mul(0.55).add(invHermite(x, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
       }
-      const sea = select(h.lessThan(3.0), profile(h), float(0))
-      const near = select(local, profile(hl).mul(wl), float(0))
-      out.assign(max(sea, near).mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95)))
+      const level: GroundNode = local
+        ? max(select(sea, profile(h).mul(glow), float(0)), select(local, profile(hl!).mul(contact!.y), float(0)))
+        : profile(h)
+      out.assign(level.mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95)))
     })
     return out
   })()
+  const shoreGlow = makeShoreGlow(null)
 
   // Skip crater lava-lake distance sqrt and facing dot on all water, ice, and dry worlds (glow == 0),
   // and pre-reject volcanic pixels outside the 2.6 * radius glow reach by squared distance.
@@ -2719,7 +2712,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
-    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? shoreGlowWithContact(contact) : shoreGlow).add(lakeGlow)).mul(glow))
+    if (withLava) {
+      em = em.add(contact
+        ? vec3(1.0, 0.2, 0.02).mul(makeShoreGlow(contact).add(lakeGlow.mul(glow)))
+        : vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
+    }
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
     if (withKalraith) {
       // Glowing crimson-magenta magma fissures strictly inside Kalraith's obsidian glass provinces (#690).
@@ -3108,9 +3105,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return
     }
     // The #685 trial's shore gloss: the sea's (buildRoughness shoreGloss) by height over the local
-    // level instead, only where it is glossier than the sea's already is, and only where that applies.
+    // level instead, only by what it exceeds the sea's (which carries `glow`), and only where that
+    // applies. 0 to 0.12; bankGround never takes roughness below CONTACT_GLOSS_FLOOR with it.
     const contactGloss = biomeLava && rich
-      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
+      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11).mul(glow)), 0).mul(0.12)
       : undefined
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
