@@ -4473,6 +4473,8 @@ export class Galaxy {
   private overviewMarkRise = 0
   /** Set by a rotation with a world's card open: the rise belongs to the other layout (#747). */
   private markRiseLayoutStale = false
+  /** The framing a stale rotation height last waited on, to solve it only once the framing has settled. */
+  private markRiseFraming = ''
   /**
    * The name's height above the Sun as stepMark solves it at the overview's rest, for this layout: in
    * the pose closing the card returns to (freshPose without the selection, at the current heading),
@@ -4555,6 +4557,8 @@ export class Galaxy {
     }
     const studyMoving = previousStudy !== this.markStudyBlend
     const mode = study || (overview && this.markStudyActive) ? 7 : placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
+    // Whether wordmarkDiscs below reads the short landscape rail's drawn globes (the layout drawn last frame at this size).
+    const railDiscs = this.landscapeLens >= 1 && this.overviewMarkWidth === this.hostWidth && this.overviewMarkHeight === this.hostHeight && this.screen.length > 0
     const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort) : []
     const pan = overview ? this.detailsPanShown : 0
     const markHeight = layout?.box.height ?? 0
@@ -4615,8 +4619,23 @@ export class Galaxy {
     // some 360 px above a landscape screen (#747).
     if (this.selectedBiome === undefined) this.markRiseLayoutStale = false
     else if (this.markRiseLayoutStale && overview && !lift && halfShort > 0) {
-      this.markRiseLayoutStale = false
-      this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival)
+      const automatic = !dragging && this.selectionPose !== undefined && Math.abs(this.pitch - this.selectionPose.pitch) < 1e-3
+      if (automatic && this.options.landscapeSky?.() !== undefined) {
+        // Into the short landscape rail with the automatic view: the overview's own height would stand
+        // the name among the rail's globes, where their wipe dissolves it. Solve it once in the drawn
+        // layout instead, by the overview's anchor rule against the rail's drawn globes and this frame's
+        // anchor (not the eased one), once the rail and framing have settled at the new size.
+        const framing = this.framing.join()
+        if (railDiscs && framing === this.markRiseFraming) {
+          this.markRiseLayoutStale = false
+          const target = (frameY - lobbyDetailsWordmarkY(goalAnchor, pan, usableTop, markHeight)) / halfShort * view.tan
+          this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
+        }
+        this.markRiseFraming = framing
+      } else {
+        this.markRiseLayoutStale = false
+        this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival)
+      }
     }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
