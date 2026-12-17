@@ -95,6 +95,27 @@ function findDock(plan: SpaceBasePlan, phase: number, reach: number, arrival: bo
   return undefined
 }
 
+/** Follow an existing ground approach out of the core when no raised rim has a clear span. */
+function groundExit(plan: SpaceBasePlan, reach: number): { point: Point; yaw: number } | undefined {
+  for (const entry of plan.primitives) {
+    if (entry.kind !== 'ramp' || entry.openTip || entry.points[0][1] > 1.5) continue
+    const [toe, uphill] = entry.points
+    const yaw = Math.atan2(toe[2] - uphill[2], toe[0] - uphill[0])
+    const dx = Math.cos(yaw), dz = Math.sin(yaw)
+    const rest = plan.primitives.filter(p => p !== entry && p.kind !== 'girih-rosette')
+    const solids = rest.flatMap(p => p.kind === 'deck' && p.y < 0.65 ? [] : solidFootprint(p) ?? [])
+    let clear = true
+    const exitLength = reach - (toe[0] * dx + toe[2] * dz) + 12
+    for (let d = 3; d <= exitLength && clear; d += 2) {
+      const x = toe[0] + d * dx, z = toe[2] + d * dz
+      clear = isClearOfDrivables(x, z, HALF_WIDTH, rest)
+        && solids.every(s => Math.hypot(s.x - x, s.z - z) > s.r + HALF_WIDTH)
+    }
+    if (clear) return { point: toe, yaw }
+  }
+  return undefined
+}
+
 function straight(from: Point, to: Point, flatStart: number, flatEnd: number): Point[] {
   const length = Math.hypot(to[0] - from[0], to[2] - from[2])
   const n = Math.ceil(length / 2)
@@ -115,16 +136,19 @@ export function withSpaceBaseDistrict(
   const next = archRng(plan.seed ^ 0x32bdf65)
   const reach = coreReach(plan)
   const dock = findDock(plan, range(next, -0.12, 0.12), reach, style === 'arrival-court')
-  const yaw = dock?.yaw ?? (style === 'arrival-court' ? Math.PI : range(next, -Math.PI, Math.PI))
+  const exit = dock ? undefined : groundExit(plan, reach)
+  const yaw = dock?.yaw ?? exit?.yaw ?? (style === 'arrival-court' ? Math.PI : range(next, -Math.PI, Math.PI))
   const axisX = Math.cos(yaw), axisZ = Math.sin(yaw)
-  const origin: Point = dock?.start ?? [0, 0, 0]
+  const origin: Point = dock?.start ?? exit?.point ?? [0, 0, 0]
   const a = shape.reach * range(next, 0.95, 1.08)
   const b = shape.spread * range(next, 0.94, 1.08)
   const shear = range(next, -0.19, 0.19) * b
   const open = shape.form === 'crescent'
   const folded = shape.form === 'fold'
   const startAngle = open ? 0.50 : 0
-  const center = (dock?.endsAt ?? reach + 82) + a * Math.cos(startAngle)
+  const terrainApproach = Math.max(48, (shape.lift + 7.2) * 3.7 + STATION_RADIUS + 2)
+  const protectedGround = reach + terrainApproach + 35 - (origin[0] * axisX + origin[2] * axisZ)
+  const center = (dock?.endsAt ?? protectedGround) + a * Math.cos(startAngle)
   const cross = -Math.sin(startAngle) * b - shear * Math.sin(startAngle) ** 2
   const at = (u: number, y: number, v: number): Point => [
     origin[0] + u * axisX - v * axisZ,
@@ -139,7 +163,9 @@ export function withSpaceBaseDistrict(
   const crest = (angle: number) => {
     const t = open ? (angle - startAngle) * TAU / (TAU - 2 * startAngle) : angle
     const s = Math.sin(t)
-    return shape.lift * (folded ? s ** 3 : s ** 2)
+    const t0 = Math.max(0, Math.min(1, (s * s - 0.13) / 0.72))
+    const blended = t0 * t0 * (3 - 2 * t0)
+    return shape.lift * blended * (folded ? Math.sign(s) : 1)
   }
   const angles = Array.from({ length: open ? 65 : 64 }, (_, i) =>
     startAngle + (TAU - 2 * startAngle) * i / 64)
@@ -162,11 +188,23 @@ export function withSpaceBaseDistrict(
   const include = (q: Point, padding: number) => {
     boundary = Math.max(boundary, Math.hypot(q[0], q[2]) + padding)
   }
-  const addStation = (q: Point, radius: number, columns: number) => {
+  const addStation = (q: Point, radius: number, columns: number, roadAngle?: number) => {
     stations.set(q, { index: district.length, radius })
+    const railGaps: { x: number; z: number; radius: number }[] = []
+    if (roadAngle !== undefined) {
+      for (const sign of [-1, 1]) {
+        for (let t = roadAngle + sign * 0.015; Math.abs(t - roadAngle) < 1; t += sign * 0.015) {
+          if (open && (t < startAngle || t > TAU - startAngle)) break
+          const r = routeAt(t)
+          if (Math.hypot(r[0] - q[0], r[2] - q[2]) < radius) continue
+          railGaps.push({ x: r[0], z: r[2], radius: HALF_WIDTH + 1.8 })
+          break
+        }
+      }
+    }
     district.push({
       kind: 'deck', x: q[0], y: q[1] - 0.018, z: q[2], radius, sides: 40,
-      thickness: SLAB, columns, guardRails: true, glowRim: true,
+      thickness: SLAB, columns, guardRails: true, glowRim: true, railGaps,
     })
     include(q, radius)
   }
@@ -225,8 +263,8 @@ export function withSpaceBaseDistrict(
 
   const inner = points[0]
   const outer = routeAt(Math.PI)
-  addStation(inner, STATION_RADIUS, 5)
-  addStation(outer, STATION_RADIUS, 5)
+  addStation(inner, STATION_RADIUS, 5, startAngle)
+  addStation(outer, STATION_RADIUS, 5, Math.PI)
   if (dock) addLink(dock.start, inner)
   else {
     const innerLocal = local(startAngle)
@@ -245,7 +283,7 @@ export function withSpaceBaseDistrict(
     const radius = style === 'celestial-onion-citadel' ? 24 : 20.5
     const offset = folded ? side * (b + radius + 30) : side * (radius + 31)
     const satellite = at(j.u + (folded ? 29 : 0), junction[1], j.v + offset)
-    if (!folded) addStation(junction, STATION_RADIUS, 5)
+    if (!folded) addStation(junction, STATION_RADIUS, 5, angle)
     addStation(satellite, radius, 8)
     addLink(junction, satellite)
     addDistrictLandmark(district, style, satellite, yaw, next, plan)
@@ -253,7 +291,7 @@ export function withSpaceBaseDistrict(
 
   if (open) {
     const end = points[points.length - 1]
-    addStation(end, 17, 6)
+    addStation(end, 15, 6, TAU - startAngle)
     addDistrictLandmark(district, style, end, yaw, next, plan, true)
   }
   return {
