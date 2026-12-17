@@ -294,12 +294,6 @@ class BankWindow {
     this.clear()
   }
   get span(): number { return FIELD_N * this.cell }
-  /** The texel holding world point (x, z), decoded: (distance, direction x, direction z, level). For tests. */
-  texelAt(x: number, z: number): [number, number, number, number] {
-    const o = (((Math.floor(z / this.cell) & FIELD_MASK) * FIELD_N) + (Math.floor(x / this.cell) & FIELD_MASK)) * 4, d = this.data
-    const f = THREE.DataUtils.fromHalfFloat
-    return [f(d[o]), f(d[o + 1]), f(d[o + 2]), f(d[o + 3])]
-  }
   clear(): void {
     const d = this.data
     for (let i = 0; i < d.length; i += 4) { d[i] = this.far; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0 }

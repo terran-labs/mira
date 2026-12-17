@@ -572,8 +572,6 @@ export interface TerrainMaterial {
    * so those keep the shipped shader.
    */
   setLavaBanks(): void
-  /** Whether the last build wired the #685 lava contact trial into the emissive and the roughness. */
-  readonly lavaContactWired: { readonly emissive: boolean; readonly gloss: boolean }
   readonly roadField: RoadField
   readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
@@ -2709,13 +2707,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
-  /** Whether the last build put the #685 trial contact into the emissive and the roughness (tests). */
-  const lavaContactWired = { emissive: false, gloss: false }
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
-    lavaContactWired.emissive = withLava && contact !== null
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
     if (withKalraith) {
       // Glowing crimson-magenta magma fissures strictly inside Kalraith's obsidian glass provinces (#690).
@@ -3098,7 +3093,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // added to the emissive. Called after every build of those two from the ground up.
   let banks = false
   const applyBank = () => {
-    lavaContactWired.emissive = false; lavaContactWired.gloss = false
     if (!banks) {
       material.emissiveNode = buildBaseEmissive()
       wrapPrePassOutputs()
@@ -3110,7 +3104,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const contactGloss = biomeLava && rich
       ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
-    lavaContactWired.gloss = contactGloss !== undefined
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
@@ -3144,7 +3137,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalNode: material.normalNode,
     roughnessNode: material.roughnessNode,
     emissiveNode: material.emissiveNode,
-    wired: { ...lavaContactWired },
   })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
   const rebuild = () => {
@@ -3165,7 +3157,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlacial = saved.curGlacial
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
-      Object.assign(lavaContactWired, saved.wired)
       material.colorNode = saved.colorNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
@@ -3325,7 +3316,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
 
   return {
-    material, roadField, lavaContactWired,
+    material, roadField,
     get coverShade() { return coverShade },
     setSummit(height) {
       summit.value = Math.max(20, height)

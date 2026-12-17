@@ -3,12 +3,12 @@
 // the ground's ember at the wet line not matching the lava's; the sea and a local body both lighting
 // one shore (a double count); glow spreading sideways along a level plateau, onto the floor under the
 // lava or down a valley below a perched river; a step where a pool's mapped disc ends; the trial on
-// by default; the level coming from a body hidden under another; a world of pools and rivers with
-// no lava sea left unlit; a bank field keeping levels written before the trial changed; the
-// contact built but never wired into the ground's shader; and it reaching a world without lava.
+// by default; the level coming from a body hidden under another; a bank field keeping levels
+// written before the trial changed; and the banked ground failing to build with the contact in it.
+// Whether the contact shows is judged from matched frames, not here.
 import { describe, expect, it } from 'vitest'
 import { CONTACT_BELOW_REACH, CONTACT_LATERAL, CONTACT_UNDER, contactAway, contactGlow, contactWeight, lavaContactLocal, shoreProfile } from '../../src/world/terrain/lavaContact'
-import { bankAt, LavaBankField, type BankHit } from '../../src/world/terrain/lavaBanks'
+import { bankAt, BANK_NEAR_CELL, LavaBankField, type BankHit } from '../../src/world/terrain/lavaBanks'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -105,7 +105,13 @@ describe('lava contact trial (#685)', () => {
     // pool); on, the visible one (the river).
     const sources = { worldSize: 0, discs: [{ x: 0, z: 0, radius: 10, surface: 5 }], strips: [{ points: [{ x: 2, y: 8, z: -30 }, { x: 2, y: 8, z: 30 }], half: 3 }] }
     const a = new LavaBankField(), b = new LavaBankField()
-    const level = (f: LavaBankField) => f.near.texelAt(2.25, 0.25)[3]
+    // The near layer's level at (2.25, 0.25), read from the field's texture: texel (cell x, cell z)
+    // wrapped by the texture's size, four half floats each, the level last.
+    const level = (f: LavaBankField) => {
+      const size = f.texture.image.width, cell = (v: number) => Math.floor(v / BANK_NEAR_CELL) & (size - 1)
+      const data = f.texture.image.data as Uint16Array
+      return T.DataUtils.fromHalfFloat(data[(cell(0.25) * size + cell(2.25)) * 4 + 3])
+    }
     try {
       a.setSources(sources); b.setSources(sources)
       params.set(lavaContactLocal.def.id, false)
@@ -125,7 +131,7 @@ describe('lava contact trial (#685)', () => {
     }
   })
 
-  it('wires the contact into a lava world\'s ground only, and that ground still compiles', () => {
+  it('builds the banked ground of a volcanic world, and again after a switch to a world without lava', () => {
     // Banks have sources only on volcanic worlds, which always have a crater lake (lavaPass), so the
     // ground's lava flags are on wherever the contact can act: setLook(look, lavaSea, lavaLake).
     const look = createTerrainMaterial()
@@ -134,17 +140,18 @@ describe('lava contact trial (#685)', () => {
     for (const name of ['road', 'cavity', 'volcanic']) g.setAttribute(name, new T.BufferAttribute(new Float32Array(n), 1))
     const mesh = new T.Mesh(g, look.material)
     try {
-      look.setLook(0, false, true, 99999) // volcanic look, water sea, crater lake
-      expect(look.lavaContactWired).toEqual({ emissive: false, gloss: false })
-      look.setLavaBanks()
-      expect(look.lavaContactWired.emissive).toBe(true)
-      for (const [Builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
-        const stages = buildStages(mesh, Builder)
-        expect(shaderScopeErrors(stages.vertex, stages.fragment, lang), `banked lava ground ${lang}`).toEqual([])
+      const builds = (what: string) => {
+        for (const [Builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
+          const stages = buildStages(mesh, Builder)
+          expect(shaderScopeErrors(stages.vertex, stages.fragment, lang), `${what} ${lang}`).toEqual([])
+        }
       }
-      // The banks stay in once added; on a world without lava the contact is not wired.
+      look.setLook(0, false, true, 99999) // volcanic look, water sea, crater lake
+      look.setLavaBanks()
+      builds('banked volcanic ground')
+      // The banks stay in once added; a world without lava builds without the contact.
       look.setLook(3, false, false, 99999)
-      expect(look.lavaContactWired).toEqual({ emissive: false, gloss: false })
+      builds('banked ground without lava')
     } finally {
       g.dispose(); look.dispose()
     }
