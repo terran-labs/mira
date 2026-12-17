@@ -37,36 +37,40 @@ function mound(x: number, z: number, cx: number, cz: number, rx: number, rz: num
 
 // Each ridge has a steep open face, a longer back slope and its own bedding direction.
 const ridges = [
-  [-127, -148, 84, 92, 126, -.16, 2.7],
-  [-77, -196, 56, 101, 139, .22, 10.4],
-  [89, -201, 64, 105, 140, .19, 19.2],
-  [141, -221, 57, 88, 117, -.22, 37.7],
-  [10, -309, 68, 125, 119, -.38, 31.1],
-  [-95, -349, 86, 126, 163, .24, 9.4],
-  [226, -356, 119, 156, 154, -.24, 44.1],
+  [-134, -159, 105, 107, 115, -.14, 2.7],
+  [-79, -191, 67, 98, 81, .18, 10.4],
+  [93, -218, 86, 118, 127, .13, 19.2],
+  [156, -231, 73, 100, 86, -.19, 37.7],
+  [5, -320, 91, 143, 69, -.31, 31.1],
+  [-98, -378, 93, 136, 108, .24, 9.4],
+  [229, -391, 121, 156, 102, -.24, 44.1],
 ] as const
 
 function escarpment(x: number, z: number, ridge: typeof ridges[number]) {
   const [cx, front, width, run, height, strike, phase] = ridge
   const across = x - cx
   const a = across / width
-  if (Math.abs(a) >= 1.38 || z > front + 60 || z < front - run - 34) return 0
+  if (Math.abs(a) >= 1.38 || z > front + 76 || z < front - run - 40) return 0
 
   const bend = (noise(across * .032 + phase, z * .019) - .5) * 15
   const toe = front + strike * across + bend
   const depth = toe - z
-  const flank = Math.pow(clamp(1 - Math.abs(a) ** 2.8), .68)
-  const crest = .84 + .19 * noise(across * .055 + phase, 14.2)
-    + .10 * noise(across * .155, phase)
+  const flankBase = clamp(1 - Math.abs(a) ** 3.5)
+  const flank = flankBase ** .70 * smooth(0, .16, flankBase)
+  const shoulder = Math.sign(strike) * (a + .14 * Math.sin(phase))
+  const bench = .67 + .24 * smooth(-.68, -.36, shoulder) + .12 * smooth(-.03, .18, shoulder)
+    - .24 * smooth(.61, .86, shoulder)
+  const crest = bench + .088 * noise(across * .062 + phase, 14.2)
+    + .026 * noise(across * .139, phase)
 
   // Cut different finger widths into each face. The cuts lean, split and
   // fade into the upper shoulders instead of running as parallel grooves.
   const turn = across + depth * .38 + bend * .38
   const gully = Math.pow(noise(turn * .128 + phase, depth * .032), 3.1)
   const split = Math.pow(noise(turn * .246 - phase, depth * .093), 4)
-  const incision = (25 * gully + 10 * split) * smooth(-17, 7, depth) * (1 - smooth(22, 54, depth))
-  const wall = smooth(-13, 16, depth - incision)
-  const back = 1 - smooth(run * .2, run, depth)
+  const incision = (17 * gully + 6 * split) * smooth(-20, 3, depth) * (1 - smooth(11, 37, depth))
+  const wall = smooth(-16, 18, depth - incision)
+  const back = 1 - smooth(run * .33, run, depth)
   const mass = height * flank * crest * wall * back
 
   // Fans of talus soften the toe. Short oblique ledges break across the
