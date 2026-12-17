@@ -1,7 +1,7 @@
 import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths, portraitBannerFitTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyOrbitExtent, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -51,6 +51,53 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(sun + below * compression * frame[2] + Math.max(22, globeRadius * frame[2])).toBeLessThan(bannerTop)
     expect(fit(width, height).frame).toBe(start)
     expect(fit(1440, 900, bannerTop).frame).toBe(start)
+  })
+
+  // #747: a two-finger spread with a world's card open takes the camera to the zoom floor (6), inside
+  // the outer orbits, where lobbyOrbitExtent's nearest-approach globe radius has no bound. On a phone
+  // the Sun went to y -157041 and took the scene and the card (with its close) off screen.
+  it('keeps the phone fit on screen at the zoom floor and leaves a fitting frame as it was', () => {
+    const bodies = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
+      .map(id => bodyOf({ id, seed: 1 } as Parameters<typeof bodyOf>[0]))
+    const width = 390, height = 844, top = 12, bannerTop = 374, markHalf = 24
+    const start: [number, number, number] = [0.5, 0.5, 1]
+    const half = Math.min(width, height) / 2
+    const fitAt = (distance: number, yaw: number, time: number, grow = 1) => {
+      const view = poseView({ yaw, pitch: 0.16, reach: distance, target: [0, 0, 0] }, 0.62)
+      const [above, below, globe] = lobbyOrbitExtent(orbitLayout(bodies, time, false, 'lobby-display'), view, half)
+      const depth = -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2])
+      const slope = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / depth / view.tan
+      const fit = lobbyBannerFrame(start, width, height, top, bannerTop, slope, above, below, markHalf, globe * grow)
+      const offset = slope * Math.min(width, height) * fit.frame[2] / 2
+      return { fit, sun: height * (1 - fit.frame[1]) - offset, offset, globe, above, below }
+    }
+    let unbounded = 0
+    for (const yaw of [0, 1, 2, 3, 4, 5]) for (const time of [0, 37, 75, 112]) {
+      const at = fitAt(6, yaw, time)
+      expect(at.fit.frame.every(Number.isFinite)).toBe(true)
+      expect(at.sun).toBeGreaterThanOrEqual(top)
+      expect(at.sun).toBeLessThanOrEqual(bannerTop - 6)
+      if (at.globe > height) {
+        unbounded++
+        // Bounded and stable: a still larger runaway radius frames exactly the same way.
+        expect(fitAt(6, yaw, time, 10).fit).toEqual(at.fit)
+      }
+    }
+    // The zoom floor really reaches the geometry that cannot be framed.
+    expect(unbounded).toBeGreaterThan(0)
+    // Control: at the resting distance every phone fit fits, and comes out exactly as the formula did.
+    for (const yaw of [0, 2, 4]) {
+      const at = fitAt(16.263, yaw, 0)
+      const pad = 6, bottom = bannerTop - pad, g = at.globe
+      const topClearance = 2 * (markHalf + g + pad), bottomClearance = Math.max(22, g)
+      const range = bottom - top - topClearance - bottomClearance
+      expect(range).toBeGreaterThan(0)
+      const compression = Math.max(0.06, Math.min(1, range / Math.max(1, 2 * at.above + at.below)))
+      const sun = Math.min(bottom - bottomClearance - at.below * compression,
+        Math.max(top + topClearance + 2 * at.above * compression, height * (1 - start[1]) - at.offset))
+      expect(at.fit.compression).toBe(compression)
+      expect(at.fit.frame[1]).toBe(1 - (sun + at.offset) / height)
+    }
   })
 
   it.each([

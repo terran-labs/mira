@@ -215,14 +215,21 @@ export function lobbyBannerFrame(
   const pad = 6
   const scale = frame[2]
   const bottom = bannerTop - pad
-  const topClearance = 2 * (markHalf + globeRadius * scale + pad)
-  const bottomClearance = Math.max(22, globeRadius * scale)
+  // The largest globe the band between the name and the card can hold: twice above the Sun, once
+  // below. A globe beyond it cannot be framed at all (a pinch takes the camera inside the outer
+  // orbits, where lobbyOrbitExtent's nearest-approach radius grows without bound, #747), so it
+  // reserves only the space there is. Every fit that already fits reserves its full radius.
+  const globe = Math.min(globeRadius * scale, Math.max(0, (bottom - top - 2 * (markHalf + pad)) / 3))
+  const topClearance = 2 * (markHalf + globe + pad)
+  const bottomClearance = Math.max(22, globe)
   const range = bottom - top - topClearance - bottomClearance
   const compression = Math.max(0.06, Math.min(1, range / Math.max(1, (2 * above + below) * scale)))
   const offset = sunSlope * Math.min(width, height) * scale / 2
   const lowestSun = bottom - bottomClearance - below * scale * compression
   const highestSun = top + topClearance + 2 * above * scale * compression
-  const sun = Math.min(lowestSun, Math.max(highestSun, height * (1 - frame[1]) - offset))
+  // When the reserves cannot all fit, the Sun still stays between the top inset and the card (a
+  // feasible fit already lies inside that band, so this changes nothing there).
+  const sun = Math.max(top, Math.min(bottom, Math.min(lowestSun, Math.max(highestSun, height * (1 - frame[1]) - offset))))
   return { frame: [frame[0], 1 - (sun + offset) / height, scale], compression }
 }
 
