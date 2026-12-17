@@ -99,24 +99,7 @@ function lights(p: StockParts) {
       20,
     )
     p.box('silver', [0.39, 0.022, 0.2], [side * 0.395, 2.472, -0.345], 0.006)
-    p.box('matte', [0.1, 0.012, 0.12], [side * 0.51, 2.482, -0.375])
-    // Half-torus hook has open ends buried in the pocket.
-    const points: Point[] = [],
-      faces: number[][] = []
-    for (const t of steps(11))
-      for (let j = 0; j < 8; j++) {
-        const phi = (j * Math.PI) / 4,
-          theta = t * Math.PI,
-          r = 0.04 + 0.016 * Math.cos(phi)
-        points.push([side * 0.51 - r * Math.sin(theta), 2.486 + r * Math.cos(theta), -0.375 + 0.016 * Math.sin(phi)])
-      }
-    for (let k = 0; k < 10; k++)
-      for (let j = 0; j < 8; j++) {
-        const a = k * 8 + j,
-          b = k * 8 + ((j + 1) % 8)
-        faces.push([a + 8, b + 8, b, a])
-      }
-    p.surface('gloss', points, faces)
+    frontRecoveryLoop(p, side * 0.51)
     const nx = (side * 0.52) / Math.hypot(0.52, 0.85),
       ny = 0.85 / Math.hypot(0.52, 0.85)
     const at = (depth: number, dx: number, dz: number): Point => [
@@ -135,6 +118,28 @@ function lights(p: StockParts) {
   for (let k = 0; k < 5; k++) p.box('gloss', [0.88, 0.016, 0.012], [0, 2.476, -0.185 + k * 0.028], 0.003)
   p.box('silver', [1.16, 0.1, 0.028], [0, 2.42, -0.45], 0.008)
   p.box('silver', [0.86, 0.44, 0.024], [0, 2.24, -0.515], 0.008, [0.28, 0, 0])
+}
+
+/** An upright shackle with two seated legs and a slightly forward-raked bottom. */
+function frontRecoveryLoop(p: StockParts, cx: number) {
+  const halfWidth = 0.052, radius = 0.029, top = -0.304, bottom = -0.435
+  p.box('matte', [0.146, 0.023, 0.135], [cx, 2.481, -0.364])
+  for (const side of sides) {
+    p.box('matte', [0.034, 0.05, 0.054], [cx + side * halfWidth, 2.498, -0.313])
+  }
+  const corner = (side: number) => steps(4).map((t): [number, number, number, number] => {
+    const angle = (side < 0 ? Math.PI : 1.5 * Math.PI) + t * Math.PI / 2
+    const nx = Math.cos(angle), nz = Math.sin(angle)
+    return [side * (halfWidth - radius) + nx * radius, bottom + radius + nz * radius, nx, nz]
+  })
+  const path = [[-halfWidth, top, -1, 0], ...corner(-1), ...corner(1), [halfWidth, top, 1, 0]]
+  // Chamfer the front edges of the cast section. Bury the end caps in the hinge ears.
+  const section = [[-0.014, -0.017], [0.014, -0.017], [0.014, 0.012],
+    [0.009, 0.017], [-0.009, 0.017], [-0.014, 0.012]]
+  p.rings('gloss', path.map(([x, z, nx, nz]) => {
+    const y = mix(2.497, 2.525, (top - z) / (top - bottom))
+    return section.map(([radial, depth]): Point => [cx + x + nx * radial, y + depth, z + nz * radial])
+  }), 38)
 }
 
 function greenhouse(p: StockParts) {
@@ -345,6 +350,18 @@ function interior(p: StockParts) {
     [x, 0.6785, 0.433],
   ]), 38)
   p.box('matte', [1.46, 0.3, 0.204], [0, 0.702, 0.235], 0.024)
+  // Seat the passenger footwell return inside the lower fascia and taper
+  // it into the tub so the inboard flare is screened when the liner fades.
+  p.rings('matte', [
+    [0.157, 0.690, 0.40, 0.69],
+    [-0.060, 0.741, 0.35, 0.822],
+    [-0.225, 0.780, 0.49, 0.800],
+  ].map(([z, y, innerX, outerX]): Point[] => [
+    [innerX, y, z],
+    [outerX, y, z],
+    [outerX, y + 0.021, z],
+    [innerX, y + 0.021, z],
+  ]), 38)
   for (const [x, w] of [[-0.51, 0.49], [0.46, 0.58]]) {
     p.box('matte', [w, 0.055, 0.073], [x, 0.545, 0.335], 0.012)
     p.box('bronze', [w - 0.028, 0.012, 0.014], [x, 0.516, 0.359], 0.004)
