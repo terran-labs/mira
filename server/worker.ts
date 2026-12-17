@@ -856,14 +856,19 @@ export class RoomDO {
         return undefined
       }
     }
-    if (!this.population.ready(now)) return undefined
-    const local = this.population.snapshot(now)
-    if (!this.env.PLAYERS_TODAY) return local
+    // Only what is exact (#759). Just after this registry wakes, the live count waits for each
+    // remembered room's next report (or its lease's end); the day's count, saved as reports arrive,
+    // stays unless a live room's players' keys are unknown. Nothing exact: no snapshot at all.
+    const local = this.population.known(now)
+    const online = local.online !== undefined ? { online: local.online } : {}
+    if (!this.env.PLAYERS_TODAY) return local.online !== undefined || local.today !== undefined ? local : undefined
     // Shared: the day's count is the counter's, or left out while it cannot be read. Never this
-    // host's own smaller number in its place. The live count stays this host's.
+    // host's own smaller number in its place. The live count stays this host's. The read is kept
+    // warm while rooms are still reporting, so the day's count is ready as soon as it can be.
     this.flushSharedToday(now)
     const today = this.sharedToday.today(now)
-    return today === null ? { online: local.online } : { online: local.online, today }
+    if (today === null) return local.online !== undefined ? online : undefined
+    return { ...online, today }
   }
   /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
   private overflowReady: Promise<boolean> | null = null

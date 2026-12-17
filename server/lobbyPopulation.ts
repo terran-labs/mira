@@ -8,7 +8,8 @@ interface RoomLease {
 }
 
 interface SavedPopulation {
-  rooms: { room: string; expiresAt: number }[]
+  /** `unkeyed`: the room's players' browser keys are not known to have been saved (#759). */
+  rooms: { room: string; expiresAt: number; unkeyed?: boolean }[]
   seen: { key: string; expiresAt: number }[]
 }
 
@@ -16,6 +17,8 @@ interface SavedPopulation {
 export class LobbyPopulation {
   private readonly rooms = new Map<string, RoomLease>()
   private readonly awaitingReports = new Map<string, number>()
+  /** Awaited rooms whose players' browser keys are unknown (a legacy report): the day is unknown too. */
+  private readonly keysUnknown = new Set<string>()
   private readonly activeRoomsByPlayer = new Map<string, number>()
   private readonly seenUntil = new Map<string, number>()
   private now = -Infinity
@@ -23,7 +26,10 @@ export class LobbyPopulation {
   constructor(private readonly roomTtlMs: number, saved?: SavedPopulation) {
     // A full runtime restart can disconnect rooms. A persisted lease alone proves only
     // that the room used to be active, so wait for a fresh report or the lease deadline.
-    for (const row of saved?.rooms ?? []) this.awaitingReports.set(row.room, row.expiresAt)
+    for (const row of saved?.rooms ?? []) {
+      this.awaitingReports.set(row.room, row.expiresAt)
+      if (row.unkeyed) this.keysUnknown.add(row.room)
+    }
     for (const row of saved?.seen ?? []) this.seenUntil.set(row.key, row.expiresAt)
   }
 
@@ -31,6 +37,7 @@ export class LobbyPopulation {
   report(room: string, activePlayerKeys: Iterable<string>, now: number): void {
     this.expire(now)
     this.awaitingReports.delete(room)
+    this.keysUnknown.delete(room)
     this.removeRoom(room)
     const active = new Set(activePlayerKeys)
     if (active.size === 0) return
@@ -58,11 +65,26 @@ export class LobbyPopulation {
     return this.awaitingReports.size === 0
   }
 
+  /**
+   * Only what can be stated exactly (#759). The live count once every room this registry
+   * remembers has reported again or its lease has run out: after a wake, the saved leases wait
+   * for fresh reports. The day's count unless a live room's players' keys are unknown: the day's
+   * set is saved as each report arrives, so a wake alone does not lose any of it.
+   */
+  known(now: number): { online?: number; today?: number } {
+    this.expire(now)
+    return {
+      ...(this.awaitingReports.size === 0 ? { online: this.activeRoomsByPlayer.size } : {}),
+      ...(this.keysUnknown.size === 0 ? { today: this.seenUntil.size } : {}),
+    }
+  }
+
   awaitReport(room: string, now: number): void {
     this.expire(now)
     this.removeRoom(room)
     this.awaitingReports.delete(room)
     this.awaitingReports.set(room, this.now + this.roomTtlMs)
+    this.keysUnknown.add(room)
   }
 
   private addRoom(room: string, active: Set<string>, expiresAt: number): void {
@@ -91,6 +113,7 @@ export class LobbyPopulation {
     for (const [room, expiresAt] of this.awaitingReports) {
       if (expiresAt > this.now) break
       this.awaitingReports.delete(room)
+      this.keysUnknown.delete(room)
     }
     for (const [key, expiresAt] of this.seenUntil) {
       if (expiresAt > this.now) break
@@ -103,6 +126,9 @@ export class LobbyPopulation {
 export interface PopulationSql {
   exec<T extends Record<string, string | number>>(query: string, ...bindings: (string | number)[]): Iterable<T>
 }
+
+/** Stored room-lease prefix for a lease whose browser keys were saved with it (#759). Internal. */
+const KEYED = 'keyed:'
 
 export class LobbyPopulationStore {
   constructor(private readonly sql: PopulationSql, private readonly roomTtlMs: number) {}
@@ -123,9 +149,21 @@ export class LobbyPopulationStore {
   }
 
   load(now: number): LobbyPopulation {
-    const rooms = [...this.sql.exec<{ room: string; expiresAt: number }>(
+    // A lease saved with its browser keys is stored as `keyed:<room>` (#759). Any other row, a
+    // legacy report's or one saved before this marking existed, may lack its players' keys, so the
+    // day's count stays unknown until that room reports again or the lease runs out. A room found in
+    // both forms is taken as unknown, with the later expiry.
+    const byRoom = new Map<string, { room: string; expiresAt: number; unkeyed: boolean }>()
+    for (const row of this.sql.exec<{ room: string; expiresAt: number }>(
       'SELECT room, expires_at AS expiresAt FROM lobby_population_rooms WHERE expires_at > ? ORDER BY expires_at', now,
-    )]
+    )) {
+      const keyed = row.room.startsWith(KEYED)
+      const room = keyed ? row.room.slice(KEYED.length) : row.room
+      const known = byRoom.get(room)
+      byRoom.set(room, { room, expiresAt: Math.max(row.expiresAt, known?.expiresAt ?? -Infinity), unkeyed: !keyed || Boolean(known?.unkeyed) })
+    }
+    // Deadlines in order, as LobbyPopulation expects.
+    const rooms = [...byRoom.values()].sort((a, b) => a.expiresAt - b.expiresAt)
     const seen = [...this.sql.exec<{ key: string; expiresAt: number }>(
       'SELECT player_key AS key, expires_at AS expiresAt FROM lobby_population_seen WHERE expires_at > ? ORDER BY expires_at', now,
     )]
@@ -134,12 +172,15 @@ export class LobbyPopulationStore {
 
   /** Call in a synchronous storage transaction so the room lease and day history commit together. */
   report(room: string, active: readonly string[] | null, now: number): void {
+    // Both forms of the room's lease go on an empty report; a keyed report replaces an unmarked
+    // lease and a keyless one replaces a keyed lease, so a room has one form at a time.
     if (active?.length === 0) {
-      this.sql.exec('DELETE FROM lobby_population_rooms WHERE room = ?', room)
+      this.sql.exec('DELETE FROM lobby_population_rooms WHERE room IN (?, ?)', room, KEYED + room)
       return
     }
+    this.sql.exec('DELETE FROM lobby_population_rooms WHERE room = ?', active ? room : KEYED + room)
     this.sql.exec(`INSERT INTO lobby_population_rooms (room, expires_at) VALUES (?, ?)
-      ON CONFLICT(room) DO UPDATE SET expires_at = excluded.expires_at`, room, now + this.roomTtlMs)
+      ON CONFLICT(room) DO UPDATE SET expires_at = excluded.expires_at`, active ? KEYED + room : room, now + this.roomTtlMs)
     if (!active) return
     this.sql.exec(`INSERT INTO lobby_population_seen (player_key, expires_at)
       SELECT value, ? FROM json_each(?) WHERE true
