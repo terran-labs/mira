@@ -204,20 +204,7 @@ function greenhouse(p: StockParts) {
     }
     p.rings(
       'gloss',
-      steps(7).map((t) => {
-        const z = mix(0.455, 0.933, t),
-          ys = mix(1.12, 0.715, t),
-          yr = mix(0.812, 0.652, t),
-          x = glassX(z) + 0.014,
-          w = mix(0.865, 0.76, t)
-        return [
-          [x, yr],
-          [x, ys + 0.038 - 0.02 * t],
-          [w + 0.022, ys + 0.016],
-          [w - 0.032, ys + 0.008],
-          [x - 0.055, yr],
-        ].map(([xx, y]): Point => [side * xx, y, z])
-      }),
+      steps(7).map(t => frontPillarSection(t).map(([x, y, z]): Point => [side * x, y, z])),
       40,
     )
     const slab = (outline: number[][]) =>
@@ -275,6 +262,36 @@ function greenhouse(p: StockParts) {
   }
 }
 
+function frontPillarSection(t: number): Point[] {
+  const z = mix(0.455, 0.933, t)
+  const front = mix(1.12, 0.715, t), rear = mix(0.812, 0.652, t)
+  const outer = glassX(z) + 0.014, shoulder = mix(0.865, 0.76, t)
+  return [
+    [outer, rear, z],
+    [outer, front + 0.038 - 0.02 * t, z],
+    [shoulder + 0.022, front + 0.016, z],
+    [shoulder - 0.032, front + 0.008, z],
+    [outer - 0.055, rear, z],
+  ]
+}
+
+function pillarTrim(p: StockParts, side: number) {
+  // Follow the inner wall between the two section corners shared with the
+  // fixed pillar. Keep the trim shallow where the windscreen narrows.
+  const along = (t: number, fromRear: number, inset: number): Point => {
+    const [, , , front, rear] = frontPillarSection(t)
+    return [side * (mix(rear[0], front[0], fromRear) - inset), mix(rear[1], front[1], fromRear), rear[2]]
+  }
+  const panel = (role: string, low: number, high: number, from: number, to: number, base: number, face: number) => {
+    p.rings(role, [low, high].map(t => [
+      along(t, from, base), along(t, to, base), along(t, to, face), along(t, from, face),
+    ]), 38)
+  }
+  panel('trimlight', 0.16, 0.56, 0.09, 0.24, -0.009, 0.009)
+  panel('matte', 0.095, 0.218, 0.36, 0.65, -0.009, 0.008)
+  for (const t of [0.119, 0.149, 0.179]) panel('cabin', t, t + 0.009, 0.4, 0.61, 0.006, 0.011)
+}
+
 function interior(p: StockParts) {
   const floor = -0.525,
     top = 0.457,
@@ -295,13 +312,13 @@ function interior(p: StockParts) {
   p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
   // The padded upper pad turns down into a separate lower fascia. The section at
   // the door rolls away from the windscreen, leaving the original sightline.
-  p.rings('cabin', [-0.77, -0.68, -0.34, 0.34, 0.68, 0.77].map((x) => {
+  p.rings('matte', [-0.77, -0.68, -0.34, 0.34, 0.68, 0.77].map((x) => {
     const end = Math.abs(x) > 0.7
     const section = [[0.56, 0.165], [1.045, 0.165], [1.045, 0.42], [0.86, 0.44],
       [0.62, 0.426], [0.567, 0.401], [0.54, 0.365], [0.54, 0.208]]
     return section.map(([y, z]): Point => [x, y + (end ? 0.035 : 0), z - (end ? 0.025 : 0)])
   }), 38)
-  p.box('trimlight', [0.57, 0.037, 0.106], [0.455, 0.542, 0.284], 0.009)
+  p.box('matte', [0.57, 0.037, 0.106], [0.455, 0.542, 0.284], 0.009)
   p.box('seat', [0.49, 0.014, 0.059], [0.455, 0.519, 0.29], 0.004)
   p.box('bronze', [0.485, 0.017, 0.011], [0.455, 0.514, 0.261], 0.004)
   for (const z of [0.282, 0.295, 0.308]) p.box('cabin', [0.458, 0.014, 0.006], [0.455, 0.51, z])
@@ -310,18 +327,18 @@ function interior(p: StockParts) {
     [0, 0.397, 0.192, 0.412],
   ]) {
     const tilt: Point = [-0.12, 0, 0]
-    p.box('cabin', [w, 0.058, h], [x, 0.519, z], 0.012, tilt)
+    p.box('matte', [w, 0.058, h], [x, 0.519, z], 0.012, tilt)
     p.box('seat', [w - 0.011, 0.014, h - 0.01], [x, 0.489, z], 0.006, tilt)
     p.box('screen', [w - 0.04, 0.003, h - 0.034], [x, 0.481, z + 0.001], 0, tilt)
   }
-  p.box('seat', [0.373, 0.057, 0.09], [0, 0.516, 0.276], 0.01)
+  p.box('matte', [0.373, 0.057, 0.09], [0, 0.516, 0.276], 0.01)
   for (const x of [-0.143, -0.086, -0.029, 0.029, 0.086, 0.143]) {
     p.box('trimlight', [0.043, 0.028, 0.016], [x, 0.483, 0.28], 0.004, [-0.25, 0, 0])
   }
   p.box('cabin', [0.315, 0.02, 0.026], [0, 0.485, 0.244], 0.005)
   p.box('cabin', [0.3, 1.1, 0.42], [0, 0, -0.08], 0.03)
   p.box('trimlight', [0.2, 0.42, 0.012], [0, 0.2, 0.134])
-  p.box('gloss', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
+  p.box('cabin', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
   p.box('cabin', [0.2, 0.55, 0.25], [0, -1.05, -0.16])
   p.box('gloss', [0.25, 0.025, 0.065], [0, 0.6, stockCrown(0.6) - 0.1])
   for (const side of sides) {
@@ -332,16 +349,7 @@ function interior(p: StockParts) {
       p.box('trimlight', [0.022, l, 0.26], [side * 0.72, y, 0.275])
       p.box('seat', [0.085, l * 0.72, 0.055], [side * 0.685, y - 0.04, 0.155], 0.015)
     }
-    p.rings('trimlight', [
-      [0.718, 0.892, 0.535], [0.695, 0.868, 0.563], [0.680, 0.786, 0.666], [0.711, 0.746, 0.713],
-    ].map(([x, y, z]) => [
-      [side * (x - 0.014), y - 0.015, z], [side * (x + 0.014), y - 0.015, z],
-      [side * (x + 0.014), y + 0.015, z], [side * (x - 0.014), y + 0.015, z],
-    ]), 48)
-    p.box('seat', [0.086, 0.019, 0.061], [side * 0.751, 0.957, 0.528], 0.004, [0.52, 0, side * 0.18])
-    for (const z of [0.512, 0.526, 0.54]) {
-      p.box('trimlight', [0.068, 0.008, 0.004], [side * 0.751, 0.943 - (z - 0.526) * 0.57, z], 0, [0, 0, side * 0.18])
-    }
+    pillarTrim(p, side)
     for (const [x, y, w] of [
       [side * 0.45, -0.22, 0.52],
       [side * 0.3, -1.17, 0.36],
@@ -373,10 +381,10 @@ function buildStockRear() {
     spoiler = rear + 0.345,
     quarter = rear + 0.395,
     end = gate + 0.085
-  // Tuck the glass into a soft seal above the painted gate. Leave room for the
-  // moving pane's bottom edge before it tilts forward as it lowers.
-  p.box('matte', [1.435, 0.05, 0.026], [0, gate + 0.074, 0.519], 0.005)
-  p.box('gloss', [1.48, 0.076, 0.025], [0, spoiler + 0.024, 0.842], 0.006)
+  // Keep the fixed sill behind the dropping pane and the header in front of
+  // its closed top edge. Both share the rear module's wheelbase shift.
+  p.box('matte', [1.435, 0.024, 0.025], [0, gate - 0.005, 0.519], 0.005)
+  p.box('gloss', [1.48, 0.039, 0.023], [0, spoiler + 0.054, 0.842], 0.006)
   p.box('gloss', [1.48, 0.04, 0.075], [0, spoiler + 0.02, 0.87])
   p.box('accent', [1.14, 0.06, 0.18], [0, gate + 0.02, -0.18])
   p.box('gloss', [0.035, 0.032, 0.16], [-0.62, gate - 0.018, 0.22], 0.01)
@@ -512,6 +520,7 @@ function spareCover(p: StockParts, gate: number) {
 /** Recess the light guide between the black face and its chamfered outer frame. */
 function tailLens(p: StockParts, x: number, gate: number) {
   const frame = [
+    [0.091, 0.208, 0.021, 0.047],
     [0.095, 0.212, 0.022, -0.009], [0.082, 0.200, 0.019, -0.026],
     [0.064, 0.174, 0.014, -0.026], [0.061, 0.171, 0.013, -0.015],
     [0.047, 0.157, 0.01, -0.015],
@@ -520,16 +529,16 @@ function tailLens(p: StockParts, x: number, gate: number) {
     [-w + cut, -h], [w - cut, -h], [w, -h + cut], [w, h - cut],
     [w - cut, h], [-w + cut, h], [-w, h - cut], [-w, -h + cut],
   ].map(([dx, z]): Point => [x + dx, gate + y, 0.252 + z]))
-  const faces: number[][] = []
-  const roles: string[] = []
-  for (const [row, role] of ['gloss', 'matte', 'gloss', 'tail'].entries()) {
+  const faces = [Array.from({ length: 8 }, (_, i) => 7 - i)]
+  const roles = ['matte']
+  for (const [row, role] of ['matte', 'gloss', 'matte', 'gloss', 'tail'].entries()) {
     for (let i = 0; i < 8; i++) {
       const start = row * 8, next = (i + 1) % 8
       faces.push([start + i, start + next, start + next + 8, start + i + 8])
       roles.push(role)
     }
   }
-  faces.push(Array.from({ length: 8 }, (_, i) => 32 + i))
+  faces.push(Array.from({ length: 8 }, (_, i) => (frame.length - 1) * 8 + i))
   roles.push('gloss')
   p.surface(roles, points, faces, 35)
   p.box('silver', [0.008, 0.005, 0.189], [x, gate - 0.018, 0.252], 0.001)

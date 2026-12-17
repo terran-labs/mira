@@ -6,10 +6,9 @@
  * roll bars, so it reads from above with its sky roof off (omegaRoof.ts). The gecko drives
  * (drivers/GeckoDriver.ts).
  *
- * No model, no texture, no shader of its own: plain materials tagged with showroom roles. Twelve
- * draws with its driver and its roof on: the body's opaque surfaces merged to one and its glass to
- * another (skins/mergeStatic.ts, which keeps every surface's own colour and light), the letters, the
- * steering wheel, the driver's four parts and the four roof panels. `is6x6` stretches the cargo bay and adds a third axle.
+ * No model, no texture, no shader of its own: plain materials tagged with showroom roles.
+ * The sculpted body batches the opaque shell, cabin details and glass separately. The steering
+ * and roof panels move on their own. `is6x6` stretches the cargo bay and adds a third axle.
  *
  * Frame: +X right, +Y up, -Z forward, metres. The origin is the middle of the body between the
  * first and last axles, 0.95 m above the ground. This module is the body only: the road wheels
@@ -464,15 +463,34 @@ export class OmegaBody {
       }
     })
 
-    const body = stockDraws(baseScene, nodes.body, `body:${rearShiftZ}`, this.palette!, () => {
+    const palette = this.palette!
+    const cabinMaterials = new Set<T.Material>([palette.cabin, palette.seat, palette.trimlight, palette.bronze, palette.screen])
+    const cabinBatchName = 'omega-cabin-details'
+    const body = stockDraws(baseScene, nodes.body, `body:${rearShiftZ}`, palette, () => {
       const parts = bakeGlbNode(nodes.body, bodyMap, 'omega-body')
       if (nodes.sharedFront) parts.add(bakeGlbNode(nodes.sharedFront, bodyMap, 'omega-shared-front'))
       if (nodes.sharedRear) parts.add(bakeGlbNode(nodes.sharedRear, bodyMap, 'omega-shared-rear', rearShiftZ))
+      // Ride fades the structural shell as a whole and hides cabin details.
+      // Keep each in its own packed draw so the fade can classify the meshes.
+      const cabin = new T.Group(), details: T.Mesh[] = []
+      parts.traverse(o => {
+        if (o instanceof T.Mesh && !Array.isArray(o.material) && cabinMaterials.has(o.material)) details.push(o)
+      })
+      for (const detail of details) cabin.add(detail)
       shade(parts, true)
+      shade(cabin, false)
       mergeStatic(parts, true)
+      mergeStatic(cabin, true)
+      for (const part of [...cabin.children]) {
+        part.name = cabinBatchName
+        parts.add(part)
+      }
       return parts
     })
     body.name = 'omega-body'
+    // Cached stock draws restore mesh names and materials, so set the Ride flag
+    // on both fresh and cached mounts.
+    body.traverse(o => { if (o instanceof T.Mesh && o.name === cabinBatchName) o.userData.rideInterior = true })
 
     // Collect home-pose glass geometries before splitByTriangle disposes the baked sources so
     // closed driving (open <= 1e-4) renders all 7 moving panes in ONE glass draw (#445).
@@ -556,9 +574,6 @@ export class OmegaBody {
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
     close.add(body, drop, roof, steer)
     if (closedGlass) close.add(closedGlass)
-    // Cabin surfaces fade in ride view without depth or wire: the outline is the shell's (#653).
-    const p = this.palette!
-    markRideInterior(close, m => m === p.cabin || m === p.seat || m === p.trimlight || m === p.bronze || m === p.screen)
     markRideInterior(steer, () => true)
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
     close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
