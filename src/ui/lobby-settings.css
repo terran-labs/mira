@@ -138,7 +138,24 @@ html .mira-shell.exploration-ui:not(.is-playing) .world-inspector.lobby-settings
 }
 /* The world's own graphics detail (grass, plants, fog, shadows) acts only in a world: not here. */
 .mira-shell.exploration-ui .world-inspector.lobby-settings .lobby-graphics .wi-fine { display: none; }
-html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 1px solid transparent; border-image: var(--rule) 1; }
+/* No rule between the sections: each heading row is its own divider, the same space apart (the
+   owner, 17 December 2026, #747). */
+html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 0; border-image: none; }
+/* Player Name is a row like the section headings under it: the same type, height and inset as
+   GRAPHICS or SOUND, the name itself at the right where their summaries stand (#747). */
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name {
+  display: flex; align-items: center; gap: 12px; flex: 0 0 auto; box-sizing: border-box;
+  min-height: var(--wi-head, 44px); margin: 0; padding: 0 11px;
+  font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase;
+  color: var(--s3-ink); text-shadow: var(--halo-under); border: 0;
+}
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input {
+  flex: 1 1 auto; min-width: 0; height: auto; min-height: 32px; margin: 0; padding: 0 2px;
+  font: 400 15px/1.2 system-ui, sans-serif; letter-spacing: normal; text-transform: none; text-align: right;
+  color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid transparent; border-radius: 0; box-shadow: none;
+}
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:is(:hover, :focus) { border-bottom-color: var(--s3-line); outline: none; }
+html[data-focus-by="keyboard"] .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:focus { outline: 2px solid var(--theme-focus-ring, white); outline-offset: 2px; }
 /* The stack scrolls under the fixed header, whose scroll-revealed rule stays hidden at top
    and fades in once scrolled (card-chrome.css); a card's body does not scroll under its own
    heading here, so it has none (the owner, 22 November 2026: no rule under the Glass heading). */

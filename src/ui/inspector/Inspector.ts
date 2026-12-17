@@ -1,5 +1,6 @@
 import { DEFAULT_TRIM } from '../../../shared/protocol'
 import { formatInt } from '../formatNumber'
+import { bindMuteButton } from '../muteToggle'
 import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
 import { configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../VehicleChoice'
@@ -36,6 +37,8 @@ import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
 import { gravityPresets } from './gravity'
+/** The master volume's parameter, whose row carries the mute button (#747). */
+const MASTER_VOLUME_ID = 'audio.master'
 
 function sameVehicleOptions(
   a: readonly { id: string; label: string; glyph?: string }[] | undefined,
@@ -1234,7 +1237,14 @@ export class Inspector {
       // A property marked deferred (the terrain rebuilds) applies when the slider is let go.
       input.addEventListener(def.deferred ? 'change' : 'input', () => params.set(def.id, storedValue(def, Number(input.value)), 'local'))
       if (def.deferred) input.addEventListener('input', () => display(shown(storedValue(def, Number(input.value)))))
-      row.append(label, input, number)
+      // Master volume carries the shared mute just left of its slider, wherever the row is shown
+      // (the lobby's Settings and Search, the Sound card in a world; #747). The slider keeps its value.
+      if (def.id === MASTER_VOLUME_ID) {
+        const mute = document.createElement('button'); mute.className = 'wi-row-mute'
+        bindMuteButton(mute, this.abort.signal, 'wi-row-mute-icon')
+        row.classList.add('has-mute')
+        row.append(label, mute, input, number)
+      } else row.append(label, input, number)
       format = shown
       if (ranged) { track = input; notch = value => fraction(def, value) }
       sync = value => {
