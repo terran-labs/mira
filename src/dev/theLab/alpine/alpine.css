@@ -220,7 +220,7 @@
 
 .alpine-climb { margin: 0; align-self: center; min-width: 0 }
 .alpine-climb svg { display: block; width: 100%; font: 13px system-ui; fill: var(--alpine-ink) }
-.alpine-climb figcaption { font-size: .86rem; line-height: 1.5; color: var(--alpine-muted) }
+.alpine-climb p { font-size: .86rem; line-height: 1.5; color: var(--alpine-muted) }
 .alpine-method { margin-block: 10px 22px }
 .alpine-method summary { cursor: pointer; padding-block: 12px; font-weight: 600 }
 .alpine-section .alpine-instrument.alpine-columns { margin-top: 18px }

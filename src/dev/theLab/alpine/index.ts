@@ -51,7 +51,7 @@ function climbProfile() {
     ).join(' ')
   }
   return `
-    <figure class="alpine-climb">
+    <div class="alpine-climb">
       <svg viewBox="0 0 426 ${height + 54}" role="img" aria-label="Centreline elevation over distance. The graded route connects the two ends through the steep hump of the original shelf.">
         ${[bottom, top].map(h => `<path d="M44 ${y(h)}h360" stroke="#aac0b5"/>
           <text x="38" y="${y(h) + 4}" text-anchor="end">${h} m</text>`).join('')}
@@ -60,8 +60,8 @@ function climbProfile() {
         <polyline points="${line(graded)}" stroke="#984a23" stroke-width="2.5" stroke-dasharray="7 3" fill="none"/>
         ${[0,10,20,30].map(m => `<text x="${x(m)}" y="${height + 36}" text-anchor="middle">${m} m</text>`).join('')}
       </svg>
-      <figcaption>Height above the lake along the route. The solid line follows the original rock. The dashed line shows the experimental grade. Both axes use the same scale.</figcaption>
-    </figure>`
+      <p>Height above the lake along the route. The solid line follows the original rock. The dashed line shows the experimental grade. Both axes use the same scale.</p>
+    </div>`
 }
 
 function addNotes(host: HTMLElement, id: string) {
