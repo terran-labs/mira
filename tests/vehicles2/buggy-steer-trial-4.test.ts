@@ -33,7 +33,24 @@ describe('counter-steer follow trial (#4)', () => {
     expect(followTrial('release', { ...base, grip: 0.8 }).target).toBeCloseTo(8)
   })
 
-  it.each(['stock', 'mild', 'release'] as const)('%s: a hands-off 40 degree slide at 45 m/s on dry ground recovers upright', async mode => {
+  it('unwind is stock while the slide grows or holds, on any grip, and under the handbrake', () => {
+    for (const grip of [1, 0.35]) {
+      expect(followTrial('unwind', { ...base, grip })).toEqual({ target: 10, tau: 0.18 })                       // growing
+      expect(followTrial('unwind', { ...base, grip, lastTravel: 13 })).toEqual({ target: 10, tau: 0.18 })      // holding
+    }
+    expect(followTrial('unwind', { ...base, travel: 10, lastTravel: 10.2, target: 7, held: 9, handbrake: true })).toEqual({ target: 7, tau: 0.18 })
+  })
+
+  it('unwind leads only a closing slide, never past straight, and lets go faster only then', () => {
+    const closing = followTrial('unwind', { ...base, travel: 10, lastTravel: 10.2, target: 7, held: 9, grip: 0.35 })
+    expect(closing.target).toBeGreaterThan(0)
+    expect(closing.target).toBeLessThan(7)
+    expect(closing.target).toBeCloseTo(1 * (10 - 10 * 0.18 - 3))                         // no grip scaling
+    expect(closing.tau).toBeLessThan(base.tau)
+    expect(followTrial('unwind', { ...base, travel: 4, lastTravel: 6, target: 1 }).target).toBe(0)
+  })
+
+  it.each(['stock', 'mild', 'release', 'unwind'] as const)('%s: a hands-off 40 degree slide at 45 m/s on dry ground recovers upright', async mode => {
     resetParams()
     buggySteerTrial.mode = mode
     const r = await kick(45, 40, false)

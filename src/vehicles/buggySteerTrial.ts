@@ -23,10 +23,14 @@
  *   - Grip-aware: the target scales with the mean grip of the grounded wheels' surfaces
  *     (surfaceGrip.ts), between 0.6 and 1. On ice (0.35) it is 0.6 of stock; mixed contact is
  *     between.
+ * - `unwind`: timing only, no gain change. Stock target and smoothing while the slide grows or
+ *   holds, at full grip on every surface. Only while it closes does the target lead the travel by
+ *   one smoothing time (never past straight), and only then may it unwind three times faster.
+ *   Stock whenever the powered handbrake is held.
  * Driver authority (buggy.steerOverride), reverse, the powered handbrake and the air controls are
  * outside this and unchanged.
  */
-export type BuggySteerTrialMode = 'stock' | 'mild' | 'release'
+export type BuggySteerTrialMode = 'stock' | 'mild' | 'release' | 'unwind'
 
 /** The trial's mode. `stock` unless a test or comparison probe sets it. Not on the registry. */
 export const buggySteerTrial: { mode: BuggySteerTrialMode } = { mode: 'stock' }
@@ -49,6 +53,8 @@ export interface FollowTrialInput {
   /** The dead band and the most the assist may swing, degrees. */
   dead: number
   max: number
+  /** The powered handbrake is held: `unwind` leaves the stock response alone. */
+  handbrake?: boolean
 }
 
 export interface FollowTrialOut { target: number; tau: number }
@@ -61,6 +67,15 @@ export function followTrial(mode: BuggySteerTrialMode, i: FollowTrialInput, out:
   out.target = i.target; out.tau = i.tau
   if (mode === 'stock') return out
   if (mode === 'mild') { out.target = i.target * 0.9; return out }
+  if (mode === 'unwind') {
+    if (i.handbrake || !(i.follow > 0) || !(i.dt > 0) || !Number.isFinite(i.lastTravel)) return out
+    const abs = Math.abs(i.travel), rate = (abs - Math.abs(i.lastTravel)) / i.dt
+    if (!(rate < 0)) return out
+    const ahead = Math.max(0, abs + rate * i.tau)
+    out.target = i.follow * Math.min(i.max, Math.max(0, ahead - i.dead)) * Math.sign(i.travel)
+    if (i.tau > 0 && (Math.abs(out.target) < Math.abs(i.held) || out.target * i.held < 0)) out.tau = i.tau / UNWIND_SPEEDUP
+    return out
+  }
   // release
   const abs = Math.abs(i.travel), rate = i.dt > 0 && Number.isFinite(i.lastTravel) ? (abs - Math.abs(i.lastTravel)) / i.dt : 0
   let target = i.target

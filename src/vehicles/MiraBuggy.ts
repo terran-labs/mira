@@ -1343,7 +1343,7 @@ export class MiraBuggy extends Vehicle {
       if (trialMode !== 'stock') {
         FOLLOW_TRIAL_IN.target = target; FOLLOW_TRIAL_IN.travel = trialTravel; FOLLOW_TRIAL_IN.lastTravel = this.trialLastTravel
         FOLLOW_TRIAL_IN.dt = dt; FOLLOW_TRIAL_IN.tau = tau; FOLLOW_TRIAL_IN.held = this.followPast; FOLLOW_TRIAL_IN.grip = this.groundedGrip()
-        FOLLOW_TRIAL_IN.follow = trialFollow; FOLLOW_TRIAL_IN.dead = FOLLOW_DEAD; FOLLOW_TRIAL_IN.max = Math.min(FOLLOW_MAX, buggyFollowMax.value)
+        FOLLOW_TRIAL_IN.follow = trialFollow; FOLLOW_TRIAL_IN.handbrake = this.handbrake; FOLLOW_TRIAL_IN.dead = FOLLOW_DEAD; FOLLOW_TRIAL_IN.max = Math.min(FOLLOW_MAX, buggyFollowMax.value)
         const out = followTrial(trialMode, FOLLOW_TRIAL_IN, FOLLOW_TRIAL_OUT)
         target = out.target; tau = out.tau
       }
@@ -2518,6 +2518,7 @@ export class MiraBuggy extends Vehicle {
     this.bumpGroundHold = 0
     this.peakGroundShare = 0
     this.followPast = 0
+    this.trialLastTravel = 0
     this.landingSlide = 0
     this.wingTime = 0
     resetAirGyroState(this.airGyro)
