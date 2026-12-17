@@ -14,6 +14,7 @@ export const spaceBaseFinish = Fn(() => {
     // Broad weathering carries the visible variation from orbit. Hardware gets a
     // fainter patina so the same field does not turn the railings into concrete.
     const concrete = role.equal(SPACE_BASE_FINISH.concrete)
+    const asphalt = role.equal(SPACE_BASE_FINISH.asphalt)
     const shell = role.equal(SPACE_BASE_FINISH.shell)
     const trim = role.equal(SPACE_BASE_FINISH.trim)
     // Runoff weathers upright cladding in elongated patches. The same noise on
@@ -28,13 +29,13 @@ export const spaceBaseFinish = Fn(() => {
       finish.addAssign(vec2(mottling.mul(trim.select(0.055, 0.15)), mottling.mul(0.09)))
     })
 
-    If(concrete, () => {
-      // Small clusters of chips read from the chase camera. The pixel footprint
-      // filters them to the surrounding cement value in a distant orbit.
+    If(concrete.or(asphalt), () => {
+      // Pale aggregate stands out against dark binder. Fade the whole response
+      // with distance so a shrinking patch of road keeps its average brightness.
       const close = resolved(19)
       If(close.greaterThan(0), () => {
-        const chips = mx_noise_float(p.mul(19).add(43)).mul(close)
-        finish.addAssign(vec2(chips.mul(0.32), chips.mul(0.18)))
+        const chips = mx_noise_float(p.mul(19).add(43)).mul(close).toVar()
+        finish.addAssign(vec2(chips.mul(asphalt.select(0.56, 0.32)), chips.mul(asphalt.select(-0.14, 0.18))))
       })
     })
   })
