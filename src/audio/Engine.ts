@@ -6,7 +6,7 @@ import { OmegaVoice, type OmegaMotion } from './omegaVoice'
 
 export function repulsorHumGain(load = 0): number { return load * .27 * engineVolume.value }
 
-export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
+export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Fraction of reported wheels or track pods carrying the vehicle on dry ground. */ rollingContact?: number; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const INV_55 = 1 / 55
 const INV_600 = 1 / 600
@@ -96,6 +96,14 @@ const SCRUB: Record<string, { centre: number; body: number; grit: number; rate: 
   track: { centre: 650, body: 0.55, grit: 0.4, rate: 17, level: 0.9 },
 }
 const SCRUB_GENERAL = { centre: 750, body: 0.5, grit: 0.4, rate: 17, level: 0.9 }
+
+/** Light tyre or track texture in the dirt bed. Let the distinct scrub take over in a slide. */
+export function rollingDetail(m: MotionAudio): number {
+  if (m.airborne || m.grounded === false || m.zorbed || (m.submerged ?? 0) > 0) return 0
+  const speed = unit((Math.abs(m.speed) - 2) / 20)
+  const sliding = unit(((m.slide ?? 0) - SLIP_ALLOW) / 5)
+  return unit(m.rollingContact ?? 0) * speed * (1 - sliding) * (1 - .4 * unit((m.slip ?? 0) / 8))
+}
 /**
  * The tyre scrub for a motion: `level` 0..1 before the Tyre slip volume, the band `centre` in
  * Hz (never above 1.5 kHz), and the surface's body and grit. Silent until the lateral slip
@@ -465,13 +473,17 @@ export class Engine {
     const thrusterLevel = thruster * engineVolume.value * 0.24 * transmission
     this.setTarget(16, this.thrusterGain.gain, thrusterLevel, now, thruster > 0 ? .03 : .09)
     if (thruster > 0) this.setTarget(17, this.thrusterBand.frequency, 900 + thruster * 800, now, .05, 5e-4)
+    const rolling = rollingDetail(motion)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)
-    const dirtActive=ground>1e-4||this.paramVal[5]>1e-4
+    const dirtGain=ground*(1+.06*rolling)
+    const dirtActive=dirtGain>1e-4||this.paramVal[5]>1e-4
     const pulseAmp=ground*p.depth*motor + toneGain*p.airPulseDepth
     const pulseActive=pulseAmp>1e-4||this.paramVal[7]>1e-4
-    this.setTarget(5,this.dirt.gain,ground,now)
+    this.setTarget(5,this.dirt.gain,dirtGain,now)
     if(dirtActive){
-      this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)*INV_55)*400,now,.12,5e-4)
+      const centre = motion.kind === 'tank' ? 330 : 180 + unit(Math.abs(motion.speed) * INV_55) * 400
+      const surfaceCentre = (SCRUB[motion.surface ?? ''] ?? SCRUB_GENERAL).centre
+      this.setTarget(8,this.dirtFilter.frequency,centre+rolling*surfaceCentre*.12,now,.12,5e-4)
     }
     if(pulseActive){
       this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4)

@@ -22,6 +22,33 @@ const clamp01 = (v: number) => {
   return v >= 1 ? 1 : v
 }
 
+/** Keep the beat out of short throttle taps and retain it through a brief rolling coast. */
+export class Travel {
+  private seconds = 0
+  private coast = 0
+  private amount = 0
+
+  reset(): void {
+    this.seconds = this.coast = this.amount = 0
+  }
+
+  update(dt: number, speed: number, throttle: number, override?: number): number {
+    if (speed >= 7 && Math.abs(throttle) >= 0.12) {
+      this.coast = 1.5
+      this.seconds = Math.min(8, this.seconds + dt)
+    } else if (speed >= 4 && this.coast > 0) {
+      this.coast -= dt
+    } else {
+      this.seconds = 0
+    }
+    const rise = clamp01((this.seconds - 5) / 3)
+    const target = rise * rise * (3 - 2 * rise)
+    this.amount += (target - this.amount) * (1 - Math.exp(-dt / (target > this.amount ? 0.55 : 1.4)))
+    if (this.amount < 1e-5) this.amount = 0
+    return override === undefined ? this.amount : clamp01(override)
+  }
+}
+
 /**
  * The world's hour, 0..24, as the score hears it: the hour now on the day clock
  * (src/world/sky/dayCycle.ts), since sun.timeOfDay is only the clock's anchor.

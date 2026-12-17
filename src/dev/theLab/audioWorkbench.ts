@@ -9,12 +9,14 @@
  * first Play click to satisfy Safari and iPadOS autoplay rules.
  */
 import { params, worldSeed } from '../../../shared/params'
+import { underwaterAmbience as underwaterVolume } from '../../../shared/previewParams'
 import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import { PLANETS } from '../../world/planets'
 import { AtmosphericMix } from '../../audio/AtmosphericMix'
 import { airGain, atmoDensity } from '../../audio/atmoAcoustics'
 import { BiomeAmbience } from '../../audio/BiomeAmbience'
 import { synthCue } from '../../audio/Cues'
+import { cuesVolume, effectsVolume, masterVolume, musicMuted, musicVolume, muted, worldVolume } from '../../audio/params'
 import { noiseBuffer, unit } from '../../audio/Engine'
 import { LandmarkVoice } from '../../audio/landmarkVoice'
 import { UnderwaterAmbience } from '../../audio/UnderwaterAmbience'
@@ -38,6 +40,7 @@ import {
   scoreWeather,
   type ScoreInput,
 } from '../../audio/score/Score'
+import { worldThemeFor } from '../../audio/score/WorldThemes'
 import { LAYERS, applySubmerge, type Layer } from '../../audio/score/ScoreSynth'
 import {
   GAMEPLAY_STATES,
@@ -46,7 +49,6 @@ import {
   cleanSoundscapeTarget,
   cleanVariationIndex,
   gameplayStateById,
-  getSavedVariationIndex,
   getSoundscapeVariation,
   readSavedVariations,
   setSavedVariationIndex,
@@ -60,6 +62,7 @@ interface LabAudioState {
   target: SoundscapeTarget
   variation: VariationIndex
   gameplayState: GameplayStateId
+  travelOverride?: number
   seed: number
   speed: number
   throttle: number
@@ -80,7 +83,7 @@ interface LabAudioState {
   ground: number
   masterVolume: number
   warmth: number
-  shimmer: number
+  shimmer?: number
   ambienceLevel: number
   enableScore: boolean
   enableBiome: boolean
@@ -89,8 +92,9 @@ interface LabAudioState {
   enableBattleSfx: boolean
 }
 
-function warmthForProfile(p: SoundscapeProfile): number {
-  return unit(0.85 - (p.padQ - 0.75) * 0.35)
+function travelForPreset(id: GameplayStateId): number | undefined {
+  if (id === 'calm') return 0
+  if (id === 'cruise' || id === 'fast') return 1
 }
 
 function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile): ScoreInput {
@@ -110,6 +114,7 @@ function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile): Scor
     profile,
     hourOverride: state.hour,
     growthOverride: playing ? state.growth : 0,
+    travelOverride: playing ? state.travelOverride : undefined,
     warmthOverride: state.warmth,
     shimmerOverride: state.shimmer,
     relief: playing ? Object.values(GROUNDS)[Math.round(state.ground)] : undefined,
@@ -122,22 +127,32 @@ export async function mountAudio(
   signal: AbortSignal,
   portal: boolean,
 ): Promise<void> {
+  const auditionPicks = { ...readSavedVariations(), lobby: cleanVariationIndex(lobbyStyle.value) }
   const initialTarget = cleanSoundscapeTarget(q.get('world'))
   const initialVar: VariationIndex = q.has('variation')
     ? cleanVariationIndex(q.get('variation'))
-    : (initialTarget === 'lobby' ? cleanVariationIndex(lobbyStyle.value) : getSavedVariationIndex(initialTarget))
+    : auditionPicks[initialTarget] ?? cleanVariationIndex(biomeVariation.value)
+  auditionPicks[initialTarget] = initialVar
   const initialPreset = gameplayStateById(q.get('state'))
   const rawSeed = Number(q.get('seed'))
   const initialSeed = Number.isInteger(rawSeed) && rawSeed >= 1 && rawSeed <= 999998 ? rawSeed : (worldSeed.value || 1234)
   const initialProfile = getSoundscapeVariation(initialTarget, initialVar)
 
+  // Keep per-audition controls off the shared client registry. Score reads this
+  // object every update, including when it switches instrument or hall tiers.
+  const scoreSettings: Partial<Record<string, number | boolean>> = {}
+  const scoreDials = [scoreEnergy, scoreTempo, scoreReverb, lobbyPad, lobbyGlass, lobbyShimmer, lobbyHall, lobbyPluck]
+  for (const dial of scoreDials) scoreSettings[dial.def.id] = dial.value
+  const dialValue = (dial: (typeof scoreDials)[number]) => Number(scoreSettings[dial.def.id] ?? dial.value)
+
   const state: LabAudioState = {
     target: initialTarget,
     variation: initialVar,
     gameplayState: initialPreset.id,
+    travelOverride: travelForPreset(initialPreset.id),
     seed: initialSeed,
-    speed: initialPreset.speed,
-    throttle: initialPreset.throttle,
+    speed: initialPreset.id === 'calm' ? 0 : initialPreset.speed,
+    throttle: initialPreset.id === 'calm' ? 0 : initialPreset.throttle,
     airborne: initialPreset.airborne,
     clearance: initialPreset.clearance,
     altitude: initialPreset.altitude,
@@ -153,9 +168,8 @@ export async function mountAudio(
     growth: initialPreset.growth,
     autoBattle: initialPreset.autoBattle,
     ground: 1,
-    masterVolume: 0.72,
-    warmth: warmthForProfile(initialProfile),
-    shimmer: initialProfile.shimmerGain,
+    masterVolume: masterVolume.value,
+    warmth: 0.5,
     ambienceLevel: initialProfile.ambienceGain,
     enableScore: true,
     enableBiome: true,
@@ -181,6 +195,7 @@ export async function mountAudio(
           <button type="button" id="audio-prev-var" title="Previous variation">Prev</button>
           <button type="button" id="audio-next-var" title="Next variation">Next Variation</button>
         </div>
+        <button type="button" id="audio-save-pick">Save &amp; Apply Variation</button>
         <button type="button" id="audio-copy-picks">Copy Saved Picks</button>
       </div>
 
@@ -192,7 +207,7 @@ export async function mountAudio(
       <section class="audio-section" aria-labelledby="audio-var-heading">
         <div class="audio-section-head">
           <h3 id="audio-var-heading">Creative Variations</h3>
-          <small id="audio-var-note">Switch live to compare musical direction and texture</small>
+          <small id="audio-var-note" role="status"></small>
         </div>
         <div class="variation-grid" id="audio-variations" role="radiogroup" aria-labelledby="audio-var-heading"></div>
       </section>
@@ -339,7 +354,7 @@ export async function mountAudio(
       if (input.checked) applyGameplayPreset(preset.id)
     }, { signal })
     const text = document.createElement('span')
-    text.textContent = preset.label
+    text.textContent = preset.id === 'calm' ? 'Parked' : preset.id === 'cruise' ? 'Underway' : preset.label
     label.append(input, text)
     statesBox.append(label)
     stateRadios.set(preset.id, input)
@@ -407,6 +422,7 @@ export async function mountAudio(
   addDial(stateDialsBox, 'dial-speed', 'Speed (m/s)', 0, 60, 1, () => state.speed, v => {
     state.speed = v
     state.throttle = unit(v / 55)
+    state.travelOverride = v === 0 ? 0 : undefined
   }, v => `${Math.round(v)} m/s`)
   addDial(stateDialsBox, 'dial-altitude', 'Altitude (m)', -20, 600, 5, () => state.altitude, v => {
     state.altitude = v
@@ -452,37 +468,36 @@ export async function mountAudio(
   // Soundscape Mix dials
   addDial(mixDialsBox, 'dial-master', 'Master Volume', 0, 1, 0.01, () => state.masterVolume, v => {
     state.masterVolume = v
-    if (masterGain && ctx) masterGain.gain.setTargetAtTime(v, ctx.currentTime, 0.03)
   }, pctFmt)
-  addDial(mixDialsBox, 'dial-energy', 'Score Intensity', 0, 2, 0.02, () => scoreEnergy.value, v => {
-    params.set(scoreEnergy.def.id, v)
+  addDial(mixDialsBox, 'dial-energy', 'Score Intensity', 0, 2, 0.02, () => dialValue(scoreEnergy), v => {
+    scoreSettings[scoreEnergy.def.id] = v
   }, v => `${v.toFixed(2)}x`)
-  addDial(mixDialsBox, 'dial-tempo', 'Tempo Scale', 0.6, 1.4, 0.02, () => scoreTempo.value, v => {
-    params.set(scoreTempo.def.id, v)
+  addDial(mixDialsBox, 'dial-tempo', 'Tempo Scale', 0.6, 1.4, 0.02, () => dialValue(scoreTempo), v => {
+    scoreSettings[scoreTempo.def.id] = v
   }, v => `${v.toFixed(2)}x`)
-  addDial(mixDialsBox, 'dial-reverb', 'Hall Size', 0, 1.5, 0.02, () => scoreReverb.value, v => {
-    params.set(scoreReverb.def.id, v)
+  addDial(mixDialsBox, 'dial-reverb', 'Hall Size', 0, 1.5, 0.02, () => dialValue(scoreReverb), v => {
+    scoreSettings[scoreReverb.def.id] = v
   }, v => `${v.toFixed(2)}`)
   addDial(mixDialsBox, 'dial-warmth', 'Pad Warmth', 0, 1, 0.01, () => state.warmth, v => {
     state.warmth = v
   }, pctFmt)
-  addDial(mixDialsBox, 'dial-shimmer', 'Shimmer Glow', 0, 1, 0.01, () => state.shimmer, v => {
+  addDial(mixDialsBox, 'dial-shimmer', 'Shimmer Glow', 0, 1, 0.01, () => state.shimmer ?? currentProfile().shimmerGain, v => {
     state.shimmer = v
   }, pctFmt)
   addDial(mixDialsBox, 'dial-ambience', 'Biome Ambience', 0, 1.5, 0.02, () => state.ambienceLevel, v => {
     state.ambienceLevel = v
   }, pctFmt)
 
-  // Lobby fine tuning dials (syncs live with lobby parameters)
+  // Lobby fine tuning applies on top of each profile at the same scale as gameplay.
   const lobbyHeader = document.createElement('p')
   lobbyHeader.className = 'audio-sublegend'
   lobbyHeader.textContent = 'Lobby Fine Balance'
   lobbyDialsBox.append(lobbyHeader)
-  addDial(lobbyDialsBox, 'dial-l-pad', 'Pads & Drone', 0, 1.5, 0.02, () => lobbyPad.value, v => params.set(lobbyPad.def.id, v), v => v.toFixed(2))
-  addDial(lobbyDialsBox, 'dial-l-glass', 'Glass Chimes', 0, 2, 0.02, () => lobbyGlass.value, v => params.set(lobbyGlass.def.id, v), v => v.toFixed(2))
-  addDial(lobbyDialsBox, 'dial-l-shim', 'Lobby Shimmer', 0, 1, 0.01, () => lobbyShimmer.value, v => params.set(lobbyShimmer.def.id, v), v => v.toFixed(2))
-  addDial(lobbyDialsBox, 'dial-l-hall', 'Lobby Hall Send', 0.5, 2, 0.02, () => lobbyHall.value, v => params.set(lobbyHall.def.id, v), v => v.toFixed(2))
-  addDial(lobbyDialsBox, 'dial-l-pluck', 'Harp / Plucked Note', 0, 1, 0.01, () => lobbyPluck.value, v => params.set(lobbyPluck.def.id, v), v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-pad', 'Pads & Drone', 0, 1.5, 0.02, () => dialValue(lobbyPad), v => { scoreSettings[lobbyPad.def.id] = v }, v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-glass', 'Glass Chimes', 0, 2, 0.02, () => dialValue(lobbyGlass), v => { scoreSettings[lobbyGlass.def.id] = v }, v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-shim', 'Lobby Shimmer', 0, 1, 0.01, () => dialValue(lobbyShimmer), v => { scoreSettings[lobbyShimmer.def.id] = v }, v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-hall', 'Lobby Hall Send', 0.5, 2, 0.02, () => dialValue(lobbyHall), v => { scoreSettings[lobbyHall.def.id] = v }, v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-pluck', 'Harp / Plucked Note', 0, 1, 0.01, () => dialValue(lobbyPluck), v => { scoreSettings[lobbyPluck.def.id] = v }, v => v.toFixed(2))
 
   // Layer & engine options
   const layerChecks = new Map<Layer, HTMLInputElement>()
@@ -505,24 +520,17 @@ export async function mountAudio(
     cb.addEventListener('change', () => { state[key] = cb.checked }, { signal })
   }
 
-  const liteCb = find<HTMLInputElement>('audio-lite')
-  const fdnCb = find<HTMLInputElement>('audio-fdn')
-  const tagsCb = find<HTMLInputElement>('audio-tags')
-  const weatherCb = find<HTMLInputElement>('audio-weather')
-  liteCb.checked = scoreLite.value
-  fdnCb.checked = scoreNetworkHall.value
-  tagsCb.checked = scoreTagNotes.value
-  weatherCb.checked = scoreWeather.value
-  liteCb.addEventListener('change', () => {
-    params.set(scoreLite.def.id, liteCb.checked)
-    for (const cb of layerChecks.values()) cb.checked = true
-  }, { signal })
-  fdnCb.addEventListener('change', () => {
-    params.set(scoreNetworkHall.def.id, fdnCb.checked)
-    for (const cb of layerChecks.values()) cb.checked = true
-  }, { signal })
-  tagsCb.addEventListener('change', () => params.set(scoreTagNotes.def.id, tagsCb.checked), { signal })
-  weatherCb.addEventListener('change', () => params.set(scoreWeather.def.id, weatherCb.checked), { signal })
+  for (const [id, param] of [
+    ['audio-lite', scoreLite], ['audio-fdn', scoreNetworkHall],
+    ['audio-tags', scoreTagNotes], ['audio-weather', scoreWeather],
+  ] as const) {
+    const checkbox = find<HTMLInputElement>(id)
+    checkbox.checked = param.value
+    scoreSettings[param.def.id] = param.value
+    checkbox.addEventListener('change', () => {
+      scoreSettings[param.def.id] = checkbox.checked
+    }, { signal })
+  }
   seedInput.addEventListener('change', () => {
     state.seed = Math.max(1, Math.min(999998, Math.round(seedInput.valueAsNumber) || 1))
     seedInput.value = String(state.seed)
@@ -545,6 +553,15 @@ export async function mountAudio(
   let landmarkVoice: LandmarkVoice | undefined
   let atmoMix: AtmosphericMix | undefined
   let isPlaying = false
+  let resuming = false
+  let lastDepth = NaN
+  const gainTargets = new WeakMap<GainNode, number>()
+
+  function setGainTarget(node: GainNode | undefined, target: number, now: number, seconds: number): void {
+    if (!node || gainTargets.get(node) === target) return
+    gainTargets.set(node, target)
+    node.gain.setTargetAtTime(target, now, seconds)
+  }
   let nextAutoShot = 0
   let startedAt = 0
 
@@ -565,18 +582,18 @@ export async function mountAudio(
     analyser = ctx.createAnalyser()
     analyser.fftSize = 2048
     masterGain = ctx.createGain()
-    masterGain.gain.value = state.masterVolume
+    masterGain.gain.value = muted.value ? 0 : state.masterVolume
 
     submergeFilter = ctx.createBiquadFilter()
     submergeFilter.type = 'lowpass'
     submergeFilter.frequency.value = 20000
 
     musicGain = ctx.createGain()
-    musicGain.gain.value = 1
+    musicGain.gain.value = 0
     cueBus = ctx.createGain()
-    cueBus.gain.value = 0.72
+    cueBus.gain.value = effectsVolume.value
     worldBus = ctx.createGain()
-    worldBus.gain.value = 0.85
+    worldBus.gain.value = worldVolume.value
 
     atmoMix = new AtmosphericMix(ctx, submergeFilter)
     musicGain.connect(submergeFilter)
@@ -585,11 +602,11 @@ export async function mountAudio(
     submergeFilter.connect(masterGain).connect(limiter).connect(analyser).connect(ctx.destination)
 
     noiseBuf = noiseBuffer(ctx)
-    score = new Score(ctx, musicGain, state.seed)
+    score = new Score(ctx, musicGain, state.seed, scoreSettings)
     for (const [layer, cb] of layerChecks) score.synth.trim[layer] = cb.checked ? 1 : 0
     biomeAmbience = new BiomeAmbience(ctx, worldBus, noiseBuf)
     underwaterAmbience = new UnderwaterAmbience(ctx, masterGain, noiseBuf, state.seed)
-    landmarkVoice = new LandmarkVoice(ctx, worldBus)
+    landmarkVoice = new LandmarkVoice(ctx, submergeFilter)
     startedAt = performance.now()
     Object.assign(window, { audioLab: { score, context: ctx, biomeAmbience, underwaterAmbience, landmarkVoice, state } })
   }
@@ -650,11 +667,12 @@ export async function mountAudio(
     find('audio-eyebrow').textContent = state.target === 'lobby'
       ? 'Lobby Soundscape · Solar Lab'
       : `${targetTitle()} Biome · Soundscape Lab`
-    find('audio-title').textContent = `${profile.index + 1}. ${profile.name}`
+    const theme = worldThemeFor(profile)
+    find('audio-title').textContent = theme?.title ?? `${profile.index + 1}. ${profile.name}`
     find('audio-desc').textContent = profile.description
     find('audio-mode-badge').textContent = state.target === 'lobby'
       ? `${profile.calmMode} · ${profile.tempoRange[0]} BPM`
-      : `${profile.calmMode} / ${profile.altitudeMode} / ${profile.combatMode}`
+      : theme ? `${theme.restBpm} BPM parked · ${theme.cruiseBpm} BPM underway` : `${profile.calmMode} / ${profile.altitudeMode} / ${profile.combatMode}`
 
     const inLobby = state.target === 'lobby'
     lobbyPickBtn.setAttribute('aria-pressed', String(inLobby))
@@ -667,35 +685,30 @@ export async function mountAudio(
     lobbyDialsBox.hidden = !inLobby
     stateHint.textContent = inLobby
       ? 'Lobby stays serene at rest. Pick any planet above to audition flight, battle, water, and lava.'
-      : `Testing live ${targetTitle()} states (${gameplayStateById(state.gameplayState).label})`
+      : 'Parked plays the resting theme. Underway previews the rhythm after sustained travel.'
 
     for (const [id, radio] of stateRadios) radio.checked = id === state.gameplayState
+    syncSaveStatus()
     renderVariations()
     refreshDials()
     saveUrl()
   }
 
+  function syncSaveStatus(): void {
+    const saved = readSavedVariations()[state.target]
+    const applied = saved === state.variation && (state.target !== 'lobby' || lobbyStyle.value === state.variation)
+    find('audio-var-note').textContent = applied ? 'Saved variation' : 'Temporary audition'
+  }
+
   function applyVariationMix(p: SoundscapeProfile): void {
-    state.warmth = warmthForProfile(p)
-    state.shimmer = p.shimmerGain
+    state.warmth = 0.5
+    state.shimmer = undefined
     state.ambienceLevel = p.ambienceGain
-    if (state.target === 'lobby') {
-      params.set(lobbyStyle.def.id, p.index)
-      params.set(scoreReverb.def.id, Math.max(0.45, Math.min(1.4, p.hallDecayScale)))
-      params.set(lobbyShimmer.def.id, p.shimmerGain)
-      params.set(lobbyGlass.def.id, p.glassGain)
-      params.set(lobbyHall.def.id, p.hallSend)
-      params.set(lobbyPluck.def.id, p.lobbyPulse ? p.pluckGain : 0)
-    } else {
-      params.set(biomeVariation.def.id, p.index)
-    }
   }
 
   function selectTarget(next: SoundscapeTarget): void {
     state.target = next
-    state.variation = next === 'lobby'
-      ? cleanVariationIndex(lobbyStyle.value)
-      : getSavedVariationIndex(next)
+    state.variation = auditionPicks[next] ?? cleanVariationIndex(biomeVariation.value)
     const p = currentProfile()
     applyVariationMix(p)
     if (score && state.heat > 0) score.mood.heat = state.heat
@@ -704,7 +717,7 @@ export async function mountAudio(
 
   function selectVariation(idx: VariationIndex): void {
     state.variation = idx
-    setSavedVariationIndex(state.target, idx)
+    auditionPicks[state.target] = idx
     const p = currentProfile()
     applyVariationMix(p)
     syncUI()
@@ -713,8 +726,9 @@ export async function mountAudio(
   function applyGameplayPreset(id: GameplayStateId): void {
     const preset = gameplayStateById(id)
     state.gameplayState = preset.id
-    state.speed = preset.speed
-    state.throttle = preset.throttle
+    state.speed = id === 'calm' ? 0 : preset.speed
+    state.throttle = id === 'calm' ? 0 : preset.throttle
+    state.travelOverride = travelForPreset(id)
     state.airborne = preset.airborne
     state.clearance = preset.clearance
     state.altitude = preset.altitude
@@ -737,14 +751,21 @@ export async function mountAudio(
   }
 
   async function togglePlay(): Promise<void> {
-    ensureAudio()
-    await ctx!.resume()
+    if (resuming || signal.aborted) return
+    if (!isPlaying) {
+      ensureAudio()
+      resuming = true
+      try {
+        await ctx!.resume()
+      } finally { resuming = false }
+      if (signal.aborted) return
+    }
     isPlaying = !isPlaying
     if (isPlaying) {
       if (state.target === 'lobby') score!.cue('still')
       nextAutoShot = ctx!.currentTime + 0.4
     }
-    score!.setActive(isPlaying && state.enableScore, 0.8)
+    score!.setActive(isPlaying && state.enableScore && !musicMuted.value && !muted.value, 0.8)
     playBtn.textContent = isPlaying ? 'Pause Soundscape' : 'Play Soundscape'
     playBtn.setAttribute('aria-pressed', String(isPlaying))
     notifyPortalAudio(isPlaying)
@@ -776,7 +797,9 @@ export async function mountAudio(
   }, { signal })
   find('trig-splash').addEventListener('click', async () => {
     if (!isPlaying) await togglePlay()
-    if (ctx && cueBus && noiseBuf) synthCue(ctx, cueBus, 'splash', noiseBuf)
+    if (ctx && submergeFilter && noiseBuf && state.enableBattleSfx && cuesVolume.value > 0) {
+      synthCue(ctx, submergeFilter, 'splash', noiseBuf, undefined, { level: cuesVolume.value })
+    }
   }, { signal })
   find('trig-reseed').addEventListener('click', () => {
     state.seed = 1 + Math.floor(Math.random() * 999998)
@@ -785,11 +808,19 @@ export async function mountAudio(
     saveUrl()
   }, { signal })
 
+  const savePickButton = find<HTMLButtonElement>('audio-save-pick')
+  savePickButton.addEventListener('click', () => {
+    setSavedVariationIndex(state.target, state.variation)
+    if (state.target === 'lobby') params.set(lobbyStyle.def.id, state.variation)
+    if (readSavedVariations()[state.target] === state.variation) syncSaveStatus()
+    else find('audio-var-note').textContent = 'Could not save variation'
+  }, { signal })
+
   find('audio-copy-picks').addEventListener('click', async () => {
     const saved = readSavedVariations()
     const lines = ['## Mira Audio Soundscape Picks', '']
     for (const target of SOUNDSCAPE_TARGETS) {
-      const idx = saved[target] ?? (target === state.target ? state.variation : 0)
+      const idx = saved[target] ?? cleanVariationIndex(target === 'lobby' ? lobbyStyle.value : biomeVariation.value)
       const prof = getSoundscapeVariation(target, idx)
       const label = target === 'lobby' ? 'Galaxy Lobby' : (PLANETS.find(p => p.id === target)?.label ?? target)
       lines.push(`- **${label}**: Variation ${prof.index + 1} (${prof.name})`)
@@ -798,7 +829,7 @@ export async function mountAudio(
     let ok = false
     try { await navigator.clipboard.writeText(text); ok = true } catch { /* clipboard optional */ }
     const copyBtn = find<HTMLButtonElement>('audio-copy-picks')
-    copyBtn.textContent = ok ? 'Copied Picks!' : 'Saved to Browser'
+    copyBtn.textContent = ok ? 'Copied Picks!' : 'Clipboard unavailable'
     setTimeout(() => { copyBtn.textContent = 'Copy Saved Picks' }, 2000)
   }, { signal })
 
@@ -829,13 +860,21 @@ export async function mountAudio(
       const playingWorld = state.target !== 'lobby'
       const profile = currentProfile()
 
-      if (musicGain) musicGain.gain.setTargetAtTime(isPlaying && state.enableScore ? 1 : 0, now, 0.08)
-      if (state.enableScore !== score.playing && isPlaying) score.setActive(state.enableScore, 0.25)
+      const scoreAudible = isPlaying && state.enableScore && !musicMuted.value && !muted.value
+      setGainTarget(masterGain, muted.value ? 0 : state.masterVolume, now, 0.03)
+      setGainTarget(musicGain, scoreAudible ? musicVolume.value * (playingWorld ? 1 : 2.5) : 0, now, 0.08)
+      setGainTarget(cueBus, effectsVolume.value, now, 0.03)
+      setGainTarget(worldBus, worldVolume.value, now, 0.03)
+      if (scoreAudible !== score.playing) score.setActive(scoreAudible, 0.25)
 
       score.setMatch(playingWorld ? { holding: state.holding, contested: state.contested, progress: state.progress } : null)
       const scoreInput = buildScoreInput(state, profile)
       score.update(scoreInput, now)
-      applySubmerge(submergeFilter, playingWorld ? score.mood.depth : 0, now)
+      const depth = playingWorld ? score.mood.depth : 0
+      if (!(Math.abs(depth - lastDepth) <= 1e-4)) {
+        applySubmerge(submergeFilter, depth, now)
+        lastDepth = depth
+      }
 
       const surfAir = state.target === 'moon' ? 0 : state.target === 'ares' ? 0.32 : state.target === 'swamp' ? 1.65 : 1
       const density = playingWorld ? atmoDensity(Math.max(0, state.altitude), surfAir) : 1
@@ -854,7 +893,7 @@ export async function mountAudio(
       underwaterAmbience?.update(
         isPlaying && playingWorld && state.enableUnderwater ? state.submerged : 0,
         Math.max(0.5, 14 - state.submerged * 0.4),
-        isPlaying && playingWorld && state.enableUnderwater ? state.masterVolume : 0,
+        isPlaying && playingWorld && state.enableUnderwater ? underwaterVolume.value * worldVolume.value : 0,
       )
 
       const biomeIdx = playingWorld ? Math.max(0, RECIPE_IDS.indexOf(state.target as RecipeId)) : 0
@@ -864,7 +903,7 @@ export async function mountAudio(
       lmState.z = -state.landmarkDist
       lmState.swell = state.landmarkDist < 80 ? 0.85 : 0.2
       lmState.clock = elapsed
-      landmarkVoice?.update(lmState, lisPos, lisRot, lmState.active, now, state.ambienceLevel, airGain(density))
+      landmarkVoice?.update(lmState, lisPos, lisRot, lmState.active, now, worldVolume.value, airGain(density))
 
       if (isPlaying && playingWorld && state.autoBattle && now >= nextAutoShot) {
         fireBeam(Math.floor(elapsed * 2) % 4 === 3)
@@ -875,7 +914,7 @@ export async function mountAudio(
       const pct = (v: number) => `${Math.round(v * 100)}%`.padStart(4)
       readout.textContent = [
         `${isPlaying ? 'PLAYING' : 'PAUSED'}  mode ${score.mode.padEnd(10)}  section ${score.role.padEnd(9)}  ${Math.round(score.tempo)} bpm`,
-        `intensity ${pct(m.intensity)}   heat ${pct(m.heat)}   lift ${pct(m.lift)}   darkness ${pct(m.darkness)}   submerged ${pct(m.depth)}`,
+        `travel ${pct(m.travel ?? 0)}   intensity ${pct(m.intensity)}   heat ${pct(m.heat)}   lift ${pct(m.lift)}   darkness ${pct(m.darkness)}   submerged ${pct(m.depth)}`,
       ].join('\n')
 
       analyser.getByteFrequencyData(bins)

@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import { RECIPE_IDS } from '../../shared/recipes'
+import { Composer, STEPS_PER_CHORD, STEPS_PER_SECTION, type Mood } from '../../src/audio/score/Composer'
+import { SOUNDSCAPE_CATALOG, type SoundscapeProfile } from '../../src/audio/score/soundscapes'
+import { worldThemeFor } from '../../src/audio/score/WorldThemes'
+
+const calm: Mood = { intensity: .06, lift: 0, darkness: .1, triumph: 0, travel: 0 }
+const cruise: Mood = { ...calm, travel: 1 }
+
+function still(profile: SoundscapeProfile | null, seed = 1234): Composer {
+  const score = new Composer(seed)
+  score.allow = role => role === 'still'
+  score.setProfile(profile)
+  score.cue('still')
+  return score
+}
+
+function render(score: Composer, mood: Mood, steps = STEPS_PER_SECTION) {
+  return Array.from({ length: steps }, () => score.step(mood))
+}
+
+describe('world composition', () => {
+  it('opens each world with a recognizable phrase at rest in all four profiles', () => {
+    const openings = new Set<string>()
+    for (const recipe of RECIPE_IDS) {
+      const profiles = SOUNDSCAPE_CATALOG[recipe]
+      const theme = worldThemeFor(profiles[0])
+      expect(theme, recipe).not.toBeNull()
+      for (const profile of profiles) {
+        expect(worldThemeFor(profile)).toBe(theme)
+        const opening = render(still(profile), calm, STEPS_PER_CHORD)
+        expect(opening[0].pluck).toBeDefined()
+        expect(opening[0].arp).toBeDefined()
+        const notes = opening.flatMap(step => step.pluck ? [[step.index, step.pluck.midi]] : [])
+        expect(notes.length, profile.name).toBeGreaterThan(1)
+        if (profile.index === 0) {
+          openings.add(JSON.stringify(notes.map(([step, pitch]) => [step, pitch - notes[0][1]])))
+        }
+      }
+    }
+    expect(openings.size).toBe(RECIPE_IDS.length)
+  })
+
+  it('adds a world rhythm from travel in the still role and lets it subside on return to rest', () => {
+    for (const recipe of RECIPE_IDS) {
+      const profile = SOUNDSCAPE_CATALOG[recipe][0]
+      const score = still(profile)
+      const opening = render(score, calm)
+      const moving = render(score, cruise)
+      const resting = render(score, calm)
+      for (const take of [opening, resting]) {
+        expect(take.some(step => step.kick || step.snare || step.hat || step.openHat || step.bass), recipe).toBe(false)
+      }
+      expect(moving.some(step => step.kick), recipe).toBe(true)
+      expect(moving.some(step => step.snare), recipe).toBe(true)
+      expect(moving.some(step => step.bass), recipe).toBe(true)
+      expect(moving.some(step => step.riser), recipe).toBe(false)
+      expect(score.role).toBe('still')
+    }
+  })
+
+  it('varies still sections without losing the opening or its deterministic seed', () => {
+    const profile = SOUNDSCAPE_CATALOG.alpine[0]
+    const steps = render(still(profile), cruise, STEPS_PER_SECTION * 4)
+    expect(render(still(profile), cruise, steps.length)).toEqual(steps)
+    const otherTonics = new Set([41, 114, 249, 714].map(seed => render(still(profile, seed), cruise, 1)[0].chord?.tonic))
+    expect(otherTonics.size).toBeGreaterThan(1)
+    const sectionAt = (n: number) => steps.slice(n * STEPS_PER_SECTION, (n + 1) * STEPS_PER_SECTION)
+    expect(sectionAt(0)[0].pluck?.midi).toBe(sectionAt(1)[0].pluck?.midi)
+    expect(sectionAt(0).flatMap(step => step.chord?.degree ?? [])).not.toEqual(
+      sectionAt(1).flatMap(step => step.chord?.degree ?? []),
+    )
+  })
+
+  it('continues through the musical arc at rest without bringing in regular percussion', () => {
+    const score = new Composer(1234)
+    score.setProfile(SOUNDSCAPE_CATALOG.moon[0])
+    score.cue('still')
+    const sections = Array.from({ length: 5 }, () => {
+      const first = score.step(calm)
+      return { role: score.role, steps: [first, ...render(score, calm, STEPS_PER_SECTION - 1)] }
+    })
+    expect(sections.map(section => section.role)).toEqual(['still', 'build', 'climb', 'release', 'afterglow'])
+    const [, build, climb, release] = sections
+    expect(build.steps.some(step => step.strings)).toBe(true)
+    expect(climb.steps.some(step => step.breath)).toBe(true)
+    expect(release.steps.some(step => step.brass)).toBe(true)
+    expect(sections.every(section => section.steps.every(step => !step.kick && !step.snare && !step.hat && !step.openHat))).toBe(true)
+  })
+
+  it('keeps existing lobby arrangements and the non-biome fallback independent of travel', () => {
+    for (const profile of [null, ...SOUNDSCAPE_CATALOG.lobby]) {
+      expect(worldThemeFor(profile)).toBeNull()
+      expect(render(still(profile), cruise)).toEqual(render(still(profile), calm))
+    }
+  })
+})

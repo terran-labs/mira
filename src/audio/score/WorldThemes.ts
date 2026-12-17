@@ -1,0 +1,148 @@
+import { SOUNDSCAPE_CATALOG, type SoundscapeProfile, type SoundscapeTarget } from './soundscapes'
+
+/** Sixteenth-note offset, scale degree above the tonic (motif) or current root (bass), and gate. */
+export type ThemeHit = readonly [step: number, degree: number, gate: number]
+
+export interface WorldTheme {
+  readonly title: string
+  readonly restBpm: number
+  readonly cruiseBpm: number
+  /** Two four-chord routes through the same harmonic vocabulary. */
+  readonly harmony: readonly [readonly number[], readonly number[]]
+  /** Call, answer, and closing phrase. One phrase spans two bars. */
+  readonly phrases: readonly [readonly ThemeHit[], readonly ThemeHit[], readonly ThemeHit[]]
+  readonly register: number
+  readonly bass: readonly ThemeHit[]
+  readonly kick: readonly number[]
+  readonly snare: readonly number[]
+  readonly hats: readonly number[]
+  readonly weight: number
+}
+
+const THEMES = {
+  volcanic: {
+    title: 'Under the Caldera', restBpm: 64, cruiseBpm: 102,
+    harmony: [[0, 1, 5, 0], [0, 3, 1, 4]],
+    phrases: [
+      [[0, 0, 7], [7, 1, 3], [12, 4, 7], [23, 3, 4]],
+      [[2, 5, 7], [12, 4, 4], [19, 1, 7]],
+      [[0, 3, 6], [10, 1, 5], [18, 0, 11]],
+    ],
+    register: 56, bass: [[0, 0, 4], [6, 0, 3], [10, 7, 2], [14, 4, 2]],
+    kick: [0, 6, 11], snare: [8], hats: [3, 7, 13], weight: .92,
+  },
+  desert: {
+    title: 'Dunes at Meridian', restBpm: 68, cruiseBpm: 100,
+    harmony: [[0, 3, 6, 4], [0, 5, 3, 4]],
+    phrases: [
+      [[0, 0, 5], [5, 2, 3], [8, 5, 7], [21, 4, 4], [28, 2, 3]],
+      [[1, 4, 7], [11, 6, 4], [16, 5, 5], [25, 3, 4]],
+      [[0, 2, 5], [9, 1, 4], [16, 0, 12]],
+    ],
+    register: 62, bass: [[0, 0, 5], [7, 4, 2], [10, 0, 3], [14, 2, 2]],
+    kick: [0, 7, 12], snare: [6, 14], hats: [3, 10], weight: .72,
+  },
+  alpine: {
+    // High Pass: D–A–E and the answer at beat six, transposed into the world's mode.
+    // The road ostinato's 0/.77/1.54/2/2.77/3.48 beats sit at 0/3/6/8/11/14 here.
+    title: 'High Pass', restBpm: 78, cruiseBpm: 110,
+    harmony: [[0, 5, 2, 6], [0, 5, 3, 6]],
+    phrases: [
+      [[0, 0, 5], [6, 4, 5], [12, 1, 8], [24, 2, 3], [28, -1, 3]],
+      [[2, 4, 5], [8, 6, 5], [14, 3, 7], [24, 1, 7]],
+      [[0, 7, 6], [8, 6, 5], [14, 4, 5], [21, 1, 4], [26, 0, 6]],
+    ],
+    register: 60, bass: [[0, 0, 2], [3, 0, 2], [6, 7, 1], [8, 0, 2], [11, 4, 2], [14, 7, 1]],
+    kick: [0, 6, 10], snare: [4, 12], hats: [2, 7, 11, 15], weight: .92,
+  },
+  archipelago: {
+    // Glass Cavern's three-note question, answered in a lilting rhythm instead of a close echo.
+    title: 'Tidal Lanterns', restBpm: 65, cruiseBpm: 94,
+    harmony: [[0, 5, 3, 4], [0, 3, 1, 4]],
+    phrases: [
+      [[0, 0, 5], [5, 4, 4], [10, 1, 6], [19, 5, 5], [26, 3, 5]],
+      [[2, 7, 6], [9, 5, 4], [16, 3, 5], [23, 2, 7]],
+      [[0, 4, 5], [7, 2, 5], [14, 1, 5], [20, 0, 10]],
+    ],
+    register: 65, bass: [[0, 0, 6], [8, 4, 3], [13, 2, 2]],
+    kick: [0, 10], snare: [12], hats: [5, 13], weight: .58,
+  },
+  ice: {
+    title: 'The Blue Meridian', restBpm: 58, cruiseBpm: 86,
+    harmony: [[0, 1, 5, 4], [0, 6, 3, 1]],
+    phrases: [
+      [[0, 7, 7], [8, 3, 5], [16, 4, 7], [25, 0, 6]],
+      [[1, 6, 7], [10, 7, 8], [23, 2, 7]],
+      [[0, 3, 7], [12, 1, 6], [21, 0, 10]],
+    ],
+    register: 68, bass: [[0, 0, 7], [9, 4, 4], [14, 7, 2]],
+    kick: [0, 9], snare: [8], hats: [7, 14], weight: .54,
+  },
+  obsidian: {
+    // Glass Cavern: D–A–E, then lower replies tucked behind each of the three notes.
+    title: 'Glass Cavern', restBpm: 64, cruiseBpm: 91,
+    harmony: [[0, 5, 0, 4], [0, 1, 5, 0]],
+    phrases: [
+      [[0, 0, 5], [4, 4, 5], [8, 1, 8], [20, -3, 6]],
+      [[0, 4, 5], [5, 2, 6], [12, 1, 7], [24, -2, 7]],
+      [[0, 0, 5], [4, 4, 5], [8, 1, 7], [17, 0, 12]],
+    ],
+    register: 67, bass: [[0, 0, 8], [10, 4, 4], [15, 7, 1]],
+    kick: [0, 10], snare: [8], hats: [5, 13], weight: .48,
+  },
+  badlands: {
+    title: 'Red Mesa', restBpm: 70, cruiseBpm: 106,
+    harmony: [[0, 4, 3, 6], [0, 2, 5, 4]],
+    phrases: [
+      [[0, 0, 4], [4, -1, 3], [7, 2, 4], [12, 4, 7], [25, 6, 4]],
+      [[0, 5, 7], [9, 3, 4], [14, 2, 4], [20, 4, 7]],
+      [[0, 6, 5], [8, 4, 4], [13, 2, 4], [20, 0, 11]],
+    ],
+    register: 57, bass: [[0, 0, 3], [4, 7, 2], [7, 0, 3], [12, 4, 3]],
+    kick: [0, 5, 11], snare: [8, 15], hats: [3, 7, 10, 14], weight: .9,
+  },
+  moon: {
+    // After Orbit: D–A–E roughly 1.4 beats apart. The lower line answers only after the rest.
+    title: 'After Orbit', restBpm: 58, cruiseBpm: 75,
+    harmony: [[0, 5, 2, 6], [0, 1, 5, 4]],
+    phrases: [
+      [[0, 0, 7], [6, 4, 7], [12, 1, 11]],
+      [[3, 2, 7], [9, 6, 7], [15, 3, 13]],
+      [[0, 4, 8], [11, 1, 8], [22, 0, 10]],
+    ],
+    register: 60, bass: [[0, 0, 10], [12, 4, 4]],
+    kick: [0, 12], snare: [10], hats: [7, 14], weight: .38,
+  },
+  swamp: {
+    title: 'Lights in the Mire', restBpm: 62, cruiseBpm: 88,
+    harmony: [[0, 5, 1, 4], [0, 2, 3, 5]],
+    phrases: [
+      [[0, 0, 7], [9, 3, 5], [15, 2, 5], [24, 5, 7]],
+      [[3, 4, 6], [11, 1, 5], [18, 6, 9]],
+      [[0, 5, 7], [10, 3, 4], [16, 1, 6], [25, 0, 6]],
+    ],
+    register: 55, bass: [[0, 0, 5], [7, 2, 3], [12, 4, 3]],
+    kick: [0, 7, 13], snare: [10], hats: [4, 12], weight: .62,
+  },
+  ares: {
+    title: 'The Last Relay', restBpm: 60, cruiseBpm: 97,
+    harmony: [[0, 6, 3, 4], [0, 4, 5, 1]],
+    phrases: [
+      [[0, 4, 5], [5, 0, 5], [11, 6, 5], [19, 5, 7], [28, 3, 3]],
+      [[0, 7, 8], [12, 4, 5], [20, 6, 5], [27, 5, 4]],
+      [[0, 4, 6], [9, 3, 5], [17, 1, 5], [24, 0, 8]],
+    ],
+    register: 62, bass: [[0, 0, 5], [5, 4, 3], [10, 0, 3], [14, 7, 2]],
+    kick: [0, 5, 12], snare: [8, 14], hats: [3, 9, 15], weight: .73,
+  },
+} as const satisfies Record<Exclude<SoundscapeTarget, 'lobby'>, WorldTheme>
+
+const themeByProfile = new Map<string, WorldTheme>()
+for (const target of Object.keys(THEMES) as (keyof typeof THEMES)[]) {
+  for (const profile of SOUNDSCAPE_CATALOG[target]) themeByProfile.set(profile.id, THEMES[target])
+}
+
+/** The four soundscape profiles of a world share its composition and keep their own arrangements. */
+export function worldThemeFor(profile: SoundscapeProfile | null): WorldTheme | null {
+  return profile ? themeByProfile.get(profile.id) ?? null : null
+}
