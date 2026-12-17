@@ -241,8 +241,10 @@ function touchingGuard(world: RAPIER.World, shapes: readonly RAPIER.Collider[], 
   let touching = false
   for (const shape of shapes) {
     world.contactPair(shape, guard, manifold => {
-      for (let i = 0; i < manifold.numSolverContacts(); i++) {
-        if (manifold.solverContactDist(i) <= 0.002) touching = true
+      // As in MiraBuggy.selfRight, the solver count can be zero for a trimesh.
+      // Keep the distance gate so predicted contacts alone cannot pass.
+      for (let i = 0; i < manifold.numContacts(); i++) {
+        if (manifold.contactDist(i) <= 0.002) touching = true
       }
     })
   }
