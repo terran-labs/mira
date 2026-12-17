@@ -9,7 +9,8 @@
 import * as T from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
+import './spaceBasePlanets.css'
+import type { RecipeId } from '../../../shared/recipes'
 import { worldGravity } from '../../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, createWorld, groups, initPhysics, RAPIER } from '../../core/physics'
 import { clipCameraAgainstWorld } from '../../core/ChaseCamera'
@@ -19,7 +20,7 @@ import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { createVehicle } from '../../vehicles'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
-import { PLANETS } from '../../world/planets'
+import { basePlanets, otherBaseWorlds, featuredBase, nextBasePlanet } from './spaceBasePlanets'
 import { paletteFor } from '../../world/terrain/palettes'
 import { heightfieldDesc } from '../../world/terrain/collider'
 import { createTerrainMaterial } from '../../world/terrain/material'
@@ -47,7 +48,7 @@ import {
   buildSpaceBaseGeometry,
   type SpaceBaseLod,
 } from '../../world/architecture/meshBuilder'
-import { waitForLabRelease } from './lifetime'
+import { disposeLabDocument, waitForLabRelease } from './lifetime'
 import { createSpaceBasesLighting } from './spaceBasesLighting'
 import { applyStudyEntry, studyLink, studyView, type StudyView } from './spaceBaseStudies/links'
 import {
@@ -58,6 +59,7 @@ import {
   designById,
   parseSpaceBasesState,
   spaceBaseSpawnPose,
+  spaceBaseWorldPlaytestURL,
   vehicleOptionById,
   hasLeviathan,
   type SpaceBaseDesignId,
@@ -97,7 +99,7 @@ export async function mountSpaceBases(
   panel: HTMLElement,
   q: URLSearchParams,
   signal: AbortSignal,
-  _portal = false,
+  portal = false,
 ): Promise<void> {
   applyStudyEntry(q, document.referrer, location.origin)
   const studying = q.get('study') === 'design'
@@ -145,6 +147,15 @@ export async function mountSpaceBases(
       <span class="flight-help" id="sb-help"></span>
     </article>
     <aside class="bench sb-bench" aria-label="Space Base controls">
+      <fieldset>
+        <legend>Planet</legend>
+        <div class="sb-planet-row">
+          <select id="sb-biome" aria-label="Planet"></select>
+          <button type="button" id="sb-next-planet">Next →</button>
+        </div>
+        <label class="check"><input type="checkbox" id="sb-keep-design">Keep this design</label>
+        <button type="button" id="sb-featured"></button>
+      </fieldset>
       <a class="follow-up" id="sb-studies-link" data-specimen href="${studyLink(q, 'design', selectedView)}">Explore Design Studies →</a>
       <fieldset>
         <legend>Base Design</legend>
@@ -159,14 +170,18 @@ export async function mountSpaceBases(
         </div>
       </fieldset>
       <fieldset>
-        <legend>World &amp; Detail</legend>
-        <label>World biome<select id="sb-biome"></select></label>
+        <legend>Terrain &amp; Detail</legend>
         <div class="seed-row">
           <label>Seed<input type="number" id="sb-seed" min="1" max="999998" step="1" value="${state.seed}"></label>
           <button type="button" id="sb-rand-seed">Random</button>
         </div>
         <label>Mesh LOD<select id="sb-lod"></select></label>
         <div class="dayparts" id="sb-lighting" role="group" aria-label="Lighting preset"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Full planet</legend>
+        <button type="button" id="sb-world" aria-describedby="sb-world-note"></button>
+        <small id="sb-world-note">Start at Arrival Court in a private world. Mira chooses the other bases. Use Drive Vehicle here to try this exact design.</small>
       </fieldset>
     </aside>`
 
@@ -191,6 +206,10 @@ export async function mountSpaceBases(
   const configStandardBtn = find<HTMLButtonElement>('sb-config-standard')
   const configLeviathanBtn = find<HTMLButtonElement>('sb-config-leviathan')
   const biomeSelect = find<HTMLSelectElement>('sb-biome')
+  const nextPlanet = find<HTMLButtonElement>('sb-next-planet')
+  const keepDesign = find<HTMLInputElement>('sb-keep-design')
+  const featuredBtn = find<HTMLButtonElement>('sb-featured')
+  const worldBtn = find<HTMLButtonElement>('sb-world')
   const seedInput = find<HTMLInputElement>('sb-seed')
   const randSeedBtn = find<HTMLButtonElement>('sb-rand-seed')
   const lodSelect = find<HTMLSelectElement>('sb-lod')
@@ -210,11 +229,7 @@ export async function mountSpaceBases(
   for (const d of SPACE_BASE_DESIGNS) {
     const btn = document.createElement('button')
     btn.type = 'button'
-    const home = PLANETS.find(planet => planet.id === d.defaultBiome)
     btn.append(d.label)
-    const biome = document.createElement('small')
-    biome.textContent = home?.label ?? d.defaultBiome
-    btn.append(biome)
     btn.dataset.archetype = d.id
     designButtons.set(d.id, btn)
     designPills.append(btn)
@@ -230,9 +245,11 @@ export async function mountSpaceBases(
     vehicleBox.append(btn)
   }
 
-  for (const id of RECIPE_IDS) {
-    const label = PLANETS.find(p => p.id === id)?.label ?? id
-    biomeSelect.add(new Option(label, id))
+  for (const [label, worlds] of [['Mira planets', basePlanets], ['Other environments', otherBaseWorlds]] as const) {
+    const group = document.createElement('optgroup')
+    group.label = label
+    for (const world of worlds) group.append(new Option(world.label, world.biome))
+    biomeSelect.append(group)
   }
   biomeSelect.value = state.biome
 
@@ -638,6 +655,13 @@ export async function mountSpaceBases(
     orbit.enabled = false
     biome = spaceBaseRecipe(state.biome)
     const meta = designById(state.archetype)
+    const destination = featuredBase(state.biome)
+    biomeSelect.value = state.biome
+    nextPlanet.setAttribute('aria-label', `Next planet, ${nextBasePlanet(state.biome).label}`)
+    worldBtn.textContent = `Explore ${destination.label} in Mira →`
+    featuredBtn.disabled = state.archetype === destination.archetype && state.seed === destination.seed
+    featuredBtn.textContent = `${featuredBtn.disabled ? 'Featured base' : 'Load featured base'} · Seed ${destination.seed}`
+    featuredBtn.title = designById(destination.archetype).label
     find('sb-eyebrow').textContent = `${biome.recipe.label} · Seed ${state.seed}`
     find('sb-title').textContent = meta.label
     find('sb-summary').textContent = ''
@@ -782,20 +806,21 @@ export async function mountSpaceBases(
   }
 
   // Wire UI controls.
-  const selectDesign = (id: SpaceBaseDesignId) => {
-    if (state.archetype === id && state.biome === designById(id).defaultBiome) return
-    if (state.archetype !== id) {
+  const chooseSite = (planet: RecipeId, id: SpaceBaseDesignId, seed = state.seed) => {
+    if (state.archetype === id && state.biome === planet && state.seed === seed) return
+    if (state.archetype !== id || state.biome !== planet) {
       coreDetail = false
       selectedView = undefined
       detailBtn.setAttribute('aria-pressed', 'false')
     }
     state.archetype = id
-    state.biome = designById(id).defaultBiome
-    biomeSelect.value = state.biome
+    state.biome = planet
+    state.seed = seed
+    seedInput.value = String(seed)
     requestSite()
   }
   for (const [id, btn] of designButtons) {
-    btn.addEventListener('click', () => selectDesign(id), { signal })
+    btn.addEventListener('click', () => chooseSite(state.biome, id), { signal })
   }
 
   for (const [vid, btn] of vehicleButtons) {
@@ -816,9 +841,24 @@ export async function mountSpaceBases(
     syncUrl()
   }, { signal })
 
-  biomeSelect.addEventListener('change', () => {
-    state.biome = biomeSelect.value as RecipeId
-    requestSite()
+  const choosePlanet = (planet: RecipeId) =>
+    chooseSite(planet, keepDesign.checked ? state.archetype : featuredBase(planet).archetype)
+  biomeSelect.addEventListener('change', () => choosePlanet(biomeSelect.value as RecipeId), { signal })
+  nextPlanet.addEventListener('click', () => choosePlanet(nextBasePlanet(state.biome).biome), { signal })
+  featuredBtn.addEventListener('click', () => {
+    const { biome, archetype, seed } = featuredBase(state.biome)
+    chooseSite(biome, archetype, seed)
+  }, { signal })
+  worldBtn.addEventListener('click', async () => {
+    const url = spaceBaseWorldPlaytestURL(state, new URL(location.href))
+    if (portal) {
+      parent.postMessage({ type: 'mira-lab-playtest', href: url.href }, location.origin)
+      return
+    }
+    // Release this scene before the full planet requests its own GPU context.
+    document.body.inert = true
+    await disposeLabDocument(document)
+    location.assign(url.href)
   }, { signal })
 
   seedInput.addEventListener('change', () => {
@@ -1011,7 +1051,9 @@ export async function mountSpaceBases(
     } else if (data.site) {
       rebuildBase({ ...data.site, sampler: new HeightSampler(data.site.data) })
     } else {
-      siteUnavailable('No safe site fits this district. Try another seed or biome.')
+      siteUnavailable(featuredBtn.disabled
+        ? 'No safe site fits this district. Try another seed or planet.'
+        : `No safe site fits this district. Choose Load featured base for ${biome.recipe.label}.`)
     }
   }, { signal })
   siteWorker.addEventListener('error', (event) => {
