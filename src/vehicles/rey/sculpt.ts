@@ -1,0 +1,210 @@
+import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { GECKO_COLOURS } from '../drivers/GeckoDriver'
+import { craftMaterial } from '../omega/craftKit'
+import { mergedMaterial } from '../skins/mergeStatic'
+import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
+  type AddForm, type SculptLevel, type Surface } from './sculptForms'
+
+export { REY_SCULPT_SOLE_Y } from './sculptForms'
+
+export interface ReySculptJoints {
+  readonly pelvis: T.Group
+  readonly torso: T.Group
+  readonly head: T.Group
+  /** Optional anchor under the rig root for the single-draw distant board. */
+  readonly boardAnchor?: T.Group
+  readonly leftLeg: { readonly hip: T.Group; readonly knee: T.Group; readonly ankle: T.Group }
+  readonly rightLeg: { readonly hip: T.Group; readonly knee: T.Group; readonly ankle: T.Group }
+  readonly leftArm: { readonly shoulder: T.Group; readonly elbow: T.Group }
+  readonly rightArm: { readonly shoulder: T.Group; readonly elbow: T.Group }
+}
+
+export interface ReySculpt {
+  /** Mount at identity under the same rig root as pelvis. The near head mounts under joints.head. */
+  readonly object: T.Group
+  /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
+  update(boardBlend?: number): void
+  /** Sets visibility of both the body and any separately mounted head. */
+  setVisible(visible: boolean): void
+  setColors(body: string, accent: string, trim?: string): void
+  /** Release after removing showroom bindings. Removes the separately mounted head, too. */
+  dispose(): void
+}
+
+function makePalette(): Record<Surface, T.MeshStandardMaterial> {
+  const lamp = (hex: number, intensity: number) => craftMaterial('lamp', hex, { glow: hex, glowStrength: intensity })
+  return {
+    ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
+    suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
+    linen: craftMaterial('trim', 0xe6d6bc, { roughness: .82 }),
+    metal: craftMaterial('trim', 0xb1a89a, { roughness: .39, metalness: .48 }),
+    tread: craftMaterial('trim', 0x53493f, { roughness: .83 }),
+    gold: craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
+    amber: lamp(0xffac31, 1.85),
+    core: lamp(0xe98412, 1.08),
+    cyan: lamp(0x68dfff, 1.75),
+    skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .49 }),
+    mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
+    sclera: craftMaterial('trim', 0xffefd7, { roughness: .21 }),
+    iris: craftMaterial('trim', 0x2165e8, { roughness: .21, metalness: .12 }),
+    irisRim: craftMaterial('trim', 0x132d75, { roughness: .29 }),
+    pupil: craftMaterial('trim', 0x060e22, { roughness: .13 }),
+  }
+}
+
+/** Uses showroom surfaceId colors so skin and ceramic retain independent finishes in one draw. */
+function pack(parts: T.BufferGeometry[]): T.BufferGeometry {
+  const geometry = mergeGeometries(parts)
+  for (const part of parts) part.dispose()
+  if (!geometry) throw new Error('Incompatible Rey sculpt geometry')
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReySculpt {
+  const { pelvis, torso, head, boardAnchor, leftLeg, rightLeg, leftArm, rightArm } = joints
+  const object = new T.Group()
+  object.name = `rey-sculpt-${level}`
+  const palette = makePalette()
+  const surfaces = Object.keys(palette) as Surface[]
+  const material = mergedMaterial(surfaces.map(surface => palette[surface]))
+  const attachedHead = level === 0
+  const bakedBoard = level === 2 && boardAnchor
+  const mirrors = new Map<T.Object3D, T.Bone>()
+  const bones: T.Bone[] = []
+  const bodyParts: T.BufferGeometry[] = [], headParts: T.BufferGeometry[] = []
+
+  const updateBones = () => {
+    for (const [source, bone] of mirrors) {
+      if (source.matrixAutoUpdate) bone.matrix.compose(source.position, source.quaternion, source.scale)
+      else bone.matrix.copy(source.matrix)
+      bone.matrixWorldNeedsUpdate = true
+    }
+  }
+  const addJoint = (joint: T.Group, parent: T.Group | null) => {
+    const bone = new T.Bone()
+    bone.matrixAutoUpdate = false
+    mirrors.set(joint, bone)
+    bones.push(bone)
+    const owner = parent ? mirrors.get(parent)! : object
+    owner.add(bone)
+  }
+  addJoint(pelvis, null)
+  addJoint(torso, pelvis)
+  for (const { hip, knee, ankle } of [leftLeg, rightLeg]) {
+    addJoint(hip, pelvis)
+    addJoint(knee, hip)
+    addJoint(ankle, knee)
+  }
+  for (const { shoulder, elbow } of [leftArm, rightArm]) {
+    addJoint(shoulder, torso)
+    addJoint(elbow, shoulder)
+  }
+  if (!attachedHead) addJoint(head, torso)
+  if (bakedBoard) addJoint(bakedBoard, null)
+  updateBones()
+  object.updateMatrixWorld(true)
+
+  const at = (joint: T.Group): AddForm => {
+    const bone = mirrors.get(joint)
+    const index = bone ? bones.indexOf(bone) : -1
+    return (surface, geometry) => {
+      geometry.clearGroups()
+      const count = geometry.attributes.position.count
+      geometry.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(count).fill(surfaces.indexOf(surface)), 1))
+      if (!bone) {
+        headParts.push(geometry)
+        return
+      }
+      const indices = new Uint16Array(count * 4)
+      const weights = new Float32Array(count * 4)
+      for (let i = 0; i < count; i++) {
+        indices[4 * i] = index
+        weights[4 * i] = 1
+      }
+      geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(indices, 4))
+      geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
+      geometry.applyMatrix4(bone.matrixWorld)
+      bodyParts.push(geometry)
+    }
+  }
+  // Board and head sit at opposite ends of the index buffer so both can be toggled in one draw.
+  if (bakedBoard) farBoard(at(bakedBoard))
+  const boardIndices = bodyParts[0]?.index?.count ?? 0
+  pelvisForms(at(pelvis), level)
+  torsoForms(at(torso), level)
+  if (level === 2) {
+    farCape(at(torso))
+    farTail(at(pelvis))
+  }
+  for (const [i, { hip, knee, ankle }] of [leftLeg, rightLeg].entries()) {
+    limbForms(at(hip), level, 'thigh')
+    limbForms(at(knee), level, 'shin')
+    bootForms(at(ankle), level, i === 0 ? -1 : 1)
+  }
+  for (const { shoulder, elbow } of [leftArm, rightArm]) {
+    limbForms(at(shoulder), level, 'upperArm')
+    limbForms(at(elbow), level, 'forearm')
+    handForms(at(elbow), level)
+  }
+  const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
+  headForms(at(head), level)
+  const bodyGeometry = pack(bodyParts)
+  const fullIndices = bodyGeometry.index!.count
+  const body = new T.SkinnedMesh(bodyGeometry, material)
+  const skeleton = new T.Skeleton(bones)
+  body.bind(skeleton, new T.Matrix4())
+  // Cover the full joint reach without recomputing skinned bounds each frame.
+  body.boundingSphere = new T.Sphere(new T.Vector3(), 1.55)
+  body.castShadow = true
+  body.receiveShadow = true
+  body.name = 'rey-sculpt-body'
+  object.add(body)
+
+  const headMesh = attachedHead ? new T.Mesh(pack(headParts), material) : undefined
+  if (headMesh) {
+    headMesh.name = 'rey-sculpt-head'
+    headMesh.castShadow = true
+    headMesh.receiveShadow = true
+    head.add(headMesh)
+  }
+
+  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf)
+  const setColors = (bodyHex: string, accent: string, trim?: string) => {
+    palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
+    palette.suit.color.copy(colour).multiplyScalar(.62)
+    palette.linen.color.copy(colour).lerp(ivory, .2)
+    palette.skin.color.set(accent)
+    palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
+    if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
+  }
+  const update = (boardBlend = 0) => {
+    updateBones()
+    if (!attachedHead) {
+      const start = boardBlend >= .5 ? 0 : boardIndices
+      bodyGeometry.setDrawRange(start, (head.visible ? fullIndices : bodyIndices) - start)
+    }
+  }
+  update()
+  let disposed = false
+  return {
+    object, update, setColors,
+    setVisible(visible) {
+      object.visible = visible
+      if (headMesh) headMesh.visible = visible
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      object.removeFromParent()
+      headMesh?.removeFromParent()
+      headMesh?.geometry.dispose()
+      bodyGeometry.dispose()
+      skeleton.dispose()
+      material.dispose()
+      Object.values(palette).forEach(source => source.dispose())
+    },
+  }
+}
