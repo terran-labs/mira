@@ -30,19 +30,37 @@ export function addDistrictLandmark(
   }
 
   switch (style) {
-    case 'mire-spire-atrium':
-    case 'spiral-skydeck':
-      // Sweeping ribs cradle the light well while drivers circle the outside.
-      for (let i = 0; i < 3; i++) {
-        const bearing = yaw + i * Math.PI * 2 / 3
+    case 'mire-spire-atrium': {
+      // The three ribs fan out from the wetland conservatory, then lean toward the same light.
+      const forward = yaw + range(next, -0.24, 0.24)
+      for (const [turn, height, sweep, width] of [[-0.73, 23, 6.5, 9.3], [0.08, 38, 8.2, 8.8], [1.12, 30, 7.8, 9.5]]) {
         out.push({
-          kind: 'arch', x, y, z, yaw: bearing, halfSpan: 7.2,
-          height: style === 'spiral-skydeck' ? 12 + i * 6 : range(next, 23, 34),
-          thickness: 1.2, sweep: style === 'spiral-skydeck' ? 2.5 + i * 1.3 : 5.5,
-          glowSpine: true,
+          kind: 'arch', x, y, z, yaw: forward + turn, halfSpan: width,
+          height: height * range(next, 0.94, 1.06), thickness: 1.05, sweep, glowSpine: true,
+        })
+      }
+      out.push({
+        kind: 'dome', x, y, z, radius: 6.8, subdivisions: 2, haloRing: true,
+        biosphere: {
+          seed: plan.seed ^ 0xf08e51, terraces: 3, ferns: 19, succulents: 4,
+          blossoms: 11, butterflies: 20, mistColor: plan.palette.mist,
+        },
+      })
+      break
+    }
+    case 'spiral-skydeck': {
+      // Slim leaning masts make a silhouette legible against the alpine skyline.
+      const bearing = yaw + 0.58
+      const dx = Math.cos(bearing), dz = Math.sin(bearing)
+      for (const [step, height, lean, rings] of [[-5.4, 23, -2.1, 2], [0, 37, 2.5, 4], [5.1, 29, 4.3, 3]]) {
+        out.push({
+          kind: 'spire', x: x + dx * step, y, z: z + dz * step,
+          baseRadius: 1.45, height: height * range(next, 0.94, 1.06),
+          fins: 4, haloRings: rings, leanX: dx * lean, leanZ: dz * lean,
         })
       }
       break
+    }
     case 'celestial-onion-citadel':
       out.push({
         kind: 'onion-dome', x, y, z, yaw,
@@ -67,10 +85,28 @@ export function addDistrictLandmark(
         portalHalfWidth: 4.7, portalHeight: 5.2, wallThickness: 0.7, skylight: true, ribCount: 8,
       })
       break
+    case 'star-pavilion-biosphere': {
+      // A broad star inlay surrounds a hot, dry conservatory on a stepped ceramic drum.
+      out.push({
+        kind: 'deck', x, y: y + 0.55, z, radius: 10.55, thickness: 0.62, sides: 32,
+        glowRim: true, yaw,
+      })
+      out.push({
+        kind: 'girih-rosette', x, y: y + 0.012, z, radius: 13.9, points: 12,
+        orientation: 'horizontal', yaw: yaw + Math.PI / 12, glowCenter: false,
+      })
+      out.push({
+        kind: 'dome', x, y: y + 0.55, z, radius: 10.45, subdivisions: 3, haloRing: true,
+        biosphere: {
+          seed: plan.seed ^ 0x57a6b1, terraces: 2, ferns: 6, succulents: 22,
+          blossoms: 14, butterflies: 15, mistColor: plan.palette.mist,
+        },
+      })
+      break
+    }
     case 'arrival-court':
-    case 'star-pavilion-biosphere':
     case 'geodesic-overpass': {
-      const radius = style === 'star-pavilion-biosphere' ? 10.8 : range(next, 8.1, 10.2)
+      const radius = range(next, 8.1, 10.2)
       out.push({
         kind: 'dome', x, y, z, radius, subdivisions: 3, haloRing: true,
         biosphere: {
