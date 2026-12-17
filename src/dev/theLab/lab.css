@@ -250,13 +250,9 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
 .sb-design-pills button[aria-pressed=true],.sb-vehicle-grid button[aria-pressed=true],.sb-config-row button[aria-pressed=true],.dayparts button[aria-pressed=true] {
   background:#f1dfbd;color:#241f19;border-color:#f1dfbd;font-weight:600
 }
-.sb-world-cta {
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:38px;
-  padding:8px 14px;border-radius:var(--glass-control-radius,24px);text-decoration:none;
-  font-size:.8rem;font-weight:600;color:#241f19;background:#f1dfbd;border:0
-}
-.sb-world-cta::after { content:'↗' }
-.sb-world-cta:hover,.sb-world-cta:focus-visible { outline:2px solid #f1dfbd;outline-offset:2px }
+.sb-stage { background:#201e1d }
+.sb-stage #sb-site-status { max-width:28ch;font-size:.86rem }
+.sb-view-bar button:disabled { opacity:.48;cursor:default }
 .sb-stage .flight-help { top:15px;right:15px;bottom:auto;max-width:46% }
 .sb-touch-controls {
   position:absolute;left:15px;right:15px;bottom:68px;display:flex;justify-content:space-between;
