@@ -82,6 +82,12 @@ export function driftTrialEnabled(): boolean { return trialOn }
 
 const smooth = (u: number) => u * u * (3 - 2 * u)
 
+/**
+ * The front reduction is for sustained pulls only: it waits at least this long into a pull, so a short
+ * pulse (half a second or less) steers exactly as the rear-only trial does.
+ */
+export const FRONT_STEER_SUSTAINED_S = 0.5
+
 /** Per-vehicle state: how long the current pull has been held and how much release ramp is left. */
 export class DriftTrialState {
   private held = 0
@@ -134,14 +140,17 @@ export class DriftTrialState {
   }
 
   /**
-   * Multiplier on the front wheels' steering target: 1 unless a sustained pull is past its bite and
-   * its tail has broken loose, then eased to frontSteer over `fade` from that moment.
+   * Multiplier on the front wheels' steering target: 1 until a pull is sustained (past
+   * FRONT_STEER_SUSTAINED_S and its bite) and its tail has broken loose, then eased to frontSteer over
+   * `fade` from the latest of those moments.
    */
   frontSteer(): number {
     const tune = this.tune
-    if (!tune || !this.active || tune.frontSteer === undefined || tune.frontSteer === 1 || this.held <= tune.bite || this.looseAt < 0) return 1
-    const from = Math.max(tune.bite, this.looseAt)
-    const u = tune.fade > 0 ? Math.min(1, Math.max(0, this.held - from) / tune.fade) : 1
+    if (!tune || !this.active || tune.frontSteer === undefined || tune.frontSteer === 1 || this.looseAt < 0) return 1
+    const from = Math.max(FRONT_STEER_SUSTAINED_S, tune.bite, this.looseAt)
+    // A small margin so a pull of exactly the sustained length, summed step by step, does not count.
+    if (this.held <= from + 1e-6) return 1
+    const u = tune.fade > 0 ? Math.min(1, (this.held - from) / tune.fade) : 1
     return 1 + (tune.frontSteer - 1) * smooth(u)
   }
 

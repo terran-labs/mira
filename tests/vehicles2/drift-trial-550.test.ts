@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
-import { DRIFT_TRIAL_TUNES, DriftTrialState, setDriftTrial } from '../../src/vehicles/chassis/DriftTrial'
+import { DRIFT_TRIAL_TUNES, DriftTrialState, FRONT_STEER_SUSTAINED_S, setDriftTrial } from '../../src/vehicles/chassis/DriftTrial'
 import { harness } from './harness'
 
 const BUILDS: [VehicleKind, number][] = [['buggy', 0], ['omega', 0], ['omega', 1], ['omega', 3], ['cyber', 0], ['cyber', 1], ['cyber', 3]]
@@ -127,8 +127,15 @@ describe('front steering under a sustained pull (#550 comparison)', () => {
       expect(t.frontSteer(), 'a little slip is not breakaway').toBe(1)
       t.noteRearSlip(10 * Math.PI / 180)
       expect(t.frontSteer(), 'eases in from the moment it breaks loose').toBe(1)
-      t.step('cyber.leviathan', true, false, keep.fade)
+      t.step('cyber.leviathan', true, false, FRONT_STEER_SUSTAINED_S + keep.fade)
       expect(t.frontSteer()).toBeCloseTo(0.8)
+      // A pull that has broken loose but lasts no longer than FRONT_STEER_SUSTAINED_S steers as stock.
+      const short = new DriftTrialState()
+      for (let k = 0; k < Math.round(FRONT_STEER_SUSTAINED_S / FIXED_DT); k++) {
+        short.step('cyber.leviathan', true, false, FIXED_DT)
+        short.noteRearSlip(20 * Math.PI / 180)
+        expect(short.frontSteer(), `a short pull at ${((k + 1) * FIXED_DT).toFixed(2)} s`).toBe(1)
+      }
       t.step('cyber.leviathan', false, false, 1 / 60)
       expect(t.frontSteer(), 'released').toBe(1)
       t.step('cyber.leviathan', true, false, keep.bite + keep.fade)
@@ -151,6 +158,16 @@ describe.each([['omega', 3], ['cyber', 3]] as [VehicleKind, number][])('%s confi
     try {
       DRIFT_TRIAL_TUNES[build] = { ...keep, frontSteer: 0.8 }
       expect(run(kind, config, true, entry, drive, 3)).toEqual(run(kind, config, false, entry, drive, 3))
+    } finally { DRIFT_TRIAL_TUNES[build] = keep }
+  })
+  it('a half-second pulse at speed steers and drives exactly as the rear-only trial', () => {
+    // Powered e-brake for the first 0.5 s at 30 m/s, then powered: the front reduction is for sustained pulls only.
+    const pulse: Drive = t => ({ x: 1, y: 1, brakes: t < FRONT_STEER_SUSTAINED_S })
+    const keep = DRIFT_TRIAL_TUNES[build]
+    try {
+      const rearOnly = run(kind, config, true, 30, pulse, 3)
+      DRIFT_TRIAL_TUNES[build] = { ...keep, frontSteer: 0.8 }
+      expect(run(kind, config, true, 30, pulse, 3)).toEqual(rearOnly)
     } finally { DRIFT_TRIAL_TUNES[build] = keep }
   })
 })
