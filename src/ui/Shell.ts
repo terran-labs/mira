@@ -114,6 +114,7 @@ import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
 import { UpdateNotice } from './updates/UpdateNotice'
+import { rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
 import { rollPlayerName } from './data/names'
 import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from './playerName'
 import { TintTransition, randomTintPair } from '../vehicles/tints'
@@ -1033,6 +1034,18 @@ export class Shell implements System {
     this.playWelcome = mountWelcome(aboutPane, { where: 'play' })
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
     this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
+    if (import.meta.env.DEV) {
+      let hiddenView: { href: string; view: LocalReloadView | undefined } | undefined
+      // Capture before the lobby closes its biome card when the document becomes hidden.
+      document.addEventListener('visibilitychange', () => {
+        hiddenView = document.hidden ? { href: location.href, view: this.localReloadView() } : undefined
+      }, { capture: true, signal })
+      window.addEventListener('pagehide', event => {
+        if (event.persisted) return
+        const snapshot = hiddenView ?? { href: location.href, view: this.localReloadView() }
+        rememberLocalReloadView(snapshot.href, snapshot.view)
+      }, { signal })
+    }
     // With the galaxy, so it goes when a panel opens, play starts or the descent begins. It
     // sits just under the wordmark, and the galaxy leaves it that band (updateBand).
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)
@@ -1305,6 +1318,33 @@ export class Shell implements System {
    * held keys, so a key still down when the guide closes does nothing until pressed again.
    */
   readonly updateNotice: UpdateNotice
+  private localReloadView(): LocalReloadView | undefined {
+    if (!this.menuVisible || this.transitioning || this.creationOpen) return
+    const pose = this.galaxy?.captureOverviewPose()
+    if (this.lobbySettings.isOpen) return { pose, panel: 'settings' }
+    if (this.aboutSheet.isOpen) return { pose, panel: 'welcome' }
+    if (this.keepSheet.isOpen) return { pose, panel: 'keep' }
+    const active = this.panels.active
+    if (active === 'explore' || active === 'worlds' || active === 'advanced') return { pose, panel: active }
+    return { pose, destination: this.selectedBiome?.recipe ?? this.planetCardEntry?.id }
+  }
+  /** Reopen the current lobby surface through its normal entry point after a dev reload. */
+  restoreLocalReloadView({ pose, panel, destination }: LocalReloadView): void {
+    if (!this.menuVisible || this.transitioning || this.creationOpen) return
+    if (panel === 'settings') this.lobbySettings.open()
+    else if (panel === 'welcome') this.showLobbyAbout()
+    else if (panel === 'keep') this.showLobbyKeep()
+    else if (panel) this.showPanel(panel)
+    else if (destination) {
+      const world = this.galaxyWorlds.find(world => world.id === destination)
+      const saved = destination.startsWith('saved:')
+        ? this.savedWorlds.read().entries.find(world => `saved:${world.id}` === destination)
+        : undefined
+      if (world) this.activateGalaxyWorld(world)
+      else if (saved) this.showSavedPlanetDetails(saved)
+    }
+    if (pose) this.galaxy?.restoreOverviewPose(pose)
+  }
   private bandTop = ''
   /**
    * Place the update banner at the top centre of the screen and return the height the galaxy
