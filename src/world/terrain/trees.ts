@@ -19,10 +19,11 @@ import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
+import { shadowQuality } from '../sky/skyParams'
 import { alpineAscentActive } from './alpineValley'
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
@@ -369,6 +370,16 @@ const FOOT_SINK: Record<number, number> = {
   [SPECIES.palm]: 0.3, [SPECIES.snag]: 0.2, [SPECIES.crystal]: 0.1,
 }
 
+interface CanopyPatch {
+  mesh: THREE.InstancedMesh
+  near: THREE.BufferGeometry
+  far: THREE.BufferGeometry
+  extraTriangles: number
+  distance2: number
+}
+
+const nearestCanopyPatch = (a: CanopyPatch, b: CanopyPatch) => a.distance2 - b.distance2
+
 export class Trees implements System {
   private readonly group = new THREE.Group()
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
@@ -404,7 +415,10 @@ export class Trees implements System {
   private readonly cullSphere = new THREE.Sphere()
   private readonly lastCamMat = new Float64Array(16)
   private lastProj0 = NaN
+  private canopyView?: { box: THREE.Box3; nearby: CanopyPatch[] }
   private lastCanopyDetail = -1
+  private lastCanopyShadow = -1
+  private lastCanopyMobile = false
   private lastCamQx = NaN
   private lastCamQy = NaN
   private lastCamQz = NaN
@@ -474,22 +488,25 @@ export class Trees implements System {
     if (!this.count) return
     const half = data.size * 0.5
     const invCell = PATCHES / data.size
-    const renderPatches = alpineAscentActive(data) ? PATCHES * 2 : PATCHES
+    const ascent = alpineAscentActive(data)
+    const renderPatches = ascent ? PATCHES * 4 : PATCHES
+    const speciesCount = ascent ? SPECIES_COUNT : SPECIES.alpineFir
     const renderCell = renderPatches / data.size
     // One bucket per patch per species, plus a spatial stem-only index for fast collider syncing.
-    const buckets: number[][] = Array.from({ length: renderPatches * renderPatches * SPECIES_COUNT }, () => [])
+    const buckets = new Array<number[] | undefined>(renderPatches * renderPatches * speciesCount)
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (let i = 0; i < this.count; i++) {
       const base = i * TREE_STRIDE
       const x = trees[base]
       const z = trees[base + 2]
-      const sp = Math.min(SPECIES_COUNT - 1, Math.max(0, trees[base + 4] | 0))
+      const sp = Math.min(speciesCount - 1, Math.max(0, trees[base + 4] | 0))
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) * invCell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
-      const rx = Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell)))
-      const rz = Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell)))
-      buckets[(rz * renderPatches + rx) * SPECIES_COUNT + sp].push(i)
+      const rx = ascent ? Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell))) : px
+      const rz = ascent ? Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell))) : pz
+      const slot = (rz * renderPatches + rx) * speciesCount + sp
+      ;(buckets[slot] ??= []).push(i)
       if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
@@ -502,14 +519,26 @@ export class Trees implements System {
     const piOver255 = Math.PI / 255
     for (let b = 0; b < buckets.length; b++) {
       const list = buckets[b]
-      if (!list.length) continue
-      const species = b % SPECIES_COUNT
+      if (!list) continue
+      const species = b % speciesCount
       const material = species === SPECIES.crystal ? this.glow : this.material
       const isCanopy = species >= SPECIES.alpineFir
       const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy), material, list.length)
-      if (isCanopy) {
-        mesh.userData.alpineCanopySpecies = species
-        mesh.userData.canopyNear = false
+      const near = isCanopy ? this.geometryFor(species) : null
+      let canopyBounds: THREE.Box3 | undefined
+      let instanceBounds: THREE.Box3 | undefined
+      if (near) {
+        const far = mesh.geometry
+        if (!near.boundingBox) near.computeBoundingBox()
+        if (!far.boundingBox) far.computeBoundingBox()
+        canopyBounds = near.boundingBox!.clone().union(far.boundingBox!)
+        instanceBounds = new THREE.Box3()
+        mesh.userData.canopy = {
+          mesh, near, far, extraTriangles: list.length * (near.index!.count - far.index!.count) / 3, distance2: 0,
+        } satisfies CanopyPatch
+        // The camera cull below includes horizon curvature in the world-space box.
+        mesh.frustumCulled = false
+        this.canopyView ??= { box: new THREE.Box3(), nearby: [] }
       }
       // A springy species on chains (issue 710): its instances are bent by key from the slots.
       const chained = !!this.springs && plantChainContact.value > 0 && (species === SPECIES.bush || species === SPECIES.cactus)
@@ -554,13 +583,10 @@ export class Trees implements System {
         }
         const v = 0.78 + 0.4 * (((h >>> 16) & 255) * inv255)
         mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) * inv255)), v * 0.92))
-        box.expandByPoint(p.set(x, y, z))
+        if (canopyBounds && instanceBounds) box.union(instanceBounds.copy(canopyBounds).applyMatrix4(m))
+        else box.expandByPoint(p.set(x, y, z))
       }
-      if (isCanopy) {
-        // Bounds include both detail levels and are stable through LOD changes.
-        box.min.add(V(-14, -2, -14))
-        box.max.add(V(14, 32, 14))
-      } else box.expandByScalar(20)
+      if (!isCanopy) box.expandByScalar(20)
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
       mesh.boundingBox = box
@@ -731,9 +757,13 @@ export class Trees implements System {
       this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w
     }
     const camInv = this.camera.matrixWorldInverse.elements
-    const mobile = resolvedQualityProfile() === 'mobile'
-    const canopyDetail = qualityLevel.value + (mobile ? 0 : 6)
+    const canopyView = this.canopyView
+    const profile = canopyView ? resolvedQualityProfile() : undefined
+    const mobile = profile === 'mobile'
+    const canopyDetail = profile ? qualityBudget(profile).detail : 0
+    const canopyShadow = canopyView ? shadowQuality.value : 0
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
+      || canopyShadow !== this.lastCanopyShadow || mobile !== this.lastCanopyMobile
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
       || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
@@ -745,6 +775,8 @@ export class Trees implements System {
     if (!changed) return
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail
+    this.lastCanopyShadow = canopyShadow
+    this.lastCanopyMobile = mobile
     this.lastProj0 = proj0
     this.lastUpdCamX = camX; this.lastUpdCamY = camY; this.lastUpdCamZ = camZ
     this.lastUpdHx = hx; this.lastUpdHz = hz; this.lastUpdHR = hR
@@ -779,6 +811,10 @@ export class Trees implements System {
     const patchCX = this.patchCX, patchCY = this.patchCY, patchCZ = this.patchCZ, patchR = this.patchR
     const patchOx = this.patchOx, patchOz = this.patchOz
     const inv2R = curved ? 0.5 / hR : 0
+    const canopyReach = Math.min(drawDist, (mobile ? 760 : 1050) * canopyDetail)
+    const detailReach = (mobile ? 52 : 76) * canopyDetail * canopyDetail
+    const shadowReach = canopyShadow > 0 ? Math.min(detailReach + 15, 26 + 24 * canopyShadow) : 0
+    if (canopyView) canopyView.nearby.length = 0
     for (let i = 0; i < nPatches; i++) {
       const p = patches[i]
       const scx = patchCX[i], scy = patchCY[i], scz = patchCZ[i]
@@ -806,16 +842,29 @@ export class Trees implements System {
           continue
         }
       }
-      const canopy = p.userData.alpineCanopySpecies as number | undefined
-      if (canopy !== undefined) {
-        const horizontalD2 = dx * dx + dz * dz
-        const lodReach = (mobile ? 35 : 68) + (p.userData.canopyNear ? 12 : 0)
-        const near = qualityLevel.value >= (mobile ? 3 : 2) && horizontalD2 < lodReach * lodReach
-        if (near !== p.userData.canopyNear) {
-          p.geometry = this.geometryFor(canopy, !near)
-          p.userData.canopyNear = near
+      const canopy = p.userData.canopy as CanopyPatch | undefined
+      if (canopy && canopyView) {
+        const box = canopyView.box.copy(p.boundingBox!)
+        box.min.x += ox; box.max.x += ox
+        box.min.z += oz; box.max.z += oz
+        if (curved) {
+          const farX = Math.max(Math.abs(box.min.x - hx), Math.abs(box.max.x - hx))
+          const farZ = Math.max(Math.abs(box.min.z - hz), Math.abs(box.max.z - hz))
+          box.min.y -= Math.min(hR, (farX * farX + farZ * farZ) * inv2R)
         }
-        p.castShadow = !mobile && qualityLevel.value >= 3 && horizontalD2 < 100 * 100
+        const ex = Math.max(box.min.x - camX, camX - box.max.x, 0)
+        const ey = Math.max(box.min.y - camY, camY - box.max.y, 0)
+        const ez = Math.max(box.min.z - camZ, camZ - box.max.z, 0)
+        const distance2 = ex * ex + ey * ey + ez * ez
+        p.visible = distance2 < canopyReach * canopyReach && (!hasFrustum || this.frustum.intersectsBox(box))
+        p.castShadow = p.visible && distance2 < shadowReach * shadowReach
+        // Keep the current tier through a short overlap band to avoid chatter on the boundary.
+        const reach = detailReach + (p.geometry === canopy.near ? 8 : 0)
+        if (p.visible && distance2 < reach * reach) {
+          canopy.distance2 = distance2
+          canopyView.nearby.push(canopy)
+        } else p.geometry = canopy.far
+        continue
       }
       if (hasFrustum) {
         const r = patchR[i]
@@ -831,6 +880,19 @@ export class Trees implements System {
         p.visible = this.frustum.intersectsSphere(this.cullSphere)
       } else {
         p.visible = true
+      }
+    }
+    if (canopyView) {
+      // Admit the closest visible patches first. Charge near shadow casters twice so dense woods
+      // cannot spend the whole detail allowance once on colour and again on shadow geometry.
+      let triangles = (mobile ? 36_000 : 90_000) * canopyDetail
+      canopyView.nearby.sort(nearestCanopyPatch)
+      for (const patch of canopyView.nearby) {
+        const cost = patch.extraTriangles * (patch.mesh.castShadow ? 2 : 1)
+        if (cost <= triangles) {
+          triangles -= cost
+          patch.mesh.geometry = patch.near
+        } else patch.mesh.geometry = patch.far
       }
     }
   }
@@ -857,6 +919,7 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
+    this.canopyView = undefined
     this.patchCX = new Float64Array(0)
     this.patchCY = new Float64Array(0)
     this.patchCZ = new Float64Array(0)
