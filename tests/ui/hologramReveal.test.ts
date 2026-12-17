@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
-  HOLOGRAM_CLEAR, HOLOGRAM_TOP, hologramFront, hologramMaskPosition, hologramSample, originalMaskPosition, originalWipeSample, revealEase, valueNoise,
+  bannerHologramAtlas, HOLOGRAM_CLEAR, HOLOGRAM_TOP, hologramFront, hologramMaskPosition, hologramSample, originalMaskPosition, originalWipeSample,
+  prepareBannerHologram, revealEase, valueNoise,
 } from '../../src/ui/brand/hologramReveal'
 
 describe('shared logo and biome banner reveal', () => {
@@ -52,5 +53,28 @@ describe('shared logo and biome banner reveal', () => {
     expect(revealEase(0)).toBe(0)
     expect(revealEase(1)).toBe(1)
     expect(revealEase(0.5)).toBeCloseTo(0.5)
+  })
+
+  // A pane whose shape differs from the one prepared at startup (a rotated phone) keeps the motion
+  // from the nearest ready frames instead of dropping to the still pattern on its first open.
+  it('serves the nearest ready atlas while a pane of another shape waits for its own', () => {
+    const canvas = () => ({
+      width: 0, height: 0,
+      getContext: () => ({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: () => {} }),
+      toDataURL: () => 'data:image/png;base64,frames',
+    })
+    vi.stubGlobal('CSS', { supports: () => true, registerProperty: () => {} })
+    vi.stubGlobal('document', { createElement: canvas })
+    try {
+      const queued: (() => void)[] = []
+      prepareBannerHologram(3, work => queued.push(work))
+      expect(bannerHologramAtlas(3)).toBeUndefined()   // pending: the still pattern stands in
+      while (queued.length) queued.shift()!()
+      const wide = bannerHologramAtlas(3)
+      expect(wide?.mask).toContain('data:image/png')
+      expect(bannerHologramAtlas(0.8)).toBe(wide)        // a portrait phone before its own frames exist
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

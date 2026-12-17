@@ -28,28 +28,6 @@ export function hologramCoverage(distance: number, grain: number, scan = 1): num
     * (1 - ZONE.scanDepth * (1 - scan) * zone)
 }
 
-// GLSL and the banner texture evaluate the same frontier, with the same shared bounds.
-export const HOLOGRAM_REVEAL_GLSL = `
-vec4 hologramReveal(float x, float d, out float scan) {
-  if (d >= ${HOLOGRAM_TOP.toFixed(3)}) { scan = 1.0; return vec4(1.0, 0.0, 0.0, 0.0); }
-  if (d <= ${HOLOGRAM_CLEAR.toFixed(3)}) { scan = 0.0; return vec4(0.0); }
-  float detail = 0.5 + 0.5 * sin(x * 247.0 - d * 83.0);
-  scan = 0.5 + 0.5 * sin(d * 140.0 + x * 7.0);
-  float grain = 0.5 + 0.27 * sin(x * 63.0 + d * 29.0) + 0.23 * (2.0 * detail - 1.0);
-  float edge = 1.0 - smoothstep(${(HOLOGRAM_TOP - EDGE_RAMP).toFixed(3)}, ${HOLOGRAM_TOP.toFixed(3)}, d);
-  float zone = (1.0 - smoothstep(${ZONE.core}, ${ZONE.outer}, abs(d + ${ZONE.offset}))) * edge;
-  float shifted = d + (grain - 0.5) * ${GRAIN_DEPTH.toFixed(3)} * edge;
-  float coverage = smoothstep(${HOLOGRAM_BOTTOM.toFixed(3)}, ${(HOLOGRAM_BOTTOM + MASK_SPAN).toFixed(3)}, shifted)
-    * (1.0 - ${ZONE.scanDepth} * (1.0 - scan) * zone);
-  float seamLine = (d + ${SEAM.offset}) / ${SEAM.width}, sparkLine = (d + ${SPARK.offset}) / ${SPARK.width};
-  float seam = exp(-seamLine * seamLine) * edge;
-  float sparks = smoothstep(${SPARK.threshold}, ${SPARK.peak}, detail) * exp(-sparkLine * sparkLine) * edge;
-  return vec4(coverage, zone, seam, sparks);
-}
-const vec3 HOLOGRAM_CYAN = vec3(${CYAN.map(value => value.toFixed(2)).join(', ')});
-const vec2 HOLOGRAM_GAIN = vec2(${SEAM.gain.toFixed(1)}, ${SPARK.gain.toFixed(1)});
-`
-
 export function hologramSample(x: number, distance: number): { coverage: number; glow: number } {
   if (!Number.isFinite(x) || !Number.isFinite(distance)) return { coverage: 0, glow: 0 }
   if (distance >= HOLOGRAM_TOP) return { coverage: 1, glow: 0 }
@@ -169,10 +147,19 @@ export const revealEase = (t: number) => { const c = clamp(t); return c * c * (3
 const atlases = new Map<number, BannerHologramAtlas | 'pending'>()
 const aspectKey = (aspect: number) => Math.max(0.5, Math.min(4, Math.round(aspect * 2) / 2))
 
-/** The atlas for a pane of this width:height, once generated; undefined until then. */
+/**
+ * The atlas for a pane of this width:height: its own once generated, else the nearest ready one (a
+ * rotated phone or a resized window keeps its motion, the grain a little wider or narrower until its
+ * own frames are ready). Undefined only while none is ready.
+ */
 export function bannerHologramAtlas(aspect: number): BannerHologramAtlas | undefined {
-  const atlas = atlases.get(aspectKey(aspect))
-  return atlas && atlas !== 'pending' ? atlas : undefined
+  const key = aspectKey(aspect)
+  let best: BannerHologramAtlas | undefined, gap = Infinity
+  for (const [k, atlas] of atlases) {
+    if (atlas === 'pending') continue
+    if (Math.abs(k - key) < gap) { gap = Math.abs(k - key); best = atlas }
+  }
+  return best
 }
 
 /**
