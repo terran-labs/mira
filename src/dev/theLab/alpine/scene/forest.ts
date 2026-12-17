@@ -60,12 +60,12 @@ function spray(builder: MeshBuilder, from: T.Vector3, to: T.Vector3, width: numb
     const t = i / ledge
     const point = from.clone().lerp(to, t)
     point.y -= Math.sin(Math.PI * t) * width * .30
-    const tapered = width * mix(.62, 1, Math.sin(t * Math.PI))
+    const tapered = width * mix(.46, 1.03, Math.sin(t * Math.PI))
     const left = point.clone().addScaledVector(lateral, -tapered)
     const right = point.clone().addScaledVector(lateral, tapered)
     const edges = [builder.vertex(left, t, 0)]
     if (ledge > 1) {
-      point.y += Math.sin(t * Math.PI) * width * .34
+      point.y += Math.sin(t * Math.PI) * width * .43
       edges.push(builder.vertex(point, t, .5))
       right.y -= Math.sin(t * Math.PI) * width * .29
     }
@@ -101,30 +101,37 @@ export function needleTexture() {
       }
     }
   }
-  line(11, 128, 250, 126, 1.9, 112)
-  for (let branch = 0; branch < 27; branch++) {
-    const t = (branch + .5 + rand() * 1.8) / 30
-    const side = rand() < .5 ? 1 : -1
-    const x = mix(13, 223, t)
-    const y = 128 + Math.sin(t * 7.1) * 4
-    const length = (25 + 89 * Math.sin(t * Math.PI) ** .72) * mix(.46, 1.05, rand())
-    const endX = Math.min(250, x + mix(14, 57, rand()))
-    const endY = y + side * length
-    line(x, y, endX, endY, 1.25, 134)
-    for (let twig = 0; twig < 9; twig++) {
-      const s = (twig + rand()) / 10
-      const tx = mix(x, endX, s), ty = mix(y, endY, s)
-      const fan = Math.sin(Math.PI * mix(.14, .95, s))
-      const reach = (8 + 16 * rand()) * fan
-      const ex = tx + reach * (twig % 2 ? .92 : -.88)
-      const ey = ty + side * reach * mix(.21, .76, rand())
-      line(tx,ty,ex,ey,.85,129)
-      for (let needle = 0; needle < 13; needle++) {
-        const v = (needle + rand()) / 13
-        const nx = mix(tx,ex,v), ny = mix(ty,ey,v)
-        const spread = mix(2.8, 8.5,rand()) * Math.sin(Math.PI * mix(.21,.91,v))
-        line(nx,ny,nx + spread * mix(-.44,.97,rand()),ny + side * spread * (needle % 2 ? 1 : -.78),
-          mix(.86,1.55,rand()),Math.round(mix(83,226,rand())))
+  // Leaflets cluster around short curved spurs. Vary their density and
+  // endpoints so both the interior holes and the silhouette survive the mip.
+  for (let cluster = 0; cluster < 24; cluster++) {
+    const t = (cluster + .25 + rand() * .77) / 24
+    const side = cluster % 2 === 0 ? -1 : 1
+    const x = mix(14, 225, t)
+    const y = 128 + Math.sin(t * 8.7) * 9
+    const envelope = Math.sin(t * Math.PI) ** .54
+    const reach = mix(16, 75, rand()) * envelope + 8
+    const endX = x + mix(9, 28, rand())
+    const endY = y + reach * side
+    line(x, y, endX, endY, .85, 108)
+    for (let twig = 0; twig < 6; twig++) {
+      const phase = (twig + mix(.3, .88, rand())) / 6
+      const tx = mix(x, endX, phase)
+      const ty = mix(y, endY, phase)
+      const fan = mix(.57, 1.0, Math.sin(phase * Math.PI))
+      const spread = mix(13, 23, rand()) * fan
+      const lead = twig % 2 === 0 ? -1 : 1
+      const ex = tx + lead * spread
+      const ey = ty + side * spread * mix(.14, .64, rand())
+      for (let needle = 0; needle < 19; needle++) {
+        const p = (needle + rand()) / 19
+        const bell = Math.sin(Math.PI * mix(.16,.96,p))
+        const nx = mix(tx,ex,p)
+        const ny = mix(ty,ey,p) + side * bell * 4
+        const length = mix(4.0, 12.0, rand()) * bell
+        const direction = mix(-1, 1, rand())
+        const tone = mix(99,184,rand()) + 25 * p
+        line(nx,ny,nx + length * direction,ny + side * length * mix(-.48, .87, rand()),
+          mix(1.02,1.72,rand()),Math.round(tone))
       }
     }
   }
@@ -202,7 +209,7 @@ function crown(form: number, lod: number) {
   const breadth = mix(.96, 1.28, rand())
   const bare = mix(.09, .22, rand())
   const center = (t: number) => new T.Vector3(sway * t ** 1.45, t, .026 * Math.sin(t * 4.5) * t)
-  stem(wood, Array.from({ length: 6 }, (_, i) => center(i / 5)), .029, .002, lod === 0 ? 9 : 5)
+  stem(wood, Array.from({ length: 6 }, (_, i) => center(i / 5)), .024, .0016, lod === 0 ? 9 : 5)
   const windward = rand() * Math.PI * 2
   for (let i = 0; i < 34; i++) {
     const progress = (i + rand() * .71) / 34
@@ -212,7 +219,7 @@ function crown(form: number, lod: number) {
     const gap = .71 + .29 * Math.sin(progress * 23.1 + form * 1.8) ** 2
     const reach = Math.pow(1 - progress, .69) * .35 * breadth * exposed * gap * mix(.63, 1.19, rand())
     const roll = (rand() - .46) * .84
-    const sweep = mix(-.76, .30, rand())
+    const sweep = mix(-.52, .28, rand())
     const forkRandom = random(seed + form * 563 + i * 331)
     if (lod === 2 && i % 2 === 1) continue
     const base = center(height)
@@ -221,23 +228,29 @@ function crown(form: number, lod: number) {
     elbow.y += sweep * reach * .39
     const tip = base.clone().addScaledVector(dir, reach)
     tip.y += reach * (sweep + .2)
-    if (lod < 2) stem(wood, lod === 0 ? [base, elbow, tip] : [base, tip], reach * .041, reach * .003, 4)
+    if (lod < 2) {
+      const branchEnd = base.clone().lerp(tip, .81)
+      stem(wood, lod === 0 ? [base, elbow, branchEnd] : [base, branchEnd], reach * .030, reach * .0017, 4)
+    }
     const farPitch = i % 4 > 1 ? -.88 : .88
-    spray(needles, base.clone().lerp(elbow, .22), tip, reach * (lod === 2 ? .51 : .40),
-      lod === 2 ? roll * .55 + farPitch : roll, lod === 2 ? 1 : 2)
+    const mainRoot = lod === 0 ? .43 : .18
+    spray(needles, base.clone().lerp(tip, mainRoot), tip, reach * (lod === 2 ? .48 : .29),
+      lod === 2 ? roll * .55 + farPitch : roll * .65, lod === 2 ? 1 : 2)
     const forks = lod === 0 ? 5 : lod === 1 ? 3 : 1
     for (let fork = 0; fork < forks; fork++) {
-      const t = .19 + fork * .14
+      const t = lod === 0 ? .33 + fork * .121 : .27 + fork * .16
       const split = base.clone().lerp(tip, t)
-      split.y -= Math.sin(t * Math.PI) * reach * .073
-      const twig = dir.clone().applyAxisAngle(up, (fork % 2 ? 1 : -1) * mix(.48, 1.0, forkRandom()))
-      const end = split.clone().addScaledVector(twig, reach * mix(.39, .66, forkRandom()))
-      end.y += reach * mix(-.27, .36, forkRandom())
-      const spread = mix(.17, .27, forkRandom()) * (lod === 2 ? 1.5 : 1)
-      const pitch = lod === 2 ? -farPitch : roll + (fork % 2 ? -.81 : .81)
+      split.y -= Math.sin(t * Math.PI) * reach * .055
+      const side = fork % 2 ? 1 : -1
+      const twig = dir.clone().applyAxisAngle(up, side * mix(.37,.96,forkRandom()))
+      const length = lod === 0 ? mix(.22,.40,forkRandom()) : mix(.34,.60,forkRandom())
+      const end = split.clone().addScaledVector(twig, reach * length)
+      end.y += reach * mix(-.13,.21,forkRandom())
+      const spread = mix(.145,.235,forkRandom()) * (lod === 2 ? 1.5 : 1)
+      const pitch = lod === 2 ? -farPitch : roll * .45 + side * .55
       spray(needles, split, end, reach * spread, pitch, lod === 0 ? 2 : 1)
-      if (lod === 0 && fork < 2) stem(wood, [split, end], reach * .013, reach * .002, 4)
     }
+
   }
   return { wood: wood.finish(), needles: needles.finish() }
 }
@@ -268,10 +281,11 @@ export function makeForest(bark: T.Material, needles: T.Material, distantNeedles
     contacts.push({ x, z, radius: h * .27, shade: .70 })
   }
   for (const [x, z, h, turn] of [
-    [-10, 14, 17, 2.6], [-13, 7, 12, .7], [-17, 14, 15, 1.9],
-    [-9, 22, 13, .2], [-16, 5, 10, 1.4], [-13, 24, 16, 2.2],
-    [13, 11, 15, .5], [15.6, 6, 22.8, 2.8], [17, 1, 17, 3.3], [17, 14, 14, 1.0],
-    [15, 21, 12, 2.3], [12, 32, 18, .8], [21, -7, 15, 1.6],
+    // Place the tall lake framing behind and outside the two granite sightlines.
+    [-13.2, 14, 16, 2.6], [-15.1, 7, 12, .7], [-18.5, 14, 15, 1.9],
+    [-11.5, 23, 12, .2], [-16, 5, 10, 1.4], [-15.5, 25, 16, 2.2],
+    [16.7, 11, 13, .5], [20.3, 6, 19.5, 2.8], [19.6, 1, 15, 3.3], [19.8, 14, 13, 1.0],
+    [17.8, 21, 12, 2.3], [15.2, 32, 18, .8], [22.2, -7, 14, 1.6],
     [-35, 1, 20, 2.1], [-29, -9, 16, 3.5], [-42, 1, 22, .2],
   ]) add(x, z, h, turn)
   // The lake looks toward the valley mouth. Keep the downhill faces and water open,
