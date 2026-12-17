@@ -9,11 +9,15 @@
  *  - Per-grove toroidal-wrapping static groups (`matrixAutoUpdate = false`, `freezeMatrix`,
  *    explicit `root.updateMatrix()` + `root.updateMatrixWorld(true)` on wrap, zero per-frame matrix uploads).
  *  - Fog parity (#681): full terrain-matched `weatherFog` on desktop, height-aware `leanFog = 'fx'` on mobile.
- *  - Streamed Rapier static trunk cylinder colliders keeping drive-under canopy clearance 100% open.
+ *  - Rooted springs (#568, issue 710): every paddle and rosette bends on the shared SpringFlora with
+ *    the mushroom contact sized to its height (`succulentContact`), so it answers a vehicle as the
+ *    mushroom of its height does. Static trunk cylinders remain only with world.scenerySpringPhysics 0.
+ *    The canopy cap starts at the paddle's clear height, keeping drive-under clearance open.
  *  - Active strictly on Mire (`terrain.look === 8`); builds zero meshes and zero colliders elsewhere.
  */
 import * as THREE from 'three/webgpu'
 import { attribute, vec3 } from 'three/tsl'
+import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
@@ -26,6 +30,9 @@ import { stationaryHistory } from './chainSlots'
 import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 import type { TerrainData } from './generate'
 import { buildGrottoLayout } from './Grottos'
+import { GROTTO_HEIGHT } from './grottoShapes'
+import type { MushroomContact } from './mushroomContact'
+import { SpringFlora, mushroomShapes, type FloraWheels } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -67,10 +74,19 @@ export interface MixedSucculentLayout {
   groveCenters: { x: number; z: number }[]
 }
 
-const INSTANCE_TARGET = 120
-const PADDLE_TARGET = 64
-const ROSETTE_TARGET = INSTANCE_TARGET - PADDLE_TARGET
-const GROVE_COUNT = 12
+/**
+ * Succulents a world as a share of its mushrooms (#568). The owner on 16 December 2026: "you have
+ * far, far too many of them on mire at the moment. They should be slightly more rare than the
+ * mushrooms even." Each seed gets this share of its own mushroom plants, so the two keep their
+ * proportion whatever a seed's grottos hold. Mushroom placement is never changed by it.
+ */
+export const SUCCULENT_SHARE_OF_MUSHROOMS = 0.85
+/** The mushrooms a world is counted against when no grotto layout is to hand (a default Mire holds 56 to 68). */
+const NOMINAL_MUSHROOMS = 62
+/** Paddles' share of a world's succulents; the rest are rosettes (64 : 56 before #568's thinning). */
+const PADDLE_SHARE = 0.55
+/** Groves a world: fewer than its mushroom stands (seven on a default Mire), so a driver meets them a little less often. */
+const GROVE_COUNT = 6
 const LOD_SPLIT_DESKTOP = 185
 const LOD_SPLIT_MOBILE = 110
 const DEFAULT_DRAW_DIST = 620
@@ -80,7 +96,47 @@ const COLLIDER_MOVER_ACTIVATE = 55
 const COLLIDER_MOVER_PRUNE = 75
 const COLLIDER_SYNC_STEP = 12
 
+const UP = new THREE.Vector3(0, 1, 0)
 const unit = (h: number, shift: number): number => ((h >>> shift) & 1023) / 1023
+
+/** A paddle's height to the top of its canopy, and its canopy's radius, at scale 1 (buildSucculentGeometries). */
+const PADDLE_HEIGHT = 8.6
+const PADDLE_CAP = 3.6
+/** A rosette's height to its leaf tips, its caudex radius, leaf spread and the height its leaves start, at scale 1. */
+const ROSETTE_HEIGHT = 3.4
+const ROSETTE_STEM = 0.62
+const ROSETTE_CAP = 2.9
+const ROSETTE_NECK = 0.9
+/** The largest mushroom-unit scale that is still a young, soft plant (mushroomContact.ts, smallMushroom). */
+const YOUNG_PLANT_SCALE = 0.9
+/**
+ * A rosette's share of the young plant's launch (#568). At the full pop a truck driving over one at
+ * 15 to 20 m/s was thrown past vertical before it landed; at this share it still feels the hop and
+ * stays on its wheels. Mushrooms and paddles keep the full launch.
+ */
+const ROSETTE_POP = 0.3
+
+/**
+ * The spring contact a succulent bends on (#568, issue 710): the mushroom contact (mushroomContact.ts)
+ * sized to the plant, so a vehicle meets it as it meets the mushroom of its height. Its `scale` is its
+ * height in mushroom units (GROTTO_HEIGHT a unit), which sets its stiffness (mushroomResistance).
+ * A paddle is an elder stem, its trunk, with its canopy as the cap above its clear height. A rosette
+ * is a young plant whatever its size: fleshy leaves on a short caudex that a hull drives into and
+ * bends, over a solid foot, with a share of the young mushroom's pop (ROSETTE_POP). The owner,
+ * 16 December 2026: "Both should spring much like the mushrooms do."
+ */
+export function succulentContact(it: SucculentInstance): MushroomContact {
+  const s = it.scale
+  if (it.kind === 'paddles') {
+    const height = PADDLE_HEIGHT * s
+    return { height, stem: it.trunkRadius, cap: PADDLE_CAP * s, neckHeight: it.minCanopyClearY, scale: height / GROTTO_HEIGHT }
+  }
+  const height = ROSETTE_HEIGHT * s
+  return {
+    height, stem: ROSETTE_STEM * s, cap: ROSETTE_CAP * s, neckHeight: ROSETTE_NECK * s,
+    scale: Math.min(YOUNG_PLANT_SCALE, height / GROTTO_HEIGHT), pop: ROSETTE_POP,
+  }
+}
 
 class GeoAcc {
   pos: number[] = []
@@ -373,9 +429,10 @@ export function buildSucculentGeometries(kind: SucculentKind): {
 
 /**
  * Deterministic mixed clustered Mire succulent grove layout (#568):
- * Active strictly on Mire (`terrain.look === 8`), producing up to 120 plants across 12 groves:
- *  - Up to 64 tall branching jade paddles (scale 1.05..1.52, overhang >= 3.99 m, trunk gap >= 12 m)
- *  - Up to 56 low sculptural spiral rosettes (scale 0.56..0.84) tucked along route edges and grove rims
+ * Active strictly on Mire (`terrain.look === 8`), producing at most SUCCULENT_SHARE_OF_MUSHROOMS of
+ * the world's mushroom plants (slightly rarer than the mushrooms) across up to GROVE_COUNT groves:
+ *  - PADDLE_SHARE of them tall branching jade paddles (scale 1.05..1.52, overhang >= 3.99 m, trunk gap >= 12 m)
+ *  - the rest low sculptural spiral rosettes (scale 0.56..0.84) tucked along route edges and grove rims
  * Guarantees clear driving corridors, wide-vehicle clearance, mushroom grotto spacing (>= 15 m),
  * dry bank margins (>= 2.0 m above liquid), and zero placement on roads or spawn pads.
  */
@@ -384,7 +441,7 @@ export function buildMixedSucculentLayout(
   sampler: HeightSampler,
   liquidTop: (x: number, z: number) => number,
   wet: (x: number, z: number) => boolean,
-  existingGrottos?: readonly { x: number; z: number }[],
+  existingGrottos?: readonly { x: number; z: number; plants?: readonly unknown[] }[],
 ): MixedSucculentLayout {
   if (Math.round(data.settings.look) !== LOOK_MIRE) {
     return { paddles: [], rosettes: [], groveCenters: [] }
@@ -404,9 +461,20 @@ export function buildMixedSucculentLayout(
     const gz = (sampler.heightAt(x, z + d) - sampler.heightAt(x, z - d)) / (2 * d)
     return Math.hypot(gx, gz)
   }
-  const grottoPoints = existingGrottos
-    ? existingGrottos
-    : buildGrottoLayout(data, (x, z) => sampler.heightAt(x, z), slopeAt, liquidTop, wet, 1, 0, 0.5).map(g => ({ x: g.x, z: g.z }))
+  const grottoPoints: readonly { x: number; z: number; plants?: readonly unknown[] }[] = existingGrottos
+    ?? buildGrottoLayout(data, (x, z) => sampler.heightAt(x, z), slopeAt, liquidTop, wet, 1, 0, 0.5)
+  // Count the world's mushrooms when every site says how many it holds. A known count of zero
+  // grows none; only a count that is unavailable (sites given without their plants) uses a default Mire's.
+  let mushrooms: number | null = 0
+  for (let i = 0; i < grottoPoints.length; i++) {
+    const plants = grottoPoints[i].plants
+    if (!plants) { mushrooms = null; break }
+    mushrooms += plants.length
+  }
+  const instanceTarget = Math.floor((mushrooms ?? NOMINAL_MUSHROOMS) * SUCCULENT_SHARE_OF_MUSHROOMS)
+  if (instanceTarget <= 0) return { paddles: [], rosettes: [], groveCenters: [] }
+  const paddleTarget = Math.round(instanceTarget * PADDLE_SHARE)
+  const rosetteTarget = instanceTarget - paddleTarget
 
   const roadDistAt = (x: number, z: number): number => {
     const ix = Math.max(0, Math.min(data.resolution - 1, Math.round((x + half) / data.cell)))
@@ -473,11 +541,11 @@ export function buildMixedSucculentLayout(
   const rosettes: SucculentInstance[] = []
 
   // Phase 1: Tall branching jade paddles forming open drive-under clearings (trunk gap >= 12 m, road >= 18 m).
-  const perGrovePaddles = Math.ceil(PADDLE_TARGET / Math.max(1, centers.length))
-  for (let gi = 0; gi < centers.length && paddles.length < PADDLE_TARGET; gi++) {
+  const perGrovePaddles = Math.ceil(paddleTarget / Math.max(1, centers.length))
+  for (let gi = 0; gi < centers.length && paddles.length < paddleTarget; gi++) {
     const c = centers[gi]
     let placed = 0
-    for (let k = 0; k < 140 && placed < perGrovePaddles && paddles.length < PADDLE_TARGET; k++) {
+    for (let k = 0; k < 140 && placed < perGrovePaddles && paddles.length < paddleTarget; k++) {
       const h = hash2(gi * 211 + k, 73, seed)
       const ang = unit(h, 0) * Math.PI * 2
       const rad = 8.5 + Math.sqrt(unit(h, 10)) * 21.5
@@ -502,11 +570,11 @@ export function buildMixedSucculentLayout(
   }
 
   // Phase 2: Low sculptural spiral rosettes grouped along driving route edges & outer grove margins.
-  const perGroveRosettes = Math.ceil(ROSETTE_TARGET / Math.max(1, centers.length))
-  for (let gi = 0; gi < centers.length && rosettes.length < ROSETTE_TARGET; gi++) {
+  const perGroveRosettes = Math.ceil(rosetteTarget / Math.max(1, centers.length))
+  for (let gi = 0; gi < centers.length && rosettes.length < rosetteTarget; gi++) {
     const c = centers[gi]
     let placed = 0
-    for (let k = 0; k < 180 && placed < perGroveRosettes && rosettes.length < ROSETTE_TARGET; k++) {
+    for (let k = 0; k < 180 && placed < perGroveRosettes && rosettes.length < rosetteTarget; k++) {
       const h = hash2(gi * 257 + k, 139, seed ^ 0x9e3)
       const ang = unit(h, 0) * Math.PI * 2
       const rad = 18 + unit(h, 10) * 24
@@ -539,6 +607,14 @@ interface GroveRenderGroup {
   root: THREE.Group
   lod0: THREE.InstancedMesh[]
   lod1: THREE.InstancedMesh[]
+}
+
+/** Where one succulent is drawn: its slot in its grove's two level-of-detail meshes. */
+interface SucculentSlot {
+  meshes: THREE.InstancedMesh[]
+  index: number
+  gx: number
+  gz: number
 }
 
 interface TrunkColliderSpec {
@@ -574,6 +650,13 @@ export class SucculentGroves implements System {
   /** The rosettes' roots and keys, for their leaves to part round a hull (issue 710, landParting.ts). */
   private partList: PartingPlant[] = []
   private readonly stopParting = addPartingPlants(() => this.partList)
+  /** The succulents' rooted springs (#568); none with world.scenerySpringPhysics 0, when trunks are static. */
+  private springs?: SpringFlora
+  private readonly tiltM = new THREE.Matrix4()
+  private readonly tiltQ = new THREE.Quaternion()
+  private readonly yawQ = new THREE.Quaternion()
+  private readonly tiltP = new THREE.Vector3()
+  private readonly tiltS = new THREE.Vector3()
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -651,7 +734,9 @@ export class SucculentGroves implements System {
       this.sampler,
       this.liquidTop,
       this.wet,
-      existing && existing.length > 0 ? existing : undefined,
+      // The grottos' own sites whenever there is a grotto system, even none: a world with its
+      // mushrooms switched off is a known zero and grows no succulents.
+      existing,
     )
     const all = [...mixed.paddles, ...mixed.rosettes]
     this.items = all
@@ -666,6 +751,7 @@ export class SucculentGroves implements System {
     const invSize = this.size > 0 ? 1 / this.size : 0
     const wrapDelta = (d: number): number => (this.size > 0 ? d - Math.round(d * invSize) * this.size : d)
     const dummy = new THREE.Object3D()
+    const slots = new Map<SucculentInstance, SucculentSlot>()
 
     const byGrove = new Map<number, { paddles: SucculentInstance[]; rosettes: SucculentInstance[] }>()
     for (const p of mixed.paddles) {
@@ -719,6 +805,7 @@ export class SucculentGroves implements System {
       if (bucket.paddles.length) {
         const m0 = buildInstanced(this.paddleGeos.lod0, bucket.paddles, center.x, center.z, 'mire-succulent-paddles', 0)
         const m1 = buildInstanced(this.paddleGeos.lod1, bucket.paddles, center.x, center.z, 'mire-succulent-paddles', 1)
+        bucket.paddles.forEach((p, i) => slots.set(p, { meshes: [m0, m1], index: i, gx: center.x, gz: center.z }))
         m1.visible = false
         root.add(m0, m1)
         lod0.push(m0)
@@ -727,6 +814,7 @@ export class SucculentGroves implements System {
       if (bucket.rosettes.length) {
         const m0 = buildInstanced(this.rosetteGeos.lod0, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 0)
         const m1 = buildInstanced(this.rosetteGeos.lod1, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 1)
+        bucket.rosettes.forEach((r, i) => slots.set(r, { meshes: [m0, m1], index: i, gx: center.x, gz: center.z }))
         for (const mesh of [m0, m1]) {
           const patch = landPartPatch()
           mesh.userData.partPatch = patch
@@ -744,6 +832,30 @@ export class SucculentGroves implements System {
 
     markStaticCurveTree(this.group)
 
+    // Rooted springs (#568): each plant bends on the shared SpringFlora with its mushroom contact.
+    const springWorld = this.springsWanted() ? this.world : undefined
+    if (springWorld) {
+      const springs = new SpringFlora(springWorld, this.size)
+      this.springs = springs
+      for (let i = 0; i < all.length; i++) {
+        const it = all[i]
+        const slot = slots.get(it)
+        if (!slot) continue
+        const contact = succulentContact(it)
+        const reach = contact.height + contact.cap
+        springs.register({
+          x: it.x, y: it.y, z: it.z, yaw: it.yaw, radius: reach, mushroom: contact,
+          // Bots and other players wake the plants they reach too, as the trunks were streamed round them.
+          wake: reach + 16,
+          shapes: () => mushroomShapes(contact.height, contact.stem, contact.cap),
+          draw: tilt => this.drawTilt(it, slot, tilt),
+          visible: () => this.activeFlag,
+        })
+      }
+      this.lastCamX = NaN
+      this.lastCamZ = NaN
+      return
+    }
     // Register trunk collider specs (streamed cleanly around player & active bots in syncColliders).
     for (let i = 0; i < all.length; i++) {
       const it = all[i]
@@ -760,6 +872,35 @@ export class SucculentGroves implements System {
     }
     this.lastCamX = NaN
     this.lastCamZ = NaN
+  }
+
+  /** Whether plants get springs: a physics world to hold them and the spring switch on. Rebuild and update share it. */
+  private springsWanted(): boolean {
+    return Boolean(this.world) && scenerySpringPhysics.value > 0
+  }
+
+  /** Draw one succulent leaning on its spring about its root, in both of its grove's level-of-detail meshes. */
+  private drawTilt(it: SucculentInstance, slot: SucculentSlot, tilt: THREE.Quaternion): void {
+    const size = this.size, inv = size > 0 ? 1 / size : 0
+    const wrap = (d: number): number => (size > 0 ? d - Math.round(d * inv) * size : d)
+    this.yawQ.setFromAxisAngle(UP, it.yaw)
+    this.tiltQ.copy(tilt).multiply(this.yawQ)
+    this.tiltP.set(wrap(it.x - slot.gx), it.y, wrap(it.z - slot.gz))
+    this.tiltM.compose(this.tiltP, this.tiltQ, this.tiltS.setScalar(it.scale))
+    for (let k = 0; k < slot.meshes.length; k++) {
+      slot.meshes[k].setMatrixAt(slot.index, this.tiltM)
+      slot.meshes[k].instanceMatrix.needsUpdate = true
+    }
+  }
+
+  /** Every vehicle near the succulents meets their springs (#568, issue 710), as the mushrooms' do. */
+  interact(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    this.springs?.step(body, dt, extraBodies, wheelsOf)
+  }
+
+  /** The succulents' springs, for weapons, gusts and the grapple; undefined when their trunks are static. */
+  get floraSprings(): SpringFlora | undefined {
+    return this.springs
   }
 
   private createSpecCollider(s: TrunkColliderSpec, wx: number, wz: number): RAPIER.Collider | null {
@@ -865,6 +1006,8 @@ export class SucculentGroves implements System {
   }
 
   update(): void {
+    // The spring switch changed: plant springs or static trunks to match (as trees.ts does).
+    if (this.activeFlag && !!this.springs !== this.springsWanted()) this.rebuild()
     if (!this.groves.length) return
     const camX = this.camera.position.x
     const camZ = this.camera.position.z
@@ -908,6 +1051,8 @@ export class SucculentGroves implements System {
 
   private clear(): void {
     this.partList = []
+    this.springs?.dispose()
+    this.springs = undefined
     if (this.world) {
       for (let i = 0; i < this.colliderSpecs.length; i++) {
         const c = this.colliderSpecs[i].collider
