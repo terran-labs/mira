@@ -267,6 +267,69 @@ describe('registry wake', () => {
     }
   })
 
+
+  it('with the shared counter, gives an empty host its live zero at once and the shared day once read, never a false zero', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(start)
+    const fixture = storageFixture(counterStub(() => 7))
+    try {
+      const empty = fixture.room('#status')
+      expect(await populationOf(empty)).toEqual({ online: 0 })
+      await fixture.settle()
+      expect(await populationOf(empty)).toEqual({ online: 0, today: 7 })
+    } finally {
+      fixture.database.close()
+    }
+    // The counter down: the live zero alone, never a day.
+    const down = storageFixture(counterStub(() => new Error('counter down')))
+    try {
+      const empty = down.room('#status')
+      expect(await populationOf(empty)).toEqual({ online: 0 })
+      await down.settle()
+      expect(await populationOf(empty)).toEqual({ online: 0 })
+    } finally {
+      down.database.close()
+    }
+  })
+
+  it('with the shared counter, withholds even a warm shared day while a live room\'s keys are unknown, and states it after fresh reports or expiry', async () => {
+    let now = start
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let shared: number | Error = 5
+    const fixture = storageFixture(counterStub(() => shared))
+    try {
+      const warm = fixture.room('#status')
+      await reportTo(warm, 'keyed-world', [key(1)])
+      await fixture.settle()
+      expect(await populationOf(warm)).toEqual({ online: 1, today: 5 })
+      // A keyless report in the same, warm instance: the day is unknown, so it is withheld.
+      await reportTo(warm, 'legacy-world', null)
+      await fixture.settle()
+      expect(await populationOf(warm)).toBeUndefined()
+      await fixture.settle()
+      expect(await populationOf(warm)).toBeUndefined()
+      await reportTo(warm, 'legacy-world', [key(2)])
+      await fixture.settle()
+      expect(await populationOf(warm)).toEqual({ online: 2, today: 5 })
+
+      // Restarted with a lease saved without its keys (pre-upgrade): withheld though the counter answers.
+      fixture.database.exec("UPDATE lobby_population_rooms SET room = substr(room, 7) WHERE room LIKE 'keyed:%'")
+      const restarted = fixture.room('#status')
+      expect(await populationOf(restarted)).toBeUndefined()
+      await fixture.settle()
+      expect(await populationOf(restarted)).toBeUndefined()
+      // Its leases run out: the live count and the shared day are both exact again.
+      now = start + PRESENCE_TTL_MS
+      expect(await populationOf(restarted)).toEqual({ online: 0, today: 5 })
+
+      // The counter down with an unknown lease: nothing at all.
+      shared = new Error('counter down')
+      await reportTo(restarted, 'legacy-world', null)
+      await fixture.settle()
+      expect(await populationOf(restarted)).toBeUndefined()
+    } finally {
+      fixture.database.close()
+    }
+  })
   it('with the shared counter, shows its day after a wake, never the host\'s own, and the live count once known', async () => {
     let now = start
     vi.spyOn(Date, 'now').mockImplementation(() => now)

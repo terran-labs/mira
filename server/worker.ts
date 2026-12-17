@@ -850,7 +850,15 @@ export class RoomDO {
       try {
         const store = this.populationStore()
         if (!store) return undefined
-        if (!store.exists()) return hasKnownRooms ? undefined : { online: 0, today: 0 }
+        if (!store.exists()) {
+          if (hasKnownRooms) return undefined
+          if (!this.env.PLAYERS_TODAY) return { online: 0, today: 0 }
+          // An empty host bound to the shared counter: its live zero is exact, but the day is the
+          // counter's (other hosts may have counted players today), so it is read, never assumed 0.
+          this.flushSharedToday(now)
+          const today = this.sharedToday.today(now)
+          return today === null ? { online: 0 } : { online: 0, today }
+        }
         this.population = store.load(now)
       } catch {
         return undefined
@@ -867,7 +875,9 @@ export class RoomDO {
     // warm while rooms are still reporting, so the day's count is ready as soon as it can be.
     this.flushSharedToday(now)
     const today = this.sharedToday.today(now)
-    if (today === null) return local.online !== undefined ? online : undefined
+    // A live room whose players' keys are unknown never reached the counter either: its day would
+    // undercount, so it is withheld (still warmed) until fresh complete reports or the lease's end.
+    if (today === null || local.today === undefined) return local.online !== undefined ? online : undefined
     return { ...online, today }
   }
   /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
