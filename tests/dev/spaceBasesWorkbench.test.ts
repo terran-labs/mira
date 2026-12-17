@@ -12,6 +12,8 @@ import {
   spaceBaseSpawnPose,
   spaceBaseWorldPlaytestURL,
 } from '../../src/dev/theLab/spaceBasesState'
+import { spaceBaseBiome, spaceBaseSite } from '../../src/dev/theLab/spaceBasesTerrain'
+import { heightfieldDesc } from '../../src/world/terrain/collider'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
@@ -93,6 +95,30 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
     }
   })
 
+  it('seats every home design on real biome terrain and keeps wheels above the sea at entry', () => {
+    const worlds = new Map<string, ReturnType<typeof spaceBaseBiome>>()
+    const physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      for (const design of SPACE_BASE_DESIGNS) {
+        let biome = worlds.get(design.defaultBiome)
+        if (!biome) {
+          biome = spaceBaseBiome(design.defaultBiome, 42)
+          worlds.set(design.defaultBiome, biome)
+        }
+        const site = spaceBaseSite(biome.data, design.id, biome.sea)
+        const spawn = spaceBaseSpawnPose(site.plan, design.id)
+        const groundY = site.sampler.heightAt(site.x + spawn.x, site.z + spawn.z)
+        const collider = physics.createCollider(heightfieldDesc(site.data, 0).setTranslation(-site.x, 0, -site.z))
+        const ray = new RAPIER.Ray({ x: spawn.x, y: groundY + 6, z: spawn.z }, { x: 0, y: -1, z: 0 })
+        expect(collider.castRay(ray, 12, true), design.id).toBeCloseTo(6, 3)
+        expect(groundY, design.id).toBeGreaterThan(biome.sea)
+        physics.removeCollider(collider, true)
+      }
+    } finally {
+      physics.free()
+    }
+  }, 30_000)
+
   it('parses and sanitizes workbench query state and builds a private full-world playtest link with Space Bases opted in', () => {
     expect(parseSpaceBasesState(new URLSearchParams())).toEqual({
       archetype: 'arrival-court',
@@ -123,6 +149,9 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
     expect(parseSpaceBasesState(new URLSearchParams('vehicle=omega&config=3')).config).toBe(3)
     expect(parseSpaceBasesState(new URLSearchParams('vehicle=cyber&config=3')).config).toBe(3)
     expect(parseSpaceBasesState(new URLSearchParams('vehicle=buggy&config=3')).config).toBe(0)
+
+    expect(parseSpaceBasesState(new URLSearchParams('archetype=pavilion-hangar')).biome).toBe('ares')
+    expect(parseSpaceBasesState(new URLSearchParams('archetype=pavilion-hangar&biome=volcanic')).biome).toBe('volcanic')
 
     const entry = new URL('https://beta.mira.cc/v/26.12.1307/assets/creation-build/lab.html?room=secret&webgl=1&gfx=3')
     const url = spaceBaseWorldPlaytestURL(parsed, entry)
