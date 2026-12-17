@@ -714,6 +714,7 @@ export class MiraBuggy extends Vehicle {
   /** Shared ECU contact grace and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
   override get airAttitude(): AirGyroState { return this.airGyro }
+  override get unloadedWheelSpeed(): number { return this.wheelsGrounded > 0 ? 0 : this.motorSpeed }
 
 
   /** The driver's eye, for the ride camera (see RIDE_HEIGHT). */

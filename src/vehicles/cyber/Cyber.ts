@@ -432,6 +432,7 @@ export class Cyber extends Vehicle {
   /** Shared ECU contact gate and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
   override get airAttitude(): AirGyroState { return this.airGyro }
+  override get unloadedWheelSpeed(): number { return this.wheelsGrounded > 0 ? 0 : this.motorSpeed }
 
   /** Seconds since a wheel last touched or left near-ground band (0 while grounded/near). */
   private airTime = 0
