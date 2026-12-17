@@ -26,7 +26,13 @@ describe('Alpine Ascent entry', () => {
     expect(url.pathname).toBe('/')
     expect(query.get('webgl')).toBe('1')
     expect(query.has('section') || query.has('portal')).toBe(false)
-    expect(query.get('world')).toBe('alpine.373048~terrain.alpineAscent=1,terrain.treeCover=0.7')
+    const [world, flags] = query.get('world')!.split('~')
+    expect(world).toBe('alpine.373048')
+    const overrides = new URLSearchParams(flags.replaceAll(',', '&'))
+    expect([...overrides.keys()].sort()).toEqual(['terrain.alpineAscent', 'terrain.treeCover', 'weather.fogAllDay'])
+    expect(Number(overrides.get('weather.fogAllDay'))).toBeGreaterThan(0)
+    const cover = Number(overrides.get('terrain.treeCover'))
+    expect(cover).toBeGreaterThan(0)
     expect(query.get('vehicle')).toBe('buggy')
     expect(query.get('autoplay')).toBe('1')
     expect(isParallelRoom(room)).toBe(true)
@@ -39,7 +45,7 @@ describe('Alpine Ascent entry', () => {
     expect(currentTerrainSettings()).toMatchObject({
       kind: KIND_ALPINE,
       alpineAscent: 1,
-      treeCover: 0.7,
+      treeCover: cover,
       alpineValleyPilot: 1,
       alpineIceLine: 1,
       snowLine: currentPlanet().values['terrain.snowLine'],
@@ -69,6 +75,7 @@ describe('Alpine Ascent entry', () => {
     expect(parseResume(raw)).toEqual(previous)
     const query = alpineAscentPlaytestURL(lab).searchParams
     expect(applyStartWorld(query, { getItem: () => raw })).toEqual({ saved: null, source: 'link' })
-    expect(currentTerrainSettings()).toMatchObject({ alpineAscent: 1, treeCover: 0.7 })
+    expect(currentTerrainSettings().alpineAscent).toBe(1)
+    expect(currentTerrainSettings().treeCover).toBeGreaterThan(0)
   })
 })

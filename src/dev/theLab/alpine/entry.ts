@@ -10,6 +10,11 @@ export function alpineAscentPlaytestURL(entry: URL): URL {
     planet: 'alpine',
     seed: ALPINE_VALLEY_SEED,
     vehicle: 'buggy',
-    settings: { [alpineAscent.def.id]: 1, [terrainTreeCover.def.id]: 0.7 },
+    settings: {
+      [alpineAscent.def.id]: 1,
+      [terrainTreeCover.def.id]: 0.7,
+      // Retain a little of the dawn bank over the basin even on a midday visit.
+      'weather.fogAllDay': 0.35,
+    },
   }, entry)
 }
