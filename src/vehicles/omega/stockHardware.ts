@@ -310,32 +310,32 @@ function interior(p: StockParts) {
   )
   p.rings('cabin', tub)
   p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
-  // The padded upper pad turns down into a separate lower fascia. The section at
-  // the door rolls away from the windscreen, leaving the original sightline.
-  p.rings('matte', [-0.77, -0.68, -0.34, 0.34, 0.68, 0.77].map((x) => {
-    const end = Math.abs(x) > 0.7
-    const section = [[0.56, 0.165], [1.045, 0.165], [1.045, 0.42], [0.86, 0.44],
-      [0.62, 0.426], [0.567, 0.401], [0.54, 0.365], [0.54, 0.208]]
-    return section.map(([y, z]): Point => [x, y + (end ? 0.035 : 0), z - (end ? 0.025 : 0)])
+  // The light upper pad wraps down to a broad metallic rail. The pods sit
+  // proud of that rail while the lower dashboard recedes into shadow.
+  p.rings('matte', [-0.77, -0.66, 0, 0.66, 0.77].map((x) => {
+    const taper = Math.abs(x) ** 3 * 0.05
+    const section = [[0.60, 0.313], [1.04, 0.34], [1.04, 0.416], [0.81, 0.44],
+      [0.58, 0.418], [0.54, 0.387], [0.54, 0.347]]
+    return section.map(([y, z]): Point => [x, y + taper, z - taper])
   }), 38)
-  p.box('matte', [0.57, 0.037, 0.106], [0.455, 0.542, 0.284], 0.009)
-  p.box('seat', [0.49, 0.014, 0.059], [0.455, 0.519, 0.29], 0.004)
-  p.box('bronze', [0.485, 0.017, 0.011], [0.455, 0.514, 0.261], 0.004)
-  for (const z of [0.282, 0.295, 0.308]) p.box('cabin', [0.458, 0.014, 0.006], [0.455, 0.51, z])
-  for (const [x, w, h, z] of [
-    [-0.45, 0.326, 0.133, 0.422],
-    [0, 0.397, 0.192, 0.412],
-  ]) {
-    const tilt: Point = [-0.12, 0, 0]
-    p.box('matte', [w, 0.058, h], [x, 0.519, z], 0.012, tilt)
-    p.box('seat', [w - 0.011, 0.014, h - 0.01], [x, 0.489, z], 0.006, tilt)
-    p.box('screen', [w - 0.04, 0.003, h - 0.034], [x, 0.481, z + 0.001], 0, tilt)
+  p.box('trimlight', [1.25, 0.13, 0.013], [0, 0.74, 0.437], 0.004)
+  p.box('matte', [1.46, 0.3, 0.204], [0, 0.702, 0.235], 0.024)
+  for (const [x, w] of [[-0.51, 0.49], [0.46, 0.58]]) {
+    p.box('matte', [w, 0.055, 0.073], [x, 0.545, 0.335], 0.012)
+    p.box('bronze', [w - 0.028, 0.012, 0.014], [x, 0.516, 0.359], 0.004)
+    p.box('seat', [w - 0.055, 0.017, 0.032], [x, 0.513, 0.335], 0.004)
+    p.box('cabin', [w - 0.073, 0.011, 0.005], [x, 0.502, 0.337])
   }
-  p.box('matte', [0.373, 0.057, 0.09], [0, 0.516, 0.276], 0.01)
-  for (const x of [-0.143, -0.086, -0.029, 0.029, 0.086, 0.143]) {
-    p.box('trimlight', [0.043, 0.028, 0.016], [x, 0.483, 0.28], 0.004, [-0.25, 0, 0])
+  for (const [x, w, h, z] of [[-0.45, 0.296, 0.129, 0.426], [0, 0.36, 0.18, 0.415]]) {
+    const tilt: Point = [-0.20, 0, 0]
+    p.box('matte', [w, 0.041, h], [x, 0.526, z], 0.01, tilt)
+    p.box('seat', [w - 0.018, 0.015, h - 0.015], [x, 0.503, z], 0.006, tilt)
+    p.box('screen', [w - 0.047, 0.005, h - 0.043], [x, 0.493, z], 0, tilt)
   }
-  p.box('cabin', [0.315, 0.02, 0.026], [0, 0.485, 0.244], 0.005)
+  p.box('matte', [0.33, 0.05, 0.049], [0, 0.518, 0.299], 0.009)
+  for (const x of [-0.11, -0.055, 0, 0.055, 0.11]) {
+    p.box('bronze', [0.033, 0.018, 0.014], [x, 0.486, 0.301], 0.004)
+  }
   p.box('cabin', [0.3, 1.1, 0.42], [0, 0, -0.08], 0.03)
   p.box('trimlight', [0.2, 0.42, 0.012], [0, 0.2, 0.134])
   p.box('cabin', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
