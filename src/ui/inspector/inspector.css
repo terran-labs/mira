@@ -105,16 +105,53 @@ html .mira-shell .world-inspector .is-search-hidden { display: none !important; 
 .mira-shell .world-inspector input[type=number] { width: 100%; min-height: 26px; padding: 2px 6px; border-radius: 6px; border: 1px solid rgb(255 255 255 / .16); background: rgb(0 0 0 / .28); color: var(--s3-ink); font: 400 13px system-ui, sans-serif; }
 .mira-shell .wi-seg { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .mira-shell .world-inspector .wi-seg button { padding: 3px 9px; font-size: 12.5px; }
-.mira-shell .world-inspector .wi-gravity-presets { grid-column: 1 / -1; }
-.mira-shell .world-inspector .wi-gravity-quick {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-  gap: 4px 8px; padding: 2px 8px 6px; margin-block-end: 4px;
-  border-bottom: 1px solid transparent; border-image: var(--rule) 1;
+.mira-shell .world-inspector .wi-gravity-presets { grid-column: 1 / -1; justify-content: center; }
+.mira-shell .world-inspector .wi-gravity-presets > button { min-height: 32px; }
+/* Earth, Mars and Moon share one centred line under the World slider, down to a 320 px phone (#757).
+   The group uses the row's whole width, its reset slots included, and the pills are a little
+   tighter than other segments; these rules outrank the right-aligned segment default in
+   card-chrome.css. With large text or an exceptionally narrow card the pills wrap, each line
+   still centred, and nothing clips. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets {
+  justify-content: center; flex-wrap: wrap; gap: 6px 4px; min-width: 0;
+  margin-inline: calc(-1 * var(--reset-slot, 24px));
 }
-.mira-shell .world-inspector .wi-gravity-quick output {
-  display: block; float: none; color: var(--s3-dim); font-size: 12px; font-variant-numeric: tabular-nums;
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 8px; }
+@media (max-width: 360px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets {
+    margin-inline: calc(-1 * var(--reset-slot, 24px) - 6px); column-gap: 3px;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 6px; font-size: 12px; }
 }
-.mira-shell .world-inspector :is(.wi-gravity-presets, .wi-gravity-quick) .wi-seg > button { min-height: 32px; }
+/* The row's reset stays beside the slider line, clear of the presets (as the Game mode row's does). */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="world.gravity"] > button.reset-control {
+  top: 0; bottom: auto; height: var(--wi-row, 44px); min-height: var(--wi-row, 44px);
+}
+/* A narrow World card (a 320 px phone): the slider rows' three-column grid left the name a track a
+   couple of pixels wide, so "Gravity (m/s²)" stacked one character per line (#757). There the name
+   takes its own line across the row and the slider and its number share the line below; the empty
+   leading reset slot gives most of its width back. The reset stays beside the name, the presets
+   stay centred on the row, and wider cards keep the usual layout. */
+@media (max-width: 360px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) {
+    grid-template-columns: minmax(0, 1fr) var(--wi-num, 50px); column-gap: 6px; row-gap: 0; padding-inline-start: 12px;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-label {
+    grid-column: 1 / -1; padding-block: 8px 0;
+  }
+  /* The presets reach past the row's box here, and content-visibility: auto paints a row only
+     inside its box: it cut the chosen Earth's and Moon's outlines. Paint this one row normally
+     and keep the line, focus ring included, inside the card body's clip. */
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] { content-visibility: visible; }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-gravity-presets {
+    margin-inline: -17px calc(-1 * var(--reset-slot, 24px) - 5px);
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row > .wi-gravity-presets > button { padding: 0 5px; }
+}
+/* A locked room disables the presets; the chosen one keeps its outline, dimmed with the rest. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button[aria-pressed="true"]:disabled {
+  outline: var(--control-hover-outline); outline-offset: -1px;
+}
 .mira-shell .wi-world-save { margin-top: 10px; }
 .mira-shell .wi-foot { margin-top: 10px; }
 /* A locked world dims the rows it locks: shared ones. Your own settings stay as they are. */
