@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -818,4 +818,31 @@ describe('galaxy layout', () => {
     expect(openingDistance(liveBodies, 1440, 900)).toBeGreaterThan(0)
     expect(openingDistance(liveBodies, 390, 844)).toBeGreaterThan(0)
   })
+
+  // #747, the owner: "your alpine and glacial planets are literally smashing into each other". The
+  // worlds keep circling and the view keeps drifting, so a view is judged over the whole lap at
+  // every heading the drift reaches, sampled more densely here than the solver samples it.
+  const lapBodies = () => lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+  const lap = (bodies: OrbitBody[], start: number, samples: number) =>
+    Array.from({ length: samples }, (_, k) => orbitLayout(bodies, start + LOBBY_ORBIT_PERIOD * k / samples, false, 'lobby-display'))
+  const lapViewports = [
+    { name: 'photographed desktop', width: 1706, height: 988, landscape: false, squeeze: false },
+    { name: 'desktop', width: 1440, height: 900, landscape: false, squeeze: false },
+    { name: 'phone', width: 390, height: 844, landscape: false, squeeze: true },
+    { name: 'short landscape', width: 844, height: 390, landscape: true, squeeze: false },
+  ]
+
+  it.each(lapViewports)('keeps unrelated globes apart over the whole lap in the $name overview', vp => {
+    const bodies = lapBodies(), start = 1_797_444_000
+    const frame = [0.5, 0.5, 1] as const
+    const viewport = { width: vp.width, height: vp.height, frame, landscape: vp.landscape, squeeze: vp.squeeze,
+      bounds: { left: 12, right: vp.width - 12, top: 8, bottom: vp.height - 24 }, blockers: [] }
+    const home = arrivalPose(bodies, vp.width, vp.height)
+    const pose = chooseLobbyOverviewPose(orbitLayout(bodies, start, false, 'lobby-display'), home, viewport, lap(bodies, start, 24))
+    // Independent and denser than the solver: 120 moments of the lap at 32 headings.
+    const gap = lobbyLapPairGap(lap(bodies, start, 120), pose.pitch, pose.distance, pose.yaw, viewport, 32)
+    expect(gap, `${vp.name}: pitch ${pose.pitch.toFixed(2)}, zoom ${(pose.distance / home.distance).toFixed(2)}`).toBeGreaterThan(0)
+  })
+
+
 })

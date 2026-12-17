@@ -313,6 +313,8 @@ export function squeezeLobbyPlaces(places: readonly OrbitPlace[], view: ReturnTy
 
 /** Room below a globe for its name and kind (two caption lines) when placing the open card. */
 const SCENE_LABEL_ROOM = 36
+/** Lap samples for the lowest edge of the scene under an open card (reportSceneBottom). */
+const SCENE_BOTTOM_SAMPLES = 96
 
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
@@ -1211,18 +1213,61 @@ export function overviewProjection(view: OverviewView, viewport: Pick<OverviewVi
   return { project, sun, half }
 }
 
+/** Headings the lap is judged at: the slow drift (swing) carries any view round to all of them. */
+const LAP_YAWS = 16
+/**
+ * Least gap, px, the pose choices accept between two unrelated globes' silhouettes over a lap. Not
+ * a look: room for what the lap and heading samples can miss between them, so globes that pass the
+ * choice are apart on screen. Wider gaps are reported against 8 px (2 px in short landscape).
+ */
+export const LOBBY_PAIR_MIN_GAP = 2
+
+/**
+ * The smallest gap, px, between the drawn silhouettes of two globes that are not a moon and its
+ * own planet, over a sampled lap (`cycle`) and every heading the drift reaches, for one tilt and
+ * distance (#747). Silhouettes are the solid globe's limb (overviewProjection, no atmosphere
+ * shell), as drawn: the short landscape view and a portrait screen's width squeeze. A moon may
+ * still pass in front of or behind its own planet.
+ */
+export function lobbyLapPairGap(cycle: readonly (readonly OrbitPlace[])[], pitch: number, distance: number, yaw0: number,
+  viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame' | 'landscape' | 'squeeze'>, yaws = LAP_YAWS): number {
+  let worst = Infinity
+  for (let i = 0; i < yaws; i++) {
+    const pose = { yaw: yaw0 + i * 2 * Math.PI / yaws, pitch, reach: distance, target: [0, 0, 0] as Vec }
+    const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
+    const { project } = overviewProjection(view, viewport)
+    for (const frame of cycle) {
+      const centres = viewport.squeeze
+        ? squeezeLobbyPlaces(frame, view, lobbyWidthSqueeze(frame, view, viewport.width, viewport.height, viewport.frame))
+        : frame.map(place => place.position)
+      const discs = frame.map((place, k) => project(centres[k], place.radius))
+      for (let a = 0; a < discs.length; a++) {
+        if (!discs[a].visible) continue
+        for (let b = 0; b < a; b++) {
+          if (!discs[b].visible || frame[a].parent === b || frame[b].parent === a) continue
+          worst = Math.min(worst, Math.hypot(discs[a].x - discs[b].x, discs[a].y - discs[b].y) - discs[a].limb - discs[b].limb)
+        }
+      }
+    }
+  }
+  return worst
+}
+
 /** Choose a single arrival camera using the actual phase. No clock jump or per-frame reframing. */
 /**
  * `cycle`, when given, is the display formation sampled over one full period. Nothing moves a
  * planet per frame (#747), so the chosen pose must keep every planet inside the screen for the
- * whole cycle, not only at arrival. Overlaps between planets are judged at arrival only: later
- * they are honest occlusion.
+ * whole cycle, not only at arrival. Unrelated globes must also stay apart over the cycle at every
+ * heading the drift reaches (lobbyLapPairGap). The usual choice is checked first and kept when it
+ * does: a view already clear over the lap keeps its composition and costs one more lap check. Only
+ * when it crowds are the other candidates judged by the same rule, a crowded one scored by its
+ * shortfall. When none can keep the pairs apart, the usual choice stands (honest occlusion).
  */
 export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: OverviewPose, viewport: OverviewViewport,
   cycle: readonly (readonly OrbitPlace[])[] = []): OverviewPose {
   const { bounds, blockers } = viewport
   if (!places.length) return home
-  let best = home, bestScore = -Infinity
+  const zooms = [1, 1.15, 1.32, 1.5, 1.7], pitches = [home.pitch, 0.48, 0.62]
   // Left alone the view drifts round in yaw (swing), so the whole lap must stay inside the
   // screen at every yaw the drift reaches, for a given zoom and tilt.
   const axisX = viewport.width * viewport.frame[0], axisY = viewport.height * (1 - viewport.frame[1])
@@ -1247,42 +1292,56 @@ export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: Ove
     }
     return worst
   }
-  // Never closer than the arrival distance: a nearer camera stretches a passing globe off axis.
-  for (const zoom of [1, 1.15, 1.32, 1.5, 1.7]) for (const pitch of [home.pitch, 0.48, 0.62]) {
-    const lap = lapClearance(zoom, pitch)
-    for (let i = 0; i < 16; i++) {
-      const yaw = home.yaw + i * Math.PI / 8, distance = home.distance * zoom
-      const pose = { yaw, pitch, reach: distance, target: [0, 0, 0] as Vec }
-      const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
-      const { project, sun } = overviewProjection(view, viewport)
-      const squeeze = viewport.squeeze ? lobbyWidthSqueeze(places, view, viewport.width, viewport.height, viewport.frame) : undefined
-      const centres = squeeze ? squeezeLobbyPlaces(places, view, squeeze) : places.map(place => place.position)
-      const discs = places.map((place, k) => project(centres[k], place.radius))
-      if (discs.some(disc => !disc.visible)) continue
-      let clearance = Infinity, meanX = 0
-      for (const [j, disc] of discs.entries()) {
-        meanX += disc.x
-        clearance = Math.min(clearance, disc.x - bounds.left - disc.radius, bounds.right - disc.x - disc.radius,
-          disc.y - bounds.top - disc.radius, bounds.bottom - disc.y - disc.radius)
-        clearance = Math.min(clearance, Math.hypot(disc.x - sun.x, disc.y - sun.y) - disc.radius - sun.radius)
-        for (let k = 0; k < j; k++) {
-          const other = discs[k]
-          clearance = Math.min(clearance, Math.hypot(disc.x - other.x, disc.y - other.y) - disc.radius - other.radius)
+  const edges = new Map<string, number>()
+  const choose = (pairShortfall: (zoom: number, pitch: number) => number): OverviewPose => {
+    let best = home, bestScore = -Infinity
+    // Never closer than the arrival distance: a nearer camera stretches a passing globe off axis.
+    for (const zoom of zooms) for (const pitch of pitches) {
+      const key = `${zoom},${pitch}`
+      if (!edges.has(key)) edges.set(key, lapClearance(zoom, pitch))
+      const lap = Math.min(edges.get(key)!, pairShortfall(zoom, pitch))
+      for (let i = 0; i < 16; i++) {
+        const yaw = home.yaw + i * Math.PI / 8, distance = home.distance * zoom
+        const pose = { yaw, pitch, reach: distance, target: [0, 0, 0] as Vec }
+        const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
+        const { project, sun } = overviewProjection(view, viewport)
+        const squeeze = viewport.squeeze ? lobbyWidthSqueeze(places, view, viewport.width, viewport.height, viewport.frame) : undefined
+        const centres = squeeze ? squeezeLobbyPlaces(places, view, squeeze) : places.map(place => place.position)
+        const discs = places.map((place, k) => project(centres[k], place.radius))
+        if (discs.some(disc => !disc.visible)) continue
+        let clearance = Infinity, meanX = 0
+        for (const [j, disc] of discs.entries()) {
+          meanX += disc.x
+          clearance = Math.min(clearance, disc.x - bounds.left - disc.radius, bounds.right - disc.x - disc.radius,
+            disc.y - bounds.top - disc.radius, bounds.bottom - disc.y - disc.radius)
+          clearance = Math.min(clearance, Math.hypot(disc.x - sun.x, disc.y - sun.y) - disc.radius - sun.radius)
+          for (let k = 0; k < j; k++) {
+            const other = discs[k]
+            clearance = Math.min(clearance, Math.hypot(disc.x - other.x, disc.y - other.y) - disc.radius - other.radius)
+          }
+          for (const blocker of blockers) {
+            const dx = Math.max(blocker.left - disc.x, disc.x - blocker.right, 0)
+            const dy = Math.max(blocker.top - disc.y, disc.y - blocker.bottom, 0)
+            clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
+          }
         }
-        for (const blocker of blockers) {
-          const dx = Math.max(blocker.left - disc.x, disc.x - blocker.right, 0)
-          const dy = Math.max(blocker.top - disc.y, disc.y - blocker.bottom, 0)
-          clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
-        }
+        clearance = Math.min(clearance, lap)
+        const imbalance = Math.abs(meanX / discs.length - sun.x)
+        // First protect the targets. Once clear, favor balance and the owner's zoom/tilt.
+        const score = Math.min(18, clearance) - imbalance * 0.16 - (zoom - 1) * 24 - Math.abs(pitch - home.pitch) * 12
+        if (score > bestScore) { bestScore = score; best = { yaw, pitch, distance } }
       }
-      clearance = Math.min(clearance, lap)
-      const imbalance = Math.abs(meanX / discs.length - sun.x)
-      // First protect the targets. Once clear, favor balance and the owner's zoom/tilt.
-      const score = Math.min(18, clearance) - imbalance * 0.16 - (zoom - 1) * 24 - Math.abs(pitch - home.pitch) * 12
-      if (score > bestScore) { bestScore = score; best = { yaw, pitch, distance } }
     }
+    return best
   }
-  return best
+  const usual = choose(() => Infinity)
+  if (!cycle.length) return usual
+  const margin = LOBBY_PAIR_MIN_GAP
+  if (lobbyLapPairGap(cycle, usual.pitch, usual.distance, home.yaw, viewport) >= margin) return usual
+  const pairGaps = new Map<string, number>()
+  for (const zoom of zooms) for (const pitch of pitches) pairGaps.set(`${zoom},${pitch}`, lobbyLapPairGap(cycle, pitch, home.distance * zoom, home.yaw, viewport))
+  if (![...pairGaps.values()].some(gap => gap >= margin)) return usual
+  return choose((zoom, pitch) => { const gap = pairGaps.get(`${zoom},${pitch}`)!; return gap < margin ? gap - margin : Infinity })
 }
 
 /**
@@ -4501,7 +4560,9 @@ export class Galaxy {
     // follows a planet and no planet later runs into it. The orbits' silhouette overstated this.
     const paths = orbitalPaths(this.options.worlds.map(bodyOf), false, 'lobby-display')
     let lowest = sun.y + sun.radius
-    for (let k = 0; k < 24; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / 24)) {
+    // Sampled finely enough that a globe's lowest moment is not missed between samples (#747: a
+    // label reached 4 px into a phone card between 24 samples). Run only when the pose or screen changes.
+    for (let k = 0; k < SCENE_BOTTOM_SAMPLES; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / SCENE_BOTTOM_SAMPLES)) {
       const disc = project(place.position, place.radius)
       if (disc.visible) lowest = Math.max(lowest, sun.y + (disc.y - sun.y) * this.orbitCompression + disc.radius + SCENE_LABEL_ROOM)
     }
