@@ -58,12 +58,20 @@ function buildGlass() {
       roof.surface('glass', verts, faces, 32)
     }
   }
-  back.polygon('glass', [
-    [-0.7, -2.305, 0.525],
-    [0.7, -2.305, 0.525],
-    [0.7, -2.138, 0.84],
-    [-0.7, -2.138, 0.84]
-  ])
+  // A shallow crown lets a reflection travel across the liftgate without
+  // moving its perimeter, its drop pivot or the closed-glass batch.
+  const backPoints: Point[] = [], backFaces: number[][] = []
+  for (const v of [0, 0.5, 1]) {
+    for (const u of [-1, -0.5, 0, 0.5, 1]) {
+      const crown = 0.014 * (1 - u * u) * (4 * v * (1 - v))
+      backPoints.push([0.7 * u, mix(-2.305, -2.138, v) - crown, mix(0.525, 0.84, v)])
+    }
+  }
+  for (let row = 0; row < 2; row++) for (let column = 0; column < 4; column++) {
+    const i = row * 5 + column
+    backFaces.push([i, i + 1, i + 6, i + 5])
+  }
+  back.surface('glass', backPoints, backFaces)
   return [group('omega-roof', roof), group('omega-drop-glass-side', sides), group('omega-drop-glass-back', back)]
 }
 function steering() {
