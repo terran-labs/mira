@@ -10,6 +10,8 @@ const smooth = (x: number, a: number, b: number) => {
 }
 export const glassX = (z: number) => 0.895 - (0.1 * (z - 0.465)) / 0.41
 export const stockCrown = stockSpec.crown
+/** Front I-bar tips in the drawing frame, where the fixed roof sockets meet it. */
+export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
 type Section = readonly (readonly [number, number])[]
 function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
   const spoiler = spec.rear + 0.345,
@@ -48,6 +50,25 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
       [-0.052, 0.004],
     ],
   )
+
+  // Each socket bridges from solid header/bow to just above the moving bar.
+  // Keep the mouth open below so the bar can drop before it slides.
+  const socket = (tip: number, direction: number, back: number, support: number) => {
+    const mouth = stockCrown(tip) + 0.006
+    const profile: Section = [
+      [back, support - 0.014],
+      [tip + direction * 0.006, mouth],
+      [tip - direction * 0.008, mouth],
+      [tip - direction * 0.008, mouth + 0.006],
+      [back, Math.max(support + 0.008, mouth + 0.009)],
+    ]
+    parts.rings('gloss', [-0.046, -0.037, 0.037, 0.046].map((x) => {
+      const edge = Math.abs(x) > 0.04
+      return profile.map(([y, z], i): Point => [x, y, z - (edge && i >= 3 ? 0.002 : 0)])
+    }), 38)
+  }
+  socket(FRONT_ROOF_BAR_TIPS[0], 1, 0.651, roofZ(0, 0.688))
+  socket(FRONT_ROOF_BAR_TIPS[1], -1, -0.245, roofZ(0, -0.267))
 
   const half = glassX(0.88) + 0.014
   for (const side of [-1, 1]) {

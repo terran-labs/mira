@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { ROOF_BAY_Z } from './omegaGlb'
-import { glassX } from './stockTrim'
+import { FRONT_ROOF_BAR_TIPS, glassX } from './stockTrim'
 
 const tau = Math.PI * 2
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -130,7 +130,7 @@ function steering() {
 
 function frontRoofBar() {
   const parts = new StockParts()
-  parts.rings('gloss', [0.611, 0.4, 0.05, -0.194].map(y =>
+  parts.rings('gloss', [FRONT_ROOF_BAR_TIPS[0], 0.4, 0.05, FRONT_ROOF_BAR_TIPS[1]].map(y =>
     [[-0.040, -0.025], [0.040, -0.025], [0.036, 0.002], [-0.036, 0.002]]
       .map(([x, dz]): Point => [x, y, crown(y) + dz]),
   ), 38)
