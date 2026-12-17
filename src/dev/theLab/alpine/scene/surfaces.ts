@@ -136,15 +136,16 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         float slope = clamp(n.y,0.0,1.0);
         vec3 gradient;
         vec2 slab = projection(world * .026, n, gradient);
-        vec2 closeUV = vec2(world.x + .49 * world.z - .61 * world.y,
-                            world.z - .32 * world.x + .70 * world.y) * .22;
-        vec4 chips = texture2D(granite, closeUV);
+        vec3 fineGradient;
+        // Match the broad material's projection so flecks keep their shape
+        // across the sides and shoulders of the boulder.
+        vec2 chips = projection(world * .66, n, fineGradient);
         float chipAmount = 1.0 - smoothstep(mix(12.0,21.0,detail), mix(47.0,74.0,detail), distanceToEye);
         float broadMottle = smoothstep(.21,.79,slab.x);
-        float mineral = mix(slab.x,chips.b,chipAmount * .57);
-        float wetShore = 1.0 - smoothstep(.00,.86,world.y + chips.b * .23);
+        float mineral = mix(slab.x,chips.x,chipAmount * .57);
+        float wetShore = 1.0 - smoothstep(.00,.86,world.y + chips.x * .23);
         float slabJoint = smoothstep(.045,.46,slab.y) * (.60 + .40 * slab.x);
-        float closeFissure = smoothstep(.075,.56,chips.a) * chipAmount;
+        float closeFissure = smoothstep(.075,.56,chips.y) * chipAmount;
         float seam = max(slabJoint, closeFissure);
         float cliff = (1.0 - smoothstep(.27,.71,slope)) * smoothstep(10.0,43.0,world.y);
         // Long discontinuous fractures are nearly vertical with an oblique dip.
@@ -155,11 +156,11 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         float cavity = 1.0 - clamp(seam * .42 + fracture * .34,0.0,.61);
         vec3 rock = mix(vec3(.205,.226,.224),vec3(.52,.486,.419),broadMottle);
         rock *= .84 + .30 * mineral;
-        float mica = (1.0 - smoothstep(.21,.43,chips.b)) * chipAmount;
-        float feldspar = smoothstep(.55,.74,chips.b) * chipAmount;
-        rock = mix(rock,vec3(.049,.053,.052),mica * .88);
-        rock = mix(rock,vec3(.69,.655,.548),feldspar * .67);
-        float lichen = smoothstep(.53,.70,slab.x) * smoothstep(.42,.60,chips.b)
+        float mica = (1.0 - smoothstep(.20,.39,chips.x)) * chipAmount;
+        float feldspar = smoothstep(.56,.76,chips.x) * chipAmount;
+        rock = mix(rock,vec3(.138,.145,.139),mica * .58);
+        rock = mix(rock,vec3(.62,.585,.501),feldspar * .51);
+        float lichen = smoothstep(.53,.70,slab.x) * smoothstep(.42,.60,chips.x)
           * chipAmount * (1.0 - .82 * seam) * (1.0 - .79 * wetShore);
         vec3 lichenColor = mix(vec3(.16,.188,.065),vec3(.38,.305,.126),feldspar);
         rock = mix(rock,lichenColor,lichen * .60);
@@ -170,7 +171,7 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         #if LAND
           float grass = smoothstep(.49,.92,slope) * smoothstep(.56,2.8,world.y)
             * (1.0 - smoothstep(27.0,62.0,world.y)) * smoothstep(.17,.51,slab.x);
-          float turf = mix(slab.x, smoothstep(.17,.82,chips.b), chipAmount * .77);
+          float turf = mix(slab.x, smoothstep(.17,.82,chips.x), chipAmount * .77);
           vec3 meadow = mix(vec3(.043,.067,.023),vec3(.154,.193,.072),turf);
           vec3 straw = vec3(.196,.174,.068) * (.66 + .34 * broadMottle);
           meadow = mix(meadow,straw,feldspar * broadMottle * .46);
@@ -185,8 +186,7 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
           }
         #endif
 
-        vec2 fine = slopes(chips) * chipAmount * .15;
-        gradient += vec3(fine.x, .47 * fine.x + .75 * fine.y, fine.y);
+        gradient += fineGradient * chipAmount * .15;
         vec3 tangentGradient = gradient - n * dot(n,gradient);
         float relief = mix(.10,.19,detail) * rockExposure;
         vec3 roughNormal = normalize(n - tangentGradient * relief);
