@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { ARCH_PALETTES, BASE_ARCHETYPE_IDS, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { districtFootprintClear, planDistrictSite } from '../../src/world/architecture/siteFootprint'
+import { applySiteGrade, planSiteGrade } from '../../src/world/architecture/siteGrading'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { TerrainData } from '../../src/world/terrain/generate'
 
@@ -47,4 +48,17 @@ it('refuses a fitted road intersecting wrapped terrain without applying grading'
   expect(planDistrictSite(sampler, core, () => remoteRoad, 55, 0, 0, 0, 5)).toBeNull()
   expect(planDistrictSite(sampler, remoteRoad, plan => plan, 55, 0, 0, 0, 5)).toBeNull()
   expect(heights).toEqual(original)
+})
+
+it('leaves the centre terrain intact when the plan requests no graded plinth', () => {
+  const size = 64, cell = 1, resolution = size + 1
+  const heights = new Float32Array(resolution ** 2).fill(3)
+  const data = { size, cell, resolution, heights } as TerrainData
+  const sampler = new HeightSampler(data)
+  const grade = planSiteGrade(sampler, core, 0, 0, 8, 0, 0)
+  expect(grade).not.toBeNull()
+  if (!grade) return
+  applySiteGrade(data, grade)
+  expect(sampler.heightAt(0, 0)).toBe(3)
+  expect(sampler.heightAt(12, 0)).toBe(3)
 })
