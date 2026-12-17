@@ -12,7 +12,7 @@ type Stats = Record<string, number | string>
 
 const views = [
   { eye: [0, 2.85, 35], target: [-5, 22, -157] },
-  { eye: [-29, 0, 20], target: [-25, 8.4, -19] },
+  { eye: [-27, 0, 13], target: [-24, 8.4, -19] },
   { eye: [38, 0, 13], target: [51, 10, -17] },
 ] as const
 
