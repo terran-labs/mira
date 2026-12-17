@@ -23,6 +23,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, modelWorldMatrix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
+import { resolvedQualityProfile } from '../../core/quality'
 import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM } from './fogMap'
@@ -35,6 +36,20 @@ import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from
 import { seaShieldLevel } from '../water/seaShield'
 
 type N = any // TSL node
+
+/**
+ * Lean air on the mobile tier (#743 trial, option A): the aerial layer's in-scattered light takes the same
+ * direction-dependent sky colour the haze uses (zenith, horizon and the sun's lobe, with its place and cave
+ * terms), weighted by the light the aerial layer removes, instead of the per-fragment Rayleigh and Mie
+ * evaluation. Transmittance, banks, the veil and the horizon melt are unchanged. Decided when the scene's fog
+ * is built, so every material on the tier (land, water, glass) takes the same air. 0 keeps the full air.
+ */
+export const fogMobileLeanAir = defineParam<number>({
+  id: 'fog.mobileLeanAir', label: 'Trial: lean aerial light on the mobile tier (0 full, 1 lean)', group: 'Fog', scope: 'client',
+  default: 0, min: 0, max: 1, step: 1,
+})
+/** Whether a fog built now takes the lean aerial light. */
+export const mobileLeanAir = (): boolean => fogMobileLeanAir.value > 0.5 && resolvedQualityProfile() === 'mobile'
 
 const w = 'world' as const
 const group = 'Weather'
@@ -1177,6 +1192,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // duplicating them across separate color/factor or above/underwater fog trees.
   // `at` measures the air to another point (the water's bed behind its surface, #631); absent,
   // this fragment. Every term reads the point's height, place and distance from `at` alike.
+  // Decided once, when this fog is built (see mobileLeanAir).
+  const lean0 = mobileLeanAir()
   const evalAt = (at?: AirPoint, scatter = true): FogLayerValues => {
     const lenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
     const invL = inverseSqrt(lenSq).toVar() as N
@@ -1226,12 +1243,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const hFac: N = vec3(1, 1, 1).sub(tG).toVar() as N
     if (sun) {
       If(aerialOn, () => {
-        const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, litOnceFn, placeVal, scatter)
+        // Lean (mobileLeanAir): the aerial layer is still attenuated per fragment, but its light is the haze's
+        // own sky colour (fCol: direction, sun lobe, place and cave floor) times what the layer removes.
+        const lean = lean0
+        const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, litOnceFn, placeVal, scatter && !lean)
         const tA = tG.mul(airOnce.through)
         hFac.assign(vec3(1, 1, 1).sub(tA))
         if (scatter) {
           const mean = dot(tG, vec3(1 / 3)).mul(0.5).add(0.5)
-          fCol.assign(fCol.mul(vec3(1, 1, 1).sub(tG)).add(airOnce.light.mul(mean)).div(max(hFac, vec3(1e-4))))
+          const aerialLight = lean ? fCol.mul(vec3(1, 1, 1).sub(airOnce.through)) : airOnce.light
+          fCol.assign(fCol.mul(vec3(1, 1, 1).sub(tG)).add(aerialLight.mul(mean)).div(max(hFac, vec3(1e-4))))
         }
       })
     }
