@@ -50,7 +50,7 @@ async function mount() {
     nav.append(link)
   }
   document.addEventListener('click', event => {
-    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], nav a')
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], .mast nav a')
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     navigate(link.href)
