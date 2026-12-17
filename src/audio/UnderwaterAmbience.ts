@@ -7,6 +7,12 @@ export interface UnderwaterAcousticExtras {
   ventProximity?: number
   /** Enclosure [0..1] inside an underwater coral/crystal sea cave (#694). */
   seaCaveEnclosure?: number
+  /**
+   * The water here carries whales (#563 water/waterProperties.ts habitat.whales: the sea, deep enough). Only
+   * `true` lets the whale layer sound: a lake, unknown water, or a world whose water index is still pending
+   * gets none.
+   */
+  marine?: boolean
 }
 
 const CRYSTAL_FREQS = [528, 594, 660, 792, 880, 1056] as const
@@ -21,11 +27,13 @@ export function underwaterLayers(
   descent: number,
   water: boolean,
   out: UnderwaterLayerLevels = { shrimp: 0, whale: 0, creak: 0 },
+  /** Whales only in water that carries them (#563); true by default for this pure layer function. */
+  marine = true,
 ): UnderwaterLayerLevels {
   const wet = water ? depthRamp(depth, 0, .5) : 0
   if (wet === 0) { out.shrimp = 0; out.whale = 0; out.creak = 0; return out }
   out.shrimp = wet * (1 - depthRamp(depth, 6, 15)) * (1 - depthRamp(clearance, 3, 14))
-  out.whale = wet * depthRamp(depth, 12, 24)
+  out.whale = marine ? wet * depthRamp(depth, 12, 24) : 0
   out.creak = wet * depthRamp(depth, 7, 26) * (.22 + .78 * depthRamp(descent, 0, 5))
   return out
 }
@@ -137,7 +145,7 @@ export class UnderwaterAmbience {
     if (!target) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; this.bubbleAt = 0; this.shimmerAt = 0; return }
     if (this.last >= 0 && now - this.last < .08) return
     const descent = this.last < 0 ? 0 : (depth - this.depth) / (now - this.last)
-    const layer = underwaterLayers(depth, clearance, descent, true, this.layerScratch)
+    const layer = underwaterLayers(depth, clearance, descent, true, this.layerScratch, extras?.marine === true)
     this.depth = depth
     this.last = now
     if (layer.shrimp && now >= this.shrimpAt) {
