@@ -137,7 +137,20 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
           <p><a href="https://github.com/terran-labs/mira/blob/0b62fd9da3bd462047f6e55ec16e81b67c312d2d/docs/PERFORMANCE-STANDARDS.md" target="_blank" rel="noopener noreferrer">Mira performance standards</a></p>
         </div>
       </div>
-      <h4>Proposed benchmark</h4>
+      <h4>Pixel 11 Pro · 17 December 2026</h4>
+      <p>Chrome 158 on Android 17 held 60 fps in the Sierra gold lake view. After a minute of warmup, both the median and the 95th percentile were 16.7 ms across 901 frame intervals in 15 seconds. Auto chose Low, with 38 draws and 205,871 triangles. Android reported no thermal throttling during this sample.</p>
+      <p>The USB test used a 723 × 300 buffer in landscape. The header left 227 pixels of the view visible, so this page now fits the vista beneath it on short screens. The timing covers a stationary camera. We checked the drag and Forest switch separately. A drive with vehicles, physics and other players still needs its own test.</p>
+      <table class="alpine-cost">
+        <caption>Development page over USB, with the browser cache left intact</caption>
+        <thead><tr><th scope="col">Measurement</th><th scope="col">First visit</th><th scope="col">Reload</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Page and resources</th><td>7,624,050 B</td><td>11,700 B</td></tr>
+          <tr><th scope="row">Scene start to first submit</th><td>338 ms</td><td>326 ms</td></tr>
+          <tr><th scope="row">Page start to vista and stats</th><td>1.41 s</td><td>1.45 s</td></tr>
+        </tbody>
+      </table>
+      <p>The private preview hostname did not resolve on the Pixel. We used the same scene over USB. These transfer figures include development code and do not predict release size or load time over a mobile network.</p>
+      <h4>How to test the Alpine drive next</h4>
       <ol>
         <li>On a real phone, open Alpine in Chrome with remote DevTools. Record phone model, OS, browser version and viewport. With cache disabled, record transfer bytes and time from navigation to the first presented vista. Enable cache, prime it once and repeat.</li>
         <li>Capture desktop and phone pairs at the same seed, view and quality. Switch through Lake, Forest and Granite at Low and High. Check canopy shimmer, granite legibility and shoreline transitions, and confirm the controls work by touch.</li>
