@@ -386,7 +386,7 @@ function sampledGrade(sampler: HeightSampler, points: readonly Point[]): number 
   return peak
 }
 
-function conflictsWithRoad(data: TerrainData, p: Point, clearance: number, join: RoadJoin): boolean {
+function conflictsWithRoad(data: TerrainData, p: Point, clearance: number, join?: RoadJoin): boolean {
   // The raster stores the closest shoulder of *any* graded road. Test the actual
   // segments and exempt only the parent segment within the junction footprint.
   if (roadDistance(data, p.x, p.z) > clearance + data.cell) return false
@@ -397,7 +397,7 @@ function conflictsWithRoad(data: TerrainData, p: Point, clearance: number, join:
           || Math.min(a.z, b.z) - clearance > p.z || Math.max(a.z, b.z) + clearance < p.z) continue
       const sample = roadSample([a, b], p.x, p.z)
       if (sample.distance >= clearance) continue
-      const shared = distance(p, join.origin) < 33 && (
+      const shared = join && distance(p, join.origin) < 33 && (
         (join.parent.some(q => distance(q, a) < .6) && join.parent.some(q => distance(q, b) < .6))
         || join.sharedRoads?.some(s => s.road === road && s.points.includes(a) && s.points.includes(b))
       )
@@ -501,10 +501,11 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
   if (index < 2 || distance(junction, rim.points[rimIndex]) > .6
       || distance(junction, region.road.points[0]) > .6 || region.stations[index] >= spine.junctionStation) return
 
+  const nearbyRim = rim.points.slice(Math.max(0, rimIndex - 8), rimIndex + 10)
   const join: RoadJoin = {
     ...stockJoin(region.route, index),
     sharedRoads: [
-      { road: rim, points: rim.points.slice(Math.max(0, rimIndex - 8), rimIndex + 10) },
+      { road: rim, points: nearbyRim },
       { road: region.road, points: region.road.points.slice(0, 15) },
     ],
   }
@@ -521,10 +522,17 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
     const y = junction.y + (end.y - junction.y) * smoothstep(.12, .9, t)
     points.push({ x, y, z })
   }
-  const clearance = (p: Point, width: number) => Math.max(Math.abs(p.x), Math.abs(p.z)) + width + 16 < data.size / 2
+  const clearance = (p: Point, width: number, shared?: RoadJoin) => Math.max(Math.abs(p.x), Math.abs(p.z)) + width + 16 < data.size / 2
     && !wet(data, p.x, p.z) && !protectedSite(data, p.x, p.z, width) && !preserve(p)
-    && !conflictsWithRoad(data, p, width + ROAD_FLAT_HALF, join)
-  if (end.y <= terrainSnowHeight(data) || points.slice(1).some(p => !clearance(p, ROAD_FLAT_HALF))) return
+    && !conflictsWithRoad(data, p, width + ROAD_FLAT_HALF, shared)
+  if (end.y <= terrainSnowHeight(data)) return
+  // Permit overlap only while leaving the joined roadbeds. A later return to
+  // either road must clear its full width like any other nearby road.
+  let leavingSplice = true
+  for (const p of points.slice(1)) {
+    if (!conflictsWithRoad(data, p, 2 * ROAD_FLAT_HALF)) leavingSplice = false
+    if (!clearance(p, ROAD_FLAT_HALF, leavingSplice ? join : undefined)) return
+  }
   const ring = Array.from({ length: 16 }, (_, i) => {
     const angle = i * Math.PI / 8
     return { x: end.x + Math.cos(angle) * (end.turnRadius - data.cell), z: end.z + Math.sin(angle) * (end.turnRadius - data.cell) }
@@ -532,6 +540,17 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
   if (!clearance(end, end.turnRadius) || ring.some(p => !clearance(p, data.cell))) return
 
   const road: Road = { kind: 'hill', surface: 'granite', closed: false, width: ROAD_WIDTH, points, fords: [] }
+  const rimTyres: RoadPoint[] = []
+  for (let i = 1; i < nearbyRim.length; i++) {
+    const a = nearbyRim[i - 1], b = nearbyRim[i], span = distance(a, b)
+    if (span < .01) continue
+    const steps = Math.ceil(span / data.cell)
+    for (let j = 0; j <= steps; j++) for (const side of [-1.1, 1.1]) {
+      const x = a.x + (b.x - a.x) * j / steps + (b.z - a.z) * side / span
+      const z = a.z + (b.z - a.z) * j / steps - (b.x - a.x) * side / span
+      rimTyres.push({ x, z, y: sampler.heightAt(x, z) })
+    }
+  }
   const saved = new Map<number, [number, number]>()
   cutCrest(data, road, end, null, 'shoulder', preserve, i => {
     saved.set(i, [data.heights[i], data.roadDist[i]])
@@ -548,7 +567,8 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
   const wheelGrade = [...wheels, points].map(line => sampledGrade(sampler, line))
   const excessCrossfall = wheels[0].some((left, i) => Math.abs(left.y - wheels[1][i].y) > .15 * 2.2)
   const turnGrade = ring.some(p => Math.abs(sampler.heightAt(p.x, p.z) - turnHeight) > .20 * (end.turnRadius - data.cell))
-  if (Math.max(...wheelGrade) > .30 || excessCrossfall || turnGrade) {
+  const changedRim = rimTyres.some(p => Math.abs(sampler.heightAt(p.x, p.z) - p.y) > .001)
+  if (Math.max(...wheelGrade) > .30 || excessCrossfall || turnGrade || changedRim) {
     for (const [i, [height, roadDist]] of saved) {
       data.heights[i] = height
       data.roadDist[i] = roadDist
