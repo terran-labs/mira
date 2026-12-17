@@ -64,7 +64,7 @@ function addNotes(host: HTMLElement, id: string) {
   host.append(prose)
 }
 
-export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
+export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   const page = document.createElement('article')
   page.id = 'alpine-study'
   page.setAttribute('aria-labelledby', 'alpine-title')
@@ -152,7 +152,7 @@ export function mountAlpine(main: HTMLElement, signal: AbortSignal) {
     </section>
     <a class="alpine-back" href="#alpine-vista">Return to vista ↑</a>
   `
-  main.prepend(page)
+  panel.append(page)
   for (const host of page.querySelectorAll<HTMLElement>('[data-notes]')) {
     addNotes(host, host.dataset.notes!)
   }
