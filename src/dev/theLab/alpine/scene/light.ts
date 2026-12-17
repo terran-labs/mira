@@ -83,15 +83,19 @@ export const output = /* glsl */ `
 
 export const surfaceVertex = /* glsl */ `
   varying vec3 world, surfaceNormal, tint;
-  varying vec2 tex;
+  varying vec2 tex, crownProfile;
+  varying vec3 crownOut;
   void main() {
     vec4 p = vec4(position, 1.0);
     vec3 n = normal;
+    vec3 radial = vec3(position.x, 0.0, position.z);
+    crownProfile = vec2(length(radial), position.y);
     tint = vec3(1.0);
     #ifdef USE_INSTANCING
       mat3 m = mat3(instanceMatrix);
       n /= vec3(dot(m[0],m[0]), dot(m[1],m[1]), dot(m[2],m[2]));
       n = m * n;
+      radial = m * radial;
       p = instanceMatrix * p;
     #endif
     #ifdef USE_INSTANCING_COLOR
@@ -99,6 +103,7 @@ export const surfaceVertex = /* glsl */ `
     #endif
     world = (modelMatrix * p).xyz;
     surfaceNormal = mat3(modelMatrix) * n;
+    crownOut = mat3(modelMatrix) * radial;
     tex = uv;
     gl_Position = projectionMatrix * modelViewMatrix * p;
   }

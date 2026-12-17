@@ -158,20 +158,36 @@ export function plants(uniforms: Climate, needles?: T.DataTexture) {
     fragmentShader: /* glsl */ `
       ${atmosphere}
       varying vec3 world, surfaceNormal, tint;
-      varying vec2 tex;
+      varying vec2 tex, crownProfile;
+      varying vec3 crownOut;
       uniform sampler2D needles;
       void main() {
         vec3 n = normalize(surfaceNormal);
         vec3 base = tint * mix(.53,1.0,smoothstep(0.0,.82,tex.y));
         float direct = .08 + .88 * max(0.0,dot(n,sunDir));
+        float ambient = .48;
         #if NEEDLES
           vec4 needle = texture2D(needles,tex);
           if (needle.a < .39) discard;
-          float back = max(0.0,dot(normalize(eye-world),-sunDir));
-          direct = .07 + .68 * abs(dot(n,sunDir)) + .22 * pow(back,2.0);
-          base = tint * needle.rgb * mix(.47,1.0,smoothstep(.04,.9,tex.x));
+          // Shade the sprays as an outward-facing crown with a dark interior.
+          // The upward-facing card normal keeps individual boughs distinct.
+          vec3 branchNormal = n.y < 0.0 ? -n : n;
+          vec3 radial = crownOut / max(.015,length(crownOut));
+          vec3 canopyNormal = normalize(branchNormal * .79 + radial * .61 + vec3(0,.33,0));
+          float skyAccess = smoothstep(.085,.35,crownProfile.x);
+          float crownTop = smoothstep(.49,.99,crownProfile.y);
+          float sprayTip = smoothstep(.12,.94,tex.x);
+          float exposure = mix(.20,1.0,max(skyAccess,crownTop * .8)) * mix(.61,1.0,sprayTip);
+          float patch = noise2(world.xz * .66 + world.y * vec2(.41,-.29));
+          exposure *= mix(.59,1.12,smoothstep(.18,.82,patch));
+          float through = pow(max(0.0,dot(normalize(world-eye),sunDir)),3.0);
+          direct = max(0.0,dot(canopyNormal,sunDir)) * exposure + through * .20 * sprayTip;
+          ambient = mix(.22,.63,skyAccess) * mix(.70,1.0,crownTop);
+          float needleTone = smoothstep(.42,.90,needle.g);
+          vec3 pigment = mix(vec3(.43,.60,.43),vec3(1.27,1.16,.79),needleTone);
+          base = tint * pigment * mix(.71,1.0,sprayTip);
         #endif
-        vec3 lit = base * (skyLight * .48 + directLight * direct);
+        vec3 lit = base * (skyLight * ambient + directLight * direct);
         gl_FragColor = vec4(aerial(lit,world),1.0);
         ${output}
       }
