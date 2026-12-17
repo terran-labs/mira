@@ -1,4 +1,4 @@
-import { buildStraightRampPoints, paletteForLook, type ArchPrimitive, type SpaceBasePlan } from './grammar'
+import { buildStraightRampPoints, paletteForLook, type ArchPrimitive, type RampSpec, type SpaceBasePlan } from './grammar'
 
 export const ARRIVAL_COURT_RADIUS = 88
 
@@ -140,7 +140,7 @@ export function buildArrivalCourtPlan(
       const ly = yStart + (deckHeight - yStart) * (0.88 * rise + 0.12 * s)
       pts.push([lx, ly, lz])
     }
-    primitives.push({
+    const approach: RampSpec & { terrainSeated: true } = {
       kind: 'ramp',
       points: pts,
       halfWidth: 4.6,
@@ -149,7 +149,9 @@ export function buildArrivalCourtPlan(
       supportEvery: 8,
       glowRails: true,
       guardRails: true,
-    })
+      terrainSeated: true,
+    }
+    primitives.push(approach)
     const toeX = startX + apronDx, toeZ = startZ + apronDz
     const toeY = Math.min(...groundAcross(toeX, toeZ)) - 0.14
     const apronPts = buildStraightRampPoints({
@@ -157,7 +159,7 @@ export function buildArrivalCourtPlan(
       x1: startX, y1: yStart, z1: startZ,
       steps: 3,
     })
-    primitives.push({
+    const apron: RampSpec & { terrainSeated: true } = {
       kind: 'ramp',
       points: apronPts,
       halfWidth: 5.0,
@@ -166,7 +168,9 @@ export function buildArrivalCourtPlan(
       supportEvery: 0,
       glowRails: false,
       guardRails: false,
-    })
+      terrainSeated: true,
+    }
+    primitives.push(apron)
   }
   // Finish the west climb before the ramp crosses the ground exit.
   addRamp(-30, 42, -34, -5.5, deckY, 0.8, 7.5, 0.82)
