@@ -79,6 +79,8 @@ export const hoverSubMorph: LabExhibit = {
 
     // One panel over the view and one in the sidebar; both show the same state.
     const panels: { root: HTMLElement; sync(): void }[] = []
+    /** Removes the overlay's screen-size listener; set when the overlay is built. */
+    let releaseFold: (() => void) | undefined
     const sync = () => { for (const p of panels) p.sync() }
     const setScheme = (index: number) => {
       scheme = Math.min(SUB_SCHEMES.length - 1, Math.max(0, Math.round(index) || 0))
@@ -144,7 +146,10 @@ export const hoverSubMorph: LabExhibit = {
         }
         const small = typeof matchMedia === 'function' ? matchMedia(SMALL_SCREEN) : undefined
         setFolded(!!small?.matches)
-        small?.addEventListener('change', () => setFolded(small.matches))
+        // Named so dispose() can remove it: a switch to another exhibit must not keep this panel alive.
+        const onSmallChange = () => { if (live) setFolded(!!small?.matches) }
+        small?.addEventListener('change', onSmallChange)
+        releaseFold = () => small?.removeEventListener('change', onSmallChange)
       }
       let shown = -1, percent = -1
       const one = {
@@ -226,7 +231,7 @@ export const hoverSubMorph: LabExhibit = {
         { kind: 'custom', id: 'sub.auto', label: 'Auto', group: 'Submarine', set(value) { setAuto(Boolean(value)) } },
         { kind: 'custom', id: 'sub.underwater', label: 'Underwater', group: 'Submarine', set(value) { setUnderwater(Boolean(value)) } },
       ],
-      dispose() { live = false; panels.length = 0; ctx.setUnderwater?.(false); rig.dispose() },
+      dispose() { live = false; releaseFold?.(); releaseFold = undefined; panels.length = 0; ctx.setUnderwater?.(false); rig.dispose() },
     }
   },
 }
