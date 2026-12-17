@@ -171,8 +171,9 @@ export function createVehicleSwapper(
   const cache = new Map<string, Vehicle>([[cacheKey(slot.current.kind, slot.current.config), slot.current]])
   let detach = attachEffects(slot.current)
   let disposed = false
-  // Read live from isVehicleSelectable so non-admin cold entry skips admin-only trucks (Cyber, Rey)
-  // while authenticated creator sessions still warm them and remote admin craft render via isVehicleAvailable (#151).
+  // Read live from isVehicleSelectable so cold entry warms Cyber and Omega for every player while the
+  // truck setting is enabled (#450), skips admin-only Rey for non-admins, and still warms it for
+  // authenticated creator sessions; a remote admin's Rey renders via isVehicleAvailable (#151).
   const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
   const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
   game.scene.userData.playerVehicleCache = warmStats

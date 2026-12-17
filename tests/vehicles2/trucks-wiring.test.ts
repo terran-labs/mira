@@ -103,16 +103,17 @@ describe('Omega (#451) shared registration and preview gating', () => {
     expect(playVehicles().some(v => v.id === 'omega')).toBe(false)
     expect(canonicalVehicleKind('omega')).toBe('buggy')
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('buggy-syn3h')
-    // Default (on), regular player (#482): Omega is selectable for ALL players while Cyber stays admin-only.
+    // Default (on), regular player (#482, #450): Cyber and Omega are selectable for ALL players; Rey stays admin-only.
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('omega')).toBe(true)
     expect(isVehicleSelectable('omega')).toBe(true)
-    expect(isVehicleSelectable('cyber')).toBe(false)
-    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'omega'])
+    expect(isVehicleSelectable('cyber')).toBe(true)
+    expect(isVehicleSelectable('rey')).toBe(false)
+    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'cyber', 'omega'])
     expect(canonicalVehicleKind('omega')).toBe('omega')
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('omega')
-    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
+    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('cyber')
     // Authenticated admin/creator + preview on: sees all 6 vehicles (Buggy, Jet, Hovercraft, Cyber, Omega, Rey).
     setCreatorSession(true)
     expect(isVehicleSelectable('omega')).toBe(true)
