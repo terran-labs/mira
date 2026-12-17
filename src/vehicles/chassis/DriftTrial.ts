@@ -28,6 +28,12 @@ export interface DriftTrialTune {
   readonly sustain: number
   /** Seconds for the rear side grip to come back after the pull is released (0 is stock). */
   readonly release: number
+  /**
+   * Sustained rear side grip, as a multiple of the stock loose grip (1 is stock), reached over the
+   * same `fade`. The stock catch still runs on top: as the tail's slip angle grows the rear grip
+   * returns to full, so a slide that runs away is still caught.
+   */
+  readonly side?: number
 }
 
 /** The seven wheeled builds that carry the rear handbrake. Tracks (lab only) stay stock. */
@@ -40,15 +46,20 @@ export const DRIFT_BUILDS: readonly DriftBuild[] = [
   'buggy', 'omega.standard', 'omega.behemoth', 'omega.leviathan', 'cyber.standard', 'cyber.behemoth', 'cyber.leviathan',
 ]
 
-/** One tune per build, kept apart so each can be judged and changed on its own. */
+/**
+ * One tune per build, kept apart so each can be judged and changed on its own. Second iteration
+ * (17 December 2026): the stock lock for 0.15 s, eased over 0.3 s, with the sustained rear side grip
+ * lowered (the stock catch still restores it as the slide runs away). No release ramp: in the
+ * comparison it only tightened pulses and, on the Buggy, lengthened the exit slide.
+ */
 export const DRIFT_TRIAL_TUNES: Record<DriftBuild, DriftTrialTune> = {
-  'buggy': { bite: 0.35, fade: 0.5, sustain: 0.3, release: 0.3 },
-  'omega.standard': { bite: 0.4, fade: 0.6, sustain: 0.25, release: 0.35 },
-  'omega.behemoth': { bite: 0.4, fade: 0.6, sustain: 0.25, release: 0.35 },
-  'omega.leviathan': { bite: 0.45, fade: 0.7, sustain: 0.15, release: 0.45 },
-  'cyber.standard': { bite: 0.4, fade: 0.6, sustain: 0.25, release: 0.35 },
-  'cyber.behemoth': { bite: 0.4, fade: 0.6, sustain: 0.25, release: 0.35 },
-  'cyber.leviathan': { bite: 0.45, fade: 0.7, sustain: 0.15, release: 0.45 },
+  'buggy': { bite: 0.15, fade: 0.3, sustain: 0.3, release: 0, side: 0.75 },
+  'omega.standard': { bite: 0.15, fade: 0.3, sustain: 0.25, release: 0, side: 0.6 },
+  'omega.behemoth': { bite: 0.15, fade: 0.3, sustain: 0.25, release: 0, side: 0.6 },
+  'omega.leviathan': { bite: 0.15, fade: 0.3, sustain: 0.15, release: 0, side: 0.6 },
+  'cyber.standard': { bite: 0.15, fade: 0.3, sustain: 0.25, release: 0, side: 0.6 },
+  'cyber.behemoth': { bite: 0.15, fade: 0.3, sustain: 0.25, release: 0, side: 0.6 },
+  'cyber.leviathan': { bite: 0.15, fade: 0.3, sustain: 0.15, release: 0, side: 0.6 },
 }
 
 let trialOn = false
@@ -97,6 +108,14 @@ export class DriftTrialState {
     return 1 + (tune.sustain - 1) * smooth(u)
   }
 
+  /** The loose rear grip floor for a handbraked rear wheel: `hbBase` when stock, eased toward `side` times it. */
+  rearGrip(hbBase: number): number {
+    const tune = this.tune
+    if (!tune || !this.active || tune.side === undefined || tune.side === 1 || this.held <= tune.bite) return hbBase
+    const u = tune.fade > 0 ? Math.min(1, (this.held - tune.bite) / tune.fade) : 1
+    return Math.min(1, hbBase * (1 + (tune.side - 1) * smooth(u)))
+  }
+
   /**
    * Multiplier on a rear wheel's grip just after a pull ends: from the loose `hbBase` back to 1
    * over the release ramp. 1 when stock, during a pull, or once the ramp is spent.
@@ -115,3 +134,11 @@ export function driftBuildOf(kind: 'buggy' | 'omega' | 'cyber', configName: stri
   const id = `${kind}.${configName.toLowerCase()}`
   return (DRIFT_BUILDS as readonly string[]).includes(id) ? id as DriftBuild : null
 }
+
+/**
+ * Research probe (#550): when set, each vehicle reports every grounded tyre's horizontal world force
+ * (front or rear axle) as it is applied, with its rolling-direction part on its own, so a comparison can split the slowing between the axles.
+ * Null in play; one null check per wheel.
+ */
+export let driftForceProbe: ((front: boolean, fx: number, fz: number, alongX: number, alongZ: number) => void) | null = null
+export function setDriftForceProbe(probe: typeof driftForceProbe): void { driftForceProbe = probe }

@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
-import { DriftTrialState, setDriftTrial } from '../../src/vehicles/chassis/DriftTrial'
+import { DRIFT_TRIAL_TUNES, DriftTrialState, setDriftTrial } from '../../src/vehicles/chassis/DriftTrial'
 import { harness } from './harness'
 
 const BUILDS: [VehicleKind, number][] = [['buggy', 0], ['omega', 0], ['omega', 1], ['omega', 3], ['cyber', 0], ['cyber', 1], ['cyber', 3]]
@@ -53,6 +53,9 @@ describe('drift trial state', () => {
   })
   it('keeps the stock bite, eases the drag, and ramps the grip back after release', () => {
     setDriftTrial(true)
+    const keep = DRIFT_TRIAL_TUNES['cyber.leviathan']
+    DRIFT_TRIAL_TUNES['cyber.leviathan'] = { bite: 0.45, fade: 0.7, sustain: 0.15, release: 0.45 }
+    try {
     const s = new DriftTrialState()
     s.step('cyber.leviathan', true, false, 0.1)
     expect(s.lock()).toBe(1)
@@ -66,6 +69,41 @@ describe('drift trial state', () => {
     s.step('cyber.leviathan', true, false, 0.5)
     s.step('cyber.leviathan', false, true, 1 / 60)
     expect(s.releaseGrip(0.4)).toBe(1)
+    } finally { DRIFT_TRIAL_TUNES['cyber.leviathan'] = keep }
+  })
+})
+
+describe('sustained rear side grip', () => {
+  it('is the stock loose grip when off, during the bite, and with no side setting', () => {
+    const s = new DriftTrialState()
+    s.step('omega.leviathan', true, false, 2)
+    expect(s.rearGrip(0.4)).toBe(0.4)
+    setDriftTrial(true)
+    const bite = new DriftTrialState()
+    bite.step('omega.leviathan', true, false, 0.1)
+    expect(bite.rearGrip(0.4)).toBe(0.4)
+    const keep = DRIFT_TRIAL_TUNES['omega.leviathan']
+    try {
+      DRIFT_TRIAL_TUNES['omega.leviathan'] = { ...keep, side: undefined }
+      s.step('omega.leviathan', true, false, 2)
+      expect(s.rearGrip(0.4)).toBe(0.4)
+    } finally { DRIFT_TRIAL_TUNES['omega.leviathan'] = keep }
+  })
+  it('eases toward its setting after the bite and never past full grip', () => {
+    setDriftTrial(true)
+    const keep = DRIFT_TRIAL_TUNES['cyber.leviathan']
+    try {
+      DRIFT_TRIAL_TUNES['cyber.leviathan'] = { ...keep, side: 0.75 }
+      const s = new DriftTrialState()
+      s.step('cyber.leviathan', true, false, 0.01)
+      expect(s.rearGrip(0.4)).toBe(0.4)
+      s.step('cyber.leviathan', true, false, 0.2)
+      expect(s.rearGrip(0.4)).toBeLessThan(0.4)
+      s.step('cyber.leviathan', true, false, 5)
+      expect(s.rearGrip(0.4)).toBeCloseTo(0.3)
+      DRIFT_TRIAL_TUNES['cyber.leviathan'] = { ...keep, side: 4 }
+      expect(s.rearGrip(0.4)).toBe(1)
+    } finally { DRIFT_TRIAL_TUNES['cyber.leviathan'] = keep }
   })
 })
 

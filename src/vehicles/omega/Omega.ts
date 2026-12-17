@@ -63,7 +63,7 @@ import { finStability, reliefArm, type FinOut, type FinState, type FinTune } fro
 import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
-import { DriftTrialState, driftBuildOf } from '../chassis/DriftTrial'
+import { DriftTrialState, driftBuildOf, driftForceProbe } from '../chassis/DriftTrial'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
@@ -970,7 +970,8 @@ export class Omega extends Vehicle {
       // On 6x6 (4 rear wheels vs 2 front), keep a higher rear-grip floor so tapping the e-brake
       // does not dump two-thirds of the truck's total lateral stability at once.
       const hbBase = n > 4 ? omegaHandbrakeGrip.value + (1 - omegaHandbrakeGrip.value) * (wheel.steerShare < 1 ? 0.5 : 0.35) : omegaHandbrakeGrip.value
-      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
+      const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
+      const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
       const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? frontBrakeBias : 1
@@ -996,6 +997,7 @@ export class Omega extends Vehicle {
       tx += ry * sz - rz * sy; ty += rz * sx - rx * sz; tz += rx * sy - ry * sx
       const arm = reliefArm(rx, ry, rz, r01, r11, r21, ROLL_RELIEF, ARM)
       const gx = FWD.x * along + SIDE.x * side, gy = FWD.y * along + SIDE.y * side, gz = FWD.z * along + SIDE.z * side
+      if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, FWD.x * along, FWD.z * along)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
     }

@@ -21,7 +21,7 @@ import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { gripAt } from '../surfaceGrip'
-import { DriftTrialState, type DriftBuild } from '../chassis/DriftTrial'
+import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
 import type { ChassisSpec, SkinFactory, WheelSpec } from '../MiraBuggy'
@@ -1037,7 +1037,8 @@ export class Cyber extends Vehicle {
       const hbBase = n > 4
         ? HANDBRAKE_GRIP + (1 - HANDBRAKE_GRIP) * (wheel.steerShare < 1 ? 0.5 : 0.35)
         : HANDBRAKE_GRIP
-      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
+      const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
+      const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
       const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
@@ -1063,6 +1064,7 @@ export class Cyber extends Vehicle {
       const gx = wfx * along + wsx * side
       const gy = wfy * along + wsy * side
       const gz = wfz * along + wsz * side
+      if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, wfx * along, wfz * along)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
     }

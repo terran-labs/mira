@@ -44,7 +44,7 @@ import {
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
-import { DriftTrialState } from './chassis/DriftTrial'
+import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
@@ -1098,6 +1098,8 @@ export class MiraBuggy extends Vehicle {
   private readonly vLocal = new THREE.Vector3()
   private readonly v3 = new THREE.Vector3()
   private readonly v4 = new THREE.Vector3()
+  /** The drift probe's own scratch (#550), so a probed run reuses no other temporary. */
+  private readonly vProbe = new THREE.Vector3()
   private readonly vFly = new THREE.Vector3()
 
   protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
@@ -2074,7 +2076,7 @@ export class MiraBuggy extends Vehicle {
     const hbBase = this.wheelCount > 4
       ? lerp(handbrakeGrip, 1, this.wheels[i].steerShare < 1 ? 0.6 : 0.45)
       : handbrakeGrip
-    if (rearLoose) mu *= lerp(hbBase, 1, recovery)
+    if (rearLoose) mu *= lerp(this.driftTrial.rearGrip(hbBase), 1, recovery)
     else if (!isFront && !serviceAbs) mu *= this.driftTrial.releaseGrip(hbBase)
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
@@ -2125,6 +2127,12 @@ export class MiraBuggy extends Vehicle {
     }
     if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
     else this.ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
+    if (driftForceProbe) {
+      const fx2 = this.v2.x, fz2 = this.v2.z
+      if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(0, 0, fz, this.vProbe)
+      else this.ub.transformDirectionUnity(-fz * this.steerSin, 0, fz * this.steerCos, this.vProbe)
+      driftForceProbe(isFront, fx2, fz2, this.vProbe.x, this.vProbe.z)
+    }
     const relief = this.chassis.rollRelief ?? 0
     if (relief > 0) {
       const p = this.body.translation()
