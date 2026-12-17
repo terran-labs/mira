@@ -25,12 +25,14 @@ export function spaceBaseOrbitFrame(
   for (const point of points) bounds.expandByPoint(point)
   const target = bounds.getCenter(new Vector3())
   const diagonal = bounds.getSize(new Vector3()).length()
-  const tangentY = Math.tan(MathUtils.degToRad(fieldOfView * 0.5)) * 0.89
-  const tangentX = tangentY * aspect
+  const tangent = Math.tan(MathUtils.degToRad(fieldOfView * 0.5))
+  const tangentY = tangent * 0.82
+  const tangentX = tangent * aspect * 0.89
   const up = new Vector3(0, 1, 0)
   const direction = new Vector3()
   const right = new Vector3(), viewUp = new Vector3(), relative = new Vector3()
-  const eye = new Vector3(), bestEye = new Vector3()
+  const eye = new Vector3(), bestEye = new Vector3(), bestTarget = new Vector3()
+  const framedTarget = new Vector3()
   let bestScore = Infinity
 
   for (let i = 0; i < 8; i++) {
@@ -44,7 +46,10 @@ export function spaceBaseOrbitFrame(
       const extent = Math.max(Math.abs(relative.dot(right)) / tangentX, Math.abs(relative.dot(viewUp)) / tangentY)
       distance = Math.max(distance, relative.dot(direction) + extent)
     }
-    eye.copy(target).addScaledVector(direction, Math.max(20, distance))
+    distance = Math.max(20, distance)
+    // Offset the subject upward to keep the nearest decks above the drive and orbit controls.
+    framedTarget.copy(target).addScaledVector(viewUp, -distance * tangent * 0.075)
+    eye.copy(framedTarget).addScaledVector(direction, distance)
     const lift = Math.max(0, groundAt(eye.x, eye.z) + 6 - eye.y)
     eye.y += lift
 
@@ -64,6 +69,7 @@ export function spaceBaseOrbitFrame(
     if (score >= bestScore) continue
     bestScore = score
     bestEye.copy(eye)
+    bestTarget.copy(framedTarget)
   }
-  return { eye: bestEye, target, distance: bestEye.distanceTo(target) }
+  return { eye: bestEye, target: bestTarget, distance: bestEye.distanceTo(bestTarget) }
 }

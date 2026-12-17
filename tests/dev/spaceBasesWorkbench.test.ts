@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Scene } from 'three/webgpu'
+import { Scene, Vector3 } from 'three/webgpu'
 import { worldArrivalCourt, worldSpaceBases } from '../../shared/previewParams'
 import { RAPIER } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
+import { stepSpaceBaseVehicle } from '../../src/dev/theLab/spaceBasesSimulation'
+import { harness } from '../vehicles2/harness'
 import { isParallelRoom } from '../../src/net/parallel'
 import { roomFromQuery } from '../../src/core/roomAddress'
 import {
@@ -123,6 +126,22 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
       physics.free()
     }
   }, 30_000)
+
+  it('draws the vehicle at its stepped physics position', () => {
+    const { world, game, terrain } = harness()
+    const start = new Vector3(0, 3, 0)
+    const vehicle = createVehicle(game, terrain, 'buggy', start, 0, 0, false)
+    try {
+      for (let i = 0; i < 15; i++) stepSpaceBaseVehicle(world, vehicle)
+      vehicle.update(0, 1)
+      const position = vehicle.body.translation()
+      expect(position.y).toBeLessThan(start.y)
+      expect(vehicle.object.position.distanceTo(new Vector3(position.x, position.y, position.z))).toBeCloseTo(0, 5)
+    } finally {
+      vehicle.dispose()
+      world.free()
+    }
+  })
 
   it('parses and sanitizes workbench query state and builds a private full-world playtest link with Space Bases opted in', () => {
     expect(parseSpaceBasesState(new URLSearchParams())).toEqual({
