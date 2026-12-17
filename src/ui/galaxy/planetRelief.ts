@@ -14,11 +14,11 @@ import type { PlanetRelief } from '../../world/planetMap'
 export type { PlanetRelief }
 
 /** Largest displacement of the ground, as a share of the world's radius: it bounds the marched shell. */
-export const RELIEF_MAX_SHARE = 0.04
+export const RELIEF_MAX_SHARE = 0.05
 /** Rays meeting the sphere more steeply than this (cosine) take one corrected lookup; only flatter ones march. */
 export const RIM_COS = 0.42
 /** Height of the cloud band's top over its base, as a share of the radius, at full strength. */
-export const CLOUD_BAND_SHARE = 0.035
+export const CLOUD_BAND_SHARE = 0.045
 /**
  * The terrain span against the world's display radius that counts as fully mountainous. The producer's radius is
  * nominal (size / pi), so the ratio only ranks worlds: rugged ones reach the full share, flat ones keep a third.
@@ -230,7 +230,8 @@ float reliefLod(float t, float r) {
 // z: tuft thickness there, w: level of detail used.
 vec4 reliefMarch(int i, mat3 B, vec3 eye, vec3 ray, float A, float C) {
   vec3 c = uWorld[i].xyz; float r = uWorld[i].w;
-  float cloudBase = r + 0.55 * A + 0.2 * C, cloudTop = cloudBase + C;
+  // Cloud sits among the hills and rises a third of the band even where thin, so tufts stand clear of the limb.
+  float cloudBase = r + 0.35 * A + 0.1 * C, cloudTop = cloudBase + C;
   float outerR = C > 0.0 ? max(r + A, cloudTop) : r + A;
   vec3 oc = eye - c; float b = dot(oc, ray);
   float disc = b * b - (dot(oc, oc) - outerR * outerR);
@@ -270,7 +271,7 @@ vec4 reliefMarch(int i, mat3 B, vec3 eye, vec3 ray, float A, float C) {
     vec3 p = oc + ray * t; float rad = length(p); vec3 d = p / rad;
     if (C > 0.0 && tuft < 0.0 && rad > cloudBase - 0.3 * C && rad < cloudTop) {
       float th = tuftField(i, B, d);
-      if (th > 0.03 && rad < cloudBase + C * th && rad > cloudBase - 0.25 * C * th) { tuft = t; thick = th; }
+      if (th > 0.03 && rad < cloudBase + C * (0.3 + 0.7 * th) && rad > cloudBase - 0.25 * C * th) { tuft = t; thick = th; }
     }
     if (rad <= r + A * reliefHeight(i, B, d, lod)) {
       // Bisect between the last free point and this one.

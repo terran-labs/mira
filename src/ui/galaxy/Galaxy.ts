@@ -2136,6 +2136,8 @@ void main() {
   // ground; normal stays the direction from the centre, which places the map.
   vec3 shadeN = normal;
   vec3 tuftColour = vec3(0.0); float tuftAlpha = 0.0, tuftT = 1e9, tuftShadow = 0.0, deckFade = 0.0;
+  // How high the marched ground stands above the sphere, as a share of its displacement (0 on the fast path).
+  float groundLift = 0.0;
   for (int s = 0; s < 2; s++) {
     int i = s == 0 ? uReliefIdx.x : uReliefIdx.y;
     if (i < 0 || i >= uCount) continue;
@@ -2150,6 +2152,7 @@ void main() {
       vec3 d = normalize(uEye + ray * m.x - c0);
       normal = d; shadeN = A > 0.0 ? reliefNormal(i, B, d, ray, A, m.w) : d;
       tuftShadow = 0.0; deckFade = cs;
+      groundLift = A > 0.0 ? clamp((length(uEye + ray * m.x - c0) - uWorld[i].w) / A, 0.0, 1.0) : 0.0;
       // The tufts' shadows on the ground, cast along the sun from the band above.
       float mu = dot(d, L);
       if (C > 0.0 && cs > 0.0 && mu > -0.05) {
@@ -2419,7 +2422,9 @@ void main() {
     }
     if (airOf.w > 0.0) {
       float airEdge = 1.0 - clamp(dot(normal, -ray), 0.0, 1.0);
-      world += airOf.rgb * (airEdge * airEdge * airEdge) * airGlow(facing, airOf.w);
+      // A peak standing above the limb has only the air in front of it, not the whole path the halo behind it
+      // takes: half the glow, so the skyline reads dark against the bright air. Sea and the fast path keep it all.
+      world += airOf.rgb * (airEdge * airEdge * airEdge) * airGlow(facing, airOf.w) * (1.0 - 0.5 * smoothstep(0.05, 0.6, groundLift));
     }
     // The air of a nearer world, where its limb crosses this one: not cut off at this disc.
     if (haloNear < nearest) world += haloFront;
