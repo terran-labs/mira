@@ -31,7 +31,7 @@ function installRoadShadowFilter(shadow: T.DirectionalLightShadow, renderer: T.W
       // linear comparison filtering. Three handles the reversed-depth compare.
       const uv = center.add(vec2(x, y)).div(mapSize).toVar()
       const correction = gradient.dot(uv.sub(shadowCoord.xy))
-      return float(texture(depthTexture, uv).compare(shadowCoord.z.add(correction)))
+      return float(texture<'float'>(depthTexture, uv).compare(shadowCoord.z.add(correction)))
     }
     return sample(0, 0).mul(0.36)
       .add(sample(-1, 0).add(sample(1, 0)).add(sample(0, -1)).add(sample(0, 1)).mul(0.16))
