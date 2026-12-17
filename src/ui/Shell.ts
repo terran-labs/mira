@@ -2891,9 +2891,10 @@ export class Shell implements System {
    * is freed and touch controls rest; closing gives them back (the spotlight's closed()).
    */
   private openSearch(opener: HTMLElement): boolean {
-    if (this.lobbySpotlight.open || this.transitioning || this.overlay.inert || this.creationOpen || this.element.querySelector('dialog[open]')) return false
+    if (this.lobbySpotlight.open || this.transitioning || this.creationOpen || this.element.querySelector('dialog[open]')) return false
     if (this.menuVisible) {
-      if (this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen) return false
+      // The lobby's own overlay is inert under the invite or a descent; in a world it always is.
+      if (this.overlay.inert || this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen) return false
       this.lobbySettings.closeMenu()
       this.audio.cue('click')
       this.lobbySpotlight.show(opener)
