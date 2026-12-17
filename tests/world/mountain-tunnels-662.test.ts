@@ -424,7 +424,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     }
   })
 
-  it('keeps cave-rock WGSL strictly <= 16 inter-stage outputs (max @location <= 15) across Alpine, Archipelago, Ice, and Mire with Wave 39C deferral intact', async () => {
+  it('keeps cave-rock WGSL strictly <= 16 inter-stage outputs (max @location <= 15) across Alpine, Archipelago, Glacial, Mars and Mire with Wave 39C deferral intact', async () => {
     const geo = new THREE.PlaneGeometry(16, 16, 2, 2)
     const count = geo.getAttribute('position').count
     geo.setAttribute('cavernData', new THREE.BufferAttribute(new Float32Array(count * 4).fill(0), 4))
@@ -473,7 +473,10 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
         for (const [label, lookIdx, snowH, expectedKey] of [
           ['alpine', 2, 110, '-snow-alpine'],
           ['archipelago', 3, 1e6, ''],
-          ['ice', 4, 20, '-snow'],
+          // Glacial (look 4, #756) has no snow line: its cave rock compiles under the plain key.
+          ['glacial', 4, 20, ''],
+          // Mars keeps a summit snow line, so the plain '-snow' cave rock stays covered.
+          ['mars', 9, 20, '-snow'],
           ['mire', 8, 1e6, ''],
         ] as const) {
           const look = createTerrainMaterial()
