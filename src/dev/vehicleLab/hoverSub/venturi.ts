@@ -68,31 +68,61 @@ function fenderSkin(rows: number[][], vertical: number, width: number, depth: nu
   }))
 }
 
-/** Sample the actual exterior of the stock shoulder blister. Its parent translates with lift retraction. */
-function shoulderPath(lift: THREE.Object3D): THREE.Vector3[] {
-  const mesh = lift.children.find((child): child is THREE.Mesh => child instanceof THREE.Mesh && child.name === 'round3-paint')
-  if (!mesh) return []
-  // The exhibit may be bobbing or tilted when this study is first selected.
-  // The blister's geometry is already authored in its parent frame.
-  const shell = new THREE.Mesh(mesh.geometry, mesh.material)
-  const bounds = new THREE.Box3().setFromObject(shell, true)
+/**
+ * Sections along the front deck, from where the lip leaves the nose's curve to where the rear fender's
+ * leading flare begins (FENDER[0]). It started at -1.52, so the front half of the lip, the part the
+ * fitted view sees, had no light and only its rear end showed beside the fender plate (#373). Ahead of
+ * about -1.70 the outermost point in the band climbs onto the nose and leaves the lip.
+ */
+const LIP = { z0: -1.86, z1: -.76, steps: 27, y0: .07, y1: .22, follow: .015 }
+
+/**
+ * Sample the visible outer lip of the stock front fender: on each section the outermost point of the
+ * body's static shell within the lip's height band. The lip is on the body itself (HoverBody merges
+ * its static leaves into one mesh), so it never moves with deployment, unlike the lift blister under it
+ * that an earlier path followed and the deck hid (#373). Moving parts (bowplanes, lifts, fins) are
+ * ignored, so a deployed bowplane cannot pull the line off the hull.
+ */
+export function fenderLip(body: THREE.Object3D): THREE.Vector3[] {
+  body.updateMatrixWorld(true)
+  const toBody = body.matrixWorld.clone().invert()
+  const frame = new THREE.Group()
+  for (const child of body.children) {
+    if (!(child instanceof THREE.Mesh) || !child.visible) continue
+    const materials = Array.isArray(child.material) ? child.material : [child.material]
+    if (materials.some(material => material.transparent)) continue
+    const copy = new THREE.Mesh(child.geometry, child.material)
+    copy.matrixAutoUpdate = false
+    copy.matrix.multiplyMatrices(toBody, child.matrixWorld)
+    frame.add(copy)
+  }
+  frame.updateMatrixWorld(true)
   const ray = new THREE.Raycaster()
   const direction = new V(-1, 0, 0)
+  // From the rear fender forward, each section's outermost point within a narrow band about the last
+  // one's height: the lip is followed round the nose's curve instead of jumping onto the deck above it,
+  // and the line ends where the lip does.
   const points: THREE.Vector3[] = []
-  for (let i = 0; i <= 20; i++) {
-    const z = THREE.MathUtils.lerp(bounds.min.z, bounds.max.z, .13 + .74 * i / 20)
-    // Take the outermost hit on a section. This follows the flared lip even where
-    // the blister thins toward either end.
+  let height: number | undefined
+  for (let i = LIP.steps; i >= 0; i--) {
+    const z = THREE.MathUtils.lerp(LIP.z0, LIP.z1, i / LIP.steps)
+    const [low, high] = height === undefined ? [LIP.y0, LIP.y1] : [height - LIP.follow, height + LIP.follow]
     let outer: THREE.Vector3 | undefined
-    for (let h = 3; h <= 8; h++) {
-      const y = THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, h / 9)
-      ray.set(new V(bounds.max.x + .04, y, z), direction)
-      const hit = ray.intersectObject(shell, false)[0]?.point
+    for (let y = low; y <= high + 1e-6; y += .004) {
+      ray.set(new V(2, y, z), direction)
+      const hit = ray.intersectObjects(frame.children, false)[0]?.point
       if (hit && (!outer || hit.x > outer.x)) outer = hit
     }
-    if (outer) points.push(outer.add(new V(.006, .003, 0)))
+    if (!outer) break
+    height = outer.y
+    points.unshift(outer)
   }
-  return points
+  // The lip is a knife edge sampled in 4 mm steps: ease the section-to-section jitter, then sit the
+  // line just proud of the surface.
+  return points.map((point, i) => {
+    const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)]
+    return new V((a.x + 2 * point.x + b.x) / 4 + .005, (a.y + 2 * point.y + b.y) / 4 + .002, point.z)
+  })
 }
 
 /** A horizontal foil, with the span in +X and the chord trailing toward +Z. */
@@ -100,8 +130,6 @@ const plane = (rows: number[][]) => foil(rows.map(([span, y, z, chord, thickness
   [-y, span, z, chord, thickness]), 9, 12).rotateZ(-Math.PI / 2)
 
 interface Side {
-  shoulder: THREE.Group
-  lift: THREE.Object3D
   slide: THREE.Group
   hinge: THREE.Group
   tip: THREE.Group
@@ -129,33 +157,54 @@ export class VenturiDress {
     const innerGlow = design.lighting === 'twin'
       ? materials.glow(0xb682ff, { to: 0x53e4f5, seed: index, strength: 1.35 })
       : glow
-    this.lights = innerGlow === glow ? [glow] : [glow, innerGlow]
-    const frontRight = body.getObjectByName('lift-FR')!
-    const shoulder = shoulderPath(frontRight)
+    // The front lip stays amber through the whole morph (#373): the shared glow grades toward cyan along
+    // the craft, and the deployed lip moves into that grade. Same strength and rhythm, its own handle.
+    const frontGlow = materials.glow(0xffcb83, { seed: index, strength: 1.7 })
+    this.lights = innerGlow === glow ? [glow, frontGlow] : [glow, innerGlow, frontGlow]
+    const lip = fenderLip(body)
     const fender = FENDER.map(([z, x, y, span]) =>
       [z, x, y, span + design.fenderFlare * Math.max(0, 1 - Math.abs(z + .36) / .60)])
 
-    const lines = (parent: THREE.Group, path: THREE.Vector3[]) => {
+    // The front treatments read at the fitted view (#373); the rear keeps its own spacing and widths. On
+    // the front lip Trim is two long bars with one dark break, on the same lip: the fender face inside the
+    // lip is open for only 2 to 3 cm before the deck overhangs it, too narrow for a parallel pair.
+    // Front: a taller section (about 3.2 cm across the lip) so the light reads on the dark lip at the fitted
+    // view; Intake lit for two sections and dark for three; Trim's break spans six sections.
+    const FRONT = { every: 5, lit: 3, segment: .016, ribbon: .016, ribbonEnds: .6, second: .006, bars: true, gap: 3, glow: frontGlow }
+    const REAR = { every: 5, lit: 4, segment: .009, ribbon: .012, ribbonEnds: .55, second: .006, bars: false, gap: 0, glow }
+    const lines = (parent: THREE.Group, path: THREE.Vector3[], secondPath?: THREE.Vector3[], look = REAR) => {
       if (path.length < 3) return
       const normals = path.map(() => new V(1, .6, 0))
       if (design.lighting === 'segments') {
         const segments: THREE.BufferGeometry[] = []
-        for (let i = 0; i < path.length - 2; i += 5) {
-          const band = path.slice(i, i + 4)
-          segments.push(sweep(band, () => .009, {
+        // Front: two lit sections (about 8 cm) and three dark (about 12 cm), so each dash stands apart
+        // at the fitted view; equal lit and dark spans still closed up into a line there.
+        for (let i = 0; i < path.length - 2; i += look.every) {
+          const band = path.slice(i, i + look.lit)
+          segments.push(sweep(band, () => look.segment, {
             around: 6, squash: .55, normals: normals.slice(0, band.length),
           }))
         }
-        attach(parent, 'Fender inlay segments', mergeGeometries(segments), glow.material)
+        attach(parent, 'Fender inlay segments', mergeGeometries(segments), look.glow.material)
         for (const geometry of segments) geometry.dispose()
         return
       }
-      attach(parent, 'Fender inlay', sweep(path, u => .012 * (.55 + .45 * Math.sin(Math.PI * u)), {
-        around: 6, squash: .55, normals,
-      }), glow.material)
+      const ribbon = (run: THREE.Vector3[]) => sweep(run, u => look.ribbon * (look.ribbonEnds + (1 - look.ribbonEnds) * Math.sin(Math.PI * u)), {
+        around: 6, squash: .55, normals: normals.slice(0, run.length),
+      })
+      if (design.lighting === 'twin' && look.bars) {
+        // Two bars end to end from both ends of the lip, split by a dark break of 2 * gap sections (about
+        // 24 cm) at the middle; each bar stays longer than the break.
+        const middle = Math.floor(path.length / 2)
+        const bars = [path.slice(0, middle - look.gap + 1), path.slice(middle + look.gap)].map(ribbon)
+        attach(parent, 'Fender inlay bars', mergeGeometries(bars), look.glow.material)
+        for (const geometry of bars) geometry.dispose()
+        return
+      }
+      attach(parent, 'Fender inlay', ribbon(path), look.glow.material)
       if (design.lighting === 'twin') {
-        const lower = path.map(point => point.clone().add(new V(-.006, -.024, 0)))
-        attach(parent, 'Lower fender inlay', sweep(lower, () => .006, {
+        const lower = secondPath && secondPath.length >= 3 ? secondPath : path.map(point => point.clone().add(new V(-.006, -.024, 0)))
+        attach(parent, 'Lower fender inlay', sweep(lower, () => look.second, {
           around: 6, squash: .55, normals,
         }), innerGlow.material)
       }
@@ -167,8 +216,7 @@ export class VenturiDress {
       side.scale.x = sign
 
       const front = group(side, `front-fender-light-${suffix}`)
-      lines(front, shoulder)
-      const lift = body.getObjectByName(`lift-F${suffix}`)!
+      lines(front, lip, undefined, FRONT)
       const aft = group(side, `rear-fender-root-${suffix}`)
       attach(aft, 'Upper fender shell', fenderSkin(fender, .055, 1, .028), materials.paint)
       attach(aft, 'Lower fender shell', fenderSkin(fender, -.052, .91, .021), materials.paint)
@@ -206,7 +254,7 @@ export class VenturiDress {
       attach(tip, 'Tip hinge pin', link(new V(0, 0, -.056), new V(0, 0, .22), .022), materials.titanium)
 
       this.surface.push(front, aft, sliding, pivot, socket, tip)
-      this.sides.push({ shoulder: front, lift, slide: sliding, hinge: pivot, tip, sign })
+      this.sides.push({ slide: sliding, hinge: pivot, tip, sign })
     }
 
     const base = group(root, 'venturi-stabilizer-root')
@@ -231,7 +279,6 @@ export class VenturiDress {
     const yaw = stage(fold, .30, .88)
     const wet = stage(fold, .55, 1)
     for (const side of this.sides) {
-      side.shoulder.position.set(side.sign * side.lift.position.x, side.lift.position.y, side.lift.position.z)
       side.slide.position.set(this.design.slide * slide, 0, .045 * slide)
       side.hinge.rotation.y = -this.design.sweep * yaw * DEG
       const trim = this.design.tipTrim * helm * side.sign * wet
