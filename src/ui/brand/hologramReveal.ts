@@ -194,7 +194,16 @@ const HOLO_CYAN = [0.56 + (1 - 0.56) * 0.28, 0.90 + (0.94 - 0.90) * 0.28, 1 + (0
 
 /** Card height over logo height, the one shape a band depends on (how fast the frontier crosses the grain). */
 const ratioKey = (ratio: number) => Math.max(2, Math.min(8, Math.round(Number.isFinite(ratio) ? ratio : 4)))
-const bands = new Map<number, BannerHologramBand | 'pending' | 'failed'>()
+const bands = new Map<number, BannerHologramBand | 'failed'>()
+type Scheduler = (work: (deadline?: IdleDeadline) => void) => void
+/**
+ * One band generates at a time: its two canvases are the only temporary pair (7.6 MiB). A shape asked
+ * for meanwhile waits as `wanted`; a newer one replaces it, so a burst of resizes ends in one band for
+ * the last shape. A newer shape also cancels the band in progress once some band is ready (the card
+ * keeps the nearest), but never the first one, so a card always gets motion soon.
+ */
+let active: { key: number; cancelled: boolean; encoding: boolean; releaseCanvases(): void } | undefined
+let wanted: { key: number; schedule: Scheduler } | undefined
 /** Ready bands kept: this screen's card and one other shape (a rotated phone). Each is 7.6 MiB decoded. */
 const KEEP_BANDS = 2
 
@@ -220,20 +229,47 @@ export function bannerBandSupported(): boolean {
  * card never waits on it (the still reveal stands in until it is ready). Encoded off the main thread
  * (toBlob) and decoded before first use; the canvases are released once encoded.
  */
-export function prepareBannerHologram(ratio: number, schedule: (work: (deadline?: IdleDeadline) => void) => void = idle): void {
+export function prepareBannerHologram(ratio: number, schedule: Scheduler = idle): void {
   const key = ratioKey(ratio)
-  if (bands.has(key) || !bannerBandSupported()) return
+  if (!bannerBandSupported()) return
+  // Back to a shape that is ready (or failed): nothing to make, and work for any other shape is superseded.
+  if (bands.has(key)) { wanted = undefined; if (active) supersede(); return }
+  if (active?.key === key) { wanted = undefined; return }
+  wanted = { key, schedule }
+  if (!active) startNext()
+  else supersede()
+}
+/** Cancel the band in progress for the wanted one, unless it is the first band or already encoding. */
+function supersede(): void {
+  const anyReady = [...bands.values()].some(band => typeof band !== 'string')
+  if (!active || !anyReady || active.encoding) return
+  active.cancelled = true
+  active.releaseCanvases()
+  active = undefined
+  startNext()
+}
+function startNext(): void {
+  if (active || !wanted) return
+  const { key, schedule } = wanted
+  wanted = undefined
+  if (!bands.has(key)) generate(key, schedule)
+}
+function generate(key: number, schedule: Scheduler): void {
   const { frames, pixelsPerUnit: p, tileUnits, clockStart } = BANNER_BAND
   const width = p * tileUnits
   const matte = document.createElement('canvas'), light = document.createElement('canvas')
+  const releaseCanvases = () => { matte.width = matte.height = light.width = light.height = 0 }
   matte.width = light.width = width; matte.height = light.height = p * frames
   const mc = matte.getContext('2d'), lc = light.getContext('2d')
-  if (!mc || !lc) return
-  bands.set(key, 'pending')
+  if (!mc || !lc) { releaseCanvases(); bands.set(key, 'failed'); startNext(); return }
+  const job: NonNullable<typeof active> = { key, cancelled: false, encoding: false, releaseCanvases }
+  active = job
   const m = mc.createImageData(width, p), l = lc.createImageData(width, p)
   let k = 0, row = 0
   // At most SLICE_MS of rows per idle slice, so a tap that arrives meanwhile waits no longer than that.
+  // A cancelled job's last scheduled slice finds it cancelled and does nothing.
   const step = (deadline?: IdleDeadline) => {
+    if (job.cancelled) return
     const until = performance.now() + SLICE_MS
     do {
       const { tau, wipe } = bannerBandFrame(k, frames), seconds = clockStart + tau * BANNER_HOLOGRAM_MS / 1000
@@ -255,7 +291,9 @@ export function prepareBannerHologram(ratio: number, schedule: (work: (deadline?
     } while (performance.now() < until && (!deadline || deadline.timeRemaining() > 1))
     schedule(step)
   }
+  // Encoding is never cancelled: a newer shape waits the few milliseconds it takes.
   const finish = async () => {
+    job.encoding = true
     const urls: string[] = []
     try {
       for (const canvas of [matte, light]) urls.push(await encode(canvas))
@@ -265,16 +303,20 @@ export function prepareBannerHologram(ratio: number, schedule: (work: (deadline?
       for (const url of urls) release(url)
       bands.set(key, 'failed')
     } finally {
-      matte.width = matte.height = light.width = light.height = 0
+      releaseCanvases()
+      if (active === job) active = undefined
+      startNext()
     }
   }
   schedule(step)
 }
+/** Keep the new band and the ready ones nearest its shape; the farthest go (their images once no card shows them). */
 function store(key: number, band: BannerHologramBand): void {
   bands.delete(key)
   bands.set(key, band)
-  const ready = [...bands].filter(([, b]) => typeof b !== 'string') as [number, BannerHologramBand][]
-  for (const [k, old] of ready.slice(0, Math.max(0, ready.length - KEEP_BANDS))) {
+  const ready = ([...bands].filter(([, b]) => typeof b !== 'string') as [number, BannerHologramBand][])
+    .sort(([a], [b]) => Math.abs(a - key) - Math.abs(b - key))
+  for (const [k, old] of ready.slice(KEEP_BANDS)) {
     bands.delete(k)
     for (const image of [old.mask, old.light]) release(image.slice(4, -1))
   }

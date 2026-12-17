@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  BANNER_BAND, bannerBandFrame, bannerBandFront, bannerHologramBand, HOLOGRAM_CLEAR, HOLOGRAM_TOP, hologramFront, hologramMaskPosition,
-  hologramSample, originalBandSample, originalWipeSample, prepareBannerHologram, smootherstep, valueNoise,
+  BANNER_BAND, bannerBandFrame, bannerBandFront, HOLOGRAM_CLEAR, HOLOGRAM_TOP, hologramFront, hologramMaskPosition,
+  hologramSample, originalBandSample, originalWipeSample, smootherstep, valueNoise,
 } from '../../src/ui/brand/hologramReveal'
 
 describe('shared logo and biome banner reveal', () => {
@@ -76,59 +76,138 @@ describe('shared logo and biome banner reveal', () => {
     expect(Math.max(...lit)).toBeGreaterThan(0.4)
   })
 
+  // A fresh copy of the module per test (its band cache is module state), with canvases, blob URLs and
+  // image decoding stubbed; `run` plays the queued idle slices and settles the encodes.
+  async function bandRig(decode: (src: string) => Promise<void> = () => Promise.resolve()) {
+    vi.resetModules()
+    const canvases: { width: number; height: number }[] = []
+    const revoke = vi.fn()
+    let urls = 0
+    vi.stubGlobal('CSS', { supports: () => true, registerProperty: () => {} })
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const canvas = { width: 0, height: 0, toBlob: (done: (blob: Blob) => void) => done(new Blob(['png'])),
+          getContext: () => ({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: () => {} }) }
+        canvases.push(canvas)
+        return canvas
+      },
+      querySelector: () => null,
+    })
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:band-${++urls}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revoke)
+    vi.stubGlobal('Image', class { src = ''; decode() { return decode(this.src) } })
+    const m = await import('../../src/ui/brand/hologramReveal')
+    const queue: (() => void)[] = []
+    let peak = 0
+    const live = () => canvases.filter(c => c.height > 0).length / 2
+    const schedule = (work: () => void) => { queue.push(work) }
+    const prepare = (ratio: number) => { m.prepareBannerHologram(ratio, schedule); peak = Math.max(peak, live()) }
+    const step = () => { queue.shift()?.(); peak = Math.max(peak, live()) }
+    const run = async () => {
+      for (let guard = 0; guard < 10_000; guard++) {
+        while (queue.length) step()
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+        if (!queue.length) return
+      }
+    }
+    return { m, prepare, step, run, live, peak: () => peak, pairs: () => canvases.length / 2, revoke }
+  }
+
+  // Bug caught (#747 review): resizing or rotating while a band generated ran two generations at once,
+  // each with its own 7.6 MiB canvas pair. One pair at a time; a burst ends in the last shape's band.
+  it('generates one band at a time and coalesces a burst of shapes to the last one', async () => {
+    try {
+      const rig = await bandRig()
+      // Before any band is ready the first is never cancelled, so a card gets motion soon.
+      for (const ratio of [3, 5, 6, 7]) rig.prepare(ratio)
+      await rig.run()
+      expect(rig.peak()).toBe(1)
+      expect(rig.pairs()).toBe(2)                     // 3, then only the last of 5, 6, 7
+      expect(rig.m.bannerHologramBand(3)?.ratio).toBe(3)
+      expect(rig.m.bannerHologramBand(7)?.ratio).toBe(7)
+      expect(rig.m.bannerHologramBand(5)?.ratio).not.toBe(5)   // superseded, served by the nearest
+      // Once a band is ready, a newer shape cancels the one in progress; its stale slice does nothing.
+      rig.prepare(5); rig.step()
+      rig.prepare(6); rig.step()
+      rig.prepare(2)
+      expect(rig.live()).toBe(1)
+      await rig.run()
+      expect(rig.peak()).toBe(1)
+      expect(rig.live()).toBe(0)
+      expect(rig.m.bannerHologramBand(2)?.ratio).toBe(2)
+      // Nothing is left stuck: a skipped shape still generates when it is asked for again.
+      rig.prepare(5)
+      await rig.run()
+      expect(rig.m.bannerHologramBand(5)?.ratio).toBe(5)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
+  // Bug caught: rotating back to a shape that already has its band kept generating the abandoned one.
+  it('stops superseded work when the screen returns to a shape that is ready', async () => {
+    try {
+      const rig = await bandRig()
+      rig.prepare(4)
+      await rig.run()
+      rig.prepare(6); rig.step()
+      expect(rig.live()).toBe(1)
+      const made = rig.pairs()
+      rig.prepare(4)                                   // back to the ready shape
+      expect(rig.live()).toBe(0)
+      await rig.run()
+      expect(rig.pairs()).toBe(made)                   // nothing new started
+      expect(rig.m.bannerHologramBand(6)?.ratio).toBe(4)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
   // A card whose shape differs from the one prepared at startup (a rotated phone) keeps the motion
   // from the nearest ready band instead of dropping to the still pattern on its first open.
   it('serves the nearest ready band while a card of another shape waits for its own', async () => {
-    const canvas = () => ({
-      width: 0, height: 0,
-      getContext: () => ({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: () => {} }),
-      toBlob: (done: (blob: Blob) => void) => done(new Blob(['png'])),
-    })
-    vi.stubGlobal('CSS', { supports: () => true, registerProperty: () => {} })
-    vi.stubGlobal('document', { createElement: canvas })
-    vi.stubGlobal('URL', { createObjectURL: () => 'blob:band' })
-    vi.stubGlobal('Image', class { src = ''; decode() { return Promise.resolve() } })
     try {
-      const queued: (() => void)[] = []
-      prepareBannerHologram(3.5, work => queued.push(work))
-      expect(bannerHologramBand(3.5)).toBeUndefined()   // pending: the still pattern stands in
-      while (queued.length) queued.shift()!()
-      await new Promise(done => setTimeout(done, 0))
-      const desktop = bannerHologramBand(3.5)
-      expect(desktop?.mask).toBe('url(blob:band)')
-      expect(bannerHologramBand(5.4)).toBe(desktop)        // a portrait phone before its own band exists
+      const rig = await bandRig()
+      rig.prepare(3.5)
+      expect(rig.m.bannerHologramBand(3.5)).toBeUndefined()   // pending: the still pattern stands in
+      await rig.run()
+      const desktop = rig.m.bannerHologramBand(3.5)
+      expect(desktop?.mask).toMatch(/^url\(blob:band-/)
+      expect(rig.m.bannerHologramBand(5.4)).toBe(desktop)       // a portrait phone before its own band exists
     } finally {
       vi.unstubAllGlobals()
+      vi.restoreAllMocks()
     }
   })
 
   // Bug caught: a band whose image failed to decode was saved and shown as a blank or broken card, and
-  // its object URL leaked. A failed band is dropped, its URL revoked, and the cards keep what worked.
-  it('drops a band that fails to decode and keeps serving the one that works', async () => {
-    const working = bannerHologramBand(3.5)
-    const revoke = vi.fn()
+  // its object URL leaked. A failed band is dropped, its URLs revoked, its canvases released, it is not
+  // retried, and the next shape still generates.
+  it('drops a band that fails to decode and recovers with another shape', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
-    vi.stubGlobal('CSS', { supports: () => true, registerProperty: () => {} })
-    vi.stubGlobal('document', {
-      createElement: () => ({ width: 0, height: 0, toBlob: (done: (blob: Blob) => void) => done(new Blob(['png'])),
-        getContext: () => ({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: () => {} }) }),
-      querySelector: () => null,
-    })
-    vi.stubGlobal('URL', { createObjectURL: () => 'blob:broken', revokeObjectURL: revoke })
-    vi.stubGlobal('Image', class { src = ''; decode() { return Promise.reject(new Error('decode')) } })
     try {
-      const queued: (() => void)[] = []
-      prepareBannerHologram(7, work => queued.push(work))
-      while (queued.length) queued.shift()!()
-      for (let i = 0; i < 20; i++) await Promise.resolve()
+      let fail = true
+      const rig = await bandRig(() => fail ? Promise.reject(new Error('decode')) : Promise.resolve())
+      rig.prepare(7)
+      await rig.run()
       vi.advanceTimersByTime(1500)
-      expect(revoke).toHaveBeenCalledWith('blob:broken')
-      expect(bannerHologramBand(7)).toBe(working)
-      prepareBannerHologram(7, work => queued.push(work))   // not retried on every open
-      expect(queued).toHaveLength(0)
+      expect(rig.revoke).toHaveBeenCalledWith('blob:band-1')
+      expect(rig.m.bannerHologramBand(7)).toBeUndefined()
+      expect(rig.live()).toBe(0)
+      const made = rig.pairs()
+      rig.prepare(7)                                   // not retried on every open
+      expect(rig.pairs()).toBe(made)
+      fail = false
+      rig.prepare(3)
+      await rig.run()
+      expect(rig.m.bannerHologramBand(3)?.ratio).toBe(3)
+      expect(rig.m.bannerHologramBand(7)?.ratio).toBe(3)   // the failed shape is served by the nearest
     } finally {
       vi.useRealTimers()
       vi.unstubAllGlobals()
+      vi.restoreAllMocks()
     }
   })
 })
