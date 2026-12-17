@@ -37,7 +37,9 @@ describe('lobby population', () => {
 
   it('distinguishes a missing or invalid snapshot from a confirmed zero', () => {
     expect(readLobbyPopulation(undefined)).toBeNull()
-    expect(readLobbyPopulation({ online: 2, today: 1 })).toBeNull()
+    expect(readLobbyPopulation({ today: 1 })).toBeNull()
+    // The day's count is shared across hosts and reported with its own lag (#759): it may trail.
+    expect(readLobbyPopulation({ online: 2, today: 1 })).toEqual({ online: 2, today: 1 })
     expect(readLobbyPopulation({ online: 0, today: 0 })).toEqual({ online: 0, today: 0 })
   })
 })

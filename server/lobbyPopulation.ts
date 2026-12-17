@@ -47,6 +47,12 @@ export class LobbyPopulation {
     return { online: this.activeRoomsByPlayer.size, today: this.seenUntil.size }
   }
 
+  /** Every browser still inside its day, with its expiry: what a shared count can take over (#759). */
+  seenEntries(now: number): [string, number][] {
+    this.expire(now)
+    return [...this.seenUntil]
+  }
+
   ready(now: number): boolean {
     this.expire(now)
     return this.awaitingReports.size === 0
