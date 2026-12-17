@@ -520,4 +520,27 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       expect(g.holdFirstReveal(() => {}), JSON.stringify(no)).toBe(false)
     }
   })
+
+  // #747 (7802334814): only the galaxy's confirmed pointer pick may hold the first card reveal. The pick
+  // (from the globe, or a tap that began on a caption) tells onTap it was a pointer; every other route
+  // into activate (a caption's keyboard click, the gamepad, the world keys) does not.
+  it('tells onTap a pointer pick apart from keyboard, gamepad and programmatic activation', () => {
+    const taps: [string, boolean | undefined][] = []
+    const rig = (drag: object) => Object.assign(Object.create(Galaxy.prototype), {
+      options: { onTap: (id: string, pointer?: boolean) => { taps.push([id, pointer]); return true } },
+      pointers: new Map([[1, { x: 100, y: 100 }]]), drag: { id: 1, x: 100, y: 100, moved: false, ...drag }, skipped: null,
+      reduced: { matches: false }, pointAt: () => {}, twinTarget: () => undefined, pointerTarget: () => 'ice',
+    }) as Galaxy
+    const up = { pointerType: 'touch', pointerId: 1, clientX: 101, clientY: 101, timeStamp: 0 } as PointerEvent
+    // A tap on the globe, and one that began on a caption: pointer picks.
+    rig({})['up'](up, true)
+    const canvas = {}
+    const caption = Object.assign(rig({ caption: true, target: 'ice' }), { canvas })
+    const doc = globalThis.document
+    Object.assign(globalThis, { document: { elementFromPoint: () => canvas } })
+    try { caption['up'](up, true) } finally { Object.assign(globalThis, { document: doc }) }
+    // The routes that call activate directly: not pointer picks.
+    rig({}).activate('ice')
+    expect(taps).toEqual([['ice', true], ['ice', true], ['ice', false]])
+  })
 })

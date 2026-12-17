@@ -4298,17 +4298,17 @@ export class Shell implements System {
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
       onEmptyTap: () => { if (banner.open) banner.close() },
-      onTap: chosen => {
+      onTap: (chosen, pointer = false) => {
         if (this.creationOpen) return true
         if (chosen === 'sun') { this.biomeBanner?.close(false); this.closePlanetDetails(); void this.enterSun(sunKey); return true }
         const world = worlds.find(w => w.id === chosen)
         if (!world) return true
         if (world.forming) { this.biomeBanner?.close(false); this.closePlanetDetails(); return false }
         const key = keys.get(chosen)
-        const byKey = document.activeElement === key
-        const opener = byKey ? key : chips.get(chosen)
-        // Keyboard activation never holds the card's reveal (#747).
-        this.activateGalaxyWorld(world, opener, !byKey)
+        const opener = document.activeElement === key ? key : chips.get(chosen)
+        // Only the galaxy's confirmed pointer pick may hold the first card reveal (#747); every other
+        // activation (keys, a caption's keyboard click, the gamepad, programmatic) reveals at once.
+        this.activateGalaxyWorld(world, opener, pointer)
         return true
       },
       onFocus: id => {

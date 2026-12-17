@@ -103,8 +103,12 @@ export interface GalaxyOptions {
   onTwinLayout?(places: readonly { id: string; x: number; y: number; radius: number; visible: boolean }[]): void
   /** A world was tapped and the camera has arrived at it. */
   onArrive(id: string): void
-  /** A world was activated. Return true when the shell has handled the activation. */
-  onTap?(id: string): boolean
+  /**
+   * A world was activated. Return true when the shell has handled the activation. `pointer` is true only
+   * for a confirmed pointer pick (the pointer-up tap, including one that began on a caption); keyboard,
+   * caption keyboard clicks, the gamepad and programmatic activation leave it false (#747).
+   */
+  onTap?(id: string, pointer?: boolean): boolean
   /** A click or tap that ended on empty sky, separate from a swipe or a world pick. */
   onEmptyTap?(): void
   /** Called every frame with where each world is on screen, for labels. depth is the distance along the view: smaller is nearer. */
@@ -5320,7 +5324,7 @@ export class Galaxy {
     cancelAnimationFrame(this.frame)
     this.loop(performance.now(), true)
   }
-  activate(id: string): void { if (!this.options.onTap?.(id)) this.choose(id) }
+  activate(id: string, pointer = false): void { if (!this.options.onTap?.(id, pointer)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()
     this.point(event, caption)
@@ -5391,7 +5395,7 @@ export class Galaxy {
     }
     if (found) {
       if (twin && twin.action !== 'public') this.options.onTwinAction?.(found, twin.action)
-      else this.activate(found)
+      else this.activate(found, true)
     }
     else if (!drag.caption) {
       this.unpin()
