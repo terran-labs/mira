@@ -31,6 +31,7 @@ import { cavernWindAttenuation } from './CavernAcoustics'
 import { windVolume } from './params'
 import { atmoLive } from '../world/sky/planetaryAtmo'
 import { kRate } from './kRate'
+import type { AlpineAscentAmbience } from './WorldAudio'
 
 /** Airspeed (m/s) where the wind starts to be heard, and where it is at full voice. */
 export const WIND_QUIET = 2
@@ -134,7 +135,10 @@ export class WeatherWind {
    * Once per rendered frame with the camera's world position and rotation. Returns the wind
    * strength at the camera, 0 calm to 1 gale, for the score's `wind` input.
    */
-  update(position: THREE.Vector3, rotation: THREE.Quaternion, now: number, enabled: boolean, density?: number, cavernEnclosure = 0): number {
+  update(
+    position: THREE.Vector3, rotation: THREE.Quaternion, now: number, enabled: boolean,
+    density?: number, cavernEnclosure = 0, ascent?: AlpineAscentAmbience,
+  ): number {
     if (this.disposed) return 0
     const last = this.last, v = this.velocity
     const dt = last.t < 0 ? 0 : now - last.t
@@ -160,9 +164,15 @@ export class WeatherWind {
     const voice = windVoice(this.airspeed, air, this.voiceScratch, density !== undefined)
     const windAtten = cavernWindAttenuation(cavernEnclosure)
     this.windAtten = windAtten
-    const levelTarget = enabled ? voice.level * windVolume.value * windAtten : 0
-    this.outputPlug.step(levelTarget, now)
     const airUnit = density === undefined ? unit(air) : airGain(air)
+    const exposure = ascent?.active ? unit(ascent.exposure) : undefined
+    // Quiet pockets retain some air movement. Above the lee slopes, keep a
+    // restrained airy floor even when the physical wind is between gusts.
+    const open = exposure ?? 0
+    const summitAir = open * open * airUnit
+    const mixLevel = exposure === undefined ? voice.level : unit(voice.level * (0.67 + open * 0.37) + summitAir * 0.024)
+    const levelTarget = enabled ? mixLevel * windVolume.value * windAtten : 0
+    this.outputPlug.step(levelTarget, now)
     this.airLevel.update(this.level.gain, levelTarget, now, .25, density !== undefined && airUnit === 0)
     // Skip filter/whistle/pan AudioParam updates when wind voice is silent.
     if (levelTarget > 1e-4) {
@@ -171,8 +181,9 @@ export class WeatherWind {
       this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
       this.right.y = 2 * (q.x * q.y + q.w * q.z)
       this.right.z = 2 * (q.x * q.z - q.w * q.y)
-      const bodyTarget = voice.body * (0.45 + 0.55 * windAtten)
-      const whistleGainTarget = voice.whistleLevel * windAtten * windAtten
+      const ascentBody = exposure === undefined ? voice.body : voice.body * (0.72 + open * 0.37) + summitAir * 310
+      const bodyTarget = ascentBody * (0.45 + 0.55 * windAtten)
+      const whistleGainTarget = voice.whistleLevel * (exposure === undefined ? 1 : 0.53 + 0.47 * open) * windAtten * windAtten
       if (!(Math.abs(bodyTarget - this.lastBody) <= 0.5)) { this.lastBody = bodyTarget; this.body.frequency.setTargetAtTime(bodyTarget, now, 0.3) }
       if (!(Math.abs(voice.whistle - this.lastWhistle) <= 0.5)) { this.lastWhistle = voice.whistle; this.whistle.frequency.setTargetAtTime(voice.whistle, now, 0.4) }
       if (!(Math.abs(whistleGainTarget - this.lastWhistleGain) <= 1e-4)) { this.lastWhistleGain = whistleGainTarget; this.whistleGain.gain.setTargetAtTime(whistleGainTarget, now, 0.3) }

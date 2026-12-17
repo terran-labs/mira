@@ -1,4 +1,6 @@
 import type { Terrain } from '../world/Terrain'
+import { alpineAscentActive } from '../world/terrain/alpineValley'
+import type { TerrainData } from '../world/terrain/generate'
 import type { CavernPlacement } from '../world/terrain/caves/cavernShape'
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
@@ -8,7 +10,7 @@ export type AudioTerrain = Terrain & {
     readonly size: number
     readonly cell: number
     readonly caverns?: readonly CavernPlacement[]
-  }
+  } & Partial<Pick<TerrainData, 'seed' | 'settings' | 'layout'>>
   vents?(): readonly { x: number; y: number; z: number }[]
   thermalVentSites?(): readonly { x: number; y: number; z: number; height: number }[]
   waterfallProximity?(p: { x: number; y: number; z: number }): number
@@ -16,12 +18,79 @@ export type AudioTerrain = Terrain & {
   archDraftIntensity?(p: { x: number; y: number; z: number }, v: { x: number; z: number }): number
 }
 /** The landmark's chord is its own voice since 3 December 2026 (landmarkVoice.ts). */
-export interface WorldAudioMix { waterfall?: number; archDraft?: number }
+export interface WorldAudioMix {
+  waterfall?: number
+  archDraft?: number
+  ascent?: AlpineAscentAmbience
+}
+
+export interface AlpineAscentAmbience {
+  /** Terrain identity for rejecting an old sample during a world switch. */
+  data?: AudioTerrain['data']
+  active: boolean
+  exposure: number
+  shore: number
+}
 const RING_RADII = [0, 12, 32, 70] as const
 const RING_RADII_SQ = [0, 144, 1024, 4900] as const
 const INV_70 = 1 / 70
 const RING_COS = Array.from({ length: 8 }, (_, i) => Math.cos((i * Math.PI) / 4))
 const RING_SIN = Array.from({ length: 8 }, (_, i) => Math.sin((i * Math.PI) / 4))
+
+const soften = (value: number) => {
+  const t = unit(value)
+  return t * t * (3 - 2 * t)
+}
+const ASCENT_SHORE_RINGS = [0, 8, 24] as const
+
+/** Sample only in the existing spatial audio pass. Keep airborne lakeside
+ * sound separate from open sea, frozen surfaces and underwater ambience. */
+export function sampleAlpineAscentAmbience(
+  terrain: AudioTerrain | undefined,
+  p: { x: number; y: number; z: number },
+  submerged: number,
+  out: AlpineAscentAmbience,
+): void {
+  const data = terrain?.data
+  out.data = data
+  out.active = false
+  out.exposure = 0
+  out.shore = 0
+  if (!terrain || !data || data.seed === undefined || !data.settings || submerged > 0 ||
+      !alpineAscentActive(data as Pick<TerrainData, 'seed' | 'settings'>) ||
+      !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) return
+
+  const { x, y, z } = p
+  const highCountry = soften((y - 24) / Math.max(90, (data.layout?.summitHeight ?? 240) - 54))
+  let shelter = 0
+  // Broad ridges shelter one side of a bench. Compare them with the listener
+  // instead of the ground below it, so a camera above the valley opens out.
+  for (let i = 0; i < 8; i += 2) {
+    const flank = terrain.heightAt(x + 27 * RING_COS[i], z + 27 * RING_SIN[i])
+    shelter += soften((flank - y - 2) / 21)
+  }
+  out.active = true
+  out.exposure = unit((0.26 + 0.74 * highCountry) * (1 - 0.68 * shelter / 4))
+
+  const bodyAt = terrain.liquidBodyAt
+  const levelAt = terrain.liquidLevelAt
+  if (!bodyAt || !levelAt) return
+  let near = 0
+  for (const radius of ASCENT_SHORE_RINGS) {
+    const samples = radius === 0 ? 1 : 8
+    const reach = 1 - radius / 32
+    for (let i = 0; i < samples; i++) {
+      const sx = x + RING_COS[i] * radius
+      const sz = z + RING_SIN[i] * radius
+      const body = bodyAt.call(terrain, sx, sz)
+      if (body?.kind !== 'inland' || body.liquid !== 'water' || body.frozen) continue
+      const dy = y - levelAt.call(terrain, sx, sz)
+      near = Math.max(near, reach * soften(1 - Math.abs(dy) / 36))
+    }
+    if (near >= reach) break
+  }
+  out.shore = near
+}
 
 export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number}):number {
   if(terrain.hasLava&&!terrain.hasLava())return 0
@@ -89,6 +158,7 @@ export class WorldAudio {
   private lastLevel=NaN
   private lastProx=NaN
   private lastFalls=NaN
+  private lastShore=NaN
   private lastDraft=NaN
   constructor(private readonly context:BaseAudioContext,output:AudioNode,noise:AudioBuffer){
     this.source=context.createBufferSource();this.source.buffer=noise;this.source.loop=true
@@ -112,19 +182,22 @@ export class WorldAudio {
     const prox=unit(proximity),level=enabled?prox*.3:0
     const falls=enabled&&extras?.waterfall?unit(extras.waterfall):0
     const draft=enabled&&extras?.archDraft?unit(extras.archDraft):0
+    const shore=enabled&&extras?.ascent?.active?unit(extras.ascent.shore):0
+    const waterActivity=Math.max(falls,shore)
     const dL=level-this.lastLevel,levelChanged=!(dL<=1e-4&&dL>=-1e-4)
     const dP=prox-this.lastProx,proxChanged=!(dP<=1e-4&&dP>=-1e-4)
-    const dF=falls-this.lastFalls,fallsChanged=!(dF<=1e-4&&dF>=-1e-4)
+    const dF=falls-this.lastFalls,dS=shore-this.lastShore
+    const waterChanged=!(dF<=1e-4&&dF>=-1e-4&&dS<=1e-4&&dS>=-1e-4)
     const dD=draft-this.lastDraft,draftChanged=!(dD<=1e-4&&dD>=-1e-4)
-    if(!levelChanged&&!proxChanged&&!fallsChanged&&!draftChanged){
+    if(!levelChanged&&!proxChanged&&!waterChanged&&!draftChanged){
       if(this.lavaPlug.connected||this.fallsPlug.connected||this.archPlug.connected){
         const now=knownNow ?? this.context.currentTime
-        this.lavaPlug.step(level,now);this.fallsPlug.step(falls,now);this.archPlug.step(draft,now)
+        this.lavaPlug.step(level,now);this.fallsPlug.step(waterActivity,now);this.archPlug.step(draft,now)
       }
       return
     }
     const now=knownNow ?? this.context.currentTime
-    this.lavaPlug.step(level,now);this.fallsPlug.step(falls,now);this.archPlug.step(draft,now)
+    this.lavaPlug.step(level,now);this.fallsPlug.step(waterActivity,now);this.archPlug.step(draft,now)
     if(levelChanged){
       this.lastLevel=level
       this.gain.gain.setTargetAtTime(level,now,.4)
@@ -134,10 +207,17 @@ export class WorldAudio {
       this.lastProx=prox
       this.filter.frequency.setTargetAtTime(100+prox*110,now,.4)
     }
-    if(fallsChanged){
-      this.lastFalls=falls
-      this.fallsGain.gain.setTargetAtTime(falls*.22,now,.35)
-      this.fallsFilter.frequency.setTargetAtTime(580+falls*520,now,.35)
+    if(waterChanged){
+      this.lastFalls=falls;this.lastShore=shore
+      // Blend the edge of the lake into the existing water voice. A nearby
+      // waterfall still owns its level and most of its tone.
+      const fallGain=falls*.22
+      const shoreGain=shore*(1-falls)*.044
+      const waterGain=fallGain+shoreGain
+      const fallHz=580+falls*520
+      const shoreShare=shoreGain>0?shoreGain/waterGain:0
+      this.fallsGain.gain.setTargetAtTime(waterGain,now,.35)
+      this.fallsFilter.frequency.setTargetAtTime(fallHz+(890+shore*170-fallHz)*shoreShare,now,.35)
     }
     if(draftChanged){
       this.lastDraft=draft
