@@ -51,6 +51,7 @@ export interface OmegaGlbNodes {
   dropGlassSide?: T.Object3D
   dropGlassBack?: T.Object3D
   roof: T.Object3D
+  frontRoofBar?: T.Object3D
   steering: T.Object3D
   wheel: T.Object3D
   pod?: T.Object3D
@@ -82,6 +83,7 @@ export function omegaGlbNodes(baseScene: T.Object3D, deltaScene?: T.Object3D | n
     dropGlassSide,
     dropGlassBack,
     roof: get(baseScene, 'omega-roof'),
+    frontRoofBar: baseScene.getObjectByName('omega-front-roof-bar'),
     steering: get(baseScene, 'omega-steering'),
     wheel: pick('omega-wheel'),
     pod: deltaScene?.getObjectByName('omega-pod') ?? baseScene.getObjectByName('omega-pod') ?? undefined,
@@ -126,7 +128,7 @@ export const ROOF_BAY_PITCH = 0.937
 /** The bow's middle: a roof triangle in front of it is a front panel's, behind it a rear one's. */
 export const ROOF_BOW_Z = 0.267
 /** How far each pair drops below the roof's skin to slide under it: the rears clear the shell, the fronts the rears. */
-export const ROOF_DROP_REAR = 0.035, ROOF_DROP_FRONT = 0.062
+export const ROOF_DROP_REAR = 0.035, ROOF_DROP_FRONT = 0.070
 /** The roof's front edge, and its rear lip on the 4x4 and the 6x6, along the body (blender ROOF_Y0, Y_SPOIL). */
 const ROOF_FRONT_Z = -0.72, ROOF_LIP_Z = 2.15, ROOF_STRETCH = 1.3, ROOF_STOCK_SPAN = 2.87
 /** The roof's measured top line as a share of its length (blender CROWN). */
@@ -155,12 +157,12 @@ export interface RoofPanelPose {
  * Where Sky Panel `index` (0 front left, 1 front right, 2 rear left, 3 rear right) is for an opening
  * amount `open` (0 closed, 1 off). The front pair drops a little and slides back under the rear pair
  * over the first half; then the rear pair drops and slides back under the solid rear roof, carrying
- * the front pair stacked under it. The right panel of each pair follows its left a moment later.
+ * the front pair stacked under it. The front pair moves together with its I-bar.
  * Each panel follows the roof's curve as it goes, so it never shows through the skin above it.
  */
 export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, out: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }): RoofPanelPose {
-  const t = clamp01(open), front = index < 2, lag = index % 2 === 1 ? 0.05 : 0
-  const a = clamp01((t - lag) / 0.45), b = clamp01((t - 0.5 - lag) / 0.45)
+  const t = clamp01(open), front = index < 2
+  const a = clamp01(t / 0.45), b = clamp01((t - 0.5) / 0.45)
   const slideA = ROOF_BAY_PITCH * smooth((a - 0.15) / 0.85), slideB = ROOF_BAY_PITCH * smooth((b - 0.15) / 0.85)
   const z0 = ROOF_BAY_Z[front ? 0 : 1]
   const dz = front ? slideA + slideB : slideB

@@ -8,6 +8,8 @@
  */
 import * as T from 'three/webgpu'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
+import { omegaRoofCrown, omegaRoofPanelPose, ROOF_BAY_Z } from './omegaGlb'
+import { releaseVehicleGeometry } from '../skins/geometryLifetime'
 
 export type RoofPanelId = 'front-left' | 'front-right' | 'rear-left' | 'rear-right'
 export const ROOF_PANELS: readonly RoofPanelId[] = ['front-left', 'front-right', 'rear-left', 'rear-right']
@@ -66,6 +68,7 @@ export class OmegaRoof {
       b.box(pane, [w - rail * 2, 0.012, l - rail * 2], [0, -0.004, 0])
       // A recessed latch at the outer edge, so each panel reads as a thing that comes off.
       b.box(frame, [0.09, 0.02, 0.03], [(index % 2 === 0 ? -1 : 1) * (w / 2 - rail - 0.06), 0.012, 0])
+      if (index === 0) b.box(frame, [0.085, 0.034, l], [opening.halfWidth * 0.5, 0, 0])
       b.build(group, group.name)
       group.userData.panel = id
       this.object.add(group)
@@ -102,4 +105,60 @@ export class OmegaRoof {
   }
 
   dispose(): { geometries: number; materials: number } { return disposeCraft(this.object) }
+}
+
+/** Keep the generated distant roof in the shell's existing packed draw. */
+export function distantRoofMotion(root: T.Group, is6x6: boolean): (open: number) => void {
+  let apply: ((open: number) => void)[] | undefined
+  return open => {
+    if (!apply && open === 0) return
+    apply ??= collectDistantRoofMotion(root, is6x6)
+    for (const change of apply) change(open)
+  }
+}
+
+function collectDistantRoofMotion(root: T.Group, is6x6: boolean) {
+  const apply: ((open: number) => void)[] = []
+  root.traverse(o => {
+    if (!(o instanceof T.Mesh)) return
+    const { uv, position, normal } = o.geometry.attributes
+    if (!uv || !position || !normal) return
+    const bays = ROOF_BAY_Z.map((z, bay) => {
+      const y = omegaRoofCrown(z, is6x6) - 0.016
+      const vertices: { index: number; y: number; z: number; ny: number; nz: number }[] = []
+      for (let index = 0; index < uv.count; index++) {
+        if (uv.getX(index) !== bay + 2) continue
+        vertices.push({ index, y: position.getY(index) - y, z: position.getZ(index) - z, ny: normal.getY(index), nz: normal.getZ(index) })
+      }
+      return { y, z, vertices }
+    })
+    if (bays.every(bay => !bay.vertices.length)) return
+    let owned = false, previous = 0
+    const pose = { dy: 0, dz: 0, tilt: 0 }
+    apply.push(open => {
+      if (open === previous) return
+      previous = open
+      if (!owned) {
+        const source = o.geometry
+        o.geometry = source.clone()
+        releaseVehicleGeometry(source)
+        owned = true
+      }
+      const { position, normal } = o.geometry.attributes
+      for (const [index, bay] of bays.entries()) {
+        omegaRoofPanelPose(index * 2, open, is6x6, pose)
+        const c = Math.cos(pose.tilt), s = Math.sin(pose.tilt)
+        for (const v of bay.vertices) {
+          position.setY(v.index, bay.y + pose.dy + c * v.y - s * v.z)
+          position.setZ(v.index, bay.z + pose.dz + s * v.y + c * v.z)
+          normal.setY(v.index, c * v.ny - s * v.nz)
+          normal.setZ(v.index, s * v.ny + c * v.nz)
+        }
+      }
+      position.needsUpdate = true
+      normal.needsUpdate = true
+      if (o.geometry.boundingSphere === null) o.geometry.computeBoundingSphere()
+    })
+  })
+  return apply
 }

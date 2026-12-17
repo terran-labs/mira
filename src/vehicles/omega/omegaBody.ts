@@ -20,7 +20,7 @@ import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
-import { OmegaRoof, type RoofOpening } from './omegaRoof'
+import { distantRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
 import { stockDraws } from '../skins/stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
@@ -93,12 +93,15 @@ export interface OmegaSculptedParts {
   roof: T.Group
   panels: T.Group[]
   panelHomes: T.Vector3[]
+  frontRoofBar?: T.Group
+  frontRoofBarHome?: T.Vector3
   /** The drop glass: the group that drops, and each pane's pivot at its foot. */
   drop: T.Group
   glass: { left: T.Group; right: T.Group; back: T.Group }
   glassBackHome: T.Vector3
   /** Single merged glass draw shown in place of the 7 moving roof/drop panes while closed (`open <= 1e-4`). */
   closedGlass: T.Mesh | null
+  fixedGlass: T.Group
   steer: T.Group
 }
 
@@ -135,6 +138,7 @@ export class OmegaBody {
   private readonly panelPose: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }
   private readonly glassPose: GlassPose = { drop: 0, side: 0, back: 0, step: 0 }
   private readonly farRoof = new T.Group()
+  private poseDistantRoof: readonly [(open: number) => void, (open: number) => void] | null = null
   private current: 0 | 1 | 2 = 0
 
   constructor(options: OmegaOptions = {}) {
@@ -212,8 +216,7 @@ export class OmegaBody {
     for (const side of [-1, 1]) {
       const x = side * (half - 0.17)
       pillar(x, screenZ + 0.06, -0.1); pillar(x, cabinMid - 0.1); pillar(x, cabinRear - 0.06)
-      // Roof rails along each side, and the side windows between the pillars.
-      b.box(trim, [0.11, 0.07, cabinLong], [x, roofY, cabinMid])
+      // Frameless side windows between the pillars.
       b.box(glass, [0.02, roofY - belt - 0.12, cabinLong / 2 - 0.24], [side * (half - 0.15), (roofY + belt) / 2, (screenZ + cabinMid) / 2 + 0.02])
       b.box(glass, [0.02, roofY - belt - 0.12, cabinLong / 2 - 0.24], [side * (half - 0.15), (roofY + belt) / 2, (cabinRear + cabinMid) / 2 - 0.05])
       // Door skins up to the belt line, in paint, with a black handle.
@@ -223,10 +226,10 @@ export class OmegaBody {
       // Door mirrors.
       b.box(trim, [0.2, 0.14, 0.07], [side * (half + 0.05), belt + 0.16, screenZ + 0.12])
     }
-    // Screen header, centre spine and rear header: the frame the roof panels sit in.
+    // The screen header, rear spine and transverse bridge stay with the body.
     b.box(trim, [OMEGA.width - 0.34, 0.07, 0.11], [0, roofY, screenZ + 0.02])
     b.box(trim, [OMEGA.width - 0.34, 0.07, 0.11], [0, roofY, cabinRear - 0.06])
-    b.box(trim, [0.09, 0.06, cabinLong], [0, roofY, cabinMid])
+    b.box(trim, [0.09, 0.06, cabinLong / 2], [0, roofY, cabinMid + cabinLong / 4])
     b.box(trim, [OMEGA.width - 0.34, 0.06, 0.09], [0, roofY, cabinMid - 0.1])
     // The screen and the rear window.
     b.box(glass, [OMEGA.width - 0.5, roofY - belt - 0.1, 0.02], [0, (roofY + belt) / 2, screenZ + 0.03], [-0.1, 0, 0])
@@ -352,8 +355,8 @@ export class OmegaBody {
     b.box(m.steel, [1.5, 0.05, 0.62], [0, sill - 0.02, front + 0.26], [-0.42, 0, 0])
     // Four corner posts and the roof's frame.
     for (const side of [-1, 1]) for (const z of [screenZ + 0.06, cabinRear - 0.06]) b.box(m.trim, [0.1, roofY - belt, 0.12], [side * (half - 0.17), (roofY + belt) / 2, z])
-    for (const side of [-1, 1]) b.box(m.trim, [0.11, 0.07, cabinLong], [side * (half - 0.17), roofY, cabinMid])
     for (const z of [screenZ + 0.02, cabinRear - 0.06]) b.box(m.trim, [OMEGA.width - 0.34, 0.07, 0.11], [0, roofY, z])
+    b.box(m.trim, [OMEGA.width - 0.34, 0.06, 0.09], [0, roofY, cabinMid - 0.1])
     b.box(m.trim, [OMEGA.width - 0.42, 0.26, 0.34], [0, belt - 0.08, screenZ + 0.22])
     for (const x of [-0.45, 0.45]) b.box(m.seat, [0.48, 0.7, 0.16], [x, OMEGA_SEAT[1] + 0.2, OMEGA_SEAT[2] + 0.24])
     b.add(m.tyre, new T.CylinderGeometry(OMEGA.wheelRadius, OMEGA.wheelRadius, OMEGA.wheelWidth, 12), [0, 0.12, rear + OMEGA.wheelWidth / 2 + 0.02], [Math.PI / 2, 0, 0])
@@ -381,6 +384,7 @@ export class OmegaBody {
     for (const part of this.near) part.visible = level === 0 && part.userData.rideSuppressed !== true
     this.far[0].visible = level === 1
     this.far[1].visible = level === 2
+    if (level !== 0) this.poseDistantRoof?.[level - 1](this.roof.open)
     this.farRoof.visible = this.roof.open < 0.5
   }
   get level(): 0 | 1 | 2 { return this.current }
@@ -538,6 +542,13 @@ export class OmegaBody {
     // spine going with the front pair, each hung from its own middle so it can tilt to the roof's curve.
     const roofBaked = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
     collectClosedGlass(roofBaked)
+    const fixedGlass = new T.Group(), fixedPanes: T.Mesh[] = []
+    if (nodes.frontRoofBar) body.traverse(o => {
+      if (o instanceof T.Mesh && o.material === this.glass) {
+        fixedPanes.push(o)
+        collectClosedGlass(o)
+      }
+    })
     let closedGlass: T.Mesh | null = null
     if (allMovingGlass && closedGlassGeos.length > 1) {
       const merged = mergeGeometries(closedGlassGeos, false)
@@ -553,9 +564,11 @@ export class OmegaBody {
       }
     }
     for (const g of closedGlassGeos) g.dispose()
+    for (const pane of fixedPanes) fixedGlass.add(pane)
+    body.add(fixedGlass)
     const panelParts = splitByTriangle(roofBaked, 4, (x, _y, z) => (z > ROOF_BOW_Z ? 2 : 0) + (x > 0 ? 1 : 0))
     const panels = panelParts.map((part, index) => {
-      shade(part, true)
+      shade(part, false)
       mergeStatic(part, true)
       const home = new T.Box3().setFromObject(part).getCenter(new T.Vector3())
       return pivotAt(part, home, `omega-roof-panel-${index}`)
@@ -563,6 +576,14 @@ export class OmegaBody {
     const panelHomes = panels.map(panel => panel.position.clone())
     const roof = new T.Group(); roof.name = 'omega-roof'
     roof.add(...panels)
+    let frontRoofBar: T.Group | undefined
+    if (nodes.frontRoofBar) {
+      const part = bakeGlbNode(nodes.frontRoofBar, map, 'omega-front-roof-bar-parts')
+      shade(part, true)
+      mergeStatic(part, true)
+      const home = new T.Box3().setFromObject(part).getCenter(new T.Vector3())
+      frontRoofBar = pivotAt(part, home, 'omega-front-roof-bar')
+    }
     // The steering wheel turns about its column: a pivot at the wheel's centre, the parts offset back.
     // Interior cabin steering wheel does not need to cast exterior sun shadows (#445).
     const steerParts = bakeGlbNode(nodes.steering, map, 'omega-steering-parts')
@@ -573,6 +594,7 @@ export class OmegaBody {
 
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
     close.add(body, drop, roof, steer)
+    if (frontRoofBar) close.add(frontRoofBar)
     if (closedGlass) close.add(closedGlass)
     markRideInterior(steer, () => true)
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
@@ -610,7 +632,8 @@ export class OmegaBody {
     this.object.add(close, lod1, lod2)
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
-    this.glb = { roof, panels, panelHomes, drop, glass, glassBackHome, closedGlass, steer }
+    this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]
+    this.glb = { roof, panels, panelHomes, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, fixedGlass, steer }
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
   }
@@ -624,6 +647,12 @@ export class OmegaBody {
       panel.position.set(home.x, home.y + pose.dy, home.z + pose.dz)
       panel.rotation.set(pose.tilt, 0, 0)
     }
+    if (glb.frontRoofBar && glb.frontRoofBarHome) {
+      const bar = glb.frontRoofBar, home = glb.frontRoofBarHome
+      const left = glb.panels[0], leftHome = glb.panelHomes[0]
+      bar.position.copy(home).sub(leftHome).applyEuler(left.rotation).add(left.position)
+      bar.rotation.copy(left.rotation)
+    }
     const glass = omegaGlassPose(open, this.glassPose)
     glb.drop.position.y = 0 - glass.drop
     // Upright is outward at the top: the left pane turns about +Z, the right the other way; the tailgate's back about +X.
@@ -634,6 +663,7 @@ export class OmegaBody {
     if (glb.closedGlass) {
       const closed = open <= 1e-4
       glb.closedGlass.visible = closed && glb.closedGlass.userData.rideSuppressed !== true
+      glb.fixedGlass.visible = !closed
       glb.roof.visible = !closed
       glb.drop.visible = !closed
     }
@@ -709,7 +739,12 @@ export class OmegaBody {
   }
 
   /** 0 a closed SUV, 1 the four roof panels off and stowed. */
-  setRoofOpen(open: number): void { this.roof.setRoofOpen(open); this.farRoof.visible = open < 0.5; this.poseGlbRoof(this.roof.open) }
+  setRoofOpen(open: number): void {
+    this.roof.setRoofOpen(open)
+    this.farRoof.visible = open < 0.5
+    this.poseGlbRoof(this.roof.open)
+    if (this.current !== 0) this.poseDistantRoof?.[this.current - 1](this.roof.open)
+  }
 
   /** Show the close build whole (every roof panel in place, the driver) for a covered warm-up. Returns the undo. */
   exposeAllForWarm(): () => void {

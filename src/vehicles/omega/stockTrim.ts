@@ -51,16 +51,15 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
 
   const half = glassX(0.88) + 0.014
   for (const side of [-1, 1]) {
-    const rails = [0.71, 0.55, 0.2, -0.217, -0.317, -0.75, -1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
+    // The fixed side rail begins behind the rear doors, at the cargo deck.
+    const rails = [-1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
       const hw = mix(half, 0.74, smooth(quarter + 0.08 - y, 0, quarter + 0.08 - spoiler))
-      const width = y > -0.317 ? 0.048 : 0.062,
-        depth = y > -0.317 ? 0.042 : 0.052
       return [
-        [0, -depth],
+        [0, -0.052],
         [0.012, -0.006],
-        [width, 0.002],
-        [width, -0.03],
-        [0.018, -depth],
+        [0.062, 0.002],
+        [0.062, -0.03],
+        [0.018, -0.052],
       ].map(([u, v]): Point => [side * (hw - u), y, roofZ(hw * 0.94, y) + v])
     })
     parts.rings('gloss', rails, 38)
@@ -74,7 +73,7 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
     )
   }
 
-  const spine = [0.68, 0.4, 0.05, -0.217, -0.317, -0.68, -1.194].map((y) =>
+  const spine = [-0.267, -0.317, -0.68, -1.194].map((y) =>
     [
       [-0.04, -0.032],
       [0.04, -0.032],
