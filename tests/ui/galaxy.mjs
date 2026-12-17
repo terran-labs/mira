@@ -875,6 +875,40 @@ try {
     await page.mouse.move(195, 140); await page.mouse.down(); await page.mouse.move(330, 170, { steps: 8 }); await page.mouse.up()
     await page.waitForFunction(frames => window.mira.shell.galaxy.frames > frames, idleWindow.frames)
     await page.screenshot({ path: `${out}/still-swung.png` })
+    // A name is chosen only in the settled view: the drag's coast and the names' moves are over,
+    // Minimal idles again (no frame for 1.5 s, longer than any caption fade), and every reachable,
+    // unoccluded globe has its name. Not a name still fading from the frame after the release.
+    const settled = await page.evaluate(() => new Promise(resolve => {
+      const { galaxy } = window.mira.shell
+      let frames = galaxy.frames, idle = galaxy.idle, since = performance.now()
+      const deadline = since + 30_000
+      const report = settledView => {
+        const canvas = document.querySelector('.galaxy-canvas'), host = canvas.getBoundingClientRect()
+        const moons = new Set(window.mira.planets.PLANETS.filter(p => p.body?.parent).map(p => p.id))
+        const discs = galaxy.screen.filter(place => place.visible && place.radius > 0)
+        const chip = id => document.querySelector(`.galaxy-label[data-world="${id}"]`)
+        const named = id => {
+          const c = chip(id), style = c && getComputedStyle(c)
+          return !!c && !c.hidden && !c.classList.contains('is-suppressed') && style.visibility === 'visible' && Number(style.opacity) > 0
+        }
+        const required = discs.filter(place => !moons.has(place.id) &&
+          ![...discs, galaxy.sunScreen].some(other => other !== place && other.radius > 0 && Math.hypot(place.x - other.x, place.y - other.y) < place.radius + other.radius) &&
+          [[0, 0], ...Array.from({ length: 8 }, (_, i) => [0.8 * Math.cos(i * Math.PI / 4), 0.8 * Math.sin(i * Math.PI / 4)])]
+            .some(([dx, dy]) => document.elementFromPoint(host.left + place.x + dx * place.radius, host.top + place.y + dy * place.radius) === canvas))
+        return { settled: settledView, frames: galaxy.frames, yaw: galaxy.swingYaw.view, pitch: galaxy.swingPitch.view,
+          missing: required.filter(place => !named(place.id)).map(place => place.id),
+          captions: discs.map(place => ({ id: place.id, x: Math.round(host.left + place.x), y: Math.round(host.top + place.y), class: chip(place.id)?.className ?? null })) }
+      }
+      const sample = now => {
+        if (galaxy.frames !== frames) { frames = galaxy.frames; idle = galaxy.idle; since = now }
+        if (galaxy.live && galaxy.idle - idle >= 5 && now - since >= 1500) resolve(report(true))
+        else if (now >= deadline) resolve(report(false))
+        else requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    }))
+    assert.ok(settled.settled, `the live Minimal lobby idles again after a drag: ${JSON.stringify(settled)}`)
+    assert.deepEqual(settled.missing, [], `still: every reachable, unoccluded globe is named in the settled view: ${JSON.stringify(settled)}`)
     // Minimal keeps the world card and the explicit drop control.
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()
