@@ -4,10 +4,11 @@ import { frontOf, loft, oval, piping, plate, type Point, type Section } from './
 export type SculptLevel = 0 | 1 | 2
 export type Surface = 'ceramic' | 'suit' | 'linen' | 'metal' | 'tread' | 'gold' | 'amber'
   | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil'
-export type AddForm = (surface: Surface, geometry: T.BufferGeometry) => void
+export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4) => void
 
 /** The tread plane in ankle space. The ankle pivot remains at the original rig position. */
 export const REY_SCULPT_SOLE_Y = -.109
+export const REY_SCULPT_SOLE_Z = -.039
 
 const chest: readonly Section[] = [
   [-.06, 0, 0], [-.02, .125, .086], [.06, .137, .091, .012],
@@ -157,7 +158,7 @@ const forearm: readonly Section[] = [
   [-.079, .046, .045, -.004], [-.012, .044, .044], [.035, 0, 0],
 ]
 const boot: readonly Section[] = [
-  [REY_SCULPT_SOLE_Y, 0, 0, -.04], [REY_SCULPT_SOLE_Y, .057, .101, -.04],
+  [REY_SCULPT_SOLE_Y, 0, 0, REY_SCULPT_SOLE_Z], [REY_SCULPT_SOLE_Y, .057, .101, -.04],
   [-.101, .066, .107, -.04], [-.085, .067, .105, -.04], [-.062, .062, .101, -.041],
   [-.037, .059, .088, -.032], [-.013, .057, .067, -.01], [.028, .056, .061, .001],
   [.076, .061, .062, .002], [.128, .064, .064, .003], [.137, .063, .063, .003], [.139, 0, 0, .003],
@@ -214,8 +215,9 @@ export function farCape(add: AddForm): void {
 }
 
 export function farTail(add: AddForm): void {
-  add('skin', loft([[.055, 0, 0, .02], [.11, .061, .055, .042], [.28, .052, .05, .14, -.014],
-    [.48, .038, .037, .23, -.053], [.68, .022, .022, .252, -.117], [.84, 0, 0, .205, -.182]], 5)
+  // Match the drape's resting pelvis-space tip after rotating loft Y into local +Z.
+  add('skin', loft([[.06, 0, 0, .02], [.115, .065, .057, .043], [.16, .049, .044, .189],
+    [.229, .033, .029, .347], [.326, .016, .014, .483], [.455, 0, 0, .565]], 5)
     .rotateX(Math.PI / 2))
 }
 
@@ -234,9 +236,10 @@ export function handForms(add: AddForm, level: SculptLevel): void {
     [-.215, .039, .036], [-.21, .035, .031]], 12))
   // Three matching fingers rotate out from evenly spaced knuckles.
   for (const finger of [-1, 0, 1]) {
+    const frame = new T.Matrix4().makeRotationZ(finger * .33).setPosition(finger * .026, -.278, -.005)
     const digit = loft([[-.069, 0, 0], [-.064, .012, .010, -.008], [-.054, .015, .012, -.006],
       [-.041, .014, .013, -.003], [-.021, .013, .013], [0, .015, .013], [.01, 0, 0]], 8)
       .rotateZ(finger * .33).translate(finger * .026, -.278, -.005)
-    add('skin', digit)
+    add('skin', digit, frame)
   }
 }

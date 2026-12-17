@@ -3,8 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
+import { reyBootSize, reyFaceDepth, reyFingerLength } from './params'
 import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
-  type AddForm, type SculptLevel, type Surface } from './sculptForms'
+  REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z, type AddForm, type SculptLevel, type Surface } from './sculptForms'
 
 export { REY_SCULPT_SOLE_Y } from './sculptForms'
 
@@ -63,6 +64,44 @@ function pack(parts: T.BufferGeometry[]): T.BufferGeometry {
   return geometry
 }
 
+type Proportion = 'face' | 'fingers' | 'boots'
+
+interface FormSpan {
+  offset: number
+  position: Float32Array
+  normal: Float32Array
+  frame: T.Matrix4
+  inverse: T.Matrix4
+}
+
+/** Update only affected vertices in the existing draw, using the neutral form on every edit. */
+function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3): void {
+  const { position, normal } = geometry.attributes
+  const stretch = new T.Matrix4().makeScale(scale.x, scale.y, scale.z)
+  const transform = new T.Matrix4()
+  const normalTransform = new T.Matrix3()
+  const vector = new T.Vector3()
+  for (const span of spans) {
+    if (scale.x === 1 && scale.y === 1 && scale.z === 1) {
+      position.array.set(span.position, span.offset * 3)
+      normal.array.set(span.normal, span.offset * 3)
+      continue
+    }
+    transform.copy(span.frame).multiply(stretch).multiply(span.inverse)
+    normalTransform.getNormalMatrix(transform)
+    for (let i = 0; i < span.position.length; i += 3) {
+      const vertex = span.offset + i / 3
+      vector.fromArray(span.position, i).applyMatrix4(transform)
+      position.setXYZ(vertex, vector.x, vector.y, vector.z)
+      vector.fromArray(span.normal, i).applyNormalMatrix(normalTransform)
+      normal.setXYZ(vertex, vector.x, vector.y, vector.z)
+    }
+  }
+  position.needsUpdate = normal.needsUpdate = true
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+}
+
 export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReySculpt {
   const { pelvis, torso, head, boardAnchor, leftLeg, rightLeg, leftArm, rightArm } = joints
   const object = new T.Group()
@@ -75,6 +114,8 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const mirrors = new Map<T.Object3D, T.Bone>()
   const bones: T.Bone[] = []
   const bodyParts: T.BufferGeometry[] = [], headParts: T.BufferGeometry[] = []
+  const tunable: Record<Proportion, FormSpan[]> = { face: [], fingers: [], boots: [] }
+  let bodyVertices = 0, headVertices = 0
 
   const updateBones = () => {
     for (const [source, bone] of mirrors) {
@@ -107,27 +148,41 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   updateBones()
   object.updateMatrixWorld(true)
 
-  const at = (joint: T.Group): AddForm => {
+  const at = (joint: T.Group, proportion?: Proportion, anchor?: T.Matrix4): AddForm => {
     const bone = mirrors.get(joint)
     const index = bone ? bones.indexOf(bone) : -1
-    return (surface, geometry) => {
+    return (surface, geometry, localFrame = anchor) => {
       geometry.clearGroups()
       const count = geometry.attributes.position.count
       geometry.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(count).fill(surfaces.indexOf(surface)), 1))
-      if (!bone) {
+      if (bone) {
+        const indices = new Uint16Array(count * 4)
+        const weights = new Float32Array(count * 4)
+        for (let i = 0; i < count; i++) {
+          indices[4 * i] = index
+          weights[4 * i] = 1
+        }
+        geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(indices, 4))
+        geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
+        geometry.applyMatrix4(bone.matrixWorld)
+      }
+      if (proportion && localFrame) {
+        const frame = bone ? new T.Matrix4().multiplyMatrices(bone.matrixWorld, localFrame) : localFrame
+        tunable[proportion].push({
+          offset: bone ? bodyVertices : headVertices,
+          position: new Float32Array(geometry.attributes.position.array),
+          normal: new Float32Array(geometry.attributes.normal.array),
+          frame,
+          inverse: frame.clone().invert(),
+        })
+      }
+      if (bone) {
+        bodyParts.push(geometry)
+        bodyVertices += count
+      } else {
         headParts.push(geometry)
-        return
+        headVertices += count
       }
-      const indices = new Uint16Array(count * 4)
-      const weights = new Float32Array(count * 4)
-      for (let i = 0; i < count; i++) {
-        indices[4 * i] = index
-        weights[4 * i] = 1
-      }
-      geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(indices, 4))
-      geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
-      geometry.applyMatrix4(bone.matrixWorld)
-      bodyParts.push(geometry)
     }
   }
   // Board and head sit at opposite ends of the index buffer so both can be toggled in one draw.
@@ -139,18 +194,19 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     farCape(at(torso))
     farTail(at(pelvis))
   }
+  const soleFrame = new T.Matrix4().makeTranslation(0, REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z)
   for (const [i, { hip, knee, ankle }] of [leftLeg, rightLeg].entries()) {
     limbForms(at(hip), level, 'thigh')
     limbForms(at(knee), level, 'shin')
-    bootForms(at(ankle), level, i === 0 ? -1 : 1)
+    bootForms(at(ankle, 'boots', soleFrame), level, i === 0 ? -1 : 1)
   }
   for (const { shoulder, elbow } of [leftArm, rightArm]) {
     limbForms(at(shoulder), level, 'upperArm')
     limbForms(at(elbow), level, 'forearm')
-    handForms(at(elbow), level)
+    handForms(at(elbow, 'fingers'), level)
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
-  headForms(at(head), level)
+  headForms(at(head, 'face', new T.Matrix4()), level)
   const bodyGeometry = pack(bodyParts)
   const fullIndices = bodyGeometry.index!.count
   const body = new T.SkinnedMesh(bodyGeometry, material)
@@ -180,8 +236,23 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
   }
+  const scale = new T.Vector3()
+  let faceDepth = 1, fingerLength = 1, bootSize = 1
   const update = (boardBlend = 0) => {
     updateBones()
+    if (faceDepth !== reyFaceDepth.value) {
+      faceDepth = reyFaceDepth.value
+      applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
+    }
+    if (fingerLength !== reyFingerLength.value && tunable.fingers.length) {
+      fingerLength = reyFingerLength.value
+      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1))
+    }
+    if (bootSize !== reyBootSize.value) {
+      bootSize = reyBootSize.value
+      // The tread grows in its own plane. Sole height and cuff height stay at their authored positions.
+      applyProportion(bodyGeometry, tunable.boots, scale.set(bootSize, 1, bootSize))
+    }
     if (!attachedHead) {
       const start = boardBlend >= .5 ? 0 : boardIndices
       bodyGeometry.setDrawRange(start, (head.visible ? fullIndices : bodyIndices) - start)

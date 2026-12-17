@@ -1,5 +1,7 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
 import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 
@@ -30,6 +32,81 @@ function rig() {
 }
 
 describe('Rey sculpt', () => {
+  it.each([0, 1, 2] as const)('keeps the sole planted when changing LOD %i proportions', level => {
+    const { root, joints } = rig()
+    const controls = [reyFaceDepth, reyFingerLength, reyBootSize]
+    const originals = controls.map(control => control.value)
+    controls.forEach(control => params.set(control.def.id, 1))
+    const sculpt = buildSculpt(joints, level)
+    root.add(sculpt.object)
+    try {
+      const body = sculpt.object.getObjectByName('rey-sculpt-body') as T.SkinnedMesh
+      const head = joints.head.getObjectByName('rey-sculpt-head') as T.Mesh | undefined
+      const position = body.geometry.getAttribute('position') as T.BufferAttribute
+      const facePosition = (head ?? body).geometry.getAttribute('position') as T.BufferAttribute
+      const originalBody = position.array.slice()
+      const originalFace = facePosition.array.slice()
+      const originalNormal = body.geometry.attributes.normal.array.slice()
+      const sole = new T.Vector3(0, REY_SCULPT_SOLE_Y, -.039)
+      const leftAnkle = new T.Vector3(-.115, -.81, 0)
+      const restSole = leftAnkle.clone().add(sole)
+      const originalPoint = new T.Vector3()
+      const find = (attribute: T.BufferAttribute, target: T.Vector3) =>
+        Array.from({ length: attribute.count }, (_, i) => i)
+          .find(i => originalPoint.fromBufferAttribute(attribute, i).distanceToSquared(target) < 1e-10)!
+      const soleIndex = find(position, restSole)
+      let toeIndex = soleIndex
+      for (let i = 0; i < position.count; i++) {
+        if (position.getX(i) < -.10 && Math.abs(position.getY(i) - restSole.y) < .015 &&
+            position.getZ(i) < position.getZ(toeIndex)) toeIndex = i
+      }
+      const toe = new T.Vector3().fromBufferAttribute(position, toeIndex)
+      expect(toe.z).toBeLessThan(restSole.z)
+      const headOrigin = head ? 0 : .005
+      let muzzleIndex = -1
+      for (let i = 0; i < facePosition.count; i++) {
+        if ((head || facePosition.getY(i) > .65) &&
+            (muzzleIndex < 0 || facePosition.getZ(i) < facePosition.getZ(muzzleIndex))) muzzleIndex = i
+      }
+      const muzzleZ = facePosition.getZ(muzzleIndex)
+      const digitAxis = new T.Vector3()
+      const elbow = joints.leftArm.elbow.getWorldPosition(new T.Vector3())
+      const fingerTips = level === 0 ? [-1, 0, 1].map(finger => {
+        const angle = finger * .33
+        const knuckle = elbow.clone().add(new T.Vector3(finger * .026, -.278, -.005))
+        const tip = digitAxis.set(Math.sin(angle) * .069, -Math.cos(angle) * .069, 0)
+        return { index: find(position, knuckle.clone().add(tip)), knuckle, tip: tip.clone() }
+      }) : []
+      params.set(reyBootSize.def.id, 1.2)
+      params.set(reyFaceDepth.def.id, 1.2)
+      params.set(reyFingerLength.def.id, 1.2)
+      joints.leftLeg.ankle.rotation.z = .3
+      sculpt.update()
+      root.updateMatrixWorld(true)
+      const point = new T.Vector3()
+      expect(point.fromBufferAttribute(position, toeIndex).y).toBeCloseTo(toe.y, 6)
+      expect(point.z).toBeCloseTo(sole.z + (toe.z - sole.z) * 1.2, 6)
+      expect(body.localToWorld(body.getVertexPosition(soleIndex, point))
+        .distanceTo(joints.leftLeg.ankle.localToWorld(sole.clone()))).toBeLessThan(1e-6)
+      expect(facePosition.getZ(muzzleIndex)).toBeCloseTo((muzzleZ - headOrigin) * 1.2 + headOrigin, 6)
+      for (const tip of fingerTips) {
+        expect(point.fromBufferAttribute(position, tip.index).distanceTo(tip.knuckle.clone().addScaledVector(tip.tip, 1.2)))
+          .toBeLessThan(1e-6)
+      }
+      const version = position.version
+      sculpt.update()
+      expect(position.version).toBe(version)
+      controls.forEach(control => params.set(control.def.id, 1))
+      sculpt.update()
+      expect(position.array).toEqual(originalBody)
+      expect(facePosition.array).toEqual(originalFace)
+      expect(body.geometry.attributes.normal.array).toEqual(originalNormal)
+    } finally {
+      sculpt.dispose()
+      controls.forEach((control, i) => params.set(control.def.id, originals[i]))
+    }
+  })
+
   it.each([[0, 8000, 4], [1, 1750, 1], [2, 500, 1]] as const)(
     'keeps LOD %i inside its triangle and draw budgets and aligned to the ankle pivot',
     (level, triangleLimit, drawLimit) => {

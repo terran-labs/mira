@@ -10,6 +10,10 @@ export const REY_REST_HEIGHT = 0.92
 /** Default luminous energy tint fallback if all vehicle colour channels are black. */
 export const REY_DEFAULT_ENERGY = '#49e6ff'
 
+export const reyFaceDepth = defineParam({ id: 'rey.faceDepth', label: 'Face depth', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.2, step: 0.01 })
+export const reyFingerLength = defineParam({ id: 'rey.fingerLength', label: 'Finger length', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.25, step: 0.01 })
+export const reyBootSize = defineParam({ id: 'rey.bootSize', label: 'Boot size', group: 'Rey', scope: 'client', default: 1, min: 0.9, max: 1.2, step: 0.01 })
+
 /**
  * Pick a non-black luminous hex tint from preferred + fallback colours so Rey's collar rim,
  * energy hoverboard, and Dune personal shield never disappear on dark or stealth colour pairs.
