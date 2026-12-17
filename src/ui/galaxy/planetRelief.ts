@@ -18,15 +18,24 @@ export const RELIEF_MAX_SHARE = 0.04
 /** Rays meeting the sphere more steeply than this (cosine) take one corrected lookup; only flatter ones march. */
 export const RIM_COS = 0.42
 /** Height of the cloud band's top over its base, as a share of the radius, at full strength. */
-export const CLOUD_BAND_SHARE = 0.022
+export const CLOUD_BAND_SHARE = 0.035
+/**
+ * The terrain span against the world's display radius that counts as fully mountainous. The producer's radius is
+ * nominal (size / pi), so the ratio only ranks worlds: rugged ones reach the full share, flat ones keep a third.
+ */
+export const RELIEF_REF_RATIO = 0.15
 
-/** Ground displacement as a share of the radius: the real span against the world's size, exaggerated, capped. */
-export function reliefShare(relief: Pick<PlanetRelief, 'spanM' | 'worldRadiusM'> | undefined, exaggeration: number): number {
+/**
+ * Ground displacement as a share of the radius: the strength setting times the largest share, scaled by how
+ * rugged the world is (its span against its display radius, from a third for flat worlds to whole), capped.
+ */
+export function reliefShare(relief: Pick<PlanetRelief, 'spanM' | 'worldRadiusM'> | undefined, strength: number): number {
   if (!relief) return 0
   const span = Number.isFinite(relief.spanM) ? Math.max(0, relief.spanM) : 0
   const radius = Number.isFinite(relief.worldRadiusM) && relief.worldRadiusM > 0 ? relief.worldRadiusM : 0
-  if (span <= 0 || radius <= 0 || !(exaggeration > 0)) return 0
-  return Math.min(RELIEF_MAX_SHARE, (span / radius) * exaggeration)
+  if (span <= 0 || radius <= 0 || !(strength > 0)) return 0
+  const rugged = Math.min(1, Math.max(1 / 3, (span / radius) / RELIEF_REF_RATIO))
+  return Math.min(RELIEF_MAX_SHARE, RELIEF_MAX_SHARE * strength * rugged)
 }
 
 export interface ReliefMip { data: Uint8Array; width: number; height: number }
@@ -190,16 +199,27 @@ vec2 bodyUv(vec3 g) { return vec2(atan(g.x, g.z) / 6.2831853 + 0.5, 0.5 - asin(c
 // clamped: the close map has twice the texels, so it is one level finer, and each is floored at its own level 0.
 float reliefHeight(int i, mat3 B, vec3 d, float lod) {
   vec2 uv = bodyUv(B * d);
-  return i == uReliefCloseIndex ? textureLod(uReliefClose, uv, max(lod + 1.0, 0.0)).r : textureLod(uReliefMaps, vec3(uv, float(i)), max(lod, 0.0)).r;
+  float h = i == uReliefCloseIndex ? textureLod(uReliefClose, uv, max(lod + 1.0, 0.0)).r : textureLod(uReliefMaps, vec3(uv, float(i)), max(lod, 0.0)).r;
+  // Low hills lifted toward the peaks, smoothly and with a finite slope at the shore (no cliffs or cracks):
+  // a ridge of a tenth of the span stands at about a fifth.
+  return h * (2.0 - h);
 }
-// Cloud tufts: the first three octaves of the deck's own field (so the deck and the tufts agree), cut by the
-// world's cover. Bounded: three noise lookups per sample, never the full fbm per step.
+// Cloud density 0..1: soft banks where the deck's own broad field (its first two octaves) has cloud, broken into
+// clumps a few times smaller. Bounded: three noise lookups per sample, never the full fbm per step.
 float tuftField(int i, mat3 B, vec3 d) {
-  vec3 p = B * d * 3.2 + vec3(uTime * 0.02, 0.0, uTime * 0.013) + 9.0 + uKind[i].w;
-  vec3 p2 = p * 2.03 + 11.7, p3 = p2 * 2.03 + 11.7;
-  float f = 0.5 * noise(p) + 0.25 * noise(p2) + 0.125 * noise(p3) + 0.047;
+  vec3 g = B * d, drift = vec3(uTime * 0.02, 0.0, uTime * 0.013);
+  vec3 p = g * 3.2 + drift + 9.0 + uKind[i].w;
+  float f = 0.5 * noise(p) + 0.25 * noise(p * 2.03 + 11.7) + 0.11;
   float cover = uLook[i].x;
-  return smoothstep(0.66 - cover * 0.32, 0.8 - cover * 0.3, f);
+  float bank = smoothstep(0.6 - cover * 0.3, 0.84 - cover * 0.3, f);
+  if (bank <= 0.0) return 0.0;
+  float clump = noise(g * 14.0 + drift * 2.5 + 3.7 + uKind[i].w);
+  return bank * smoothstep(0.3, 0.9, clump * 0.75 + bank * 0.4);
+}
+// Fine detail for a tuft's edge, only where a ray has met one: three small octaves, 0..1.
+float tuftDetail(int i, mat3 B, vec3 d) {
+  vec3 g = B * d * 42.0 + vec3(uTime * 0.06, 0.0, uTime * 0.04) + uKind[i].w;
+  return 0.5 * noise(g) + 0.3 * noise(g * 2.07 + 5.3) + 0.2 * noise(g * 4.3 + 1.9);
 }
 // The world's pixel footprint at distance t, in small-map texels: the level of detail for the height lookups.
 float reliefLod(float t, float r) {
@@ -235,7 +255,7 @@ vec4 reliefMarch(int i, mat3 B, vec3 eye, vec3 ray, float A, float C) {
         if (mc > 0.0) {
           float tm = -b - sqrt(mc); vec3 pm = oc + ray * tm;
           th = tuftField(i, B, normalize(pm));
-          if (th > 0.04) tu = tm;
+          if (th > 0.03) tu = tm;
         }
       }
       return vec4(tg, tu, th, lod);
@@ -250,7 +270,7 @@ vec4 reliefMarch(int i, mat3 B, vec3 eye, vec3 ray, float A, float C) {
     vec3 p = oc + ray * t; float rad = length(p); vec3 d = p / rad;
     if (C > 0.0 && tuft < 0.0 && rad > cloudBase - 0.3 * C && rad < cloudTop) {
       float th = tuftField(i, B, d);
-      if (th > 0.04 && rad < cloudBase + C * th && rad > cloudBase - 0.3 * C * th) { tuft = t; thick = th; }
+      if (th > 0.03 && rad < cloudBase + C * th && rad > cloudBase - 0.25 * C * th) { tuft = t; thick = th; }
     }
     if (rad <= r + A * reliefHeight(i, B, d, lod)) {
       // Bisect between the last free point and this one.

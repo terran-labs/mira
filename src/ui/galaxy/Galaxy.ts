@@ -2151,17 +2151,23 @@ void main() {
       if (C > 0.0 && cs > 0.0 && mu > -0.05) {
         vec3 sunT = L - d * mu;
         vec3 ds = normalize(d + sunT * ((0.55 * A + 0.7 * C) / uWorld[i].w) / max(mu, 0.2));
-        tuftShadow = 0.45 * tuftField(i, B, ds) * cs;
+        tuftShadow = 0.35 * tuftField(i, B, ds) * cs;
       }
     }
     if (m.y > 0.0 && m.y < tuftT) {
-      // A tuft: lit by the sun over the curve, brighter on the edge that faces it, softer where thin.
+      // A tuft: its edge broken by fine detail found only here, its opacity rising gradually with density (thin
+      // cloud shows the ground), lit over the curve and shaded by the cloud between it and the sun, with a
+      // bright rim where it is thin.
       vec3 dt = normalize(uEye + ray * m.y - c0);
       float mu = dot(dt, L), dayT = clamp((mu + 0.1) / 1.1, 0.0, 1.0);
-      float thSun = tuftField(i, B, normalize(dt + (L - dt * mu) * 0.035));
-      float edge = clamp(0.55 + 2.0 * (m.z - thSun), 0.0, 1.0);
-      tuftColour = uCloud[i] * ((0.05 + 1.05 * dayT) * mix(0.72, 1.12, edge) + uNight * 0.06 * (1.0 - dayT));
-      tuftAlpha = smoothstep(0.04, 0.4, m.z) * 0.9 * cs;
+      float fine = tuftDetail(i, B, dt);
+      float dens = max(m.z * (0.7 + 0.6 * fine) - 0.08, 0.0);
+      float thSun = tuftField(i, B, normalize(dt + (L - dt * mu) * 0.04));
+      float self = exp(-max(thSun - m.z * 0.5, 0.0) * 2.4);
+      float rim = (1.0 - clamp(dens * 1.6, 0.0, 1.0)) * dayT;
+      vec3 albedo = mix(uCloud[i], vec3(1.0), 0.3);
+      tuftColour = albedo * (0.08 + 1.1 * dayT * self * (0.85 + 0.3 * fine) + 0.3 * rim) + albedo * uNight * 0.06 * (1.0 - dayT);
+      tuftAlpha = (1.0 - exp(-dens * 3.2)) * 0.95 * cs;
       tuftT = m.y;
     }
   }
