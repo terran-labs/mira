@@ -288,11 +288,10 @@ describe('Giant Mire succulent groves (#568)', () => {
 })
 
 /**
- * The owner on 16 December 2026, of Mire's succulents: "The spring system when I try and run over
- * the little ones is also retarded. And nothing happens when I run into the big ones. Both should
- * spring much like the mushrooms do." Bugs these catch: a paddle that a truck stops dead against
- * without it bending, a rosette that is a fixed stump under the wheels, and either one left bent
- * after the truck has gone.
+ * Reported on v26.12.1601 (#568): a truck driving into a tall paddle stopped against an unmoving
+ * trunk, and the small rosettes were fixed stumps under the wheels; both should bend as the
+ * mushrooms do. Bugs these catch: a paddle that a truck stops dead against without it bending, a
+ * rosette that is a fixed stump under the wheels, and either one left bent after the truck has gone.
  */
 describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710)', () => {
   const paddleAt = (x: number, z: number, scale = 1.3): SucculentInstance => ({
@@ -398,6 +397,60 @@ describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710
     expect(r.minZ).toBeLessThan(-16)
     expect(r.peak).toBeGreaterThan(0.1)
     expect(r.end).toBeLessThan(0.02)
+  })
+
+  it('grows none for a known zero mushroom count and a default share when the count is unavailable', () => {
+    applyPlanet('swamp', 562949)
+    snapSeaLevel()
+    const data = sharedTerrain(562949, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const none = buildMixedSucculentLayout(data, sampler, () => 0, () => false, [])
+    expect(none.paddles.length + none.rosettes.length).toBe(0)
+    const unknown = buildMixedSucculentLayout(data, sampler, () => 0, () => false, [{ x: 900, z: 900 }])
+    expect(unknown.paddles.length).toBeGreaterThan(0)
+    expect(unknown.rosettes.length).toBeGreaterThan(0)
+  })
+
+  it('keeps one grove without a physics world across updates, and follows the spring switch with one', () => {
+    applyPlanet('swamp', 562949)
+    snapSeaLevel()
+    const data = sharedTerrain(562949, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const springsWere = params.get('world.scenerySpringPhysics')!.value
+    const camera = new THREE.PerspectiveCamera()
+    const loose = new SucculentGroves(new THREE.Scene(), undefined, sampler, camera, () => 0, (x, z) => sampler.heightAt(x, z) <= 0)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const groves = new SucculentGroves(new THREE.Scene(), world, sampler, camera, () => 0, (x, z) => sampler.heightAt(x, z) <= 0)
+    try {
+      params.set('world.scenerySpringPhysics', 1)
+      // No world: no springs can be made, so updates must not rebuild the grove each time.
+      const root = loose.group.children[0]
+      expect(loose.active).toBe(true)
+      for (let i = 0; i < 5; i++) {
+        camera.position.set(i * 40, 10, 0)
+        loose.update()
+      }
+      expect(loose.group.children[0]).toBe(root)
+      expect(loose.floraSprings).toBeUndefined()
+
+      // With a world: the switch moves the grove between springs and static trunks.
+      const c0 = groves.centers()[0]
+      expect(groves.floraSprings).toBeDefined()
+      params.set('world.scenerySpringPhysics', 0)
+      groves.update()
+      expect(groves.floraSprings).toBeUndefined()
+      groves.syncColliders(c0.x, c0.z)
+      expect(groves.colliderCount()).toBeGreaterThan(0)
+      params.set('world.scenerySpringPhysics', 1)
+      groves.update()
+      expect(groves.floraSprings).toBeDefined()
+      expect(groves.colliderCount()).toBe(0)
+    } finally {
+      params.set('world.scenerySpringPhysics', springsWere)
+      loose.dispose()
+      groves.dispose()
+      world.free()
+    }
   })
 
   it('plants springs, not static trunks, in a real Mire grove while spring physics is on', () => {

@@ -457,14 +457,16 @@ export function buildMixedSucculentLayout(
   }
   const grottoPoints: readonly { x: number; z: number; plants?: readonly unknown[] }[] = existingGrottos
     ?? buildGrottoLayout(data, (x, z) => sampler.heightAt(x, z), slopeAt, liquidTop, wet, 1, 0, 0.5)
-  // Count the world's mushrooms when every site says how many it holds; otherwise a default Mire's.
-  let mushrooms = 0
-  for (let i = 0; i < grottoPoints.length && mushrooms >= 0; i++) {
+  // Count the world's mushrooms when every site says how many it holds. A known count of zero
+  // grows none; only a count that is unavailable (sites given without their plants) uses a default Mire's.
+  let mushrooms: number | null = 0
+  for (let i = 0; i < grottoPoints.length; i++) {
     const plants = grottoPoints[i].plants
-    mushrooms = plants ? mushrooms + plants.length : -1
+    if (!plants) { mushrooms = null; break }
+    mushrooms += plants.length
   }
-  if (!(mushrooms > 0)) mushrooms = NOMINAL_MUSHROOMS
-  const instanceTarget = Math.floor(mushrooms * SUCCULENT_SHARE_OF_MUSHROOMS)
+  const instanceTarget = Math.floor((mushrooms ?? NOMINAL_MUSHROOMS) * SUCCULENT_SHARE_OF_MUSHROOMS)
+  if (instanceTarget <= 0) return { paddles: [], rosettes: [], groveCenters: [] }
   const paddleTarget = Math.round(instanceTarget * PADDLE_SHARE)
   const rosetteTarget = instanceTarget - paddleTarget
 
@@ -823,8 +825,9 @@ export class SucculentGroves implements System {
     markStaticCurveTree(this.group)
 
     // Rooted springs (#568): each plant bends on the shared SpringFlora with its mushroom contact.
-    if (this.world && scenerySpringPhysics.value > 0) {
-      const springs = new SpringFlora(this.world, this.size)
+    const springWorld = this.springsWanted() ? this.world : undefined
+    if (springWorld) {
+      const springs = new SpringFlora(springWorld, this.size)
       this.springs = springs
       for (let i = 0; i < all.length; i++) {
         const it = all[i]
@@ -861,6 +864,11 @@ export class SucculentGroves implements System {
     }
     this.lastCamX = NaN
     this.lastCamZ = NaN
+  }
+
+  /** Whether plants get springs: a physics world to hold them and the spring switch on. Rebuild and update share it. */
+  private springsWanted(): boolean {
+    return Boolean(this.world) && scenerySpringPhysics.value > 0
   }
 
   /** Draw one succulent leaning on its spring about its root, in both of its grove's level-of-detail meshes. */
@@ -991,7 +999,7 @@ export class SucculentGroves implements System {
 
   update(): void {
     // The spring switch changed: plant springs or static trunks to match (as trees.ts does).
-    if (this.activeFlag && !!this.springs !== scenerySpringPhysics.value > 0) this.rebuild()
+    if (this.activeFlag && !!this.springs !== this.springsWanted()) this.rebuild()
     if (!this.groves.length) return
     const camX = this.camera.position.x
     const camZ = this.camera.position.z
