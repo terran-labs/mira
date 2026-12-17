@@ -4137,13 +4137,19 @@ export class Galaxy {
     // in the world elsewhere (#747, the owner: "positioning the logo in actual world place relative
     // to the central Sun"): tilting down carries it up and out with the planets, and a selected
     // world's flatter view sees it where it stands. Only at rest is the height solved again.
+    // Kept current while a sheet lifts the name too: frameName can change the tilt under a sheet,
+    // and a rise left from before it made the name jump when the sheet closed (#758).
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
-    if (overview && !lift && halfShort > 0 && (atRest || this.overviewMarkRise === 0)) {
+    if (overview && halfShort > 0 && (atRest || this.overviewMarkRise === 0 || lift > 0)) {
       const target = (frameY - anchor) / halfShort * view.tan
       this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
     }
-    const lifted = this.aimLift(liftPlacement(raisePlacement(base, this.overviewMarkRise * (1 - lift)), lift), markView, lift)
+    // Aim the lifted name in the view it is drawn and measured in. In short landscape that is the
+    // orbit lens (shortLandscapeOrbitView), not the rig's plain view: aimed in the plain view, the
+    // name landed hundreds of pixels above the screen whenever a sheet opened (#758).
+    const rest = raisePlacement(base, this.overviewMarkRise)
+    const lifted = this.aimLift(liftPlacement(raisePlacement(base, this.overviewMarkRise * (1 - lift)), lift), view, lift, lift > 0 && lift < 1 ? this.markTop(rest, view) : undefined)
     const placement = import.meta.env.DEV && this.markStudyActive
       ? this.studyMarkPlacement(lifted, markView, view, lift, system, correction)
       : lifted
@@ -4207,14 +4213,14 @@ export class Galaxy {
    * The lifted name raised further, so its top stands at liftTop() (CSS px from the host's top),
    * in proportion to `lift`. A tall viewport can require lowering the smaller name to that line.
    */
-  private aimLift(p: Placement, v: ReturnType<typeof poseView>, lift: number): Placement {
-    const goal = lift > 0 ? this.options.liftTop?.() : undefined
-    if (goal === undefined) return p
-    // The drawn top: the star stands above the letters' top line by MARK_STAR of their height.
-    const top = (q: Placement) => {
-      const t = Math.min(...this.projectLine(q, v, 0.5, 6).map(pt => pt[1])), b = Math.max(...this.projectLine(q, v, -0.5, 6).map(pt => pt[1]))
-      return t - (b - t) * MARK_STAR
-    }
+  private aimLift(p: Placement, v: ReturnType<typeof poseView>, lift: number, restTop?: number): Placement {
+    const liftTop = lift > 0 ? this.options.liftTop?.() : undefined
+    if (liftTop === undefined) return p
+    // Part way, the top eases on screen from where the name rests to the lift line and the solved
+    // raise applies in full. Easing the raise in world units instead swung the name above the
+    // screen part way through in the short landscape lens (#758).
+    const goal = restTop === undefined ? liftTop : restTop + (liftTop - restTop) * lift
+    const top = (q: Placement) => this.markTop(q, v)
     // A few Newton steps: the perspective makes the rise slightly non-linear, and the slope
     // stays strictly positive as d increases, so it converges cleanly from either side of goal.
     let d = 0, y = top(p)
@@ -4227,7 +4233,12 @@ export class Galaxy {
       d += (y - goal) / slope
       y = top(raisePlacement(p, d))
     }
-    return raisePlacement(p, d * lift)
+    return raisePlacement(p, restTop === undefined ? d * lift : d)
+  }
+  /** The drawn top of the name on screen, CSS px: the star stands above the letters' top line by MARK_STAR of their height. */
+  private markTop(q: Placement, v: ReturnType<typeof poseView>): number {
+    const t = Math.min(...this.projectLine(q, v, 0.5, 6).map(pt => pt[1])), b = Math.max(...this.projectLine(q, v, -0.5, 6).map(pt => pt[1]))
+    return t - (b - t) * MARK_STAR
   }
   /** A line across the name (`along` from -0.5 bottom to 0.5 top) on screen, CSS px of the host. */
   private projectLine(p: Placement, v: ReturnType<typeof poseView>, along: number, steps: number): [number, number][] {
@@ -4275,10 +4286,13 @@ export class Galaxy {
     // from far above is laid out once under the name's place, not dragged down after it.
     const r = this.returnTo, f = this.markFrame
     if (r?.framing && f && !now) {
-      v = poseView({ yaw: r.to.yaw, pitch: r.to.pitch, reach: r.to.distance, target: [0, 0, 0] }, VIEW_TAN)
+      const landing = { yaw: r.to.yaw, pitch: r.to.pitch, reach: r.to.distance, target: [0, 0, 0] as Vec }
+      // The name is placed from the plain view and drawn through the short landscape lens, as in stepMark.
+      const rig = poseView(landing, VIEW_TAN)
+      v = this.landscapeLens > 0 ? shortLandscapeOrbitView(landing, this.landscapeLens) : rig
       const lift = this.markLift > 0 ? 1 : 0
-      p = this.aimLift(liftPlacement(raisePlacement(placeWordmark(f.mode, v, f.screen, f.system), f.correction), lift), v, lift)
-      if (import.meta.env.DEV && this.markStudyActive) p = this.studyMarkPlacement(p, v, v, lift, f.system, f.correction)
+      p = this.aimLift(liftPlacement(raisePlacement(placeWordmark(f.mode, rig, f.screen, f.system), f.correction), lift), v, lift)
+      if (import.meta.env.DEV && this.markStudyActive) p = this.studyMarkPlacement(p, rig, v, lift, f.system, f.correction)
     }
     const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     const line = (along: number) => Array.from({ length: steps + 1 }, (_, i): [number, number] => {
