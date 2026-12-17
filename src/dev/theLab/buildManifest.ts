@@ -88,18 +88,19 @@ export const buildManifest: readonly BuildFeature[] = [
   },
   {
     id: 'hover-sub', title: 'Hover-Sub Venturi mechanisms', issues: [373], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
-    working: 'Three Venturi studies keep the approved front fins and the original twin nacelles. Wrap has a continuous outer-fender inlay and a wider forward flare, Intake uses segmented inlays and a short extra stroke of the nacelle shrouds, and Trim has two inlays per fender with downturned tips that adjust on pins with the helm.',
-    lookFor: ['Compare Wrap, Intake and Trim at full dive.', 'Run the morph and watch the two rear fender stages, the fixed striped stern point as the planes pivot, and the longer stabilizer sliding up from its root.'],
+    working: 'Three Venturi studies build on Venturi 6, keeping the approved front fins and the original twin nacelles. Wrap has a continuous outer-fender inlay and a wider forward flare, Intake uses segmented inlays and a short extra stroke of the nacelle shrouds, and Trim has two inlays per fender with downturned tips that adjust on pins with the helm.',
+    lookFor: ['Compare Wrap, Intake and Trim with Venturi 6 at full dive.', 'Run the morph and watch the two rear fender stages, the fixed striped stern point as the planes pivot, and the longer stabilizer sliding up from its root.'],
     actions: [
       study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-wrap', morph: '100', env: 'underwater' }, 'Venturi Wrap'),
       study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-intake', morph: '100', env: 'underwater' }, 'Venturi Intake'),
       study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-trim', morph: '100', env: 'underwater' }, 'Venturi Trim'),
+      study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'lantern-venturi', morph: '100', env: 'underwater' }, 'Venturi 6 for reference'),
       study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'lantern', morph: '100', env: 'underwater' }, 'Earlier Lantern for reference'),
     ],
   },
   {
     id: 'jet-headlights', title: 'Jet inner-wing ribbon headlights', issues: [380], status: 'In Progress', category: 'Vehicles', print: 'hull',
-    working: 'The single swept ribbon on the inner leading edge was chosen, and its production integration is separate work, so this study is the current example. The paired projectors and the original wing-root bays stay here for reference.',
+    working: 'This study shows the chosen single swept ribbon on the inner leading edge. The paired projectors and the original wing-root bays stay here for reference.',
     lookFor: ['Check where the ribbon glass ends and the solid torpedo pod begins.', 'Orbit the nose and judge how the ribbon follows the leading edge.'],
     actions: [
       study('Vehicles', { vehicle: 'jet-headlights', design: 'wing-root-ribbon', angle: 'front' }, 'Inspect inner-wing ribbon'),

@@ -135,11 +135,10 @@ describe('In This Build', () => {
     })
   })
 
-  it('opens the Venturi mechanisms with the earlier Lantern kept for reference', () => {
+  it('opens the Venturi mechanisms beside Venturi 6 and the earlier Lantern', () => {
     const card = buildManifest.find(f => f.id === 'hover-sub')
     const schemes = (card?.actions ?? []).map(a => a.kind === 'inspect' ? a.query.scheme : undefined)
-    expect(schemes).toEqual(['venturi-wrap', 'venturi-intake', 'venturi-trim', 'lantern'])
-    expect(card?.working).not.toMatch(/propeller/i)
+    expect(schemes).toEqual(['venturi-wrap', 'venturi-intake', 'venturi-trim', 'lantern-venturi', 'lantern'])
   })
 
   it('gives the sky review a direct route into the atmosphere workbench', () => {

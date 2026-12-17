@@ -91,8 +91,9 @@ it('drops foreign and malformed options and leaves the playtest free of entry ro
 })
 
 it('forwards the UFO studies\' own selectors and nothing else', () => {
-  expect(route('forge=ufo+studies&u.class=pyramid&u.style=opal-facets&u.craft=boomerang&u.mist=triangle&x=1&u.bad=%3Cscript%3E')).toEqual({
+  expect(route('forge=ufo+studies&u.class=pyramid&u.style=opal-facets&u.craft=boomerang&u.mist=triangle&x=1&u.bad=%3Cscript%3E&u.unknown=1')).toEqual({
     section: 'ufo studies', 'u.class': 'pyramid', 'u.style': 'opal-facets', 'u.craft': 'boomerang', 'u.mist': 'triangle',
   })
   expect(route('forge=ufo+studies')).toEqual({ section: 'ufo studies' })
+  expect(route('forge=ufo+studies&u.at=12.5&u.scale=1.235e%2B4')).toEqual({ section: 'ufo studies', 'u.at': '12.5', 'u.scale': '1.235e+4' })
 })

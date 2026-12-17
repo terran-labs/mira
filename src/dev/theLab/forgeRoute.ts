@@ -9,6 +9,16 @@ import {
   SPACE_BASE_VEHICLE_IDS,
 } from './spaceBasesState'
 
+/**
+ * The UFO Studies' link keys: the shape bench (class, form, wseed, scale, style, lod), the mist
+ * board, the arrival, departure, idle and beam studies, and the GPU timing switch, as read by
+ * ufoStudies.ts and world/ufo/motion/labStudies.ts. A key a study adds must be added here too.
+ */
+export const UFO_STUDY_KEYS: ReadonlySet<string> = new Set([
+  'u.act', 'u.arrival', 'u.at', 'u.bat', 'u.bcraft', 'u.bseed', 'u.class', 'u.craft', 'u.depart', 'u.fight', 'u.form',
+  'u.gpu', 'u.heavy', 'u.idle', 'u.lod', 'u.mist', 'u.scale', 'u.seed', 'u.style', 'u.surface', 'u.tat', 'u.wseed',
+])
+
 /** Translate the public entry into the existing workbench query. This module loads with the portal. */
 export function forgeRoute(query: URLSearchParams): URLSearchParams {
   const slug = query.get('forge')?.trim().toLowerCase()
@@ -94,10 +104,10 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         break
     }
   } else if (section === 'ufo studies') {
-    // The studies' own selectors (u.class, u.style, u.craft, u.mist and the rest), so a link can
-    // open a particular shape or finish. Their page validates each value against its own lists.
+    // The studies' own selectors, so a link can open a particular shape or finish. Only the keys
+    // the studies read are forwarded; their page validates each value against its own lists.
     for (const [key, value] of query) {
-      if (/^u\.[a-z]{1,12}$/.test(key) && /^[a-z0-9][a-z0-9.-]{0,39}$/.test(value)) result.set(key, value)
+      if (UFO_STUDY_KEYS.has(key) && /^-?[a-z0-9][a-z0-9.+-]{0,39}$/.test(value)) result.set(key, value)
     }
   } else if (section !== 'in this build') {
     if (exhibit === 'water-splashes') {
