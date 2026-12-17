@@ -331,3 +331,14 @@
   font-size: .84rem;
   margin: 8px 0 0;
 }
+
+/* Keep the complete scene below the Forge mast on landscape phones. */
+@media (orientation: landscape) and (max-height: 440px) {
+  .alpine-vista {
+    height: clamp(150px, 100svh - 104px, 300px);
+    max-width: max(375px, 250svh - 260px);
+    margin-inline: auto;
+  }
+  .alpine-vista-label { left: 8px; bottom: 8px; padding: 5px 8px; font-size: .8rem }
+  .alpine-vista-label span { display: none }
+}
