@@ -19,10 +19,11 @@ import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
+import { alpineAscentActive } from './alpineValley'
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -117,6 +118,9 @@ const UP = (y0: number, y1: number) => [V(0, y0, 0), V(0, y1, 0)] as const
 /** Stem dimensions in unscaled mesh space. Lean is the tip offset along local X. */
 const stems: Record<number, { height: number; radius: number; tip: number; lean: number }> = {
   [SPECIES.conifer]: SceneryCatalog.conifer.stem,
+  [SPECIES.alpineFir]: { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 },
+  [SPECIES.alpineHemlock]: { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 },
+  [SPECIES.alpineKrum]: { height: 2.4, radius: 0.35, tip: 0.2, lean: 0.65 },
   [SPECIES.broadleaf]: SceneryCatalog.broadleaf.stem,
   [SPECIES.cactus]: SceneryCatalog.cactus.stem,
   [SPECIES.palm]: SceneryCatalog.palm.stem,
@@ -200,6 +204,75 @@ function conifer(): THREE.BufferGeometry {
     .build()
 }
 
+/** Open, irregular whorls of layered needle sprays. Both detail levels share the same leaders,
+ * trunk bases and outer branch tips. The near mesh resolves the sprays between those tips. */
+function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
+  const fir = species === SPECIES.alpineFir
+  const stunted = species === SPECIES.alpineKrum
+  const height = stunted ? 7.6 : fir ? 15.8 : 13.8
+  const spread = stunted ? 3.45 : fir ? 3.85 : 4.25
+  const bend = stunted ? 1.9 : fir ? 0.48 : 0.98
+  const stem = stems[species]
+  const bark = C(fir ? 0x594938 : 0x55453b)
+  const shade = C(stunted ? 0x30472e : 0x25412c)
+  const needles = C(fir ? 0x4e6b43 : 0x52664a)
+  const tree = near ? rooted(species, bark) : new Builder()
+    .tube(V(-stem.lean * 0.12, -0.5, 0), V(0, 0.55, 0), stem.radius * 1.56, stem.radius, 6, bark, bark)
+    .tube(V(0, 0.55, 0), V(stem.lean, stem.height, 0), stem.radius, stem.tip, 6, bark, bark)
+  const roll = (i: number, salt: number) => (hash2(i, salt, species * 1193) & 65535) / 65535
+  const axis = (t: number) => V(stem.lean + bend * t ** 2, stem.height + (height - stem.height) * t, 0.45 * t ** 3)
+  tree.tube(axis(0), axis(0.59), stem.tip, stem.tip * 0.47, near ? 8 : 5, bark, bark)
+  tree.tube(axis(0.59), axis(1), stem.tip * 0.47, 0, near ? 7 : 5, bark, bark)
+
+  function spray(start: THREE.Vector3, end: THREE.Vector3, width: number, pitch: number, tint: THREE.Color) {
+    const d = end.clone().sub(start)
+    const cross = V(-d.z, pitch * Math.hypot(d.x, d.z), d.x).normalize().multiplyScalar(width)
+    const shoulder = start.clone().lerp(end, 0.42)
+    const top = shoulder.clone().add(V(0, width * 0.32, 0))
+    const left = shoulder.clone().add(cross), right = shoulder.clone().sub(cross)
+    tree.tri(start, top, left, shade, tint)
+    tree.tri(start, right, top, shade, tint)
+    tree.tri(left, top, end, tint)
+    tree.tri(top, right, end, tint)
+  }
+
+  const branches = stunted ? 15 : 23
+  for (let i = 0; i < branches; i++) {
+    if (!near && i % 3 === 1) continue
+    const t = (i + 0.22 + roll(i, 1) * 0.46) / branches
+    const angle = i * 2.39996 + 0.85 * roll(i, 2)
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const bias = stunted ? 0.83 + 0.37 * dx : 0.92 + 0.12 * dx
+    const reach = spread * (1 - t) ** 0.68 * bias * (0.66 + 0.41 * roll(i, 3)) + 0.19
+    const base = axis(t)
+    const elbow = base.clone().add(V(dx * reach * 0.52, reach * 0.14, dz * reach * 0.52))
+    const tip = base.clone().add(V(dx * reach, reach * (fir ? 0.04 : -0.11), dz * reach))
+    if (near) {
+      const rootWidth = 0.105 * (1 - 0.75 * t)
+      tree.tube(base, elbow, rootWidth, rootWidth * 0.58, 4, bark, bark)
+      tree.tube(elbow, tip, rootWidth * 0.58, 0, 3, bark, bark)
+    }
+    const tint = shade.clone().lerp(needles, 0.44 + 0.56 * roll(i, 4))
+    spray(base.clone().lerp(elbow, 0.19), tip, reach * (near ? 0.18 : 0.27), (roll(i, 5) - 0.5) * 1.4, tint)
+    const forks = near ? 5 : 1
+    for (let fork = 0; fork < forks; fork++) {
+      const salt = 10 + fork * 4
+      const start = base.clone().lerp(tip, 0.21 + fork * (near ? 0.13 : 0.31))
+      const side = fork % 2 ? 1 : -1
+      const direction = angle + side * (0.48 + 0.66 * roll(i, salt))
+      const length = reach * (0.24 + 0.19 * roll(i, salt + 1))
+      const end = start.clone().add(V(Math.cos(direction) * length, -length * (0.22 + 0.7 * roll(i, salt + 2)), Math.sin(direction) * length))
+      spray(start, end, length * (near ? 0.23 : 0.41), side * (0.3 + 0.65 * roll(i, salt + 3)), tint)
+    }
+  }
+  // A crooked leader and one off-centre competing shoot interrupt the cone at the crown.
+  const leader = axis(1)
+  spray(axis(0.82), leader, spread * 0.12, 0.2, needles)
+  const fork = axis(fir ? 0.79 : 0.72)
+  spray(fork, fork.clone().add(V(-spread * 0.32, height * 0.14, spread * 0.16)), spread * 0.13, -0.6, needles)
+  return tree.build()
+}
+
 /** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
 function broadleaf(): THREE.BufferGeometry {
   const bark = C(0x5a4030), low = C(0x3d6b28), mid = C(0x5e8f34), high = C(0x7aa844)
@@ -278,6 +351,9 @@ function crystal(): THREE.BufferGeometry {
 
 const GEOMETRY: Record<number, () => THREE.BufferGeometry> = {
   [SPECIES.conifer]: conifer,
+  [SPECIES.alpineFir]: () => alpineConifer(SPECIES.alpineFir, true),
+  [SPECIES.alpineHemlock]: () => alpineConifer(SPECIES.alpineHemlock, true),
+  [SPECIES.alpineKrum]: () => alpineConifer(SPECIES.alpineKrum, true),
   [SPECIES.broadleaf]: broadleaf,
   [SPECIES.bush]: bush,
   [SPECIES.cactus]: cactus,
@@ -288,6 +364,7 @@ const GEOMETRY: Record<number, () => THREE.BufferGeometry> = {
 
 /** Metres each species' foot sinks below the ground, so plants on slopes do not hover. */
 const FOOT_SINK: Record<number, number> = {
+  [SPECIES.alpineFir]: 0.4, [SPECIES.alpineHemlock]: 0.4, [SPECIES.alpineKrum]: 0.4,
   [SPECIES.conifer]: 0.4, [SPECIES.broadleaf]: 0.4, [SPECIES.bush]: 0.1, [SPECIES.cactus]: 0.3,
   [SPECIES.palm]: 0.3, [SPECIES.snag]: 0.2, [SPECIES.crystal]: 0.1,
 }
@@ -327,6 +404,7 @@ export class Trees implements System {
   private readonly cullSphere = new THREE.Sphere()
   private readonly lastCamMat = new Float64Array(16)
   private lastProj0 = NaN
+  private lastCanopyDetail = -1
   private lastCamQx = NaN
   private lastCamQy = NaN
   private lastCamQz = NaN
@@ -377,11 +455,12 @@ export class Trees implements System {
     this.drawDistance = metres
   }
 
-  private geometryFor(species: number): THREE.BufferGeometry {
-    let g = this.geometries.get(species)
+  private geometryFor(species: number, far = false): THREE.BufferGeometry {
+    const key = far ? species + SPECIES_COUNT : species
+    let g = this.geometries.get(key)
     if (!g) {
-      g = (GEOMETRY[species] ?? conifer)()
-      this.geometries.set(species, g)
+      g = far ? alpineConifer(species, false) : (GEOMETRY[species] ?? conifer)()
+      this.geometries.set(key, g)
     }
     return g
   }
@@ -395,8 +474,10 @@ export class Trees implements System {
     if (!this.count) return
     const half = data.size * 0.5
     const invCell = PATCHES / data.size
+    const renderPatches = alpineAscentActive(data) ? PATCHES * 2 : PATCHES
+    const renderCell = renderPatches / data.size
     // One bucket per patch per species, plus a spatial stem-only index for fast collider syncing.
-    const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * SPECIES_COUNT }, () => [])
+    const buckets: number[][] = Array.from({ length: renderPatches * renderPatches * SPECIES_COUNT }, () => [])
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (let i = 0; i < this.count; i++) {
       const base = i * TREE_STRIDE
@@ -406,7 +487,9 @@ export class Trees implements System {
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) * invCell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
-      buckets[pIdx * SPECIES_COUNT + sp].push(i)
+      const rx = Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell)))
+      const rz = Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell)))
+      buckets[(rz * renderPatches + rx) * SPECIES_COUNT + sp].push(i)
       if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
@@ -422,7 +505,12 @@ export class Trees implements System {
       if (!list.length) continue
       const species = b % SPECIES_COUNT
       const material = species === SPECIES.crystal ? this.glow : this.material
-      const mesh = new THREE.InstancedMesh(this.geometryFor(species), material, list.length)
+      const isCanopy = species >= SPECIES.alpineFir
+      const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy), material, list.length)
+      if (isCanopy) {
+        mesh.userData.alpineCanopySpecies = species
+        mesh.userData.canopyNear = false
+      }
       // A springy species on chains (issue 710): its instances are bent by key from the slots.
       const chained = !!this.springs && plantChainContact.value > 0 && (species === SPECIES.bush || species === SPECIES.cactus)
       const patch = chained ? landChainPatch() : -1
@@ -435,7 +523,9 @@ export class Trees implements System {
         const x = trees[base], y = trees[base + 1], z = trees[base + 2]
         const s = trees[base + 3]
         const h = hash2(i, 7, data.seed)
-        const halfYaw = (h & 255) * piOver255
+        const halfYaw = species === SPECIES.alpineKrum
+          ? -0.33 + ((h & 255) * inv255 - 0.5) * 0.48
+          : (h & 255) * piOver255
         q.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw))
         const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) * inv255))
         m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, s, girth))
@@ -466,7 +556,11 @@ export class Trees implements System {
         mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) * inv255)), v * 0.92))
         box.expandByPoint(p.set(x, y, z))
       }
-      box.expandByScalar(20)
+      if (isCanopy) {
+        // Bounds include both detail levels and are stable through LOD changes.
+        box.min.add(V(-14, -2, -14))
+        box.max.add(V(14, 32, 14))
+      } else box.expandByScalar(20)
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
       mesh.boundingBox = box
@@ -593,7 +687,9 @@ export class Trees implements System {
           if (existing && existing.wx === x && existing.wz === z) continue
           const scale = trees[k + 3], hash = hash2(i, 7, seed)
           const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
-          const angle = (hash & 255) * twoPiOver255
+          const angle = species === SPECIES.alpineKrum
+            ? 2 * (-0.33 + ((hash & 255) * inv255 - 0.5) * 0.48)
+            : (hash & 255) * twoPiOver255
           axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
           pos.x = x + axis.x * 0.5
           pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
@@ -635,7 +731,9 @@ export class Trees implements System {
       this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w
     }
     const camInv = this.camera.matrixWorldInverse.elements
-    let changed = this.cullDirty || poseMoved
+    const mobile = resolvedQualityProfile() === 'mobile'
+    const canopyDetail = qualityLevel.value + (mobile ? 0 : 6)
+    let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
       || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
@@ -646,6 +744,7 @@ export class Trees implements System {
     }
     if (!changed) return
     this.cullDirty = false
+    this.lastCanopyDetail = canopyDetail
     this.lastProj0 = proj0
     this.lastUpdCamX = camX; this.lastUpdCamY = camY; this.lastUpdCamZ = camZ
     this.lastUpdHx = hx; this.lastUpdHz = hz; this.lastUpdHR = hR
@@ -706,6 +805,17 @@ export class Trees implements System {
           p.visible = false
           continue
         }
+      }
+      const canopy = p.userData.alpineCanopySpecies as number | undefined
+      if (canopy !== undefined) {
+        const horizontalD2 = dx * dx + dz * dz
+        const lodReach = (mobile ? 35 : 68) + (p.userData.canopyNear ? 12 : 0)
+        const near = qualityLevel.value >= (mobile ? 3 : 2) && horizontalD2 < lodReach * lodReach
+        if (near !== p.userData.canopyNear) {
+          p.geometry = this.geometryFor(canopy, !near)
+          p.userData.canopyNear = near
+        }
+        p.castShadow = !mobile && qualityLevel.value >= 3 && horizontalD2 < 100 * 100
       }
       if (hasFrustum) {
         const r = patchR[i]
