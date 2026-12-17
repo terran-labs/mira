@@ -67,9 +67,12 @@ async function mount() {
     if (signal.aborted) return
     await mountPlanet(panel, query, signal)
   } else if (section === 'Alpine') {
+    const panel = document.createElement('div')
+    panel.id = 'alpine-panel'
+    main.prepend(panel)
     const { mountAlpine } = await import('./alpine')
     if (signal.aborted) return
-    mountAlpine(main, signal)
+    mountAlpine(panel, signal)
   } else if (section === 'Atmosphere') {
     const panel = document.querySelector<HTMLElement>('#atmosphere-panel')!
     panel.hidden = false
