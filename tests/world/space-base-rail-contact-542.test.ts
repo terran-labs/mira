@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
@@ -7,6 +7,8 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import type { ArchPrimitive, DeckSpec, RampSpec, RoomSpec, SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
+import { guardChains } from '../../src/world/architecture/guardChains'
+import { RouteGuards } from '../../src/world/architecture/routeJoins'
 import { localBox } from '../../src/world/water/vehicleWaterFx'
 import { harness } from '../vehicles2/harness'
 import { PACE, VEHICLES, followRoute, type P } from './spaceBaseDriver'
@@ -97,6 +99,33 @@ describe('Space-base guardrails (#542)', () => {
       expect(world.castRay(entry, 26, true)).toBeNull()
     } finally {
       world.free()
+    }
+  })
+
+  it.each([0, 1] as const)('joins both rails of each Geodesic ramp to the ring at LOD %i', lod => {
+    // A ramp running underneath the ring left two rail caps poking through the lane.
+    // Count actual connections in the chains used for the visible and solid rails.
+    const exposed = vi.spyOn(RouteGuards.prototype, 'exposedEdges')
+    try {
+      buildSpaceBaseGeometry(PLAN, lod, lod === 1, () => 0)
+      const connections: number[] = []
+      for (const edges of exposed.mock.results) {
+        if (edges.type !== 'return') continue
+        for (const chain of guardChains(edges.value)) {
+          const closed = chain.points[0] === chain.points.at(-1)
+          for (let i = closed ? 0 : 1; i < chain.edges.length; i++) {
+            const a = chain.edges.at(i - 1)!.owner, b = chain.edges[i].owner
+            if (a === b) continue
+            if (PLAN.primitives[a].kind === 'overpass') connections.push(b)
+            if (PLAN.primitives[b].kind === 'overpass') connections.push(a)
+          }
+        }
+      }
+      PLAN.primitives.forEach((road, i) => {
+        if (road.kind === 'ramp') expect(connections.filter(id => id === i), 'ramp ' + i).toHaveLength(2)
+      })
+    } finally {
+      exposed.mockRestore()
     }
   })
 
