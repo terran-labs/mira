@@ -44,6 +44,7 @@ interface Lane {
   readonly halfWidth: number
   /** Graded length (m) and the height change (m) from the pad to natural ground at its end. */
   readonly length: number; readonly rise: number
+  readonly toeY?: number
   readonly sideTaper: number
 }
 interface Terrace { readonly x: number; readonly z: number; readonly r: number; readonly taper: number }
@@ -63,16 +64,16 @@ type Local = (lx: number, lz: number) => [number, number]
 
 /** The plan's ground features in its own frame: ramp toes with outward directions, and terraces. */
 export function groundFeatures(plan: SpaceBasePlan): {
-  ramps: { toe: [number, number]; dir: [number, number]; halfWidth: number; pts: readonly (readonly [number, number, number])[] }[]
+  ramps: { toe: [number, number]; dir: [number, number]; halfWidth: number; toeHeight?: number; pts: readonly (readonly [number, number, number])[] }[]
   terraces: { x: number; z: number; r: number }[]
 } {
   const ramps: ReturnType<typeof groundFeatures>['ramps'] = []
   const terraces: ReturnType<typeof groundFeatures>['terraces'] = []
   for (const p of plan.primitives) {
-    if (p.kind === 'ramp' && p.points.length >= 2 && p.points[0][1] <= 1.5 && !p.openTip) {
+    if (p.kind === 'ramp' && !p.terrainSeated && p.points.length >= 2 && (p.groundEntry || p.points[0][1] <= 1.5) && !p.openTip) {
       const a = p.points[0], b = p.points[1]
       const l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
-      ramps.push({ toe: [a[0], a[2]], dir: [(a[0] - b[0]) / l, (a[2] - b[2]) / l], halfWidth: p.halfWidth, pts: p.points })
+      ramps.push({ toe: [a[0], a[2]], dir: [(a[0] - b[0]) / l, (a[2] - b[2]) / l], halfWidth: p.halfWidth, toeHeight: p.groundEntry ? a[1] : undefined, pts: p.points })
     } else if ((p.kind === 'deck' || p.kind === 'plinth' || p.kind === 'dome') && p.y < 1.5 && Math.hypot(p.x, p.z) > 1) {
       const r = p.kind === 'plinth' ? p.topRadius : p.radius
       terraces.push({ x: p.x, z: p.z, r })
@@ -111,14 +112,15 @@ export function planSiteGrade(
     const [dx, dz] = dirW(ramp.dir[0], ramp.dir[1])
     // Shortest lane whose blend from the pad to natural ground keeps within the grade limit. The
     // blend is a smoothstep, steepest at 1.5 times its mean slope.
+    const toeY = ramp.toeHeight === undefined ? y : y + ramp.toeHeight
     let chosen: Lane | null = null, why = 'lane too steep'
     for (let length = APPROACH_REACH; length <= MAX_LANE && !chosen; length += 4) {
-      const rise = s.heightAt(x + dx * length, z + dz * length) - y
+      const rise = s.heightAt(x + dx * length, z + dz * length) - toeY
       if (Math.abs(rise) * 1.5 / length > MAX_APPROACH_GRADE) continue
       // Cut and fill along the lane and across it, against the profile.
       let worst = 0, free = true
       for (let u = 0; u <= length; u += 2) {
-        const t = u / length, h = y + rise * t * t * (3 - 2 * t)
+        const t = u / length, h = toeY + rise * t * t * (3 - 2 * t)
         for (const side of [-1, 0, 1]) {
           const w = side * (ramp.halfWidth + LANE_SHOULDER)
           const px = x + dx * u - dz * w, pz = z + dz * u + dx * w
@@ -128,7 +130,7 @@ export function planSiteGrade(
       }
       if (!free) return refuse('lane over a road, liquid or structure')
       if (worst > MAX_CUT_FILL) { why = 'lane cut or fill'; continue }
-      chosen = { x, z, dx, dz, halfWidth: ramp.halfWidth, length, rise, sideTaper: Math.max(6, worst / SIDE_GRADE) }
+      chosen = { x, z, dx, dz, halfWidth: ramp.halfWidth, length, rise, toeY, sideTaper: Math.max(6, worst / SIDE_GRADE) }
     }
     if (!chosen) return refuse(why)
     lanes.push(chosen)
@@ -156,6 +158,34 @@ export function planSiteGrade(
   return { cx, cz, y, plinthRadius, plinthTaper: 26, lanes, terraces, cuts, radius }
 }
 
+/**
+ * Confirm the graded shoulders themselves miss protected features. Narrow road checks alone
+ * permit the outer blend of an offset approach to cut into another road.
+ */
+export function gradeFitsFeatures(g: SiteGrade, groundFree: (x: number, z: number) => boolean): boolean {
+  for (const lane of g.lanes) {
+    const across = lane.halfWidth + LANE_SHOULDER + lane.sideTaper
+    for (let u = -8; u < lane.length + 8; u += 4) {
+      for (const side of [-1, -0.5, 0, 0.5, 1]) {
+        const offset = side * across
+        const x = lane.x + lane.dx * u - lane.dz * offset
+        const z = lane.z + lane.dz * u + lane.dx * offset
+        if (!groundFree(x, z)) return false
+      }
+    }
+  }
+  for (const t of g.terraces) {
+    for (const r of [t.r, t.r + t.taper]) {
+      const steps = Math.max(12, Math.ceil(2 * Math.PI * r / 4))
+      for (let k = 0; k < steps; k++) {
+        const a = k * 2 * Math.PI / steps
+        if (!groundFree(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r)) return false
+      }
+    }
+  }
+  return true
+}
+
 /** The strongest claim on the ground at (px, pz), d from the centre: the pad, a terrace or a lane. */
 export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px - g.cx, pz - g.cz)): { w: number; target: number; laneCore: boolean } {
   let w = d <= g.plinthRadius ? 1 : 1 - smoothstep(g.plinthRadius, g.plinthRadius + g.plinthTaper, d)
@@ -176,7 +206,7 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
     // left a 1.5 m step across the rising lane (#542).
     if (lw > w || lw === 1) {
       const t = Math.max(0, Math.min(1, u / l.length))
-      w = lw; target = g.y + l.rise * t * t * (3 - 2 * t)
+      w = lw; target = (l.toeY ?? g.y) + l.rise * t * t * (3 - 2 * t)
       laneCore = lw === 1
     }
   }

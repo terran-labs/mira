@@ -786,11 +786,12 @@ export function anchorRampPointsToTerrain(
   pts: readonly (readonly [number, number, number])[],
   halfWidth: number,
   localGroundY?: (lx: number, lz: number) => number,
+  groundEntry = false,
 ): readonly (readonly [number, number, number])[] {
   if (!localGroundY || pts.length < 2) return pts
   const p0 = pts[0], p1 = pts[1]
   // Only anchor ground-level ramp entries (elevated jump ramps start high on upper decks).
-  if (p0[1] > 1.5) return pts
+  if (!groundEntry && p0[1] > 1.5) return pts
   const dx = p1[0] - p0[0], dz = p1[2] - p0[2]
   const segLen = Math.hypot(dx, dz)
   if (segLen < 1e-4) return pts
@@ -853,7 +854,7 @@ function addGroundApproach(
   clearance: SupportClearance, ramp: RampSpec, localGroundY?: (x: number, z: number) => number,
 ): void {
   const [toe, next] = ramp.points
-  if (!next || toe[1] > 1.5) return
+  if (!next || (!ramp.groundEntry && toe[1] > 1.5)) return
   const dx = next[0] - toe[0], dz = next[2] - toe[2]
   const length = Math.hypot(dx, dz)
   if (length < 1e-4) return
@@ -877,7 +878,7 @@ function emitRamp(
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const anchoredPts = anchorRampPointsToTerrain(r.points, r.halfWidth, localGroundY)
+  const anchoredPts = r.terrainSeated ? r.points : anchorRampPointsToTerrain(r.points, r.halfWidth, localGroundY, r.groundEntry)
   emitRibbon(
     m, anchoredPts, r.halfWidth, r.thickness, false,
     r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
