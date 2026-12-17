@@ -6,19 +6,21 @@
  * never requests this module or the craft code. It shows the chosen shape and finish to this
  * player alone: nothing is sent to the room, saved, or replayed. The visit waits until the player
  * has fully materialized and is in view, lets the craft's shaders build while it is still not
- * here (presence 0), then plays one planned encounter (encounter/machine.ts): a gentle approach
- * into view near the arrival site, a pause, and a slow glide away. It removes itself when the
- * visit ends, and at once on its cancel signal (leaving, a cancelled arrival, a world switch).
+ * here (presence 0), then flies the encounter studies' own over-the-horizon arrival
+ * (trajectories.ts, 'horizon'): low and slow into view near the arrival site, a pause with a gentle
+ * bob, and the same path back out, nose first, until it sinks behind the horizon. The path is
+ * planned around the player, as the studies plan it around their observer, and bent onto the
+ * world's curve so the far craft sinks with the ground. It removes itself when the visit ends, and
+ * at once on its cancel signal (leaving, a cancelled arrival, a world switch).
  */
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../../../core/Game'
 import type { Terrain } from '../../Terrain'
 import { generateCraft, type Craft } from '../craft'
-import { encounterAt, planEncounter, sampleEncounter, type EncounterPlan } from '../encounter/machine'
 import { yawToward } from '../encounter/behaviours'
 import { noseForward } from './forward'
-import { defaultPlanetRadius } from './planet'
-import { emptySample } from './trajectories'
+import { bendPoint, defaultPlanetRadius } from './planet'
+import { arrivalPlan, emptySample, type MotionPlan } from './trajectories'
 import type { OpalVisitChoice } from './opalVisitSwitch'
 
 /** Seconds the player has been in view and materialized before the craft is placed. */
@@ -28,9 +30,13 @@ export const VISIT_PREPARE_S = 2
 /** Metres from the player, along the view, to the point the craft pauses at. */
 export const VISIT_HOVER_DISTANCE = 58
 /** Seconds of the approach into view. */
-export const VISIT_APPROACH_S = 11
+export const VISIT_APPROACH_S = 14
 /** Seconds the craft pauses. */
 export const VISIT_PAUSE_S = 7
+/** The departure retraces the approach this much more slowly: a glide away, not a dash. */
+export const VISIT_DEPART_SLOWER = 1.3
+/** The observer's eye above the player's position, as the encounter studies stage it. */
+const EYE = 2
 
 export interface OpalVisitOptions {
   game: Pick<Game, 'scene' | 'camera'>
@@ -59,27 +65,61 @@ export function visitHover(player: THREE.Vector3, view: THREE.Vector3, terrainHe
   return { x, y, z, yaw: yawToward({ x, z }, { x: player.x, z: player.z }) }
 }
 
-export function planOpalVisit(choice: OpalVisitChoice, hover: { x: number; y: number; z: number; yaw: number }): EncounterPlan {
+export interface OpalVisitPlan {
+  /** The approach, in a frame centred on the observer's feet (eye at EYE). */
+  readonly arrival: MotionPlan
+  readonly approach: number
+  readonly pause: number
+  readonly depart: number
+  /** Seconds from the start of the approach to the end of the departure. */
+  readonly total: number
+}
+
+/**
+ * The flight, around an observer at the origin: `hover` is relative to the player's feet. The
+ * approach speed is set so it takes VISIT_APPROACH_S whatever the planet's horizon distance.
+ */
+export function planOpalVisit(choice: OpalVisitChoice, hover: { x: number; y: number; z: number; yaw: number }): OpalVisitPlan {
   const halfSize = choice.shape.visitScale / 2
-  // The horizon arrival flies in low and slow along the bearing through the pause point; its speed
-  // is set so the approach takes VISIT_APPROACH_S whatever the planet's horizon distance.
-  const probe = planEncounter({ seed: choice.shape.seed, start: 0, hover, R: defaultPlanetRadius(), eye: 2, halfSize, arrival: 'horizon', departure: 'fade', idle: 'bob', act: 'none', idleSeconds: VISIT_PAUSE_S })
-  const speed = Math.max(8, 14 * probe.arrival.duration / VISIT_APPROACH_S)
-  return planEncounter({
-    seed: choice.shape.seed, start: 0, hover, R: defaultPlanetRadius(), eye: 2, halfSize,
-    arrival: 'horizon', departure: 'fade', idle: 'bob', act: 'none', idleSeconds: VISIT_PAUSE_S,
-    timing: { cruiseSpeed: speed, depart: 6 },
-  })
+  const base = { seed: choice.shape.seed, hover, R: defaultPlanetRadius(), eye: EYE, halfSize }
+  const probe = arrivalPlan('horizon', { ...base, timing: { cruiseSpeed: 14 } })
+  const arrival = arrivalPlan('horizon', { ...base, timing: { cruiseSpeed: Math.max(6, 14 * probe.duration / VISIT_APPROACH_S) } })
+  const depart = arrival.duration * VISIT_DEPART_SLOWER
+  return { arrival, approach: arrival.duration, pause: VISIT_PAUSE_S, depart, total: arrival.duration + VISIT_PAUSE_S + depart }
+}
+
+/** The craft's pose at `t` seconds into the flight, in the observer's frame (unbent). */
+export function sampleOpalVisit(plan: OpalVisitPlan, t: number, out = emptySample()) {
+  if (t <= plan.approach) return plan.arrival.sample(t, out)
+  if (t <= plan.approach + plan.pause) {
+    plan.arrival.sample(plan.approach, out)
+    out.y += Math.sin((t - plan.approach) * 1.1) * 0.45
+    return out
+  }
+  // Back out along the approach, turning nose first over the first moments.
+  const u = Math.min(1, (t - plan.approach - plan.pause) / plan.depart)
+  plan.arrival.sample(plan.approach * (1 - u), out)
+  const turn = Math.min(1, u / 0.15)
+  out.yaw += Math.PI * turn * turn * (3 - 2 * turn)
+  out.vx = -out.vx; out.vz = -out.vz
+  return out
 }
 
 export function createOpalVisit(o: OpalVisitOptions): System {
   let stage: Stage = 'waiting'
   let settled = 0, prepared = 0, t = 0
   let craft: Craft | null = null
-  let plan: EncounterPlan | null = null
+  let plan: OpalVisitPlan | null = null
   const sample = emptySample()
-  const observer = { x: 0, y: 0, z: 0 }
+  const origin = new THREE.Vector3()
+  const bent = { x: 0, y: 0, z: 0 }
+  const R = defaultPlanetRadius()
   const view = new THREE.Vector3()
+  const show = () => {
+    // The observer frame is bent onto the world's curve about the arrival site, then placed there.
+    bendPoint(R, sample.x, sample.y, sample.z, bent)
+    craft!.object.position.set(origin.x + bent.x, origin.y + bent.y, origin.z + bent.z)
+  }
 
   const remove = () => {
     if (craft) {
@@ -103,12 +143,14 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       const p = player.getWorldPosition(new THREE.Vector3())
       o.game.camera.getWorldDirection(view)
       const hover = visitHover(p, view, (x, z) => o.terrain.heightAt(x, z), o.choice.shape.visitScale / 2)
-      plan = planOpalVisit(o.choice, hover)
+      // The flight is planned around the player's feet, as the studies plan around their observer.
+      origin.set(p.x, p.y - EYE, p.z)
+      plan = planOpalVisit(o.choice, { x: hover.x - origin.x, y: hover.y - origin.y, z: hover.z - origin.z, yaw: hover.yaw })
       craft = built
       craft.object.name = 'ufo-studies-visit'
       // Not here yet: the shaders build behind a discarded hull, far out on the approach.
-      plan.arrival.sample(0, sample)
-      craft.object.position.set(sample.x, sample.y, sample.z)
+      sampleOpalVisit(plan, 0, sample)
+      show()
       craft.setPresence(0, 1, 0)
       o.game.scene.add(craft.object)
       stage = 'preparing'
@@ -133,15 +175,13 @@ export function createOpalVisit(o: OpalVisitOptions): System {
         return
       }
       t += dt
-      const player = o.player()
-      if (player) { const p = player.getWorldPosition(view); observer.x = p.x; observer.y = p.y; observer.z = p.z }
-      sampleEncounter(plan, t, { observer }, sample)
-      craft.object.position.set(sample.x, sample.y, sample.z)
+      sampleOpalVisit(plan, t, sample)
+      show()
       craft.object.rotation.set(sample.pitch, sample.yaw, sample.roll, 'YXZ')
       craft.object.scale.setScalar(sample.scale)
       craft.setPresence(sample.presence, sample.dissolve, sample.glow)
       craft.update(dt)
-      if (encounterAt(plan, t).phase === 'gone') remove()
+      if (t >= plan.total) remove()
     },
     dispose: remove,
   }

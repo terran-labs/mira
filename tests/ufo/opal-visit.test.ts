@@ -7,14 +7,13 @@
  */
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
-import { encounterAt } from '../../src/world/ufo/encounter/machine'
 import { generateCraft, styleMaterials, CRAFT_TRIANGLE_BUDGET, OPAL_STYLE_IDS } from '../../src/world/ufo/craft'
 import type { Craft } from '../../src/world/ufo/craft'
 import {
   OPAL_FINISHES, OPAL_SHAPES, readUfoVisit, takeUfoVisit, ufoVisitValue,
 } from '../../src/world/ufo/motion/opalVisitSwitch'
 import {
-  VISIT_HOVER_DISTANCE, VISIT_PREPARE_S, VISIT_SETTLE_S, createOpalVisit, planOpalVisit, visitHover,
+  VISIT_HOVER_DISTANCE, VISIT_PREPARE_S, VISIT_SETTLE_S, createOpalVisit, planOpalVisit, sampleOpalVisit, visitHover,
 } from '../../src/world/ufo/motion/opalVisit'
 import { ACTIVE_CRAFT_CHOICE_IDS } from '../../src/world/ufo/motion/craftChoices'
 import { readChoice } from '../../src/world/ufo/motion/controls'
@@ -165,9 +164,16 @@ describe('the flyby', () => {
     expect(Math.hypot(hover.x - 10, hover.z - 20)).toBeCloseTo(VISIT_HOVER_DISTANCE, 5)
     expect(hover.z).toBeLessThan(20)
     expect(hover.y).toBeGreaterThan(7 + 21)
-    const plan = planOpalVisit(choice, hover)
-    expect(plan.spans.map(s => s.phase)).toEqual(expect.arrayContaining(['arrive', 'idle', 'depart']))
-    expect(encounterAt(plan, plan.end + 1).phase).toBe('gone')
+    // Planned around the observer: it comes in from out of sight, stops at the pause point, and
+    // leaves the way it came, ending out of sight again.
+    const local = { x: hover.x - 10, y: hover.y - 1, z: hover.z - 20, yaw: hover.yaw }
+    const plan = planOpalVisit(choice, local)
+    const at = (t: number) => { const p = sampleOpalVisit(plan, t); return { d: Math.hypot(p.x, p.z), x: p.x, z: p.z } }
+    expect(at(0).d).toBeGreaterThan(VISIT_HOVER_DISTANCE * 4)
+    expect(at(plan.approach).d).toBeCloseTo(VISIT_HOVER_DISTANCE, 0)
+    expect(at(plan.approach + plan.pause / 2).d).toBeCloseTo(VISIT_HOVER_DISTANCE, 0)
+    expect(at(plan.total).d).toBeGreaterThan(VISIT_HOVER_DISTANCE * 4)
+    expect(plan.depart).toBeGreaterThan(plan.approach)
   })
 })
 
