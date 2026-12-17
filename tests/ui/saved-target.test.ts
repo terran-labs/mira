@@ -18,13 +18,21 @@ it('restores the recipe slot and Custom cache after a saved flight and rejects l
   const g: any = Object.assign(Object.create(Galaxy.prototype), {
     options: { worlds: [parent, custom] }, maps: new Map([['custom:retained:1024', cache]]), queue: [], worker: null,
     painting: false, active: true, chosen: -1, layers: ['old'], closeKey: 'custom:retained:1024', present: new PresentClock(0),
+    // Relief heights (planetRelief.ts) as the constructor leaves them, with the slot's old height layer up.
+    reliefLayers: ['old'], reliefCloseIndex: 0, reliefRefused: new Set(),
   })
   const release = g.savedWorldTarget('alpine', 99, { 'world.seaKind': 1 }, 'saved-id')
   expect(parent.seed).toBe(99)
+  // The slot's heights belong to the world flown from: they are dropped with its colour.
+  expect(g.reliefLayers[0]).toBe('')
+  expect(g.reliefCloseIndex).toBe(-1)
   const worker = workers[0], obsolete = worker.jobs[0]
   expect(obsolete.overrides).toEqual({ 'world.seaKind': 1 })
   release(); release()
   expect(parent).toEqual(original); expect(custom).toEqual(customBefore)
+  // Back home, the saved world's heights are not taken for the recipe's: the layer waits for its own.
+  expect(g.reliefLayers[0]).toBe('')
+  expect(g.reliefCloseIndex).toBe(-1)
   expect(g.maps.get('custom:retained:1024')).toBe(cache)
   worker.onmessage({ data: { ...obsolete, data: new Uint8ClampedArray(4) } })
   expect(g.maps.has(obsolete.key)).toBe(false)
