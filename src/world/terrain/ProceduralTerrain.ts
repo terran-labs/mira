@@ -123,10 +123,13 @@ export function configureWorldWater(size: number, seed: number): void {
 }
 
 /** Whether the 262K-cell inland waterLevelMap (#631) is read by active froxel fog on a wet world. */
+/**
+ * Whether the level map and water field are built for this world: always, unless its flows are lava. The
+ * field is where every water's surface is (water/localSurface.ts, #563), which canopies, tyre marks and
+ * every other see-through thing split across water need at every graphics level, not only the froxel fog.
+ */
 export function waterLevelMapWanted(flowsAreLava: boolean): boolean {
-  if (flowsAreLava) return false
-  return Number(params.get('post.froxelSlices')?.value ?? 0) > 0
-    && Number(params.get('post.froxelFog')?.value ?? 1) > 0
+  return !flowsAreLava
 }
 
 export class ProceduralTerrain implements Terrain {
