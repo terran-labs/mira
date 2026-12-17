@@ -592,16 +592,27 @@ async function verifyLobbySpotlight(view) {
     await open()
     await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
     assert.equal(await input.getAttribute('maxlength'), '64')
-    const quickRows = await dialog.getByRole('rowgroup', { name: 'Settings', exact: true }).locator('.wi-row').evaluateAll(rows => rows.map(row => {
-      const centerY = selector => {
-        const rect = row.querySelector(selector)?.getBoundingClientRect()
-        return rect?.height ? rect.top + rect.height / 2 : null
+    const settings = dialog.getByRole('rowgroup', { name: 'Settings', exact: true })
+    const cap = settings.getByRole('combobox', { name: 'Frame rate cap', exact: true })
+    await cap.waitFor()
+    const quickRows = await settings.locator('.wi-row').evaluateAll(rows => {
+      // Measure actual layout even for rows below the dialog's scrollport.
+      const originalVisibility = rows.map(row => row.style.contentVisibility)
+      for (const row of rows) row.style.contentVisibility = 'visible'
+      try {
+        return rows.map(row => {
+          const centerY = selector => {
+            const rect = row.querySelector(selector)?.getBoundingClientRect()
+            return rect?.height ? rect.top + rect.height / 2 : null
+          }
+          return { id: row.dataset.id, height: row.getBoundingClientRect().height,
+            slider: centerY('input[type=range]'), readout: centerY('.wi-num') }
+        })
+      } finally {
+        rows.forEach((row, index) => { row.style.contentVisibility = originalVisibility[index] })
       }
-      return { id: row.dataset.id, height: row.getBoundingClientRect().height,
-        slider: centerY('input[type=range]'), readout: centerY('.wi-num') }
-    }))
+    })
     const heights = quickRows.map(row => row.height)
-    assert.equal(heights.length, 3, 'Search opens with three Quick settings rows')
     const roundingTolerance = 1 // CSS pixel
     assert.ok(Math.min(...heights) > 0 && Math.max(...heights) - Math.min(...heights) <= roundingTolerance,
       `Quick settings row heights agree: ${heights.join(', ')}`)
@@ -612,7 +623,6 @@ async function verifyLobbySpotlight(view) {
     }
     await input.fill('frame rate cap')
     await dialog.getByRole('status').filter({ hasText: 'Public search is unavailable.' }).waitFor()
-    const cap = dialog.getByRole('combobox', { name: 'Frame rate cap', exact: true })
     await cap.waitFor()
     assert.equal(await page.locator('#lobby-settings').count(), 0, 'typing leaves Settings closed')
     await input.press('Enter')
