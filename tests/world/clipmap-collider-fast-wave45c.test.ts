@@ -12,7 +12,7 @@ import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMicro'
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
-import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, forestPass } from '../../src/world/terrain/forest'
+import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -245,7 +245,8 @@ function referenceForestPass(data: TerrainData): Float32Array {
         } else {
           if (y > treeLine) continue
           if (y < 22 && roll < desertPalmRoll && fbm(x * 0.012, z * 0.012, maskSeed, 2) > 0.05 && nearSea(s, x, z, 60)) species = SPECIES.palm
-          else if (pick < desertCactusPick) species = SPECIES.cactus
+          // #763: the plains keep the cactus chance by habitat (forest.ts desertCactusShare).
+          else if (pick < desertCactusPick && pick < desertCactusPick * desertCactusShare(data, x, z, half, invCell)) species = SPECIES.cactus
           else continue
         }
       } else {
