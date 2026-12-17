@@ -42,7 +42,8 @@ import {
   selectSpaceBaseArchetype,
   type BaseArchetypeId,
 } from '../../src/world/architecture'
-import { applyPlanet } from '../../src/world/planets'
+import { applyPlanet, PLANETS } from '../../src/world/planets'
+import { settingsForRecipe } from '../../src/world/planetMap'
 import {
   SPAWN_BLEND_RADIUS,
   defaultPasses,
@@ -290,6 +291,13 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     // Distinct archetype helper sanity
     expect(selectSpaceBaseArchetype(8, 0, 101)).not.toBe(selectSpaceBaseArchetype(8, 1, 101))
     applyPlanet('volcanic', 1)
+  })
+
+  it('keeps the Alpine seed 42 stations after adding companion greenhouses', () => {
+    const recipe = PLANETS.find(planet => planet.id === 'alpine')!
+    const terrain = generateTerrain(42, { ...settingsForRecipe(recipe), spaceBases: 1, arrivalCourt: 1 })
+    const designs = (terrain.spaceBases ?? []).map(base => base.archetype)
+    expect(designs).toEqual(expect.arrayContaining(['spiral-skydeck', 'mire-spire-atrium']))
   })
 
   it('mounts SpaceBaseSystem cleanly with <= 4 draws/station, boot precompile, WATER_RENDER_ORDER & zero DynamicDrawUsage', () => {
