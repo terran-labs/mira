@@ -1,3 +1,5 @@
+import { copyLabVisitSwitches } from '../visitURL'
+
 export const STUDY_VIEWS = ['turn', 'landing', 'wheel', 'under'] as const
 export type StudyView = typeof STUDY_VIEWS[number]
 
@@ -22,12 +24,10 @@ export function shareStudyURL(query: URLSearchParams, view: StudyView, page: URL
     if (value !== null) settings.set(key, value)
   }
   const link = new URL(studyLink(settings, 'design', view), page)
-  if (query.get('portal') === '1') {
-    link.pathname = '/'
-    link.searchParams.delete('section')
-    link.searchParams.set('forge', 'space-bases')
-  }
-  return link
+  // The legacy forge selector strips exhibit-specific keys such as pose.
+  // Direct Lab links keep their own path, including frozen creation directories.
+  if (query.get('portal') === '1') link.pathname = '/forge'
+  return copyLabVisitSwitches(page, link)
 }
 
 /** The Forge portal forwards the ordinary scene keys. Recover only our two keys on initial entry. */

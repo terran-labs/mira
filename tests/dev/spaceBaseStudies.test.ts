@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { standaloneForgeURL } from '../../src/dev/theLab/standaloneRoute'
 import { applyStudyEntry, shareStudyURL, STUDY_VIEWS, studyLink, studyView } from '../../src/dev/theLab/spaceBaseStudies/links'
 import { studyPose } from '../../src/dev/theLab/spaceBaseStudies/poses'
 import { paletteForLook, type RampSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
@@ -26,11 +27,28 @@ describe('Space Base Design Studies', () => {
     expect(initial.get('study')).toBe('design')
     expect(initial.has('pose')).toBe(false)
     const share = shareStudyURL(initial, 'landing', new URL('https://example.test/lab.html'))
-    expect(share.pathname).toBe('/')
-    expect(share.searchParams.get('forge')).toBe('space-bases')
+    expect(share.pathname).toBe('/forge')
+    expect(share.searchParams.get('section')).toBe('space bases')
+    expect(share.searchParams.has('forge')).toBe(false)
     expect(share.searchParams.get('pose')).toBe('landing')
     expect(share.searchParams.has('portal')).toBe(false)
     expect(share.searchParams.has('room')).toBe(false)
+  })
+
+  it('opens the same camera in standalone Forge without sharing private visit settings', () => {
+    const page = new URL('https://example.test/v/26.12.1601/lab.html?portal=1&webgl=1&gfx=2&token=secret#private')
+    const scene = new URLSearchParams('portal=1&archetype=geodesic-overpass&seed=42&room=private&invite=private&world=private')
+    for (const view of STUDY_VIEWS) {
+      const opened = standaloneForgeURL(shareStudyURL(scene, view, page))
+      expect(opened.pathname).toBe('/forge')
+      expect(opened.hash).toBe('')
+      expect(Object.fromEntries(opened.searchParams)).toEqual({
+        section: 'space bases', study: 'design', pose: view, mode: 'preview',
+        archetype: 'geodesic-overpass', seed: '42', v: '26.12.1601', webgl: '1', gfx: '2',
+      })
+    }
+    scene.delete('portal')
+    expect(shareStudyURL(scene, 'under', page).pathname).toBe(page.pathname)
   })
 
   it('recovers portal study keys only from matching entry routes and respects explicit return links', () => {
