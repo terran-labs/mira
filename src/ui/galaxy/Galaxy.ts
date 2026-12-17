@@ -255,6 +255,25 @@ export function lobbyBannerFit(frame: Readonly<Vec>, places: readonly OrbitPlace
 }
 
 /**
+ * The Sun's applied screen height (y, px) on an automatic portrait card while its view still eases
+ * (#747). The card fit reserves the name's ink for the tilt the view settles on (`inkGoal` over the
+ * Sun); a steeper tilt on the way stands the name higher (`inkLive`). The Sun, and the name with it,
+ * is lowered just enough that the ink is no higher than the settled fit leaves it (the top inset, or
+ * the settled ink top where even that is cut), never past `bottom`. It only ever lowers, asks nothing
+ * once the tilt has landed, and so ends exactly on the fit's goal.
+ */
+export function lobbyInkSunFloor(sun: number, goalSun: number, top: number, bottom: number, inkLive: number, inkGoal: number): number {
+  const inkTop = Math.min(top, goalSun - inkGoal)
+  return Math.max(sun, Math.min(bottom, inkTop + inkLive))
+}
+
+/** lobbyMarkInkAbove for the name as stepMark places it: its frame (mode, screen, system) and total rise. */
+function markInkAbove(f: { mode: number; screen: { x: number; y: number; unit: number }; system: number }, rise: number,
+  view: ReturnType<typeof poseView>, width: number, height: number, scale: number): number {
+  return lobbyMarkInkAbove(raisePlacement(placeWordmark(f.mode, view, f.screen, f.system), rise), view, width, height, scale)
+}
+
+/**
  * The wordmark's ink along its top (#747): the outline points of the active path that reach the
  * tallest letter's top line, in wordmark units. With the Mira path that is the star's upper half,
  * its tip at the box's top edge, and the letters' top line 12.2% of the height below it.
@@ -3934,6 +3953,25 @@ export class Galaxy {
       ...this.framing.map((v, i) => Math.abs(v - frameGoal[i]))) : 0
     const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
+    // On the automatic portrait card the fit reserves the name's ink at the tilt the view settles on.
+    // While the selection's ease is still steeper the name, drawn at the live tilt (its rig follows the
+    // ease exactly), stands higher over the Sun: lower the Sun and the name together, as far as the
+    // settled fit allows and never into the card (lobbyInkSunFloor). The goal, the compression and the
+    // search's inputs are untouched; the view lands on its goal (#747).
+    // Only during the selection's own framing ease: settled, the live tilt is the reserved one. The
+    // framing itself is stored and eases on from wherever this leaves it, so ending the ease is continuous.
+    const markFrame = this.markFrame
+    if (this.returnTo?.framing && cardMark !== undefined && fitPortraitCard && appliedTop !== undefined && !behindVeil &&
+      markFrame && markFrame.mode > 0) {
+      const live = markInkAbove(markFrame, markFrame.correction + this.overviewMarkRise, view, this.hostWidth, this.hostHeight, this.framing[2])
+      if (live > cardMark) {
+        const depth = Math.max(0.001, -dot(view.eye, view.forward))
+        const rise = dot(view.eye, view.up) / (depth * view.tan) * Math.min(this.hostWidth, this.hostHeight) / 2
+        const sunAt = (f: Readonly<Vec>) => this.hostHeight * (1 - f[1]) + rise * f[2]
+        const sun = sunAt(this.framing), floor = lobbyInkSunFloor(sun, sunAt(frameGoal), fitTop, appliedTop - 6, live, cardMark)
+        if (floor > sun) this.framing = [this.framing[0], this.framing[1] - (floor - sun) / this.hostHeight, this.framing[2]]
+      }
+    }
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
     this.detailsPanShown = mix(this.detailsPanShown, detailsPanGoal, frameEase)
     // The banner fit's inputs as this frame used them (fitAt), for the heading choice to model per view.
@@ -4465,10 +4503,11 @@ export class Galaxy {
     const f = this.markFrame, pose = this.selectionPose
     if (!f || f.mode <= 0 || !pose || this.selectionManual || this.selectedBiome === undefined) return undefined
     if (import.meta.env.DEV && this.markStudyActive) return undefined
+    // Captured now, so a search spread over frames scores every tilt with the same name and screen.
     const rise = f.correction + this.overviewMarkRise, yaw = this.yaw, width = this.hostWidth, height = this.hostHeight
     return pitch => {
       const view = poseView({ yaw, pitch, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
-      return lobbyMarkInkAbove(raisePlacement(placeWordmark(f.mode, view, f.screen, f.system), rise), view, width, height, scale)
+      return markInkAbove(f, rise, view, width, height, scale)
     }
   }
   private overviewMarkRise = 0
