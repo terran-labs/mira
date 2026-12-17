@@ -437,7 +437,11 @@ export class Trees implements System {
   private lastProj0 = NaN
   private needleMaterial?: THREE.MeshStandardNodeMaterial
   private canopyWarmMeshes?: [THREE.InstancedMesh, THREE.InstancedMesh]
-  private canopyView?: { box: THREE.Box3; nearby: CanopyPatch[] }
+  private canopyView?: {
+    box: THREE.Box3
+    nearby: CanopyPatch[]
+    patches: WeakMap<THREE.InstancedMesh, CanopyPatch>
+  }
   private lastCanopyDetail = -1
   private lastCanopyShadow = -1
   private lastCanopyMobile = false
@@ -596,12 +600,12 @@ export class Trees implements System {
         if (!far.boundingBox) far.computeBoundingBox()
         canopyBounds = near.boundingBox!.clone().union(far.boundingBox!)
         instanceBounds = new THREE.Box3()
-        mesh.userData.canopy = {
+        const canopyView = this.canopyView ??= { box: new THREE.Box3(), nearby: [], patches: new WeakMap() }
+        canopyView.patches.set(mesh, {
           mesh, near, far, extraTriangles: list.length * (near.index!.count - far.index!.count) / 3, distance2: 0,
-        } satisfies CanopyPatch
+        })
         // The camera cull below includes horizon curvature in the world-space box.
         mesh.frustumCulled = false
-        this.canopyView ??= { box: new THREE.Box3(), nearby: [] }
       }
       // A springy species on chains (issue 710): its instances are bent by key from the slots.
       const chained = !!this.springs && plantChainContact.value > 0 && (species === SPECIES.bush || species === SPECIES.cactus)
@@ -905,7 +909,7 @@ export class Trees implements System {
           continue
         }
       }
-      const canopy = p.userData.canopy as CanopyPatch | undefined
+      const canopy = canopyView?.patches.get(p)
       if (canopy && canopyView) {
         const box = canopyView.box.copy(p.boundingBox!)
         box.min.x += ox; box.max.x += ox
