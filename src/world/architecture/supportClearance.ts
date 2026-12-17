@@ -48,6 +48,7 @@ function overlapsDisk(points: readonly Point[], x: number, z: number, radius: nu
 /** Support checks use the same faces as the road mesh, including its slope, camber and corner cuts. */
 export class SupportClearance {
   private readonly faces: Face[] = []
+  private readonly supports: Array<{ x: number; z: number; radius: number; bottom: number; top: number }> = []
   owner = -1
 
   addFace(a: Point, b: Point, c: Point, depth = 0, road = false): void {
@@ -57,6 +58,16 @@ export class SupportClearance {
       min: [Math.min(a[0], b[0], c[0]), Math.min(a[1], b[1], c[1]), Math.min(a[2], b[2], c[2])],
       max: [Math.max(a[0], b[0], c[0]), Math.max(a[1], b[1], c[1]), Math.max(a[2], b[2], c[2])],
     })
+  }
+
+  reserve(x: number, z: number, radius: number, bottom: number, top: number): boolean {
+    if (!this.isClear(x, z, radius, bottom, top)) return false
+    for (const other of this.supports) {
+      if (bottom >= other.top || top <= other.bottom) continue
+      if (Math.hypot(x - other.x, z - other.z) < radius + other.radius) return false
+    }
+    this.supports.push({ x, z, radius, bottom, top })
+    return true
   }
 
   isClear(x: number, z: number, radius: number, bottom: number, top: number): boolean {
