@@ -695,8 +695,8 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   // the RGBA above. Base and span from the generated heights.
   let lo = Infinity, hi = -Infinity
   for (let i = 0; i < H.length; i++) { const v = H[i]; if (v < lo) lo = v; if (v > hi) hi = v }
-  const base = dry ? (Number.isFinite(lo) ? lo : 0) : seaLevel
-  const rawSpan = hi - base
+  const heightBase = dry ? (Number.isFinite(lo) ? lo : 0) : seaLevel
+  const rawSpan = hi - heightBase
   const spanM = Number.isFinite(rawSpan) && rawSpan > 0 ? rawSpan : 1
   const rw = Math.max(1, width >> 1), rh = Math.max(1, height >> 1)
   const rdata = new Uint8Array(rw * rh)
@@ -715,7 +715,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     ogz = ogz < 0 ? 0 : ogz > ovMaxIdx ? ovMaxIdx : ogz
     const oix = ogx | 0, oiz = ogz | 0
     const liquid = bilerp(ov.liquid, ovN, oiz * ovN + oix, ogx - oix, ogz - oiz)
-    return Math.max(0, h - base) * land * (1 - smooth(0.42, 0.58, liquid))
+    return Math.max(0, h - heightBase) * land * (1 - smooth(0.42, 0.58, liquid))
   }
   for (let ry = 0; ry < rh; ry++) {
     const rlat = Math.PI / 2 - ((ry + 0.5) / rh) * Math.PI
@@ -742,5 +742,5 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       rdata[ry * rw + rx] = (clamp01(r / spanM) * 255 + 0.5) | 0
     }
   }
-  return { width, height, data: out, site, relief: { data: rdata, width: rw, height: rh, base, spanM, worldRadiusM: perRadian } }
+  return { width, height, data: out, site, relief: { data: rdata, width: rw, height: rh, base: heightBase, spanM, worldRadiusM: perRadian } }
 }

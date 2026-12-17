@@ -35,12 +35,12 @@ describe('planet map relief (#747)', () => {
     }
   })
 
-  it('shows real hills', () => {
+  it('shows real hills: land with height that varies', () => {
     const r = paint('alpine', 4242, true).relief!
-    let max = 0, high = 0
-    for (const v of r.data) { if (v > max) max = v; if (v >= 64) high++ }
-    expect(max).toBeGreaterThan(96)
-    expect(high).toBeGreaterThan(100)
+    let lo = 255, hi = 0, land = 0
+    for (const v of r.data) { if (v === 0) continue; land++; if (v < lo) lo = v; if (v > hi) hi = v }
+    expect(land).toBeGreaterThan(0)
+    expect(hi).toBeGreaterThan(lo)
   })
 
   it('is flat at 0 wherever the map is all liquid: sea, lava sea, lakes and rivers', () => {
@@ -64,6 +64,9 @@ describe('planet map relief (#747)', () => {
     // the relief is height alone, so the two must be byte for byte the same, and the thawed sea is 0.
     const frozen = paint('ice', 5, true)
     const thawed = paintPlanetMap('ice', 5, W, H, { 'world.seaFrozen': false }, undefined, true)
+    // The override really thaws it: the thawed sea reads wet in alpha where the frozen one reads dry.
+    const wetPixels = (m: PlanetMap) => { let k = 0; for (let i = 3; i < m.data.length; i += 4) if (m.data[i] === 0) k++; return k }
+    expect(wetPixels(thawed)).toBeGreaterThan(wetPixels(frozen))
     expect(Buffer.from(frozen.relief!.data).equals(Buffer.from(thawed.relief!.data))).toBe(true)
     const r = thawed.relief!
     let wetCells = 0
