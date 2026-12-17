@@ -4,7 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import { DRIFT_TRIAL_TUNES, DriftTrialState, setDriftTrial } from '../../src/vehicles/chassis/DriftTrial'
 import { harness } from './harness'
@@ -20,15 +20,15 @@ function run(kind: VehicleKind, config: number, trial: boolean, entry: number, d
   v.isLocal = false
   try {
     const b = v.body
-    for (let i = 0; i < 60; i++) { v.input.x = 0; v.input.y = 0; v.input.brakes = false; h.step(v) }
-    for (let i = 0; i < 1200; i++) {
+    for (let i = 0; i < Math.round(1 / FIXED_DT); i++) { v.input.x = 0; v.input.y = 0; v.input.brakes = false; h.step(v) }
+    for (let i = 0; i < Math.round(25 / FIXED_DT); i++) {
       const l = b.linvel()
       if (Math.hypot(l.x, l.z) >= entry) break
       v.input.x = 0; v.input.y = 1; v.input.brakes = false; h.step(v)
     }
     let minGrounded = Infinity
-    for (let i = 0; i < seconds * 60; i++) {
-      const c = drive(i / 60)
+    for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+      const c = drive(i * FIXED_DT)
       v.input.x = c.x; v.input.y = c.y; v.input.brakes = c.brakes
       h.step(v)
       const a = v as unknown as { wheelsGrounded?: number; getWheelEffects?: () => readonly { grounded: boolean }[] }
