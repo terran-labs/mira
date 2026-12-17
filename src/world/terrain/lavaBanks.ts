@@ -23,6 +23,7 @@ import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, tex
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
+import { CONTACT_BELOW_REACH, CONTACT_LATERAL, CONTACT_UNDER, lavaContactLocal } from './lavaContact'
 
 type N = any // TSL node; the published types do not compose across calls
 
@@ -122,9 +123,19 @@ export interface BankStrip { points: readonly { x: number; y: number; z: number 
 export interface BankDisc { x: number; z: number; radius: number; surface: number }
 export interface BankSources { strips: readonly BankStrip[]; discs: readonly BankDisc[]; worldSize: number }
 
-/** What `bankAt` found: metres to the lava's edge (0 inside it), the unit direction to it and its surface there. */
-export interface BankHit { distance: number; dirX: number; dirZ: number; surface: number }
+/**
+ * What `bankAt` found: metres to the lava's edge (0 inside it), the unit direction to it and its
+ * surface there. Those four are unchanged by #685.
+ *
+ * #685, optional to read: inside lava, the level of the body that is seen there (`insideSurface`):
+ * the containing body with the highest surface, as lavaSurfaceAt chooses, whatever order the sources
+ * come in. `inside` is metres from that body's mapped edge (0 outside every body). The trial contact
+ * (lavaContact.ts) takes its level from it; the mapped edge is never the wet line.
+ */
+export interface BankHit { distance: number; dirX: number; dirZ: number; surface: number; inside?: number; insideSurface?: number }
 const NO_HIT = 1e9
+/** The #685 trial as the fields were last written (LavaBankField.update rewrites them when it changes). */
+let contactLocalOn = false
 
 /**
  * The nearest lava edge to (x, z) within `reach` metres. Returns false when there is none, and
@@ -132,8 +143,13 @@ const NO_HIT = 1e9
  */
 export function bankAt(sources: BankSources, x: number, z: number, reach: number, out: BankHit): boolean {
   out.distance = NO_HIT; out.dirX = 0; out.dirZ = 0; out.surface = 0
+  out.inside = 0; out.insideSurface = 0
   const size = sources.worldSize, halfSize = size * 0.5, invSize = size > 0 ? 1 / size : 0
   let best = reach
+  // The visible containing body (#685): highest surface, then deepest, so the same body whatever the
+  // order. Every prune below keeps a containing body (its span is at least its own radius or half
+  // width), so none is missed.
+  let inside = 0, insideSurface = -Infinity
   const discs = sources.discs
   for (let di = 0; di < discs.length; di++) {
     const disc = discs[di]
@@ -147,6 +163,10 @@ export function bankAt(sources: BankSources, x: number, z: number, reach: number
     const c2 = dx * dx + dz * dz
     if (c2 >= span * span) continue
     const centre = Math.sqrt(c2), d = centre > disc.radius ? centre - disc.radius : 0
+    if (centre < disc.radius) {
+      const depth = disc.radius - centre
+      if (disc.surface > insideSurface || (disc.surface === insideSurface && depth > inside)) { inside = depth; insideSurface = disc.surface }
+    }
     if (d >= best) continue
     best = d
     const inv = centre > 1e-6 ? 1 / centre : 0
@@ -181,12 +201,17 @@ export function bankAt(sources: BankSources, x: number, z: number, reach: number
       const c2 = px * px + pz * pz
       if (c2 >= span * span) continue
       const centre = Math.sqrt(c2), d = centre > halfW ? centre - halfW : 0
+      if (centre < halfW) {
+        const depth = halfW - centre, level = a.y + (c.y - a.y) * t
+        if (level > insideSurface || (level === insideSurface && depth > inside)) { inside = depth; insideSurface = level }
+      }
       if (d >= best) continue
       best = d
       const inv = centre > 1e-6 ? 1 / centre : 0
       out.distance = d; out.dirX = px * inv; out.dirZ = pz * inv; out.surface = a.y + (c.y - a.y) * t
     }
   }
+  if (inside > 0) { out.inside = inside; out.insideSurface = insideSurface }
   return out.distance < NO_HIT
 }
 
@@ -445,7 +470,8 @@ class BankWindow {
           }
           continue
         }
-        const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(hit.surface)
+        // The level: with the #685 trial on, the visible body's inside lava (not whichever came first).
+        const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(contactLocalOn && hit.inside! > 0 ? hit.insideSurface! : hit.surface)
         if (d[o] !== h0 || d[o + 1] !== h1 || d[o + 2] !== h2 || d[o + 3] !== h3) {
           d[o] = h0; d[o + 1] = h1; d[o + 2] = h2; d[o + 3] = h3
           changed = true
@@ -517,6 +543,8 @@ const groundA = new THREE.Vector4(), groundB = new THREE.Vector4()
 export function setBankLight(r: number, g: number, b: number): void { published.light.set(r, g, b) }
 export function bankLightNow(): Readonly<THREE.Vector3> { return published.light }
 
+/** 1 while the #685 local contact trial is on (lavaContact.ts). */
+const contactOn: N = live(0, () => (lavaContactLocal.value === true ? 1 : 0))
 /** 1 while a world with lava rivers, pools or a lake is drawn and lava.bankStyle is on. */
 export const bankOn: N = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate((frame: { renderer?: { backend?: unknown } }) => {
   if (activeBankUpload && frame?.renderer) activeBankUpload(frame.renderer)
@@ -626,17 +654,22 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
  * light to add (the lava's glow on facing slopes and the fissures in the sintered contact).
  * With `bankOn` at 0 it returns what it was given and reads nothing.
  */
-export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N): { colour: N; roughness: N; light: N } {
-  // Share one guarded bankSample + away/above calculation across both scorch/sinter colour and emissive light.
+export function bankGround(
+  p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N,
+  /** #685 trial: how much glossier the ground is at (height over the local level, weight); 0 when not given. */
+  contactGloss?: (h: N, weight: N) => N,
+): { colour: N; roughness: N; light: N; contact: N } {
+  // Share one guarded bankSample + away/height calculation across both scorch/sinter colour and emissive light.
   // Sentinel x = -1 marks pixels with bankOn off, beyond BANK_FAR_RANGE, or outside the active look's maxBankReach.
+  // w is the height over the lava's level, signed (#685); every use below the contact clamps it at 0.
   const bankHit = Fn(() => {
     const out = vec4(-1, 0, 0, 0).toVar()
     If(bankOn.greaterThan(0.5).and(cameraDistance.lessThan(BANK_FAR_RANGE)), () => {
       const s = bankSample(p.xz, cameraDistance).toVar()
       If(s.x.lessThan(maxBankReach), () => {
-        const above = max(p.y.sub(s.w), 0).toVar()
-        const away = vec2(s.x, above.mul(0.6)).length()
-        out.assign(vec4(away, s.y, s.z, above))
+        const h = p.y.sub(s.w).toVar()
+        const away = vec2(s.x, max(h, 0).mul(0.6)).length()
+        out.assign(vec4(away, s.y, s.z, h))
       })
     })
     return out
@@ -649,6 +682,24 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     })
     return fade
   })().toVar()
+  // The #685 trial contact: (height over the local lava's level, weight, extra gloss), all 0 with the
+  // trial off. Mirrors lavaContact.ts contactWeight: gone CONTACT_LATERAL past the mapped edge, and
+  // below the level within CONTACT_UNDER under the lava or CONTACT_BELOW_REACH beside it.
+  const contact = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    If(contactOn.greaterThan(0.5).and(bankHit.x.greaterThanEqual(0)).and(bankHit.x.lessThan(CONTACT_LATERAL)), () => {
+      const away = bankHit.x, h = bankHit.w
+      const weight = invHermite(away, 0, 1 / CONTACT_LATERAL).mul(bankFade).toVar()
+      If(h.lessThan(0), () => {
+        const reach = mix(float(CONTACT_UNDER), float(CONTACT_BELOW_REACH), hermite(away, 0, 1))
+        weight.mulAssign(invHermite(h.negate().div(reach), 0, 1))
+      })
+      out.assign(vec3(h, weight, contactGloss ? contactGloss(h, weight) : float(0)))
+    })
+    return out
+  })().toVar()
+  // The trial's gloss goes on before the scorch, as the sea's does in the terrain's own roughness.
+  const roughIn: N = contactGloss ? float(roughness).sub(contact.z) : roughness
   // (scorch share, sinter share, ash share, pitted) and the light, each a variable of the fragment stage.
   const shares = Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -689,15 +740,15 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
   const scorchSurface = (Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
-      return bankScorchF16({ colour: vec3(colour), roughness: float(roughness), shares })
+      return bankScorchF16({ colour: vec3(colour), roughness: float(roughIn), shares })
     }
-    const out = vec4(vec3(colour), float(roughness)).toVar()
+    const out = vec4(vec3(colour), float(roughIn)).toVar()
     If(shares.x.add(shares.y).greaterThan(0.001), () => {
       const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
       const ashen = mix(basalt, vec3(0.05, 0.044, 0.041), shares.z)
       const crust = vec3(...BANK_CRUST_RGB).mul(shares.w.mul(0.5).add(0.55))
       out.xyz.assign(mix(mix(vec3(colour), ashen, shares.x), crust, shares.y))
-      out.w.assign(mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y))
+      out.w.assign(mix(mix(float(roughIn), float(0.82), shares.x), float(0.55), shares.y))
     })
     return out
   })() as N).toVar()
@@ -708,13 +759,13 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     const out = vec3(0).toVar()
     If(bankHit.x.greaterThanEqual(0), () => {
       const away = bankHit.x
-      const above = bankHit.w
+      const above = max(bankHit.w, 0)
       const fade = bankFade
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
       const t: N = away.mul(groundLookB.y).toVar()
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
         if (useF16) {
-          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit, tIn: t, strength: groundLookB.x, fade }))
+          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit: vec4(bankHit.xyz, above), tIn: t, strength: groundLookB.x, fade }))
         } else {
           const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
           const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
@@ -750,6 +801,7 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     colour: scorched,
     roughness: scorchSurface.w,
     light,
+    contact,
   }
 }
 
@@ -792,6 +844,8 @@ export class LavaBankField {
   /** Returns the texels written this call (0 on most frames). */
   update(cameraX: number, cameraZ: number, dim: number): number {
     const on = this.active && bankStyleNow() > 0
+    const local = lavaContactLocal.value === true
+    if (local !== contactLocalOn) { contactLocalOn = local; this.near.clear(); this.far.clear() }
     published.on = on ? 1 : 0
     if (!on) {
       if (bankMap.value === this.texture) bankMap.value = blank

@@ -2630,6 +2630,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })()
+  // The #685 trial (lavaContact.ts): the same glow by height over the nearest lava's own level, with
+  // that contact's weight, beside the sea's. The larger of the two, never their sum; the cracks noise
+  // is read once. With the trial off the weight is 0 and this is shoreGlow exactly.
+  const shoreGlowWithContact = (contact: GroundNode) => Fn(() => {
+    const out = float(0).toVar()
+    const h = aboveSea.toVar()
+    const hl = contact.x.toVar(), wl = contact.y.toVar()
+    const local = wl.greaterThan(0.001).and(hl.lessThan(3.0)).toVar()
+    If(glow.greaterThan(0.001).and(h.lessThan(3.0).or(local)), () => {
+      const cracks = float(0).toVar()
+      If(h.lessThan(1.2).or(local.and(hl.lessThan(1.2))), () => {
+        cracks.assign(hermite(mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
+      })
+      const profile = (x: GroundNode) => {
+        const shoreS = invHermite(x, -1.5, 1 / 4.5).toVar()
+        return shoreS.mul(shoreS).mul(0.55).add(invHermite(x, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
+      }
+      const sea = select(h.lessThan(3.0), profile(h), float(0))
+      const near = select(local, profile(hl).mul(wl), float(0))
+      out.assign(max(sea, near).mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95)))
+    })
+    return out
+  })()
 
   // Skip crater lava-lake distance sqrt and facing dot on all water, ice, and dry worlds (glow == 0),
   // and pre-reject volcanic pixels outside the 2.6 * radius glow reach by squared distance.
@@ -2693,9 +2716,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
-  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith): GroundNode => {
+  // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
+  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
-    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
+    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? shoreGlowWithContact(contact) : shoreGlow).add(lakeGlow)).mul(glow))
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
     if (withKalraith) {
       // Glowing crimson-magenta magma fissures strictly inside Kalraith's obsidian glass provinces (#690).
@@ -3078,16 +3102,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // added to the emissive. Called after every build of those two from the ground up.
   let banks = false
   const applyBank = () => {
-    const em = buildBaseEmissive()
     if (!banks) {
-      material.emissiveNode = em
+      material.emissiveNode = buildBaseEmissive()
       wrapPrePassOutputs()
       return
     }
-    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time)
+    // The #685 trial's shore gloss: the sea's (buildRoughness shoreGloss) by height over the local
+    // level instead, only where it is glossier than the sea's already is, and only where that applies.
+    const contactGloss = biomeLava && rich
+      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
+      : undefined
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
-    material.emissiveNode = em.add(bank.light)
+    material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     wrapPrePassOutputs()
   }
   const surfaceKey = () =>
