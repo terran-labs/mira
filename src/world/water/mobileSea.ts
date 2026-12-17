@@ -151,7 +151,7 @@ export interface MobileSeaHelpers {
   riverSkirt: number
 }
 
-export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers): WaterSurface {
+export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
@@ -225,7 +225,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   ;(material as unknown as { setupEnvironment: () => null }).setupEnvironment = () => null
   // Distinct node-builder cache key per mode prevents Ocean bindings from aliasing onto Inland water,
   // while identical WGSL/GLSL between 'sea' and 'river' hits Three's native GPURenderPipeline cache.
-  material.customProgramCacheKey = () => `water:${mode}:mobile`
+  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}`
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
 
@@ -428,7 +428,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
-  const lakeLook = alpineLakeLook()
+  const lakeLook = alpineAscentLake ? alpineLakeLook : null
+  const extinction = lakeLook ? negInvClarity1.mul(lakeLook.extinction) : negInvClarity1
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
@@ -698,7 +699,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
-      const bodyWithGravel = lakeLook.gravel(aboveCol, p.xz, depth, path, viewDir, dist, foam)
+      const bodyWithGravel = lakeLook ? lakeLook.gravel(aboveCol, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
       let sunSpec: N
@@ -733,11 +734,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         sunSpec = sp
       }
 
-        const rgb = diffuse.add(envSpec.mul(fresnel)).add(sunSpec.mul(lakeLook.glint))
+        const glint = lakeLook ? sunSpec.mul(lakeLook.glint) : sunSpec
+        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint)
         const foamOp = foam.mul(0.9).toVar()
         const bedDist = sightPath(depth, grazingHere)
-        const opticalGrazing = lakeLook.grazing(grazingHere, upNormal, viewDir)
-        const waterOp = callWaterOpacity(float(0), foamOp, bedDist, negInvClarity1.mul(lakeLook.extinction), opticalGrazing)
+        const opticalGrazing = lakeLook ? lakeLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
+        const waterOp = callWaterOpacity(float(0), foamOp, bedDist, extinction, opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface)
         out.assign(vec4(rgb, alpha))
       })

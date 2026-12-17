@@ -737,13 +737,13 @@ fn waterRoughnessF16(
 }
 `)
 
-export function createWaterSurface(mode: WaterMode): WaterSurface {
+export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt: RIVER_SKIRT,
-    })
+    }, alpineAscentLake)
   }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
@@ -1453,9 +1453,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // sight line, the deep colour once the line has crossed about a clarity's worth.
   // The same shallow-to-deep palette applies wherever this water flows or collects.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
-  const lakeLook = alpineLakeLook()
+  const lakeLook = alpineAscentLake ? alpineLakeLook : null
   const toEye = toCam.mul(invDist)
-  const opticalGrazing = lakeLook.grazing(grazingHere, upNormal, toEye)
+  const opticalGrazing = lakeLook ? lakeLook.grazing(grazingHere, upNormal, toEye) : grazingHere
   // The water's own colour by the length of water along the sight line (#731), not the depth below.
   const path = sightPath(depth, grazingHere).toVar()
   const grade = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
@@ -1609,7 +1609,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
-  const extinction = negInvClarity1.mul(lakeLook.extinction)
+  const extinction = lakeLook ? negInvClarity1.mul(lakeLook.extinction) : negInvClarity1
   const foamOpacity = foam.mul(0.9)
   const surfaceOpacity = Fn(() => {
     // Plain blending reads along the straight screen ray. Its bed estimate uses the local
@@ -1635,7 +1635,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     }
     return mix(lifted, color(FOAM), foam.mul(0.9))
   })() as N
-  const above = lakeLook.gravel(aboveBody, p.xz, depth, path, toEye, dist, foam)
+  const above = lakeLook ? lakeLook.gravel(aboveBody, p.xz, depth, path, toEye, dist, foam) : aboveBody
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
@@ -1673,7 +1673,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${lakeLook ? ':alpine-lake' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -1809,7 +1809,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   })()
   // The sun's (or the night key's) glint and crest light are drawn as emission but are reflected
   // light: deep in a cave the water cannot see the sky they come from (#715). 1 outside a cave.
-  material.emissiveNode = select(faceDirection.greaterThan(0), sunPathGlow.mul(lakeLook.glint).add(crestLight).mul(caveSkyAccess(positionWorld)), below)
+  const glint = lakeLook ? sunPathGlow.mul(lakeLook.glint) : sunPathGlow
+  material.emissiveNode = select(faceDirection.greaterThan(0), glint.add(crestLight).mul(caveSkyAccess(positionWorld)), below)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
@@ -1876,7 +1877,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   })
   const absorbExtra = Fn(([distance]: [N]) => {
     const out = vec3(1).toVar()
-    If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(distance.mul(lakeLook.extinction)))) })
+    const opticalDistance = lakeLook ? distance.mul(lakeLook.extinction) : distance
+    If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(opticalDistance))) })
     return out
   })
   refractThrough(material, { x: sx, z: sz }, depth, {
