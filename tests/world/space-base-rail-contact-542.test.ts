@@ -109,7 +109,8 @@ const brushScenes: BrushScene[] = [
   {
     label: 'overpass bend', edgeX: HALF_WIDTH, side: 1,
     plan: fixture({
-      kind: 'overpass', halfWidth: HALF_WIDTH, thickness: 0.6, guardRails: true,
+      kind: 'overpass', halfWidth: HALF_WIDTH, thickness: RAMP.thickness,
+      underClearance: ROAD_Y - RAMP.thickness, guardRails: true,
       points: [[-2, ROAD_Y, -48], [0, ROAD_Y, -14], [0, ROAD_Y, 14], [-2, ROAD_Y, 48]],
     }),
   },
