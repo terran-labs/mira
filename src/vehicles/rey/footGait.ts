@@ -87,7 +87,8 @@ export class ReyFootGait {
     if (foot.planted) foot.sole.point.copy(this.terrain.point)
   }
 
-  update(dt: number, speed: number, root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
+  update(dt: number, speed: number, root: Vector3, rotation: Quaternion, probe: ReyTerrainProbe | undefined,
+    forwardSpeed: number, lateralSpeed: number): void {
     this.forward.set(0, 0, -1).applyQuaternion(rotation).setY(0).normalize()
     this.displacement.subVectors(root, this.previous).setY(0)
     const translation = this.displacement.length()
@@ -98,7 +99,11 @@ export class ReyFootGait {
     this.previousForward.copy(this.forward)
     if (reseat) {
       this.reset()
-      this.direction.copy(this.forward)
+      // On the first frame there is no displacement history. A strafe must
+      // land ahead of lateral motion, or the first planted leg gets left behind.
+      this.direction.set(lateralSpeed, 0, -forwardSpeed).applyQuaternion(rotation).setY(0)
+      if (this.direction.lengthSq() > 1e-6) this.direction.normalize()
+      else this.direction.copy(this.forward)
     } else if (translation > 0.001) {
       this.direction.copy(this.displacement).multiplyScalar(1 / translation)
     }

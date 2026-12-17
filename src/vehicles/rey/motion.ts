@@ -100,7 +100,7 @@ export class ReyMotion {
     this.inverseRoot.copy(this.rootRotation).invert()
     if (p.reset) this.gait.reset()
     if (onFoot) {
-      this.gait.update(dt, p.speed, this.rootPosition, this.rootRotation, p.terrain)
+      this.gait.update(dt, p.speed, this.rootPosition, this.rootRotation, p.terrain, p.forwardSpeed, p.lateralSpeed)
       this.groundWeight = 1
     } else {
       this.gait.reset()

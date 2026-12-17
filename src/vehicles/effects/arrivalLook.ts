@@ -788,6 +788,8 @@ export class ArrivalLook {
       // vertices at the same instant as the head and the cloth instead of
       // showing the skeleton's bind pose under a posed head.
       if (mesh instanceof T.SkinnedMesh) {
+        // Refresh the attached bind inverse after the arrival hold moved the root.
+        mesh.updateMatrixWorld(true)
         const snapshot = mesh.geometry.clone()
         const position = snapshot.getAttribute('position')
         const point = new T.Vector3()
