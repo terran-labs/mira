@@ -85,34 +85,43 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   background: linear-gradient(105deg, rgb(255 225 183 / .095), rgb(228 232 255 / .04));
 }
 #lobby-spotlight .spotlight-setting {
-  --spotlight-track: clamp(32px, calc(100vw - 316px), 100px);
+  --spotlight-track: 100px;
+  --spotlight-value: var(--wi-num, 50px);
+  --spotlight-gap: 6px;
+  --spotlight-inset: 6px;
+  --spotlight-mute: 44px;
   display: block; margin: 0; padding: 2px 10px; overflow: visible;
   min-width: 0; width: auto; pointer-events: auto;
 }
 /* Keep the slider, value and reset slot aligned across the borrowed rows. */
 #lobby-spotlight .spotlight-setting > .wi-row:is(.spotlight-field, [data-id="audio.master"], [data-id="audio.music"]) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--spotlight-track) var(--wi-num, 50px);
+  grid-template-columns: minmax(0, 1fr) var(--spotlight-track) var(--spotlight-value);
   align-items: center;
-  gap: 6px;
+  gap: var(--spotlight-gap);
   min-height: var(--wi-row, 44px);
   margin: 0;
   padding-block: 0;
-  padding-inline: 6px var(--reset-slot, 24px);
+  padding-inline: var(--spotlight-inset) var(--reset-slot, 24px);
 }
 /* Reserve a dedicated hit area for the mute before the shared slider and value columns. */
 #lobby-spotlight .spotlight-setting > .wi-row.has-mute[data-id="audio.master"] {
-  grid-template-columns: minmax(0, 1fr) 44px var(--spotlight-track) var(--wi-num, 50px);
+  grid-template-columns: minmax(0, 1fr) var(--spotlight-mute) var(--spotlight-track) var(--spotlight-value);
 }
 #lobby-spotlight .spotlight-setting > .wi-row.has-mute > .wi-row-mute {
   box-sizing: border-box;
-  width: 44px;
-  height: 44px;
+  width: var(--spotlight-mute);
+  height: var(--spotlight-mute);
 }
 #lobby-spotlight .spotlight-setting > .wi-row:is([data-id="audio.master"], [data-id="audio.music"]) > input[type=range] {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
+}
+#lobby-spotlight .spotlight-setting > .wi-row:is([data-id="audio.master"], [data-id="audio.music"]) > .wi-num-edit {
+  box-sizing: border-box;
+  min-height: 0;
+  height: var(--wi-row, 44px);
 }
 #lobby-spotlight .spotlight-setting > .wi-row:is(.spotlight-field, [data-id="audio.master"], [data-id="audio.music"]) > .wi-label {
   white-space: normal;
@@ -120,6 +129,22 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   overflow-wrap: anywhere;
   line-height: 1.25;
   padding-block: 0;
+}
+@media (max-width: 420px) {
+  #lobby-spotlight .spotlight-setting:has(> .wi-row:is(.spotlight-field, [data-id="audio.master"], [data-id="audio.music"])) {
+    container-type: inline-size;
+    margin-inline: -4px;
+    padding-inline: 2px;
+    --spotlight-gap: 2px;
+    --spotlight-inset: 2px;
+    --spotlight-value: 42px;
+    /* Size both tracks against the row with the mute. The label can wrap when space is short. */
+    --spotlight-track: clamp(44px, 100cqi - 7.4em - var(--spotlight-inset) - var(--reset-slot, 24px)
+      - var(--spotlight-mute) - var(--spotlight-value) - 3 * var(--spotlight-gap), 100px);
+  }
+  #lobby-spotlight .spotlight-setting > .wi-row:is([data-id="audio.master"], [data-id="audio.music"]) > .wi-num {
+    padding-inline: 1px;
+  }
 }
 #lobby-spotlight .spotlight-field > :is(select, input) {
   grid-column: 2 / -1; justify-self: end; box-sizing: border-box;
