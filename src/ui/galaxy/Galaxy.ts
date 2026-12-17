@@ -1312,7 +1312,11 @@ export function lobbyOrbitTransform(places: readonly OrbitPlace[], view: ReturnT
   const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
   const sunSlope = -dot(view.eye, view.up) / sunDepth, sunSlopeX = -dot(view.eye, view.right) / sunDepth
   let horizontal = 1
-  if (squeezeWidth !== undefined) {
+  // The squeeze fits the orbits round the Sun. With the Sun beside or behind the camera (flying to a
+  // world, or its close view) its clamped depth would make the slope, the Sun's screen x and the
+  // squeeze meaningless and throw every planet thousands of screens sideways: no squeeze there.
+  const sunAhead = -dot(view.eye, view.forward), eyeReach = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
+  if (squeezeWidth !== undefined && sunAhead > 0.2 * eyeReach) {
     const half = Math.min(hostWidth, hostHeight) / 2
     const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
     const scale = framing[2]
@@ -2991,6 +2995,8 @@ export class Galaxy {
   /** The view's turn and tilt under the finger: see SWING. this.yaw and this.pitch are what is shown. */
   private swingYaw: SwingAxis = { aim: 0.6, aimSpeed: 0, view: 0.6, viewSpeed: 0 }
   /** The squeeze width the last frame drew with (lobbyOrbitTransform), for the selected view's heading choice. */
+  /** How much of the width squeeze is drawn: 1 over the system, 0 flying to or looking at a world. */
+  private squeezeShare = 1
   private drawnSqueezeWidth: number | undefined = undefined
   /** The display orbit clock at the last swing, so the selected view turns by its signed change. */
   private followClock: number | null = null
@@ -4175,9 +4181,17 @@ export class Galaxy {
     this.stepFollowSearch({ lag: framingLag, framing: frameGoal, compression: compressionGoal, banner: bannerFit }, elapsed)
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
     // The short landscape sky column, or a portrait screen's width (lobby.portraitSqueeze).
-    const squeezeWidth = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
+    // The squeeze belongs to views of the system round the Sun, the lobby and a world's card among them. A flight
+    // to a world and its close view look at that world instead: the squeeze eases out as the flight leaves and
+    // back in as a return arrives, so nothing jumps.
+    const towardWorld = this.chosen >= 0 || this.flight !== undefined
+    const squeezeGoal = towardWorld ? 0 : 1
+    this.squeezeShare = Math.abs(this.squeezeShare - squeezeGoal) < 0.001 ? squeezeGoal : mix(this.squeezeShare, squeezeGoal, perFrame(0.18, elapsed))
+    const squeezeWanted = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
+    const squeezeWidth = this.squeezeShare > 0 ? squeezeWanted : undefined
     this.drawnSqueezeWidth = squeezeWidth
-    const orbitTransform = lobbyOrbitTransform(places, view, this.hostWidth, this.hostHeight, this.framing, squeezeWidth)
+    let orbitTransform = lobbyOrbitTransform(places, view, this.hostWidth, this.hostHeight, this.framing, squeezeWidth)
+    if (squeezeWidth !== undefined && this.squeezeShare < 1) orbitTransform = { ...orbitTransform, horizontal: 1 - (1 - orbitTransform.horizontal) * this.squeezeShare }
     const horizontalCompression = orbitTransform.horizontal, orbitAxisX = orbitTransform.axisX, orbitAxis = orbitTransform.axis
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
