@@ -178,8 +178,8 @@ export function plants(uniforms: Climate, needles?: T.DataTexture) {
           float crownTop = smoothstep(.49,.99,crownProfile.y);
           float sprayTip = smoothstep(.12,.94,tex.x);
           float exposure = mix(.20,1.0,max(skyAccess,crownTop * .8)) * mix(.61,1.0,sprayTip);
-          float patch = noise2(world.xz * .66 + world.y * vec2(.41,-.29));
-          exposure *= mix(.59,1.12,smoothstep(.18,.82,patch));
+          float needleVariation = noise2(world.xz * .66 + world.y * vec2(.41,-.29));
+          exposure *= mix(.59,1.12,smoothstep(.18,.82,needleVariation));
           float through = pow(max(0.0,dot(normalize(world-eye),sunDir)),3.0);
           direct = max(0.0,dot(canopyNormal,sunDir)) * exposure + through * .20 * sprayTip;
           ambient = mix(.22,.63,skyAccess) * mix(.70,1.0,crownTop);
