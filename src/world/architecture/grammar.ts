@@ -481,6 +481,14 @@ export interface AvenueSpec {
   readonly halfWidth: number
 }
 
+/** Transform from base-local XZ to the terrain's row-major grid, in metres from its first sample. */
+export interface AvenueTerrainGrid {
+  readonly baseX: number
+  readonly baseZ: number
+  readonly yaw: number
+  readonly cell: number
+}
+
 export type ArchPrimitive =
   | PlinthSkirtSpec
   | DeckSpec
@@ -505,6 +513,8 @@ export interface SpaceBasePlan {
   readonly seed: number
   readonly palette: ArchPalette
   readonly primitives: readonly ArchPrimitive[]
+  /** Grid used to split avenue paving along the rendered terrain and collider triangles. */
+  readonly avenueTerrainGrid?: AvenueTerrainGrid
   /** Approximate outer footprint radius (m) used for world placement clearance and plinth grading. */
   readonly footprintRadius: number
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */
