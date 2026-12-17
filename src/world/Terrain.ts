@@ -129,6 +129,8 @@ export interface Terrain {
   viewHeightAt?(x: number, z: number, y: number): number
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
+  /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */
+  waterPropertiesAt?(x: number, z: number, out?: import('./water/waterProperties').WaterBodyProperties): import('./water/waterProperties').WaterBodyProperties | null
   /** Base grid spacing for exact visual segment/triangle intersection samples. */
   readonly renderCellSize?: number
   /** Unit ground normal at a world position. */
