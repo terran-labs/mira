@@ -15,6 +15,7 @@
  */
 import { PLANETS, planetById, planetName, type PlanetRecipe } from './planets'
 import { generateTerrain, type TerrainData } from './terrain/generate'
+import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './terrain/glacialFields'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
 import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
@@ -75,6 +76,10 @@ const FOAM = 0xf2fbff
 
 type RGB = [number, number, number]
 const rgb = (hex: number): RGB => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]
+const GLACIAL_ICE = {
+  depth: rgb(0x78aebf), upper: rgb(0xb8d3d7), pearl: rgb(0xe6e2e7),
+  aqua: rgb(0x91c7c3), violet: rgb(0xb2a9cf),
+}
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const smooth = (a: number, b: number, v: number) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 /** Mix `out` toward `c` by `t`, in place. */
@@ -211,8 +216,10 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const isAlpine = settings.look === 2
   const isArchipelago = settings.look === 3
   const isBadlands = settings.look === LOOK_BADLANDS
+  const glacial = recipe.id === 'ice' && settings.look === LOOK_GLACIAL ? glacialFieldPhases(seed) : null
   const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
   const pal = paletteFor(settings.look)
+  const groundPal = glacial ? paletteFor(7) : pal
   const lavaSea = recipe.values['world.seaKind'] === 0
   // A frozen sea is ice from space too: floes and blue cracks, and dry to the lobby's glints.
   const frozen = !lavaSea && recipe.values['world.seaFrozen'] === true
@@ -240,8 +247,8 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const shareCut = 0.5 + (0.5 - share) * 0.42
 
   const C = {
-    gd: rgb(pal.groundDark), gl: rgb(pal.groundLight), rd: rgb(pal.rockDark), rl: rgb(pal.rockLight),
-    ba: rgb(pal.darkRockA), bb: rgb(pal.darkRockB), shore: rgb(pal.shore), road: rgb(pal.roadLine),
+    gd: rgb(groundPal.groundDark), gl: rgb(groundPal.groundLight), rd: rgb(groundPal.rockDark), rl: rgb(groundPal.rockLight),
+    ba: rgb(groundPal.darkRockA), bb: rgb(groundPal.darkRockB), shore: rgb(pal.shore), road: rgb(pal.roadLine),
     snow: rgb(pal.snow), tree: rgb(TREE), crust: rgb(LAVA_CRUST), hot: rgb(LAVA_HOT), white: rgb(LAVA_WHITE),
     deep: rgb(pal.seaDeep), shallow: rgb(pal.seaShallow), foam: rgb(FOAM),
     floe: rgb(SEA_ICE.floe), old: rgb(SEA_ICE.old), crack: rgb(SEA_ICE.crack),
@@ -339,7 +346,8 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   }
   const rock: RGB = [0, 0, 0], land: RGB = [0, 0, 0], keepWet: RGB = [0, 0, 0]
   const cratered = settings.craters > 0
-  const craterScale = settings.craters / 0.7
+  // Glacial uses Moon's crater density for exposed orbital detail without changing height.
+  const craterScale = glacial ? 1 : settings.craters / 0.7
   const seedI = seed | 0
   const banded = settings.look === 1 || settings.look === 6 || settings.look === 9
   // Craters too small for the tile's grid, on the sphere itself: a bowl lit from the map's
@@ -378,6 +386,37 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       }
     }
     return shade
+  }
+  const iceColor: RGB = [0, 0, 0]
+  const shadeGlacialGround = (wx: number, wz: number, nx: number, ny: number, nz: number, light: number) => {
+    if (!glacial) return
+    const iceCover = sampleGlacialField(wx, wz, size, glacial)
+    if (iceCover < 1) {
+      const lunarLight = light * craterShade(nx, ny, nz)
+      col[0] *= lunarLight; col[1] *= lunarLight; col[2] *= lunarLight
+    }
+    if (iceCover === 0) return
+    // Flow bands pick out deep blue ice, lighter compacted ice, and opal on raised edges.
+    // Use body-space detail so striations converge at the poles and never break at longitude ±180.
+    const bend = soft(nx, ny, nz, 7, 11.7)
+    const band = 0.5 + 0.5 * Math.sin((nz * 1.6 + ny * 0.58) * 44 + bend * 12)
+    const face = smooth(0.15, 0.83, band)
+    const edge = smooth(0.78, 0.99, band) * smooth(0.37, 0.66, bend)
+    const violet = smooth(0.37, 0.63, bend)
+    const opal = (1 - face) * 0.45
+    iceColor[0] = GLACIAL_ICE.depth[0]; iceColor[1] = GLACIAL_ICE.depth[1]; iceColor[2] = GLACIAL_ICE.depth[2]
+    mixInto(iceColor, GLACIAL_ICE.upper, 0.35 + face * 0.65)
+    mixInto(iceColor, GLACIAL_ICE.aqua, opal * (1 - violet))
+    mixInto(iceColor, GLACIAL_ICE.violet, opal * violet)
+    mixInto(iceColor, GLACIAL_ICE.pearl, edge * 0.85)
+    const iceLight = 0.76 + light * 0.22
+    iceColor[0] *= iceLight; iceColor[1] *= iceLight; iceColor[2] *= iceLight
+    mixInto(col, iceColor, iceCover)
+  }
+  const shadeGlacialCap = (nx: number, ny: number, nz: number) => {
+    // Outside the tile's playable projection, continue the cover on a polar tangent plane.
+    // The coordinates coalesce at the pole independently of longitude.
+    shadeGlacialGround(nz * size * 0.45, nx * size * 0.45, nx, ny, nz, 1)
   }
   // Dry ground at world (x, z), height h, into col. Returns how much a lake or river covers it.
   const groundAt = (h: number, gi: number, fx: number, fz: number, ogi: number, ofx: number, ofz: number, nx: number, ny: number, nz: number): number => {
@@ -444,7 +483,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     // broaden snow-capped mountain chains so Alpine reads unmistakably snowy from orbit next to Archipelago (#545).
     const alpineBroaden = isAlpine && settings.snowLine < 1
     const effectiveSnowLine = alpineBroaden ? snowLine * 0.62 : snowLine
-    if (h + v2 * 40 > effectiveSnowLine) {
+    if (!glacial && h + v2 * 40 > effectiveSnowLine) {
       const snowAmt = smooth(effectiveSnowLine, effectiveSnowLine + (alpineBroaden ? 36 : 50), h + v2 * 40) * smooth(alpineBroaden ? 0.62 : 0.5, 0.2, slope)
       mixInto(col, C.snow, alpineBroaden ? clamp01(snowAmt * 1.15) : snowAmt)
     }
@@ -452,8 +491,14 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     const road = bilerp(data.roadDist, n, gi, fx, fz)
     if (road < 9) mixInto(col, C.road, smooth(9, 4, road) * 0.07)
     // Relief from the height map's own normals, a little stronger than before, so terraces read as steps.
-    const lit = (0.4 + 0.85 * (shade - 0.6) / 0.6) * (cratered ? craterShade(nx, ny, nz) : 1)
-    col[0] *= lit; col[1] *= lit; col[2] *= lit
+    const relief = 0.4 + 0.85 * (shade - 0.6) / 0.6
+    if (glacial) {
+      const iz = (gi / n) | 0, ix = gi - iz * n
+      shadeGlacialGround(-half + (ix + fx) * cell, -half + (iz + fz) * cell, nx, ny, nz, relief)
+    } else {
+      const lit = relief * (cratered ? craterShade(nx, ny, nz) : 1)
+      col[0] *= lit; col[1] *= lit; col[2] *= lit
+    }
     // Lake, rivers and pools over the ground, with soft round shores.
     const wet = bilerp(ov.liquid, ovN, ogi, ofx, ofz)
     if (wet > 0.42) {
@@ -492,12 +537,18 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   }
   // The same world's ground where the tile does not reach: noise of its land share.
   const beyond = (nx: number, ny: number, nz: number): number => {
-    if (dry) { farGround(nx, ny, nz); if (cratered) { const k = craterShade(nx, ny, nz); col[0] *= k; col[1] *= k; col[2] *= k } return 0 }
+    if (dry) {
+      farGround(nx, ny, nz)
+      if (glacial) shadeGlacialCap(nx, ny, nz)
+      else if (cratered) { const k = craterShade(nx, ny, nz); col[0] *= k; col[1] *= k; col[2] *= k }
+      return 0
+    }
     const v = valueNoise(N, nx * 3.1 + 7.3, ny * 3.1, nz * 3.1) * 0.6 + valueNoise(N, nx * 9 + 1.7, ny * 9, nz * 9) * 0.3
       + valueNoise(N, nx * 27 + 4.1, ny * 27, nz * 27) * 0.1
     const coast = v - shareCut
     if (coast < 0) { liquid(lavaSea, smooth(-0.08, 0, coast), nx, ny, nz); return seaWet }
     farGround(nx, ny, nz)
+    if (glacial) shadeGlacialCap(nx, ny, nz)
     // On Alpine, paint crisp snow-capped mountain ranges across outer landmasses too (#545).
     if (isAlpine && coast > 0.03) {
       const ridge = 1 - Math.abs(valueNoise(N, nx * 12 + 21.4, ny * 12, nz * 12) * 2 - 1)
@@ -570,6 +621,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
           const blend = smooth(0.95, 0.6, Math.sqrt(rSq) * invVRad)
           keep[0] = col[0]; keep[1] = col[1]; keep[2] = col[2]
           farGround(nx, ny, nz)
+          if (glacial) shadeGlacialGround(wx, wz, nx, ny, nz, 1)
           col[0] = keep[0] + (col[0] - keep[0]) * blend
           col[1] = keep[1] + (col[1] - keep[1]) * blend
           col[2] = keep[2] + (col[2] - keep[2]) * blend
@@ -592,7 +644,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
             const capEdge = valueNoise(N, nx * 8 + 13.1, ny * 8, nz * 8)
             pAmt = smooth(0.62, 0.84, absLat + (capEdge - 0.5) * 0.14) * 0.96
           }
-          mixInto(col, C.snow, pAmt)
+          if (!glacial) mixInto(col, C.snow, pAmt)
           wet *= 1 - pAmt
         }
       }
