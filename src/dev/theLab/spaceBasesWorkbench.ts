@@ -49,6 +49,7 @@ import {
 } from '../../world/architecture/meshBuilder'
 import { waitForLabRelease } from './lifetime'
 import { createSpaceBasesLighting } from './spaceBasesLighting'
+import { applyStudyEntry, studyLink, studyView, type StudyView } from './spaceBaseStudies/links'
 import {
   SPACE_BASE_DESIGNS,
   SPACE_BASE_LIGHTING,
@@ -98,6 +99,16 @@ export async function mountSpaceBases(
   signal: AbortSignal,
   _portal = false,
 ): Promise<void> {
+  applyStudyEntry(q, document.referrer, location.origin)
+  const studying = q.get('study') === 'design'
+  if (studying) {
+    if (!q.has('archetype')) q.set('archetype', 'geodesic-overpass')
+    q.set('mode', 'preview')
+  }
+  let selectedView = studyView(q.get('pose')) ?? (studying ? 'turn' : undefined)
+  const studyPose = selectedView ? (await import('./spaceBaseStudies/poses')).studyPose : undefined
+  const mountStudies = studying ? (await import('./spaceBaseStudies')).mountStudies : undefined
+  if (signal.aborted) return
   const state: SpaceBaseWorkbenchState = parseSpaceBasesState(q)
 
   panel.innerHTML = `
@@ -134,6 +145,7 @@ export async function mountSpaceBases(
       <span class="flight-help" id="sb-help"></span>
     </article>
     <aside class="bench sb-bench" aria-label="Space Base controls">
+      <a class="follow-up" id="sb-studies-link" data-specimen href="${studyLink(q, 'design', selectedView)}">Explore Design Studies →</a>
       <fieldset>
         <legend>Base Design</legend>
         <div class="sb-design-pills" id="sb-design-pills" role="group" aria-label="Space Base designs"></div>
@@ -162,6 +174,16 @@ export async function mountSpaceBases(
   const landscape = panel.querySelector<HTMLElement>('.landscape')!
   const status = document.querySelector<HTMLElement>('#state')!
   status.textContent = 'Preparing Space Base workbench…'
+  const studiesLink = find<HTMLAnchorElement>('sb-studies-link')
+  const study = mountStudies?.(panel, landscape, selectedView ?? 'turn', signal, {
+    select(view: StudyView) {
+      selectedView = view
+      frameOrbitCamera()
+      syncUrl()
+    },
+    reset: () => frameOrbitCamera(),
+  })
+  study?.updateLinks(q)
 
   const designPills = find<HTMLElement>('sb-design-pills')
   const vehicleBox = find<HTMLElement>('sb-vehicles')
@@ -238,6 +260,10 @@ export async function mountSpaceBases(
     q.set('mode', state.mode)
     q.set('lod', String(state.lod))
     q.set('lighting', state.lighting)
+    if (selectedView) q.set('pose', selectedView)
+    else q.delete('pose')
+    studiesLink.href = studyLink(q, 'design', selectedView)
+    study?.updateLinks(q)
     history.replaceState(null, '', '?' + q)
   }
 
@@ -453,6 +479,9 @@ export async function mountSpaceBases(
 
   function frameOrbitCamera(): void {
     if (!currentBase) return
+    const pose = selectedView && studyPose?.(currentBase.plan, selectedView)
+    camera.fov = pose && camera.aspect < 1.3 ? 56 : 48
+    camera.updateProjectionMatrix()
     const points = currentBase.framePoints
     const radius = site.core.footprintRadius
     const core = coreDetail ? points.filter(point => Math.hypot(point.x, point.z) <= radius) : points
@@ -462,6 +491,18 @@ export async function mountSpaceBases(
     orbit.target.copy(frame.target)
     camera.position.copy(frame.eye)
     orbit.maxDistance = Math.max(350, frame.distance * 1.8)
+    orbit.maxPolarAngle = Math.PI * 0.49
+    if (pose) {
+      // Finish any previous orbit gesture before applying the repeatable pin.
+      orbit.enableDamping = false
+      orbit.update()
+      orbit.enableDamping = true
+      const model = currentBase.root.matrix
+      camera.position.set(...pose.eye).applyMatrix4(model)
+      orbit.target.set(...pose.target).applyMatrix4(model)
+      camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 0.8)
+      orbit.maxPolarAngle = Math.PI * 0.62
+    }
     orbit.update()
     updateOrbitNearPlane()
   }
@@ -559,6 +600,12 @@ export async function mountSpaceBases(
     scene.add(activeVehicle.object)
     // Settle visual transform immediately.
     activeVehicle.update(0, 1)
+    const studyStart = state.mode === 'drive' && selectedView && studyPose?.(currentBase.plan, selectedView)
+    if (studyStart) {
+      const start = new T.Vector3(...studyStart.start).applyMatrix4(currentBase.root.matrix)
+      start.y = Math.max(start.y, heightAt(start.x, start.z)) + opt.spawnHeight + (effectiveConfig !== 0 ? 0.35 : 0)
+      placeVehicleFacing(start, studyStart.heading)
+    }
     lighting.invalidateShadows()
     if (state.mode === 'drive') snapChaseCamera()
   }
@@ -695,12 +742,13 @@ export async function mountSpaceBases(
 
     applyBaseLod(state.lod)
     setSiteControls(true)
+    study?.setScene(designById(state.archetype).label, state.seed)
     spawnVehicle(state.vehicle)
     setMode(state.mode)
     status.textContent = ''
   }
 
-  function setMode(mode: SpaceBaseMode): void {
+  function setMode(mode: SpaceBaseMode, startStudyDrive = false): void {
     state.mode = mode
     const driving = mode === 'drive'
     camera.fov = driving ? 57 : 48
@@ -724,7 +772,8 @@ export async function mountSpaceBases(
       ? 'WASD / Arrows drive · R/F throttle · Shift brake · Space mode · U flip · Backspace reset'
       : 'Drag to orbit · Pinch or scroll to zoom'
     if (driving) {
-      snapChaseCamera()
+      if (startStudyDrive) spawnVehicle(state.vehicle)
+      else snapChaseCamera()
       canvas.focus({ preventScroll: true })
     } else {
       frameOrbitCamera()
@@ -737,6 +786,7 @@ export async function mountSpaceBases(
     if (state.archetype === id && state.biome === designById(id).defaultBiome) return
     if (state.archetype !== id) {
       coreDetail = false
+      selectedView = undefined
       detailBtn.setAttribute('aria-pressed', 'false')
     }
     state.archetype = id
@@ -800,8 +850,14 @@ export async function mountSpaceBases(
   }
 
   modePreviewBtn.addEventListener('click', () => setMode('preview'), { signal })
-  modeDriveBtn.addEventListener('click', () => setMode('drive'), { signal })
+  modeDriveBtn.addEventListener('click', () => {
+    if (state.mode !== 'drive') setMode('drive', Boolean(selectedView))
+  }, { signal })
   detailBtn.addEventListener('click', () => {
+    if (!studying && selectedView) {
+      selectedView = undefined
+      syncUrl()
+    }
     coreDetail = !coreDetail
     detailBtn.setAttribute('aria-pressed', String(coreDetail))
     frameOrbitCamera()
@@ -966,12 +1022,31 @@ export async function mountSpaceBases(
   }, { signal })
   requestSite()
 
+  function placeVehicleFacing(at: T.Vector3, yaw: number): void {
+    if (!activeVehicle) return
+    activeVehicle.teleport(at, 0)
+    const orientation = activeVehicle.body.rotation()
+    const forward = new T.Vector3(0, 0, -1).applyQuaternion(
+      new T.Quaternion(orientation.x, orientation.y, orientation.z, orientation.w),
+    )
+    activeVehicle.teleport(at, yaw + site.yaw - Math.atan2(forward.x, forward.z))
+  }
+
   // Scripted review hook, as `window.vehicleLab` is for the vehicle lab: fixed camera poses for
   // matched frames, one placement of the vehicle at a route's start, and its pose for a drive's
   // trace (#542). Driving itself stays on the keyboard. Inert until a script calls it.
   const reviewHook = {
     get ready() { return Boolean(currentBase) },
     plan: () => currentBase?.plan ?? null,
+    cameraPose() {
+      if (!currentBase || state.mode !== 'preview') return null
+      const local = currentBase.root.matrix.clone().invert()
+      return {
+        eye: camera.position.clone().applyMatrix4(local).toArray(),
+        target: orbit.target.clone().applyMatrix4(local).toArray(),
+        fov: camera.fov,
+      }
+    },
     look(p: readonly [number, number, number], t: readonly [number, number, number]): void {
       if (!currentBase) return
       const model = currentBase.root.matrix
@@ -984,10 +1059,7 @@ export async function mountSpaceBases(
       if (!activeVehicle || !currentBase) return
       const at = new T.Vector3(x, y, z).applyMatrix4(currentBase.root.matrix)
       // Each vehicle has its own forward at heading 0; turn it so it faces along yaw (atan2(dx, dz)).
-      activeVehicle.teleport(at, 0)
-      const q = activeVehicle.body.rotation()
-      const f = new T.Vector3(0, 0, -1).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w))
-      activeVehicle.teleport(at, yaw + site.yaw - Math.atan2(f.x, f.z))
+      placeVehicleFacing(at, yaw)
       snapChaseCamera()
     },
     pose() {
