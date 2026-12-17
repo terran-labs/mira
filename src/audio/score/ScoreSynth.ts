@@ -22,6 +22,7 @@
  */
 import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
 import type { SoundscapeProfile } from './soundscapes'
+import { worldThemeFor, type WorldTheme } from './WorldThemes'
 import { IdlePlug, TimedPlug } from '../Engine'
 import { holdGain } from '../holdGain'
 import { kRate } from '../kRate'
@@ -143,6 +144,7 @@ export class ScoreSynth {
   private readonly padOscs: OscillatorNode[][] = []
   private readonly drone: OscillatorNode[] = []
   private readonly droneGain: GainNode
+  private readonly droneVoices: readonly [GainNode, GainNode, GainNode]
   private readonly choirOscs: OscillatorNode[] = []
   private readonly choirGain: GainNode
   private readonly highChoirOscs: OscillatorNode[] = []
@@ -248,6 +250,7 @@ export class ScoreSynth {
   private drums = 0
   private worldBass = 0
   private themedWorld = false
+  private worldTheme: WorldTheme | null = null
   private disposed = false
 
   /**
@@ -328,7 +331,9 @@ export class ScoreSynth {
     const sub = osc('sine', 55), beat = osc('sine', 55), fifth = osc('triangle', 110)
     beat.detune.value = 9
     kRate(beat.detune)
-    sub.connect(gain(0.2, this.droneGain)); beat.connect(gain(0.2, this.droneGain)); fifth.connect(gain(0.1, this.droneGain)); this.drone.push(sub, beat, fifth)
+    this.droneVoices = [gain(0.2, this.droneGain), gain(0.2, this.droneGain), gain(0.1, this.droneGain)]
+    sub.connect(this.droneVoices[0]); beat.connect(this.droneVoices[1]); fifth.connect(this.droneVoices[2])
+    this.drone.push(sub, beat, fifth)
 
     // Choir: saws through three formants, with vibrato, in a men's register.
     this.choirGain = gain(0)
@@ -622,16 +627,24 @@ export class ScoreSynth {
     this.glide(0, this.swell.gain, swell, now, 0.3)
     const lobby = this.lobby = arc.lobby
     const p = this.activeProfile = arc.profile
+    const world = this.worldTheme = themed ? worldThemeFor(p ?? null) : null
+    const road = world?.pulse === 'road'
+    const orbit = world?.pulse === 'orbit'
     const trims = p?.layerTrims
     const pTrim = (layer: Layer) => trim[layer] * (trims?.[layer] ?? 1)
     const warmth = arc.warmth !== undefined ? unit(arc.warmth) : 0.5
     const warmthCutoff = 1.4 - warmth * 0.65
     const warmthQ = Math.max(0.55, 1.35 - warmth * 0.7)
-    this.glide(1, this.padBus.gain, level.pad * 0.9 * pTrim('pad') * (lobby?.pad ?? 1), now)
+    this.glide(1, this.padBus.gain, level.pad * (world ? (road || orbit ? 0.69 : 0.78) : 0.9) * pTrim('pad') * (lobby?.pad ?? 1), now)
     this.glide(2, this.padFilter.frequency, 320 + bright * Math.sqrt(bright) * 4200 * (p?.padCutoffScale ?? 1) * warmthCutoff, now, 0.5, 0.5)
     this.glide(33, this.padFilter.Q, Math.max(0.5, (p?.padQ ?? 2.2) * warmthQ), now, 0.5, 0.01)
     this.glide(3, this.droneGain.gain, level.drone * 0.4 * pTrim('drone') * (lobby?.pad ?? 1) * (p?.droneMix ?? 1), now)
     this.glide(34, this.drone[1].detune, p?.droneDetune ?? 9, now, 0.6, 0.05)
+    // Favor the centered root over the beating pair and upper fifth, leaving room for the motor under travel.
+    const floor = orbit ? 0.55 : (road ? 0.53 : 0.45) - 0.1 * travel
+    this.glide(36, this.droneVoices[0].gain, world ? floor : 0.2, now, 0.65)
+    this.glide(37, this.droneVoices[1].gain, world ? 0.075 : 0.2, now, 0.65)
+    this.glide(38, this.droneVoices[2].gain, world ? 0.055 : 0.1, now, 0.65)
     // The low choir is always near; the release brings it and the high choir fully forward.
     // The men are always near; the women are held back for a release or for high open air, so
     // their entry means something. The mouths open as the music climbs. The oscillator choirs
@@ -670,7 +683,8 @@ export class ScoreSynth {
     const worldShimmer = arc.shimmer !== undefined
       ? unit(arc.shimmer) * (0.45 + 0.35 * arc.tension + 0.35 * level.choir + 0.3 * arc.release)
       : unit(0.15 + 0.5 * arc.tension + 0.35 * level.choir + 0.3 * arc.release) * 0.7 * (p ? p.shimmerGain / 0.35 : 1)
-    this.glide(13, this.shimmerOut.gain, (lobby ? lobby.shimmer : worldShimmer) * pTrim('shimmer'), now, 1.5)
+    const shimmerBalance = world && arc.shimmer === undefined ? (orbit ? 0.52 : 0.76) : 1
+    this.glide(13, this.shimmerOut.gain, (lobby ? lobby.shimmer : worldShimmer) * shimmerBalance * pTrim('shimmer'), now, 1.5)
     this.glide(14, this.stringBus.gain, 0.55 * pTrim('strings') * carried0, now)
     this.glide(15, this.tagBus.gain, 0.5 * pTrim('tags'), now)
     this.glide(16, this.weatherBus.gain, (themed ? 0.24 : 0.5) * pTrim('weather'), now)
@@ -682,7 +696,7 @@ export class ScoreSynth {
     // The themed hook and its answers sound in the still section. Travel supplies a separate
     // rhythm floor without opening the late arc or giving the score the motor's low end.
     const arpTarget = (themed ? Math.max(level.arp * 0.43, 0.24) : level.arp * 0.6) * pTrim('sequencer')
-    const bassTarget = (themed ? Math.min(0.34, Math.max(level.bass * 0.38, travel * 0.4)) : level.bass * 0.5) * pTrim('bass')
+    const bassTarget = (themed ? Math.min(road ? 0.39 : 0.34, Math.max(level.bass * 0.38, travel * (road ? 0.46 : 0.4))) : level.bass * 0.5) * pTrim('bass')
     this.worldBass = bassTarget
     this.organPlug.step(organTarget, now)
     this.haloPlug.step(haloTarget, now)
@@ -707,7 +721,7 @@ export class ScoreSynth {
     this.airPlug.step(airTarget, now)
     this.glide(24, this.leadBus.gain, leadTarget, now, 1)
     this.airLevel.update(this.airBus.gain, airTarget, now, this.air < 1 ? .15 : 2, this.air === 0)
-    this.glide(26, this.pluckBus.gain, (themed ? 0.65 : 0.5) * pTrim('pluck') * (lobby ? lobby.pluck : 1), now)
+    this.glide(26, this.pluckBus.gain, (world ? 0.57 : themed ? 0.65 : 0.5) * pTrim('pluck') * (lobby ? lobby.pluck : 1), now)
     this.glide(27, this.glassBus.gain, 0.5 * trim.pluck * (lobby ? lobby.glass : (p ? p.glassGain : 1)), now, 1)
     this.glide(28, this.brassBus.gain, 0.45 * pTrim('brass') * carried1, now)
     this.glide(29, this.bellBus.gain, 0.6 * pTrim('bells') * (p && !lobby ? p.bellGain / 0.5 : 1) * carried2, now)
@@ -781,7 +795,14 @@ export class ScoreSynth {
     // In the lobby the plucked string, the bell and the beeps only sound when lobbyPluck or a harp profile asks.
     const p = this.activeProfile
     const old = this.lobby ? this.lobby.pluck : 1
-    if (step.pluck && old > 0) this.pluck?.port.postMessage({ t, hz: midiHz(step.pluck.midi), velocity: step.pluck.velocity, sustain: 1.5 + duration * step.pluck.steps })
+    if (step.pluck && old > 0 && this.pluck) {
+      const { midi, velocity, steps } = step.pluck
+      const sustain = 1.5 + duration * steps
+      const tine = this.worldTheme?.tine
+      this.pluck.port.postMessage(tine
+        ? { t, hz: midiHz(midi), velocity, sustain: sustain * tine.ring, tine }
+        : { t, hz: midiHz(midi), velocity, sustain })
+    }
     if (step.glass) this.glass(midiHz(step.glass.midi), t, step.glass.velocity, duration * step.glass.steps)
     if (step.brass) {
       const hz = midiHz(step.brass.midi), hold = duration * step.brass.steps, v = step.brass.velocity
@@ -821,8 +842,11 @@ export class ScoreSynth {
     const drumsAudible = !this.themedWorld || this.drums > 0
     if (step.kick && drumsAudible) {
       this.drumPlug.wake(t + 1.3)
-      this.kick.frequency.setValueAtTime(120, t); this.kick.frequency.exponentialRampToValueAtTime(38, t + 0.14)
-      this.kickVca.gain.setTargetAtTime(0.65 * step.kick, t, 0.003); this.kickVca.gain.setTargetAtTime(0, t + 0.1, 0.11)
+      const orbit = this.worldTheme?.pulse === 'orbit'
+      this.kick.frequency.setValueAtTime(orbit ? 69 : 120, t)
+      this.kick.frequency.exponentialRampToValueAtTime(orbit ? 48 : 38, t + 0.14)
+      this.kickVca.gain.setTargetAtTime(0.65 * step.kick, t, orbit ? 0.012 : 0.003)
+      this.kickVca.gain.setTargetAtTime(0, t + 0.1, orbit ? 0.16 : 0.11)
       // Sidechain: pads, drone and bass dip under the kick and swell back.
       this.pump.gain.setTargetAtTime(1 - 0.4 * this.drums * step.kick, t, 0.008); this.pump.gain.setTargetAtTime(1, t + 0.08, duration * 1.2)
     }

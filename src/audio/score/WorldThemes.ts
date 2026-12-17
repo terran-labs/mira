@@ -3,6 +3,14 @@ import { SOUNDSCAPE_CATALOG, type SoundscapeProfile, type SoundscapeTarget } fro
 /** Sixteenth-note offset, scale degree above the tonic (motif) or current root (bass), and gate. */
 export type ThemeHit = readonly [step: number, degree: number, gate: number]
 
+export interface Tine {
+  /** Second harmonic relative to the fundamental, and residual string noise. */
+  readonly overtone: number
+  readonly texture: number
+  /** Multiplier on the decay time implied by the note's gate. */
+  readonly ring: number
+}
+
 export interface WorldTheme {
   readonly title: string
   readonly restBpm: number
@@ -17,6 +25,8 @@ export interface WorldTheme {
   readonly snare: readonly number[]
   readonly hats: readonly number[]
   readonly weight: number
+  readonly tine: Tine
+  readonly pulse?: 'road' | 'orbit'
 }
 
 const THEMES = {
@@ -30,6 +40,7 @@ const THEMES = {
     ],
     register: 56, bass: [[0, 0, 4], [6, 0, 3], [10, 7, 2], [14, 4, 2]],
     kick: [0, 6, 11], snare: [8], hats: [3, 7, 13], weight: .92,
+    tine: { overtone: .24, texture: .16, ring: .82 },
   },
   desert: {
     title: 'Dunes at Meridian', restBpm: 68, cruiseBpm: 100,
@@ -41,6 +52,7 @@ const THEMES = {
     ],
     register: 62, bass: [[0, 0, 5], [7, 4, 2], [10, 0, 3], [14, 2, 2]],
     kick: [0, 7, 12], snare: [6, 14], hats: [3, 10], weight: .72,
+    tine: { overtone: .17, texture: .14, ring: .86 },
   },
   alpine: {
     // High Pass: D–A–E and the answer at beat six, transposed into the world's mode.
@@ -52,8 +64,9 @@ const THEMES = {
       [[2, 4, 5], [8, 6, 5], [14, 3, 7], [24, 1, 7]],
       [[0, 7, 6], [8, 6, 5], [14, 4, 5], [21, 1, 4], [26, 0, 6]],
     ],
-    register: 60, bass: [[0, 0, 2], [3, 0, 2], [6, 7, 1], [8, 0, 2], [11, 4, 2], [14, 7, 1]],
+    register: 60, bass: [[0, 0, 3], [3, 0, 3], [6, 7, 1], [8, 0, 3], [11, 4, 2], [14, 7, 1]],
     kick: [0, 6, 10], snare: [4, 12], hats: [2, 7, 11, 15], weight: .92,
+    tine: { overtone: .21, texture: .1, ring: .92 }, pulse: 'road',
   },
   archipelago: {
     // Glass Cavern's three-note question, answered in a lilting rhythm instead of a close echo.
@@ -65,7 +78,8 @@ const THEMES = {
       [[0, 4, 5], [7, 2, 5], [14, 1, 5], [20, 0, 10]],
     ],
     register: 65, bass: [[0, 0, 6], [8, 4, 3], [13, 2, 2]],
-    kick: [0, 10], snare: [12], hats: [5, 13], weight: .58,
+    kick: [0, 10], snare: [12], hats: [13], weight: .58,
+    tine: { overtone: .13, texture: .065, ring: 1.04 },
   },
   ice: {
     title: 'The Blue Meridian', restBpm: 58, cruiseBpm: 86,
@@ -77,6 +91,7 @@ const THEMES = {
     ],
     register: 68, bass: [[0, 0, 7], [9, 4, 4], [14, 7, 2]],
     kick: [0, 9], snare: [8], hats: [7, 14], weight: .54,
+    tine: { overtone: .28, texture: .065, ring: 1.16 },
   },
   obsidian: {
     // Glass Cavern: D–A–E, then lower replies tucked behind each of the three notes.
@@ -88,7 +103,8 @@ const THEMES = {
       [[0, 0, 5], [4, 4, 5], [8, 1, 7], [17, 0, 12]],
     ],
     register: 67, bass: [[0, 0, 8], [10, 4, 4], [15, 7, 1]],
-    kick: [0, 10], snare: [8], hats: [5, 13], weight: .48,
+    kick: [0, 10], snare: [8], hats: [13], weight: .48,
+    tine: { overtone: .19, texture: .055, ring: 1.13 },
   },
   badlands: {
     title: 'Red Mesa', restBpm: 70, cruiseBpm: 106,
@@ -100,6 +116,7 @@ const THEMES = {
     ],
     register: 57, bass: [[0, 0, 3], [4, 7, 2], [7, 0, 3], [12, 4, 3]],
     kick: [0, 5, 11], snare: [8, 15], hats: [3, 7, 10, 14], weight: .9,
+    tine: { overtone: .26, texture: .19, ring: .74 },
   },
   moon: {
     // After Orbit: D–A–E roughly 1.4 beats apart. The lower line answers only after the rest.
@@ -110,8 +127,9 @@ const THEMES = {
       [[3, 2, 7], [9, 6, 7], [15, 3, 13]],
       [[0, 4, 8], [11, 1, 8], [22, 0, 10]],
     ],
-    register: 60, bass: [[0, 0, 10], [12, 4, 4]],
-    kick: [0, 12], snare: [10], hats: [7, 14], weight: .38,
+    register: 60, bass: [[0, 0, 13]],
+    kick: [0], snare: [], hats: [], weight: .38,
+    tine: { overtone: .12, texture: .045, ring: 1.22 }, pulse: 'orbit',
   },
   swamp: {
     title: 'Lights in the Mire', restBpm: 62, cruiseBpm: 88,
@@ -123,6 +141,7 @@ const THEMES = {
     ],
     register: 55, bass: [[0, 0, 5], [7, 2, 3], [12, 4, 3]],
     kick: [0, 7, 13], snare: [10], hats: [4, 12], weight: .62,
+    tine: { overtone: .11, texture: .12, ring: .94 },
   },
   ares: {
     title: 'The Last Relay', restBpm: 60, cruiseBpm: 97,
@@ -134,6 +153,7 @@ const THEMES = {
     ],
     register: 62, bass: [[0, 0, 5], [5, 4, 3], [10, 0, 3], [14, 7, 2]],
     kick: [0, 5, 12], snare: [8, 14], hats: [3, 9, 15], weight: .73,
+    tine: { overtone: .2, texture: .125, ring: .98 },
   },
 } as const satisfies Record<Exclude<SoundscapeTarget, 'lobby'>, WorldTheme>
 

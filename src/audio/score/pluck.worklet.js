@@ -5,7 +5,8 @@
  * sample and no oscillator.
  *
  * Plain JavaScript on purpose: the browser loads this file as an audio worklet module.
- * Messages: { t: seconds on the audio clock, hz, velocity 0..1, sustain: seconds to fall 60 dB }.
+ * Messages: { t: seconds on the audio clock, hz, velocity 0..1, sustain: seconds to fall 60 dB,
+ * tine?: { overtone, texture } }.
  */
 class Pluck extends AudioWorkletProcessor {
   constructor() {
@@ -39,7 +40,23 @@ class Pluck extends AudioWorkletProcessor {
     this.seed = seed
     // Remove the average so the string does not carry a constant offset.
     const mean = sum / len, vel = note.velocity
-    for (let i = 0; i < len; i++) line[i] = (line[i] - mean) * vel
+    if (note.tine) {
+      const phaseStep = 2 * Math.PI / len
+      // A struck tine starts at a zero crossing. Seed the strike's overtone polarity and
+      // taper the old noise at the seam, so the body rings without a broadband click.
+      const overtone = note.tine.overtone * (0.65 + 0.35 * vel) * (seed >= 2147483648 ? 1 : -1)
+      let total = 0
+      for (let i = 0; i < len; i++) {
+        const phase = i * phaseStep
+        const texture = Math.min(1, i * 8 / len, (len - i) * 8 / len) * note.tine.texture
+        line[i] = 0.38 * (Math.sin(phase) + overtone * Math.sin(2 * phase)) + (line[i] - mean) * texture
+        total += line[i]
+      }
+      const offset = total / len
+      for (let i = 0; i < len; i++) line[i] = (line[i] - offset) * vel
+    } else {
+      for (let i = 0; i < len; i++) line[i] = (line[i] - mean) * vel
+    }
     voice.level = vel
   }
   process(_inputs, outputs) {

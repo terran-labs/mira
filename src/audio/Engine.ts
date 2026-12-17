@@ -26,7 +26,7 @@ function buggyAirDrive(m: MotionAudio): number {
   return m.airborne && !m.wings && !m.zorbed && (m.kind === 'buggy' || m.kind === 'buggy-syn3h') ? unit(m.airDrive ?? 0) : 0
 }
 export interface MotionMixOut { pitch: number; engine: number; dirt: number; wind: number }
-export function motionMix(motion: MotionAudio, out: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }): MotionMixOut {
+export function motionMix(motion: MotionAudio, out: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }, transmission = 1): MotionMixOut {
   const speed = unit(Math.abs(motion.speed) * INV_55), load = throttleLoad(motion)
   out.pitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
   // Power is audible as soon as the gyro accepts the pedal. The pitch still
@@ -35,7 +35,9 @@ export function motionMix(motion: MotionAudio, out: MotionMixOut = { pitch: 0, e
   out.engine = motion.kind === 'jet'
     ? engineVolume.value * (0.05 + load * 0.67 + speed * 0.28 * load)
     : engineVolume.value * (.22 + power * .5 + speed * .28)
-  out.dirt = motion.airborne ? 0 : dirtVolume.value * Math.sqrt(speed)
+  // Keep the hull's residual road vibration in vacuum. Remote voices use
+  // the neutral default here and already pass through the atmospheric bus.
+  out.dirt = motion.airborne ? 0 : dirtVolume.value * Math.sqrt(speed) * hullRoarShare(transmission)
   out.wind = windVolume.value * unit(speed * speed + (motion.airborne ? .25 : 0) + unit((motion.altitude ?? 0) * INV_600) * .3)
   return out
 }
@@ -462,7 +464,7 @@ export class Engine {
       this.airGlide += (airTarget - this.airGlide) * (1 - Math.exp(-omegaDt / 0.14))
       if (Math.abs(this.airGlide - airTarget) < 1e-4) this.airGlide = airTarget
     }
-    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch, this.airGlide)
+    const m=motionMix(motion, this.mixScratch, transmission),p=voiceProfile(motion, this.profileScratch, this.airGlide)
     const motor=motorLevel(motion)
     const oscs=this.oscillators
     this.setTarget(0,oscs[0].frequency,p.pitch,now,.18,5e-4)
@@ -483,6 +485,8 @@ export class Engine {
     const rolling = rollingDetail(motion)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)
     const dirtActive=ground>1e-4||this.paramVal[5]>1e-4
+    // The ground pulse modulates both the dirt and motor tone gains. Follow
+    // the attenuated bed so the pulse cannot overwhelm it in thin air.
     const pulseAmp=ground*p.depth*motor + toneGain*p.airPulseDepth
     const pulseActive=pulseAmp>1e-4||this.paramVal[7]>1e-4
     this.setTarget(5,this.dirt.gain,ground,now)

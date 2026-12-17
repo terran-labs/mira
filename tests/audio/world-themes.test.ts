@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RECIPE_IDS } from '../../shared/recipes'
-import { Composer, STEPS_PER_CHORD, STEPS_PER_SECTION, type Mood } from '../../src/audio/score/Composer'
+import { Composer, STEPS_PER_BAR, STEPS_PER_CHORD, STEPS_PER_SECTION, type Mood } from '../../src/audio/score/Composer'
 import { SOUNDSCAPE_CATALOG, type SoundscapeProfile } from '../../src/audio/score/soundscapes'
 import { worldThemeFor } from '../../src/audio/score/WorldThemes'
 
@@ -52,11 +52,32 @@ describe('world composition', () => {
         expect(take.some(step => step.kick || step.snare || step.hat || step.openHat || step.bass), recipe).toBe(false)
       }
       expect(moving.some(step => step.kick), recipe).toBe(true)
-      expect(moving.some(step => step.snare), recipe).toBe(true)
       expect(moving.some(step => step.bass), recipe).toBe(true)
       expect(moving.some(step => step.riser), recipe).toBe(false)
       expect(score.role).toBe('still')
     }
+  })
+
+  it('keeps the Moon free of snares and hats through the moving arc', () => {
+    const score = new Composer(1234)
+    score.setProfile(SOUNDSCAPE_CATALOG.moon[0])
+    score.cue('still')
+    const steps = render(score, cruise, STEPS_PER_SECTION * 5)
+    expect(steps.some(step => step.kick)).toBe(true)
+    expect(steps.some(step => step.snare || step.hat || step.openHat)).toBe(false)
+    expect(steps.some(step => step.brass)).toBe(true)
+  })
+
+  it('gives High Pass a release pulse only while travelling', () => {
+    const profile = SOUNDSCAPE_CATALOG.alpine[0]
+    const release = (mood: Mood) => {
+      const score = new Composer(1234)
+      score.setProfile(profile)
+      score.cue('release')
+      return render(score, mood, STEPS_PER_BAR)
+    }
+    expect(release(cruise).some(step => step.kick)).toBe(true)
+    expect(release(calm).some(step => step.kick)).toBe(false)
   })
 
   it('varies still sections without losing the opening or its deterministic seed', () => {

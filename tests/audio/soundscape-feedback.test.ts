@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { GameAudio } from '../../src/audio'
 import * as cues from '../../src/audio/Cues'
-import { rollingDetail, type MotionAudio } from '../../src/audio/Engine'
-import { effectsVolume } from '../../src/audio/params'
+import { motionMix, rollingDetail, type MotionAudio } from '../../src/audio/Engine'
+import { dirtVolume, effectsVolume } from '../../src/audio/params'
 import type { AudioTerrain } from '../../src/audio/WorldAudio'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import type { SurfaceKind } from '../../src/world/terrain/surface'
@@ -183,5 +183,27 @@ describe('procedural soundscape feedback', () => {
     expect(suspend).toHaveBeenCalledOnce()
     expect(read(true).rollingSurface).toBeUndefined()
     expect(replacement.surfaceAt).toHaveBeenCalledOnce()
+  })
+
+  it('attenuates local road rumble in thin air, retains hull vibration, and silences it in flight', () => {
+    const motion: MotionAudio = { kind: 'buggy', speed: 40, throttle: .7, airborne: false, grounded: true }
+    const saved = dirtVolume.value
+    try {
+      params.set(dirtVolume.def.id, dirtVolume.def.default)
+      const normal = motionMix(motion, undefined, 1)
+      const thin = motionMix(motion, undefined, .5)
+      const vacuum = motionMix(motion, undefined, 0)
+      expect(motionMix(motion)).toEqual(normal)
+      expect(normal.dirt).toBeGreaterThan(thin.dirt)
+      expect(thin.dirt).toBeGreaterThan(vacuum.dirt)
+      expect(vacuum.dirt).toBeGreaterThan(0)
+      expect(vacuum.engine).toBe(normal.engine)
+      expect(vacuum.pitch).toBe(normal.pitch)
+      expect(motionMix({ ...motion, airborne: true }, undefined, 0).dirt).toBe(0)
+      expect(motionMix({ ...motion, airborne: true }, undefined, 1).dirt).toBe(0)
+      params.set(dirtVolume.def.id, 0)
+      expect(motionMix(motion, undefined, 0).dirt).toBe(0)
+      expect(motionMix(motion, undefined, 1).dirt).toBe(0)
+    } finally { params.set(dirtVolume.def.id, saved) }
   })
 })

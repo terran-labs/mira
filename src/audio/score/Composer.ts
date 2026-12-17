@@ -389,6 +389,8 @@ export class Composer {
     const rising = role === 'build' || role === 'climb'
     const afterglow = role === 'afterglow'
     const release = role === 'release'
+    const road = theme.pulse === 'road'
+    const orbit = theme.pulse === 'orbit'
     // One unadorned call opens each section, then an answer and a cadence. The third
     // chord can leave the melody out entirely so a long, still session can breathe.
     const repeat = (section + variation) % 3
@@ -407,8 +409,10 @@ export class Composer {
       const midi = this.pitch(offset) + base + octave
       const velocity = (inChord === 0 ? .73 : .56) * (afterglow ? .72 : 1)
       out.pluck = { midi, velocity, steps: gate }
-      // The shared sequencer doubles the start and catches the melody if the pluck worklet fails.
-      out.arp = { midi: midi - (theme.register >= 64 ? 12 : 0), velocity: velocity * .52, steps: gate }
+      // A quiet octave shadow leaves the tine itself carrying the hook.
+      if (!orbit || inChord === 0) {
+        out.arp = { midi: midi - (theme.register >= 64 ? 12 : 0), velocity: velocity * .35, steps: gate }
+      }
       if (release || (role === 'theme' && this.allow('theme') && (chord & 1) === 0) || (role === 'climb' && chord === 2)) {
         out.lead = { midi: midi + (release && octave === 0 ? 12 : 0), velocity: release ? .78 : .52, steps: gate }
         if (release && inChord < 16) out.brass = { midi: out.lead.midi - 12, velocity: .66, steps: gate }
@@ -416,7 +420,7 @@ export class Composer {
     } else {
       // Terrain steers the answering line, never the signature. A measured echo late in a
       // bar can emerge even at rest on the more spacious arrangements.
-      const answer = travel >= .42 && s === ((bar & 1) === 0 ? 7 : 13)
+      const answer = !orbit && travel >= .42 && s === ((bar & 1) === 0 ? 7 : 13)
       const echo = travel < .42 && chord === 1 && s === 14 && (bar & 1) === 1 && (variation === 1 || theme.weight < .6)
       if (answer || echo) {
         const line = this.contour ?? this.arp
@@ -440,23 +444,30 @@ export class Composer {
     const weight = theme.weight * (afterglow ? .7 : 1)
     const sparse = travel < .43
     const offBar = (bar & 1) === 1
+    const fourOnFloor = road && (release || travel >= .74) && !sparse
     // A spare fourth bar exposes the held harmony. The variant picks which bar breathes.
     const rest = (bar & 3) === ((section + variation + 3) & 3) && !rising && !release
     if (moving && (!rest || s === 0)) {
       const bass = theme.bass.find(([at]) => at === s)
-      if (bass && (s === 0 || !sparse)) {
+      if (bass && (s === 0 || !sparse) && (!orbit || !offBar)) {
         const [, offset, gate] = bass
         const bassDegree = rising ? 4 : degree
         const base = fold(this.pitch(bassDegree), 31) - this.pitch(bassDegree)
-        out.bass = { midi: this.pitch(bassDegree + offset) + base, velocity: weight * (.28 + .46 * pulse) * (s === 0 ? 1 : .77), steps: gate }
+        const accent = road ? (offset === 0 ? 1.15 : .76) : (s === 0 ? 1 : .77)
+        out.bass = { midi: this.pitch(bassDegree + offset) + base, velocity: weight * (.28 + .46 * pulse) * accent, steps: gate }
       }
-      if ((s === 0 && (!sparse || !offBar)) || (!sparse && theme.kick.includes(s))) {
-        out.kick = weight * (.25 + .46 * pulse) * (s === 0 ? 1 : .72)
+      const kick = orbit ? !offBar && theme.kick.includes(s)
+        : fourOnFloor ? (s & 3) === 0
+        : (s === 0 && (!sparse || !offBar)) || (!sparse && theme.kick.includes(s))
+      if (kick) {
+        // The first travel pulse swells in on every world. High Pass leans into the quarter notes.
+        const accent = road ? (s === 0 ? 1.16 : 1) : orbit ? .68 : (s === 0 ? 1 : .72)
+        out.kick = weight * (.25 + .46 * pulse) * accent
       }
       if (travel >= .46 && theme.snare.includes(s)) out.snare = weight * (.24 + .35 * pulse)
       if (travel >= .58 && theme.hats.includes(s) && (!offBar || s >= 8)) out.hat = weight * (.12 + .2 * pulse)
     }
-    if (moving && role === 'climb' && bar === 7 && (s & 1) === 0) {
+    if (moving && !orbit && role === 'climb' && bar === 7 && (s & 1) === 0) {
       out.snare = Math.max(out.snare ?? 0, weight * pulse * (.16 + .033 * s))
     }
   }
