@@ -98,6 +98,13 @@ export function alpineAscentRoute(data: TerrainData, descending = false): readon
   return descending ? [...route].reverse() : route
 }
 
+export function alpineAscentBranchRoute(data: TerrainData, id: 'shoulder' | 'spine', descending = false): readonly RoadPoint[] {
+  if (!alpineAscentActive(data)) return []
+  const branch = data.alpineAscent?.branches.find(candidate => candidate.id === id)
+  if (!branch) return []
+  return descending ? [...branch.points].reverse() : branch.points
+}
+
 /** Metres along the driven route, starting at the crown for descent. Heading 0 faces -Z. */
 export function sampleAlpineAscentRoute(data: TerrainData, metres: number, descending = false) {
   const ascent = data.alpineAscent
