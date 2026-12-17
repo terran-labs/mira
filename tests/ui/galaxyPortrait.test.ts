@@ -1,7 +1,7 @@
 import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths, portraitBannerFitTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyOrbitExtent, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -51,6 +51,55 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(sun + below * compression * frame[2] + Math.max(22, globeRadius * frame[2])).toBeLessThan(bannerTop)
     expect(fit(width, height).frame).toBe(start)
     expect(fit(1440, 900, bannerTop).frame).toBe(start)
+  })
+
+  // #747: a two-finger spread with a world's card open takes the camera to the zoom floor (6), inside
+  // the outer orbits, where a globe's projected radius can exceed the screen. On a phone the fit once
+  // put the Sun far above the screen and took the scene and the card (with its close) with it.
+  it('keeps the phone fit on screen for oversized globes and at the zoom floor, and leaves the normal view room', () => {
+    const bodies = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
+      .map(id => bodyOf({ id, seed: 1 } as Parameters<typeof bodyOf>[0]))
+    const width = 390, height = 844, top = 12, bannerTop = 374, markHalf = 24
+    const start: [number, number, number] = [0.5, 0.5, 1]
+    const half = Math.min(width, height) / 2
+    const sunOf = (fit: ReturnType<typeof lobbyBannerFrame>, slope: number) =>
+      height * (1 - fit.frame[1]) - slope * Math.min(width, height) * fit.frame[2] / 2
+    const onScreen = (fit: ReturnType<typeof lobbyBannerFrame>, slope: number) => {
+      const sun = sunOf(fit, slope)
+      expect(fit.frame.every(Number.isFinite)).toBe(true)
+      expect(fit.compression).toBeGreaterThan(0)
+      expect(fit.compression).toBeLessThanOrEqual(1)
+      expect(sun).toBeGreaterThanOrEqual(top)
+      expect(sun).toBeLessThan(bannerTop)
+      return sun
+    }
+    const real = (distance: number, yaw: number, time: number) => {
+      const view = poseView({ yaw, pitch: 0.16, reach: distance, target: [0, 0, 0] }, 0.62)
+      const [above, below, globe] = lobbyOrbitExtent(orbitLayout(bodies, time, false, 'lobby-display'), view, half)
+      const depth = -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2])
+      const slope = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / depth / view.tan
+      return { slope, above, below, globe, fit: lobbyBannerFrame(start, width, height, top, bannerTop, slope, above, below, markHalf, globe) }
+    }
+    // Globes larger than the screen, given directly: the Sun stays between the top inset and the card,
+    // and a runaway radius does not move it.
+    for (const [above, below] of [[105, 116], [400, 900]]) {
+      const suns = [2 * height, 1e5, 1e9].map(globe =>
+        onScreen(lobbyBannerFrame(start, width, height, top, bannerTop, 0.1, above, below, markHalf, globe), 0.1))
+      expect(Math.abs(suns[2] - suns[1])).toBeLessThan(1)
+    }
+    // The real formation at the zoom floor, across headings and moments.
+    for (const yaw of [0, 1, 2, 3, 4, 5]) for (const time of [0, 37, 75, 112]) {
+      const at = real(6, yaw, time)
+      onScreen(at.fit, at.slope)
+    }
+    // The resting view: the Sun on screen, the globes' reach above it clear of the name's band, and
+    // their reach below it clear of the card.
+    for (const yaw of [0, 2, 4]) {
+      const at = real(16.263, yaw, 0)
+      const sun = onScreen(at.fit, at.slope), scale = at.fit.frame[2], c = at.fit.compression
+      expect(sun - (at.above * c + at.globe) * scale).toBeGreaterThanOrEqual(top + 2 * markHalf)
+      expect(sun + at.below * c * scale + Math.max(22, at.globe * scale)).toBeLessThan(bannerTop)
+    }
   })
 
   it.each([
