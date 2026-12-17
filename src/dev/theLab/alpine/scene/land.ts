@@ -35,54 +35,75 @@ function mound(x: number, z: number, cx: number, cz: number, rx: number, rz: num
   return Math.exp(-(((x - cx) / rx) ** 2 + ((z - cz) / rz) ** 2))
 }
 
-// Each ridge has a steep open face, a longer back slope and its own bedding direction.
-const ridges = [
-  [-134, -159, 105, 107, 115, -.14, 2.7],
-  [-79, -191, 67, 98, 81, .18, 10.4],
-  [93, -218, 86, 118, 127, .13, 19.2],
-  [156, -231, 73, 100, 86, -.19, 37.7],
-  [5, -320, 91, 143, 69, -.31, 31.1],
-  [-98, -378, 93, 136, 108, .24, 9.4],
-  [229, -391, 121, 156, 102, -.24, 44.1],
-] as const
+// The first two walls bound the glacial valley. Lower shoulders behind
+// them keep the central saddle open and give the foreground walls scale.
+interface Wall {
+  x: number
+  front: number
+  width: number
+  depth: number
+  height: number
+  strike: number
+  crown: number
+  variation: number
+  // Center, width and setback of the chutes, in wall-local coordinates.
+  chutes: readonly [center: number, width: number, setback: number][]
+}
 
-function escarpment(x: number, z: number, ridge: typeof ridges[number]) {
-  const [cx, front, width, run, height, strike, phase] = ridge
-  const across = x - cx
-  const a = across / width
-  if (Math.abs(a) >= 1.38 || z > front + 76 || z < front - run - 40) return 0
+const walls: readonly Wall[] = [
+  {
+    x: -145, front: -171, width: 119, depth: 128, height: 127, strike: -.25, crown: -.25, variation: 2.7,
+    chutes: [[-.64,.13,13], [.16,.18,26], [.62,.09,17]],
+  },
+  {
+    x: 112, front: -238, width: 107, depth: 135, height: 119, strike: .22, crown: -.11, variation: 19.2,
+    chutes: [[-.57,.16,21], [-.09,.10,26], [.37,.15,23], [.75,.11,12]],
+  },
+  { x: -42, front: -293, width: 93, depth: 133, height: 60, strike: -.19, crown: -.34, variation: 7, chutes: [[.18,.18,11]] },
+  { x: 34, front: -361, width: 93, depth: 144, height: 74, strike: .21, crown: .24, variation: 31, chutes: [[-.27,.17,13]] },
+  { x: -134, front: -370, width: 108, depth: 141, height: 102, strike: -.27, crown: .24, variation: 9, chutes: [[.03,.18,19]] },
+  { x: 232, front: -434, width: 123, depth: 156, height: 96, strike: .16, crown: -.47, variation: 44, chutes: [[-.18,.18,16]] },
+]
 
-  const bend = (noise(across * .032 + phase, z * .019) - .5) * 15
-  const toe = front + strike * across + bend
-  const depth = toe - z
-  const flankBase = clamp(1 - Math.abs(a) ** 3.5)
-  const flank = flankBase ** .70 * smooth(0, .16, flankBase)
-  const shoulder = Math.sign(strike) * (a + .14 * Math.sin(phase))
-  const bench = .67 + .24 * smooth(-.68, -.36, shoulder) + .12 * smooth(-.03, .18, shoulder)
-    - .24 * smooth(.61, .86, shoulder)
-  const crest = bench + .088 * noise(across * .062 + phase, 14.2)
-    + .026 * noise(across * .139, phase)
+function escarpment(x: number, z: number, wall: Wall) {
+  const along = x - wall.x
+  const u = along / wall.width
+  if (Math.abs(u) >= 1.22 || z < wall.front - wall.depth - 60 || z > wall.front + 73) return 0
 
-  // Cut different finger widths into each face. The cuts lean, split and
-  // fade into the upper shoulders instead of running as parallel grooves.
-  const turn = across + depth * .38 + bend * .38
-  const gully = Math.pow(noise(turn * .128 + phase, depth * .032), 3.1)
-  const split = Math.pow(noise(turn * .246 - phase, depth * .093), 4)
-  const incision = (17 * gully + 6 * split) * smooth(-20, 3, depth) * (1 - smooth(11, 37, depth))
-  const wall = smooth(-16, 18, depth - incision)
-  const back = 1 - smooth(run * .33, run, depth)
-  const mass = height * flank * crest * wall * back
+  // A common oblique strike ties the buttresses together. The curved return
+  // withdraws at the flank and a wide central scoop exposes the rock behind.
+  const quarry = noise(u * 2.6 + wall.variation, z * .014) - .5
+  const scoop = 15 * Math.exp(-((u - wall.crown) ** 2) / .32)
+  const face = wall.front + along * wall.strike - scoop - 12 * u * u + 9 * quarry
+  const intoWall = face - z
+  let incision = 0
+  for (const [center, width, setback] of wall.chutes) {
+    const bend = intoWall * .0032 * Math.sign(wall.strike) + .058 * quarry
+    const fromChute = (u - center - bend) / width
+    incision += setback * Math.exp(-fromChute * fromChute)
+  }
+  const throughFace = smooth(-21, -1, intoWall) * (1 - smooth(32, 71, intoWall))
+  const section = intoWall - incision * throughFace
+  const shoulder = clamp(1 - Math.abs(u) ** 3.1)
+  const outline = shoulder ** .67 * smooth(0, .20, shoulder)
+  const crest = .91 + .17 * smooth(-.68, -.15, u - wall.crown)
+    - .27 * smooth(.19, .79, u - wall.crown)
+    + .056 * (noise(along * .046, wall.variation) - .5)
+  const back = 1 - smooth(wall.depth * .39, wall.depth, intoWall)
 
-  // Fans of talus soften the toe. Short oblique ledges break across the
-  // exposed rock in packets, leaving continuous pale faces between them.
-  const fan = 19 * smooth(-39, 2, depth) * (1 - smooth(9, 32, depth))
-    * (1 - smooth(.47, 1.36, Math.abs(a))) * (.36 + .91 * noise(turn * .074, phase))
-  const ledgeField = depth * .18 + across * .063 + 1.9 * noise(across * .052 + phase, depth * .07)
-  const ledge = ledgeField - Math.floor(ledgeField)
-  const packet = smooth(.49, .77, noise(across * .041, depth * .063 + phase))
-  const ledges = (smooth(.15, .39, ledge) - smooth(.48, .92, ledge)) * packet
-  const broken = (noise(across * .28 + depth * .095, depth * .23) - .5) * 3.8
-  return mass + fan + (ledges * 3.7 + broken) * smooth(18, 68, mass) * back
+  // Three hand-placed plates make broad, uneven shelves. One flank loses
+  // its middle shelf where the face opens into a chute.
+  const oblique = section + (u - wall.crown) * 9 + 5 * quarry
+  const terrace = .20 * smooth(-19, -6, oblique)
+    + .45 * smooth(-2, 11, oblique)
+    + .35 * smooth(12, 27, oblique + 6 * u * u)
+  const bedrock = wall.height * outline * crest * terrace * back
+  const scoopFloor = 1 - .16 * smooth(7, 25, incision) * throughFace
+  const apron = 16 * smooth(-58, 1, intoWall) * (1 - smooth(8, 36, intoWall))
+    * (1 - smooth(.64, 1.19, Math.abs(u))) * (.67 + .26 * noise(u * 5.5, wall.variation))
+  const flakeField = noise(along * .17 + intoWall * .07, intoWall * .14 + wall.variation)
+  const flakes = (flakeField - .5) * 3.1 * smooth(21, 64, bedrock) * throughFace
+  return bedrock * scoopFloor + apron + flakes
 }
 
 export function ground(x: number, z: number) {
@@ -94,7 +115,7 @@ export function ground(x: number, z: number) {
   const shoulder = mound(x + (noise(x * .095, z * .085) - .5) * 7, z, 54, -23, 15, 22)
   const outcrop = 16 * smooth(.10, .83, shoulder) * (.73 + .27 * noise(x * .21 + z * .13, z * .2))
   let massif = 0
-  for (const ridge of ridges) massif = Math.max(massif, escarpment(x, z, ridge))
+  for (const wall of walls) massif = Math.max(massif, escarpment(x, z, wall))
   return shore * .16 * Math.exp(-shore / 16) + beach * (benches + outcrop + massif) + dirt
 }
 
