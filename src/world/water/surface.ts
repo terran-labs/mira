@@ -22,7 +22,7 @@
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
-  Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
+  Discard, Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
@@ -46,7 +46,7 @@ import { NO_BED, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
-import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { LENS_CAPTURE_RANGE, lensCaptureY, mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
@@ -80,6 +80,16 @@ const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, in
   float(1).sub(hermite(x, lo, invSpan))
 
 export type WaterMode = 'sea' | 'still' | 'river'
+
+/**
+ * The lens-capture twin of each water surface material (#563 trial, drawnSurface.ts waterLensCapture):
+ * built on first use, never compiled unless the trial is on.
+ */
+const lensTwins = new WeakMap<THREE.Material, () => THREE.Material>()
+/** The capture twin for a water surface material, or null for anything else (lava, falls, mobile sea). */
+export function waterLensTwinOf(material: THREE.Material): THREE.Material | null {
+  return lensTwins.get(material)?.() ?? null
+}
 
 export interface WaterSurface {
   material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial
@@ -1902,6 +1912,29 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const cachedKz = new Float64Array(WAVE_COUNT).fill(NaN)
   const cachedK = new Float64Array(WAVE_COUNT)
   const cachedLen = new Float64Array(WAVE_COUNT).fill(DEFAULT_WAVELENGTH)
+
+  // The lens-capture twin (#563 trial): this material's own vertex stage, so the captured sheet is the
+  // drawn one (swell, detail, ripples, shoaling and the mesh's interpolation), writing its height relative
+  // to the lens. Depth is the distance from the lens's height, so the sheet nearest the lens is kept
+  // where sheets overlap. A sheet that runs on under the ground (a shore skirt tucked into the bank) is
+  // rejected there: the main view never sees it, so it must not make that ground wet.
+  let lensTwin: THREE.Material | null = null
+  lensTwins.set(material, () => {
+    if (lensTwin) return lensTwin
+    const twin = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
+    twin.name = `${material.name || 'Water'} lens capture`
+    twin.fog = false
+    twin.toneMapped = false
+    twin.positionNode = material.positionNode
+    const rel = positionWorld.y.sub(lensCaptureY).toVar()
+    twin.colorNode = Fn(() => {
+      If(positionWorld.y.lessThanEqual(bedHeight.add(0.005)), () => { Discard() })
+      return vec4(rel, 1, 0, 1)
+    })()
+    twin.depthNode = rel.abs().mul(1 / LENS_CAPTURE_RANGE).clamp(0, 1)
+    lensTwin = twin
+    return twin
+  })
 
   return {
     material,

@@ -25,8 +25,9 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, texture, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam, worldGravity } from '../../../shared/params'
+import { resolvedQualityProfile } from '../../core/quality'
 import { waterSurfBreaks, waterSurfHeight } from '../../../shared/water/surfParams'
 import { SURF_SHOAL_MIN, evalSurfVertexHeight, getActiveSurfBreaks, surfBreaksActive, surfMaxAmplitude } from '../../../shared/water/surfBreaks'
 import { SEA_COMPONENTS, waterTime, waveScale } from './seaWaves'
@@ -161,7 +162,77 @@ const planeAt = uniform(planeAtVal).setGroup(renderGroup).onRenderUpdate(() => p
 const planeSlope = uniform(planeSlopeVal).setGroup(renderGroup).onRenderUpdate(() => planeSlopeVal.set(planeState.slopeX, planeState.slopeZ))
 /** 0 while the lens's liquid is lava: the water surface's underside must not follow it. */
 const lensWater = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (planeState.on ? planeState.water : (seaState.lava ? 0 : 1)))
-const refreshNear = () => { near = planeState.on ? 1 : seaNear }
+const refreshNear = () => { near = captureState.on || planeState.on ? 1 : seaNear }
+
+/**
+ * Trial (#563, approved as an isolated feasibility trial on 17 December 2026): the drawn water itself at
+ * the lens. Each frame the lens is near water, every water surface mesh round the lens is drawn from
+ * above into a small target with a twin of its own material: the same vertex stage (so the same swell,
+ * detail, ripples, shoaling and mesh interpolation), writing its height relative to the lens and keeping
+ * the sheet nearest the lens in height. A pixel's medium is then its near-plane point against that
+ * captured sheet: one rule for the sea, a lake, a river and a dry bank (nothing captured: air). Lava
+ * keeps the plane. Off by default; the existing paths stay as they were for comparison.
+ */
+export const waterLensCapture = defineParam<number>({
+  id: 'water.lensCapture', label: 'Trial: waterline from the drawn water (0 off, 1 on)', group: 'Water', scope: 'client',
+  default: 0, min: 0, max: 1, step: 1,
+})
+/** Texels per side of the capture. */
+export const LENS_CAPTURE_TEXELS = 128
+/** Metres past the near plane's reach the captured square extends on each side. */
+export const LENS_CAPTURE_MARGIN = 0.5
+/** Vertical metres either side of the lens the capture keeps (a sheet farther away is not at the lens). */
+export const LENS_CAPTURE_RANGE = 8
+const captureState = { on: 0, x: 0, y: 0, z: 0, half: 1, flipV: -1 }
+/**
+ * Texture v against world z for the capture: underwater.ts draws it from above with screen-up toward -z,
+ * so with v rising up the image, v falls as z grows (-1). Verified by readback in the trial; settable for it.
+ */
+export function setLensCaptureFlipV(sign: 1 | -1): void { captureState.flipV = sign }
+const captureFlipV = uniform(-1).setGroup(renderGroup).onRenderUpdate(() => captureState.flipV)
+const captureFrameVal = new THREE.Vector4()
+/** (centre x, centre z, 1 / side length, on 0|1), set by setLensCapture. */
+const captureFrame = uniform(captureFrameVal).setGroup(renderGroup).onRenderUpdate(() =>
+  captureFrameVal.set(captureState.x, captureState.z, 1 / (2 * captureState.half), captureState.on))
+/** The lens height the capture's values are relative to. Read by the material twins while they draw. */
+export const lensCaptureY = uniform(0).setGroup(renderGroup).onRenderUpdate(() => captureState.y)
+const captureTexture = texture(new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType))
+/**
+ * Hand the per-pixel medium the captured drawn water (`on`) or give it back. `texture` is the target
+ * underwater.ts drew into, centred at (x, z), `half` metres to a side, heights relative to `y`.
+ */
+export function setLensCapture(on: boolean, x = 0, y = 0, z = 0, half = 1, target: THREE.Texture | null = null): void {
+  captureState.on = on && target ? 1 : 0
+  if (captureState.on) {
+    captureState.x = x; captureState.y = y; captureState.z = z; captureState.half = half
+    captureTexture.value = target!
+    // Everything the capture can hold is within RANGE of the lens; outside it a pixel is air or water by the sample.
+    bandMinVal = -1e9
+    bandMaxVal = 1e9
+  }
+  refreshNear()
+}
+export const lensCaptureNow = (): boolean => captureState.on > 0
+/**
+ * Whether shaders built now carry the capture branch: the desktop profile. It costs one sampled texture
+ * and a uniform-gated branch wherever the lens medium is read; the mobile tier stays byte for byte as before.
+ */
+export const lensCaptureCompiled = (): boolean => resolvedQualityProfile() !== 'mobile'
+/**
+ * Height of world point `p` above the captured drawn water at its (x, z), metres; a large positive value
+ * where nothing was captured (a dry bank, or no sheet within range). Bilinear over (height * wet, wet),
+ * so a shore texel never blends a height with the cleared background.
+ */
+const capturedHeightAbove = Fn(([p]: [N]) => {
+  const d = vec2(p.x, p.z).sub(captureFrame.xy).mul(captureFrame.z)
+  const uv = vec2(d.x, d.y.mul(captureFlipV)).add(0.5)
+  const s = captureTexture.sample(uv).level(float(0)).toVar()
+  const out = float(1e3).toVar()
+  If(s.y.greaterThan(0.5), () => {
+    out.assign(p.y.sub(lensCaptureY).sub(s.x.div(s.y)))
+  })
+  return out
+})
 
 const seaState = {
   level: 0,
@@ -341,6 +412,8 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
     maxH = seaLvl + 2
   }
   const pad = 2 * nearDist * tanHalf * (BAND_PAD_PX / REFERENCE_HEIGHT) + 0.02
+  // The capture trial decides the band itself (setLensCapture); the patch still bakes for the sea's vertices.
+  if (captureState.on) return
   bandMinVal = minH - pad
   bandMaxVal = maxH + pad
 }
@@ -651,15 +724,23 @@ export function nearPlanePoint(): N {
  * Height of world point `p` above the surface the lens is at, metres: the fitted plane of a lake,
  * river or lava while one is on (a few multiply-adds), else the drawn sea.
  */
-const heightAbove = Fn(([p]: [N]) => {
+const makeHeightAbove = (withCapture: boolean) => Fn(([p]: [N]) => {
   const h = float(0).toVar()
-  If(planeOn.greaterThan(0.5), () => {
-    h.assign(p.y.sub(planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y)))))
-  }).Else(() => {
-    h.assign(p.y.sub(drawnSeaHeight(vec2(p.x, p.z))))
-  })
+  const plane = () => { h.assign(p.y.sub(planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y))))) }
+  const sea = () => { h.assign(p.y.sub(drawnSeaHeight(vec2(p.x, p.z)))) }
+  // The #563 capture trial compiles in on the desktop profile only (lensCaptureCompiled).
+  if (withCapture && lensCaptureCompiled()) {
+    If(captureFrame.w.greaterThan(0.5), () => {
+      h.assign(capturedHeightAbove(p))
+    }).ElseIf(planeOn.greaterThan(0.5), plane).Else(sea)
+  } else {
+    If(planeOn.greaterThan(0.5), plane).Else(sea)
+  }
   return h
 })
+const heightAbove = makeHeightAbove(true)
+/** The same without the capture branch: lava's own surface materials (they never read water at the lens). */
+const heightAboveNoCapture = makeHeightAbove(false)
 
 /**
  * Height of this pixel's near-plane point above the surface at the lens, metres: negative where
@@ -673,17 +754,19 @@ export function heightAtLens(): N {
  * Per-pixel medium at near-plane point `p`: 0 air, 1 liquid, feathered across `1 / (2 * invFeather2)`
  * metres either side, guarded by `[bandMin, bandMax]` so sky and deep fragments skip the height.
  */
-const underAt = Fn(([p, invFeather2]: [N, N]) => {
+const makeUnderAt = (above: typeof heightAbove) => Fn(([p, invFeather2]: [N, N]) => {
   const under = float(0).toVar()
   If(p.y.lessThan(bandMin), () => {
     under.assign(1)
   }).Else(() => {
     If(p.y.lessThan(bandMax), () => {
-      under.assign(float(1).sub(smoothstep(0, 1, heightAbove(p).mul(invFeather2).add(0.5))))
+      under.assign(float(1).sub(smoothstep(0, 1, above(p).mul(invFeather2).add(0.5))))
     })
   })
   return under
 })
+const underAt = makeUnderAt(heightAbove)
+const underAtNoCapture = makeUnderAt(heightAboveNoCapture)
 
 /**
  * Single-evaluation cached near-plane medium mask (0 air, 1 liquid, feathered across FEATHER_PX),
@@ -694,6 +777,14 @@ export const seaUnderAtLensVar = Fn(() => {
   const out = float(0).toVar()
   If(lensNearSea.greaterThan(0.5), () => {
     out.assign(underAt(nearPlanePoint().toVar(), lensInvFeather2))
+  })
+  return out
+})().toVar()
+/** seaUnderAtLensVar without the capture trial's branch, for lava's own surface materials. */
+const seaUnderAtLensNoCaptureVar = Fn(() => {
+  const out = float(0).toVar()
+  If(lensNearSea.greaterThan(0.5), () => {
+    out.assign(underAtNoCapture(nearPlanePoint().toVar(), lensInvFeather2))
   })
   return out
 })().toVar()
@@ -803,11 +894,11 @@ export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
  * plane (water.splitBelowLine), 0 above, feathered across FEATHER_PX. A `floor` given (the binary
  * users: the water surface's underside and haze) means water only: over lava they keep `wholeLens`.
  */
-export function mediumHere(wholeLens: N, floor?: number, includeWater = true): N {
+export function mediumHere(wholeLens: N, floor?: number, includeWater = true, allowCapture = true): N {
   const least = floor === undefined ? belowLine : float(floor)
   const w = float(wholeLens)
   const nearF = floor === undefined ? lensNearSea : lensNearSea.mul(lensWater)
-  const under = includeWater ? seaUnderAtLensVar : planeUnderAtLensVar
+  const under = includeWater ? (allowCapture ? seaUnderAtLensVar : seaUnderAtLensNoCaptureVar) : planeUnderAtLensVar
   return mix(w, under.mul(max(w, least)), nearF)
 }
 

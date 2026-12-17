@@ -39,7 +39,15 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
-import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
+import { LENS_BAND, LENS_CAPTURE_MARGIN, LENS_CAPTURE_RANGE, LENS_CAPTURE_TEXELS, drawnSeaNearNow, lensBlend, lensCaptureNow, lensCoverNow, lensNearSeaNow, mediumHere, setLensCamera, setLensCapture, setLensPlane, undersideHaze, waterLensCapture, waterSplitView } from './drawnSurface'
+import { waterLensTwinOf } from './surface'
+import { localWaterAt } from './localSurface'
+import { waterField } from '../weather/waterLevelMap'
+import { liquidWaves } from './liquidWaves'
+import { VISUAL_DETAIL_MAX } from './seaDetail'
+import { waterRippleLift } from './ripples'
+import { waterSurfHeight } from '../../../shared/water/surfParams'
+import { resolvedQualityProfile } from '../../core/quality'
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
@@ -552,7 +560,7 @@ export class Underwater {
         return scaleSourceFog(source, mat, () => {
           const wet = waterSurfaceMaterials.has(mat)
             ? select(faceDirection.greaterThan(0), blend, float(1))
-            : mediumHere(blend).toVar()
+            : mediumHere(blend, undefined, true, !lavaSurfaceMaterials.has(mat)).toVar()
           const result = vec4(source).toVar()
           If(wet.lessThan(1), () => {
             result.assign(weather?.airAt ? fogSource(source, airAtFragment(weather, mat), mat) : air)
@@ -578,7 +586,8 @@ export class Underwater {
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
       // exactly where the drawn sea (water or lava) does.
-      const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
+      // Lava's own surfaces never take the #563 capture trial's branch (it reads water at the lens).
+      const here = mediumHere(blend, undefined, includeWater || includeLava, !lavaSurfaceMaterials.has(mat)).toVar()
       const distSq = positionView.dot(positionView).toVar()
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
@@ -992,7 +1001,10 @@ export class Underwater {
     const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity)
     const depth = surface - p.y
     const wet = Number.isFinite(depth) && depth > 0
-    const split = this.lensPlane(kind, surface)
+    // #563 trial: the drawn water itself at the lens (drawnSurface.ts waterLensCapture), for any water
+    // body or none; lava keeps the plane. Off by default, and then the existing paths run unchanged.
+    const captured = kind !== 'lava' && this.lensCapture()
+    const split = captured || this.lensPlane(kind, surface)
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
     // rate, so it arrives with the camera during the one-second crossing. Only the lens's depth
     // drives it: no murk is added for the crossing itself (issue 501).
@@ -1070,11 +1082,15 @@ export class Underwater {
     // At a lake's surface its own level: the fog node measures the water a sight line crosses from it.
     const sl = seaLevel()
     this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? sl : -1e9
+    // The shared split is on wherever the world holds water (#563): the sea, or any lake, pool or river,
+    // a desert's included, whatever the fog. The surface each fragment is split against comes from the
+    // local water field (localSurface.ts); the level passed here is the lens's own water, advisory.
+    const anyWater = seaIsWater || (waterField.live && waterField.maxLevel > -1e8)
     if (wet && kind === 'water') {
       const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? sl) > sl + 0.05
       setWaterSplitSurface(true, inland ? surface : sl, !inland && seaIsWater)
-    } else if (seaIsWater) {
-      setWaterSplitSurface(true, sl, true)
+    } else if (anyWater) {
+      setWaterSplitSurface(true, seaIsWater ? sl : waterField.maxLevel, seaIsWater)
     } else {
       setWaterSplitSurface(false, -1e9, false)
     }
@@ -1172,6 +1188,135 @@ export class Underwater {
   private lastLensAspect = NaN
   private lastLensNear = NaN
   private cachedLensReach = 0
+
+  /** Lens capture resources (#563 trial), made on first use. */
+  private cap: {
+    target: T.RenderTarget; camera: T.OrthographicCamera; scene: T.Scene
+    proxies: Map<T.Mesh, T.Mesh>; sources: T.Mesh[]; scannedAt: number; clear: T.Color
+  } | null = null
+  private capFrame = 0
+  /** Last capture's cost and contents, for the trial's measurements. */
+  readonly captureStats = { frames: 0, ms: 0, lastMs: 0, drawn: 0, sources: 0, half: 0 }
+
+  /** Conservative metres the drawn water can stand above or below its rest level, from the registry. */
+  private captureAmplitude(): number {
+    let swell = 0
+    for (const body of [{ kind: 'sea', liquid: 'water', frozen: false }, { kind: 'inland', liquid: 'water', frozen: false }] as const) {
+      let a = 0
+      for (const c of liquidWaves(body).components) a += Math.abs(c.amplitude)
+      swell = Math.max(swell, a)
+    }
+    return swell + VISUAL_DETAIL_MAX + Math.abs(waterRippleLift.value) + Math.max(0, waterSurfHeight.value)
+  }
+
+  /**
+   * #563 trial (drawnSurface.ts waterLensCapture): while the lens is near any water, draw every water
+   * surface mesh round it from above with its capture twin and hand the result to the per-pixel medium.
+   * Zero work outside the band. True while the capture decides the lens.
+   */
+  private lensCapture(): boolean {
+    if (!(waterLensCapture.value > 0.5) || !waterSplitView.value || resolvedQualityProfile() === 'mobile') {
+      if (lensCaptureNow()) setLensCapture(false)
+      return false
+    }
+    const camera = this.game.camera, p = camera.position
+    const fov = camera.fov ?? 60, aspect = camera.aspect || 1, nearD = camera.near ?? 0.1
+    const tanHalf = Math.tan((fov * Math.PI) / 360)
+    const reach = nearD * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
+    const amp = this.captureAmplitude()
+    // Any water under the near plane's footprint within reach of the lens's height?
+    let close = false
+    for (const [dx, dz] of [[0, 0], [reach, 0], [-reach, 0], [0, reach], [0, -reach]]) {
+      const w = localWaterAt(p.x + dx, p.z + dz)
+      if (w.body && w.body.liquid === 'water' && Math.abs(p.y - w.level) < LENS_BAND + reach + amp) { close = true; break }
+    }
+    if (!close) {
+      if (lensCaptureNow()) setLensCapture(false)
+      return false
+    }
+    const renderer = this.game.renderer as unknown as T.WebGPURenderer
+    const half = reach + LENS_CAPTURE_MARGIN
+    if (!this.cap) {
+      const target = new T.RenderTarget(LENS_CAPTURE_TEXELS, LENS_CAPTURE_TEXELS, { type: T.HalfFloatType, format: T.RGBAFormat, depthBuffer: true })
+      target.texture.minFilter = target.texture.magFilter = T.LinearFilter
+      target.texture.generateMipmaps = false
+      target.texture.name = 'water-lens-capture'
+      const cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2 * (LENS_CAPTURE_RANGE + 1))
+      cam.up.set(0, 0, -1)
+      this.cap = { target, camera: cam, scene: new T.Scene(), proxies: new Map(), sources: [], scannedAt: -1e9, clear: new T.Color() }
+      this.cap.scene.name = 'water-lens-capture'
+    }
+    const cap = this.cap
+    this.capFrame++
+    // Water meshes: found by their material, rescanned twice a second (a build or a rebuild adds them).
+    if (this.capFrame - cap.scannedAt > 30) {
+      cap.scannedAt = this.capFrame
+      cap.sources.length = 0
+      this.game.scene.traverse(o => {
+        const m = o as T.Mesh
+        if (m.isMesh && !Array.isArray(m.material) && waterSurfaceMaterials.has(m.material as T.Material) && waterLensTwinOf(m.material as T.Material)) cap.sources.push(m)
+      })
+      for (const [src, proxy] of cap.proxies) if (!cap.sources.includes(src)) { cap.scene.remove(proxy); cap.proxies.delete(src) }
+    }
+    const t0 = performance.now()
+    let drawn = 0
+    const sphere = this.capSphere ??= new T.Sphere()
+    for (const src of cap.sources) {
+      let proxy = cap.proxies.get(src)
+      // Cull on the CPU: only meshes whose bounds, widened by the waves, reach the captured square.
+      let visible = src.visible && src.parent !== null
+      if (visible) {
+        const g = src.geometry
+        if (!g.boundingSphere) g.computeBoundingSphere()
+        if (g.boundingSphere) {
+          sphere.copy(g.boundingSphere).applyMatrix4(src.matrixWorld)
+          const r = sphere.radius + half + amp
+          visible = Math.abs(sphere.center.x - p.x) < r && Math.abs(sphere.center.z - p.z) < r
+        }
+      }
+      if (!visible) { if (proxy) proxy.visible = false; continue }
+      if (!proxy) {
+        proxy = new T.Mesh(src.geometry, waterLensTwinOf(src.material as T.Material)!)
+        proxy.name = `${src.name || 'water'}-lens-capture`
+        proxy.matrixAutoUpdate = false
+        proxy.matrixWorldAutoUpdate = false
+        proxy.frustumCulled = false
+        cap.proxies.set(src, proxy)
+        cap.scene.add(proxy)
+      }
+      // The same object state the water's vertex stage reads: user data, position and world matrix.
+      proxy.userData = src.userData
+      proxy.position.copy(src.position)
+      proxy.matrixWorld.copy(src.matrixWorld)
+      proxy.visible = true
+      drawn++
+    }
+    const oc = cap.camera
+    oc.left = -half; oc.right = half; oc.top = half; oc.bottom = -half
+    oc.position.set(p.x, p.y + LENS_CAPTURE_RANGE + 1, p.z)
+    oc.lookAt(p.x, p.y, p.z)
+    oc.updateProjectionMatrix()
+    oc.updateMatrixWorld()
+    // The twins write heights relative to the lens (drawnSurface.ts lensCaptureY): set before drawing.
+    setLensCapture(true, p.x, p.y, p.z, half, cap.target.texture)
+    const prevTarget = renderer.getRenderTarget()
+    const prevAlpha = renderer.getClearAlpha()
+    renderer.getClearColor(cap.clear)
+    const prevAuto = renderer.autoClear
+    renderer.setRenderTarget(cap.target)
+    renderer.setClearColor(0x000000, 0)
+    renderer.autoClear = true
+    renderer.render(cap.scene, oc)
+    renderer.setRenderTarget(prevTarget)
+    renderer.setClearColor(cap.clear, prevAlpha)
+    renderer.autoClear = prevAuto
+    setLensPlane(false)
+    const ms = performance.now() - t0
+    const st = this.captureStats
+    st.frames++; st.ms += ms; st.lastMs = ms; st.drawn = drawn; st.sources = cap.sources.length; st.half = half
+    return true
+  }
+  private capSphere: T.Sphere | null = null
 
   private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
     if (!waterSplitView.value || !kind || !Number.isFinite(surface)) { setLensPlane(false); return false }
