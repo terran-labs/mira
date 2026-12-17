@@ -2,16 +2,16 @@ import * as T from 'three'
 
 export const looks = [
   {
-    sun: [-0.77, 0.38, -0.51], direct: '#ffce91', skyLight: '#a9c1d9', zenith: '#487da3',
-    horizon: '#d2c1a5', mist: '#aab3ad', water: '#285958', snowline: 96, haze: 0.0044, wind: 0.75,
+    sun: [-0.79, 0.39, 0.46], direct: '#ffddab', skyLight: '#a0b6d2', zenith: '#3368a5',
+    horizon: '#a9c5dd', mist: '#9bb6cd', water: '#285958', snowline: 119, haze: 0.00122, wind: 0.75,
   },
   {
-    sun: [-0.49, 0.71, -0.49], direct: '#fff2dc', skyLight: '#a3c6ec', zenith: '#376d9d',
-    horizon: '#b5cfdd', mist: '#a4bed4', water: '#2e7682', snowline: 62, haze: 0.0032, wind: 1.24,
+    sun: [-0.59, 0.66, 0.42], direct: '#fff0d7', skyLight: '#a4c1e4', zenith: '#29588c',
+    horizon: '#adcae5', mist: '#8caeca', water: '#2e7682', snowline: 72, haze: 0.00148, wind: 1.24,
   },
   {
-    sun: [-0.69, 0.52, -0.50], direct: '#c4d4b9', skyLight: '#b3c8c4', zenith: '#899f9e',
-    horizon: '#d1d7c5', mist: '#a5b7ab', water: '#3d6157', snowline: 105, haze: 0.009, wind: 0.40,
+    sun: [-0.70, 0.51, 0.42], direct: '#d7dec3', skyLight: '#b0c1bd', zenith: '#829ca7',
+    horizon: '#d1d7c5', mist: '#a5b7ab', water: '#3d6157', snowline: 105, haze: 0.0046, wind: 0.40,
   },
 ] as const
 
@@ -35,7 +35,7 @@ export function climate() {
     const look = looks[i]
     if (!look) return
     uniforms.sunDir.value.fromArray(look.sun).normalize()
-    uniforms.directLight.value.set(look.direct).multiplyScalar(i === 2 ? 0.58 : 1.28)
+    uniforms.directLight.value.set(look.direct).multiplyScalar(i === 2 ? 0.66 : 1.48)
     uniforms.skyLight.value.set(look.skyLight)
     uniforms.zenith.value.set(look.zenith)
     uniforms.horizon.value.set(look.horizon)
@@ -67,11 +67,12 @@ export const atmosphere = /* glsl */ `
   }
   vec3 aerial(vec3 base, vec3 p) {
     float d = length(p - eye);
-    float bank = exp(-max(0.0, p.y + eye.y) * .033);
-    float extinction = d * haze * (.39 + .72 * bank);
+    float altitude = max(0.0, (p.y + eye.y) * .5);
+    float bank = exp(-altitude * .075);
+    float extinction = max(0.0, d - 12.0) * haze * (.49 + .50 * bank);
     float sunward = pow(max(0.0, dot(normalize(p - eye), sunDir)), 7.0);
     vec3 air = mistColor + directLight * sunward * .065;
-    return mix(base, air, min(.93, 1.0 - exp(-extinction)));
+    return mix(base, air, min(.86, 1.0 - exp(-extinction)));
   }
 `
 
@@ -122,15 +123,24 @@ export function makeSky(uniforms: Climate) {
         vec3 ray = normalize(world - cameraPosition);
         float height = max(0.0, ray.y);
         float alignment = max(0.0, dot(ray, sunDir));
-        vec3 sky = mix(horizon, zenith, pow(clamp(height * 1.65,0.0,1.0), .48));
-        sky += directLight * (.18 * pow(alignment, 13.0) + 2.0 * pow(alignment, 650.0));
-        vec2 plane = ray.xz / max(.13, height + .085);
-        vec2 shift = vec2(noise2(plane * 2.0), noise2(plane * 2.0 + 9.24));
-        vec2 p = plane * vec2(2.7, 4.1) + shift * 1.5;
-        float cloud = noise2(p) * .57 + noise2(p * 2.04) * .28 + noise2(p * 4.17) * .15;
-        cloud = smoothstep(.51,.75,cloud) * smoothstep(.018,.19,height);
-        vec3 silver = mix(horizon, vec3(.78,.81,.84), .72) + directLight * .1;
-        sky = mix(sky, silver, cloud * .73);
+        vec3 sky = mix(horizon, zenith, smoothstep(-.10,.52,height));
+        sky += directLight * (.12 * pow(alignment, 16.0) + 2.0 * pow(alignment, 650.0));
+        vec2 plane = ray.xz / max(.16, height + .14);
+        vec2 bend = vec2(noise2(plane * .90 + 3.0), noise2(plane * .91 + 9.24));
+        vec2 p = mat2(.93,.37,-.37,.93) * plane * vec2(1.21,2.35) + bend * 1.12;
+        float body = noise2(p) * .58 + noise2(p * 2.07 + 11.0) * .27;
+        float filaments = noise2(p * 4.19 - 4.0) * .10;
+        if (detail > .5) filaments += noise2(p * 9.03 + 2.0) * .05;
+        else filaments += .025;
+        float density = body + filaments;
+        float edgeAA = max(.025, .7 * fwidth(density));
+        float cloud = smoothstep(.59 - edgeAA,.65 + edgeAA,density);
+        float veil = .14 * smoothstep(.47,.59,density);
+        if (detail > .5) veil *= .68 + .65 * noise2(p * vec2(2.0,6.0));
+        float deck = smoothstep(.045,.20,height);
+        vec3 silver = mix(vec3(.51,.61,.72), vec3(.97,.955,.915),smoothstep(.59,.77,density));
+        silver += directLight * (.06 + .08 * pow(alignment,3.0));
+        sky = mix(sky, silver, deck * clamp(cloud * .93 + veil,0.0,1.0));
         gl_FragColor = vec4(sky, 1.0);
         ${output}
       }

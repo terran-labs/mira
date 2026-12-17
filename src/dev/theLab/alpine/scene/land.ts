@@ -1,4 +1,7 @@
 import * as T from 'three'
+import { lakeDistance } from './inlet'
+
+export { lakeDistance } from './inlet'
 
 export const seed = 762031
 export const clamp = (x: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x))
@@ -32,18 +35,51 @@ function mound(x: number, z: number, cx: number, cz: number, rx: number, rz: num
   return Math.exp(-(((x - cx) / rx) ** 2 + ((z - cz) / rz) ** 2))
 }
 
-export function lakeDistance(x: number, z: number) {
-  const bend = -5 * Math.sin(z * 0.035) + 2.3 * Math.sin(z * 0.101)
-  const body = Math.hypot((x - bend) / 48, (z + 70) / 106)
-  return (body - 1) * 42 + 2.1 * Math.sin(z * 0.16 + x * 0.12) + 0.7 * Math.sin(x * 0.39 - z * 0.24)
-}
-
-const summits = [
-  [-136, -207, 93, 62, 127, 0.47], [-94, -255, 68, 55, 145, 0.64],
-  [83, -265, 97, 59, 143, 0.40], [147, -282, 84, 68, 118, 0.54],
-  [19, -361, 58, 74, 111, 0.64], [-80, -387, 78, 89, 156, 0.55],
-  [224, -402, 120, 83, 148, 0.60],
+// Each ridge has a steep open face, a longer back slope and its own bedding direction.
+const ridges = [
+  [-127, -148, 84, 92, 126, -.16, 2.7],
+  [-77, -196, 56, 101, 139, .22, 10.4],
+  [89, -201, 64, 105, 140, .19, 19.2],
+  [141, -221, 57, 88, 117, -.22, 37.7],
+  [10, -309, 68, 125, 119, -.38, 31.1],
+  [-95, -349, 86, 126, 163, .24, 9.4],
+  [226, -356, 119, 156, 154, -.24, 44.1],
 ] as const
+
+function escarpment(x: number, z: number, ridge: typeof ridges[number]) {
+  const [cx, front, width, run, height, strike, phase] = ridge
+  const across = x - cx
+  const a = across / width
+  if (Math.abs(a) >= 1.38 || z > front + 60 || z < front - run - 34) return 0
+
+  const bend = (noise(across * .032 + phase, z * .019) - .5) * 15
+  const toe = front + strike * across + bend
+  const depth = toe - z
+  const flank = Math.pow(clamp(1 - Math.abs(a) ** 2.8), .68)
+  const crest = .84 + .19 * noise(across * .055 + phase, 14.2)
+    + .10 * noise(across * .155, phase)
+
+  // Cut different finger widths into each face. The cuts lean, split and
+  // fade into the upper shoulders instead of running as parallel grooves.
+  const turn = across + depth * .38 + bend * .38
+  const gully = Math.pow(noise(turn * .128 + phase, depth * .032), 3.1)
+  const split = Math.pow(noise(turn * .246 - phase, depth * .093), 4)
+  const incision = (25 * gully + 10 * split) * smooth(-17, 7, depth) * (1 - smooth(22, 54, depth))
+  const wall = smooth(-13, 16, depth - incision)
+  const back = 1 - smooth(run * .2, run, depth)
+  const mass = height * flank * crest * wall * back
+
+  // Fans of talus soften the toe. Short oblique ledges break across the
+  // exposed rock in packets, leaving continuous pale faces between them.
+  const fan = 19 * smooth(-39, 2, depth) * (1 - smooth(9, 32, depth))
+    * (1 - smooth(.47, 1.36, Math.abs(a))) * (.36 + .91 * noise(turn * .074, phase))
+  const ledgeField = depth * .18 + across * .063 + 1.9 * noise(across * .052 + phase, depth * .07)
+  const ledge = ledgeField - Math.floor(ledgeField)
+  const packet = smooth(.49, .77, noise(across * .041, depth * .063 + phase))
+  const ledges = (smooth(.15, .39, ledge) - smooth(.48, .92, ledge)) * packet
+  const broken = (noise(across * .28 + depth * .095, depth * .23) - .5) * 3.8
+  return mass + fan + (ledges * 3.7 + broken) * smooth(18, 68, mass) * back
+}
 
 export function ground(x: number, z: number) {
   const shore = lakeDistance(x, z)
@@ -51,21 +87,11 @@ export function ground(x: number, z: number) {
   const beach = 1 - Math.exp(-shore * 0.27)
   const dirt = beach * (0.75 + 1.35 * noise(x * 0.06, z * 0.06) + 0.35 * noise(x * 0.24, z * 0.24))
   const benches = 8 * mound(x, z, -69, -63, 37, 86) + 7 * mound(x, z, 69, -69, 26, 82)
-  const outcrop = 17 * mound(x, z, 53, -21, 15, 24)
-  const u = x + (noise(x * 0.026, z * 0.025) - 0.5) * 25
-  const v = z + (noise(x * 0.02 + 7, z * 0.018) - 0.5) * 20
+  const shoulder = mound(x + (noise(x * .095, z * .085) - .5) * 7, z, 54, -23, 15, 22)
+  const outcrop = 16 * smooth(.10, .83, shoulder) * (.73 + .27 * noise(x * .21 + z * .13, z * .2))
   let massif = 0
-  for (const [cx, cz, width, run, height, shape] of summits) {
-    const radius = Math.hypot((u - cx + (v - cz) * 0.18) / width, (v - cz) / run)
-    const dome = Math.pow(clamp(1 - radius ** 2), shape)
-    const skirt = 0.15 * mound(u, v, cx, cz, width * 1.24, run * 1.2)
-    const gullies = (noise(x * 0.095 + z * 0.026, z * 0.042) - 0.54) * 9 * smooth(0.1, 0.8, dome)
-    massif = Math.max(massif, (0.86 * dome + skirt) * height + gullies)
-  }
-  const sheet = (massif * 0.235 + 0.35 * Math.sin(x * 0.06) + 0.2 * Math.sin(z * 0.08)) % 1
-  const sheets = (smooth(0.10, 0.34, sheet) - sheet) *
-    smooth(14, 48, massif) * mix(0.7, 3.4, noise(x * 0.034, z * 0.036))
-  return shore * 0.16 * Math.exp(-shore / 16) + beach * (benches + outcrop + massif + sheets) + dirt
+  for (const ridge of ridges) massif = Math.max(massif, escarpment(x, z, ridge))
+  return shore * .16 * Math.exp(-shore / 16) + beach * (benches + outcrop + massif) + dirt
 }
 
 function axis(spans: ReadonlyArray<readonly [number, number, number]>, low: boolean) {
@@ -78,8 +104,8 @@ function axis(spans: ReadonlyArray<readonly [number, number, number]>, low: bool
 }
 
 export function terrain(low: boolean) {
-  const xs = axis([[-470, -96, 60], [-96, 96, 130], [96, 470, 60]], low)
-  const zs = axis([[-610, -190, 74], [-190, -38, 52], [-38, 51, 88], [51, 160, 16]], low)
+  const xs = axis([[-470, -207, 30], [-207, -53, 56], [-53, 53, 76], [53, 204, 58], [204, 470, 30]], low)
+  const zs = axis([[-610, -350, 29], [-350, -120, 95], [-120, -38, 34], [-38, 51, 57], [51, 160, 15]], low)
   const positions: number[] = [], indices: number[] = []
   for (const z of zs) for (const x of xs) positions.push(x, ground(x, z), z)
   for (let j = 1; j < zs.length; j++) {
