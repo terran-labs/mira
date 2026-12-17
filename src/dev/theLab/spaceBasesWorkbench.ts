@@ -30,6 +30,7 @@ import { createTerrainMaterial } from '../../world/terrain/material'
 import { classifySurface, sampleGrid } from '../../world/terrain/surface'
 import { createLavaMaterial } from '../../fx/material'
 import { createWaterSurface } from '../../world/water/surface'
+import { spaceBaseFramePoints, spaceBaseOrbitFrame } from './spaceBasesCamera'
 import { HeightSampler } from '../../world/terrain/sampler'
 import { spaceBaseRecipe, type SpaceBaseSite, type SpaceBaseSiteRequest, type SpaceBaseSiteResponse } from './spaceBasesTerrain'
 import {
@@ -89,6 +90,7 @@ interface BuiltBaseHandle {
   readonly collider: RAPIER.Collider
   readonly spawn: SpaceBaseSpawnPose
   readonly bounds: T.Box3
+  readonly framePoints: readonly T.Vector3[]
 }
 
 export async function mountSpaceBases(
@@ -488,35 +490,15 @@ export async function mountSpaceBases(
   let coreDetail = false
   function frameOrbitCamera(): void {
     if (!currentBase) return
-    const bounds = currentBase.bounds
-    const centre = bounds.getCenter(new T.Vector3())
-    const depth = bounds.getSize(new T.Vector3())
-    const direction = depth.x > depth.z ? new T.Vector3(0.88, 0.62, 0.54) : new T.Vector3(0.54, 0.62, 0.88)
-    direction.normalize()
-    const up = new T.Vector3(0, 1, 0)
-    const right = up.clone().cross(direction).normalize()
-    up.crossVectors(direction, right)
-    const tangentY = Math.tan(T.MathUtils.degToRad(camera.fov) * 0.5) * 0.82
-    const tangentX = tangentY * camera.aspect
-    let distance = 0
-
-    if (coreDetail) {
-      centre.set(0, site.y + site.core.footprintRadius * 0.12, 0)
-      distance = site.core.footprintRadius * 1.12 / Math.min(tangentX, tangentY)
-    } else {
-      const corner = new T.Vector3()
-      for (const x of [bounds.min.x, bounds.max.x])
-        for (const y of [bounds.min.y, bounds.max.y])
-          for (const z of [bounds.min.z, bounds.max.z]) {
-            corner.set(x, y, z).sub(centre)
-            const reach = Math.max(Math.abs(corner.dot(right)) / tangentX, Math.abs(corner.dot(up)) / tangentY)
-            distance = Math.max(distance, corner.dot(direction) + reach)
-          }
-    }
-    orbit.target.copy(centre)
-    camera.position.copy(centre).addScaledVector(direction, distance)
-    camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 6)
-    orbit.maxDistance = Math.max(350, distance * 1.5)
+    const points = currentBase.framePoints
+    const radius = site.core.footprintRadius
+    const core = coreDetail ? points.filter(point => Math.hypot(point.x, point.z) <= radius) : points
+    const visible = core.length ? core : points
+    const fallback = [currentBase.bounds.min, currentBase.bounds.max]
+    const frame = spaceBaseOrbitFrame(visible.length ? visible : fallback, camera.fov, camera.aspect, heightAt)
+    orbit.target.copy(frame.target)
+    camera.position.copy(frame.eye)
+    orbit.maxDistance = Math.max(350, frame.distance * 1.8)
     orbit.update()
   }
 
@@ -528,11 +510,28 @@ export async function mountSpaceBases(
   const chaseGoal = new T.Vector3()
   const lookGoal = new T.Vector3()
   const chasePivot = new T.Vector3()
-  function placeChaseCamera(): void {
+  const chaseEye = new T.Vector3()
+  const chaseAlternate = new T.Vector3()
+  const chaseLens = new T.Vector3()
+  const chaseAim = new T.Vector3()
+  function placeChaseCamera(blend: number): void {
     chasePivot.copy(vehPos)
-    chasePivot.y += 1.15
-    clipCameraAgainstWorld(world, chasePivot, chasePos, 0.38, camera.position, activeVehicle?.body)
-    camera.lookAt(chaseLook)
+    chasePivot.y += 1.2
+    const body = activeVehicle?.body
+    const desired = chasePos.distanceTo(chasePivot)
+    const clipped = clipCameraAgainstWorld(world, chasePivot, chasePos, 0.36, chaseEye, body)
+    if (clipped && chaseEye.distanceToSquared(chasePivot) < desired ** 2 * 0.52) {
+      // A shorter, steeper arm clears low roadside rails without pushing through a roof.
+      chaseAlternate.lerpVectors(chasePivot, chasePos, 0.66)
+      chaseAlternate.y += 3.2
+      clipCameraAgainstWorld(world, chasePivot, chaseAlternate, 0.36, chaseLens, body)
+      if (chaseLens.distanceToSquared(chasePivot) > chaseEye.distanceToSquared(chasePivot)) chaseEye.copy(chaseLens)
+    }
+    chaseLens.copy(camera.position).lerp(chaseEye, blend)
+    clipCameraAgainstWorld(world, chasePivot, chaseLens, 0.33, camera.position, body)
+    const arm = desired ? camera.position.distanceTo(chasePivot) / desired : 1
+    chaseAim.copy(chasePivot).lerp(chaseLook, T.MathUtils.smoothstep(arm, 0.25, 0.95) * 0.45)
+    camera.lookAt(chaseAim)
   }
 
   function snapChaseCamera(): void {
@@ -549,7 +548,7 @@ export async function mountSpaceBases(
     const up = state.vehicle === 'omega' || state.vehicle === 'cyber' ? 5.4 : state.vehicle === 'rey' ? 3.0 : 4.4
     chasePos.copy(vehPos).addScaledVector(vehFwd, -back).add(new T.Vector3(0, up, 0))
     chaseLook.copy(vehPos).addScaledVector(vehFwd, 6).add(new T.Vector3(0, 0.9, 0))
-    placeChaseCamera()
+    placeChaseCamera(1)
   }
 
   // Touch & pointer state for phone/tablet driving without a physical keyboard.
@@ -726,6 +725,7 @@ export async function mountSpaceBases(
       collider,
       spawn,
       bounds,
+      framePoints: spaceBaseFramePoints(built1, root.matrix, heightAt),
     }
 
     applyBaseLod(state.lod)
@@ -738,6 +738,8 @@ export async function mountSpaceBases(
   function setMode(mode: SpaceBaseMode): void {
     state.mode = mode
     const driving = mode === 'drive'
+    camera.fov = driving ? 57 : 48
+    camera.updateProjectionMatrix()
     input.suspended = !driving
     if (!driving) {
       clearTouchControls()
@@ -767,6 +769,10 @@ export async function mountSpaceBases(
   // Wire UI controls.
   const selectDesign = (id: SpaceBaseDesignId) => {
     if (state.archetype === id && state.biome === designById(id).defaultBiome) return
+    if (state.archetype !== id) {
+      coreDetail = false
+      detailBtn.setAttribute('aria-pressed', 'false')
+    }
     state.archetype = id
     state.biome = designById(id).defaultBiome
     biomeSelect.value = state.biome
@@ -946,7 +952,7 @@ export async function mountSpaceBases(
       const blend = 1 - Math.exp(-7.5 * dt)
       chasePos.lerp(chaseGoal, blend)
       chaseLook.lerp(lookGoal, blend)
-      placeChaseCamera()
+      placeChaseCamera(blend)
 
       hudTick += dt
       if (hudTick >= 0.12) {
