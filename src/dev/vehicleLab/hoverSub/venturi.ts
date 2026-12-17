@@ -1,0 +1,243 @@
+import * as THREE from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { cr, loft } from '../../../vehicles/jetgen/shapes'
+import type { Hull } from './hull'
+import type { HoverSubMaterials } from './materials'
+import { foil, ovalRing, stage, sweep } from './parts'
+
+const V = THREE.Vector3
+const DEG = Math.PI / 180
+
+export interface VenturiMechanics {
+  lighting: 'ribbon' | 'segments' | 'twin'
+  fenderFlare: number
+  slide: number
+  nacelleTravel: number
+  shroudTravel: number
+  hingeRadius: number
+  sweep: number
+  tip: number
+  tipTrim: number
+  stabilizerTravel: number
+  stabilizerChord: number
+}
+
+export function venturiNacelleZ(fold: number, design: VenturiMechanics): number {
+  const slide = stage(fold, .35, .8)
+  return 2 - 1.05 * (1 - slide) + slide * design.nacelleTravel
+    + stage(fold, .57, .96) * design.shroudTravel
+}
+
+// The outer edge curls forward around the shoulder. Keep the wide leading flare stiff
+// while the narrower leaf slides between the two skins at the rear.
+const FENDER: number[][] = [
+  [-.68, 1.38, .32, .035],
+  [-.43, 1.40, .35, .18],
+  [.04, 1.32, .355, .21],
+  [.63, 1.30, .36, .23],
+  [1.23, 1.31, .32, .17],
+  [1.64, 1.28, .275, .028],
+]
+const GUIDE_START = .18
+
+function attach(parent: THREE.Object3D, name: string, geometry: THREE.BufferGeometry, material: THREE.Material): void {
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = name
+  mesh.castShadow = mesh.receiveShadow = !material.transparent
+  parent.add(mesh)
+}
+
+function group(parent: THREE.Object3D, name: string): THREE.Group {
+  const object = new THREE.Group()
+  object.name = name
+  parent.add(object)
+  return object
+}
+
+function link(a: THREE.Vector3, b: THREE.Vector3, radius: number): THREE.BufferGeometry {
+  const axis = b.clone().sub(a)
+  return new THREE.CylinderGeometry(radius, radius, axis.length(), 10)
+    .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), axis.normalize()))
+    .translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+}
+
+function fenderSkin(rows: number[][], vertical: number, width: number, depth: number) {
+  return loft(Array.from({ length: 17 }, (_, i) => {
+    const [z, x, y, span] = cr(rows, i / 16)
+    return ovalRing(z, span * width, depth, 2.6, 12, x, y + vertical)
+  }))
+}
+
+/** Sample the actual exterior of the stock shoulder blister. Its parent translates with lift retraction. */
+function shoulderPath(lift: THREE.Object3D): THREE.Vector3[] {
+  const mesh = lift.children.find((child): child is THREE.Mesh => child instanceof THREE.Mesh && child.name === 'round3-paint')
+  if (!mesh) return []
+  // The exhibit may be bobbing or tilted when this study is first selected.
+  // The blister's geometry is already authored in its parent frame.
+  const shell = new THREE.Mesh(mesh.geometry, mesh.material)
+  const bounds = new THREE.Box3().setFromObject(shell, true)
+  const ray = new THREE.Raycaster()
+  const direction = new V(-1, 0, 0)
+  const points: THREE.Vector3[] = []
+  for (let i = 0; i <= 20; i++) {
+    const z = THREE.MathUtils.lerp(bounds.min.z, bounds.max.z, .13 + .74 * i / 20)
+    // Take the outermost hit on a section. This follows the flared lip even where
+    // the blister thins toward either end.
+    let outer: THREE.Vector3 | undefined
+    for (let h = 3; h <= 8; h++) {
+      const y = THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, h / 9)
+      ray.set(new V(bounds.max.x + .04, y, z), direction)
+      const hit = ray.intersectObject(shell, false)[0]?.point
+      if (hit && (!outer || hit.x > outer.x)) outer = hit
+    }
+    if (outer) points.push(outer.add(new V(.006, .003, 0)))
+  }
+  return points
+}
+
+/** A horizontal foil, with the span in +X and the chord trailing toward +Z. */
+const plane = (rows: number[][]) => foil(rows.map(([span, y, z, chord, thickness]) =>
+  [-y, span, z, chord, thickness]), 9, 12).rotateZ(-Math.PI / 2)
+
+interface Side {
+  shoulder: THREE.Group
+  lift: THREE.Object3D
+  slide: THREE.Group
+  hinge: THREE.Group
+  tip: THREE.Group
+  sign: number
+}
+
+export class VenturiDress {
+  readonly surface: THREE.Group[] = []
+  private readonly sides: Side[] = []
+  private readonly stabilizer: THREE.Group
+  private readonly lights: ReturnType<HoverSubMaterials['glow']>[]
+
+  constructor(root: THREE.Group, body: THREE.Object3D, hull: Hull, materials: HoverSubMaterials, private readonly design: VenturiMechanics, index: number) {
+    const stripe = body.getObjectByName('lantern-wing-stripe')!
+    const stripeBounds = new THREE.Box3()
+    stripe.traverse(child => {
+      if (!(child instanceof THREE.Mesh)) return
+      child.geometry.computeBoundingBox()
+      stripeBounds.union(child.geometry.boundingBox!)
+    })
+    const stripeTop = stripeBounds.max
+    const hingeY = stripeTop.y + .005
+    const hingeZ = stripeTop.z - .20
+    const glow = materials.glow(0xffcb83, { to: 0x73e1f2, seed: index, strength: 1.7 })
+    const innerGlow = design.lighting === 'twin'
+      ? materials.glow(0xb682ff, { to: 0x53e4f5, seed: index, strength: 1.35 })
+      : glow
+    this.lights = innerGlow === glow ? [glow] : [glow, innerGlow]
+    const frontRight = body.getObjectByName('lift-FR')!
+    const shoulder = shoulderPath(frontRight)
+    const fender = FENDER.map(([z, x, y, span]) =>
+      [z, x, y, span + design.fenderFlare * Math.max(0, 1 - Math.abs(z + .36) / .60)])
+
+    const lines = (parent: THREE.Group, path: THREE.Vector3[]) => {
+      if (path.length < 3) return
+      const normals = path.map(() => new V(1, .6, 0))
+      if (design.lighting === 'segments') {
+        const segments: THREE.BufferGeometry[] = []
+        for (let i = 0; i < path.length - 2; i += 5) {
+          const band = path.slice(i, i + 4)
+          segments.push(sweep(band, () => .009, {
+            around: 6, squash: .55, normals: normals.slice(0, band.length),
+          }))
+        }
+        attach(parent, 'Fender inlay segments', mergeGeometries(segments), glow.material)
+        for (const geometry of segments) geometry.dispose()
+        return
+      }
+      attach(parent, 'Fender inlay', sweep(path, u => .012 * (.55 + .45 * Math.sin(Math.PI * u)), {
+        around: 6, squash: .55, normals,
+      }), glow.material)
+      if (design.lighting === 'twin') {
+        const lower = path.map(point => point.clone().add(new V(-.006, -.024, 0)))
+        attach(parent, 'Lower fender inlay', sweep(lower, () => .006, {
+          around: 6, squash: .55, normals,
+        }), innerGlow.material)
+      }
+    }
+
+    for (const sign of [1, -1]) {
+      const suffix = sign > 0 ? 'R' : 'L'
+      const side = group(root, `venturi-side-${suffix}`)
+      side.scale.x = sign
+
+      const front = group(side, `front-fender-light-${suffix}`)
+      lines(front, shoulder)
+      const lift = body.getObjectByName(`lift-F${suffix}`)!
+      const aft = group(side, `rear-fender-root-${suffix}`)
+      attach(aft, 'Upper fender shell', fenderSkin(fender, .055, 1, .028), materials.paint)
+      attach(aft, 'Lower fender shell', fenderSkin(fender, -.052, .91, .021), materials.paint)
+      // Two hollow-shell supports seat against the hull, leaving the outer slot open.
+      for (const z of [.42, 1.07]) {
+        const [w, , , y] = hull.at(z)
+        attach(aft, 'Sleeve bearing', link(new V(w - .095, y + .015, z), new V(1.24, .35, z), .035), materials.frame)
+      }
+      const aftLine = Array.from({ length: 26 }, (_, i) => {
+        const [z, x, y, width] = cr(fender, i / 25)
+        return new V(x + width + .004, y + .057, z)
+      })
+      lines(aft, aftLine)
+
+      const sliding = group(side, `rear-fender-stage-${suffix}`)
+      attach(sliding, 'Sliding foil', fenderSkin(fender, 0, .76, .018), materials.titanium)
+      for (const [z, y] of [[.42, .355], [1.07, .33]]) {
+        // The rams are parallel to the slot travel. Their roots remain in the bearings.
+        attach(sliding, 'Fender slider', link(new V(1.19 - design.slide, y, z - .045),
+          new V(1.35, y, z), .015), materials.titanium)
+      }
+      const pivot = group(side, `stern-plane-pivot-${suffix}`)
+      pivot.position.set(.186, hingeY, hingeZ)
+      attach(pivot, 'Stern plane', plane([[.03, 0, -.17, .45, .13], [.33, .008, -.13, .50, .14],
+        [.65, -.015, -.055, .405, .145], [.88, -.056, .05, .30, .15]]), materials.paint)
+      const socket = group(side, `stern-plane-socket-${suffix}`)
+      socket.position.copy(pivot.position)
+      const collar = new THREE.CylinderGeometry(design.hingeRadius, design.hingeRadius, .104, 24)
+      collar.translate(0, -.037, 0)
+      attach(socket, 'Fixed circular bearing', collar, materials.titanium)
+      const tip = group(pivot, `stern-tip-pivot-${suffix}`)
+      tip.position.set(.867, -.052, .12)
+      attach(tip, 'Downswept tip', plane([[0, 0, -.066, .24, .16], [.19, -.038, .025, .22, .15],
+        [.34, -.092, .17, .12, .12]]), materials.accent)
+      attach(tip, 'Tip hinge pin', link(new V(0, 0, -.056), new V(0, 0, .22), .022), materials.titanium)
+
+      this.surface.push(front, aft, sliding, pivot, socket, tip)
+      this.sides.push({ shoulder: front, lift, slide: sliding, hinge: pivot, tip, sign })
+    }
+
+    const base = group(root, 'venturi-stabilizer-root')
+    base.position.set(0, hull.heightAt(0, .82) - .028, .55)
+    const chord = design.stabilizerChord
+    // Two rigid cheeks form a genuine pocket for the rising blade.
+    for (const sign of [1, -1]) {
+      attach(base, 'Stabilizer cheek', foil([[sign * .052, 0, 0, chord, .10],
+        [sign * .052, .16, .10, chord - .15, .085], [sign * .043, .28, .17, chord - .27, .075]], 9, 12), materials.paint)
+    }
+    attach(base, 'Stabilizer heel', link(new V(-.055, .09, chord - .15), new V(.055, .09, chord - .15), .038), materials.titanium)
+    this.stabilizer = group(base, 'venturi-stabilizer-stage')
+    attach(this.stabilizer, 'Rising stabilizer blade', foil([[0, -.24, .125, chord - .31, .066],
+      [0, .19, .16, chord - .34, .065], [0, .30, .27, chord - .46, .068]], 10, 12), materials.paint)
+    this.surface.push(base, this.stabilizer)
+
+    this.pose(0, 0)
+  }
+
+  pose(fold: number, helm: number): void {
+    const slide = stage(fold, GUIDE_START, .84)
+    const yaw = stage(fold, .30, .88)
+    const wet = stage(fold, .55, 1)
+    for (const side of this.sides) {
+      side.shoulder.position.set(side.sign * side.lift.position.x, side.lift.position.y, side.lift.position.z)
+      side.slide.position.set(this.design.slide * slide, 0, .045 * slide)
+      side.hinge.rotation.y = -this.design.sweep * yaw * DEG
+      const trim = this.design.tipTrim * helm * side.sign * wet
+      side.tip.rotation.z = -(this.design.tip * yaw + trim) * DEG
+    }
+    this.stabilizer.position.set(0, this.design.stabilizerTravel * wet, .08 * wet)
+    for (const light of this.lights) light.level.value = .3 + .7 * wet
+  }
+}

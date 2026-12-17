@@ -70,8 +70,11 @@ it('preserves the revised Buggy design and its paired view without overriding th
   })
 })
 
-it('preserves all Lantern comparison links and the original Lantern selectors', () => {
-  for (const scheme of ['lantern', '3', 'lantern-shroud', 'lantern-venturi', 'lantern-keel']) {
+it('restores Venturi mechanisms and preserves the original Lantern links', () => {
+  expect(route('forge=hover-sub-morph')).toEqual({
+    section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'venturi-wrap',
+  })
+  for (const scheme of ['lantern', '3', 'lantern-shroud', 'lantern-venturi', 'lantern-keel', 'venturi-wrap', 'venturi-intake', 'venturi-trim']) {
     expect(route(`forge=hover-sub-morph&scheme=${scheme}&morph=100&env=underwater`)).toEqual({
       section: 'vehicles', vehicle: 'hover-sub-morph', scheme, morph: '100', env: 'underwater',
     })
@@ -85,4 +88,12 @@ it('drops foreign and malformed options and leaves the playtest free of entry ro
   const entry = new URL('https://beta.mira.cc/v/26.12.7/?forge=planets&room=secret&creator=secret&planet=constructor&volcano=invalid&hour=NaN&seed=999999&webgl=1&gfx=4')
   expect(Object.fromEntries(forgeRoute(entry.searchParams))).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
   expect(Object.fromEntries(copyLabVisitSwitches(entry, new URL('/', entry)).searchParams)).toEqual({ v: '26.12.7', webgl: '1', gfx: '4' })
+})
+
+it('forwards the UFO studies\' own selectors and nothing else', () => {
+  expect(route('forge=ufo+studies&u.class=pyramid&u.style=opal-facets&u.craft=boomerang&u.mist=triangle&x=1&u.bad=%3Cscript%3E&u.unknown=1')).toEqual({
+    section: 'ufo studies', 'u.class': 'pyramid', 'u.style': 'opal-facets', 'u.craft': 'boomerang', 'u.mist': 'triangle',
+  })
+  expect(route('forge=ufo+studies')).toEqual({ section: 'ufo studies' })
+  expect(route('forge=ufo+studies&u.at=12.5&u.scale=1.235e%2B4')).toEqual({ section: 'ufo studies', 'u.at': '12.5', 'u.scale': '1.235e+4' })
 })

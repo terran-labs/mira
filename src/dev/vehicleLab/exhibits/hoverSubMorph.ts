@@ -1,6 +1,5 @@
 /**
- * Hover to submarine study (issue #373, Lantern pass): the game's hovercraft with the earlier
- * Spirula schemes and three single-propeller Lantern comparisons.
+ * Hover to submarine study (issue #373): Venturi mechanisms and their earlier references.
  *
  * Vehicle lab only. The game's hovercraft is not touched: every variation draws the live body
  * (vehicles/hover/HoverBody.ts) and adds its parts round it in hoverSub/rig.ts, with its
@@ -9,9 +8,9 @@
  * The controls sit over the view (LabModel.overlay), so they are in reach on a phone with the
  * sheet closed and while orbiting; the same panel is in the sidebar under Submarine.
  *
- *   vehicle-lab.html?vehicle=hover-sub-morph&scheme=lantern-shroud|lantern-venturi|lantern-keel&morph=0..100&env=surface|underwater&auto=1
+ *   vehicle-lab.html?vehicle=hover-sub-morph&scheme=venturi-wrap|venturi-intake|venturi-trim&morph=0..100&env=surface|underwater&auto=1
  *
- * For scripted frames: vehicleLab.control('sub.scheme', 0..6), control('sub.morph', 0..100),
+ * For scripted frames: vehicleLab.control('sub.scheme', 0..9), control('sub.morph', 0..100),
  * control('sub.sub', true|false) to play, control('sub.auto', true|false),
  * control('sub.underwater', true|false).
  */
@@ -27,7 +26,7 @@ const REST = 1.6
 /** Height of the hull over the floor: riding its cushion, and swimming over the seabed. */
 const GAP = { hover: .3, sub: .7 }
 const DEG = Math.PI / 180
-const LANTERN_INDEX = SUB_SCHEMES.findIndex(scheme => scheme.id === 'lantern')
+const VENTURI_INDEX = SUB_SCHEMES.findIndex(scheme => scheme.venturi)
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 const smooth = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
@@ -43,7 +42,7 @@ export const hoverSubMorph: LabExhibit = {
   async designs() {
     return [{
       id: 'organic-sub', name: 'Hovercraft: hover to submarine',
-      notes: ['Compare 04 Lantern with Shroud, Venturi and Keel at the same morph position. Each new variant starts with the live hull at 0%, then deploys smaller forefins, one extending propeller, and a pair of swept tails.'],
+      notes: ['Compare three Venturi mechanisms at the same morph position. Open Reference studies to revisit Venturi 6 or an earlier hull.'],
     }]
   },
   async build(_info, ctx) {
@@ -56,7 +55,7 @@ export const hoverSubMorph: LabExhibit = {
     const query = new URLSearchParams(location.search)
     const named = SUB_SCHEMES.findIndex(s => s.id === query.get('scheme'))
     const numbered = query.get('scheme') === null ? NaN : Number(query.get('scheme'))
-    let scheme = named >= 0 ? named : Number.isInteger(numbered) && numbered >= 0 && numbered < SUB_SCHEMES.length ? numbered : 0
+    let scheme = named >= 0 ? named : Number.isInteger(numbered) && numbered >= 0 && numbered < SUB_SCHEMES.length ? numbered : VENTURI_INDEX
     let morph = clamp01((Number(query.get('morph')) || 0) / 100)
     /** Where a running morph is heading, or null when it is at rest or being dragged. */
     let target: number | null = null
@@ -101,11 +100,11 @@ export const hoverSubMorph: LabExhibit = {
 
     const panel = (compact: boolean) => {
       const root = ui.el('div', 'submorph')
-      const comparing = SUB_SCHEMES.slice(LANTERN_INDEX)
-      const pick = ui.segmented('Compare Lantern', comparing.map(s => s.short), scheme - LANTERN_INDEX,
-        index => setScheme(index + LANTERN_INDEX))
-      const earlier = ui.choice('Earlier studies', ['Lantern comparison', ...SUB_SCHEMES.slice(0, LANTERN_INDEX).map(s => s.short)],
-        scheme < LANTERN_INDEX ? scheme + 1 : 0, index => setScheme(index === 0 ? LANTERN_INDEX : index - 1))
+      const comparing = SUB_SCHEMES.slice(VENTURI_INDEX)
+      const pick = ui.segmented('Venturi mechanisms', comparing.map(s => s.short), scheme - VENTURI_INDEX,
+        index => setScheme(index + VENTURI_INDEX))
+      const earlier = ui.choice('Reference studies', ['Venturi mechanisms', ...SUB_SCHEMES.slice(0, VENTURI_INDEX).map(s => s.short)],
+        scheme < VENTURI_INDEX ? scheme + 1 : 0, index => setScheme(index === 0 ? VENTURI_INDEX : index - 1))
       const tagline = ui.el('div', 'note submorph-tagline')
       // What moves, and how it would handle, in full. Closed over the view, where it would cover the craft.
       const about = ui.el('details', 'submorph-about')
@@ -135,8 +134,8 @@ export const hoverSubMorph: LabExhibit = {
         sync() {
           if (shown !== scheme) {
             shown = scheme
-            pick.set(scheme - LANTERN_INDEX)
-            earlier.set(scheme < LANTERN_INDEX ? scheme + 1 : 0)
+            pick.set(scheme - VENTURI_INDEX)
+            earlier.set(scheme < VENTURI_INDEX ? scheme + 1 : 0)
             const s = SUB_SCHEMES[scheme]
             tagline.textContent = `${s.name}. ${s.tagline}`
             name.textContent = 'What moves, and how it swims'
