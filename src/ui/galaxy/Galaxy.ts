@@ -4012,7 +4012,8 @@ export class Galaxy {
     }
     const drawnPositions = lobbyDrawnPositions(places, view, orbitTransform, this.orbitCompression, squeezeWidth !== undefined)
     for (const [i, place] of places.entries()) place.position = drawnPositions[i]
-    const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival)
+    // Settled: the framing within framingMoves' 0.001 of its goal, even while that goal creeps as the view follows.
+    const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival, framingLag === 0)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = mark.box
     const visibleWipe = import.meta.env.DEV ? mix(1, mark.wipe, this.markStudyBlend.dissolve) : mark.wipe
     this.markShown = mark.placement ? mark.opacity * visibleWipe * reveal.mark * (1 - this.dive) : 0
@@ -4473,8 +4474,6 @@ export class Galaxy {
   private overviewMarkRise = 0
   /** Set by a rotation with a world's card open: the rise belongs to the other layout (#747). */
   private markRiseLayoutStale = false
-  /** The framing a stale rotation height last waited on, to solve it only once the framing has settled. */
-  private markRiseFraming = ''
   /**
    * The name's height above the Sun as stepMark solves it at the overview's rest, for this layout: in
    * the pose closing the card returns to (freshPose without the selection, at the current heading),
@@ -4544,7 +4543,7 @@ export class Galaxy {
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[], arrival: Float32Array): { mode: number; placement: ReturnType<typeof placeWordmark> | null; box?: WordmarkBox; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[], arrival: Float32Array, framingSettled: boolean): { mode: number; placement: ReturnType<typeof placeWordmark> | null; box?: WordmarkBox; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
     const sunZ = Math.max(0.001, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
     const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
     const halfShort = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
@@ -4619,19 +4618,28 @@ export class Galaxy {
     // some 360 px above a landscape screen (#747).
     if (this.selectedBiome === undefined) this.markRiseLayoutStale = false
     else if (this.markRiseLayoutStale && overview && !lift && halfShort > 0) {
+      const rail = this.options.landscapeSky?.() !== undefined
+      // The selection's own framing ease (frameName or easeTo, or one waiting for the tap's finger to lift)
+      // still tilting the view to the selected pitch: wait for it to land rather than read the moving
+      // pitch as the player's. An ease to another pitch, a yaw-only turn and a drag (which drops the
+      // pending ease) do not wait.
+      const ease = this.returnTo?.framing ? this.returnTo.to : this.pendingEase
+      const tilting = ease !== undefined && this.selectionPose !== undefined &&
+        Math.abs(ease.pitch - this.selectionPose.pitch) < 1e-3 && Math.abs(this.pitch - ease.pitch) >= 1e-3
       const automatic = !dragging && this.selectionPose !== undefined && Math.abs(this.pitch - this.selectionPose.pitch) < 1e-3
-      if (automatic && this.options.landscapeSky?.() !== undefined) {
+      if (rail && tilting) {
+        // Held stale until the tilt lands; the readiness below is checked again then.
+      } else if (automatic && rail) {
         // Into the short landscape rail with the automatic view: the overview's own height would stand
         // the name among the rail's globes, where their wipe dissolves it. Solve it once in the drawn
         // layout instead, by the overview's anchor rule against the rail's drawn globes and this frame's
-        // anchor (not the eased one), once the rail and framing have settled at the new size.
-        const framing = this.framing.join()
-        if (railDiscs && framing === this.markRiseFraming) {
+        // anchor (not the eased one), on the first frame the rail has drawn at the new size with the
+        // framing settled (its ease done; the goal may still creep as the view follows the formation).
+        if (railDiscs && framingSettled) {
           this.markRiseLayoutStale = false
           const target = (frameY - lobbyDetailsWordmarkY(goalAnchor, pan, usableTop, markHeight)) / halfShort * view.tan
           this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
         }
-        this.markRiseFraming = framing
       } else {
         this.markRiseLayoutStale = false
         this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival)
