@@ -76,6 +76,16 @@ describe('In This Build', () => {
     }
   })
 
+  it('opens the expanded Arrival Court in the Lab when the review card offers to drive it', () => {
+    const card = buildManifest.find(feature => feature.id === 'space-bases-lab')
+    const action = card?.actions.find(candidate => candidate.label === 'Drive the Arrival Court')
+    expect(action).toMatchObject({
+      kind: 'study',
+      section: 'Space Bases',
+      query: { archetype: 'arrival-court', mode: 'drive' },
+    })
+  })
+
   it('keeps every Forge section reachable from its link and opens the requested showcase', () => {
     for (const section of sections) expect(sectionFromQuery(new URLSearchParams(sectionLink(section, new URLSearchParams())))).toBe(section)
     expect(sectionFromQuery(forgeRoute(new URLSearchParams('forge=in+this+build')))).toBe('In This Build')
