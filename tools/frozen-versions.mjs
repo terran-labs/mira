@@ -289,7 +289,7 @@ export async function r2Preflight({ store, archive = archiveDir(), log = (/** @t
  * src/core/frozenResources.ts). The Worker routes the exempt paths by version. Rename the file
  * (or give it a content hash) instead. Returns the offending paths.
  */
-export const WORKER_ROUTED = /^(index\.html|build\.json|models\/|v\/)/
+export const WORKER_ROUTED = /^(index\.html|forge\.html$|build\.json|models\/|v\/)/
 export function changedInPlace(dist, versions, archive = archiveDir()) {
   const changed = []
   for (const file of walk(dist)) {
