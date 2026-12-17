@@ -22,6 +22,7 @@ import {
   RAMP_APPROACH,
   LEVIATHAN_ENVELOPE,
   type ArchMaterialRole,
+  type AvenueSpec,
   type BiosphereSpec,
   type DeckSpec,
   type DomeSpec,
@@ -782,6 +783,34 @@ function addGroundApproach(
   }
 }
 
+/** Draw a terrain decal as one ribbon. Its inlays never enter the base collider. */
+function emitAvenue(m: MeshCollector, avenue: AvenueSpec, ground?: LocalGround): void {
+  const { points, halfWidth } = avenue
+  const { left, right } = ribbonEdges(points, halfWidth, false)
+  const bands = [0, 0.025, 0.037, 0.07, 0.28, 0.496, 0.504, 0.72, 0.93, 0.963, 0.975, 1]
+  const rows = points.map((point, i) => bands.map((t): V3 => {
+    const x = left[i][0] + (right[i][0] - left[i][0]) * t
+    const z = left[i][2] + (right[i][2] - left[i][2]) * t
+    return [x, (ground?.(x, z) ?? point[1]) + 0.12, z]
+  }))
+  let distance = 0
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i]
+    const step = Math.hypot(points[i][0] - points[i - 1][0], points[i][2] - points[i - 1][2])
+    const laneDash = (distance + step * 0.5) % 12 < 5
+    for (let j = 1; j < bands.length; j++) {
+      const role = j === 2 || j === 10 ? 'glow' : j === 6 && laneDash ? 'accent'
+        : j <= 3 || j >= 9 ? 'deck' : 'trim'
+      m.addQuad(role, a[j - 1], a[j], b[j], b[j - 1], false)
+      if (m.collectFaces) {
+        m.clearance.addFace(a[j - 1], a[j], b[j], 0, true)
+        m.clearance.addFace(a[j - 1], b[j], b[j - 1], 0, true)
+      }
+    }
+    distance += step
+  }
+}
+
 function emitRamp(
   m: MeshCollector,
   r: RampSpec,
@@ -1403,8 +1432,8 @@ function emitSweepingArch(
     m.addQuad('shell', iB0, iF0, iF1, iB1, true)
     m.addQuad(glowSpine ? 'glow' : 'accent', oF0, oB0, oB1, oF1, true)
   }
-  // Anchor ground-level sweeping arch piers into terrain so outer arches never float on slopes.
-  if (y <= 1.5) {
+  // Anchor freestanding sweeping arch piers into terrain, including gateways uphill of the base.
+  if (a.terrainFooting || y <= 1.5) {
     const hz = thickness * 0.55
     for (const side of [-1, 1]) {
       const [fx, , fz] = pt(side * (halfSpan + thickness * 0.5), 0, 0)
@@ -1978,6 +2007,7 @@ function emitBasePrimitives(
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
+      case 'avenue': emitAvenue(m, prim, localGroundY); break
       case 'ramp': emitRamp(m, prim, lod, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, localGroundY); break
       case 'skybridge': emitSkybridge(m, prim, lod, localGroundY); break
