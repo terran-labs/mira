@@ -1192,6 +1192,64 @@ interface OverviewViewport {
 type OverviewView = ReturnType<typeof poseView>
 type OverviewPose = { yaw: number; pitch: number; distance: number }
 
+/** How the frame compresses orbit positions before projecting them (lobbyOrbitTransform). */
+export interface LobbyOrbitTransform {
+  /** Across, into the short landscape sky column or a portrait screen's width: 1 for none. */
+  readonly horizontal: number
+  /** The Sun's on-screen axes the compressions act about. */
+  readonly axisX: Vec
+  readonly axis: Vec
+}
+
+/**
+ * The drawn orbit transform (#747): the frame and the selected view's heading choice both use this,
+ * so the view is chosen for the picture that is drawn. `squeezeWidth` is the short landscape sky
+ * column's width or a portrait screen's width when lobby.portraitSqueeze is on.
+ */
+export function lobbyOrbitTransform(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, hostWidth: number, hostHeight: number,
+  framing: Readonly<Vec>, squeezeWidth: number | undefined): LobbyOrbitTransform {
+  const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
+  const sunSlope = -dot(view.eye, view.up) / sunDepth, sunSlopeX = -dot(view.eye, view.right) / sunDepth
+  let horizontal = 1
+  if (squeezeWidth !== undefined) {
+    const half = Math.min(hostWidth, hostHeight) / 2
+    const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
+    const scale = framing[2]
+    const sunX = hostWidth * framing[0] + sunSlopeX * half * scale / view.tan
+    horizontal = lobbyOrbitWidthCompression(squeezeWidth, sunX, scale, right, left, radius)
+  }
+  return {
+    horizontal,
+    axisX: [view.right[0] - view.forward[0] * sunSlopeX, view.right[1] - view.forward[1] * sunSlopeX, view.right[2] - view.forward[2] * sunSlopeX],
+    axis: [view.up[0] - view.forward[0] * sunSlope, view.up[1] - view.forward[1] * sunSlope, view.up[2] - view.forward[2] * sunSlope],
+  }
+}
+
+/**
+ * Orbit positions as drawn: vertically by the framing's orbit `compression` and across by the
+ * transform, both about the Sun's axes. With a squeeze, a moon keeps its own local orbit about its
+ * compressed parent. `places` is not changed.
+ */
+export function lobbyDrawnPositions(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, transform: LobbyOrbitTransform,
+  compression: number, squeezed: boolean): Vec[] {
+  const compress = (point: Vec): Vec => {
+    if (compression < 1) point = compressLobbyOrbitPoint(point, transform.axis, view.up, compression)
+    if (transform.horizontal < 1) point = compressLobbyOrbitPoint(point, transform.axisX, view.right, transform.horizontal)
+    return point
+  }
+  if (squeezed) {
+    const centres = places.map(place => place.position)
+    return places.map(place => {
+      const parent = place.parent === undefined ? undefined : centres[place.parent]
+      if (!parent) return compress(place.position)
+      // Move the parent orbit into the sky column, preserving the moon's own local orbit.
+      const centre = compress(parent), offset = sub(place.position, parent)
+      return [centre[0] + offset[0], centre[1] + offset[1], centre[2] + offset[2]]
+    })
+  }
+  return compression < 1 ? places.map(place => compress(place.position)) : places.map(place => place.position)
+}
+
 export function overviewProjection(view: OverviewView, viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame'>) {
   const { width, height, frame } = viewport
   const half = Math.min(width, height) * frame[2] / 2
@@ -1382,6 +1440,140 @@ export function selectedWorldPose(places: readonly OrbitPlace[], index: number, 
     if (clearance > best.clearance) best = { yaw, clearance }
   }
   return { ...pose, yaw: best.yaw }
+}
+
+/** The display formation's turn rate, rad per second of the display orbit clock (one lap per LOBBY_ORBIT_PERIOD). */
+export const LOBBY_FOLLOW_RATE = 2 * Math.PI / LOBBY_ORBIT_PERIOD
+/** The steepest tilt the selected view may take on its own from the default flat one, rad. */
+export const LOBBY_FOLLOW_MAX_PITCH = 0.2
+
+export interface FollowHeadingInput {
+  bodies: readonly OrbitBody[]
+  /** The selected world. */
+  index: number
+  /** The display orbit clock at the choice. */
+  clock: number
+  /** The view now: yaw, the requested tilt and distance. */
+  pose: OverviewPose
+  /** The registry's largest turn for a selection (lobby.select.yawMax), rad. */
+  yawMax: number
+  /** The steepest tilt allowed: the requested one, or up to LOBBY_FOLLOW_MAX_PITCH from the default. */
+  pitchMax: number
+  width: number
+  height: number
+  /** The settled framing, orbit compression and squeeze the frame draws with. */
+  framing: Readonly<Vec>
+  compression: number
+  squeezeWidth: number | undefined
+  landscape: boolean
+  /** The open card's top, px, when it sits below the scene (not beside it on the landscape rail). */
+  cardTop?: number
+}
+
+/** The worst gaps of one pose over the lap ahead, px. `hard` must not be negative; `otherSun` is preferred. */
+export interface FollowScore {
+  /** The least of: the selected world to the Sun, unrelated silhouettes, the screen edges and the card. */
+  hard: number
+  /** The other planets to the Sun (a moon passing its own planet is not counted). */
+  otherSun: number
+  /** The selected world stays drawn on screen through the lap. */
+  selectedShown: boolean
+}
+
+export interface FollowChoice extends FollowScore {
+  /** The turn from `pose.yaw`, rad, and the tilt. */
+  turn: number
+  pitch: number
+  /** Which rule chose it: every planet clear of the Sun, the selected world's requirements only, or the least bad. */
+  rule: 'all-clear' | 'clear' | 'least-bad'
+}
+
+/**
+ * The selected view's heading (#747), chosen once while its card is open, for a camera that turns
+ * with the display formation (LOBBY_FOLLOW_RATE) so the composition holds as the worlds circle.
+ * Each pose is judged over one lap ahead and the Moon's month, as the frame draws it (shared
+ * lobbyOrbitTransform and lobbyDrawnPositions, the settled framing and card), at every sampled moment:
+ * the selected world drawn, clear of the Sun, and pickable (its centre not under its moon or planet)
+ * when its card opens; unrelated globes
+ * (a moon included) apart; every globe inside the screen; nothing below the card's top. A body that
+ * is not drawn fails the pose rather than being skipped. Every other planet clear of the Sun is
+ * preferred; a moon may pass its own planet.
+ *
+ * Turns are tried nearest first, within `yawMax`, at the requested tilt, then (only when `pitchMax`
+ * allows) a little steeper. The nearest pose with every planet clear of the Sun wins, else the nearest
+ * meeting the selected world's requirements, else the pose with the best true worst gap. A pose is
+ * abandoned early only once it can neither meet the requirements nor beat the best so far.
+ * A generator, so the caller can spread the work over frames; one candidate per step.
+ */
+export function* followHeadingSearch(input: FollowHeadingInput): Generator<undefined, FollowChoice> {
+  const { bodies, index, pose, width, height } = input
+  const paths = orbitalPaths(bodies, false, 'lobby-display')
+  const moons = paths.flatMap((path, i) => path.parent !== undefined ? [i] : [])
+  // The opening moment as it is (the Moon where it is now), then the lap ahead over the Moon's month.
+  const lap: { t: number; places: OrbitPlace[]; opening?: boolean }[] = [{ t: 0, places: placesAt(paths, input.clock), opening: true }]
+  for (let k = 0; k < 24; k++) for (let m = 0; m < 8; m++) {
+    const t = LOBBY_ORBIT_PERIOD * k / 24
+    lap.push({ t, places: placesAt(paths, input.clock + t, undefined, paths.map((_, i) => moons.includes(i) ? m * Math.PI / 4 : undefined)) })
+  }
+  const score = (yaw: number, pitch: number, giveUpBelow: number): FollowScore => {
+    let hard = Infinity, otherSun = Infinity, selectedShown = true
+    for (const { t, places, opening } of lap) {
+      const at = { yaw: yaw - LOBBY_FOLLOW_RATE * t, pitch, reach: pose.distance, target: [0, 0, 0] as Vec }
+      const view = input.landscape ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
+      const { project, sun } = overviewProjection(view, { width, height, frame: input.framing })
+      const transform = lobbyOrbitTransform(places, view, width, height, input.framing, input.squeezeWidth)
+      const drawn = lobbyDrawnPositions(places, view, transform, input.compression, input.squeezeWidth !== undefined)
+      const discs = places.map((place, k) => project(drawn[k], place.radius))
+      for (let a = 0; a < discs.length; a++) {
+        const A = discs[a]
+        if (!A.visible) { hard = -Infinity; if (a === index) selectedShown = false; continue }
+        const edge = Math.min(A.x - A.limb, width - A.x - A.limb, A.y - A.limb, height - A.y - A.limb)
+        if (a === index && (A.x < 0 || A.x > width || A.y < 0 || A.y > height)) { selectedShown = false; hard = -Infinity }
+        hard = Math.min(hard, edge)
+        if (input.cardTop !== undefined) hard = Math.min(hard, input.cardTop - (A.y + A.limb))
+        if (places[a].parent === undefined) {
+          const toSun = Math.hypot(A.x - sun.x, A.y - sun.y) - A.limb - sun.radius
+          if (a === index) hard = Math.min(hard, toSun); else otherSun = Math.min(otherSun, toSun)
+        } else if (a === index) hard = Math.min(hard, Math.hypot(A.x - sun.x, A.y - sun.y) - A.limb - sun.radius)
+        for (let b = 0; b < a; b++) {
+          const B = discs[b]
+          if (!B.visible) continue
+          const gap = Math.hypot(A.x - B.x, A.y - B.y) - A.limb - B.limb
+          if (places[a].parent === b || places[b].parent === a) {
+            // A moon may pass its own planet, but the selected one stays pickable as its card opens:
+            // its centre not under the nearer of the two.
+            const centre = Math.hypot(A.x - B.x, A.y - B.y)
+            if (opening && ((a === index && B.depth < A.depth && centre < B.limb) || (b === index && A.depth < B.depth && centre < A.limb))) hard = -Infinity
+            continue
+          }
+          hard = Math.min(hard, gap)
+        }
+      }
+      if (hard < giveUpBelow) return { hard, otherSun, selectedShown }
+    }
+    return { hard, otherSun, selectedShown }
+  }
+  const pitches = [pose.pitch]
+  for (let p = Math.round(pose.pitch * 100) + 1; p <= Math.round(input.pitchMax * 100); p++) pitches.push(p / 100)
+  const steps = Math.floor(input.yawMax / (Math.PI / 180) + 1e-9)
+  let allClear: FollowChoice | null = null, clear: FollowChoice | null = null, best: FollowChoice | null = null
+  search: for (const pitch of pitches) for (let i = 0; i <= steps; i++) for (const sign of i ? [1, -1] : [1]) {
+    const turn = sign * i * Math.PI / 180
+    const s = score(pose.yaw + turn, pitch, clear ? 0 : Math.min(0, best?.hard ?? -Infinity))
+    const choice = { ...s, turn, pitch, rule: 'least-bad' as FollowChoice['rule'] }
+    // The nearest pose with every planet clear of the Sun wins outright.
+    if (s.hard >= 0 && s.otherSun >= 0) { allClear = { ...choice, rule: 'all-clear' }; break search }
+    else if (s.hard >= 0 && !clear) clear = { ...choice, rule: 'clear' }
+    else if (!best || s.hard > best.hard) best = choice
+    yield
+  }
+  return allClear ?? clear ?? best ?? { hard: -Infinity, otherSun: -Infinity, selectedShown: false, turn: 0, pitch: pose.pitch, rule: 'least-bad' }
+}
+
+/** followHeadingSearch run to the end at once (tests and other synchronous callers). */
+export function chooseFollowHeading(input: FollowHeadingInput): FollowChoice {
+  const search = followHeadingSearch(input)
+  for (;;) { const step = search.next(); if (step.done) return step.value }
 }
 
 /** Ease local render offsets without ever changing the simulation or camera. */
@@ -2367,6 +2559,8 @@ const RETURN_MS = RETURN_VIEW_SECONDS * 1000
 const MARK_STAR = 0.05
 /** Milliseconds frameName takes to bring the name into view behind a lobby sheet. */
 const FRAME_MS = 900
+/** Milliseconds a frame may spend on the selected view's heading choice (stepFollowSearch). */
+const FOLLOW_SEARCH_MS = 3
 const smootherstep = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (t * 6 - 15) + 10) }
 const rgb = (hex: number): [number, number, number] => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]
 type Vec = [number, number, number]
@@ -2533,6 +2727,16 @@ export class Galaxy {
   private target: Vec = [0, 0, 0]
   /** The view's turn and tilt under the finger: see SWING. this.yaw and this.pitch are what is shown. */
   private swingYaw: SwingAxis = { aim: 0.6, aimSpeed: 0, view: 0.6, viewSpeed: 0 }
+  /** The squeeze width the last frame drew with (lobbyOrbitTransform), for the selected view's heading choice. */
+  private drawnSqueezeWidth: number | undefined = undefined
+  /** The display orbit clock at the last swing, so the selected view turns by its signed change. */
+  private followClock: number | null = null
+  /** An open card's view turns with the formation; off when its chosen pose would hide the selected world. */
+  private followSelected = false
+  /** The selected view's heading choice: waiting for the card to settle, in progress, and its result. */
+  private followPending = false
+  private followSearch: Generator<undefined, FollowChoice> | null = null
+  private followChoice: FollowChoice | null = null
   private swingPitch: SwingAxis = { aim: REST.pitch, aimSpeed: 0, view: REST.pitch, viewSpeed: 0 }
   /** When the view was last handled (a pointer, key, wheel or stick, or a world chosen or left), on the frame clock. */
   private handled = performance.now()
@@ -3548,28 +3752,13 @@ export class Galaxy {
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
     this.detailsPanShown = mix(this.detailsPanShown, detailsPanGoal, frameEase)
+    this.stepFollowSearch(framingMoves, bannerTop)
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
-    const sunSlopeX = -dot(view.eye, view.right) / sunDepth
-    let horizontalCompression = 1
     // The short landscape sky column, or a portrait screen's width (lobby.portraitSqueeze).
     const squeezeWidth = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
-    if (squeezeWidth !== undefined) {
-      const half = Math.min(this.hostWidth, this.hostHeight) / 2
-      const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
-      const scale = this.framing[2]
-      const sunX = this.hostWidth * this.framing[0] + sunSlopeX * half * scale / view.tan
-      horizontalCompression = lobbyOrbitWidthCompression(squeezeWidth, sunX, scale, right, left, radius)
-    }
-    const orbitAxisX: Vec = [
-      view.right[0] - view.forward[0] * sunSlopeX,
-      view.right[1] - view.forward[1] * sunSlopeX,
-      view.right[2] - view.forward[2] * sunSlopeX,
-    ]
-    const orbitAxis: Vec = [
-      view.up[0] - view.forward[0] * sunSlope,
-      view.up[1] - view.forward[1] * sunSlope,
-      view.up[2] - view.forward[2] * sunSlope,
-    ]
+    this.drawnSqueezeWidth = squeezeWidth
+    const orbitTransform = lobbyOrbitTransform(places, view, this.hostWidth, this.hostHeight, this.framing, squeezeWidth)
+    const horizontalCompression = orbitTransform.horizontal, orbitAxisX = orbitTransform.axisX, orbitAxis = orbitTransform.axis
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
     if (still && this.opening && this.openingAt === null) { this.opening = null; this.chrome(null) }
@@ -3634,25 +3823,8 @@ export class Galaxy {
         trailBuf[o] = p[0]; trailBuf[o + 1] = p[1]; trailBuf[o + 2] = p[2]; trailBuf[o + 3] = 0
       }
     }
-    const compress = (point: Vec) => {
-      if (this.orbitCompression < 1) point = compressLobbyOrbitPoint(point, orbitAxis, view.up, this.orbitCompression)
-      if (horizontalCompression < 1) point = compressLobbyOrbitPoint(point, orbitAxisX, view.right, horizontalCompression)
-      return point
-    }
-    if (squeezeWidth !== undefined) {
-      const orbitCentres = places.map(place => place.position)
-      for (const place of places) {
-        const parent = place.parent === undefined ? undefined : orbitCentres[place.parent]
-        if (parent) {
-          // Move the parent orbit into the sky column, preserving the moon's own local orbit.
-          const centre = compress(parent)
-          const offset = sub(place.position, parent)
-          place.position = [centre[0] + offset[0], centre[1] + offset[1], centre[2] + offset[2]]
-        } else place.position = compress(place.position)
-      }
-    } else if (this.orbitCompression < 1) {
-      for (const place of places) place.position = compress(place.position)
-    }
+    const drawnPositions = lobbyDrawnPositions(places, view, orbitTransform, this.orbitCompression, squeezeWidth !== undefined)
+    for (const [i, place] of places.entries()) place.position = drawnPositions[i]
     const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = mark.box
     const visibleWipe = import.meta.env.DEV ? mix(1, mark.wipe, this.markStudyBlend.dissolve) : mark.wipe
@@ -4399,7 +4571,14 @@ export class Galaxy {
     this.adopt()
     // Left alone, the view drifts very slowly round, aim and view together.
     // (Held still with the orbits while a planet is being read: motionScale.)
-    if (drift) { const turn = 0.018 * Math.min(0.1, elapsed) * this.motionScale; this.swingYaw.aim += turn; this.swingYaw.view += turn }
+    // While a card is open the view turns with the display formation by the orbit clock's own signed
+    // change (#747), in place of the drift, so its framing holds as the worlds circle. Only where the
+    // drift would run (no drag, held clock, opening or reduced motion), and never across a clock jump.
+    const clockStep = this.orbitClock - (this.followClock ?? this.orbitClock)
+    this.followClock = this.orbitClock
+    if (drift && this.followSelected && this.selectionPose && this.selectedBiome !== undefined) {
+      if (Math.abs(clockStep) < 1) { const turn = -LOBBY_FOLLOW_RATE * clockStep; this.swingYaw.aim += turn; this.swingYaw.view += turn }
+    } else if (drift) { const turn = 0.018 * Math.min(0.1, elapsed) * this.motionScale; this.swingYaw.aim += turn; this.swingYaw.view += turn }
     const dt = Math.min(0.25, elapsed), held = this.drag !== null
     // Left alone on the whole system, the tilt settles to the resting view: aim and view
     // together, as the drift moves them, so the spring stays at rest and nothing fights.
@@ -4498,12 +4677,55 @@ export class Galaxy {
     this.selectedBiome = id
     this.wake = 2
     // Frame the selected world once, at selection (no per-frame correction), and go back on close.
+    this.followSearch = null; this.followChoice = null
+    this.followPending = id !== undefined && !this.reduced.matches
+    this.followSelected = id !== undefined
     if (id !== undefined) this.frameSelection()
     else if (previous !== undefined && (this.selectionPose || this.pendingEase)) {
       this.pendingEase = undefined
       this.selectionPose = undefined
       this.easeTo({ ...this.freshPose(), yaw: this.yaw })
     } else this.selectionPose = undefined
+  }
+  /**
+   * The selected view's heading (#747): once its card has settled (framing still, the selection's ease
+   * done, no drag, a running clock, motion allowed), followHeadingSearch runs a few candidates a frame
+   * with the framing, compression, squeeze and card the frame draws with; then the view eases once to
+   * the chosen turn and tilt, allowing for the formation's turn during the ease. A choice that would
+   * hide the selected world stops the view from following.
+   */
+  private stepFollowSearch(framingMoves: boolean, bannerTop: number | undefined): void {
+    if (!this.followPending || !this.selectionPose || this.selectedBiome === undefined) return
+    if (this.reduced.matches || this.clockHold || this.drag || this.pointers.size > 0) return
+    if (!this.followSearch) {
+      if (framingMoves || this.returnTo || this.pendingEase) return
+      const index = this.options.worlds.findIndex(world => world.id === this.selectedBiome)
+      if (index < 0) { this.followPending = false; return }
+      const landscape = this.options.landscapeSky?.() !== undefined
+      // A small steeper tilt only from the default flat one, never over a chosen lobby.select.pitch.
+      const atDefault = Math.abs(selectPitch.value - selectPitch.def.default) < 1e-9 && Math.abs(this.pitch - selectPitch.value) < 1e-3
+      this.followSearch = followHeadingSearch({
+        bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
+        pose: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
+        pitchMax: atDefault ? LOBBY_FOLLOW_MAX_PITCH : this.pitch, width: this.hostWidth, height: this.hostHeight,
+        framing: this.framing, compression: this.orbitCompression, squeezeWidth: this.drawnSqueezeWidth, landscape,
+        cardTop: landscape ? undefined : bannerTop,
+      })
+    }
+    const started = performance.now()
+    while (performance.now() - started < FOLLOW_SEARCH_MS) {
+      const step = this.followSearch.next()
+      if (!step.done) continue
+      this.followSearch = null; this.followPending = false
+      const choice = this.followChoice = step.value
+      this.followSelected = choice.selectedShown
+      if (!choice.selectedShown || (choice.turn === 0 && Math.abs(choice.pitch - this.pitch) < 1e-6)) return
+      // The view has been following meanwhile, so the turn applies from where it is now.
+      const to = { yaw: this.yaw + choice.turn - LOBBY_FOLLOW_RATE * this.motionScale * FRAME_MS / 1000, pitch: choice.pitch, distance: this.distance }
+      this.selectionPose = { ...this.selectionPose, pitch: choice.pitch }
+      this.easeTo(to)
+      return
+    }
   }
   /**
    * Choose and ease to the view for the open card: on selection, on a switch, and when a framing

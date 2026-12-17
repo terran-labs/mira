@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -844,5 +844,77 @@ describe('galaxy layout', () => {
     expect(gap, `${vp.name}: pitch ${pose.pitch.toFixed(2)}, zoom ${(pose.distance / home.distance).toFixed(2)}`).toBeGreaterThan(0)
   })
 
+
+
+  // #747: an open card's view turns with the formation, and its heading is chosen once for the lap
+  // ahead as the frame draws it. Live settled states measured on 16 December 2026 (card open,
+  // framing, orbit compression, card top, pose and display clock), from the issue's calibrated run.
+  const followBodies = () => lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+  const followCase = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }, yawMax: number, pitchMax: number) => {
+    const bodies = followBodies()
+    return chooseFollowHeading({
+      bodies, index: bodies.findIndex(body => body.id === c.id), clock: c.clock, pose: { yaw: c.yaw, pitch: 0.16, distance: 16.263 },
+      yawMax, pitchMax, width: c.w, height: c.h, framing: c.framing, compression: c.compression, squeezeWidth: c.w, landscape: false, cardTop: c.cardTop,
+    })
+  }
+  const tropic390 = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
+  const fire320 = { w: 320, h: 568, id: 'volcanic', framing: [0.5, 0.7567, 1] as const, compression: 0.6732, cardTop: 252, yaw: 2.8972, clock: 1797490426.529 }
+
+  it('turns a crowded phone selection to the nearest clear heading within the registry limit', () => {
+    // The flat heading as it is: unrelated globes cross, or a globe meets the card or the Sun, over the lap.
+    const unturned = followCase(tropic390, 0, 0.16)
+    expect(unturned.hard).toBeLessThan(0)
+    const chosen = followCase(tropic390, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+    expect(chosen.rule).not.toBe('least-bad')
+    expect(chosen.hard).toBeGreaterThanOrEqual(0)
+    expect(chosen.selectedShown).toBe(true)
+    expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    expect(chosen.pitch).toBe(0.16)
+  })
+
+  it('tilts up from the default flat view only as far as needed, and never past a chosen tilt', () => {
+    const withFallback = followCase(fire320, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+    // The flat view cannot keep this lap clear within the limit; a slightly steeper one can.
+    expect(withFallback.pitch).toBeGreaterThan(0.16)
+    expect(withFallback.hard).toBeGreaterThanOrEqual(0)
+    expect(withFallback.pitch).toBeLessThanOrEqual(LOBBY_FOLLOW_MAX_PITCH + 1e-9)
+    expect(Math.abs(withFallback.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // A tilt chosen in the studies (pitchMax = the tilt itself) is kept, whatever the result.
+    const held = followCase(fire320, 0.35, 0.16)
+    expect(held.pitch).toBe(0.16)
+    // Where nothing meets the requirements, the least bad is ranked by its true worst gap.
+    expect(held.rule).toBe('least-bad')
+    expect(held.hard).toBeGreaterThan(followCase(fire320, 0, 0.16).hard)
+  })
+
+  it('never calls a pose clear when the selected world is not drawn', () => {
+    const bodies = followBodies()
+    const tiny = chooseFollowHeading({
+      bodies, index: bodies.findIndex(body => body.id === 'ice'), clock: 1797490444.424, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
+      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
+    })
+    expect(tiny.rule).toBe('least-bad')
+    expect(tiny.hard).toBeLessThan(0)
+  })
+
+  it('keeps a clear desktop selection and spreads the search over frames', () => {
+    const bodies = followBodies()
+    const input = {
+      bodies, index: bodies.findIndex(body => body.id === 'alpine'), clock: 1_797_444_000, pose: { yaw: 0.25, pitch: 0.16, distance: 16.31 },
+      yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: 1706, height: 988, framing: [0.5, 0.5, 1] as const, compression: 1, squeezeWidth: undefined, landscape: false, cardTop: 611,
+    }
+    let steps = 0
+    const search = followHeadingSearch(input)
+    let result = search.next()
+    while (!result.done) { steps++; result = search.next() }
+    expect(steps).toBeGreaterThan(0)
+    expect(result.value).toEqual(chooseFollowHeading(input))
+    expect(Math.abs(result.value.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // Unturned, this desktop lap is not clear; a turn within the limit is, at the flat tilt.
+    expect(chooseFollowHeading({ ...input, yawMax: 0, pitchMax: 0.16 }).hard).toBeLessThan(0)
+    expect(result.value.rule).not.toBe('least-bad')
+    expect(result.value.hard).toBeGreaterThanOrEqual(0)
+    expect(result.value.pitch).toBe(0.16)
+  })
 
 })
