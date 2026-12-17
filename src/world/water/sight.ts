@@ -16,10 +16,12 @@
  *   What is left is the fine contrast scattered away by the column: e^(-column x loss).
  *
  * The uniforms are written by `Underwater.update` once a frame. With no Underwater installed
- * (labs, tests) they describe dry air and the share is 1.
+ * (labs, tests) they describe dry air and the share is 1. The column over a mark seen from above is
+ * measured to the mark's own water from the terrain's water field when it is live (localSurface.ts).
  */
 import { Fn, If, cameraPosition, exp, float, inverseSqrt, max, mix, positionWorld, renderGroup, uniform } from 'three/tsl'
 import { lensBlend, mediumHere } from './drawnSurface'
+import { localWaterNode, waterFieldParams } from './localSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -80,7 +82,16 @@ export function groundSeenThroughWaterNode(): N {
   // them, while skipping sqrt/mat3/exp on dry-ground tyre marks above water (~99% of marks).
   return Fn(([ext, lvl, colLoss, isLava, under]: [N, N, N, N, N]) => {
     const out = float(1).toVar()
+    // The water over this mark is its own water (#563): a lake's level where the field says it lies
+    // under a lake, whatever water the camera is at. Without a field, the one level as before.
     const belowRaw = lvl.sub(positionWorld.y).toVar()
+    If(waterFieldParams.x.greaterThan(0.5), () => {
+      belowRaw.assign(-1)
+      If(positionWorld.y.lessThan(waterFieldParams.w), () => {
+        const local = localWaterNode(positionWorld.xz).toVar()
+        If(local.x.greaterThan(0.5), () => { belowRaw.assign(local.y.sub(positionWorld.y)) })
+      })
+    })
     If(under.lessThanEqual(0.001), () => {
       If(belowRaw.greaterThan(0.001), () => {
         const below = belowRaw.min(1e3)

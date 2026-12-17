@@ -12,9 +12,15 @@
  *
  * The surface is the sea's swell exactly as the physics floats on it (liquidWaves.ts, the same
  * ten sines at the same phases), in deep water: near a shore the drawn swell shoals away, and
- * there the split can sit up to the swell's height off the drawn surface. Inland water (lakes,
- * pools, rivers) is not covered: a beam under a lake stays as it was. The two halves' weights
+ * there the split can sit up to the swell's height off the drawn surface. The two halves' weights
  * add to one at every fragment, so drawing both is drawing the thing once.
+ *
+ * Every water, not only the sea (#563, the owner 17 December 2026: no special path for the sea as
+ * opposed to an alpine lake). Where the terrain's water field is live (water/localSurface.ts) a
+ * fragment is weighed against the water under it, wherever the camera is: a lake's level and chop or
+ * the sea's swell, by the share of each, shoaled by depth as the physics floats on them. A fragment
+ * over dry ground is in the air. Without a field (labs, a world before its field is built) the one
+ * plane set by setWaterSplitSurface is used, as before.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, abs, float, floor, mix, output, positionWorld, renderGroup, select, sin, smoothstep, texture, uniform, vec2, vec4 } from 'three/tsl'
@@ -26,6 +32,8 @@ import { SEA_COMPONENTS, waterTime, waveScale } from './seaWaves'
 import { waterSeaFrozen } from './params'
 import { cameraInWaterNode } from './daylight'
 import { BELOW_WATER_SHIFT, orderFor } from './acrossSurface'
+import { inlandChopNode, inlandShoal, localWaterFieldAt, localWaterNode, seaShoal, setSeaWaveNode, shoalNode, waterFieldParams, type LocalWaterField } from './localSurface'
+import { waterField } from '../weather/waterLevelMap'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -100,6 +108,13 @@ const extentScratch = { min: 0, max: 0, empty: false }
  * which side it is clearly on and the band [lo, hi] the surface can reach.
  */
 const liveSide = { drawAll: true, above: false, below: false, hi: 0, lo: 0 }
+const camField: LocalWaterField = { wet: false, level: 0, depth: 0, sea: 0 }
+const objField: LocalWaterField = { wet: false, level: 0, depth: 0, sea: 0 }
+/** The rest level a point's water stands at, for culling: -Infinity over dry ground (the point is in air). */
+function restLevelAt(x: number, z: number, out: LocalWaterField): number {
+  const f = localWaterFieldAt(x, z, out)
+  return f.wet ? f.level : -Infinity
+}
 
 /**
  * Whether a far-side clone whose content spans `extent` must draw at the last live sync: false
@@ -148,12 +163,12 @@ export function resetWaterSplitSurface(): void {
 
 /** True when transparent effect batches should also draw their far-side water pass. */
 export function hasWaterSplit(): boolean {
-  return splitState.active > 0.5
+  return splitState.active > 0.5 || waterField.live
 }
 
 /** True unless the world's water manager has explicitly turned water splitting off (dry/lava/frozen worlds). */
 export function mayHaveWaterSplit(): boolean {
-  return splitState.managed < 0.5 || splitState.active > 0.5
+  return splitState.managed < 0.5 || splitState.active > 0.5 || waterField.live
 }
 
 const swellVecs = Array.from({ length: SEA_COMPONENTS }, () => new THREE.Vector4())
@@ -329,6 +344,8 @@ function swellHeightNode(xz: N, baseLevel: N): N {
 export function seaSurfaceNode(xz: N, level: N): N {
   return Fn(() => level.add(swellHeightNode(xz, level)))()
 }
+// The water field's sea share takes this same swell and surf (localSurface.ts).
+setSeaWaveNode((xz: N, level: N) => swellHeightNode(xz, level))
 
 const beyondSurfaceLiveFn = Fn(([pos]: [N]) => {
   const out = float(0).toVar()
@@ -368,16 +385,43 @@ const waterSplitSwellMarginNode = uniform(SWELL_CULL_MARGIN).setGroup(renderGrou
 function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => void): void {
   const managed = level !== undefined ? waterSplitParamsNode.w.greaterThan(0.5) : float(1).greaterThan(0.5)
   const active = level !== undefined ? select(managed, waterSplitParamsNode.x, float(1)) : waterSplitParamsNode.x
-  If(active.greaterThan(0.5), () => {
+  const fieldLive = waterFieldParams.x.greaterThan(0.5).and(level !== undefined ? managed : float(1).greaterThan(0.5)).toVar()
+  If(fieldLive.or(active.greaterThan(0.5)), () => {
+    // The water this fragment belongs to: with the terrain's water field, the water under it, wherever
+    // the camera is (#563); without one, the single plane set for the frame. Then that water's waves,
+    // emitted once: the inland chop by its share, the sea's swell and surf by its share, each shoaled
+    // by the depth there as the physics shoals them (deep water, or no field: whole).
     const baseLevel = (level !== undefined ? select(managed, waterSplitParamsNode.y, level) : waterSplitParamsNode.y).toVar()
-    const waveOffset = float(0).toVar()
-    const wantSwell = level !== undefined ? select(managed, waterSplitParamsNode.z, float(1)) : waterSplitParamsNode.z
-    // Skip the 10-sine swell evaluation when calm (sum <= 0.0001) or whenever pos.y is strictly outside
-    // max swell + soft band: both beyondSurfaceNode and surfaceOffsetNode saturate to 0 or 1 beyond this margin.
-    If(wantSwell.greaterThan(0.5).and(waterSplitSwellMarginNode.greaterThan(1.0001)).and(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode)), () => {
-      waveOffset.assign(swellHeightNode(vec2(pos.x, pos.z), baseLevel))
+    const wet = float(1).toVar(), depth = float(1e3).toVar(), seaShare = float(1).toVar()
+    const wantSwell = (level !== undefined ? select(managed, waterSplitParamsNode.z, float(1)) : waterSplitParamsNode.z).toVar()
+    If(fieldLive, () => {
+      // Above every water in the world the fragment is in the air: no loads.
+      wet.assign(0)
+      wantSwell.assign(1)
+      If(pos.y.lessThan(waterFieldParams.w.add(waterSplitSwellMarginNode)), () => {
+        const water = localWaterNode(vec2(pos.x, pos.z)).toVar()
+        wet.assign(water.x); baseLevel.assign(water.y); depth.assign(water.z); seaShare.assign(water.w)
+      })
     })
-    body(baseLevel.add(waveOffset))
+    const surface = float(-1e6).toVar()
+    If(wet.greaterThan(0.5), () => {
+      const waveOffset = float(0).toVar()
+      // Skip the waves where the fragment is clear of the band they could reach either way.
+      If(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode), () => {
+        const xz = vec2(pos.x, pos.z)
+        const inland = float(0).toVar(), sea = float(0).toVar()
+        If(fieldLive.and(seaShare.lessThan(0.9999)), () => {
+          inland.assign(inlandChopNode(xz).mul(shoalNode(depth, inlandShoal)))
+        })
+        // Skip the 10-sine swell when calm (sum <= 0.0001) or with no sea share here.
+        If(wantSwell.greaterThan(0.5).and(waterSplitSwellMarginNode.greaterThan(1.0001)).and(seaShare.greaterThan(0.0001)), () => {
+          sea.assign(swellHeightNode(xz, baseLevel).mul(select(fieldLive, shoalNode(depth, seaShoal), float(1))))
+        })
+        waveOffset.assign(inland.add(sea.sub(inland).mul(seaShare)))
+      })
+      surface.assign(baseLevel.add(waveOffset))
+    })
+    body(surface)
   })
 }
 
@@ -453,7 +497,7 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
  * on the camera's side of the sea; omit `cameraY` during covered precompile so every beyond-water
  * pipeline builds cleanly up front.
  */
-export function syncWaterHalves(cameraY?: number): void {
+export function syncWaterHalves(cameraY?: number, cameraX?: number, cameraZ?: number): void {
   const active = hasWaterSplit()
   const count = trackedList.length
   if (!active || cameraY === undefined || !Number.isFinite(cameraY) || halvesHeld) {
@@ -467,11 +511,17 @@ export function syncWaterHalves(cameraY?: number): void {
   lastSplitActive = true
   halvesDirty = false
   const margin = liveCullMargin()
-  const hi = splitState.level + margin
-  const lo = splitState.level - margin
+  // With the water field, each side is the camera's own water and each object's own water (#563):
+  // a lake 50 m up is the surface for what is near it, not the sea. A batch known only by heights is
+  // clear of every water when all of it stands above the highest level anywhere.
+  const field = waterField.live && cameraX !== undefined && cameraZ !== undefined && Number.isFinite(cameraX) && Number.isFinite(cameraZ)
+  const camLevel = field ? restLevelAt(cameraX!, cameraZ!, camField) : splitState.level
+  const hi = field ? (camLevel > -Infinity ? camLevel + margin : -Infinity) : splitState.level + margin
+  const lo = field ? (camLevel > -Infinity ? camLevel - margin : -Infinity) : splitState.level - margin
   const camAbove = cameraY > hi
   const camBelow = cameraY < lo
-  liveSide.drawAll = false; liveSide.above = camAbove; liveSide.below = camBelow; liveSide.hi = hi; liveSide.lo = lo
+  liveSide.drawAll = false; liveSide.above = camAbove; liveSide.below = camBelow
+  liveSide.hi = field ? waterField.maxLevel + margin : hi; liveSide.lo = lo
   for (let i = 0; i < count; i++) {
     const entry = trackedList[i]
     const parent = entry.parent
@@ -488,15 +538,22 @@ export function syncWaterHalves(cameraY?: number): void {
       if (!beyond.visible) beyond.visible = true
       continue
     }
-    let objY: number
+    let objY: number, objX: number, objZ: number
     const p = parent.parent
     if (p === null || (p.parent === null && (p as { isScene?: boolean }).isScene && p.position.y === 0 && p.quaternion.x === 0 && p.quaternion.z === 0)) {
-      objY = parent.position.y
+      objX = parent.position.x; objY = parent.position.y; objZ = parent.position.z
     } else {
       parent.updateWorldMatrix(true, false)
-      objY = parent.matrixWorld.elements[13]
+      const e = parent.matrixWorld.elements
+      objX = e[12]; objY = e[13]; objZ = e[14]
     }
-    const want = !(camAbove && objY - boundsRadius > hi) && !(camBelow && objY + boundsRadius < lo)
+    let objHi = hi, objLo = lo
+    if (field) {
+      const level = restLevelAt(objX, objZ, objField)
+      objHi = level > -Infinity ? level + margin : -Infinity
+      objLo = level > -Infinity ? level - margin : -Infinity
+    }
+    const want = !(camAbove && objY - boundsRadius > objHi) && !(camBelow && objY + boundsRadius < objLo)
     if (beyond.visible !== want) beyond.visible = want
   }
 }

@@ -20,9 +20,10 @@ import { vehicleShading } from '../../src/core/quality'
 import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { AcrossSurface, BELOW_WATER_SHIFT } from '../../src/world/water/acrossSurface'
+import { buildWaterLevelMap, clearWaterLevelMap } from '../../src/world/weather/waterLevelMap'
 import { attachFollowingWaterHalf, beyondSurface, isWaterHalfMaterial, resetWaterSplitSurface, setWaterSplitSurface, syncWaterHalves, weighWaterHalf } from '../../src/world/water/sideOfSurface'
 
-afterEach(() => { params.set(vehicleShading.def.id, 3); resetWaterSplitSurface() })
+afterEach(() => { params.set(vehicleShading.def.id, 3); resetWaterSplitSurface(); clearWaterLevelMap() })
 
 const std = (name: string, extra: Partial<Pick<T.MeshStandardMaterial, 'transparent' | 'opacity' | 'depthWrite' | 'side'>> = {}) => { const m = new T.MeshStandardMaterial({ color: 0x336699 }); Object.assign(m, extra); m.name = name; return m }
 /** A vehicle with a body, a canopy (role canopy, opaque source as the buggy's is) and a see-through hovercraft-style dome. */
@@ -87,6 +88,27 @@ describe('vehicle canopies split at the waterline per pixel', () => {
       v.owner.position.y = -0.4; v.owner.updateMatrixWorld(true)
       syncWaterHalves(1.5)
       expect(beyond.visible).toBe(true)
+    } finally { dispose() }
+  })
+
+  it('splits against the water it is under, not the sea: a lake 48.8 m up seen from the air (#563)', () => {
+    // The owner's Mire frame: camera in air at 60 m over a lake at 48.8 m, the buggy on the bed at 43.7 m.
+    // Against the sea's plane at 0 both are on the same side and the far half was culled: the canopy drew
+    // after the lake, untouched by it. Against the lake the canopy is beyond the surface.
+    const inLake = (x: number, z: number) => Math.hypot(x, z) < 60
+    buildWaterLevelMap(512, 0, (x, z) => (inLake(x, z) ? 48.8 : 0), (x, z) => (inLake(x, z) ? 43 : 70), 128)
+    setWaterSplitSurface(true, 0, true)
+    const v = vehicle()
+    const dispose = applyShowroom(v.root, () => {})
+    try {
+      const beyond = beyondOf(v.canopy)!
+      v.owner.position.set(0, 43.7, 0); v.owner.updateMatrixWorld(true)
+      syncWaterHalves(60.2, 0, 10)
+      expect(beyond.visible).toBe(true)
+      // The same canopy on dry ground high above every water: one draw.
+      v.owner.position.set(150, 75, 150); v.owner.updateMatrixWorld(true)
+      syncWaterHalves(80, 150, 160)
+      expect(beyond.visible).toBe(false)
     } finally { dispose() }
   })
 
