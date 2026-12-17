@@ -34,21 +34,21 @@ export function ascentGranite(
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0.5, 0, 0, 0).toVar()
-    const coverage = smoothstep(0.10, 0.78, cliff).mul(natural).mul(float(1).sub(snow)).toVar()
+    const coverage = smoothstep(0.10, 0.78, float(cliff)).mul(float(natural)).mul(float(1).sub(float(snow))).toVar()
     If(coverage.greaterThan(0.002), () => {
       // Oblique flutes wander with the existing slow fields. Integer tile
       // frequencies keep their phase continuous across wrap boundaries.
-      const phase = p.x.mul(76).add(p.z.mul(-44)).mul(invTile)
-        .add(p.y.mul(0.016)).add(broad.mul(0.56)).add(mid.mul(0.16)).toVar()
+      const phase = float(p.x).mul(76).add(float(p.z).mul(-44)).mul(float(invTile))
+        .add(float(p.y).mul(0.016)).add(float(broad).mul(0.56)).add(float(mid).mul(0.16)).toVar()
       const wave = sin(phase.mul(Math.PI * 2)).mul(0.5).add(0.5).toVar()
-      const pixel = footprint.mul(invTile).mul(90).toVar()
+      const pixel = float(footprint).mul(float(invTile)).mul(90).toVar()
       const visible = float(1).sub(smoothstep(0.10, 0.34, pixel))
       const through = phase.fract().toVar()
       const edge = min(through, float(1).sub(through))
       const joint = float(1).sub(smoothstep(0.018, pixel.mul(0.9).add(0.083), edge))
-        .mul(smoothstep(-0.5, 0.34, broad.add(mid.mul(0.35)))).mul(visible).toVar()
-      const face = smoothstep(-0.57, 0.55, broad.mul(0.76).add(mid.mul(0.32)))
-      const fine = rich ? grain.mul(0.10) : float(0)
+        .mul(smoothstep(-0.5, 0.34, float(broad).add(float(mid).mul(0.35)))).mul(visible).toVar()
+      const face = smoothstep(-0.57, 0.55, float(broad).mul(0.76).add(float(mid).mul(0.32)))
+      const fine = rich ? float(grain).mul(0.10) : float(0)
       const tone = face.mul(0.77).add(wave.mul(visible).mul(0.16)).add(fine).clamp(0, 1)
       const relief = rich ? wave.mul(wave).mul(0.58).sub(joint.mul(0.38)).mul(visible).mul(coverage) : float(0)
       out.assign(vec4(tone, joint, relief, coverage))
