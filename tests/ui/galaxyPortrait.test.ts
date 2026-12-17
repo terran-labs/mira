@@ -1,7 +1,7 @@
 import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyMarkInkAbove, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -95,6 +95,45 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const low = above(0)
     expect(sunOf(plain) - low).toBeGreaterThanOrEqual(top)
     expect(lobbyBannerFit(frame, places, view, width, height, top, bannerTop, markHalf, low)).toEqual(plain)
+  })
+
+  // #747: on a phone, the selection's ease starts at the overview's steeper tilt, where the name held
+  // over the Sun stands higher than the fit reserved for the settled tilt; its top left the screen for
+  // about half a second (390x844 Glacial). The applied framing keeps the ink in, and lands on the goal.
+  it('keeps the name\'s ink on screen through an automatic portrait ease and lands on the settled fit', () => {
+    const bodies = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
+      .map(id => bodyOf({ id, seed: 1 } as Parameters<typeof bodyOf>[0]))
+    const width = 390, height = 844, top = 12, bottom = 354 - 6
+    const system = Math.max(...orbitalPaths(bodies, false, 'lobby-display').map(p => p.reach + p.radius))
+    const inkAt = (pitch: number, rise: number) => {
+      const view = poseView({ yaw: 0.7, pitch, reach: 16.263, target: [0, 0, 0] }, 0.62)
+      return lobbyMarkInkAbove(raisePlacement(placeWordmark(7, view, { x: 0, y: 0, unit: 1 }, system), rise), view, width, height, 1)
+    }
+    const rise = 3, settled = 0.17, inkGoal = inkAt(settled, rise)
+    // A steeper tilt stands the name higher over the Sun: what the settled reserve does not price.
+    expect(inkAt(0.48, rise)).toBeGreaterThan(inkGoal)
+    // A fit that just clears the name at the settled tilt, and a Sun easing down onto it from above.
+    const goalSun = top + inkGoal + 4
+    let previous: number | undefined
+    for (let k = 0; k <= 40; k++) {
+      const t = k / 40, pitch = 0.48 + (settled - 0.48) * t, inkLive = inkAt(pitch, rise)
+      const eased = goalSun - 60 * (1 - t) * (1 - t)
+      const sun = lobbyInkSunFloor(eased, goalSun, top, bottom, inkLive, inkGoal)
+      // Never raises the Sun, keeps the ink at or below the top, never reaches the card.
+      expect(sun).toBeGreaterThanOrEqual(eased)
+      expect(sun - inkLive).toBeGreaterThanOrEqual(top - 1e-9)
+      expect(sun).toBeLessThanOrEqual(bottom)
+      // Continuous through intermediate tilts: no step larger than the eased path's own.
+      if (previous !== undefined) expect(Math.abs(sun - previous)).toBeLessThan(6)
+      previous = sun
+    }
+    // Landed: tilt and framing on the goal, nothing asked of it.
+    expect(lobbyInkSunFloor(goalSun, goalSun, top, bottom, inkGoal, inkGoal)).toBe(goalSun)
+    // A settled fit that cuts the name anyway is never made worse on the way, and never pushed into the card.
+    const cutSun = top + inkGoal - 20
+    const way = lobbyInkSunFloor(cutSun - 30, cutSun, top, bottom, inkAt(0.4, rise), inkGoal)
+    expect(way - inkAt(0.4, rise)).toBeCloseTo(cutSun - inkGoal, 6)
+    expect(lobbyInkSunFloor(0, 200, top, bottom, 10_000, 10)).toBe(bottom)
   })
 
   it.each([
