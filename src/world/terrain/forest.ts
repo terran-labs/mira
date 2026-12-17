@@ -99,6 +99,26 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
 
 const unit = (bits: number) => (bits & 1023) / 1023
 
+/**
+ * Share of the plains' cactus chance a Desert cell keeps (#763, the owner 17 December 2026: "far too
+ * many succulents in the large open desert sections"): all of it where stone meets sand (the rock
+ * mask's margin) or within 30 m of a river or pool, a fifth on open sand. A cell's hash is stateless,
+ * so dropping a cactus moves no other tree.
+ */
+function desertCactusShare(data: TerrainData, x: number, z: number, half: number, invCell: number): number {
+  const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
+  const rock = data.volcanic[i] ?? 0
+  const edge = smoothstep(0.15, 0.4, rock) * (1 - 0.75 * smoothstep(0.6, 0.9, rock))
+  let water = riverEdgeDistance(data, x, z, 30) < 30 ? 1 : 0
+  if (!water) {
+    for (const p of data.lava.pools) {
+      const dx = x - p.x, dz = z - p.z, r = p.radius + 30
+      if (dx * dx + dz * dz < r * r) { water = 1; break }
+    }
+  }
+  return 0.2 + 0.8 * Math.max(edge, water)
+}
+
 /** Nothing is planted over a cavern's carved pit: its ground there is the cavern's floor, under the hill. */
 const CAVERN_PLANT_CLEAR = 17
 
@@ -255,7 +275,7 @@ export const forestPass: TerrainPass = {
             if (y > treeLine) continue
             // Palms come in clumps along the shore; cacti dot the plains. Defer clump fbm behind cheap gates.
             if (y < 22 && roll < desertPalmRoll && fbm(x * 0.012, z * 0.012, maskSeed, 2) > 0.05 && nearSea(s, x, z, 60)) species = SPECIES.palm
-            else if (pick < desertCactusPick) species = SPECIES.cactus
+            else if (pick < desertCactusPick && pick < desertCactusPick * desertCactusShare(data, x, z, half, invCell)) species = SPECIES.cactus
             else continue
           }
         } else {
