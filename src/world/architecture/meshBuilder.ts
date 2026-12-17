@@ -16,9 +16,8 @@ import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
-import { ribbonEdges, ribbonNormals, ribbonTriangles, skybridgeCenterline } from './roadRibbon'
-import { deckSideCount, landedRoadFaces, landingSurfaces, resolveFlatLandings, roomRoofFlank, type DeckLanding } from './roadLanding'
-import { anchorRampPointsToTerrain } from './rampGrounding'
+import { ribbonEdges, ribbonNormals } from './roadRibbon'
+import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
 import { terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import {
@@ -603,8 +602,7 @@ function emitDeck(
 
 function emitRibbon(
   m: MeshCollector,
-  pts: readonly (readonly [number, number, number])[],
-  halfWidth: number,
+  road: ResolvedRoad,
   thickness: number,
   closed: boolean,
   curbHeight: number,
@@ -615,24 +613,14 @@ function emitRibbon(
   openTip: boolean,
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
-  landings: readonly DeckLanding[] = [],
 ): void {
+  const pts = road.points
   const n = pts.length
   if (n < 2) return
   const count = closed ? n : n - 1
-  const { left: edgeL, right: edgeR, rightVecs } = ribbonEdges(pts, halfWidth, closed)
-  const roadFaces = Array.from({ length: count }, (_, i) => {
-    const j = (i + 1) % n
-    return ribbonTriangles(edgeL[i], edgeR[i], edgeR[j], edgeL[j])
-  })
+  const { left: edgeL, right: edgeR, rightVecs } = road.edges
   const up: V3 = [0, 1, 0]
-  const normals = m.clearanceOnly ? new Map<V3, V3>() : ribbonNormals(roadFaces.flat())
-  for (const { firstSegment, lastSegment } of landings) {
-    for (let i = firstSegment; i <= lastSegment + 1; i++) {
-      normals.set(edgeL[i], up)
-      normals.set(edgeR[i], up)
-    }
-  }
+  const normals = m.clearanceOnly ? new Map<V3, V3>() : ribbonNormals(road.sections.flat())
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % n
     const p0 = pts[i], p1 = pts[j]
@@ -655,9 +643,7 @@ function emitRibbon(
     const lB0 = base(lT0, p0, botY0), rB0 = base(rT0, p0, botY0)
     const lB1 = base(lT1, p1, botY1), rB1 = base(rT1, p1, botY1)
 
-    const landing = landings.find(p => i >= p.firstSegment && i <= p.lastSegment)
-    const faces = landing ? landedRoadFaces(roadFaces[i], landing) : roadFaces[i]
-    for (const [a, b, c] of faces) {
+    for (const [a, b, c] of road.sections[i]) {
       m.addTri('deck', a, b, c, true, [normals.get(a) ?? up, normals.get(b) ?? up, normals.get(c) ?? up])
     }
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
@@ -759,15 +745,13 @@ function emitRamp(
   m: MeshCollector,
   r: RampSpec,
   lod: SpaceBaseLod,
-  receivers: ReturnType<typeof landingSurfaces>,
+  road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const anchoredPts = r.terrainSeated ? r.points : anchorRampPointsToTerrain(r.points, r.halfWidth, localGroundY, r.groundEntry)
-  const { points, landings } = resolveFlatLandings(anchoredPts, r.halfWidth, receivers)
   emitRibbon(
-    m, points, r.halfWidth, r.thickness, false,
+    m, road, r.thickness, false,
     r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, landings,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
   )
 }
 
@@ -775,11 +759,12 @@ function emitOverpass(
   m: MeshCollector,
   o: OverpassSpec,
   lod: SpaceBaseLod,
+  road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
   const step = o.pylons && o.pylons > 0 ? Math.max(2, Math.floor(o.points.length / o.pylons)) : 4
   emitRibbon(
-    m, o.points, o.halfWidth, o.thickness, Boolean(o.closed),
+    m, road, o.thickness, Boolean(o.closed),
     0.42, step, Boolean(o.glowRails),
     Boolean(o.guardRails), o.railHeight ?? 1.15, false, lod, localGroundY,
   )
@@ -789,16 +774,15 @@ function emitSkybridge(
   m: MeshCollector,
   s: SkybridgeSpec,
   lod: SpaceBaseLod,
-  receivers: ReturnType<typeof landingSurfaces>,
+  road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const { points: pts, landings } = resolveFlatLandings(skybridgeCenterline(s.from, s.to), s.halfWidth, receivers)
-  const steps = pts.length - 1
+  const steps = road.points.length - 1
   const supportStep = s.pylons && s.pylons > 0 ? Math.max(2, Math.floor(steps / (s.pylons + 1))) : 0
   emitRibbon(
-    m, pts, s.halfWidth, s.thickness, false,
+    m, road, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
-    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY, landings,
+    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY,
   )
 }
 
@@ -1930,7 +1914,7 @@ export function buildSpaceBaseGeometry(
 function emitBasePrimitives(
   m: MeshCollector, plan: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
 ): void {
-  const receivers = landingSurfaces(plan.primitives, lod)
+  const roads = resolveRoads(plan.primitives, lod, localGroundY)
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
     m.routeSurface = prim.kind === 'deck' || prim.kind === 'ramp' || prim.kind === 'overpass' ||
@@ -1944,9 +1928,9 @@ function emitBasePrimitives(
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
       case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
-      case 'ramp': emitRamp(m, prim, lod, receivers, localGroundY); break
-      case 'overpass': emitOverpass(m, prim, lod, localGroundY); break
-      case 'skybridge': emitSkybridge(m, prim, lod, receivers, localGroundY); break
+      case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
+      case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break
+      case 'skybridge': emitSkybridge(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'room': emitRoom(m, prim, lod); break
       case 'dome': emitDome(m, prim, lod); break
       case 'spire': emitSpire(m, prim, lod, localGroundY); break

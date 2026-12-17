@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { generateBaseArchetype, generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
-import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, type DeckSpec, type RampSpec } from '../../src/world/architecture/grammar'
+import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, MAX_DRIVABLE_RAMP_TAN, type DeckSpec, type RampSpec, type SkybridgeSpec } from '../../src/world/architecture/grammar'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { anchorRampPointsToTerrain } from '../../src/world/architecture/rampGrounding'
-import { resolveDeckLandings } from '../../src/world/architecture/roadLanding'
+import { resolveDeckLandings, resolveRoads } from '../../src/world/architecture/roadLanding'
 import { ribbonEdges, ribbonNormals, ribbonTriangles, skybridgeCenterline, type RoadPoint } from '../../src/world/architecture/roadRibbon'
 
 function surfaceHits(vertices: Float32Array, indices: Uint32Array, x: number, z: number, edges = false): number[] {
@@ -109,6 +109,38 @@ describe('Space base road landings', () => {
     expect(grounded[0][1]).toBeGreaterThan(points[0][1])
     expect(grounded.at(-1)).toEqual(points.at(-1))
   })
+
+  it('does not turn a short bridge between level decks into an undrivable crest', () => {
+    const shape = skybridgeCenterline([0, 8, 0], [1.95, 8, 0])
+    for (let i = 1; i < shape.length; i++) {
+      const [x, y] = shape[i], [px, py] = shape[i - 1]
+      expect(Math.abs(y - py)).toBeLessThan((x - px) * MAX_DRIVABLE_RAMP_TAN)
+    }
+  })
+
+  it('matches the crown of a transverse bridge at both wheel tracks', () => {
+    const bridge: SkybridgeSpec = {
+      kind: 'skybridge', from: [-14, 9, 0], to: [14, 9, 0],
+      halfWidth: 4.6, thickness: 0.9, guardRails: false,
+    }
+    const approach: RampSpec = { ...ramp, points: [[0, 7.2, -17], [0, 8.7, -11], [0, 8.98, -7.2], [0, 9.015, -4.6]] }
+    const base = generateBaseArchetype('pavilion-hangar', 42)
+    const built = buildSpaceBaseGeometry({ ...base, primitives: [bridge, approach] })
+    const { deck: surface } = built.meshes
+    for (const x of [-2.91, 0.11, 2.87]) {
+      const at = (z: number) => {
+        const visual = surfaceHits(surface.positions, surface.indices, x, z)
+        const physics = surfaceHits(built.collider.vertices, built.collider.indices, x, z)
+        expect(visual).toHaveLength(1)
+        expect(physics).toHaveLength(1)
+        expect(physics[0]).toBeCloseTo(visual[0], 5)
+        return visual[0]
+      }
+      const ingress = at(-4.61), receiver = at(-4.59)
+      expect(Math.abs(ingress - receiver)).toBeLessThan(0.02 * MAX_DRIVABLE_RAMP_TAN + 1e-5)
+      expect(receiver).toBeGreaterThan(approach.points.at(-1)![1])
+    }
+  })
 })
 
 it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landing width coverage for all eight districts', () => {
@@ -118,6 +150,7 @@ it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landin
   for (const id of ids) {
     const base = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
     const plan = withSpaceBaseDistrict(base, id, ground)
+    const resolved = resolveRoads(plan.primitives, 1)
     const receivers = plan.primitives.flatMap((p, index) => {
       if (p.kind !== 'deck' && p.kind !== 'overpass' && p.kind !== 'room' && p.kind !== 'skybridge') return []
       const mesh = buildSpaceBaseGeometry({ ...plan, primitives: [p] }, 1, false).meshes.deck
@@ -128,7 +161,8 @@ it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landin
       surfaceHits(data.positions, data.indices, x, z, true).filter(y => Math.abs(y - near) < 1.25).sort((a, b) => b - a)[0]
     for (const [index, route] of plan.primitives.entries()) {
       if (route.kind !== 'ramp' && route.kind !== 'skybridge') continue
-      const points = route.kind === 'ramp' ? route.points : skybridgeCenterline(route.from, route.to)
+      const points = resolved.get(index)!.points
+      const authored = route.kind === 'ramp' ? route.points : skybridgeCenterline(route.from, route.to)
       for (const end of [0, points.length - 1]) {
         const tip = points[end], previous = points[end === 0 ? 1 : end - 1]
         if (!previous || tip[1] <= 1.5 || (route.kind === 'ramp' && route.openTip && end !== 0)) continue
@@ -159,7 +193,8 @@ it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landin
             maxOverlap: Math.round(Math.max(...hits.map(hit => hit.overlap)) * 1000) / 1000,
           }
         })
-        console.log(JSON.stringify({ id, seed, route: index, kind: route.kind, end, receivers: candidates.map(({ kind, index }) => ({ kind, index })), tracks }))
+        console.log(JSON.stringify({ id, seed, route: index, kind: route.kind, end, authoredTip: authored[end], fittedTip: tip,
+          receivers: candidates.map(({ kind, index }) => ({ kind, index })), tracks }))
       }
     }
   }

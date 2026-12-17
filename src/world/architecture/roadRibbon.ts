@@ -1,3 +1,5 @@
+import { MAX_DRIVABLE_RAMP_TAN } from './grammar'
+
 export type RoadPoint = readonly [number, number, number]
 export type RoadVertex = [number, number, number]
 
@@ -31,11 +33,14 @@ export function ribbonEdges(points: readonly RoadPoint[], halfWidth: number, clo
 }
 
 export function skybridgeCenterline(from: RoadPoint, to: RoadPoint): RoadVertex[] {
+  const span = Math.hypot(to[0] - from[0], to[2] - from[2])
+  // Reserve half the available grade for saddles where the deck and bridge meet.
+  const crown = Math.min(0.45, Math.max(0, span * MAX_DRIVABLE_RAMP_TAN - Math.abs(to[1] - from[1])) / (2 * Math.PI))
   return Array.from({ length: 9 }, (_, i) => {
     const t = i / 8
     return [
       from[0] + (to[0] - from[0]) * t,
-      from[1] + (to[1] - from[1]) * t + Math.sin(t * Math.PI) * 0.45,
+      from[1] + (to[1] - from[1]) * t + Math.sin(t * Math.PI) * crown,
       from[2] + (to[2] - from[2]) * t,
     ]
   })
@@ -49,7 +54,9 @@ function upwardArea(a: RoadPoint, b: RoadPoint, c: RoadPoint): number {
 export function ribbonTriangles(a: RoadVertex, b: RoadVertex, c: RoadVertex, d: RoadVertex): RoadVertex[][] {
   const ac = Math.min(upwardArea(a, b, c), upwardArea(a, c, d))
   const bd = Math.min(upwardArea(a, b, d), upwardArea(b, c, d))
-  const triangles = ac >= bd ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]]
+  // Preserve the existing driving plane on well-formed quads. Switch diagonals
+  // only where the authored split would fold or erase part of the bend.
+  const triangles = ac > 1e-7 || ac >= bd ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]]
   return triangles.filter(([p, q, r]) => upwardArea(p, q, r) > 1e-7)
 }
 
