@@ -2870,6 +2870,9 @@ export class Galaxy {
         (this.hostWidth > this.hostHeight) !== (w > h)
       if (changed) this.portraitBannerFit = undefined
       if (changed && this.followSearch) { this.followSearch = null; this.followPending = true }
+      // A world's card open across a rotation: the name's height above the Sun was found at the other
+      // layout's rest, so stepMark solves it once for this one (#747). Not on other resizes.
+      if (rotated && this.selectedBiome !== undefined) this.markRiseLayoutStale = true
       this.hostWidth = w
       this.hostHeight = h
       const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
@@ -4333,6 +4336,42 @@ export class Galaxy {
     return lobbyBannerFit(frame, places, view, this.hostWidth, this.hostHeight, top, bannerTop, markHalf)
   }
   private overviewMarkRise = 0
+  /** Set by a rotation with a world's card open: the rise belongs to the other layout (#747). */
+  private markRiseLayoutStale = false
+  /**
+   * The name's height above the Sun as stepMark solves it at the overview's rest, for this layout: in
+   * the pose closing the card returns to (freshPose without the selection, at the current heading),
+   * with the overview's own frame, lens and anchor (#747). Read once on a rotation; nothing tracks it.
+   */
+  private layoutRestRise(mode: number, box: PixelRect, system: number, correction: number, usableTop: number,
+    orbits: readonly OrbitPlace[], arrival: Float32Array): number {
+    const width = this.hostWidth, height = this.hostHeight
+    const home = arrivalPose(this.options.worlds.map(bodyOf), width, height), resting = this.overviewHome
+    const pose = { yaw: this.yaw, pitch: resting?.pitch ?? home.pitch, reach: home.distance * (resting ? this.overviewZoomScale : 1), target: [0, 0, 0] as Vec }
+    const plain = poseView(pose, VIEW_TAN)
+    const view = this.options.landscapeSky?.() !== undefined ? shortLandscapeOrbitView(pose) : plain
+    const inset = Math.min(0.3, Math.max(0, this.options.topInset?.() ?? 0) / Math.max(1, height))
+    const frame = this.options.frame?.() ?? [0.5, lobbyFrameY(width, height), 1 - inset]
+    const halfShort = Math.min(width, height) * frame[2] / 2, frameY = height * (1 - frame[1]), cx = width * frame[0]
+    const sunZ = Math.max(0.001, -dot(view.eye, view.forward))
+    const sunY = frameY + dot(view.eye, view.up) / (sunZ * view.tan) * halfShort
+    const discs: WordmarkDisc[] = []
+    for (let i = 0; i < Math.min(MAX, orbits.length); i++) {
+      const shown = arrival[i] ?? 1
+      if (shown < 0.3) continue
+      const delta = sub(orbits[i].position, view.eye), depth = dot(delta, view.forward)
+      if (depth <= 0) continue
+      const scale = halfShort / (depth * view.tan), radius = Math.max(1e-3, orbits[i].radius * shown) * scale
+      const x = cx + dot(delta, view.right) * scale, y = frameY - dot(delta, view.up) * scale
+      if (x + radius > 0 && x - radius < width && y + radius > 0 && y - radius < height) discs.push({ x, y, radius })
+    }
+    const anchor = lobbyDetailsWordmarkY(wordmarkOverviewAnchor(usableTop, sunY, discs, box.height), 0, usableTop, box.height)
+    const cw = this.canvas.width, ch = this.canvas.height, sx = cw / Math.max(1, width), sy = ch / Math.max(1, height)
+    const minSide = Math.min(cw, ch) * frame[2]
+    const screen = { x: ((box.x + box.width / 2) * sx - frame[0] * cw) / minSide * 2, y: (ch - (box.y + box.height / 2) * sy - frame[1] * ch) / minSide * 2, unit: box.height * sy / minSide * 2 }
+    const base = raisePlacement(placeWordmark(mode, plain, screen, system), correction)
+    return wordmarkRiseToViewY(base, view, (frameY - anchor) / halfShort * view.tan, ASPECT, this.markSamples)
+  }
   private overviewMarkAnchor?: number
   private overviewMarkWidth = 0
   private overviewMarkHeight = 0
@@ -4434,6 +4473,14 @@ export class Galaxy {
     // in the world elsewhere (#747, the owner: "positioning the logo in actual world place relative
     // to the central Sun"): tilting down carries it up and out with the planets, and a selected
     // world's flatter view sees it where it stands. Only at rest is the height solved again.
+    // After a rotation with a world's card open, the height is solved once for the new layout, as at
+    // rest (layoutRestRise), then held in the world like any other: the portrait height stood the name
+    // some 360 px above a landscape screen (#747).
+    if (this.selectedBiome === undefined) this.markRiseLayoutStale = false
+    else if (this.markRiseLayoutStale && overview && !lift && halfShort > 0) {
+      this.markRiseLayoutStale = false
+      this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival)
+    }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
     if (overview && !lift && halfShort > 0 && (atRest || this.overviewMarkRise === 0)) {
