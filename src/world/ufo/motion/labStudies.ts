@@ -14,7 +14,7 @@ import * as THREE from 'three/webgpu'
 import type { UfoLabContext, UfoLabStudy } from './contract'
 import { Theatre, labGround } from './theatre'
 import { BeamLight, Motes, Seam, Streak, Wisps } from './fx'
-import { CRAFT_CHOICE_IDS, CRAFT_CHOICE_LABELS, halfSizeOf, makeCraft, type StudyCraft, type CraftChoiceId } from './craftChoices'
+import { ACTIVE_CRAFT_CHOICE_IDS, CRAFT_CHOICE_LABELS, halfSizeOf, makeCraft, type StudyCraft, type CraftChoiceId } from './craftChoices'
 import { ARRIVAL_KINDS, ARRIVAL_LABELS, DEPARTURE_KINDS, DEPARTURE_LABELS, emptySample, type ArrivalKind, type DepartureKind, type Hover, type MaterialiseLook, type MotionSample } from './trajectories'
 import { planEncounter, sampleEncounter, encounterAt, formationAt, type EncounterPlan, type Phase } from '../encounter/machine'
 import { ACT_IDS, ACT_INFO, IDLE_IDS, IDLE_INFO, lightPattern, type ActId, type IdleId, type Trail } from '../encounter/behaviours'
@@ -191,7 +191,7 @@ function mountArrivals(container: HTMLElement, ctx: UfoLabContext): () => void {
   const state = {
     arrival: readChoice(q, 'u.arrival', ARRIVAL_KINDS, 'horizon'),
     departure: readChoice(q, 'u.depart', DEPARTURE_KINDS, 'streak'),
-    craft: readChoice(q, 'u.craft', CRAFT_CHOICE_IDS, 'saucer'),
+    craft: readChoice(q, 'u.craft', ACTIVE_CRAFT_CHOICE_IDS, 'triangle'),
     seed: readSeed(q, 'u.seed', 630),
     playing: true,
   }
@@ -250,7 +250,7 @@ function mountArrivals(container: HTMLElement, ctx: UfoLabContext): () => void {
   const f2 = fieldset(b, 'Departure')
   choices(f2, DEPARTURE_KINDS, k => DEPARTURE_LABELS[k], state.departure, k => { state.departure = k; ctx.save('depart', k); applyPlan() }, signal)
   const f3 = fieldset(b, 'Craft')
-  select(f3, CRAFT_CHOICE_IDS, id => CRAFT_CHOICE_LABELS[id], state.craft, id => { state.craft = id; ctx.save('craft', id); void replan() }, signal)
+  select(f3, ACTIVE_CRAFT_CHOICE_IDS, id => CRAFT_CHOICE_LABELS[id], state.craft, id => { state.craft = id; ctx.save('craft', id); void replan() }, signal)
   seedField(f3, state.seed, v => { state.seed = v; ctx.save('seed', String(v)); void replan() }, signal)
   const f4 = fieldset(b, 'Playback')
   const row = document.createElement('div'); row.className = 'ufs-choices'; f4.append(row)
@@ -339,7 +339,7 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
   const state = {
     idle: readChoice(q, 'u.idle', IDLE_IDS, 'face'),
     act: readChoice(q, 'u.act', [...ACT_IDS, 'none'] as const, 'think') as ActId | 'none',
-    craft: readChoice(q, 'u.bcraft', CRAFT_CHOICE_IDS, 'saucer'),
+    craft: readChoice(q, 'u.bcraft', ACTIVE_CRAFT_CHOICE_IDS, 'triangle'),
     seed: readSeed(q, 'u.bseed', 1947),
   }
   const at = Number(q.get('u.bat'))
@@ -402,7 +402,7 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
   const f2 = fieldset(b, 'Once, before it leaves (act)')
   choices(f2, [...ACT_IDS, 'none'] as const, k => k === 'none' ? 'Nothing' : ACT_INFO[k].label, state.act, k => { state.act = k; ctx.save('act', k); void replan() }, signal)
   const f3 = fieldset(b, 'Craft and seed')
-  const craftSelect = select(f3, CRAFT_CHOICE_IDS, id => CRAFT_CHOICE_LABELS[id], state.craft, id => { state.craft = id; ctx.save('bcraft', id); void replan() }, signal)
+  const craftSelect = select(f3, ACTIVE_CRAFT_CHOICE_IDS, id => CRAFT_CHOICE_LABELS[id], state.craft, id => { state.craft = id; ctx.save('bcraft', id); void replan() }, signal)
   seedField(f3, state.seed, v => { state.seed = v; ctx.save('bseed', String(v)); void replan() }, signal)
   const f4 = fieldset(b, 'Playback')
   const row = document.createElement('div'); row.className = 'ufs-choices'; f4.append(row)

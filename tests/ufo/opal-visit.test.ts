@@ -1,0 +1,194 @@
+/**
+ * The UFO Studies' opalescent shapes and their "See on a world" visit (#630). Bugs these catch: a
+ * scripted flyby in an ordinary entry, a reload, a saved session or a shared link; a switch that
+ * survives in the address; a flyby that appears before the player is in view, never leaves, or
+ * outlives the visit it belongs to (leaving, a world switch); a failed build that breaks play; the
+ * studies offering shapes the owner set aside; and a finish that cannot be built.
+ */
+import * as THREE from 'three/webgpu'
+import { describe, expect, it } from 'vitest'
+import { encounterAt } from '../../src/world/ufo/encounter/machine'
+import { generateCraft, styleMaterials, CRAFT_TRIANGLE_BUDGET, OPAL_STYLE_IDS } from '../../src/world/ufo/craft'
+import type { Craft } from '../../src/world/ufo/craft'
+import {
+  OPAL_FINISHES, OPAL_SHAPES, readUfoVisit, takeUfoVisit, ufoVisitValue,
+} from '../../src/world/ufo/motion/opalVisitSwitch'
+import {
+  VISIT_HOVER_DISTANCE, VISIT_PREPARE_S, VISIT_SETTLE_S, createOpalVisit, planOpalVisit, visitHover,
+} from '../../src/world/ufo/motion/opalVisit'
+import { ACTIVE_CRAFT_CHOICE_IDS } from '../../src/world/ufo/motion/craftChoices'
+import { readChoice } from '../../src/world/ufo/motion/controls'
+import { isParallelRoom, parallelRoomName } from '../../src/net/parallel'
+import { ufoVisitURL } from '../../src/dev/theLab/ufoStudiesVisit'
+
+function address(href: string) {
+  const replaced: { state: unknown; url: string }[] = []
+  const state = { kept: true }
+  return {
+    loc: { href },
+    hist: { state, replaceState: (s: unknown, _t: string, url?: string | URL | null) => { replaced.push({ state: s, url: String(url) }) } } as unknown as History,
+    replaced, state,
+  }
+}
+
+describe('the one-shot ufo switch', () => {
+  const room = parallelRoomName()
+  const good = `http://mira.test/?world=alpine.42&room=${room}&vehicle=buggy&autoplay=1&ufo=pyramid.opal-facets#here`
+
+  it('is taken out of the query and the address at once, keeping the rest and the history state', () => {
+    const a = address(good)
+    const query = new URL(good).searchParams
+    const choice = takeUfoVisit(query, a.loc, a.hist)
+    expect(choice?.shape.id).toBe('pyramid')
+    expect(choice?.finish).toBe('opal-facets')
+    expect(query.has('ufo')).toBe(false)
+    expect(a.replaced).toEqual([{ state: a.state, url: `/?world=alpine.42&room=${room}&vehicle=buggy&autoplay=1#here` }])
+  })
+
+  it('is dropped harmlessly when it is not a deliberate playtest visit or not an allowed pair', () => {
+    for (const href of [
+      `http://mira.test/?room=${room}&ufo=pyramid.opal-facets`,
+      'http://mira.test/?room=lobby&autoplay=1&ufo=pyramid.opal-facets',
+      `http://mira.test/?room=${room}&autoplay=1&ufo=saucer.opal-facets`,
+      `http://mira.test/?room=${room}&autoplay=1&ufo=triangle.obsidian-mirror`,
+      `http://mira.test/?room=${room}&autoplay=1&ufo=triangle.opal-facets.x`,
+      `http://mira.test/?room=${room}&autoplay=1&ufo=`,
+    ]) {
+      const a = address(href)
+      const query = new URL(href).searchParams
+      expect(takeUfoVisit(query, a.loc, a.hist), href).toBeNull()
+      expect(query.has('ufo'), href).toBe(false)
+      expect(a.replaced[0]?.url.includes('ufo='), href).toBe(false)
+    }
+  })
+
+  it('leaves an ordinary address untouched', () => {
+    const a = address('http://mira.test/?room=lobby&autoplay=1')
+    expect(takeUfoVisit(new URLSearchParams('room=lobby&autoplay=1'), a.loc, a.hist)).toBeNull()
+    expect(a.replaced).toEqual([])
+  })
+
+  it('is what the studies page writes, for every shape and finish', () => {
+    for (const shape of OPAL_SHAPES) for (const finish of OPAL_FINISHES) {
+      const url = ufoVisitURL(shape.id, finish, new URL('http://mira.test/lab.html?section=ufo%20studies&gfx=4'))
+      expect(url.pathname).toBe('/')
+      expect(url.searchParams.get('autoplay')).toBe('1')
+      expect(isParallelRoom(url.searchParams.get('room') ?? '')).toBe(true)
+      expect(url.searchParams.get('gfx')).toBe('4')
+      expect(readUfoVisit(url.searchParams.get('ufo'))).toEqual({ shape, finish })
+      const a = address(url.href)
+      expect(takeUfoVisit(new URLSearchParams(url.search), a.loc, a.hist)).toEqual({ shape, finish })
+      expect(ufoVisitValue(shape.id, finish)).toBe(url.searchParams.get('ufo'))
+    }
+  })
+})
+
+describe('the flyby', () => {
+  const choice = { shape: OPAL_SHAPES[0], finish: OPAL_SHAPES[0].finish }
+  function fakeCraft() {
+    const object = new THREE.Group()
+    let disposed = false, presence = -1
+    const craft = { object, setPresence: (p: number) => { presence = p }, update() {}, dispose: () => { disposed = true } } as unknown as Craft
+    return { craft, object, get disposed() { return disposed }, get presence() { return presence } }
+  }
+  function world() {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(0, 5, 10)
+    camera.lookAt(0, 0, -100)
+    camera.updateMatrixWorld()
+    const player = new THREE.Object3D()
+    scene.add(player)
+    return { scene, camera, player }
+  }
+
+  it('waits for the player to be in view and materialized, enters unseen, flies into view, pauses and leaves', () => {
+    const w = world()
+    const fake = fakeCraft()
+    let ready = false
+    const controller = new AbortController()
+    const visit = createOpalVisit({ game: { scene: w.scene, camera: w.camera } as never, terrain: { heightAt: () => 0 }, player: () => w.player, ready: () => ready, choice, signal: controller.signal, build: () => fake.craft })
+    for (let i = 0; i < 300; i++) visit.update!(1 / 60, 0)
+    expect(fake.object.parent).toBeNull()
+    ready = true
+    for (let i = 0; i < Math.ceil((VISIT_SETTLE_S + 0.1) * 60); i++) visit.update!(1 / 60, 0)
+    expect(fake.object.parent).toBe(w.scene)
+    expect(fake.presence).toBe(0)
+    // Flight: track its closest approach and whether it is ever in front of the camera.
+    let closest = Infinity, seenAhead = false, seconds = 0
+    const toCraft = new THREE.Vector3(), forward = new THREE.Vector3()
+    w.camera.getWorldDirection(forward)
+    while (fake.object.parent && seconds < 240) {
+      visit.update!(1 / 30, 0)
+      seconds += 1 / 30
+      if (seconds < VISIT_PREPARE_S) continue
+      const d = Math.hypot(fake.object.position.x, fake.object.position.z)
+      closest = Math.min(closest, d)
+      toCraft.copy(fake.object.position).sub(w.camera.position).normalize()
+      if (toCraft.dot(forward) > 0.8 && d < VISIT_HOVER_DISTANCE * 1.5) seenAhead = true
+    }
+    expect(seenAhead).toBe(true)
+    expect(closest).toBeLessThan(VISIT_HOVER_DISTANCE * 1.3)
+    // It leaves, and takes itself out of the scene.
+    expect(fake.object.parent).toBeNull()
+    expect(fake.disposed).toBe(true)
+  })
+
+  it('is gone at once when its visit is cancelled, before or during the flight, and never appears afterwards', () => {
+    const w = world()
+    const before = fakeCraft()
+    const early = new AbortController()
+    const v1 = createOpalVisit({ game: { scene: w.scene, camera: w.camera } as never, terrain: { heightAt: () => 0 }, player: () => w.player, ready: () => true, choice, signal: early.signal, build: () => before.craft })
+    early.abort()
+    for (let i = 0; i < 600; i++) v1.update!(1 / 60, 0)
+    expect(before.object.parent).toBeNull()
+
+    const during = fakeCraft()
+    const late = new AbortController()
+    const v2 = createOpalVisit({ game: { scene: w.scene, camera: w.camera } as never, terrain: { heightAt: () => 0 }, player: () => w.player, ready: () => true, choice, signal: late.signal, build: () => during.craft })
+    for (let i = 0; i < 400; i++) v2.update!(1 / 60, 0)
+    expect(during.object.parent).toBe(w.scene)
+    late.abort()
+    expect(during.object.parent).toBeNull()
+    expect(during.disposed).toBe(true)
+  })
+
+  it('leaves play as it was when the craft cannot be built', () => {
+    const w = world()
+    const visit = createOpalVisit({ game: { scene: w.scene, camera: w.camera } as never, terrain: { heightAt: () => 0 }, player: () => w.player, ready: () => true, choice, signal: new AbortController().signal, build: () => { throw new Error('no craft') } })
+    expect(() => { for (let i = 0; i < 300; i++) visit.update!(1 / 60, 0) }).not.toThrow()
+    expect(w.scene.children.filter(c => c.name === 'ufo-studies-visit')).toEqual([])
+  })
+
+  it('plans an approach, a pause and a departure, pausing in front of the player above the ground', () => {
+    const hover = visitHover(new THREE.Vector3(10, 3, 20), new THREE.Vector3(0, 0, -1), () => 7, 21)
+    expect(Math.hypot(hover.x - 10, hover.z - 20)).toBeCloseTo(VISIT_HOVER_DISTANCE, 5)
+    expect(hover.z).toBeLessThan(20)
+    expect(hover.y).toBeGreaterThan(7 + 21)
+    const plan = planOpalVisit(choice, hover)
+    expect(plan.spans.map(s => s.phase)).toEqual(expect.arrayContaining(['arrive', 'idle', 'depart']))
+    expect(encounterAt(plan, plan.end + 1).phase).toBe('gone')
+  })
+})
+
+describe('the studies\' three shapes and their finishes', () => {
+  it('offers only the triangle, the pyramid and the boomerang, and opens an old choice on the triangle', () => {
+    expect([...ACTIVE_CRAFT_CHOICE_IDS]).toEqual(['triangle', 'pyramid', 'boomerang'])
+    expect(OPAL_SHAPES.map(s => s.id)).toEqual(['triangle', 'pyramid', 'boomerang'])
+    expect(readChoice(new URLSearchParams('u.craft=saucer'), 'u.craft', ACTIVE_CRAFT_CHOICE_IDS, 'triangle')).toBe('triangle')
+  })
+
+  it('builds every shape in every opalescent finish within the triangle budget', () => {
+    expect([...OPAL_FINISHES]).toEqual([...OPAL_STYLE_IDS])
+    for (const finish of OPAL_FINISHES) {
+      const m = styleMaterials(finish)
+      expect(m.hull.name).toContain('opal')
+      for (const shape of OPAL_SHAPES) {
+        const craft = generateCraft({ classId: shape.classId, form: shape.form, seed: shape.seed, scale: shape.visitScale, style: finish, lod: 0 })
+        expect(craft.style).toBe(finish)
+        expect(craft.triangles).toBeLessThanOrEqual(CRAFT_TRIANGLE_BUDGET[0])
+        craft.dispose()
+      }
+    }
+  })
+})

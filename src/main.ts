@@ -87,6 +87,7 @@ import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
+import { takeUfoVisit } from './world/ufo/motion/opalVisitSwitch'
 
 import { consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 
@@ -98,6 +99,11 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
+  // address now, before anything captures the URL, so no reload, saved session or shared link
+  // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
+  const ufoVisit = takeUfoVisit(query)
+  let ufoVisitAbort: AbortController | null = null
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -813,6 +819,7 @@ async function main(): Promise<void> {
   let preparedArrival = false
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+    ufoVisitAbort?.abort()
   }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
@@ -823,7 +830,7 @@ async function main(): Promise<void> {
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
-  shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
+  shell.onCancelWorldArrival = () => { materialize.cancel(slot.current); ufoVisitAbort?.abort() }
   shell.onPlay = join
   shell.onPreconnect = (galaxyId: string) => {
     if (joined) return
@@ -896,6 +903,23 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // That visit's one local flyby (#630). Ordinary entry loads nothing here. Leaving, a cancelled
+  // arrival or a world switch cancels it, and a slow load or build never shows in a later world.
+  if (ufoVisit) {
+    const visit = ufoVisitAbort = new AbortController()
+    // A world rebuilt while playing is another world (a switch or a new seed); the rebuilds of the
+    // arrival itself are not.
+    const unregenerate = terrain.onRegenerate?.(() => { if (shell.playing) visit.abort() })
+    visit.signal.addEventListener('abort', () => unregenerate?.(), { once: true })
+    void import('./world/ufo/motion/opalVisit').then(m => {
+      if (visit.signal.aborted) return
+      game.add(m.createOpalVisit({
+        game, terrain, choice: ufoVisit, signal: visit.signal,
+        player: () => slot.current?.object,
+        ready: () => shell.playing && !shell.transitioning && !materialize.isMaterializing(slot.current) && slot.current?.object.visible === true,
+      }), 'UFO Studies visit')
+    }).catch(() => { /* No flyby; play goes on. */ })
+  }
 
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio

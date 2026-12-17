@@ -13,8 +13,10 @@ export const CRAFT_CHOICES = {
   lens: { classId: 'lens', form: 'gimbal', scale: 20, style: 'pearl-liquid-metal', label: 'Lens with halo, the Gimbal shape (20 m)' },
   capsule: { classId: 'capsule', form: 'tic-tac', scale: 12, style: 'pearl-liquid-metal', label: 'Capsule, the Tic Tac (12 m)' },
   jellyfish: { classId: 'jellyfish', form: 'bell', scale: 14, style: 'veiled-glass', label: 'Jellyfish (14 m)' },
-  triangle: { classId: 'triangle', form: 'black-triangle', scale: 60, style: 'obsidian-mirror', label: 'Black triangle (60 m)' },
-  pyramid: { classId: 'pyramid', form: 'square', scale: 60, style: 'weathered-stone', label: 'Pyramid (60 m)' },
+  // The three shapes the studies offer now (#630), in their opalescent whites.
+  triangle: { classId: 'triangle', form: 'black-triangle', scale: 60, style: 'opal-pearl-shell', label: 'Triangle (60 m)' },
+  pyramid: { classId: 'pyramid', form: 'square', scale: 60, style: 'opal-facets', label: 'Pyramid (60 m)' },
+  boomerang: { classId: 'triangle', form: 'boomerang', scale: 60, style: 'opal-satin-sweep', label: 'Boomerang (60 m)' },
   cigar: { classId: 'cigar', form: 'cigar', scale: 80, style: 'pearl-liquid-metal', label: 'Cigar (80 m)' },
   corona: { classId: 'corona', form: 'ring', scale: 300, style: 'obsidian-mirror', label: 'Corona ring (300 m)' },
   monolith: { classId: 'monolith', form: 'lantern', scale: 320, style: 'weathered-stone', label: 'Monolith shell (320 m)' },
@@ -23,6 +25,12 @@ export const CRAFT_CHOICES = {
 
 export type CraftChoiceId = keyof typeof CRAFT_CHOICES
 export const CRAFT_CHOICE_IDS = Object.keys(CRAFT_CHOICES) as CraftChoiceId[]
+/**
+ * The craft the studies offer (#630). The owner, 16 December 2026: "The black triangle, the pyramid
+ * and the boomerang are all super fun shapes. Throw out the rest for now." The rest stay in the
+ * table so earlier links and tests still resolve; a link naming one opens on the triangle.
+ */
+export const ACTIVE_CRAFT_CHOICE_IDS: readonly CraftChoiceId[] = ['triangle', 'pyramid', 'boomerang']
 export const CRAFT_CHOICE_LABELS = Object.fromEntries(CRAFT_CHOICE_IDS.map(id => [id, CRAFT_CHOICES[id].label])) as Record<CraftChoiceId, string>
 
 /** A craft as a study holds it: the published Craft's motion side, and the choice it was made for. */

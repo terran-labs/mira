@@ -50,6 +50,9 @@ export const STYLE_INFO: Readonly<Record<CraftStyleId, StyleInfo>> = {
   'pure-light': { id: 'pure-light', label: 'Pure light', summary: 'No surface at all: the form is only light, brightest at its edges, with filaments drifting through it. Additive, no lighting.' },
   'veiled-glass': { id: 'veiled-glass', label: 'Veiled glass', summary: 'Transparent blue glass with milky edges and denser frosted ribs.' },
   porcelain: { id: 'porcelain', label: 'Porcelain', summary: 'Ivory satin glaze with fine tooling and smoky ceramic inserts.' },
+  'opal-pearl-shell': { id: 'opal-pearl-shell', label: 'Pearl shell', summary: 'Warm pearl white under a clear coat, fine nacre growth rings, and a soft rainbow that gathers at the edges.' },
+  'opal-facets': { id: 'opal-facets', label: 'Opal facets', summary: 'Milky white facets that seem lit from inside: patches of cyan, rose and gold fire wake at grazing angles, crossed by faint inner fractures.' },
+  'opal-satin-sweep': { id: 'opal-satin-sweep', label: 'Satin sweep', summary: 'Satin white brushed along the span, with a soft sheen and fine coloured reflections running in the grain.' },
 }
 
 export interface StyleMaterials {
@@ -200,6 +203,71 @@ function porcelain(): THREE.Material {
   return m
 }
 
+/**
+ * Pearl shell (#630): warm white nacre under a clear coat. Concentric growth rings, broken by a
+ * slow drift, give fine relief and a faint tide in the white; the thin film thickens toward the
+ * silhouette so the rainbow gathers at the edges and the faces stay white.
+ */
+function pearlShell(): THREE.Material {
+  const m = new THREE.MeshPhysicalNodeMaterial({
+    color: 0xf4f0ea, roughness: 0.3, metalness: 0.04, clearcoat: 0.9, clearcoatRoughness: 0.1, iridescence: 1, iridescenceIOR: 1.3,
+  })
+  const p = positionLocal
+  const wander = mx_noise_float(p.mul(3)).mul(0.6)
+  const ringPath = p.xz.length().mul(92).add(wander.mul(6))
+  // Rings fade before they alias, as the tool marks do.
+  const rings = sin(ringPath).mul(float(1).sub(smoothstep(0.6, 2.4, ringPath.fwidth())))
+  const grain = mx_noise_float(p.mul(24)).mul(0.25)
+  m.normalNode = bumpNormal(rings.mul(0.5).add(grain), float(0.0022).mul(ufoParams.surfaceFinish.uniform))
+  m.colorNode = mix(color(0xf6f2ec), color(0xe9eef4), rings.mul(0.5).add(0.5).mul(0.35))
+  const edge = float(1).sub(facing()).pow(1.6)
+  m.iridescenceThicknessNode = mix(float(120), float(560), edge.add(wander.mul(0.25)).clamp(0, 1))
+  m.emissiveNode = grazingFinish(0xf3d9f0, 0.08, false)
+  m.name = 'ufo-opal-pearl-shell'
+  return m
+}
+
+/**
+ * Opal facets (#630): milky white that seems lit from within. Opal's play of colour is drawn as
+ * cells of cyan, rose and gold that wake toward grazing angles and shift as the view moves; thin
+ * bright lines suggest fractures inside the stone. Opaque, so it costs no transmission pass.
+ */
+function opalFacets(): THREE.Material {
+  const m = new THREE.MeshPhysicalNodeMaterial({ color: 0xeef1f5, roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06, sheen: 0.4, sheenColor: 0xdde8ff })
+  const p = positionLocal
+  const f = float(1).sub(facing()).toVar()
+  const cell = mx_noise_float(p.mul(11).add(positionViewDirection.mul(0.35))).mul(0.5).add(0.5).toVar()
+  const hue = mx_noise_float(p.mul(4.5).add(vec3(0, time.mul(0.02), 0))).mul(0.5).add(0.5).toVar()
+  const fire = mix(mix(color(0x7fe3ff), color(0xff9ccd), smoothstep(0.25, 0.6, hue)), color(0xffd88a), smoothstep(0.6, 0.9, hue))
+  const patches = smoothstep(0.58, 0.8, cell).mul(f.mul(0.8).add(0.2))
+  const fracture = float(1).sub(smoothstep(0, 0.035, abs(mx_noise_float(p.mul(6.5))))).mul(0.35)
+  m.colorNode = mix(color(0xf1f4f8), color(0xdfe6ee), f.mul(0.4))
+  m.emissiveNode = fire.mul(patches.mul(0.22).mul(ufoParams.surfaceFinish.uniform)).add(color(0xe9f2ff).mul(fracture.mul(0.12))).add(grazingFinish(0xd8eaff, 0.06, false))
+  m.normalNode = bumpNormal(fracture.mul(0.6).add(cell.mul(0.15)), float(0.0018))
+  m.name = 'ufo-opal-facets'
+  return m
+}
+
+/**
+ * Satin sweep (#630): satin white brushed along the span. Fine lines run in the grain and the
+ * thin film follows them, so the reflections break into narrow streaks of colour; a soft sheen
+ * keeps the white warm where it faces away from the light.
+ */
+function satinSweep(): THREE.Material {
+  const m = new THREE.MeshPhysicalNodeMaterial({
+    color: 0xf2efe9, roughness: 0.46, metalness: 0.1, sheen: 0.6, sheenColor: 0xe9e0ff, sheenRoughness: 0.5, iridescence: 0.55, iridescenceIOR: 1.25,
+  })
+  const p = positionLocal
+  const brushPath = p.z.mul(420).add(mx_noise_float(p.mul(vec3(2, 2, 40))).mul(3))
+  const brush = sin(brushPath).mul(float(1).sub(smoothstep(0.6, 2.4, brushPath.fwidth())))
+  const streak = mx_noise_float(p.mul(vec3(1.5, 1.5, 22))).mul(0.5).add(0.5)
+  m.normalNode = bumpNormal(brush.mul(0.4), float(0.0016).mul(ufoParams.surfaceFinish.uniform))
+  m.iridescenceThicknessNode = mix(float(180), float(620), streak)
+  m.emissiveNode = grazingFinish(0xe8dcff, 0.07, false)
+  m.name = 'ufo-opal-satin-sweep'
+  return m
+}
+
 function satinTrim(name: string, base: number, rim: number, roughness: number, metalness: number) {
   const m = new THREE.MeshStandardNodeMaterial({ color: base, roughness, metalness })
   m.emissiveNode = grazingFinish(rim, 0.2, true)
@@ -218,6 +286,10 @@ const BUILD: Record<CraftStyleId, () => StyleMaterials> = {
   'pure-light': () => finishPair(pureLight(), pureLight(true), 'additive'),
   'veiled-glass': () => finishPair(veiled(), veiled(true), 'transparent'),
   porcelain: () => finishPair(porcelain(), satinTrim('porcelain', 0x54606e, 0xbcd7ea, 0.48, 0.12)),
+  // Pale champagne and silver trims: no dark inlays on the friendly whites.
+  'opal-pearl-shell': () => finishPair(pearlShell(), satinTrim('opal-pearl', 0xd8d2c8, 0xfff0e0, 0.34, 0.45)),
+  'opal-facets': () => finishPair(opalFacets(), satinTrim('opal-facets', 0xd6dde6, 0xe8f4ff, 0.28, 0.35)),
+  'opal-satin-sweep': () => finishPair(satinSweep(), satinTrim('opal-satin', 0xdcd6cc, 0xf1e6ff, 0.4, 0.4)),
 }
 
 export function styleMaterials(style: CraftStyleId): StyleMaterials {

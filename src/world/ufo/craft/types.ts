@@ -70,10 +70,18 @@ export type CraftStyleId =
   | 'pure-light'
   | 'veiled-glass'
   | 'porcelain'
+  /** Friendly opalescent whites (#630, the owner on 16 December 2026: "The black is too ominous"). */
+  | 'opal-pearl-shell'
+  | 'opal-facets'
+  | 'opal-satin-sweep'
 
 export const CRAFT_STYLE_IDS: readonly CraftStyleId[] = [
   'obsidian-mirror', 'weathered-stone', 'pearl-liquid-metal', 'pure-light', 'veiled-glass', 'porcelain',
+  'opal-pearl-shell', 'opal-facets', 'opal-satin-sweep',
 ] as const
+
+/** The opalescent white finishes the studies offer now (#630); the others stay buildable for old links. */
+export const OPAL_STYLE_IDS: readonly CraftStyleId[] = ['opal-pearl-shell', 'opal-facets', 'opal-satin-sweep'] as const
 
 /** Discrete levels of detail: 0 close, 1 middle distance, 2 far. Never one mesh thinned. */
 export type CraftLod = 0 | 1 | 2
