@@ -726,7 +726,8 @@ export class Rey extends Vehicle {
 
     // Free hoverboard gliding (NO flat-ground engine: gravity slopes, water surf paddle-in, carving, ollie & air stunts):
     if (this.groundedNow) {
-      const edge = Math.max(-1, Math.min(1, steer + edgeCut * 0.45))
+      // Legacy mode uses steering alone. Q/E is a physical edge load in maglev mode.
+      const edge = Math.max(-1, Math.min(1, steer + (reyMaglevFeel.value > 0 ? edgeCut * 0.45 : 0)))
       const yawLimit = Math.min(2.4, 1.65 * g / Math.max(1, horizSpeed))
       const carveRate = -edge * Math.min(yawLimit, reyHoverCarve.value * (1.25 + horizSpeed * 0.04))
       // Blend toward wave-face normal on liquid so Rey tilts naturally into steep wave walls while carving.
@@ -1030,6 +1031,12 @@ export class Rey extends Vehicle {
     const renderedBank = -Math.asin(Math.max(-1, Math.min(1, this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion).y)))
     this.hoverboard.update(dt, showBoard, horizSpd, Math.max(-1, Math.min(1, this.input.x + this.input.w * 0.45)), this.maglevFlare)
     this.shieldVisual.update(dt, this.shieldReachVisual)
+    // The Omega transfer advances this same skeleton through its exit steps.
+    // Feeding it the stationary physics pose as well would restart each stride.
+    if (this.rig.object.parent !== this.object) {
+      this.resetMotion = true
+      return
+    }
     const { x, y, z } = this.object.position
     const near = this.hoverboard.detail === 0
     const pose: ReyPoseInput = {

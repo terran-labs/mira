@@ -37,7 +37,7 @@ export const reyStrafeSpeed = defineParam({ id: 'rey.strafeSpeed', label: 'Straf
 export const reyJumpSpeed = defineParam({ id: 'rey.jumpSpeed', label: 'Jump velocity (m/s)', group: 'Rey', scope: 'world', default: 9.5, min: 3, max: 22, step: 0.5 })
 export const reyTurnRate = defineParam({ id: 'rey.turnRate', label: 'Turn rate (deg/s)', group: 'Rey', scope: 'world', default: 165, min: 60, max: 320, step: 5 })
 
-export const reyGaitStep = defineParam({ id: 'rey.gaitStep', label: 'Distance per footfall (m)', group: 'Rey', scope: 'world', default: 0.48, min: 0.30, max: 0.75, step: 0.01 })
+export const reyGaitStep = defineParam({ id: 'rey.gaitStep', label: 'Minimum step length (m)', group: 'Rey', scope: 'world', default: 0.48, min: 0.30, max: 0.75, step: 0.01 })
 export const reyGaitLift = defineParam({ id: 'rey.gaitLift', label: 'Boot swing clearance (m)', group: 'Rey', scope: 'world', default: 0.11, min: 0.05, max: 0.24, step: 0.01 })
 
 // --- Energy Hoverboard (glide-only + grapple/wakeboard carving + snow/skate stunts) ---

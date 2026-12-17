@@ -65,8 +65,8 @@ function dryGround(terrain: TerrainSample, x: number, z: number): number {
   return liquid !== undefined && liquid > ground + .015 ? NaN : ground
 }
 
-function quiet({ x, y, z, w, zorb, fire, special }: Vehicle['input']): boolean {
-  return Math.max(Math.abs(x), Math.abs(y), Math.abs(z), Math.abs(w)) < .05 && !zorb && !fire && !special
+function quiet({ x, y, z, w, zorb, fire, special, brakes }: Vehicle['input']): boolean {
+  return Math.max(Math.abs(x), Math.abs(y), Math.abs(z), Math.abs(w)) < .05 && !zorb && !fire && !special && !brakes
 }
 
 export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: TerrainSample, held: boolean): boolean {
@@ -143,6 +143,8 @@ export class OmegaTransfer {
     // Validate both foot positions now. Check rocker reach once an arriving truck has landed.
     if (!transfer.sampleGround(!entering)) return null
     if (!entering) scene.add(omega.object)
+    // The independent arrival cloud stays on the active slot. Keep the actual
+    // climber out of its scan so a second rider never appears beside the truck.
     scene.add(rey.rig.object)
     rey.rig.boardAnchor.visible = false
     omega.craft.setTransferDriverHidden(true)

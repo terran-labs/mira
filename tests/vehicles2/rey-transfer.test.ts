@@ -98,7 +98,7 @@ describe('local Rey / Omega transfer', () => {
       frame(.35)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(rey.rig.object.position).toEqual(authoredPosition)
-      expect(rey.rig.object.quaternion).toEqual(authoredFacing)
+      expect(rey.rig.object.quaternion.equals(authoredFacing)).toBe(true)
       expect(rey.rig.object.children).toEqual(bones)
     } finally { dispose() }
   })
@@ -110,6 +110,9 @@ describe('local Rey / Omega transfer', () => {
       expect(canTransfer(pose, rey, terrain, false)).toBe(true)
       expect(canTransfer({ ...pose, linvel: { x: 1, y: 0, z: 0 } }, rey, terrain, false)).toBe(false)
       expect(canTransfer(pose, rey, terrain, true)).toBe(false)
+      rey.input.brakes = true
+      expect(canTransfer(pose, rey, terrain, false)).toBe(false)
+      rey.input.brakes = false
       expect(canTransfer(pose, rey, { heightAt: () => 0, liquidHeightAt: () => 2 }, false)).toBe(false)
       rey.isLocal = false
       expect(canTransfer(pose, rey, terrain, false)).toBe(false)

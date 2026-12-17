@@ -127,6 +127,12 @@ export class ReyMotion {
     rig.pelvis.rotation.set(glide * 1.05 + (1 - blend) * Math.min(0.18, Math.max(-0.14, p.forwardSpeed * 0.016)),
       stanceYaw, -carve * 0.23 + twist * 0.036)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
+    if (onFoot && board === 0) {
+      // Descending a slope can put the lower boot beyond the leg's reach.
+      // Let the pelvis follow the lower contact before solving either knee.
+      this.lowerToContact(rig, rig.leftLeg, this.gait.left)
+      this.lowerToContact(rig, rig.rightLeg, this.gait.right)
+    }
 
     this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot)
     this.solveLeg(rig, rig.rightLeg, this.gait.right, this.rightFoot, blend, glide, onFoot)
@@ -152,6 +158,21 @@ export class ReyMotion {
     this.pose.crouch = p.crouch
     this.pose.grounded = grounded
     return this.pose
+  }
+
+  private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot): void {
+    if (!foot.planted) return
+    this.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
+    this.forward.copy(foot.facing).applyQuaternion(this.inverseRoot)
+    this.forward.addScaledVector(this.up, -this.forward.dot(this.up)).normalize()
+    this.target.copy(foot.sole.point).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
+      .addScaledVector(this.up, -SOLE_Y).addScaledVector(this.forward, SOLE_Z)
+    const hip = this.jointDirection.copy(leg.hip.position).applyQuaternion(rig.pelvis.quaternion)
+    const dx = this.target.x - hip.x, dz = this.target.z - hip.z
+    const length = leg.knee.position.length() + leg.ankle.position.length() - 0.003
+    const reachY = Math.sqrt(Math.max(0, length * length - dx * dx - dz * dz))
+    const limit = this.target.y + reachY - hip.y
+    rig.pelvis.position.y = Math.min(rig.pelvis.position.y, Math.max(-0.27, limit))
   }
 
   private solveLeg(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, localPose: FootPose,
