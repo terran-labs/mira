@@ -136,6 +136,26 @@ export const BANNER_HOLOGRAM_MS = 800
 const SLICE_MS = 6
 export const BANNER_BAND = { frames: 36, pixelsPerUnit: 96, tileUnits: 3, clockStart: 7.3 } as const
 export interface BannerHologramBand { mask: string; light: string; frames: number; tileUnits: number; ratio: number }
+/** What one band is made from: the card's shape (logo heights tall) and the band's frames and size. */
+export interface BandSpec { key: number; frames: number; pixelsPerUnit: number; tileUnits: number; clockStart: number }
+/**
+ * Row `row` of frame `k` of a band, written into straight RGBA matte and light pixels at `offset` (the
+ * row's first byte). Pure: the same numbers on the main thread and in the worker (hologramBand.worker.ts).
+ */
+export function fillBandRow(spec: BandSpec, k: number, row: number, matte: Uint8ClampedArray, light: Uint8ClampedArray, offset: number): void {
+  const { key, frames, pixelsPerUnit: p, tileUnits, clockStart } = spec, width = p * tileUnits
+  const { tau, wipe } = bannerBandFrame(k, frames), seconds = clockStart + tau * BANNER_HOLOGRAM_MS / 1000
+  // Pane coordinates in logo heights, v up from the card's top; the frontier at this frame's place
+  // on a card `key` logo heights tall.
+  const front = bannerBandFront(wipe, key, 1)
+  const ahead = 0.5 - (row + 0.5) / p, v = -(front - ahead)
+  for (let x = 0; x < width; x++) {
+    const { mask, light: lit } = originalBandSample((x + 0.5) / p, v, ahead, seconds, wipe, tileUnits)
+    const i = offset + x * 4
+    matte[i + 3] = mask * 255
+    light[i] = lit[0] * 255; light[i + 1] = lit[1] * 255; light[i + 2] = lit[2] * 255; light[i + 3] = lit[3] * 255
+  }
+}
 /** Where the frontier sits on a card `height` px tall with the logo `unit` px tall, `wipe` 0 to 1, px from its top. */
 export function bannerBandFront(wipe: number, height: number, unit: number): number {
   const { from, to } = ORIGINAL_HOLOGRAM.front
@@ -255,7 +275,13 @@ function startNext(): void {
   if (!bands.has(key)) generate(key, schedule)
 }
 function generate(key: number, schedule: Scheduler): void {
+  if (workerReady()) { generateInWorker(key, schedule); return }
+  generateIdle(key, schedule)
+}
+/** The band in idle slices on the main thread: the fallback when no worker can make it. */
+function generateIdle(key: number, schedule: Scheduler): void {
   const { frames, pixelsPerUnit: p, tileUnits, clockStart } = BANNER_BAND
+  const spec: BandSpec = { key, frames, pixelsPerUnit: p, tileUnits, clockStart }
   const width = p * tileUnits
   const matte = document.createElement('canvas'), light = document.createElement('canvas')
   const releaseCanvases = () => { matte.width = matte.height = light.width = light.height = 0 }
@@ -272,17 +298,7 @@ function generate(key: number, schedule: Scheduler): void {
     if (job.cancelled) return
     const until = performance.now() + SLICE_MS
     do {
-      const { tau, wipe } = bannerBandFrame(k, frames), seconds = clockStart + tau * BANNER_HOLOGRAM_MS / 1000
-      // Pane coordinates in logo heights, v up from the card's top; the frontier at this frame's place
-      // on a card `key` logo heights tall.
-      const front = bannerBandFront(wipe, key, 1)
-      const ahead = 0.5 - (row + 0.5) / p, v = -(front - ahead)
-      for (let x = 0; x < width; x++) {
-        const { mask, light: lit } = originalBandSample((x + 0.5) / p, v, ahead, seconds, wipe, tileUnits)
-        const i = (row * width + x) * 4
-        m.data[i + 3] = mask * 255
-        l.data[i] = lit[0] * 255; l.data[i + 1] = lit[1] * 255; l.data[i + 2] = lit[2] * 255; l.data[i + 3] = lit[3] * 255
-      }
+      fillBandRow(spec, k, row, m.data, l.data, row * width * 4)
       if (++row === p) {
         mc.putImageData(m, 0, k * p); lc.putImageData(l, 0, k * p)
         row = 0
@@ -314,6 +330,62 @@ function generate(key: number, schedule: Scheduler): void {
   }
   schedule(step)
 }
+/**
+ * Background preparation (#747): a module worker makes the same band (fillBandRow) on an
+ * OffscreenCanvas from the moment the lobby starts, so it is ready before the opening can be skipped,
+ * and the main thread only decodes the two images. Still one band in flight: a superseded band's
+ * worker is terminated. A worker that cannot start (no OffscreenCanvas, a policy that forbids it), errs
+ * or runs past WORKER_LIMIT_MS hands this band to the idle slices and is not tried again this visit.
+ */
+const WORKER_LIMIT_MS = 6000
+let workerBroken = false
+function workerReady(): boolean {
+  return !workerBroken && typeof Worker === 'function' && typeof OffscreenCanvas === 'function' &&
+    typeof OffscreenCanvas.prototype.convertToBlob === 'function'
+}
+function generateInWorker(key: number, schedule: Scheduler): void {
+  const { frames, pixelsPerUnit, tileUnits, clockStart } = BANNER_BAND
+  const spec: BandSpec = { key, frames, pixelsPerUnit, tileUnits, clockStart }
+  let worker: Worker
+  try {
+    worker = new Worker(new URL('./hologramBand.worker.ts', import.meta.url), { type: 'module' })
+  } catch {
+    workerBroken = true; generateIdle(key, schedule); return
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stop = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; worker.onmessage = worker.onerror = worker.onmessageerror = null; worker.terminate() }
+  const job: NonNullable<typeof active> = { key, cancelled: false, encoding: false, releaseCanvases: stop }
+  active = job
+  // The worker gave up: the idle slices make this band instead, still the only one in flight.
+  const fallBack = () => {
+    stop(); workerBroken = true
+    if (job.cancelled || active !== job) return
+    active = undefined
+    generateIdle(key, schedule)
+  }
+  timer = setTimeout(fallBack, WORKER_LIMIT_MS)
+  worker.onerror = event => { event.preventDefault?.(); fallBack() }
+  worker.onmessageerror = fallBack
+  worker.onmessage = async (event: MessageEvent<{ mask?: Blob; light?: Blob; error?: string }>) => {
+    const { mask, light } = event.data ?? {}
+    if (!(mask instanceof Blob) || !(light instanceof Blob)) { fallBack(); return }
+    stop()
+    if (job.cancelled) return
+    job.encoding = true
+    const urls: string[] = []
+    try {
+      for (const blob of [mask, light]) urls.push(await decoded(URL.createObjectURL(blob)))
+      store(key, { mask: `url(${urls[0]})`, light: `url(${urls[1]})`, frames, tileUnits, ratio: key })
+    } catch {
+      for (const url of urls) release(url)
+      bands.set(key, 'failed')
+    } finally {
+      if (active === job) active = undefined
+      startNext()
+    }
+  }
+  worker.postMessage(spec)
+}
 /** Keep the new band and the ready ones nearest its shape; the farthest go (their images once no card shows them). */
 function store(key: number, band: BannerHologramBand): void {
   bands.delete(key)
@@ -334,7 +406,10 @@ function release(url: string): void {
 }
 async function encode(canvas: HTMLCanvasElement): Promise<string> {
   const blob = await new Promise<Blob | null>(done => canvas.toBlob ? canvas.toBlob(done, 'image/png') : done(null))
-  const url = blob ? URL.createObjectURL(blob) : canvas.toDataURL()
+  return decoded(blob ? URL.createObjectURL(blob) : canvas.toDataURL())
+}
+/** The image at `url`, decoded before first use; released and rethrown if it cannot be. */
+async function decoded(url: string): Promise<string> {
   if (typeof Image === 'function') {
     const image = new Image()
     image.src = url

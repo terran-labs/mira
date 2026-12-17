@@ -221,6 +221,93 @@ describe('shared logo and biome banner reveal', () => {
     }
   })
 
+  // The worker and the idle fallback write the same pixels: one pure fill (fillBandRow), checked here
+  // against the sampler it calls, so the background band is the same moving hologram.
+  it('fills a band row with the original sampler, the same on either path', async () => {
+    const m = await import('../../src/ui/brand/hologramReveal')
+    const spec = { key: 4, frames: 6, pixelsPerUnit: 8, tileUnits: 3, clockStart: 7.3 }, width = 24
+    const matte = new Uint8ClampedArray(width * 4), light = new Uint8ClampedArray(width * 4)
+    m.fillBandRow(spec, 2, 3, matte, light, 0)
+    const { tau, wipe } = m.bannerBandFrame(2, 6), seconds = 7.3 + tau * m.BANNER_HOLOGRAM_MS / 1000
+    const front = m.bannerBandFront(wipe, 4, 1), ahead = 0.5 - 3.5 / 8
+    for (const x of [0, 7, 23]) {
+      const want = m.originalBandSample((x + 0.5) / 8, ahead - front, ahead, seconds, wipe, 3)
+      expect(Math.abs(matte[x * 4 + 3] - want.mask * 255)).toBeLessThanOrEqual(1)
+      expect(Math.abs(light[x * 4 + 3] - want.light[3] * 255)).toBeLessThanOrEqual(1)
+    }
+  })
+
+  // Background preparation (#747): a worker makes the band from lobby start, so a skipped opening's
+  // first tap already has motion. A fake worker answers with two images; the main thread only decodes.
+  function fakeWorker(mode: 'ok' | 'error' | 'silent', made: { terminated: number; posted: unknown[] }) {
+    return class {
+      onmessage: ((e: { data: unknown }) => void) | null = null
+      onerror: ((e: { preventDefault(): void }) => void) | null = null
+      onmessageerror: (() => void) | null = null
+      constructor() { if (mode === 'error' && made.posted.length > 9) throw new Error('blocked') }
+      postMessage(data: unknown) {
+        made.posted.push(data)
+        queueMicrotask(() => {
+          if (mode === 'ok') this.onmessage?.({ data: { mask: new Blob(['m']), light: new Blob(['l']) } })
+          else if (mode === 'error') this.onerror?.({ preventDefault() {} })
+        })
+      }
+      terminate() { made.terminated++ }
+    }
+  }
+  it('prepares the band in a worker without an idle slice, then releases the worker', async () => {
+    try {
+      const made = { terminated: 0, posted: [] as unknown[] }
+      vi.stubGlobal('Worker', fakeWorker('ok', made))
+      vi.stubGlobal('OffscreenCanvas', class { convertToBlob() {} })
+      const rig = await bandRig()
+      rig.prepare(4)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+      expect(rig.m.bannerHologramBand(4)?.ratio).toBe(4)
+      expect(rig.m.bannerHologramBand(4)?.mask).toMatch(/^url\(blob:band-/)
+      expect(made.posted).toHaveLength(1)
+      expect(made.terminated).toBe(1)
+      expect(rig.pairs()).toBe(0)                      // no main-thread canvases, no slices
+      // A newer shape gets its own worker; one band in flight, the superseded worker terminated.
+      rig.prepare(6); rig.prepare(2)
+      for (let i = 0; i < 40; i++) await Promise.resolve()
+      expect(rig.m.bannerHologramBand(2)?.ratio).toBe(2)
+      expect(made.terminated).toBe(made.posted.length)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('falls back to idle slices when the worker fails or is slow, and stops trying it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      for (const mode of ['error', 'silent'] as const) {
+        const made = { terminated: 0, posted: [] as unknown[] }
+        vi.stubGlobal('Worker', fakeWorker(mode, made))
+        vi.stubGlobal('OffscreenCanvas', class { convertToBlob() {} })
+        const rig = await bandRig()
+        rig.prepare(4)
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+        if (mode === 'silent') vi.advanceTimersByTime(6001)
+        expect(made.terminated).toBe(1)
+        await rig.run()
+        expect(rig.m.bannerHologramBand(4)?.ratio).toBe(4)  // made in idle slices instead
+        expect(rig.pairs()).toBe(1)
+        rig.prepare(7)
+        await rig.run()
+        expect(made.posted).toHaveLength(1)                  // the worker is not tried again
+        expect(rig.m.bannerHologramBand(7)?.ratio).toBe(7)
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+      }
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
   // Bug caught: a band whose image failed to decode was saved and shown as a blank or broken card, and
   // its object URL leaked. A failed band is dropped, its URLs revoked, its canvases released, it is not
   // retried, and the next shape still generates.
