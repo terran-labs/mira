@@ -97,7 +97,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
   function pedal(y: number) {
     const arm = vehicle.airAttitude
     if (!arm || airThrottleArmed(arm, y)) return y
-    return Math.abs(y - arm.heldThrottle) > vehicleAirArmChange.value ? y : 0
+    return Math.abs(y - arm.heldThrottle) >= vehicleAirArmChange.value ? y : 0
   }
 
   return {

@@ -275,7 +275,7 @@ export const buggyAirGyroPitch = defineParam({
  * Throttle, reverse or brake held unchanged since takeoff gives no air pitch; changing it with the
  * wheels off the ground arms it and the gyro acts on that step, with no confirm wait (the owner,
  * 17 December 2026). `airArmChange` is how far the throttle must move from its takeoff value to
- * count as a change (a key or a full press moves it 1 or 2; a held analog stick's drift stays
+ * count as a change, at least (at its largest, 1, a press from neutral to full still counts; a key or a full press moves it 1 or 2; a held analog stick's drift stays
  * under it), and `airArmLanding` how long a wheel must stay down before the flight is over and
  * every input disarms (so a single scrape in the middle of a jump does not end it).
  */

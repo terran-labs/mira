@@ -166,6 +166,11 @@ describe('air attitude arming (#712)', () => {
     stepAirArming(c, false, dt, off)
     stepAirArming(c, true, dt, { throttle: 0, brakes: true })
     expect(armedAirInput(c, { throttle: 0, brakes: true }, off).brakes).toBe(true)
+    // At the threshold's largest, a press from neutral to full still arms on its step.
+    const big = createAirGyroState()
+    stepAirArming(big, false, dt, off, vehicleAirArmChange.def.max)
+    stepAirArming(big, true, dt, { throttle: 1, brakes: false }, vehicleAirArmChange.def.max)
+    expect(armedAirInput(big, { throttle: 1, brakes: false }, off).throttle).toBe(1)
     // A wheel scrape shorter than the landing hold does not end the flight or move the takeoff value.
     stepAirArming(s, false, Math.min(dt, vehicleAirArmLanding.value / 2), off)
     expect(s.forwardArmed).toBe(vehicleAirArmLanding.value > 0)

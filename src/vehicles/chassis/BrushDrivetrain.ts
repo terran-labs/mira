@@ -20,7 +20,7 @@
  *   Arming    The traction computer never spins the motors up for attitude unless the driver
  *             asks in the air (#712). Throttle, reverse or brake held unchanged since takeoff
  *             gives no pitch; the first step the wheels are off the ground with the input changed
- *             (pressed, released, reversed, or moved further than `vehicle.airArmChange` on an
+ *             (pressed, released, reversed, or moved at least `vehicle.airArmChange` on an
  *             analog control) arms it, and the gyro acts on that same step. Landing disarms them
  *             all (`stepAirArming`).
  */
@@ -224,7 +224,7 @@ export interface AirArmInput {
  * Advance the air attitude arming latch one step (#712). `airborne` is the caller's own gyro
  * gate (no wheel down, not in liquid, not on the roof). On the ground the latch follows what the
  * driver holds, so it knows what the wheels took off with. In the air, the first step an input
- * differs from that (the throttle by more than `vehicle.airArmChange`, which covers press,
+ * differs from that (the throttle by at least `vehicle.airArmChange`, which covers press,
  * release, reversal and a deliberate analog move but not a thumb's drift; the brake by being
  * pressed or released) arms it for the rest of the flight, with no waiting: the caller's gyro
  * acts on that same step. A wheel down for `vehicle.airArmLanding` ends the flight and disarms
@@ -257,7 +257,8 @@ export function stepAirArming(state: AirGyroState, airborne: boolean, dt: number
   }
   state.groundTime = 0
   state.flightTime += dt
-  if (Math.abs(t - state.heldThrottle) > change) state.forwardArmed = state.reverseArmed = true
+  // At least the threshold, so even at its largest (1) a press from neutral to full still counts.
+  if (Math.abs(t - state.heldThrottle) >= change) state.forwardArmed = state.reverseArmed = true
   if (brakes !== state.heldBrakes) state.brakeArmed = true
 }
 
