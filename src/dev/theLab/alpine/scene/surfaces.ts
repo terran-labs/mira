@@ -21,19 +21,47 @@ function graniteMap() {
       sy,
     )
   }
+  const cells = 5
+  const joints = Array.from({ length: cells * cells }, (_, i) => {
+    const x = i % cells, y = Math.floor(i / cells)
+    return [mix(.13, .87, noise(x + 104, y + 49)), mix(.13, .87, noise(x + 29, y + 103))]
+  })
+  // Equal distances between neighbouring sites form continuous forks.
+  // Warping the site coordinates breaks straight seams without breaking joins.
+  function jointEdge(x: number, y: number) {
+    const cx = Math.floor(x), cy = Math.floor(y)
+    let first = Infinity, second = Infinity
+    for (let j = cy - 1; j <= cy + 1; j++) {
+      for (let i = cx - 1; i <= cx + 1; i++) {
+        const site = joints[((j + cells) % cells) * cells + (i + cells) % cells]
+        const dx = x - i - site[0], dy = y - j - site[1]
+        const distance = dx * dx + dy * dy
+        if (distance < first) {
+          second = first
+          first = distance
+        } else {
+          second = Math.min(second, distance)
+        }
+      }
+    }
+    return second - first
+  }
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const u = i / size, v = j / size
       const warped = tile(u, v, 7, 6, 21)
       const ribs = tile(u, v, 29, 8, 46)
       const packet = tile(u, v, 5, 13, 3)
-      const crushed = tile(u, v, 63, 49, 18)
-      const pyrite = tile(u, v, 105, 101, 81)
-      const seam = clamp(1 - Math.abs(ribs + .32 * (warped - .5) - .54) * 13) * clamp((packet - .31) * 2.7)
+      const crushed = tile(u, v, 42, 47, 18)
+      const grains = tile(u, v, 68, 61, 81)
+      const fineChips = tile(u, v, 102, 97, 135)
+      const edge = jointEdge(u * cells + (warped - .5) * .90, v * cells + (packet - .5) * .92)
+      const seam = clamp(1 - edge * mix(8.7, 19, packet)) * mix(.30, 1, warped)
       const index = j * size + i
       const offset = index * 4
       heights[index] = .37 * ribs + .24 * crushed - .22 * seam
-      pixels[offset + 2] = Math.round(mix(warped, mix(crushed, pyrite, .60), .32) * 255)
+      const chips = .60 * crushed + .28 * grains + .12 * fineChips
+      pixels[offset + 2] = Math.round(clamp(.5 + (chips - .5) * 1.70) * 255)
       pixels[offset + 3] = Math.round(seam * 255)
     }
   }
@@ -108,33 +136,44 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         float slope = clamp(n.y,0.0,1.0);
         vec3 gradient;
         vec2 slab = projection(world * .026, n, gradient);
-        vec4 chips = texture2D(granite, world.xz * .32 + world.y * vec2(.15,.24), .6);
-        float chipAmount = 1.0 - smoothstep(mix(11.0,21.0,detail), mix(49.0,74.0,detail), distanceToEye);
-        float mineral = mix(slab.x,chips.b,chipAmount * .64);
+        vec2 closeUV = vec2(world.x + .49 * world.z - .61 * world.y,
+                            world.z - .32 * world.x + .70 * world.y) * .22;
+        vec4 chips = texture2D(granite, closeUV);
+        float chipAmount = 1.0 - smoothstep(mix(12.0,21.0,detail), mix(47.0,74.0,detail), distanceToEye);
+        float broadMottle = smoothstep(.21,.79,slab.x);
+        float mineral = mix(slab.x,chips.b,chipAmount * .57);
         float wetShore = 1.0 - smoothstep(.00,.86,world.y + chips.b * .23);
-        float seam = smoothstep(.06,.53,slab.y) * (.59 + .41 * slab.x);
+        float slabJoint = smoothstep(.045,.46,slab.y) * (.60 + .40 * slab.x);
+        float closeFissure = smoothstep(.075,.56,chips.a) * chipAmount;
+        float seam = max(slabJoint, closeFissure);
         float cliff = (1.0 - smoothstep(.27,.71,slope)) * smoothstep(10.0,43.0,world.y);
         // Long discontinuous fractures are nearly vertical with an oblique dip.
         // Adjacent kernels contribute unequal widths and depths.
         float fractureField = noise2(world.xz * vec2(.045,.037) + world.y * vec2(.012,-.023));
         float fracture = smoothstep(.66,.85,fractureField) * cliff;
         float wetStreak = (seam * .70 + fracture * .52) * (1.0 - smoothstep(.31,.77,slope));
-        float cavity = 1.0 - clamp(seam * .30 + fracture * .46,0.0,.55);
-        vec3 rock = mix(vec3(.20,.226,.225),vec3(.54,.518,.463),smoothstep(.19,.79,slab.x));
-        rock *= (.83 + .32 * mineral) * (1.0 - .36 * seam - .30 * fracture - .14 * wetStreak);
-        float quartz = smoothstep(.58,.74,mineral) * (1.0 - .64 * seam);
-        rock += quartz * vec3(.072,.069,.058);
-        float lichen = smoothstep(.53,.68,slab.x) * smoothstep(.45,.64,chips.b)
-          * chipAmount * (1.0 - .71 * seam) * (1.0 - .80 * wetShore);
-        vec3 lichenColor = mix(vec3(.16,.181,.067), vec3(.35,.274,.113), smoothstep(.50,.73,chips.b));
-        rock = mix(rock,lichenColor,lichen * .66);
+        float cavity = 1.0 - clamp(seam * .42 + fracture * .34,0.0,.61);
+        vec3 rock = mix(vec3(.205,.226,.224),vec3(.52,.486,.419),broadMottle);
+        rock *= .84 + .30 * mineral;
+        float mica = (1.0 - smoothstep(.21,.43,chips.b)) * chipAmount;
+        float feldspar = smoothstep(.55,.74,chips.b) * chipAmount;
+        rock = mix(rock,vec3(.049,.053,.052),mica * .88);
+        rock = mix(rock,vec3(.69,.655,.548),feldspar * .67);
+        float lichen = smoothstep(.53,.70,slab.x) * smoothstep(.42,.60,chips.b)
+          * chipAmount * (1.0 - .82 * seam) * (1.0 - .79 * wetShore);
+        vec3 lichenColor = mix(vec3(.16,.188,.065),vec3(.38,.305,.126),feldspar);
+        rock = mix(rock,lichenColor,lichen * .60);
+        rock *= 1.0 - .53 * seam - .23 * fracture - .10 * wetStreak;
         float ao = 1.0;
         vec3 albedo = rock * tint;
         float rockExposure = 1.0;
         #if LAND
           float grass = smoothstep(.49,.92,slope) * smoothstep(.56,2.8,world.y)
             * (1.0 - smoothstep(27.0,62.0,world.y)) * smoothstep(.17,.51,slab.x);
-          vec3 meadow = mix(vec3(.036,.054,.019), vec3(.127,.167,.061), chips.b);
+          float turf = mix(slab.x, smoothstep(.17,.82,chips.b), chipAmount * .77);
+          vec3 meadow = mix(vec3(.043,.067,.023),vec3(.154,.193,.072),turf);
+          vec3 straw = vec3(.196,.174,.068) * (.66 + .34 * broadMottle);
+          meadow = mix(meadow,straw,feldspar * broadMottle * .46);
           albedo = mix(rock, meadow, grass);
           rockExposure = mix(1.0,.06,grass);
           float snow = smoothstep(snowline - 6.0, snowline + 18.0, world.y + slab.x * 14.0)
@@ -152,7 +191,7 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         float relief = mix(.10,.19,detail) * rockExposure;
         vec3 roughNormal = normalize(n - tangentGradient * relief);
         float incidence = max(0.0,dot(roughNormal,sunDir));
-        float crevice = mix(.53,1.0,cavity) * (1.0 - .18 * seam);
+        float crevice = 1.0 - rockExposure * (1.0 - mix(.40,1.0,cavity) * (1.0 - .22 * seam));
         vec3 halfVector = normalize(sunDir + normalize(eye - world));
         float damp = max(wetShore, wetStreak * .64);
         float spec = pow(max(0.0,dot(roughNormal,halfVector)), mix(17.0,46.0,damp))
