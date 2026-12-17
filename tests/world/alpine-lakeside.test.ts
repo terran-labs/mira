@@ -5,7 +5,7 @@ import type { TerrainData } from '../../src/world/terrain/generate'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import type { Road } from '../../src/world/terrain/roads'
-import { KIND_ALPINE } from '../../src/world/terrain/settings'
+import { defaultTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 
 function valley() {
   const size = 512, cell = 2, resolution = size / cell + 1
@@ -23,11 +23,13 @@ function valley() {
     if (Math.hypot(x - lake.x, z - lake.z) < lake.radius) heights[i] = lake.surface - 2
     roadDist[i] = distanceToPolylineCapped(stock, false, x, z, 32)
   }
-  const data = {
-    size, cell, resolution, heights, roadDist, layout: { spawns: [] },
-    seed: ALPINE_VALLEY_SEED, settings: { alpineAscent: 1, kind: KIND_ALPINE, dry: 0 },
+  const data: TerrainData = {
+    size, cell, resolution, heights, roadDist,
+    layout: { spawns: [] } as TerrainData['layout'],
+    seed: ALPINE_VALLEY_SEED, settings: { ...defaultTerrainSettings(), alpineAscent: 1, kind: KIND_ALPINE, dry: 0 },
     lava: { lake: null, rivers: [], pools: [lake] }, roads: [road],
-  } as TerrainData
+    volcanic: new Float32Array(heights.length), vents: [], trees: new Float32Array(0), timings: {},
+  }
   return { data, road, lake }
 }
 
