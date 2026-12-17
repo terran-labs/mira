@@ -14,7 +14,10 @@ import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
-import type { SpaceBaseArchetypeId } from './grammar'
+import type { SpaceBaseArchetypeId, SpaceBasePlan } from './grammar'
+import { applySiteGrade, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
+
+import { districtFootprintClear, planDistrictSite, type ExpandSpaceBase } from './siteFootprint'
 
 export interface SpaceBasePlacement {
   readonly x: number
@@ -26,6 +29,10 @@ export interface SpaceBasePlacement {
   readonly seed: number
   readonly footprintRadius: number
   readonly plinthRadius: number
+  /** Fitted optional district, so rendering uses the same terrain-relative heights as placement. */
+  readonly plan?: SpaceBasePlan
+  /** Farthest ground the site grading touched (m): later passes keep their things clear of it. */
+  readonly gradeRadius?: number
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
@@ -182,51 +189,11 @@ function footprintMetrics(
   }
 }
 
-/**
- * Smoothly grade a gentle, flat architectural plinth pad into the terrain heightfield with a
- * cosine-tapered skirt so the station seats naturally with zero floating edges or cliff walls.
- */
-function gradeSpaceBasePlinth(data: TerrainData, cx: number, cz: number, targetY: number, plinthR: number, skirtR: number): void {
-  const n = data.resolution
-  const size = data.size
-  const half = size * 0.5
-  const cell = data.cell
-  const heights = data.heights
-  const outerR = plinthR + skirtR
-  const outerR2 = outerR * outerR
-  const steps = Math.ceil(outerR / cell) + 1
-  const ix0 = Math.round((wrapCoord(cx, size) + half) / cell)
-  const iz0 = Math.round((wrapCoord(cz, size) + half) / cell)
-  const period = n - 1
+export const spaceBasesPass = createSpaceBasesPass()
 
-  for (let dz = -steps; dz <= steps; dz++) {
-    const iz = ((iz0 + dz) % period + period) % period
-    const wz = -half + iz * cell
-    const ddz = wrapDelta(wz, cz, size)
-    if (ddz * ddz > outerR2) continue
-    const row = iz * n
-    for (let dx = -steps; dx <= steps; dx++) {
-      const ix = ((ix0 + dx) % period + period) % period
-      const wx = -half + ix * cell
-      const ddx = wrapDelta(wx, cx, size)
-      const d2 = ddx * ddx + ddz * ddz
-      if (d2 >= outerR2) continue
-      const d = Math.sqrt(d2)
-      const w = d <= plinthR ? 1 : 1 - smoothstep(plinthR, outerR, d)
-      const cur = heights[row + ix]
-      heights[row + ix] = cur + (targetY - cur) * w
-    }
-  }
-  // Keep periodic seam row/column in lockstep.
-  for (let i = 0; i < n; i++) {
-    heights[i * n + period] = heights[i * n]
-    heights[period * n + i] = heights[i]
-  }
-}
-
-export const spaceBasesPass: TerrainPass = {
-  name: 'spaceBases',
-  run(data) {
+/** The optional expansion runs against each candidate terrain and leaves ordinary worlds unchanged. */
+export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
+  return { name: 'spaceBases', run(data) {
     if (!(data.settings.spaceBases && data.settings.spaceBases >= 1)) {
       data.spaceBases = []
       return
@@ -263,6 +230,14 @@ export const spaceBasesPass: TerrainPass = {
     const pad0 = L.spawns[0]
     const nrm = { x: 0, y: 1, z: 0 }
     const placed: SpaceBasePlacement[] = []
+    const occupied = new Set<number>()
+    const gridSize = Math.ceil(size / 8)
+    const tile = (v: number) => Math.floor((wrapCoord(v, size) + half) / size * gridSize)
+    const cellKey = (x: number, z: number) => tile(x) + gridSize * tile(z)
+    const beatsOccupied = (x: number, z: number): boolean =>
+      [-6, 0, 6].every(dx => [-6, 0, 6].every(dz => !occupied.has(cellKey(x + dx, z + dz))))
+    const beyondSpawns = (x: number, z: number, margin: number): boolean =>
+      L.spawns.every(sp => Math.hypot(wrapDelta(x, sp.x, size), wrapDelta(z, sp.z, size)) >= SPAWN_BLEND_RADIUS + margin)
 
     const tiers = [
       { minY: 3.5, minNy: 0.90, maxRelief: 14, maxOuterRise: 8, maxCliffWall: 10, maxCliffSectors: 1, minOpenSectors: 9, roadPad: 22, liqPad: 22, archPad: 22 },
@@ -277,9 +252,23 @@ export const spaceBasesPass: TerrainPass = {
       const plan = generateWorldSpaceBase(archetype, look, stationSeed)
       const footprintRadius = plan.footprintRadius
       const plinthRadius = Math.min(36, Math.max(24, footprintRadius * 0.56))
-      const spawnClear = SPAWN_BLEND_RADIUS + footprintRadius + 24
+      // Everything a driver needs is graded, out to the end of each ramp's approach lane (#542).
+      // Each planned lane and terrace is checked against roads, liquids and earlier structures
+      // point by point (groundFree), since grading there would disturb what they were placed on.
+      const gradeReach = maxGradeReach(plan, plinthRadius)
+      const spawnClear = SPAWN_BLEND_RADIUS + Math.max(footprintRadius, gradeReach) + 24
+      const groundFree = (x: number, z: number): boolean => {
+        if (sampleRoadDist(data, x, z) < 8) return false
+        if (!liquidClear(data, x, z, 4)) return false
+        const mon = data.monument
+        if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
+        for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
+        for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6) return false
+        for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8) return false
+        return true
+      }
 
-      let bestSite: { x: number; y: number; z: number; score: number; ci: number; vistaAngle: number } | null = null
+      let bestSite: { expanded?: SpaceBasePlan; x: number; y: number; z: number; score: number; ci: number; vistaAngle: number; yaw: number; grade: SiteGrade } | null = null
 
       for (const tier of tiers) {
         for (let ci = 0; ci < candidates.length; ci++) {
@@ -334,7 +323,7 @@ export const spaceBasesPass: TerrainPass = {
           }
           if (structHit) continue
           for (const prev of placed) {
-            if (Math.hypot(wrapDelta(cx, prev.x, size), wrapDelta(cz, prev.z, size)) < prev.footprintRadius + footprintRadius + 110) {
+            if (Math.hypot(wrapDelta(cx, prev.x, size), wrapDelta(cz, prev.z, size)) < Math.max(prev.footprintRadius, prev.gradeRadius ?? 0) + Math.max(footprintRadius, gradeReach) + 60) {
               structHit = true; break
             }
           }
@@ -368,7 +357,31 @@ export const spaceBasesPass: TerrainPass = {
 
           if (!bestSite || score > bestSite.score) {
             const targetY = dry ? fm.meanH + 0.35 : Math.max(2.4, fm.meanH + 0.35)
-            bestSite = { x: cx, y: targetY, z: cz, score, ci, vistaAngle: fm.vistaAngle }
+            // Orient the station cleanly toward the open panoramic vista (with a subtle deterministic twist).
+            const yawJitter = (unit(hash2(ci, stationSeed, 947)) - 0.5) * 0.45
+            const vistaYaw = -fm.vistaAngle + Math.PI * 0.5 + yawJitter
+            // Refuse a site that would need cliffs or deep cut and fill to reach its ramps (#542),
+            // after turning the base in eighths from facing its vista: its ramps may find gentler
+            // ground another way round.
+            let grade: SiteGrade | null = null, yaw = vistaYaw
+            let expanded: SpaceBasePlan | undefined
+            for (const turn of [0, 1, -1, 2, -2, 3, -3, 4]) {
+              yaw = vistaYaw + turn * Math.PI / 4
+              if (!expand) {
+                grade = planSiteGrade(s, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
+                if (grade) break
+                continue
+              }
+              const safe = (x: number, z: number): boolean =>
+                beyondSpawns(x, z, 12) && beatsOccupied(x, z) && groundFree(wrapCoord(x, size), wrapCoord(z, size))
+              const fitted = planDistrictSite(s, plan, expand, cx, cz, targetY, yaw, plinthRadius, safe)
+              if (!fitted) continue
+              grade = fitted.grade
+              expanded = fitted.plan
+              break
+            }
+            if (!grade) continue
+            bestSite = { x: cx, y: targetY, z: cz, score, ci, vistaAngle: fm.vistaAngle, yaw, grade, expanded }
           }
         }
         if (bestSite) break
@@ -376,10 +389,17 @@ export const spaceBasesPass: TerrainPass = {
 
       if (!bestSite) continue
 
-      gradeSpaceBasePlinth(data, bestSite.x, bestSite.z, bestSite.y, plinthRadius, 26)
-      // Orient the station cleanly toward the open panoramic vista (with a subtle deterministic twist).
-      const yawJitter = (unit(hash2(bestSite.ci, stationSeed, 947)) - 0.5) * 0.45
-      const yaw = -bestSite.vistaAngle + Math.PI * 0.5 + yawJitter
+      applySiteGrade(data, bestSite.grade)
+      const yaw = bestSite.yaw
+      const fitted = bestSite.expanded
+      if (fitted) {
+        const c = Math.cos(yaw), sn = Math.sin(yaw)
+        const reserve = (x: number, z: number) => {
+          occupied.add(cellKey(bestSite.x + x * c + z * sn, bestSite.z - x * sn + z * c))
+          return true
+        }
+        districtFootprintClear(fitted, 0, reserve)
+      }
       placed.push({
         x: bestSite.x,
         y: bestSite.y,
@@ -389,10 +409,12 @@ export const spaceBasesPass: TerrainPass = {
         look,
         seed: stationSeed,
         footprintRadius,
+        ...(fitted ? { plan: fitted } : {}),
         plinthRadius,
+        gradeRadius: bestSite.grade.radius,
       })
     }
 
     data.spaceBases = placed
-  },
+  } }
 }

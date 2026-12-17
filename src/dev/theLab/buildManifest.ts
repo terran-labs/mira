@@ -170,12 +170,12 @@ export const buildManifest: readonly BuildFeature[] = [
     actions: [study('UFO Studies', {}, 'Open the three studies')],
   },
   {
-    id: 'space-bases-lab', title: 'Space Bases design and driving', issues: [665, 552], status: 'Needs Sign-Off', category: 'Architecture', print: 'orb',
-    working: 'Eight designs are available in SolarForge, and a private playtest can opt into the Arrival Court. The designs still need review.',
-    lookFor: ['Orbit the designs and judge the entrances, silhouette and scale.', 'Drive around the Arrival Court and check vehicle access to the approaches.'],
+    id: 'space-bases-lab', title: 'Space Bases design and driving', issues: [542, 665, 552], status: 'Needs Sign-Off', category: 'Architecture', print: 'orb',
+    working: 'Explore all eight expanded bases on terrain from their home biomes. Orbit the district or drive its roads in the Solar Lab.',
+    lookFor: ['Compare the layout, approaches and landmarks from Orbit Preview and Core Detail.', 'Drive the ramps and overpasses. Choose Omega or Cyber to try the six-wheel Leviathan.'],
     actions: [
       study('Space Bases', { archetype: 'arrival-court', mode: 'preview' }, 'Open Space Bases Lab'),
-      world('alpine', 42, 'buggy', { ...DAY, 'world.spaceBases': 1, 'world.arrivalCourt': 1 }, 'Drive the Arrival Court'),
+      study('Space Bases', { archetype: 'arrival-court', mode: 'drive' }, 'Drive the Arrival Court'),
     ],
   },
   {

@@ -242,25 +242,30 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   text-shadow:none;font-variant-numeric:tabular-nums
 }
 .sb-design-pills { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px }
-.sb-design-pills button,.sb-vehicle-grid button {
+.sb-design-pills button,.sb-vehicle-grid button,.sb-config-row button {
   text-align:left;cursor:pointer;padding:6px 8px;font-size:.74rem;line-height:1.2
 }
+.sb-design-pills button { min-height:44px }
+.sb-design-pills small { display:block;margin-top:3px;font-size:.68rem;opacity:.8 }
 .sb-vehicle-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px }
-.sb-design-pills button[aria-pressed=true],.sb-vehicle-grid button[aria-pressed=true],.dayparts button[aria-pressed=true] {
+.sb-config-row { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:6px }
+.sb-config-row[hidden] { display:none }
+.sb-design-pills button[aria-pressed=true],.sb-vehicle-grid button[aria-pressed=true],.sb-config-row button[aria-pressed=true],.dayparts button[aria-pressed=true] {
   background:#f1dfbd;color:#241f19;border-color:#f1dfbd;font-weight:600
 }
-.sb-world-cta {
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:38px;
-  padding:8px 14px;border-radius:var(--glass-control-radius,24px);text-decoration:none;
-  font-size:.8rem;font-weight:600;color:#241f19;background:#f1dfbd;border:0
+.sb-stage { background:#201e1d }
+.sb-stage .scene-title {
+  max-width:min(300px,calc(100% - 26px));padding:9px 12px;border-radius:12px;
+  background:rgb(24 22 19 / .78);text-shadow:none
 }
-.sb-world-cta::after { content:'↗' }
-.sb-world-cta:hover,.sb-world-cta:focus-visible { outline:2px solid #f1dfbd;outline-offset:2px }
+.sb-stage #sb-site-status { max-width:28ch;font-size:.86rem }
+.sb-view-bar button:disabled { opacity:.48;cursor:default }
 .sb-stage .flight-help { top:15px;right:15px;bottom:auto;max-width:46% }
 .sb-touch-controls {
   position:absolute;left:15px;right:15px;bottom:68px;display:flex;justify-content:space-between;
   align-items:flex-end;gap:10px;pointer-events:none
 }
+@media (hover:hover) and (pointer:fine) { .sb-touch-controls { display:none } }
 .sb-touch-cluster { display:flex;gap:6px;pointer-events:auto }
 .sb-touch-btn {
   min-width:46px;min-height:42px;padding:6px 11px;border-radius:12px;border:1px solid rgb(241 223 189 / .38);
@@ -337,9 +342,11 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   .planet-picker { display:none }.bench h2,.bench fieldset,.dayparts { grid-column:1/-1 }
   .bench fieldset { grid-template-columns:1fr 1fr;column-gap:16px }
   #splash-panel .bench fieldset,#space-bases-panel .bench fieldset { grid-template-columns:1fr }
-  .sb-view-bar { flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:4px;padding:5px 7px;left:10px;right:10px;bottom:10px }
-  .sb-view-bar button { padding:5px 8px;font-size:.72rem;white-space:nowrap;flex:none }
-  .sb-touch-controls { left:10px;right:10px;bottom:56px }
-  .sb-touch-btn { min-width:40px;min-height:38px;padding:5px 8px;font-size:.74rem }
+  .sb-stage .flight-help { display:none }
+  .sb-stage .splash-desc { display:none }
+  .sb-view-bar { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px 7px;left:10px;right:10px;bottom:10px }
+  .sb-view-bar button { padding:5px 4px;font-size:.72rem;line-height:1.15;min-width:0;min-height:44px }
+  .sb-touch-controls { left:10px;right:10px;bottom:70px }
+  .sb-touch-btn { min-width:40px;min-height:44px;padding:5px 8px;font-size:.74rem }
   #showroom iframe { height:calc(100svh - 112px) }
 }

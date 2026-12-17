@@ -246,6 +246,10 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     expect(terrainChecksum(prodData)).toBe(terrainChecksum(withoutPass))
 
     // 2. Beta (spaceBases: 1): deterministic host == guest across diverse biomes, clear of spawns/water/monument.
+    // A site whose ramps could not be reached without cliffs is refused (#542 site grading), so a
+    // steep world may place none (alpine 23 has one candidate, and it is refused); together the
+    // five place at least one a world.
+    let placed = 0
     for (const planetId of ['swamp', 'alpine', 'archipelago', 'desert', 'volcanic'] as const) {
       applyPlanet(planetId, 23)
       const betaSettings = { ...currentTerrainSettings(), spaceBases: 1 }
@@ -255,8 +259,8 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
       expect(terrainChecksum(host)).toBe(terrainChecksum(guest))
 
       const bases = host.spaceBases ?? []
-      expect(bases.length, `${planetId} places 1-2 space bases`).toBeGreaterThanOrEqual(1)
-      expect(bases.length).toBeLessThanOrEqual(2)
+      placed += bases.length
+      expect(bases.length, `${planetId} places at most 2 space bases`).toBeLessThanOrEqual(2)
       if (bases.length === 2) {
         expect(bases[0].archetype, `${planetId} uses distinct archetypes for 2 stations`).not.toBe(bases[1].archetype)
       }
@@ -280,6 +284,8 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
         }
       }
     }
+
+    expect(placed, 'the five worlds place at least one base a world').toBeGreaterThanOrEqual(5)
 
     // Distinct archetype helper sanity
     expect(selectSpaceBaseArchetype(8, 0, 101)).not.toBe(selectSpaceBaseArchetype(8, 1, 101))

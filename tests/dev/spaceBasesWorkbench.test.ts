@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Scene } from 'three/webgpu'
+import { Scene, Vector3 } from 'three/webgpu'
 import { worldArrivalCourt, worldSpaceBases } from '../../shared/previewParams'
 import { RAPIER } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
+import { stepSpaceBaseVehicle } from '../../src/dev/theLab/spaceBasesSimulation'
+import { harness } from '../vehicles2/harness'
 import { isParallelRoom } from '../../src/net/parallel'
 import { roomFromQuery } from '../../src/core/roomAddress'
 import {
@@ -12,6 +15,8 @@ import {
   spaceBaseSpawnPose,
   spaceBaseWorldPlaytestURL,
 } from '../../src/dev/theLab/spaceBasesState'
+import { spaceBaseBiome, spaceBaseSite } from '../../src/dev/theLab/spaceBasesTerrain'
+import { heightfieldDesc } from '../../src/world/terrain/collider'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
@@ -93,12 +98,58 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
     }
   })
 
+  it('seats every home design on real biome terrain and keeps wheels above the sea at entry', () => {
+    const worlds = new Map<string, ReturnType<typeof spaceBaseBiome>>()
+    const physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      for (const design of SPACE_BASE_DESIGNS) {
+        let biome = worlds.get(design.defaultBiome)
+        if (!biome) {
+          biome = spaceBaseBiome(design.defaultBiome, 42)
+          worlds.set(design.defaultBiome, biome)
+        }
+        const site = spaceBaseSite(biome.data, design.id, biome.sea)
+        expect(site, design.id).not.toBeNull()
+        if (!site) continue
+        expect(site.plan.primitives.length, design.id).toBeGreaterThan(site.core.primitives.length)
+        const spawn = spaceBaseSpawnPose(site.core, design.id)
+        const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw)
+        const x = spawn.x * cos + spawn.z * sin, z = -spawn.x * sin + spawn.z * cos
+        const groundY = site.sampler.heightAt(site.x + x, site.z + z)
+        const collider = physics.createCollider(heightfieldDesc(site.data, 0).setTranslation(-site.x, 0, -site.z))
+        const ray = new RAPIER.Ray({ x, y: groundY + 6, z }, { x: 0, y: -1, z: 0 })
+        expect(collider.castRay(ray, 12, true), design.id).toBeCloseTo(6, 3)
+        expect(groundY, design.id).toBeGreaterThan(biome.sea)
+        physics.removeCollider(collider, true)
+      }
+    } finally {
+      physics.free()
+    }
+  }, 30_000)
+
+  it('draws the vehicle at its stepped physics position', () => {
+    const { world, game, terrain } = harness()
+    const start = new Vector3(0, 3, 0)
+    const vehicle = createVehicle(game, terrain, 'buggy', start, 0, 0, false)
+    try {
+      for (let i = 0; i < 15; i++) stepSpaceBaseVehicle(world, vehicle)
+      vehicle.update(0, 1)
+      const position = vehicle.body.translation()
+      expect(position.y).toBeLessThan(start.y)
+      expect(vehicle.object.position.distanceTo(new Vector3(position.x, position.y, position.z))).toBeCloseTo(0, 5)
+    } finally {
+      vehicle.dispose()
+      world.free()
+    }
+  })
+
   it('parses and sanitizes workbench query state and builds a private full-world playtest link with Space Bases opted in', () => {
     expect(parseSpaceBasesState(new URLSearchParams())).toEqual({
       archetype: 'arrival-court',
       biome: 'alpine',
       seed: 42,
       vehicle: 'buggy',
+      config: 0,
       mode: 'preview',
       lod: 0,
       lighting: 'day',
@@ -112,10 +163,19 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
       biome: 'swamp',
       seed: 123,
       vehicle: 'rey',
+      config: 0,
       mode: 'drive',
       lod: 2,
       lighting: 'night',
     })
+
+    // The Leviathan is kept for the vehicles that offer it, and dropped for one that does not.
+    expect(parseSpaceBasesState(new URLSearchParams('vehicle=omega&config=3')).config).toBe(3)
+    expect(parseSpaceBasesState(new URLSearchParams('vehicle=cyber&config=3')).config).toBe(3)
+    expect(parseSpaceBasesState(new URLSearchParams('vehicle=buggy&config=3')).config).toBe(0)
+
+    expect(parseSpaceBasesState(new URLSearchParams('archetype=pavilion-hangar')).biome).toBe('ares')
+    expect(parseSpaceBasesState(new URLSearchParams('archetype=pavilion-hangar&biome=volcanic')).biome).toBe('volcanic')
 
     const entry = new URL('https://beta.mira.cc/v/26.12.1307/assets/creation-build/lab.html?room=secret&webgl=1&gfx=3')
     const url = spaceBaseWorldPlaytestURL(parsed, entry)
