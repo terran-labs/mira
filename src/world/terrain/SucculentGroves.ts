@@ -109,6 +109,12 @@ const ROSETTE_CAP = 2.9
 const ROSETTE_NECK = 0.9
 /** The largest mushroom-unit scale that is still a young, soft plant (mushroomContact.ts, smallMushroom). */
 const YOUNG_PLANT_SCALE = 0.9
+/**
+ * A rosette's share of the young plant's launch (#568). At the full pop a truck driving over one at
+ * 15 to 20 m/s was thrown past vertical before it landed; at this share it still feels the hop and
+ * stays on its wheels. Mushrooms and paddles keep the full launch.
+ */
+const ROSETTE_POP = 0.3
 
 /**
  * The spring contact a succulent bends on (#568, issue 710): the mushroom contact (mushroomContact.ts)
@@ -116,8 +122,8 @@ const YOUNG_PLANT_SCALE = 0.9
  * height in mushroom units (GROTTO_HEIGHT a unit), which sets its stiffness (mushroomResistance).
  * A paddle is an elder stem, its trunk, with its canopy as the cap above its clear height. A rosette
  * is a young plant whatever its size: fleshy leaves on a short caudex that a hull drives into and
- * bends, over a solid foot, with the young mushroom's pop. The owner, 16 December 2026: "Both should
- * spring much like the mushrooms do."
+ * bends, over a solid foot, with a share of the young mushroom's pop (ROSETTE_POP). The owner,
+ * 16 December 2026: "Both should spring much like the mushrooms do."
  */
 export function succulentContact(it: SucculentInstance): MushroomContact {
   const s = it.scale
@@ -128,7 +134,7 @@ export function succulentContact(it: SucculentInstance): MushroomContact {
   const height = ROSETTE_HEIGHT * s
   return {
     height, stem: ROSETTE_STEM * s, cap: ROSETTE_CAP * s, neckHeight: ROSETTE_NECK * s,
-    scale: Math.min(YOUNG_PLANT_SCALE, height / GROTTO_HEIGHT),
+    scale: Math.min(YOUNG_PLANT_SCALE, height / GROTTO_HEIGHT), pop: ROSETTE_POP,
   }
 }
 
@@ -728,7 +734,9 @@ export class SucculentGroves implements System {
       this.sampler,
       this.liquidTop,
       this.wet,
-      existing && existing.length > 0 ? existing : undefined,
+      // The grottos' own sites whenever there is a grotto system, even none: a world with its
+      // mushrooms switched off is a known zero and grows no succulents.
+      existing,
     )
     const all = [...mixed.paddles, ...mixed.rosettes]
     this.items = all

@@ -7,6 +7,11 @@ export type MushroomProfile = Pick<GrottoContactProfile, 'foot' | 'mid' | 'neck'
 export interface MushroomContact {
   height: number; stem: number; cap: number; scale: number; neckHeight: number
   profile?: MushroomProfile; horizontalScale?: number; verticalScale?: number; yaw?: number
+  /**
+   * Share of the launch a vehicle gets on striking it, 1 when not given (every mushroom). A Mire
+   * rosette gives less (#568): its full young-plant pop at speed tipped a truck over before it landed.
+   */
+  pop?: number
 }
 
 const YOUNG_SCALE = .9, MATURE_SCALE = 1.2

@@ -680,9 +680,9 @@ export class SpringFlora {
             // The rebound lift answers the chassis striking the plant; wheels already stand on it.
             // A chained plant gives no launch: its bands stand in the way and bend, as a real plant does.
             if (!chain && !wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
-              const desired = soft
+              const desired = (soft
                 ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
-                : (impact * floraLaunch.value) / resistance
+                : (impact * floraLaunch.value) / resistance) * (mushroom?.pop ?? 1)
               const lift = Math.min(liftBudget, soft ? Math.max(0, desired - Math.max(0, v.y)) : desired)
               liftBudget -= lift
               point.copy(hit.point1).sub(bp).clampLength(0, soft ? 1.25 : 3).multiplyScalar(floraFlip.value).add(bp)

@@ -314,7 +314,7 @@ describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710
     const oldUpgrade = mushroomSpringUpgrade.value
     mushroomSpringUpgrade.value = 1
     const contact = succulentContact(plant)
-    let bend = 0, peak = 0, peakSpeed = 0, minZ = Infinity
+    let bend = 0, peak = 0, peakSpeed = 0, minZ = Infinity, minUp = 1, impact = -1
     const omega = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0))
     // A local vehicle drives from the game's input, as a player's does.
     omega.isLocal = true
@@ -330,7 +330,12 @@ describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710
         flora.step(omega.body, FIXED_DT)
         const v = omega.body.linvel()
         peakSpeed = Math.max(peakSpeed, Math.hypot(v.x, v.z))
-        minZ = Math.min(minZ, omega.body.translation().z)
+        const z = omega.body.translation().z
+        minZ = Math.min(minZ, z)
+        if (impact < 0 && z - plant.z < 4) impact = Math.hypot(v.x, v.z)
+        // Orientation through the whole contact and recovery, not just where it ends up.
+        const q = omega.body.rotation()
+        minUp = Math.min(minUp, 1 - 2 * (q.x * q.x + q.z * q.z))
       }
       bed.run(0.5, step)
       Object.assign(input, { y: drive, x: 0, brakes: false })
@@ -343,7 +348,7 @@ describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710
       bed.run(3.5, step)
       const t = omega.body.translation(), r = omega.body.rotation()
       const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
-      return { peak, pressed, end: bend, peakSpeed, minZ, upY, finite: [t.x, t.y, t.z].every(Number.isFinite) }
+      return { peak, pressed, end: bend, peakSpeed, minZ, minUp, impact, upY, finite: [t.x, t.y, t.z].every(Number.isFinite) }
     } finally {
       mushroomSpringUpgrade.value = oldUpgrade
       flora.dispose()
@@ -364,8 +369,9 @@ describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710
     const r = await omegaMeets(paddleAt(0, -16), 1, 2.6)
     console.log('paddle direct', r)
     expect(r.finite).toBe(true)
-    // Rooted and solid: the truck never drives through the trunk.
+    // Rooted and solid: the truck never drives through the trunk, and is never tipped over by it.
     expect(r.minZ).toBeGreaterThan(-16)
+    expect(r.minUp).toBeGreaterThan(0.5)
     expect(r.peak).toBeGreaterThan(0.05)
     expect(r.end).toBeLessThan(0.02)
   })
@@ -389,14 +395,38 @@ describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710
     expect(r.end).toBeLessThan(0.02)
   })
 
-  it('a rosette driven over bends under the truck instead of stopping it, and stands back up', async () => {
-    const r = await omegaMeets(rosetteAt(0, -14), 1, 3.5)
-    console.log('rosette over', r)
+  // A truck landing upright hid a full inversion in the air (6741dcc72): orientation is checked
+  // through the whole contact and recovery. Upright here means never tipped past 60 degrees.
+  it.each([
+    ['15 m/s', -14, 3.5, 14],
+    ['20 m/s', -32, 4.5, 19],
+  ] as const)('a rosette driven over at %s bends under the truck, stays under it upright throughout, and stands back up', async (_speed, z, seconds, atLeast) => {
+    const r = await omegaMeets(rosetteAt(0, z), 1, seconds)
     expect(r.finite).toBe(true)
-    expect(r.upY).toBeGreaterThan(0.7)
-    expect(r.minZ).toBeLessThan(-16)
+    expect(r.impact).toBeGreaterThan(atLeast)
+    expect(r.minZ).toBeLessThan(z - 2)
+    expect(r.minUp).toBeGreaterThan(0.5)
     expect(r.peak).toBeGreaterThan(0.1)
     expect(r.end).toBeLessThan(0.02)
+  })
+
+  it('gives only rosettes a reduced launch: paddles keep the mushrooms\' full one', () => {
+    for (const scale of [1.05, 1.52]) expect(succulentContact(paddleAt(0, 0, scale)).pop).toBeUndefined()
+    for (const scale of [0.56, 0.84]) expect(succulentContact(rosetteAt(0, 0, scale)).pop).toBeLessThan(1)
+  })
+
+  it('grows no succulents when the grotto system reports no mushrooms', () => {
+    applyPlanet('swamp', 562949)
+    snapSeaLevel()
+    const data = sharedTerrain(562949, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const groves = new SucculentGroves(new THREE.Scene(), undefined, sampler, new THREE.PerspectiveCamera(), () => 0, () => false, () => [])
+    try {
+      expect(groves.layout().length).toBe(0)
+      expect(groves.active).toBe(false)
+    } finally {
+      groves.dispose()
+    }
   })
 
   it('grows none for a known zero mushroom count and a default share when the count is unavailable', () => {
