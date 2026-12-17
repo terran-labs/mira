@@ -3884,13 +3884,15 @@ export class Galaxy {
     // still drawn at the tap. The same fit, details pan and name reserve as the frame's own goal, at the
     // selected pose; reported once, so the card does not step up when the ease lands (#747).
     if (this.sceneBottomPending) {
+      // Eligible: the portrait card layout, whether or not the card's fitting top is measured yet.
+      // Ready: measured, so the frame's own fit can be evaluated at the selected pose.
+      const eligible = fitOverview && !compactLandscape && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
       const pose = this.selectionPose
-      if (pose && fitPortraitCard && appliedTop !== undefined && !behindVeil) {
+      this.settlePendingSceneBottom(eligible, pose && fitPortraitCard && appliedTop !== undefined ? () => {
         const landing = fitAt(appliedTop, poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN))
         const pan = landing.details?.pan ?? 0
-        this.reportSceneBottom(pose, pan > 0 ? [landing.fitted[0], landing.fitted[1] + pan / this.hostHeight, landing.fitted[2]] : landing.fitted, landing.compression)
-        this.sceneBottomPending = false
-      } else if (!fitPortraitCard || (!this.returnTo && !this.pendingEase)) this.sceneBottomPending = false
+        return { framing: pan > 0 ? [landing.fitted[0], landing.fitted[1] + pan / this.hostHeight, landing.fitted[2]] : landing.fitted, compression: landing.compression }
+      } : undefined)
     }
     const extraPan = details?.pan ?? 0
     const frameGoal: Readonly<Vec> = extraPan > 0 ? [fittedFrame[0], fittedFrame[1] + extraPan / this.hostHeight, fittedFrame[2]] : fittedFrame
@@ -5016,6 +5018,26 @@ export class Galaxy {
    * to the host for the open card. From the chosen pose, never the live view, so a drag or a
    * planet's motion does not move the card; again only when the screen or its frame changes.
    */
+  /**
+   * A new selection's one first-open report (#747), from the render loop. Kept while the selection is
+   * automatic and the screen keeps the portrait card layout; made once, with `landing` (the frame's goal
+   * fit at the selected pose), as soon as the card's fitting top is measured. Dropped on leaving that
+   * layout, deselecting or a manual camera move, and when the view rests before any measurement (its
+   * resting report then stands in, as before). Returns whether it reported.
+   */
+  private settlePendingSceneBottom(eligible: boolean, landing: (() => { framing: Readonly<Vec>; compression: number }) | undefined): boolean {
+    if (!this.sceneBottomPending) return false
+    const pose = this.selectionPose
+    if (!eligible || !pose || this.selectedBiome === undefined || this.selectionManual) { this.sceneBottomPending = false; return false }
+    if (landing) {
+      const { framing, compression } = landing()
+      this.sceneBottomPending = false
+      this.reportSceneBottom(pose, framing, compression)
+      return true
+    }
+    if (!this.returnTo && !this.pendingEase) this.sceneBottomPending = false
+    return false
+  }
   private reportSceneBottom(pose: OverviewPose, framing: Readonly<Vec> = this.framing, compression = this.orbitCompression): void {
     const width = this.hostWidth, height = this.hostHeight
     const at = { ...pose, reach: pose.distance, target: [0, 0, 0] as Vec }
