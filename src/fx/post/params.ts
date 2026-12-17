@@ -239,7 +239,7 @@ export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 o
 export const postToneMap = defineParam<number>({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 1, min: 0, max: 2, step: 1, deferred: true })
 
 
-export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over lava', group: g, scope: c, default: 0.6, min: 0, max: 2, step: 0.05, deferred: true })
+export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over lava', group: g, scope: c, default: 0, min: 0, max: 2, step: 0.05, deferred: true })
 
 /**
  * Underwater murk focus: water scatters light a little off its path, so what is seen through

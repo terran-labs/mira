@@ -226,7 +226,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // at Minimal, Low and Medium, whose sky takes few steps. Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
   'post.bloom': highOn,
-  'post.heat': highOn,
+  'post.heat': [0, 0, 0, 0, 0, 0],
   'post.temporal': [false, false, false, false, true, true],
   // Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
   // (0.35x / 16 steps) while Cinematic and Ultra stay at native 1.0x and full 0.5x / 24 steps.

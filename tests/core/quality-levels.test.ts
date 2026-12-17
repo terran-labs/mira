@@ -4,7 +4,7 @@ import { applyChannelDefaults, params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
 import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
-import { postBloom, postClouds, postFlare, postMotionBlur } from '../../src/fx/post/params'
+import { postBloom, postClouds, postFlare, postHeat, postMotionBlur } from '../../src/fx/post/params'
 
 const VSYNC = 1000 / 60
 type Store = { entries: Map<string, string>; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
@@ -102,6 +102,13 @@ describe('level presets', () => {
     const registered = PRESET_IDS.filter(id => params.get(id))
     expect(registered.length).toBeGreaterThan(10)
     for (const level of [0, 1, 2, 3, 4, 5] as QualityLevel[]) expect(Object.keys(presetFor(level)).sort()).toEqual([...registered].sort())
+  })
+  it('leaves atmospheric lava shimmer off by default at every quality level', () => {
+    expect(postHeat.def.default).toBe(0)
+    for (const profile of ['desktop', 'mobile'] as const) {
+      for (const level of [0, 1, 2, 3, 4, 5] as const)
+        expect(presetFor(level, profile)['post.heat'], `${profile} level ${level}`).toBe(0)
+    }
   })
   it('owns only local parameters, and uses nothing in its wording that names a device class', () => {
     for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) expect(def.scope, id).toBe('client') }
@@ -223,9 +230,11 @@ describe('choosing the starting level', () => {
   it('starts the next visit where this one settled, with the fine-tuning', async () => {
     const first = await boot({ adapter: 'available' })
     first.c.setLevel(5); params.set('post.motionBlur', 0)
+    params.set('post.heat', 0.6)
     first.c.dispose()
     const again = await boot({ adapter: 'available', local: first.local })
-    expect(again.c.getQualityState()).toMatchObject({ level: 5, pinned: true, overrides: { 'post.motionBlur': 0 } })
+    expect(again.c.getQualityState()).toMatchObject({ level: 5, pinned: true, overrides: { 'post.motionBlur': 0, 'post.heat': 0.6 } })
+    expect(postHeat.value).toBe(0.6)
     expect(params.get('post.motionBlur')!.value).toBe(0); expect(params.get('post.gi')!.value).toBeGreaterThan(0)
     again.c.dispose()
   })
@@ -234,10 +243,12 @@ describe('choosing the starting level', () => {
     // Four minutes of play at the display rate, opening a menu every half minute.
     for (let i = 0; i < 8; i++) { play(first.c, 30000); first.c.frame(metrics(VSYNC), false) }
     expect(first.c.getQualityState()).toMatchObject({ level: 5, rung: 0, easing: null, pinned: false })
+    expect(postHeat.value).toBe(0)
     for (const id of ['post.clouds', 'post.ao', 'post.gi']) expect(params.get(id)!.value, id).toBeGreaterThan(0)
     expect(first.c.levelChanges.map(r => [r.from, r.to, r.by])).toEqual([[3, 4, 'governor'], [4, 5, 'governor']])
     first.c.dispose()
     const again = await boot({ adapter: 'available', local: first.local })
+    expect(postHeat.value).toBe(0)
     expect(again.c.getQualityState().level).toBe(5); again.c.dispose()
   })
   it('carries over the settings of the three earlier tiers, then removes them', async () => {
