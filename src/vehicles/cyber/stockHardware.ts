@@ -85,23 +85,43 @@ function dashboard(interior: StockParts, screen: StockParts) {
   const endReturn = 0.11
   const strip = 4
   const count = profile.length
-  const points = stations.flatMap((x, i) => profile.map(([y, z]): Point => {
+  const sections = stations.map((x, i) => profile.map(([y, z]): Point => {
     // Return the brow into the door at each end, following the glazing taper.
     const sideReturn = i === 0 || i === stations.length - 1 ? endReturn : 0
     return [x, y - sideReturn, z]
   }))
+  // The central brow ends at the door strip. Continue its skin down into the
+  // A-pillar's inner wall so the eye cannot see through the outboard wedge.
+  const { cabin: walls } = stockCyberEnvelope()
+  const corner = (side: number, section: Point[]): Point[] => section.map(([, y, z], i) => {
+    const height = z - (i >= 7 ? 0.058 : 0.013)
+    let halfWidth = Infinity
+    for (const { plane } of walls) {
+      const { x, y: ny, z: nz } = plane.normal
+      if (x <= 1e-6) continue
+      halfWidth = Math.min(halfWidth, -(ny * y + nz * height + plane.constant) / x)
+    }
+    // Seat the outside edge just inside the sidewall while keeping the return
+    // below the shelf and the glass's lower edge.
+    return [side * (halfWidth + 0.003), y, height]
+  })
+  sections.unshift(corner(-1, sections[0]))
+  sections.push(corner(1, sections.at(-1)!))
+  const points = sections.flat()
+  const liner = 'CyberLiner'
   const faces: number[][] = [profile.map((_, i) => count - 1 - i)]
-  const materials = [matte]
-  for (let station = 0; station < stations.length - 1; station++) {
+  const materials = [liner]
+  for (let station = 0; station < sections.length - 1; station++) {
     const offset = station * count
+    const returnFace = station === 0 || station === sections.length - 2
     for (let i = 0; i < count; i++) {
       const next = (i + 1) % count
       faces.push([offset + i, offset + next, offset + next + count, offset + i + count])
-      materials.push(i === strip ? satin : matte)
+      materials.push(returnFace ? liner : i === strip ? satin : matte)
     }
   }
-  faces.push(profile.map((_, i) => (stations.length - 1) * count + i))
-  materials.push(matte)
+  faces.push(profile.map((_, i) => (sections.length - 1) * count + i))
+  materials.push(liner)
   interior.surface(materials, points, faces, 0)
 
   const [topY, topZ] = profile[strip]
@@ -110,11 +130,28 @@ function dashboard(interior: StockParts, screen: StockParts) {
   interior.box(matte, [0.46, 0.036, 0.238], [0.02, 1.220, 1.124], 0.012, [-0.3, 0, 0], 0)
   // Sink the display into the chamfered housing. A taper flares into the shelf
   // behind it, leaving the offset display visibly supported when viewed sideways.
-  screen.box('CyberScreen', [0.426, 0.012, 0.206], [0.02, 1.202, 1.130], 0.004, [-0.3, 0, 0], 0)
+  displayFace(screen, [0.426, 0.012, 0.206], [0.02, 1.202, 1.130], -0.3)
   interior.rings(matte, [
     [[-0.074, 1.25, 1.04], [0.114, 1.25, 1.04], [0.114, 1.39, 1.04], [-0.074, 1.39, 1.04]],
     [[-0.046, 1.228, 1.105], [0.086, 1.228, 1.105], [0.086, 1.266, 1.105], [-0.046, 1.266, 1.105]],
   ], 0)
+}
+
+/** A narrow bevel around the display glass, using its existing
+ * material so the driver sees an edge highlight as the viewing angle changes. */
+function displayFace(parts: StockParts, size: Point, at: Point, pitch: number) {
+  const [width, thickness, height] = size
+  const turn = new T.Euler(pitch, 0, 0)
+  const centre = new T.Vector3(...at)
+  const sections = [[thickness / 2, 0], [-thickness / 2 + 0.002, 0], [-thickness / 2, 0.003]]
+  const rings = sections.map(([y, inset]) => {
+    const w = width / 2 - inset, h = height / 2 - inset, corner = 0.009 - inset
+    return [
+      [-w + corner, -h], [w - corner, -h], [w, -h + corner], [w, h - corner],
+      [w - corner, h], [-w + corner, h], [-w, h - corner], [-w, -h + corner],
+    ].map(([x, z]): Point => new T.Vector3(x, y, z).applyEuler(turn).add(centre).toArray())
+  })
+  parts.rings('CyberScreen', rings, 0)
 }
 
 /** The satin face is inset into the same door card that forms its cap and
