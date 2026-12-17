@@ -213,6 +213,58 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
   return { w, target, laneCore }
 }
 
+function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number, cell: number): number {
+  if (d > g.radius) return h
+  const { w, target, laneCore } = gradeAt(g, px, pz, d)
+  if (w > 0) h += (target - h) * w
+  // Ground never stands above the low end of a ramp: cut it under the ramp's surface, by up to
+  // a metre where the ramp is high and only a few centimetres at the toe, so the toe stays flush.
+  // A lane's own core keeps its profile: cut beside a ramp running near it, the lane dipped
+  // 1.5 m (an Alpine Spiral Skydeck approach).
+  if (!laneCore) for (const r of g.cuts) {
+    for (let k = 0; k + 1 < r.pts.length; k++) {
+      const a = r.pts[k], b = r.pts[k + 1]
+      if (a[1] - g.y > 4 && b[1] - g.y > 4) continue
+      const sx = b[0] - a[0], sz = b[2] - a[2], len2 = sx * sx + sz * sz || 1
+      const t = Math.max(0, Math.min(1, ((px - a[0]) * sx + (pz - a[2]) * sz) / len2))
+      // A grid cell beyond the edge as well, so no uncut node lifts the ground at the ramp's edge.
+      if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > r.halfWidth + 1.5 + cell) continue
+      const ry = a[1] + (b[1] - a[1]) * t
+      h = Math.min(h, ry - Math.min(1, Math.max(0.05, (ry - g.y) * 0.5)))
+    }
+  }
+  return h
+}
+
+/** Read the same heightfield triangles that will exist after the grade is written. */
+export function sampleSiteGrade(s: HeightSampler, g: SiteGrade): (x: number, z: number) => number {
+  const { size, cell, resolution, heights } = s.data
+  const half = size * 0.5, period = resolution - 1
+  const cache = new Map<number, number>()
+  const node = (ix: number, iz: number): number => {
+    const x = ix === period ? 0 : ix, z = iz === period ? 0 : iz
+    const i = z * resolution + x
+    const cached = cache.get(i)
+    if (cached !== undefined) return cached
+    const dx = wrapDelta(g.cx, x * cell - half, size), dz = wrapDelta(g.cz, z * cell - half, size)
+    const value = Math.fround(gradeHeight(g, g.cx + dx, g.cz + dz, Math.hypot(dx, dz), heights[i], cell))
+    cache.set(i, value)
+    return value
+  }
+  return (x, z) => {
+    const gx = (wrapCoord(x, size) + half) / cell, gz = (wrapCoord(z, size) + half) / cell
+    const ix = Math.min(period - 1, Math.floor(gx)), iz = Math.min(period - 1, Math.floor(gz))
+    const fx = gx - ix, fz = gz - iz
+    const h10 = node(ix + 1, iz), h01 = node(ix, iz + 1)
+    if (fx + fz <= 1) {
+      const h00 = node(ix, iz)
+      return h00 + (h10 - h00) * fx + (h01 - h00) * fz
+    }
+    const h11 = node(ix + 1, iz + 1)
+    return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+  }
+}
+
 /** Writes a planned grading into the heightfield: pad, terraces and lanes, then the ramp cuts. */
 export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
   const n = data.resolution, size = data.size, half = size * 0.5, cell = data.cell
@@ -231,27 +283,8 @@ export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
       const d = Math.hypot(ddx, ddz)
       if (d > g.radius) continue
       const px = g.cx + ddx, pz = g.cz + ddz
-      const { w, target, laneCore } = gradeAt(g, px, pz, d)
       const i = iz * n + ix
-      let h = heights[i]
-      if (w > 0) h += (target - h) * w
-      // Ground never stands above the low end of a ramp: cut it under the ramp's surface, by up to
-      // a metre where the ramp is high and only a few centimetres at the toe, so the toe stays flush.
-      // A lane's own core keeps its profile: cut beside a ramp running near it, the lane dipped
-      // 1.5 m (an Alpine Spiral Skydeck approach).
-      if (!laneCore) for (const r of g.cuts) {
-        for (let k = 0; k + 1 < r.pts.length; k++) {
-          const a = r.pts[k], b = r.pts[k + 1]
-          if (a[1] - g.y > 4 && b[1] - g.y > 4) continue
-          const sx = b[0] - a[0], sz = b[2] - a[2], len2 = sx * sx + sz * sz || 1
-          const t = Math.max(0, Math.min(1, ((px - a[0]) * sx + (pz - a[2]) * sz) / len2))
-          // A grid cell beyond the edge as well, so no uncut node lifts the ground at the ramp's edge.
-          if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > r.halfWidth + 1.5 + cell) continue
-          const ry = a[1] + (b[1] - a[1]) * t
-          h = Math.min(h, ry - Math.min(1, Math.max(0.05, (ry - g.y) * 0.5)))
-        }
-      }
-      heights[i] = h
+      heights[i] = gradeHeight(g, px, pz, d, heights[i], cell)
     }
   }
   for (let i = 0; i < n; i++) {

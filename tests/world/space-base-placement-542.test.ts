@@ -45,5 +45,6 @@ it('refuses a fitted road intersecting wrapped terrain without applying grading'
   expect(planDistrictSite(sampler, core, () => remoteRoad, -25, 0, 0, 0, 5)).not.toBeNull()
   // x=55 + 50 wraps to -23 on this 128 m heightfield, inside the ridge.
   expect(planDistrictSite(sampler, core, () => remoteRoad, 55, 0, 0, 0, 5)).toBeNull()
+  expect(planDistrictSite(sampler, remoteRoad, plan => plan, 55, 0, 0, 0, 5)).toBeNull()
   expect(heights).toEqual(original)
 })

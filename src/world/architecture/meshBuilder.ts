@@ -15,6 +15,8 @@
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { withRouteRailGaps } from './routeJoins'
+import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
+import { anchorRampPointsToTerrain } from './rampGrounding'
 import { SupportClearance } from './supportClearance'
 import {
   RAMP_APPROACH,
@@ -46,6 +48,8 @@ export interface RoleMeshData {
   readonly normals: Float32Array
   readonly indices: Uint32Array
 }
+
+export { anchorRampPointsToTerrain } from './rampGrounding'
 
 export interface ColliderMeshData {
   readonly vertices: Float32Array
@@ -638,35 +642,12 @@ function emitRibbon(
   if (n < 2) return
   const count = closed ? n : n - 1
   const effRailH = Math.max(1.15, railHeight)
-  const rightVecs: [number, number][] = []
+  const { left: edgeL, right: edgeR, rightVecs } = ribbonEdges(pts, halfWidth, closed)
   const railedSegments = guardRails && m.buildCollider ? [new Uint8Array(count), new Uint8Array(count)] : undefined
   const railPoint = (i: number, side: number): V3 => {
     const p = pts[i], r = rightVecs[i]
     const offset = side * (halfWidth - 0.1)
     return [p[0] + r[0] * offset, p[1], p[2] + r[1] * offset]
-  }
-  for (let i = 0; i < n; i++) {
-    const prev = pts[i > 0 ? i - 1 : closed ? n - 1 : 0]
-    const next = pts[i + 1 < n ? i + 1 : closed ? 0 : n - 1]
-    const dx = next[0] - prev[0], dz = next[2] - prev[2]
-    const len = Math.hypot(dx, dz) || 1
-    rightVecs.push([-dz / len, dx / len])
-  }
-  // Top edges for the drivable surface. Where a route bends tighter than its own half width (a
-  // ramp sweeping in onto a deck), the inside edge would step backwards and fold the surface over
-  // itself, leaving downward-facing slivers. Such an edge point holds at the previous one instead.
-  const edgeL: V3[] = [], edgeR: V3[] = []
-  for (let i = 0; i < n; i++) {
-    const p = pts[i], r = rightVecs[i]
-    let l: V3 = [p[0] - r[0] * halfWidth, p[1], p[2] - r[1] * halfWidth]
-    let rr: V3 = [p[0] + r[0] * halfWidth, p[1], p[2] + r[1] * halfWidth]
-    if (i > 0 && !closed) {
-      const q = pts[i - 1], dx = p[0] - q[0], dz = p[2] - q[2]
-      const ahead = (a: V3, b: V3) => (a[0] - b[0]) * dx + (a[2] - b[2]) * dz > 0
-      if (!ahead(l, edgeL[i - 1])) l = edgeL[i - 1]
-      if (!ahead(rr, edgeR[i - 1])) rr = edgeR[i - 1]
-    }
-    edgeL.push(l); edgeR.push(rr)
   }
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % n
@@ -778,77 +759,6 @@ function emitRibbon(
   }
 }
 
-/**
- * Extend a ground-entry ramp toe cleanly down into the actual local terrain height so no ramp foot
- * ever hovers in mid-air above sloped terrain (#552).
- */
-export function anchorRampPointsToTerrain(
-  pts: readonly (readonly [number, number, number])[],
-  halfWidth: number,
-  localGroundY?: (lx: number, lz: number) => number,
-  groundEntry = false,
-): readonly (readonly [number, number, number])[] {
-  if (!localGroundY || pts.length < 2) return pts
-  const p0 = pts[0], p1 = pts[1]
-  // Only anchor ground-level ramp entries (elevated jump ramps start high on upper decks).
-  if (!groundEntry && p0[1] > 1.5) return pts
-  const dx = p1[0] - p0[0], dz = p1[2] - p0[2]
-  const segLen = Math.hypot(dx, dz)
-  if (segLen < 1e-4) return pts
-  const tx = dx / segLen, tz = dz / segLen
-  const rx = -tz, rz = tx
-
-  const sampleWidth = (cx: number, cz: number): { min: number; max: number } => {
-    const gc = localGroundY(cx, cz)
-    const gl = localGroundY(cx - rx * halfWidth, cz - rz * halfWidth)
-    const gr = localGroundY(cx + rx * halfWidth, cz + rz * halfWidth)
-    return { min: Math.min(gc, gl, gr), max: Math.max(gc, gl, gr) }
-  }
-
-  const entryG = sampleWidth(p0[0], p0[2])
-  // Case A: Ramp toe hovers above sloped ground -> prepend a smooth earth-hugging approach apron.
-  if (p0[1] > entryG.min + 0.08) {
-    const maxApronTan = Math.tan((19 * Math.PI) / 180)
-    let apronLen = Math.max(4.0, Math.min(20.0, (p0[1] - (entryG.min - 0.18)) / maxApronTan))
-    let toeX = p0[0] - tx * apronLen
-    let toeZ = p0[2] - tz * apronLen
-    let toeG = sampleWidth(toeX, toeZ)
-    // One refinement pass if terrain slopes further down along the apron extension.
-    if (p0[1] > toeG.min + 0.08) {
-      apronLen = Math.max(apronLen, Math.min(24.0, (p0[1] - (toeG.min - 0.20)) / maxApronTan))
-      toeX = p0[0] - tx * apronLen
-      toeZ = p0[2] - tz * apronLen
-      toeG = sampleWidth(toeX, toeZ)
-    }
-    const toeY = toeG.min - 0.16
-    const apronSteps = 3
-    const extended: [number, number, number][] = []
-    for (let s = 0; s < apronSteps; s++) {
-      const u = s / apronSteps
-      const smooth = u * u * (3 - 2 * u)
-      const yBlend = u * 0.72 + smooth * 0.28
-      extended.push([
-        toeX + (p0[0] - toeX) * u,
-        toeY + (p0[1] - toeY) * yBlend,
-        toeZ + (p0[2] - toeZ) * u,
-      ])
-    }
-    for (let i = 0; i < pts.length; i++) extended.push([pts[i][0], pts[i][1], pts[i][2]])
-    return extended
-  }
-
-  // Case B: Terrain rises above the ramp toe -> gently lift the first 4 points so the entry never buries.
-  if (entryG.max > p0[1] + 0.12) {
-    const lift = Math.min(3.2, entryG.max - p0[1] + 0.12)
-    const lifted: [number, number, number][] = pts.map((p, i) => {
-      const w = i === 0 ? 1 : i === 1 ? 0.65 : i === 2 ? 0.35 : i === 3 ? 0.12 : 0
-      return [p[0], p[1] + lift * w, p[2]]
-    })
-    return lifted
-  }
-  return pts
-}
-
 /** Keep the graded ground ahead of a ramp open even where there is no deck mesh. */
 function addGroundApproach(
   clearance: SupportClearance, ramp: RampSpec, localGroundY?: (x: number, z: number) => number,
@@ -906,19 +816,8 @@ function emitSkybridge(
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  // Keep LOD0 and LOD1 bridge camber segments identical so LOD0 road matches the LOD1 Rapier collider.
-  const steps = 8
-  const pts: [number, number, number][] = []
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps
-    // Subtle graceful upward camber (+0.45 m at midpoint) makes skybridges read like utopian spans.
-    const arch = Math.sin(t * Math.PI) * 0.45
-    pts.push([
-      s.from[0] + (s.to[0] - s.from[0]) * t,
-      s.from[1] + (s.to[1] - s.from[1]) * t + arch,
-      s.from[2] + (s.to[2] - s.from[2]) * t,
-    ])
-  }
+  const pts = skybridgeCenterline(s.from, s.to)
+  const steps = pts.length - 1
   const supportStep = s.pylons && s.pylons > 0 ? Math.max(2, Math.floor(steps / (s.pylons + 1))) : 0
   emitRibbon(
     m, pts, s.halfWidth, s.thickness, false,
