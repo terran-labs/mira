@@ -1086,7 +1086,7 @@ describe('galaxy layout', () => {
     return worst
   }
   // A heading where scoring every moment with the starting view's fit (the previous search) passed a pose
-  // as all-clear (+0.43 px) that the live fit overlaps (-0.73 px), found on 17 December 2026.
+  // as all-clear (+0.43 px) that the live fit draws overlapping (-0.73 px), found on 17 December 2026.
   const fireTap = { w: 320, h: 568, id: 'volcanic', clock: 1797490426.529, yaw: 2 * Math.PI / 3, cardTop: 250 }
   const fireFit = { frame: [0.5, 0.5, 1] as const, top: 20, bannerTop: 250, markHalf: 14, pan: 0 }
 
@@ -1100,18 +1100,15 @@ describe('galaxy layout', () => {
       width: fireTap.w, height: fireTap.h, framing: start.frame, compression: start.compression, squeezeWidth: fireTap.w, landscape: false,
       cardTop: fireTap.cardTop,
     }
-    // The case is the observed failure: one fit for the whole lap calls a pose clear that the live fit overlaps.
-    const fixedFit = chooseFollowHeading(input)
-    expect(fixedFit.hard).toBeGreaterThanOrEqual(0)
-    expect(liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + fixedFit.turn, fixedFit.pitch, distance)).toBeLessThan(0)
     const chosen = chooseFollowHeading({ ...input, bannerFit: fireFit })
-    // An independent redraw of the chosen pose over the lap, each moment with its own live fit.
+    // This case has a clear pose within the limits (the search found one on 17 December 2026), so the
+    // choice must be a clear one and the check below is not vacuous.
+    expect(chosen.rule).not.toBe('least-bad')
+    expect(chosen.selectedShown).toBe(true)
+    expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // What the player sees: the chosen pose redrawn independently over the lap, each moment with the
+    // live fit its own view draws (the Moon at its own phase), keeps every globe apart and on screen.
     const live = liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + chosen.turn, chosen.pitch, distance)
-    if (chosen.rule !== 'least-bad') expect(live, `${chosen.rule} turn ${chosen.turn.toFixed(3)} pitch ${chosen.pitch}`).toBeGreaterThanOrEqual(-0.05)
-    // A feasible turn at the flat tilt (by the same independent redraw) is taken rather than reporting none.
-    let feasible = false
-    for (let i = -20; i <= 20 && !feasible; i++) feasible = liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + i * Math.PI / 180, 0.16, distance) >= 0.5
-    if (feasible) expect(chosen.rule).not.toBe('least-bad')
-    else if (chosen.rule === 'least-bad') expect(chosen.hard).toBeLessThan(0)
+    expect(live, `${chosen.rule} turn ${chosen.turn.toFixed(3)} pitch ${chosen.pitch}`).toBeGreaterThanOrEqual(-0.05)
   })
 })
