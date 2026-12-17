@@ -186,7 +186,7 @@ export const buildManifest: readonly BuildFeature[] = [
   },
   {
     id: 'tropic-starship', title: 'Rebuilt Tropic starship', issues: [751], status: 'Needs Sign-Off', category: 'Water', print: 'wake',
-    working: 'The Lost Fleet starship has a rebuilt hull with torn seams and wings that meet it cleanly. On this Tropic seed it lies about a kilometre from the arrival pad and 60 m down, and the map marks it under Wrecks.',
+    working: 'The Lost Fleet starship has a rebuilt hull with torn seams and wings that meet it cleanly. On this Tropic seed it lies about a kilometre from the arrival pad and 60 m down.',
     lookFor: ['Dive toward it and watch the hull emerge from the water without a visible jump as it nears.', 'Circle it and check where the wings meet the hull and along the torn seams.'],
     actions: [world('archipelago', 8526, 'hovercraft', DAY, 'Dive to the starship')],
   },
