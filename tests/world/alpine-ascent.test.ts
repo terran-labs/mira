@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import {
-  ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive, alpineAscentRoute,
+  ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive, alpineAscentBranchRoute, alpineAscentRoute,
   alpineValleyActive, sampleAlpineAscentRoute,
 } from '../../src/world/terrain/alpineValley'
 import { alpineIceLine, terrainSnowHeight } from '../../src/world/terrain/alpineIce'
@@ -66,6 +66,24 @@ describe('Alpine ascent playtest', () => {
       expect(lavaSurfaceAt(data.lava, lake.x, lake.z, -Infinity)).toBe(lake.surface)
       expect(lake.surface).toBeGreaterThan(sampler.heightAt(lake.x, lake.z))
       expect(lake.surface).toBeLessThan(alpineIceLine(data))
+    }
+
+    expect(region.branches.map(branch => branch.id)).toEqual(['shoulder', 'spine'])
+    for (const branch of region.branches) {
+      const onward = alpineAscentBranchRoute(data, branch.id)
+      const wayBack = alpineAscentBranchRoute(data, branch.id, true)
+      expect(onward[0]).toMatchObject({ x: finish.x, z: finish.z })
+      expect(branch.junctionStation).toBe(region.length)
+      expect(wayBack).toEqual([...onward].reverse())
+      expect(wayBack[0]).toMatchObject({ x: branch.turnaround.x, z: branch.turnaround.z })
+      expect(branch.turnaround.turnRadius).toBeGreaterThan(ROAD_FLAT_HALF)
+      expect(branch.turnaround.y).toBeGreaterThan(terrainSnowHeight(data))
+      for (let i = 1; i < onward.length; i++) {
+        const a = onward[i - 1], b = onward[i]
+        expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeLessThan(data.cell * 1.5)
+        expect(Number.isFinite(b.y)).toBe(true)
+        expect(sampler.heightAt(b.x, b.z)).toBeGreaterThan(lavaSurfaceAt(data.lava, b.x, b.z, -Infinity))
+      }
     }
   })
 })
