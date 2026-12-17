@@ -17,6 +17,10 @@ const wheelOffsets = [[1, -1], [1, 1], [-1, -1], [-1, 1]] as const
 const cellSize = 3
 const footprint = new Box3().setFromPoints(route.getSpacedPoints(routeStations))
   .expandByScalar(Math.hypot(wheelbase, track) * .5 + cellSize)
+export const traverseShelf = {
+  minX: footprint.min.x, maxX: footprint.max.x,
+  minZ: footprint.min.z, maxZ: footprint.max.z,
+}
 
 // Limit the triangle lookup to the survey and its wheel footprint. Read the actual
 // index buffer so the Low/High comparison includes each mesh's own diagonals.
