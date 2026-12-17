@@ -74,18 +74,16 @@ function fenderSkin(rows: number[][], vertical: number, width: number, depth: nu
  * fitted view sees, had no light and only its rear end showed beside the fender plate (#373). Ahead of
  * about -1.70 the outermost point in the band climbs onto the nose and leaves the lip.
  */
-export const LIP = { z0: -1.66, z1: -.76, steps: 24, y0: .07, y1: .22 }
+const LIP = { z0: -1.66, z1: -.76, steps: 24, y0: .07, y1: .22 }
 
 /**
  * Sample the visible outer lip of the stock front fender: on each section the outermost point of the
  * body's static shell within the lip's height band. The lip is on the body itself (HoverBody merges
  * its static leaves into one mesh), so it never moves with deployment, unlike the lift blister under it
  * that an earlier path followed and the deck hid (#373). Moving parts (bowplanes, lifts, fins) are
- * ignored, so a deployed bowplane cannot pull the line off the hull. `rise` samples the same section a
- * little higher, on the fender's upper face just inboard of the lip, for a second line that still lies
- * on the surface and reads from above; below the lip the face tucks under and would hide it.
+ * ignored, so a deployed bowplane cannot pull the line off the hull.
  */
-export function fenderLip(body: THREE.Object3D, rise = 0): THREE.Vector3[] {
+export function fenderLip(body: THREE.Object3D): THREE.Vector3[] {
   body.updateMatrixWorld(true)
   const toBody = body.matrixWorld.clone().invert()
   const frame = new THREE.Group()
@@ -111,13 +109,6 @@ export function fenderLip(body: THREE.Object3D, rise = 0): THREE.Vector3[] {
       if (hit && (!outer || hit.x > outer.x)) outer = hit
     }
     if (!outer) continue
-    if (rise > 0) {
-      // The same section a little higher, on the fender's upper face.
-      ray.set(new V(2, outer.y + rise, z), direction)
-      const lower = ray.intersectObjects(frame.children, false)[0]?.point
-      if (!lower) continue
-      outer = lower
-    }
     points.push(outer)
   }
   // The lip is a knife edge sampled in 4 mm steps: ease the section-to-section jitter, then sit the
@@ -162,16 +153,14 @@ export class VenturiDress {
       : glow
     this.lights = innerGlow === glow ? [glow] : [glow, innerGlow]
     const lip = fenderLip(body)
-    // Trim's second line is unchanged (#373): the fender face the fitted view sees inside the lip is a band
-    // only 2 to 3 cm wide before the deck overhangs it, too narrow for two lines that read apart there.
-    // It keeps its old span too (from -1.52 back); further forward the top face falls under the deck.
-    const upperLip = design.lighting === 'twin' ? fenderLip(body, .022).filter(point => point.z >= -1.52) : []
     const fender = FENDER.map(([z, x, y, span]) =>
       [z, x, y, span + design.fenderFlare * Math.max(0, 1 - Math.abs(z + .36) / .60)])
 
-    // The front treatments read at the fitted view (#373); the rear keeps its own spacing and widths.
-    const FRONT = { every: 4, lit: 3, segment: .014, ribbon: .016, ribbonEnds: .6, second: .006 }
-    const REAR = { every: 5, lit: 4, segment: .009, ribbon: .012, ribbonEnds: .55, second: .006 }
+    // The front treatments read at the fitted view (#373); the rear keeps its own spacing and widths. On
+    // the front lip Trim is two long bars with one dark break, on the same lip: the fender face inside the
+    // lip is open for only 2 to 3 cm before the deck overhangs it, too narrow for a parallel pair.
+    const FRONT = { every: 4, lit: 3, segment: .012, ribbon: .013, ribbonEnds: .6, second: .006, bars: true }
+    const REAR = { every: 5, lit: 4, segment: .009, ribbon: .012, ribbonEnds: .55, second: .006, bars: false }
     const lines = (parent: THREE.Group, path: THREE.Vector3[], secondPath?: THREE.Vector3[], look = REAR) => {
       if (path.length < 3) return
       const normals = path.map(() => new V(1, .6, 0))
@@ -189,9 +178,18 @@ export class VenturiDress {
         for (const geometry of segments) geometry.dispose()
         return
       }
-      attach(parent, 'Fender inlay', sweep(path, u => look.ribbon * (look.ribbonEnds + (1 - look.ribbonEnds) * Math.sin(Math.PI * u)), {
-        around: 6, squash: .55, normals,
-      }), glow.material)
+      const ribbon = (run: THREE.Vector3[]) => sweep(run, u => look.ribbon * (look.ribbonEnds + (1 - look.ribbonEnds) * Math.sin(Math.PI * u)), {
+        around: 6, squash: .55, normals: normals.slice(0, run.length),
+      })
+      if (design.lighting === 'twin' && look.bars) {
+        // Two bars end to end, split by a dark break of three sections (about 13 cm) at the middle.
+        const middle = Math.floor(path.length / 2)
+        const bars = [path.slice(0, middle - 1), path.slice(middle + 2)].map(ribbon)
+        attach(parent, 'Fender inlay bars', mergeGeometries(bars), glow.material)
+        for (const geometry of bars) geometry.dispose()
+        return
+      }
+      attach(parent, 'Fender inlay', ribbon(path), glow.material)
       if (design.lighting === 'twin') {
         const lower = secondPath && secondPath.length >= 3 ? secondPath : path.map(point => point.clone().add(new V(-.006, -.024, 0)))
         attach(parent, 'Lower fender inlay', sweep(lower, () => look.second, {
@@ -206,7 +204,7 @@ export class VenturiDress {
       side.scale.x = sign
 
       const front = group(side, `front-fender-light-${suffix}`)
-      lines(front, lip, upperLip, FRONT)
+      lines(front, lip, undefined, FRONT)
       const aft = group(side, `rear-fender-root-${suffix}`)
       attach(aft, 'Upper fender shell', fenderSkin(fender, .055, 1, .028), materials.paint)
       attach(aft, 'Lower fender shell', fenderSkin(fender, -.052, .91, .021), materials.paint)

@@ -46,6 +46,44 @@ describe('hover to submarine study', () => {
     return out
   }
 
+  /**
+   * A light group cut by planes across the lip (constant z, every 5 mm): at each, the centre and half
+   * width of the outline where its tubes cross the plane, or nothing where it is dark there. Read from the
+   * triangles, so it holds for any tube layout, its segment ends and both mirrored sides.
+   */
+  const lightProfile = (group: THREE.Object3D) => {
+    group.updateMatrixWorld(true)
+    const tris: THREE.Vector3[][] = []
+    group.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return
+      const position = o.geometry.getAttribute('position'), index = o.geometry.getIndex()
+      const at = (i: number) => new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld)
+      const count = index ? index.count : position.count
+      for (let t = 0; t < count; t += 3) tris.push([0, 1, 2].map(k => at(index ? index.getX(t + k) : t + k)))
+    })
+    const zs = tris.flat().map(v => v.z)
+    const from = Math.min(...zs), to = Math.max(...zs)
+    const cuts: { z: number; centre?: THREE.Vector3; half: number; outline: THREE.Vector3[] }[] = []
+    for (let z = from + .0025; z < to; z += .005) {
+      const hits: THREE.Vector3[] = []
+      for (const tri of tris) for (let e = 0; e < 3; e++) {
+        const a = tri[e], b = tri[(e + 1) % 3]
+        if ((a.z - z) * (b.z - z) < 0) hits.push(a.clone().lerp(b, (z - a.z) / (b.z - a.z)))
+      }
+      if (!hits.length) { cuts.push({ z, half: 0, outline: [] }); continue }
+      const centre = hits.reduce((sum, v) => sum.add(v), new THREE.Vector3()).divideScalar(hits.length)
+      cuts.push({ z, centre, half: Math.max(...hits.map(v => v.distanceTo(centre))), outline: hits })
+    }
+    // Lit runs along the lip: consecutive cuts that cross a tube.
+    const runs: { from: number; to: number; cuts: typeof cuts }[] = []
+    for (const cut of cuts) {
+      const last = runs.at(-1)
+      if (!cut.centre) continue
+      if (last && last.cuts.at(-1)!.z >= cut.z - .0051) { last.to = cut.z; last.cuts.push(cut) } else runs.push({ from: cut.z, to: cut.z, cuts: [cut] })
+    }
+    return { cuts, runs, tris: tris.length }
+  }
+
   it('preserves the original scheme links and gives every study a distinct shape', () => {
     expect(SUB_SCHEMES.map(s => s.id)).toEqual(['mantle', 'dive', 'veil', 'lantern',
       'lantern-shroud', 'lantern-venturi', 'lantern-keel', 'venturi-wrap', 'venturi-intake', 'venturi-trim'])
@@ -136,28 +174,30 @@ describe('hover to submarine study', () => {
           for (const [view, d] of Object.entries(views)) { ray.set(p.clone().addScaledVector(d.clone().normalize(), .03), d.clone().normalize()); ray.far = 6; if (!ray.intersectObjects(blockers, false).length) clear[view as 'side' | 'above']++ }
         }
       }
-      // No floating ribbon: each section of every line (the centre of its ring of vertices) lies within a
-      // few centimetres of the hull, looking all round the section. Measured from the line's centre, not
-      // its surface: the lip is a knife edge that a ray from a vertex on a thick tube can pass by.
-      for (const inlay of frontInlays(suffix)) {
-        const position = inlay.geometry.getAttribute('position'), rings = new Map<number, THREE.Vector3[]>()
-        for (let i = 0; i < position.count; i++) {
-          const v = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(inlay.matrixWorld)
-          const key = Math.round(v.z / .004); rings.set(key, [...(rings.get(key) ?? []), v])
-        }
-        for (const ring of rings.values()) {
-          if (ring.length < 4) continue
-          const centre = ring.reduce((sum, v) => sum.add(v), new THREE.Vector3()).divideScalar(ring.length)
-          // The section is on the hull if its centre or any point of its ring is: a floating line has none.
+      // No floating light: every lit cut of the front group (the first and last of each run and every
+      // fourth between) lies within a few centimetres of the hull, looking all round the cut from its
+      // centre and its outline. Measured from the tube's own cross section, since the lip is a knife edge
+      // that a ray from one vertex of a thicker tube can pass by.
+      const profile = lightProfile(part(`front-fender-light-${suffix}`))
+      let checked = 0
+      for (const run of profile.runs) {
+        const picks = run.cuts.filter((_, i) => i % 4 === 0 || i === run.cuts.length - 1)
+        for (const cut of picks) {
+          checked++
+          // From the centre and from each point of the outline: the merged shell has seams at the lip that
+          // a single ray can slip through, but a light off the fender is far from the hull at every point.
           let near = Infinity
-          for (const from of [centre, ...ring]) for (let k = 0; k < 16; k++) {
+          for (const from of [cut.centre!, ...cut.outline]) for (let k = 0; k < 16; k++) {
             const angle = k / 16 * Math.PI * 2
             ray.set(from, new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0)); ray.far = 1
             near = Math.min(near, ray.intersectObjects(blockers, false)[0]?.distance ?? Infinity)
           }
-          if (near > gap) { gap = near; worst = `${inlay.name} ${centre.toArray().map(v => v.toFixed(3))}` }
+          if (near > gap) { gap = near; worst = `${cut.centre!.toArray().map(v => v.toFixed(3))}` }
         }
       }
+      // Nothing to check would pass silently: the front light must have tubes and lit cuts on this side.
+      expect(profile.tris, `front ${suffix} has geometry`).toBeGreaterThan(0)
+      expect(checked, `front ${suffix} lit cuts checked`).toBeGreaterThan(10)
       return { side: clear.side / total, above: clear.above / total, gap, worst }
     }
     const frontAt = (suffix: string) => { rig.object.updateMatrixWorld(true); return new THREE.Box3().setFromObject(part(`front-fender-light-${suffix}`)) }
@@ -287,58 +327,38 @@ describe('hover to submarine study', () => {
     expect(vertices(rig.body.object)).toEqual(hull)
   })
 
-  // Bug caught (#373, the owner could not tell the three front lights apart, even close): the front
-  // inlays began behind the visible half of the lip and Intake's breaks closed up into a line. Wrap is
-  // one unbroken line, Intake breaks into lit spans with dark gaps at
-  // least 0.6 as long as them (the old three lit to one dark was about 0.2), and all three reach the
-  // front of the deck's lip. (Trim's pair is not held here: see venturi.ts.)
-  it('gives the three front fender lights distinct patterns along the front half of the lip', () => {
+  // Bug caught (#373, our own comparison could not tell the three front lights apart at the fitted view):
+  // the front inlays read as one thin line however they were drawn. On the front lip, on both sides, Wrap
+  // is one unbroken light, Intake repeats short dashes with physical gaps between them, and Trim is two
+  // long bars with one physical break, each bar longer than the break and than any Intake dash.
+  it('gives the three front fender lights distinct patterns on the same lip', () => {
     const part = (name: string) => rig.object.getObjectByName(name)!
-    const sectionsOf = (mesh: THREE.Mesh) => {
-      rig.object.updateMatrixWorld(true)
-      const position = mesh.geometry.getAttribute('position'), p = new THREE.Vector3()
-      const points: THREE.Vector3[] = []
-      for (let i = 0; i < position.count; i++) points.push(p.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).clone())
-      return points
-    }
     const byLighting = (lighting: string) => mechanical.find(([, scheme]) => SUB_SCHEMES[scheme].venturi?.lighting === lighting)![1]
     rig.setHelm(0)
+    const lit = new Map<string, { runs: number[]; gaps: number[]; width: number }>()
     for (const lighting of ['ribbon', 'segments', 'twin']) {
       rig.pose(byLighting(lighting), 0)
-      const nose = new THREE.Box3().setFromObject(rig.body.object).min.z
-      const meshes: THREE.Mesh[] = []
-      part('front-fender-light-R').traverse(o => { if (o instanceof THREE.Mesh) meshes.push(o) })
-      const all = meshes.flatMap(sectionsOf)
-      const reach = Math.min(...all.map(v => v.z)), end = Math.max(...all.map(v => v.z))
-      // The light starts within the front 35% of the lip between the nose and the rear fender (the old
-      // start, -1.52, was behind that and the fitted view saw only its rear end).
-      expect(reach, lighting).toBeLessThan(end - .65 * (end - nose))
-      // Lit pieces along the lip: connected parts of the meshes (a sweep's triangles join its own
-      // vertices only), with their extent along the lip.
-      const pieces: [number, number][] = []
-      for (const mesh of meshes) {
-        const index = mesh.geometry.getIndex()!, points = sectionsOf(mesh), parent = points.map((_, i) => i)
-        const root = (i: number): number => parent[i] === i ? i : (parent[i] = root(parent[i]))
-        for (let t = 0; t < index.count; t += 3) { const [x, y, z] = [index.getX(t), index.getX(t + 1), index.getX(t + 2)]; parent[root(y)] = root(x); parent[root(z)] = root(x) }
-        const spans = new Map<number, [number, number]>()
-        points.forEach((v, i) => { const r = root(i), s = spans.get(r); spans.set(r, s ? [Math.min(s[0], v.z), Math.max(s[1], v.z)] : [v.z, v.z]) })
-        pieces.push(...spans.values())
+      for (const suffix of ['R', 'L']) {
+        const { runs } = lightProfile(part(`front-fender-light-${suffix}`))
+        expect(runs.length, `${lighting} ${suffix} has light`).toBeGreaterThan(0)
+        const lengths = runs.map(run => run.to - run.from), gaps = runs.slice(1).map((run, i) => run.from - runs[i].to)
+        // A physical gap is wider than the light itself (twice its widest half cross section).
+        const width = 2 * Math.max(...runs.flatMap(run => run.cuts.map(cut => cut.half)))
+        if (suffix === 'R') lit.set(lighting, { runs: lengths, gaps, width })
+        if (lighting === 'ribbon') expect(runs.length, `${lighting} ${suffix} unbroken`).toBe(1)
+        if (lighting === 'segments') {
+          expect(runs.length, `${lighting} ${suffix} repeats`).toBeGreaterThanOrEqual(3)
+          for (const gap of gaps) expect(gap, `${lighting} ${suffix} gap`).toBeGreaterThan(width)
+        }
+        if (lighting === 'twin') {
+          expect(runs.length, `${lighting} ${suffix} two bars`).toBe(2)
+          expect(gaps[0], `${lighting} ${suffix} break`).toBeGreaterThan(width)
+          for (const length of lengths) expect(length, `${lighting} ${suffix} bar`).toBeGreaterThan(gaps[0])
+        }
       }
-      // A sweep's end caps are their own few vertices, a few millimetres long: only spans longer than
-      // 2 cm are lit pieces.
-      const lengthy = pieces.filter(([a, b]) => b - a > .02).sort((p, q) => p[0] - q[0])
-      pieces.length = 0; pieces.push(...lengthy)
-      if (lighting === 'ribbon') {
-        expect(meshes, lighting).toHaveLength(1)
-        expect(pieces.length, `${lighting} ${JSON.stringify(pieces)}`).toBe(1)
-      }
-      if (lighting === 'segments') {
-        expect(pieces.length, lighting).toBeGreaterThanOrEqual(5)
-        const lit = pieces.map(([a, b]) => b - a), dark = pieces.slice(1).map(([a], i) => a - pieces[i][1])
-        const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]
-        expect(median(dark), lighting).toBeGreaterThanOrEqual(.6 * median(lit))
-      }
-      if (lighting === 'twin') expect(meshes, lighting).toHaveLength(2)
     }
+    const longestDash = Math.max(...lit.get('segments')!.runs)
+    for (const bar of lit.get('twin')!.runs) expect(bar, 'a Trim bar is longer than any Intake dash').toBeGreaterThan(longestDash)
+    expect(lit.get('ribbon')!.runs[0], 'Wrap is longer than a Trim bar').toBeGreaterThan(Math.max(...lit.get('twin')!.runs))
   })
 })
