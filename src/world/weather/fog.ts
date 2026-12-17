@@ -38,14 +38,18 @@ import { seaShieldLevel } from '../water/seaShield'
 type N = any // TSL node
 
 /**
- * Lean air on the mobile tier (#743 trial, option A): the aerial layer's in-scattered light takes the same
- * direction-dependent sky colour the haze uses (zenith, horizon and the sun's lobe, with its place and cave
- * terms), weighted by the light the aerial layer removes, instead of the per-fragment Rayleigh and Mie
- * evaluation. Transmittance, banks, the veil and the horizon melt are unchanged. Decided when the scene's fog
- * is built, so every material on the tier (land, water, glass) takes the same air. 0 keeps the full air.
+ * Lean air on the mobile tier (#743 trial): the aerial layer still dims what lies behind it per fragment and per
+ * channel, but its light is taken to be the haze's own sky colour (direction, the sun's lobe, place and cave
+ * floor), so the haze colour is left as it is and only the share of the view the air covers grows to
+ * 1 - tHaze * tAir. One colour shared by both layers composites to exactly that colour: nothing is counted twice
+ * where the haze and the air overlap, and the per-fragment Rayleigh and Mie light is not evaluated.
+ * Transmittance, banks, the veil and the horizon melt are unchanged.
+ * Read at start: decided once, when the scene's fog is built, so every material on the tier that takes the scene
+ * fog (terrain, water surfaces) takes the same air. A later profile switch or a change here applies on reload.
+ * 0 keeps the full air.
  */
 export const fogMobileLeanAir = defineParam<number>({
-  id: 'fog.mobileLeanAir', label: 'Trial: lean aerial light on the mobile tier (0 full, 1 lean)', group: 'Fog', scope: 'client',
+  id: 'fog.mobileLeanAir', label: 'Trial: lean aerial light on the mobile tier, read at start (0 full, 1 lean)', group: 'Fog', scope: 'client',
   default: 0, min: 0, max: 1, step: 1,
 })
 /** Whether a fog built now takes the lean aerial light. */
@@ -1243,16 +1247,14 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const hFac: N = vec3(1, 1, 1).sub(tG).toVar() as N
     if (sun) {
       If(aerialOn, () => {
-        // Lean (mobileLeanAir): the aerial layer is still attenuated per fragment, but its light is the haze's
-        // own sky colour (fCol: direction, sun lobe, place and cave floor) times what the layer removes.
-        const lean = lean0
-        const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, litOnceFn, placeVal, scatter && !lean)
+        // Lean (mobileLeanAir): the air's light is the haze's colour, so fCol already is the colour of both
+        // layers together; only their combined cover, 1 - tG * through, changes.
+        const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, litOnceFn, placeVal, scatter && !lean0)
         const tA = tG.mul(airOnce.through)
         hFac.assign(vec3(1, 1, 1).sub(tA))
-        if (scatter) {
+        if (scatter && !lean0) {
           const mean = dot(tG, vec3(1 / 3)).mul(0.5).add(0.5)
-          const aerialLight = lean ? fCol.mul(vec3(1, 1, 1).sub(airOnce.through)) : airOnce.light
-          fCol.assign(fCol.mul(vec3(1, 1, 1).sub(tG)).add(aerialLight.mul(mean)).div(max(hFac, vec3(1e-4))))
+          fCol.assign(fCol.mul(vec3(1, 1, 1).sub(tG)).add(airOnce.light.mul(mean)).div(max(hFac, vec3(1e-4))))
         }
       })
     }
