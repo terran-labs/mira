@@ -38,6 +38,7 @@ import { archRng, range } from './grammar'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
+import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
 
 const _sampleFloatUniform = () => uniform(0)
@@ -67,12 +68,16 @@ export function createSpaceBaseSolidMaterial(
   const surfAttr = attribute('aSurface', 'vec4')
   const finish = spaceBaseFinish().toVar()
   const pearl = dot(baseCol, vec3(0.2126, 0.7152, 0.0722))
-  const architecture = attribute('aFinish', 'float').greaterThan(0.5)
-  const weathered = mix(baseCol, vec3(pearl), architecture.select(0.17, 0.0)).mul(finish.x.add(1))
+  const role = attribute('aFinish', 'float')
+  const architecture = role.greaterThan(0.5)
+  const concrete = role.equal(SPACE_BASE_FINISH.concrete)
+  const mineral = vec3(pearl).mul(vec3(1.05, 1.02, 0.97))
+  const weathered = mix(baseCol, mineral, concrete.select(0.48, architecture.select(0.17, 0.0))).mul(finish.x.add(1))
   const pulse = sin(clock.mul(1.45)).mul(surfAttr.w).add(1.0)
   const gain = emissiveScale ?? float(1.0)
   mat.colorNode = skipInNormalsPrePass(weathered, vec3(0.5))
-  mat.roughnessNode = skipInNormalsPrePass(clamp(surfAttr.x.add(finish.y), 0.24, 0.96), float(0.5))
+  const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
+  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
   mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
   mat.emissiveNode = skipInNormalsPrePass(baseCol.mul(surfAttr.z).mul(pulse).mul(gain), vec3(0.0))
   return mat

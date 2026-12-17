@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { Fn, float, normalWorldGeometry, texture, uniform, vec2 } from 'three/tsl'
 import type { PlanetRecipe } from '../../world/planetRecipes'
 import { AlienSkyMesh } from '../../world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../world/sky/SkyEnvironmentMap'
@@ -7,6 +8,45 @@ import { betaM, betaR, horizonColors, sunDirection, sunE, twilightAmount, twilig
 import type { TerrainMaterial } from '../../world/terrain/material'
 import type { createWaterSurface } from '../../world/water/surface'
 import { SPACE_BASE_LIGHTING, type SpaceBaseLightingId } from './spaceBasesState'
+
+type ShadowFilterInputs = { depthTexture: T.DepthTexture; shadowCoord: T.Node<'vec3'> }
+
+function installRoadShadowFilter(shadow: T.DirectionalLightShadow, renderer: T.WebGPURenderer) {
+  const mapSize = uniform(shadow.mapSize)
+  const axis = uniform(new T.Vector3())
+  const right = uniform(new T.Vector3())
+  const up = uniform(new T.Vector3())
+  const uvToDepth = uniform(0)
+  // Three's ordinary PCF compares one receiver depth across its filter. At a
+  // grazing angle the neighbouring texels belong to a different point on the
+  // same slab. Compare each texel against the depth of the receiver plane there.
+  const filter = Fn(({ depthTexture, shadowCoord }: ShadowFilterInputs) => {
+    const normal = normalWorldGeometry
+    const cosine = normal.dot(axis)
+    const signedCosine = cosine.lessThan(0).select(cosine.min(-0.18), cosine.max(0.18))
+    const gradient = vec2(normal.dot(right), normal.dot(up).negate()).mul(uvToDepth.div(signedCosine)).toVar()
+    const center = shadowCoord.xy.mul(mapSize).floor().add(0.5).toVar()
+    const sample = (x: number, y: number) => {
+      // Sampling texel centres also aligns the comparison on backends that use
+      // linear comparison filtering. Three handles the reversed-depth compare.
+      const uv = center.add(vec2(x, y)).div(mapSize).toVar()
+      const correction = gradient.dot(uv.sub(shadowCoord.xy))
+      return float(texture(depthTexture, uv).compare(shadowCoord.z.add(correction)))
+    }
+    return sample(0, 0).mul(0.36)
+      .add(sample(-1, 0).add(sample(1, 0)).add(sample(0, -1)).add(sample(0, 1)).mul(0.16))
+  })
+  // LightShadow exposes filterNode in Three r187; the local type package omits it.
+  Object.assign(shadow, { filterNode: filter })
+  return (sun: T.Vector3, extent: number, depthRange: number) => {
+    axis.value.copy(sun)
+    right.value.crossVectors(shadow.camera.up, sun)
+    if (right.value.lengthSq() < 1e-8) right.value.set(1, 0, 0)
+    else right.value.normalize()
+    up.value.crossVectors(sun, right.value)
+    uvToDepth.value = extent / depthRange * (renderer.reversedDepthBuffer ? -1 : 1)
+  }
+}
 
 export function createSpaceBasesLighting(
   scene: T.Scene,
@@ -33,7 +73,7 @@ export function createSpaceBasesLighting(
   key.shadow.autoUpdate = false
   key.shadow.mapSize.setScalar(compact ? 1024 : 1536)
   key.shadow.intensity = 0.9
-  key.shadow.radius = 1.4
+  const updateShadowPlane = installRoadShadowFilter(key.shadow, renderer)
   ground.setDetail(0.72)
   scene.fog = fog
   scene.add(sky, key, key.target, fill)
@@ -53,13 +93,14 @@ export function createSpaceBasesLighting(
       left: -spread, right: spread, bottom: -spread, top: spread,
       near: 2, far: distance + spread,
     })
-    // The camera fits an entire district. At that scale a fixed world-space
-    // offset is smaller than one shadow texel and grazing deck samples can read
-    // the next strip of their own surface. Scale both offsets with map coverage.
-    const texel = 2 * spread / key.shadow.mapSize.x
-    const grazing = Math.sqrt(Math.max(0, 1 - keyAxis.y * keyAxis.y))
-    key.shadow.normalBias = T.MathUtils.clamp(texel * 0.65, 0.09, 0.60)
-    key.shadow.bias = -Math.max(0.00012, 0.45 * texel * grazing / (shadowCamera.far - shadowCamera.near))
+    const extent = 2 * spread
+    const depthRange = shadowCamera.far - shadowCamera.near
+    const texel = extent / key.shadow.mapSize.x
+    // Leave a small allowance for interpolated normals and depth quantisation.
+    // The receiver-plane correction supplies the slope term per tap.
+    key.shadow.normalBias = T.MathUtils.clamp(texel * 0.20, 0.035, 0.16)
+    key.shadow.bias = -0.12 * texel / depthRange
+    updateShadowPlane(keyAxis, extent, depthRange)
     shadowCamera.updateProjectionMatrix()
     invalidateShadows()
   }
