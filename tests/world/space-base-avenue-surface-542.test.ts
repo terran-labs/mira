@@ -43,6 +43,12 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
   try {
     for (const role of OPAQUE_ARCH_ROLES) {
       const { positions, normals, avenueRanges } = built.meshes[role]
+      if (role === 'accent' || role === 'glow') {
+        expect(positions.length).toBeGreaterThan(0)
+        for (let i = offset; i < offset + positions.length / 3; i++) {
+          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.plain)
+        }
+      }
       for (let i = 0; i < positions.length; i += 3) {
         const key = Array.from(positions.subarray(i, i + 3), value => Math.round(value * 1e5)).join(',')
         const normal = new THREE.Vector3().fromArray(normals, i)
@@ -58,7 +64,7 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
         for (let i = offset + start; i < offset + end; i++) {
           expect(surfaces.getX(i)).toBeGreaterThan(0.85)
           expect(surfaces.getY(i)).toBeLessThan(0.05)
-          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.plain)
+          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.asphalt)
           expect(colors.getX(i) + colors.getY(i) + colors.getZ(i)).toBeLessThan(concrete.r + concrete.g + concrete.b)
           pavementVertices++
         }
