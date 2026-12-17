@@ -25,7 +25,7 @@ export function mountStudies(
     <header class="sbs-header">
       <div><p class="sbs-kicker">SolarForge / Space Bases</p><h2 id="sbs-title">Design Studies</h2></div>
       <div>
-        <p>From approach road to upper terrace. See where the deck should read as one surface, then take the wheel.</p>
+        <p>Follow the road from the shore to the upper terrace. Pick a view, then take the wheel.</p>
         <div class="sbs-header-actions">
           <a data-sbs-return data-specimen>Return to workbench</a>
           <a data-sbs-share target="_blank" rel="noopener">Open shareable view</a>
@@ -53,8 +53,8 @@ export function mountStudies(
       <div>
         <p class="sbs-kicker">Geometry study</p>
         <h3>Land the whole ramp</h3>
-        <p>At the upper terrace, a ramp can meet the deck exactly on centre and leave both outside wheels crossing a seam. Move the ramp into the terrace across its width, then carry the rail around the join.</p>
-        <p>esmini sets separate geometry error limits in plan and elevation. Use both checks here. A turn can look smooth from above and still crease where its grade changes. Compare the fixed camera with shadows on and off to see which seams follow the lighting.</p>
+        <p>At Star Pavilion the ramp met the bridge in exactly the right place on the map. From the side, the bridge arched 34 to 45 cm above the ramp. Imagine hitting that step at speed.</p>
+        <p>We borrowed a trick from the road simulator esmini and checked the curve from above and from the side separately. Slide the ramp into the terrace. Watch how much farther it has to go after the centre touches.</p>
         <p class="sbs-sources"><a href="https://github.com/esmini/esmini/blob/master/EnvironmentSimulator/Modules/ViewerBase/roadgeom.cpp">esmini road geometry</a><a href="https://learn.microsoft.com/en-us/windows/win32/dxtecharts/common-techniques-to-improve-shadow-depth-maps">Microsoft on shadow precision</a></p>
       </div>
       <figure class="sbs-plate">${landingPlate}</figure>
@@ -63,8 +63,8 @@ export function mountStudies(
       <div>
         <p class="sbs-kicker">Contact study</p>
         <h3>Let the tire glance off</h3>
-        <p>One playtest gap looked like a turnoff and opened straight onto the shore. Carry the rail through closed edges. At genuine openings, tie the posts into the adjoining rail and preserve the full driving width.</p>
-        <p>Keep a continuous contact face at wheel height and keep posts behind it. In the drive, watch the outside front tire and record vertical motion, forward speed and heading through the brush.</p>
+        <p>From the Buggy, a break in the railing looked like a turnoff. It led straight over the edge. We now use the width of the adjoining road to decide where the railing opens.</p>
+        <p>A solid wall closed the gap and took the view with it. The low beam puts the coast back in sight. The posts sit behind it so a tire can slide past them. The drawing shows why the height of the contact face matters.</p>
         <p class="sbs-sources"><a href="https://highways.dot.gov/sites/fhwa.dot.gov/files/FHWA-SA-98-083.pdf#page=21">FHWA bridge rail snag points</a></p>
       </div>
       <figure class="sbs-plate">${railPlate}</figure>
@@ -73,21 +73,17 @@ export function mountStudies(
       <div>
         <p class="sbs-kicker">Material study</p>
         <h3>Read concrete at wheel height</h3>
-        <p>FHWA documents broom marks about 1.5 to 3 mm deep. Use that scale for the fine finish. Keep slab joints and seams legible at driving distance and let the fine grain resolve into roughness as it recedes.</p>
-        <p>Carry the same physical scale onto every ramp. The Fehrlesteg is a useful built reference for distinguishing the running surface from the supporting structure when you look back from below.</p>
+        <p>The broad stripes across Geodesic disappeared when we switched off shadows. The fine lines stayed. Those mark the joints between concrete slabs.</p>
+        <p>A broom leaves grooves just 1.5 to 3 mm deep in fresh concrete. From the driver’s seat the grain softens the sunlight. From the air you should see the slabs. Try changing the viewing distance in the drawing.</p>
         <p class="sbs-sources"><a href="https://www.fhwa.dot.gov/pavement/pubs/hif17011.pdf#page=9">FHWA concrete finishing</a><a href="https://pbr-book.org/4ed/Textures_and_Materials/Texture_Coordinate_Generation">PBRT texture coordinates</a><a href="https://google.github.io/filament/main/filament.html">Filament material model</a><a href="https://www.sbp.de/en/project/fehrlesteg/">Fehrlesteg bridge</a></p>
       </div>
       <figure class="sbs-plate" data-study-material data-distance="close">${materialPlate}</figure>
     </section>
     <section class="sbs-comparison" id="sbs-comparison">
-      <div><p class="sbs-kicker">Comparison method</p><h3>Same drive, same phone</h3></div>
+      <div><p class="sbs-kicker">Mobile comparison</p><h3>What survives the climb?</h3></div>
       <div>
-        <p>The December 17 drive showed dark facets on the turns, broad bands on the pavement and rails that broke at the terrace. The drawings above illustrate proposed changes. Matched drive and mobile measurements are pending.</p>
-        <ol>
-          <li>On baseline and candidate, match the district, seed, light, LOD and vehicle. Save one exact eye and target per device and reuse those coordinates across builds.</li>
-          <li>Capture the bend and landing on desktop and on the same phone in portrait. At wheel height repeat the frame with shadows toggled. Keep resolution, render backend and device pixel ratio fixed within each pair.</li>
-          <li>After the first frame settles, repeat the same drive and report median and 95th-percentile frame times, draw calls and visible triangles. Record the device and browser alongside the results.</li>
-        </ol>
+        <p>Open the same view on a phone and a larger screen. At wheel height, look through the railing. Zoom out until the posts disappear. Can you still follow the bend by its top rail?</p>
+        <p>The road and its markings share one mesh. The finish fades fine detail as it gets smaller than a pixel. We still need to measure the cost on a phone.</p>
       </div>
     </section>`
   page.querySelector('[data-sbs-stage]')!.append(landscape)
