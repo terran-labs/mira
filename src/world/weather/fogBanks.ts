@@ -8,7 +8,7 @@ import { renderGroup, texture, uniform } from 'three/tsl'
 import { params } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import type { TerrainData } from '../terrain/generate'
-import { alpineAscentActive } from '../terrain/alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive } from '../terrain/alpineValley'
 import { seaLevel } from '../seaLevel'
 import type { FogBanksInput } from './fog'
 import { FOG_BANK_DENSITY, FOG_BANK_GLOW, FOG_MAP_CELLS, type FogMap, buildFogMap, createFogMapTexture, fogAllDay, fogBankDetail, fogBankHeight, fogBanks, fogCoast, fogHourWeights, fogValley, sampleFogMap, writeFogMap } from './fogMap'
@@ -70,7 +70,6 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
   const weightsVec = weights.value as THREE.Vector2
   const atCameraVec = atCamera.value as THREE.Vector3
   let map: FogMap | null = null
-  let ascentMist = false
   let pending = Boolean(options?.deferInitialBuild)
   let disposed = false
   let revision = 0
@@ -111,8 +110,9 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     const sea = seaLevel()
     const lake = data && alpineAscentActive(data) ? data.alpineAscent?.lake : undefined
     const mistLake = lake && lake.surface > sea + 0.02 ? lake : undefined
-    ascentMist = mistLake !== undefined
-    map = buildFogMap(ground, sea, Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads, mistLake)
+    const arrival = mistLake ? terrain.materializationPoint?.().position ?? ALPINE_VALLEY_START : undefined
+    const ascent = mistLake && arrival ? { lake: mistLake, arrivals: [arrival, ALPINE_VALLEY_START] } : undefined
+    map = buildFogMap(ground, sea, Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads, ascent)
     writeFogMap(tex, map)
     invSize.value = 1 / map.size
   }
@@ -172,12 +172,10 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         const strength = banksVal * air * FOG_BANK_DENSITY
         let wCoast = 0
         let wValley = 0
-        if (strength > 0 || ascentMist) {
+        if (strength > 0) {
           const w = fogHourWeights(hour, allDayVal, hourWeights)
           wCoast = strength * coastVal * w.coast
           wValley = strength * valleyVal * w.valley
-          // Leave a trace over the lake at midday, with a thicker bank around dawn.
-          if (ascentMist) wValley = Math.max(wValley, air * FOG_BANK_DENSITY * valleyVal * (0.13 + 0.12 * w.valley))
         }
         // The mist rising toward the cloud keeps a share of itself through the day: cloud holds it.
         const wBridge = strength > 0 && postCloudFogBridge.value > 0 ? strength * valleyVal * BRIDGE_DENSITY * bridgeHourShare(hourWeights.valley) : 0
