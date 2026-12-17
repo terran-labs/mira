@@ -66,7 +66,7 @@ describe('the Cyber truck is a preview', () => {
     expect(cleanKind('cyber')).toBe('cyber')
   })
 
-  it('is offered in the switcher only to authenticated admins while vehicles.newTrucks is on, with config 0 as default', () => {
+  it('is offered in the switcher to every player beside Omega while vehicles.newTrucks is on, with config 0 as default', () => {
     expect(params.get('vehicles.newTrucks')?.def.default).toBe(1)
     // Explicitly disabled: hidden remotely and in switcher.
     params.set('vehicles.newTrucks', 0)
@@ -75,15 +75,18 @@ describe('the Cyber truck is a preview', () => {
     expect(playVehicles().some(v => v.id === 'cyber')).toBe(false)
     expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
     expect(canonicalVehicleKind('cyber')).toBe('buggy')
-    // Default (on), regular player (not creator/admin): remote trucks render, but switcher hides them.
+    // Default (on), regular player (not creator/admin, #450): offered beside Omega with Standard (0) as default.
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('cyber')).toBe(true)
-    expect(isVehicleSelectable('cyber')).toBe(false)
-    expect(playVehicles().some(v => v.id === 'cyber')).toBe(false)
-    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
+    expect(isVehicleSelectable('cyber')).toBe(true)
+    const ids = playVehicles().map(v => v.id)
+    expect(ids.indexOf('cyber')).toBe(ids.indexOf('omega') - 1)
+    const guestSaved = sanitizeVehicleChoice({ vehicleKind: 'cyber' })
+    expect(guestSaved.vehicleKind).toBe('cyber')
+    expect(vehicleConfigFor(guestSaved, 'cyber')).toBe(0)
     expect(canonicalVehicleKind('cyber')).toBe('cyber')
-    // Authenticated admin/creator: offered in switcher with Standard (0) as default.
+    // Authenticated admin/creator: offered the same way.
     setCreatorSession(true)
     expect(isVehicleSelectable('cyber')).toBe(true)
     expect(playVehicles().some(v => v.id === 'cyber')).toBe(true)

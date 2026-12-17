@@ -192,8 +192,8 @@ export class BotRenderWarm {
     const current = () => !this.disposed && generation === this.generation
     try {
       for (const { kind, poses } of fleet) {
-        // Warm only kinds selectable in this session so non-admin cold entry skips dead admin-only
-        // Cyber and Rey bot poses while authenticated creators still warm them (#151).
+        // Warm only kinds selectable in this session: Cyber and Omega for every player while the
+        // truck setting is enabled (#450); admin-only Rey only for authenticated creators (#151).
         if (!isVehicleSelectable(kind)) continue
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
