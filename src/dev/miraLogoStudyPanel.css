@@ -133,7 +133,10 @@
 }
 
 @media (max-width: 600px) {
-  .mira-logo-study-area { inset-block-start: max(28dvh, calc(env(safe-area-inset-top) + 56px)); }
+  /* Phones (#747): the launcher sits high on the left, above the name in the overview and in the
+     band between the name and the planet row in a selected world's flatter view (at 28dvh it lay
+     over Tropic's label). A drag still moves it anywhere in the area. */
+  .mira-logo-study-area { inset-block-start: max(68px, calc(env(safe-area-inset-top) + 60px)); }
 }
 
 @media (orientation: landscape) and (max-height: 480px) {

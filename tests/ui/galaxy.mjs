@@ -461,7 +461,13 @@ async function verifyLandscapeBiomeRail() {
         await page.emulateMedia({ reducedMotion: 'reduce' })
       }
       await notice.waitFor({ state: 'visible' })
-      await totals.waitFor({ state: 'visible' })
+      // The open world card owns the foreground in both orientations: once the turn settles the
+      // totals stay hidden and inert under it, with their counts kept current. (They are never
+      // interactive: pointer-events none in shell.css.)
+      assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner.open), true, 'the world card stays open across the turn')
+      await totals.waitFor({ state: 'hidden' })
+      assert.deepEqual(await totals.evaluate(el => ({ visibility: getComputedStyle(el).visibility, inert: el.inert })),
+        { visibility: 'hidden', inert: true }, 'the totals are hidden and inert under the open card after the turn')
       assert.match(await totals.textContent(), /3 players online/)
       assert.match(await totals.textContent(), /4 players today/)
       if (viewport.width === 625) {
@@ -533,6 +539,14 @@ async function verifyLandscapeBiomeRail() {
       await panel.waitFor({ state: 'hidden' })
       await notice.waitFor({ state: 'visible' })
       await dock.waitFor({ state: 'visible' })
+      // Closed in the ordinary lobby, the totals show again with the fixture's counts.
+      await totals.waitFor({ state: 'visible' })
+      assert.match(await totals.textContent(), /3 players online/)
+      assert.match(await totals.textContent(), /4 players today/)
+      // A Welcome sheet hides them as well, and they come back when it closes.
+      await page.evaluate(() => window.mira.shell.showLobbyAbout())
+      await totals.waitFor({ state: 'hidden' })
+      await page.keyboard.press('Escape')
       await totals.waitFor({ state: 'visible' })
     } finally {
       await context.close()
