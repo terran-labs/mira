@@ -1,7 +1,9 @@
-import { wrapDelta } from '../../../shared/wrap'
 import type { HeightSampler } from '../terrain/sampler'
 import type { ArchPrimitive, SpaceBasePlan } from './grammar'
-import { gradeAt, gradeFitsFeatures, planSiteGrade, type SiteGrade } from './siteGrading'
+import { gradeFitsFeatures, planSiteGrade, sampleSiteGrade, type SiteGrade } from './siteGrading'
+
+import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
+import { anchorRampPointsToTerrain } from './rampGrounding'
 
 export type ExpandSpaceBase = (core: SpaceBasePlan, ground: (x: number, z: number) => number) => SpaceBasePlan | null
 
@@ -10,7 +12,8 @@ type Point = readonly [number, number, number]
 /** Sample the occupied surfaces, in plan coordinates, without reserving the empty land between them. */
 export function districtFootprintClear(
   plan: SpaceBasePlan, first: number,
-  clear: (x: number, z: number, deckY?: number) => boolean,
+  clear: (x: number, z: number, deckY?: number, entry?: boolean) => boolean,
+  roadsOnly = false,
 ): boolean {
   const disk = (x: number, z: number, radius: number, y?: number): boolean => {
     if (!clear(x, z, y)) return false
@@ -24,30 +27,35 @@ export function districtFootprintClear(
     }
     return true
   }
-  const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, checkY: boolean): boolean => {
+  const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, entry = false): boolean => {
+    const { left, right } = ribbonEdges(points, halfWidth + (roadsOnly ? 0 : 0.3), closed)
+    const lerp = (a: Point, b: Point, t: number): Point =>
+      [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
     for (let i = 0; i < points.length - (closed ? 0 : 1); i++) {
-      const a = points[i], b = points[(i + 1) % points.length]
-      const dx = b[0] - a[0], dz = b[2] - a[2]
-      const length = Math.hypot(dx, dz)
+      const j = (i + 1) % points.length
+      const a = points[i], b = points[j]
+      const length = Math.hypot(b[0] - a[0], b[2] - a[2])
       if (length < 1e-4) continue
-      const steps = Math.ceil(length / 2)
+      const steps = Math.ceil(length / 1.5)
       for (let k = 0; k <= steps; k++) {
         const t = k / steps
-        const x = a[0] + dx * t, z = a[2] + dz * t
-        const y = checkY ? a[1] + (b[1] - a[1]) * t : undefined
-        for (const side of [-1, 0, 1]) {
-          const w = side * (halfWidth + 0.3) / length
-          if (!clear(x - dz * w, z + dx * w, y)) return false
+        // The diagonal is where the two rendered triangles meet. Include it because the ribbon
+        // surface can bend there when the inside edge holds its previous point.
+        const l = lerp(left[i], left[j], t), r = lerp(right[i], right[j], t)
+        const diagonal = lerp(left[i], right[j], t)
+        for (const p of [l, lerp(l, diagonal, 0.5), diagonal, lerp(diagonal, r, 0.5), r]) {
+          if (!clear(p[0], p[2], p[1], entry)) return false
         }
       }
     }
     return true
   }
   const primitiveClear = (p: ArchPrimitive): boolean => {
+    if (roadsOnly && p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'skybridge') return true
     switch (p.kind) {
-      case 'ramp': return ribbon(p.points, p.halfWidth, false, !p.groundEntry)
-      case 'overpass': return ribbon(p.points, p.halfWidth, p.closed ?? false, true)
-      case 'skybridge': return ribbon([p.from, p.to], p.halfWidth, false, true)
+      case 'ramp': return ribbon(p.points, p.halfWidth, false, p.groundEntry || p.terrainSeated || (!p.openTip && (p.points[0]?.[1] ?? Infinity) <= 1.5))
+      case 'overpass': return ribbon(p.points, p.halfWidth, p.closed ?? false)
+      case 'skybridge': return ribbon(skybridgeCenterline(p.from, p.to), p.halfWidth, false)
       case 'deck': return disk(p.x, p.z, p.radius, p.y)
       case 'dome':
       case 'onion-dome':
@@ -78,15 +86,21 @@ export function planDistrictSite(
   if (!districtFootprintClear(plan, core.primitives.length, (x, z) => groundFree(...toWorld(x, z)))) return null
   const grade = planSiteGrade(sampler, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
   if (!grade || !gradeFitsFeatures(grade, groundFree)) return null
-  const size = sampler.data.size
-  const roadClear = districtFootprintClear(plan, core.primitives.length, (x, z, y) => {
+  const gradeHeight = sampleSiteGrade(sampler, grade)
+  const localGrade = (x: number, z: number): number => gradeHeight(...toWorld(x, z)) - targetY
+  const anchored = {
+    ...plan,
+    primitives: plan.primitives.map(p => {
+      if (p.kind !== 'ramp' || p.terrainSeated) return p
+      const groundEntry = p.groundEntry || (!p.openTip && (p.points[0]?.[1] ?? Infinity) <= 1.5)
+      return { ...p, groundEntry, points: anchorRampPointsToTerrain(p.points, p.halfWidth, localGrade, groundEntry) }
+    }),
+  }
+  const roadClear = districtFootprintClear(anchored, 0, (x, z, y, entry) => {
     if (y === undefined) return true
-    const [wx, wz] = toWorld(x, z)
-    const px = cx + wrapDelta(cx, wx, size), pz = cz + wrapDelta(cz, wz, size)
-    const g = gradeAt(grade, px, pz)
-    const ground = sampler.heightAt(wx, wz)
-    const height = ground + (g.target - ground) * g.w
-    return height <= y + targetY + 0.05
-  })
+    // The anchored toe deliberately starts just inside the terrain. All grades above it still
+    // have to clear the actual heightfield, including each inherited ramp.
+    return localGrade(x, z) <= y + (entry ? 0.35 : 0.08)
+  }, true)
   return roadClear ? { plan, grade } : null
 }
