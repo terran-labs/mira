@@ -162,7 +162,7 @@ function revealSpur(anchor: RoadPoint, prior: RoadPoint, lake: LavaPool, run: nu
   return { points, lookout, crest: { ...crest, turnRadius: crestRadius } }
 }
 
-function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lakes: readonly LavaPool[]): Reveal | undefined {
+function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lakes: readonly LavaPool[]) {
   const rim = data.roads.find(road => road.kind === 'rim')
   if (!rim || !lakes.length || !approach.length) return
   const join = nearest(rim.points, approach[approach.length - 1])

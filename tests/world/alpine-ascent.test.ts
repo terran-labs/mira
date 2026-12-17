@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
-import { alpineLakeSightlines } from '../../src/world/terrain/alpineAscent'
+import { alpineLakeSightlines, type AlpineAscentRegion } from '../../src/world/terrain/alpineAscent'
 import {
   ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive, alpineAscentBranchRoute, alpineAscentRoute,
   alpineValleyActive, sampleAlpineAscentRoute,
@@ -47,7 +47,7 @@ describe('Alpine ascent playtest', () => {
     expect(finish.y).toBeGreaterThan(terrainSnowHeight(data))
     expect(region.crest.turnRadius).toBeGreaterThan(ROAD_FLAT_HALF)
 
-    function expectDryTurnaround(turn: typeof region.crest) {
+    function expectDryTurnaround(turn: AlpineAscentRegion['crest']) {
       const centreHeight = sampler.heightAt(turn.x, turn.z)
       const reach = turn.turnRadius - data.cell
       for (let i = 0; i < 12; i++) {
