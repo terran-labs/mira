@@ -3,6 +3,48 @@ import type { AvenueTerrainGrid } from './grammar'
 type Vertex = [number, number, number]
 type GridPoint = [number, number]
 
+/** Interpolate terrain slopes on the shared grid so both facets and every inlay agree. */
+export function avenueNormalSampler(
+  height: (x: number, z: number) => number, grid?: AvenueTerrainGrid,
+): (point: Vertex) => Vertex {
+  const normal = (dx: number, dz: number): Vertex => {
+    const scale = 1 / Math.hypot(dx, 1, dz)
+    return [-dx * scale, scale, -dz * scale]
+  }
+  if (!grid) return ([x, , z]) => normal(
+    (height(x + 1, z) - height(x - 1, z)) / 2,
+    (height(x, z + 1) - height(x, z - 1)) / 2,
+  )
+  const { cell, baseX, baseZ, yaw } = grid
+  const cos = Math.cos(yaw), sin = Math.sin(yaw)
+  const slopes = new Map<string, GridPoint>()
+  const sample = (gx: number, gz: number): number => {
+    const dx = gx * cell - baseX, dz = gz * cell - baseZ
+    return height(dx * cos - dz * sin, dx * sin + dz * cos)
+  }
+  const gradient = (gx: number, gz: number): GridPoint => {
+    const key = `${gx},${gz}`
+    let cached = slopes.get(key)
+    if (!cached) {
+      cached = [
+        (sample(gx + 1, gz) - sample(gx - 1, gz)) / (2 * cell),
+        (sample(gx, gz + 1) - sample(gx, gz - 1)) / (2 * cell),
+      ]
+      slopes.set(key, cached)
+    }
+    return cached
+  }
+  return ([x, , z]) => {
+    const gx = (baseX + x * cos + z * sin) / cell, gz = (baseZ - x * sin + z * cos) / cell
+    const ix = Math.floor(gx), iz = Math.floor(gz), u = gx - ix, v = gz - iz
+    const a = gradient(ix, iz), b = gradient(ix + 1, iz)
+    const c = gradient(ix, iz + 1), d = gradient(ix + 1, iz + 1)
+    const interpolate = (axis: number) => (a[axis] * (1 - u) + b[axis] * u) * (1 - v) + (c[axis] * (1 - u) + d[axis] * u) * v
+    const dx = interpolate(0), dz = interpolate(1)
+    return normal(dx * cos - dz * sin, dx * sin + dz * cos)
+  }
+}
+
 function clip(poly: GridPoint[], distance: (p: GridPoint) => number): GridPoint[] {
   if (poly.length === 0) return poly
   const result: GridPoint[] = []

@@ -18,7 +18,7 @@ import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
 import { ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
-import { terrainAvenueSurface } from './avenueSurface'
+import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import {
   RAMP_APPROACH,
@@ -50,6 +50,7 @@ export interface RoleMeshData {
   readonly positions: Float32Array
   readonly normals: Float32Array
   readonly indices: Uint32Array
+  readonly avenueRanges?: ReadonlyArray<{ start: number; end: number }>
 }
 
 export { anchorRampPointsToTerrain } from './rampGrounding'
@@ -118,7 +119,8 @@ class MeshCollector {
   private readonly idx: Record<ArchMaterialRole, number[]> = {
     shell: [], deck: [], glass: [], glow: [], trim: [], accent: [], foliage: [], soil: [], blossom: [],
   }
-  private readonly deckNormals = new Map<number, V3>()
+  private readonly normalOverrides: Partial<Record<ArchMaterialRole, Map<number, V3>>> = {}
+  private readonly avenueRanges: Partial<Record<ArchMaterialRole, Array<{ start: number; end: number }>>> = {}
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
   private readonly guardPos: number[] = []
@@ -359,7 +361,10 @@ class MeshCollector {
     }
   }
 
-  addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false, normals?: readonly [V3, V3, V3]): void {
+  addTri(
+    role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false,
+    normals?: readonly [V3, V3, V3], avenuePavement = false,
+  ): void {
     // A quad with a held (shared) corner is one triangle; skip the empty one.
     if (a === b || b === c || a === c) return
     if (this.routeSurface && collide && (role === 'deck' || role === 'glass') && !this.clearanceOnly
@@ -376,8 +381,15 @@ class MeshCollector {
     const base = p.length / 3
     p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
     id.push(base, base + 1, base + 2)
-    if (normals && role === 'deck') {
-      for (let i = 0; i < normals.length; i++) this.deckNormals.set(base + i, normals[i])
+    if (normals) {
+      const overrides = this.normalOverrides[role] ??= new Map()
+      for (let i = 0; i < normals.length; i++) overrides.set(base + i, normals[i])
+    }
+    if (avenuePavement) {
+      const ranges = this.avenueRanges[role] ??= []
+      const last = ranges.at(-1)
+      if (last?.end === base) last.end += 3
+      else ranges.push({ start: base, end: base + 3 })
     }
     if (collide && this.buildCollider) {
       const cb = this.colPos.length / 3
@@ -528,11 +540,9 @@ class MeshCollector {
         nArr[b] = nx; nArr[b + 1] = ny; nArr[b + 2] = nz
         nArr[c] = nx; nArr[c + 1] = ny; nArr[c + 2] = nz
       }
-      if (role === 'deck') {
-        for (const [vertex, normal] of this.deckNormals) nArr.set(normal, vertex * 3)
-      }
+      for (const [vertex, normal] of this.normalOverrides[role] ?? []) nArr.set(normal, vertex * 3)
       triCount += iArr.length / 3
-      meshes[role] = { positions: pArr, normals: nArr, indices: iArr }
+      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role] }
     }
     return {
       plan,
@@ -790,8 +800,10 @@ function emitAvenue(
   const { left, right } = ribbonEdges(points, halfWidth, false)
   const bands = [0, 0.025, 0.037, 0.07, 0.28, 0.496, 0.504, 0.72, 0.93, 0.963, 0.975, 1]
   let role: ArchMaterialRole = 'trim'
+  const normalAt = ground && !m.clearanceOnly ? avenueNormalSampler(ground, grid) : undefined
   const emit = (a: V3, b: V3, c: V3) => {
-    m.addTri(role, a, b, c, false)
+    const normals = normalAt ? [normalAt(a), normalAt(b), normalAt(c)] as const : undefined
+    m.addTri(role, a, b, c, false, normals, role === 'deck' || role === 'trim')
     if (m.collectFaces) m.clearance.addFace(a, b, c, 0, true)
   }
   const triangle = ground && grid ? terrainAvenueSurface(grid, ground, emit) : emit
@@ -2056,6 +2068,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   const finishes = new Float32Array(totalVerts)
   const indices = new Uint32Array(totalIdx)
   const tmpColor = new THREE.Color()
+  const pavementColor = new THREE.Color()
 
   let vCursor = 0
   let iCursor = 0
@@ -2079,6 +2092,16 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
       surfaces[sOff + 1] = metal
       surfaces[sOff + 2] = emis
       surfaces[sOff + 3] = pulse
+    }
+    for (const { start, end } of d.avenueRanges ?? []) {
+      // The shoulder stays lighter than the lane. Both are rough pavement, not architectural trim.
+      pavementColor.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
+      for (let v = vCursor + start; v < vCursor + end; v++) {
+        pavementColor.toArray(colors, v * 3)
+        surfaces[v * 4] = 0.94
+        surfaces[v * 4 + 1] = 0.0
+        finishes[v] = SPACE_BASE_FINISH.plain
+      }
     }
     for (let k = 0; k < d.indices.length; k++) {
       indices[iCursor + k] = d.indices[k] + vCursor
