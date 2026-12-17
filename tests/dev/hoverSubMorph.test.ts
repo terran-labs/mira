@@ -118,6 +118,43 @@ describe('hover to submarine study', () => {
         }
       }
     }
+    // The front inlays lie on the visible outer fender lip (#373): from an ordinary side view and from
+    // above and outboard nothing of the craft hides them, every sampled point sits within a few
+    // millimetres of the hull (no floating ribbon), and they do not move as the craft deploys.
+    const frontInlays = (suffix: string) => { const found: THREE.Mesh[] = []; part(`front-fender-light-${suffix}`).traverse(o => { if (o instanceof THREE.Mesh) found.push(o) }); return found }
+    const seen = (suffix: string) => {
+      rig.object.updateMatrixWorld(true)
+      const sign = suffix === 'R' ? 1 : -1, ray = new THREE.Raycaster(), p = new THREE.Vector3()
+      const blockers: THREE.Mesh[] = []
+      rig.object.traverse(o => { if (o instanceof THREE.Mesh && shown(o, rig.object) && !/inlay/i.test(o.name)) blockers.push(o) })
+      const views = { side: new THREE.Vector3(sign, .14, 0), above: new THREE.Vector3(sign * .6, .8, 0) }
+      const clear = { side: 0, above: 0 }; let total = 0, gap = 0
+      for (const inlay of frontInlays(suffix)) {
+        const position = inlay.geometry.getAttribute('position')
+        for (let i = 0; i < position.count; i += 9) {
+          total++; p.fromBufferAttribute(position, i).applyMatrix4(inlay.matrixWorld)
+          for (const [view, d] of Object.entries(views)) { ray.set(p.clone().addScaledVector(d.clone().normalize(), .03), d.clone().normalize()); ray.far = 6; if (!ray.intersectObjects(blockers, false).length) clear[view as 'side' | 'above']++ }
+          // The nearest hull surface in the section, looking all round the point.
+          let near = Infinity
+          for (let k = 0; k < 16; k++) {
+            const angle = k / 16 * Math.PI * 2
+            ray.set(p, new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0)); ray.far = 1
+            near = Math.min(near, ray.intersectObjects(blockers, false)[0]?.distance ?? Infinity)
+          }
+          gap = Math.max(gap, near)
+        }
+      }
+      return { side: clear.side / total, above: clear.above / total, gap }
+    }
+    const frontAt = (suffix: string) => { rig.object.updateMatrixWorld(true); return new THREE.Box3().setFromObject(part(`front-fender-light-${suffix}`)) }
+    for (const suffix of ['R', 'L']) {
+      const view = seen(suffix)
+      expect(view.side, `front ${suffix} from the side ${JSON.stringify(view)}`).toBeGreaterThan(.9)
+      // Trim's second line runs on the fender's top face, partly under the shoulder fins from above.
+      expect(view.above, `front ${suffix} from above and outboard ${JSON.stringify(view)}`).toBeGreaterThan(.85)
+      expect(view.gap, `front ${suffix} lies on the hull ${JSON.stringify(view)}`).toBeLessThan(.03)
+    }
+    const restingFront = [frontAt('R'), frontAt('L')]
     // The two front inlays mirror each other across the centreline.
     rig.object.updateMatrixWorld(true)
     const span = (name: string) => new THREE.Box3().setFromObject(part(name))
@@ -133,6 +170,11 @@ describe('hover to submarine study', () => {
 
     rig.pose(scheme, 1, 2)
     expect([...vertices(part('mantle-fin'))]).toEqual(shoulder)
+    for (const [i, suffix] of ['R', 'L'].entries()) {
+      expect(frontAt(suffix).equals(restingFront[i]), `front ${suffix} stays on the static lip`).toBe(true)
+      const deployed = seen(suffix)
+      expect(deployed.side, `front ${suffix} deployed, from the side ${JSON.stringify(deployed)}`).toBeGreaterThan(.9)
+    }
     expect([at(stripe), at(rear)]).toEqual(fixed)
     expect(at(slider)[0]).toBeGreaterThan(stowed[0][0])
     expect(at(stabilizer)[1]).toBeGreaterThan(stowed[1][1])
