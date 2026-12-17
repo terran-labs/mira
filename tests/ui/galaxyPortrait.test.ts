@@ -212,10 +212,10 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       selectionPose: { yaw: 0.25, pitch: 0.16, distance: 16.3 },
       yaw: 0.25, pitch: 0.16, reach: 16.3, target: [0, 0, 0],
     })
-    const step = () => {
+    const step = (settled = true) => {
       const pose = { yaw: galaxy['yaw'] as number, pitch: galaxy['pitch'] as number, reach: galaxy['reach'] as number, target: [0, 0, 0] as [number, number, number] }
       const view = short(galaxy['hostWidth'], galaxy['hostHeight']) ? shortLandscapeOrbitView(pose) : poseView(pose, 0.62)
-      return galaxy['stepMark'](1 / 60, false, view, 12, orbits, arrival)
+      return galaxy['stepMark'](1 / 60, false, view, 12, orbits, arrival, settled)
     }
     // A selection in the first layout holds the height found there.
     step()
@@ -227,9 +227,17 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const rail = [[233, 265, 14], [180, 215, 12], [280, 205, 10], [120, 250, 9], [350, 240, 11], [420, 228, 8]]
       .map(([x, y, radius]) => ({ x, y, radius, visible: true }))
     Object.assign(galaxy, layout(w1, h1), { markRiseLayoutStale: true, landscapeLens: short(w1, h1) ? 1 : 0, screen: short(w1, h1) ? rail : [] })
-    // Solved once the new layout has been drawn and its framing has settled: a few frames at most.
+    // The framing creeps every frame as the view follows the formation, settled all the while.
+    const creep = () => { const f = galaxy['framing'] as [number, number, number]; galaxy['framing'] = [f[0], f[1] - 2e-7, f[2]] }
     let rotated = step()
-    for (let frame = 0; frame < 5 && galaxy['markRiseLayoutStale']; frame++) rotated = step()
+    if (short(w1, h1)) {
+      // Into the rail: not on the frame the new size first draws (the rail's globes are last frame's),
+      // nor while the framing still eases, but on the first frame with both.
+      expect(galaxy['markRiseLayoutStale']).toBe(true)
+      creep(); step(false)
+      expect(galaxy['markRiseLayoutStale']).toBe(true)
+      creep(); rotated = step()
+    }
     const solved = galaxy['overviewMarkRise'] as number
     expect(galaxy['markRiseLayoutStale']).toBe(false)
     expect(Math.abs(solved - held)).toBeGreaterThan(1e-6)
@@ -243,12 +251,13 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     // Into the rail: the whole name stands clear of the globes, so their wipe leaves it drawn in full.
     if (short(w1, h1)) {
       const box = rotated.box!
-      expect(box.y).toBeGreaterThanOrEqual(0)
+      // The star stands above the letters by 5% of their height (MARK_STAR): on screen too.
+      expect(box.y - 0.05 * box.height).toBeGreaterThanOrEqual(0)
       expect(box.y + box.height).toBeLessThan(195)
       expect(wordmarkGlobeWipe(box, rail)).toBe(1)
     }
     // Then held in the world: the formation's turn and a small tilt do not solve it again.
-    for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; step() }
+    for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; creep(); step() }
     expect(galaxy['overviewMarkRise']).toBe(solved)
   })
 
