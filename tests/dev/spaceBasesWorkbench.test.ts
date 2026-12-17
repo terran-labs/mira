@@ -68,6 +68,14 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
           ...(onData.spaceBases ?? []).map(base => ({ ...base, isArrival: false })),
           { ...arrival, look: onData.settings.look, seed: onData.seed, archetype: 'geodesic-overpass' as const, plan: undefined, isArrival: true },
         ]
+        const collidersAt = (x: number, y: number, z: number) => {
+          const colliders: RAPIER.Collider[] = []
+          world.forEachCollider(collider => {
+            const pos = collider.translation()
+            if (Math.hypot(pos.x - x, pos.y - y, pos.z - z) < 0.01) colliders.push(collider)
+          })
+          return colliders
+        }
         let expectedCount = 0
         for (const base of expected) {
           const cos = Math.cos(base.yaw), sin = Math.sin(base.yaw)
@@ -76,19 +84,27 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
           const plan = base.isArrival ? buildArrivalCourtPlan(base.look, base.seed, ground)
             : base.plan ?? generateWorldSpaceBase(base.archetype, base.look, base.seed)
           const guards = Boolean(buildSpaceBaseGeometry(plan, 1, true, base.isArrival ? undefined : ground).collider.guards)
-          const memberships: number[] = []
-          world.forEachCollider(collider => {
-            const pos = collider.translation()
-            if (Math.hypot(pos.x - base.x, pos.y - base.y, pos.z - base.z) < 0.01) {
-              memberships.push(collider.collisionGroups())
-            }
-          })
+          const memberships = collidersAt(base.x, base.y, base.z).map(collider => collider.collisionGroups())
           const layers = [groups(GROUP_TERRAIN, GROUP_ALL)]
           if (guards) layers.push(groups(GROUP_BASE_GUARD, GROUP_ALL))
           expect(memberships.sort(), base.isArrival ? 'arrival-court' : base.archetype).toEqual(layers.sort())
           expectedCount += layers.length
         }
         expect(world.colliders.len()).toBe(expectedCount)
+        const { x, y, z } = arrival
+        const handlesAt = (wx: number, wz: number) => collidersAt(wx, y, wz).map(collider => collider.handle).sort()
+        const handles = handlesAt(x, z)
+        expect(handles).toHaveLength(2)
+        for (const [wx, wz] of [[x + onData.size, z], [x, z - onData.size]]) {
+          onBases.syncColliders(wx, wz)
+          world.step()
+          expect(handlesAt(wx, wz)).toEqual(handles)
+          expect(handlesAt(x, z)).toEqual([])
+          onBases.syncColliders(x, z)
+          world.step()
+          expect(handlesAt(x, z)).toEqual(handles)
+          expect(handlesAt(wx, wz)).toEqual([])
+        }
       } finally {
         onBases.dispose()
       }
