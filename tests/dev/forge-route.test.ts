@@ -89,3 +89,10 @@ it('drops foreign and malformed options and leaves the playtest free of entry ro
   expect(Object.fromEntries(forgeRoute(entry.searchParams))).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
   expect(Object.fromEntries(copyLabVisitSwitches(entry, new URL('/', entry)).searchParams)).toEqual({ v: '26.12.7', webgl: '1', gfx: '4' })
 })
+
+it('forwards the UFO studies\' own selectors and nothing else', () => {
+  expect(route('forge=ufo+studies&u.class=pyramid&u.style=opal-facets&u.craft=boomerang&u.mist=triangle&x=1&u.bad=%3Cscript%3E')).toEqual({
+    section: 'ufo studies', 'u.class': 'pyramid', 'u.style': 'opal-facets', 'u.craft': 'boomerang', 'u.mist': 'triangle',
+  })
+  expect(route('forge=ufo+studies')).toEqual({ section: 'ufo studies' })
+})

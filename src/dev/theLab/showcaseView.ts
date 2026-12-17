@@ -79,9 +79,9 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     }
     const link = el('a', 'feature-action')
     if (a.kind === 'inspect') {
-      link.textContent = a.label ?? 'Inspect in The Forge'
+      link.textContent = a.label ?? 'Inspect in SolarForge'
       link.href = sectionLink(a.section, query, a.query)
-      // shell.ts turns a click on this into a move inside The Forge, releasing this page first.
+      // shell.ts turns a click on this into a move inside SolarForge, releasing this page first.
       link.dataset.specimen = feature.id
     } else {
       link.textContent = a.label ?? 'Playtest in World'

@@ -74,6 +74,7 @@ export const buildManifest: readonly BuildFeature[] = [
     working: 'Clouds shade land and water, and the sky shows a curved twilight line, shafts of sunlight and aurora light at night. We’re softening cloud edges without bringing back shimmer and refining how clouds obscure glass and distant planets.',
     lookFor: ['By day, turn the camera and watch for soft, steady clouds and shadows that follow them.', 'At sunset, look for light shafts and a soft halo where clouds cross the sun.', 'At night, check the aurora tint on clouds at Ultra.'],
     actions: [
+      study('Atmosphere', { planet: 'alpine', camera: 'flight' }, 'Open the atmosphere workbench'),
       world('alpine', 384, 'jet', DAY, 'Fly Alpine by day'),
       world('archipelago', 385, 'jet', DUSK, 'Fly Tropic at sunset'),
       world('alpine', 410, 'jet', NIGHT, 'Fly Alpine at night'),
@@ -86,19 +87,24 @@ export const buildManifest: readonly BuildFeature[] = [
     actions: [study('Vehicles', { vehicle: 'buggy-headlights', design: 'nacelle-2', view: 'pair', lights: '0' }, 'Review revised Nacelle')],
   },
   {
-    id: 'hover-sub', title: 'Hover-Sub Lantern variants', issues: [373], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
-    working: 'Shroud, Venturi and Keel are available beside 04 Lantern. The new variants use smaller fore fins, a single extending propeller and swept twin tail tips.',
-    lookFor: ['Compare the three variants with 04 Lantern at full dive.', 'Run the morph and watch the fins, propeller reach and tail tips.'],
-    actions: [study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-wrap', morph: '100', env: 'underwater' }, 'Compare Venturi mechanisms')],
+    id: 'hover-sub', title: 'Hover-Sub Venturi mechanisms', issues: [373], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
+    working: 'Three Venturi studies keep the approved front fins and the original twin nacelles. Wrap has a continuous outer-fender inlay and a wider forward flare, Intake uses segmented inlays and a short extra stroke of the nacelle shrouds, and Trim has two inlays per fender with downturned tips that adjust on pins with the helm.',
+    lookFor: ['Compare Wrap, Intake and Trim at full dive.', 'Run the morph and watch the two rear fender stages, the fixed striped stern point as the planes pivot, and the longer stabilizer sliding up from its root.'],
+    actions: [
+      study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-wrap', morph: '100', env: 'underwater' }, 'Venturi Wrap'),
+      study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-intake', morph: '100', env: 'underwater' }, 'Venturi Intake'),
+      study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'venturi-trim', morph: '100', env: 'underwater' }, 'Venturi Trim'),
+      study('Vehicles', { vehicle: 'hover-sub-morph', scheme: 'lantern', morph: '100', env: 'underwater' }, 'Earlier Lantern for reference'),
+    ],
   },
   {
-    id: 'jet-headlights', title: 'Jet leading-edge headlights', issues: [380], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
-    working: 'Choose between one swept ribbon and two projector windows per wing. Both designs keep the glass on the primary inner leading edge and leave the outer torpedo pods solid.',
-    lookFor: ['Check where the glass ends and the solid pod begins.', 'Compare the continuous ribbon with the painted rib between the paired windows.'],
+    id: 'jet-headlights', title: 'Jet inner-wing ribbon headlights', issues: [380], status: 'In Progress', category: 'Vehicles', print: 'hull',
+    working: 'The single swept ribbon on the inner leading edge was chosen, and its production integration is separate work, so this study is the current example. The paired projectors and the original wing-root bays stay here for reference.',
+    lookFor: ['Check where the ribbon glass ends and the solid torpedo pod begins.', 'Orbit the nose and judge how the ribbon follows the leading edge.'],
     actions: [
       study('Vehicles', { vehicle: 'jet-headlights', design: 'wing-root-ribbon', angle: 'front' }, 'Inspect inner-wing ribbon'),
-      study('Vehicles', { vehicle: 'jet-headlights', design: 'wing-root-paired', angle: 'front' }, 'Inspect paired projectors'),
-      study('Vehicles', { vehicle: 'jet-headlights', scheme: 'wing-root', angle: 'front' }, 'Compare original wing-root bays'),
+      study('Vehicles', { vehicle: 'jet-headlights', design: 'wing-root-paired', angle: 'front' }, 'Paired projectors for reference'),
+      study('Vehicles', { vehicle: 'jet-headlights', scheme: 'wing-root', angle: 'front' }, 'Original wing-root bays for reference'),
     ],
   },
   {
@@ -153,19 +159,31 @@ export const buildManifest: readonly BuildFeature[] = [
     actions: [study('Audio', { world: 'lobby', variation: '0' }, 'Open Solar Audio')],
   },
   {
-    id: 'ufo-studies', title: 'UFO Studies observatory', issues: [630], status: 'Needs Sign-Off', category: 'Exploration', print: 'orb',
-    working: 'Review the redesigned private observatory, which opens on the Lantern with mist pouring over its hull. The fleet includes new capsule, cigar, triangle and pyramid designs.',
-    lookFor: ['Use Close and Underside to judge how the hulls read from different angles.', 'Watch the Lantern mist where it spills past the hull.'],
-    actions: [study('UFO Studies', { 'u.mist': 'lantern' }, 'Open the observatory')],
+    id: 'ufo-studies', title: 'UFO Studies: three opalescent shapes', issues: [630], status: 'Needs Sign-Off', category: 'Exploration', print: 'orb',
+    working: 'Only the Triangle, the Pyramid and the Boomerang remain, in three friendly opalescent whites: pearl shell, opal facets and satin sweep. Each study card has See on a world, which flies the chosen shape and finish past you once near your arrival.',
+    lookFor: ['Compare the three finishes under the same lights, and the three silhouettes in white.', 'Choose a finish, press See on a world, and watch it approach, pause and glide away.'],
+    actions: [study('UFO Studies', {}, 'Open the three studies')],
   },
   {
     id: 'space-bases-lab', title: 'Space Bases design and driving', issues: [665, 552], status: 'Needs Sign-Off', category: 'Architecture', print: 'orb',
-    working: 'Eight designs are available in the Forge, and a private playtest can opt into the Arrival Court. The designs still need review.',
+    working: 'Eight designs are available in SolarForge, and a private playtest can opt into the Arrival Court. The designs still need review.',
     lookFor: ['Orbit the designs and judge the entrances, silhouette and scale.', 'Drive around the Arrival Court and check vehicle access to the approaches.'],
     actions: [
       study('Space Bases', { archetype: 'arrival-court', mode: 'preview' }, 'Open Space Bases Lab'),
       world('alpine', 42, 'buggy', { ...DAY, 'world.spaceBases': 1, 'world.arrivalCourt': 1 }, 'Drive the Arrival Court'),
     ],
+  },
+  {
+    id: 'glacial-rock-ice', title: 'Glacial lunar rock and opal ice', issues: [756], status: 'In Progress', category: 'Planets', print: 'volcano',
+    working: 'Glacial pairs weathered lunar regolith with pearly, fissured opal ice. This seed is the one its terrain was checked on.',
+    lookFor: ['Drive from rock onto ice and look for a clear boundary between the two.', 'Check that the ice reads as smooth opal with worn natural detail, not a repeating pattern.'],
+    actions: [world('ice', 526290, 'buggy', DAY, 'Drive Glacial, seed 526290')],
+  },
+  {
+    id: 'tropic-starship', title: 'Rebuilt Tropic starship', issues: [751], status: 'Needs Sign-Off', category: 'Water', print: 'wake',
+    working: 'The Lost Fleet starship has a rebuilt hull with torn seams and wings that meet it cleanly. On this Tropic seed it lies about a kilometre from the arrival pad and 60 m down, and the map marks it under Wrecks.',
+    lookFor: ['Dive toward it and watch the hull emerge from the water without a visible jump as it nears.', 'Circle it and check where the wings meet the hull and along the torn seams.'],
+    actions: [world('archipelago', 8526, 'hovercraft', DAY, 'Dive to the starship')],
   },
   {
     id: 'volcano-archetypes', title: 'Volcanoes and planet archetypes', issues: [379], status: 'Deferred', category: 'Planets', print: 'volcano',

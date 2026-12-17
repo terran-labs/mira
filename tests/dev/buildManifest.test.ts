@@ -10,6 +10,7 @@ import { exhibits } from '../../src/dev/theLab/catalog'
 import { sectionFromQuery, sectionLink, sections } from '../../src/dev/theLab/routes'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { SPACE_BASE_DESIGN_IDS } from '../../src/dev/theLab/spaceBasesState'
+import { ATMOSPHERE_CAMERA_IDS, normalizeAtmospherePlanet } from '../../src/dev/theLab/atmospherePresets'
 import { archetypes } from '../../src/dev/theLab/volcanoArchetypes'
 import { selectionFromSearch } from '../../src/dev/vehicleLab/tree'
 import { exhibits as vehicleExhibits } from '../../src/dev/vehicleLab/registry'
@@ -61,7 +62,9 @@ describe('In This Build', () => {
       } else if (a.section === 'UFO Studies') {
         const query = new URLSearchParams(sectionLink(a.section, new URLSearchParams(), a.query))
         expect(sectionFromQuery(query)).toBe('UFO Studies')
-        expect(query.get('u.mist')).toBe('lantern')
+      } else if (a.section === 'Atmosphere') {
+        expect(normalizeAtmospherePlanet(a.query.planet)).toBe(a.query.planet)
+        expect(ATMOSPHERE_CAMERA_IDS).toContain(a.query.camera)
       } else if (a.section === 'Audio') {
         expect(SOUNDSCAPE_TARGETS).toContain(a.query.world ?? 'lobby')
       } else if (a.section === 'Space Bases') {
@@ -107,9 +110,9 @@ describe('In This Build', () => {
     expect(Object.fromEntries(route)).toEqual({ section: 'vehicles', ...query })
   })
 
-  it('opens both new Jet designs and retains the original comparison', () => {
+  it('leads with the chosen Jet ribbon and keeps the other designs for reference', () => {
     const card = buildManifest.find(f => f.id === 'jet-headlights')
-    expect(card?.status).toBe('Needs Sign-Off')
+    expect(card?.status).toBe('In Progress')
     const actions = card?.actions ?? []
     expect(actions).toHaveLength(3)
     const designs = actions.map(action => {
@@ -124,12 +127,33 @@ describe('In This Build', () => {
     expect(designs).toEqual(['wing-root-ribbon', 'wing-root-paired', 'wing-root'])
   })
 
-  it('asks for review of the private UFO Studies observatory', () => {
+  it('asks for review of the three UFO studies', () => {
     expect(buildManifest.find(f => f.id === 'ufo-studies')).toMatchObject({
       issues: [630],
       status: 'Needs Sign-Off',
-      actions: [{ kind: 'inspect', section: 'UFO Studies', query: { 'u.mist': 'lantern' } }],
+      actions: [{ kind: 'inspect', section: 'UFO Studies', query: {} }],
     })
+  })
+
+  it('opens the Venturi mechanisms with the earlier Lantern kept for reference', () => {
+    const card = buildManifest.find(f => f.id === 'hover-sub')
+    const schemes = (card?.actions ?? []).map(a => a.kind === 'inspect' ? a.query.scheme : undefined)
+    expect(schemes).toEqual(['venturi-wrap', 'venturi-intake', 'venturi-trim', 'lantern'])
+    expect(card?.working).not.toMatch(/propeller/i)
+  })
+
+  it('gives the sky review a direct route into the atmosphere workbench', () => {
+    const sky = buildManifest.find(f => f.id === 'atmosphere')
+    expect(sky?.actions[0]).toMatchObject({ kind: 'inspect', section: 'Atmosphere', query: { planet: 'alpine', camera: 'flight' } })
+    const route = forgeRoute(new URLSearchParams({ forge: 'atmosphere', planet: 'alpine', camera: 'flight' }))
+    expect(Object.fromEntries(route)).toEqual({ section: 'atmosphere', planet: 'alpine', camera: 'flight' })
+  })
+
+  it.each([
+    ['glacial-rock-ice', 'ice', 526290, 'buggy'],
+    ['tropic-starship', 'archipelago', 8526, 'hovercraft'],
+  ] as const)('visits %s on its checked seed', (id, planet, seed, vehicle) => {
+    expect(buildManifest.find(f => f.id === id)?.actions).toEqual([expect.objectContaining({ kind: 'playtest', planet, seed, vehicle })])
   })
 
   it.each([

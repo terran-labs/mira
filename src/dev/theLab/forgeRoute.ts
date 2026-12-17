@@ -93,6 +93,12 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         choice('env', ['surface', 'underwater']); number('morph', 0, 100)
         break
     }
+  } else if (section === 'ufo studies') {
+    // The studies' own selectors (u.class, u.style, u.craft, u.mist and the rest), so a link can
+    // open a particular shape or finish. Their page validates each value against its own lists.
+    for (const [key, value] of query) {
+      if (/^u\.[a-z]{1,12}$/.test(key) && /^[a-z0-9][a-z0-9.-]{0,39}$/.test(value)) result.set(key, value)
+    }
   } else if (section !== 'in this build') {
     if (exhibit === 'water-splashes') {
       result.set('item', 'water-splashes')
