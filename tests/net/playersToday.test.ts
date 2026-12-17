@@ -72,6 +72,16 @@ describe('the Players today cookie', () => {
     expect(asset.headers.get('set-cookie')).toBeNull()
     const status = withPlayerCookie(new Request('https://mira.cc/presence'), new URL('https://mira.cc/presence'), env, Response.json({}))
     expect(status.headers.get('set-cookie')).toBeNull()
+    // A frozen version's page is an entry page too: a first visit through it gets its id there.
+    const frozen = withPlayerCookie(new Request('https://mira.cc/v/26.12.1601/'), new URL('https://mira.cc/v/26.12.1601/'), env, html())
+    expect(frozen.headers.get('set-cookie')).toMatch(/mira_pt=[0-9a-f]{32}/)
+  })
+
+  it('never makes an id on a room connection that arrived without one', () => {
+    // A cookie made here would not be the key this connection is counted by, and a browser that
+    // cannot keep cookies would get a new one each time. The 101 is a stand-in: Node cannot build one.
+    const upgrade = { status: 101, headers: new Headers(), webSocket: {} } as unknown as Response
+    expect(withPlayerCookie(new Request('https://mira.cc/ws'), new URL('https://mira.cc/ws'), {} as never, upgrade)).toBe(upgrade)
   })
 })
 
@@ -109,6 +119,18 @@ describe('a room\'s players for the count', () => {
     room.receive(p, hello(name, extra))
     return p
   }
+
+  it('keeps one stable key for a browser without the cookie across repeated connections', () => {
+    const aid = '12'.repeat(16)
+    const keys = new Set<string>()
+    const room = new Room('no-cookie')
+    for (let visit = 0; visit < 3; visit++) {
+      const p = join(room, 'C', undefined, { aid })
+      keys.add(room.presence(true).populationKeys![0])
+      room.disconnect(p)
+    }
+    expect([...keys]).toEqual([sha256Hex(`lobby-browser:${aid}`)])
+  })
 
   it('keys a browser by its digest, so two tabs are one player, and keeps the old key without one', () => {
     const room = new Room('count')
@@ -157,6 +179,14 @@ describe('the shared counter', () => {
     expect(store.count(t + PLAYERS_TODAY_DAY_MS - 1)).toBe(1)
     expect(store.count(t + PLAYERS_TODAY_DAY_MS)).toBe(0)
     expect(store.expire(t + 5000)).toBe(t + PLAYERS_TODAY_DAY_MS)
+  })
+
+  it('schedules its cleanup for the earliest stored expiry, however soon', async () => {
+    const alarms: number[] = []
+    const counter = new PlayersTodayDO({ storage: { sql: sqlOf(new DatabaseSync(':memory:')), setAlarm: async at => { alarms.push(at) }, getAlarm: async () => alarms.at(-1) ?? null } })
+    const now = Date.now()
+    await counter.fetch(new Request('https://c/report', { method: 'POST', body: JSON.stringify({ entries: [[digest(1), now + PLAYERS_TODAY_DAY_MS - 1000], [digest(2), now + 5 * 60_000]] }) }))
+    expect(alarms.at(-1)).toBe(now + 5 * 60_000)
   })
 
   it('answers only report and count, and refuses malformed reports', async () => {
@@ -229,8 +259,8 @@ describe('two hosts sharing one counter', () => {
     const settle = async () => { while (pending.length) await pending.shift() }
     return {
       database,
-      async report(room: string, keys: string[]) {
-        await reg.fetch(new Request('https://registry/report', { method: 'POST', body: JSON.stringify({ room, players: keys.length, active: keys.length, populationKeys: keys }) }))
+      async report(room: string, keys: string[], active = keys.length) {
+        await reg.fetch(new Request('https://registry/report', { method: 'POST', body: JSON.stringify({ room, players: active, active, populationKeys: keys }) }))
         await settle()
       },
       async population() {
@@ -292,6 +322,15 @@ describe('two hosts sharing one counter', () => {
     now += PLAYERS_TODAY_PUSH_MS
     await host.population()
     expect(await host.population()).toEqual({ online: 2, today: 2 })
+  })
+
+  it('keeps the counts available when a room\'s only active players are bots', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 16, 20))
+    const host = registry()
+    await host.report('room', [digest(1)])
+    // Its person pauses; four bots play on: an explicit empty list, not a missing one.
+    await host.report('room', [], 4)
+    expect(await host.population()).toEqual({ online: 0, today: 1 })
   })
 
   it('counts a host\'s own day as before where no counter is bound', async () => {

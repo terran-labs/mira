@@ -102,13 +102,18 @@ export class PlayersTodayStore {
     return row?.n ?? 0
   }
 
+  /** The earliest stored expiry, or null when nothing is stored. */
+  nextExpiry(): number | null {
+    const [next] = this.sql.exec<{ at: number }>('SELECT expires_at AS at FROM players_today ORDER BY expires_at LIMIT 1')
+    return next?.at ?? null
+  }
+
   /** Drop expired digests, a batch at a time; the next expiry, or null when none remain. */
   expire(now: number): number | null {
     this.sql.exec(`DELETE FROM players_today WHERE player_key IN (
       SELECT player_key FROM players_today WHERE expires_at <= ? ORDER BY expires_at LIMIT 512
     )`, now)
-    const [next] = this.sql.exec<{ at: number }>('SELECT expires_at AS at FROM players_today ORDER BY expires_at LIMIT 1')
-    return next?.at ?? null
+    return this.nextExpiry()
   }
 }
 
@@ -151,7 +156,10 @@ export class PlayersTodayDO {
       const entries = readReportEntries(body)
       if (!entries) return new Response('bad report', { status: 400 })
       store.report(entries, now)
-      await this.schedule(now + PLAYERS_TODAY_DAY_MS)
+      // Clean up at the earliest stored expiry: a visit handed over with minutes left is deleted
+      // then, not kept until a day after it arrived.
+      const next = store.nextExpiry()
+      if (next !== null) await this.schedule(next)
       return Response.json({ today: store.count(now) })
     }
     if (req.method === 'GET' && url.pathname === '/count') return Response.json({ today: store.count(now) })
@@ -173,6 +181,8 @@ export class PlayersTodayDO {
 export const PLAYERS_TODAY_ID = 'players-today'
 /** How often a registry sends renewals, and how long a total it read stays good for the lobby. */
 export const PLAYERS_TODAY_PUSH_MS = 60_000
+/** How often a registry with nothing to send asks for the total, so another host's players show soon. */
+export const PLAYERS_TODAY_READ_MS = 20_000
 export const PLAYERS_TODAY_FRESH_MS = 3 * 60_000
 /** A send that has not answered in this long has failed, and is tried again later. */
 export const PLAYERS_TODAY_TIMEOUT_MS = 2000
@@ -210,8 +220,8 @@ export class SharedPlayersToday {
 
   /**
    * Whether a background flush is due at `now`: after a failure, a push interval later; a browser
-   * not sent before, within a second; renewals, a push interval apart; with nothing to send, only
-   * to refresh a total gone stale.
+   * not sent before, within a second; renewals, a push interval apart; with nothing to send, to
+   * refresh a total older than PLAYERS_TODAY_READ_MS.
    */
   due(now: number): boolean {
     if (this.inFlight) return false
@@ -219,7 +229,7 @@ export class SharedPlayersToday {
     if (this.failed) return since >= PLAYERS_TODAY_PUSH_MS
     if (this.urgent) return since >= 1000
     if (this.pending.size) return since >= PLAYERS_TODAY_PUSH_MS
-    return !this.total || now - this.total.at >= PLAYERS_TODAY_PUSH_MS
+    return !this.total || now - this.total.at >= PLAYERS_TODAY_READ_MS
   }
 
   /** Send what is gathered (or ask for the total) through `send`; a failure keeps it for later. */

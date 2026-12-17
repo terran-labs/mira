@@ -196,15 +196,19 @@ export default {
 }
 
 /**
- * Set or refresh the Players today cookie (#759) on a page load and on a room connection, so it
- * lasts its day from the latest visit or play. Every other response passes untouched.
+ * The Players today cookie (#759). Every page this Worker serves (the entry page, a frozen
+ * version's page, any HTML) sets it, or refreshes the one the browser sent. A room connection only
+ * refreshes a cookie it carries and never makes one: an id made there would not be the one that
+ * connection is counted by, and a browser that cannot keep cookies would get a new id on every
+ * connection. Such a browser keeps its own stable key in its rooms (Room.presence). Every other
+ * response passes untouched.
  */
 export function withPlayerCookie(req: Request, url: URL, env: Env, res: Response): Response {
+  const sent = readPlayerId(req.headers.get('cookie'))
   const socket = url.pathname === '/ws' && (res.status === 101 || Boolean((res as { webSocket?: unknown }).webSocket))
-  const page = req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')
-    && res.status === 200 && /^text\/html\b/i.test(res.headers.get('content-type') ?? '')
-  if (!socket && !page) return res
-  const id = readPlayerId(req.headers.get('cookie')) ?? newPlayerId()
+  const page = req.method === 'GET' && res.status === 200 && /^text\/html\b/i.test(res.headers.get('content-type') ?? '')
+  if (socket ? !sent : !page) return res
+  const id = sent ?? newPlayerId()
   const headers = new Headers(res.headers)
   headers.append('set-cookie', playerCookie(id, url, env.PLAYERS_COOKIE_DOMAIN))
   if (socket) return new Response(null, { status: 101, webSocket: (res as { webSocket?: unknown }).webSocket, headers } as ResponseInit)
@@ -806,8 +810,9 @@ export class RoomDO {
   }
 
   private async recordPopulation(room: string, active: number, keys: unknown, now: number): Promise<void> {
-    // A live room with a legacy or incomplete report cannot confirm a global zero.
-    const members = active === 0 ? [] : Array.isArray(keys) && keys.length > 0
+    // A live room with a legacy report (no key list) cannot confirm a global zero. An explicit
+    // empty list is complete: a room whose only active players are bots, its people paused (#759).
+    const members = active === 0 ? [] : Array.isArray(keys)
       && keys.length <= MAX_ROOM_PLAYERS && keys.length <= active
       && keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key)) ? keys : null
     const storage = this.state.storage
