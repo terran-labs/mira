@@ -103,7 +103,13 @@ export class ReyDrape {
       const row = Math.floor(i / (width + 1))
       const u = 2 * (i % (width + 1)) / width - 1
       sample.copy(row === shoulder + drop ? binding : linen)
-      sample.multiplyScalar(1 + folds * 0.038 * Math.sin(u * 16 + 0.45))
+      // Soft occlusion at the gathered collar and down the valleys of the pleats.
+      // Bake it into the cloth colors once so it also reads in flat overhead light.
+      const gather = Math.max(0, 1 - row / (shoulder + 1))
+      const valley = 0.5 - 0.5 * Math.sin(u * 16 + 0.45)
+      sample.multiplyScalar(1 - 0.17 * gather - folds * (0.14 + 0.16 * gather) * valley)
+      sample.g *= 0.92
+      sample.b *= 0.78
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
     }
     for (let i = this.tailStart; i < this.color.count; i++) {
@@ -136,7 +142,7 @@ export class ReyDrape {
     const yaw = this.rig.pelvis.rotation.y
     const rearFlow = forward * Math.cos(yaw) - lateral * Math.sin(yaw)
     const crossFlow = lateral * Math.cos(yaw) + forward * Math.sin(yaw)
-    this.lift = lerp(this.lift, clamp(rearFlow * 0.039 + glide * 0.48 + falling * 0.021, -0.13, 1.03), ease)
+    this.lift = lerp(this.lift, clamp(rearFlow * 0.039 + board * speed * 0.032 + glide * 0.48 + falling * 0.021, -0.13, 1.03), ease)
     this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045, -0.22, 0.22), ease)
     this.tow = lerp(this.tow, Number(p.towed), ease)
     this.clearance = lerp(this.clearance, crouch * 0.14, ease)
@@ -174,12 +180,12 @@ export class ReyDrape {
       const shoulderX = 0.30 * u
       const shoulderY = 0.37 - 0.026 * edge
       const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow
-      const pleat = folds * (Math.sin(u * 16 + 0.45) * 0.013 + Math.sin(u * 7 - 0.8) * 0.009)
+      const pleat = folds * (Math.sin(u * 16 + 0.45) * 0.019 + Math.sin(u * 7 - 0.8) * 0.012)
       for (let row = 0; row <= shoulder; row++) {
         const t = row / shoulder
         this.write(row * (width + 1) + col, this.torsoMatrix,
           cubic(rootX, rootX + 0.20 * u, shoulderX, shoulderX, t),
-          cubic(COLLAR.y, 0.535 + 0.019 * edge, shoulderY + 0.12, shoulderY, t) + pleat * t * t * 0.55,
+          cubic(COLLAR.y, 0.507 - 0.018 * edge, shoulderY + 0.105, shoulderY, t) + pleat * t * t * 0.55,
           cubic(rootZ, rootZ + 0.045, shoulderZ - 0.055, shoulderZ, t) + pleat * t * t)
       }
       for (let row = 1; row <= drop; row++) {
@@ -189,7 +195,7 @@ export class ReyDrape {
         this.write((shoulder + row) * (width + 1) + col, this.torsoMatrix,
           shoulderX + (drift * t + 0.065 * u) * t,
           shoulderY - length * fall + pleat * 0.55 * (1 - t) + wave,
-          shoulderZ + length * trail + pleat * (1 + 0.52 * t) + wave * fall)
+          shoulderZ + length * trail + pleat * (1 + 0.52 * t) + wave * fall + 0.045 * Math.sin(t * Math.PI))
       }
     }
   }

@@ -126,13 +126,17 @@ export class ReyMotion {
     rig.boardAnchor.rotation.set(0, 0, p.physicalBank ? 0 : -carve)
 
     // Lower the pelvis into reach before solving the soles. The body remains owned by physics.
-    rig.pelvis.position.y = -0.047 - blend * 0.12 - p.crouch * 0.12
+    // Keep some knee travel in reserve even at speed. Lean into the nose
+    // and draw the hips back over the deck rather than hinging at the feet.
+    const load = blend * Math.min(1, p.speed / 10 + Math.abs(carve) * 0.75)
+    const boardLean = blend * 0.14 + load * 0.18
+    rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - p.crouch * 0.095
       - this.strideWeight * (1 - blend) * (0.117 - 0.016 * Math.abs(Math.sin(phase)))
     rig.pelvis.position.x = -carve * 0.16
-    rig.pelvis.position.z = blend * 0.04 * Math.max(-1, Math.min(1, -p.verticalSpeed / 5))
+    rig.pelvis.position.z = boardLean * 0.21 + blend * 0.04 * Math.max(-1, Math.min(1, -p.verticalSpeed / 5))
     // The torso extends along +Y, so negative pitch brings the chest toward -Z.
     const walkLean = Math.min(0.18, Math.max(-0.14, p.forwardSpeed * 0.016))
-    rig.pelvis.rotation.set(-glide * 1.05 - (1 - blend) * (1 - glide) * walkLean,
+    rig.pelvis.rotation.set(-boardLean - glide * 1.05 - (1 - blend) * (1 - glide) * walkLean,
       stanceYaw, -carve * 0.23 + twist * 0.036)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
@@ -158,7 +162,7 @@ export class ReyMotion {
       const longitudinal = p.forwardSpeed / Math.max(1, p.speed)
       const armSwing = swing * longitudinal * (0.38 + this.strideWeight * 0.25)
       const armX = (1 - blend) * 0.07 + glide * 0.35
-      const armZ = 0.14 + blend * 0.76 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
+      const armZ = 0.14 + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
       // Arms extend along -Y. Positive pitch swings the hands toward -Z.
       const elbow = 0.22 + this.strideWeight * 0.38 + blend * 0.28
       rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
@@ -168,7 +172,7 @@ export class ReyMotion {
     }
 
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
-    rig.head.rotation.set(0, this.headYaw, carve * 0.3)
+    rig.head.rotation.set(boardLean * 0.6 - 0.08, this.headYaw, carve * 0.3)
     if (p.towed || glide > 0) {
       if (!p.towed) {
         this.aim.set(p.lateralSpeed, p.verticalSpeed, -Math.max(0.1, p.forwardSpeed)).normalize()

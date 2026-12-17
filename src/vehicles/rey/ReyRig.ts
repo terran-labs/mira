@@ -125,7 +125,7 @@ export class ReyRig {
     // The fleet starts blue. Keep the stored palette intact when switching vehicles.
     const standard = body === '#1768b4' && accent === '#49e6ff'
     const armor = standard ? '#f2e5cf' : body
-    const skin = standard ? '#f2982c' : accent
+    const skin = standard ? '#ef7719' : accent
     const boot = !trim || trim === DEFAULT_TRIM ? '#b1a89a' : trim
     for (const { sculpt, drape } of this.views) {
       sculpt.setColors(armor, skin, boot)
