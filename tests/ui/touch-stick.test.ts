@@ -4,6 +4,31 @@ import { Input } from '../../src/core/Input'
 import { jetDoubleTap, ThrottleLatch } from '../../src/core/ThrottleLatch'
 import { TouchControls, bindThrottleButton, DRAG_THRESHOLD, STICK_DEAD_ZONE, isDrag, stickRadius, stickResponse, stickVector } from '../../src/ui/TouchControls'
 
+it('marks only the latched Jet throttle button, including minimum throttle', () => {
+  const makeButton = (action: string) => {
+    const attrs = new Map<string, string>()
+    return {
+      dataset: { action }, getAttribute: (name: string) => attrs.get(name) ?? null,
+      setAttribute: vi.fn((name: string, value: string) => attrs.set(name, value)),
+    }
+  }
+  const up = makeButton('throttleUp'), down = makeButton('throttleDown')
+  const controls: TouchControls = Object.assign(Object.create(TouchControls.prototype), {
+    kind: 'jet', active: true, jetThrottleLatch: null, throttleButtons: [up, down], resetters: [],
+  })
+  const pressed = () => [up.getAttribute('aria-pressed'), down.getAttribute('aria-pressed')]
+
+  controls.setJetThrottleLatch(1)
+  expect(pressed()).toEqual(['true', 'false'])
+  controls.setJetThrottleLatch(0)
+  expect(pressed()).toEqual(['false', 'true'])
+  const writes = [up.setAttribute.mock.calls.length, down.setAttribute.mock.calls.length]
+  controls.setJetThrottleLatch(0)
+  expect([up.setAttribute.mock.calls.length, down.setAttribute.mock.calls.length]).toEqual(writes)
+  controls.cancelActive()
+  expect(pressed()).toEqual(['false', 'false'])
+})
+
 it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignores lost capture after release (%s)', direction => {
   const input = new Input(new EventTarget() as Window)
   const button = Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLButtonElement

@@ -508,6 +508,17 @@ export class TouchControls {
   private syncHint(): void { if (this.hint) this.hint.hidden = this.driven || !this.active }
   private readonly thrust = new Set<string>()
   private readonly trimResetters: (() => void)[] = []
+  private jetThrottleLatch: 0 | 1 | null = null
+
+  setJetThrottleLatch(value: 0 | 1 | null): void {
+    const latch = this.kind === 'jet' && this.active ? value : null
+    if (latch === this.jetThrottleLatch) return
+    this.jetThrottleLatch = latch
+    for (const button of this.throttleButtons) {
+      pressed(button, latch === (button.dataset.action === 'throttleUp' ? 1 : 0))
+    }
+  }
+
   private syncThrust(): void {
     const val = Number(this.thrust.has('throttleUp')) - Number(this.thrust.has('throttleDown'))
     if (this.kind === 'omega') {
@@ -551,6 +562,8 @@ export class TouchControls {
       const up = btn.dataset.action === 'throttleUp'
       const label = btn.querySelector('.glass-press-label') ?? btn
       btn.classList.toggle('is-sub-arrow', isHoverSub)
+      if (kind === 'jet') pressed(btn, this.jetThrottleLatch === (up ? 1 : 0))
+      else btn.removeAttribute('aria-pressed')
       if (isHoverSub) {
         label.textContent = up ? '↑' : '↓'
         btn.setAttribute('aria-label', up ? 'Surface' : 'Dive')
@@ -672,6 +685,9 @@ export class TouchControls {
   }
   /** Cancel any in-flight touch stick, aim drag, camera gesture, or held action button (e.g. on 4-finger pause). */
   cancelActive(): void { this.reset() }
-  private reset(): void { for (const reset of this.resetters) reset() }
+  private reset(): void {
+    this.setJetThrottleLatch(null)
+    for (const reset of this.resetters) reset()
+  }
   dispose(): void { this.reset(); this.abort.abort(); this.element.remove() }
 }
