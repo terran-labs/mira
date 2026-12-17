@@ -37,6 +37,7 @@ const refuse = (why: string): null => { gradeRefusals[why] = (gradeRefusals[why]
 
 /** Extra width (m) each side of a ramp's own half width that its approach lane is graded. */
 const LANE_SHOULDER = 2.5
+const PLINTH_TAPER = 26
 
 interface Lane {
   /** Toe of the ramp, world x/z, and the outward unit direction away from the base. */
@@ -85,7 +86,7 @@ export function groundFeatures(plan: SpaceBasePlan): {
 /** Farthest a base's grading can reach from its centre (m), whatever its yaw. */
 export function maxGradeReach(plan: SpaceBasePlan, plinthRadius: number): number {
   const f = groundFeatures(plan)
-  let r = plinthRadius + 26
+  let r = plinthRadius > 0 ? plinthRadius + PLINTH_TAPER : 0
   for (const ramp of f.ramps) r = Math.max(r, Math.hypot(ramp.toe[0], ramp.toe[1]) + MAX_LANE + ramp.halfWidth + LANE_SHOULDER + MAX_CUT_FILL / SIDE_GRADE)
   for (const t of f.terraces) r = Math.max(r, Math.hypot(t.x, t.z) + t.r + 3 + MAX_CUT_FILL / SIDE_GRADE)
   return r
@@ -106,7 +107,8 @@ export function planSiteGrade(
   const dirW = (dx: number, dz: number): [number, number] => [dx * c + dz * sn, -dx * sn + dz * c]
   const f = groundFeatures(plan)
   const lanes: Lane[] = []
-  let radius = plinthRadius + 26
+  const plinthTaper = plinthRadius > 0 ? PLINTH_TAPER : 0
+  let radius = plinthRadius + plinthTaper
   for (const ramp of f.ramps) {
     const [x, z] = toW(ramp.toe[0], ramp.toe[1])
     const [dx, dz] = dirW(ramp.dir[0], ramp.dir[1])
@@ -155,7 +157,7 @@ export function planSiteGrade(
     pts: r.pts.map(p => { const [x, z] = toW(p[0], p[2]); return [x, y + p[1], z] as const }),
     halfWidth: r.halfWidth,
   }))
-  return { cx, cz, y, plinthRadius, plinthTaper: 26, lanes, terraces, cuts, radius }
+  return { cx, cz, y, plinthRadius, plinthTaper, lanes, terraces, cuts, radius }
 }
 
 /**
@@ -188,7 +190,11 @@ export function gradeFitsFeatures(g: SiteGrade, groundFree: (x: number, z: numbe
 
 /** The strongest claim on the ground at (px, pz), d from the centre: the pad, a terrace or a lane. */
 export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px - g.cx, pz - g.cz)): { w: number; target: number; laneCore: boolean } {
-  let w = d <= g.plinthRadius ? 1 : 1 - smoothstep(g.plinthRadius, g.plinthRadius + g.plinthTaper, d)
+  // A terrain-seated court can grade its approaches without flattening a central pad.
+  let w = 0
+  if (g.plinthRadius > 0) {
+    w = d <= g.plinthRadius ? 1 : 1 - smoothstep(g.plinthRadius, g.plinthRadius + g.plinthTaper, d)
+  }
   let target = g.y, laneCore = false
   for (const t of g.terraces) {
     const e = Math.hypot(px - t.x, pz - t.z)
