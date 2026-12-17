@@ -21,10 +21,6 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
 import { PLANETS } from '../../world/planets'
 import { paletteFor } from '../../world/terrain/palettes'
-import { AlienSkyMesh } from '../../world/sky/AlienSkyMesh'
-import { SkyEnvironmentMap } from '../../world/sky/SkyEnvironmentMap'
-import { currentSkyParams } from '../../world/sky/skyParams'
-import { betaM, betaR, sunDirection, sunE, twilightAmount, twilightTint, TWILIGHT_LEVEL } from '../../world/sky/skyMath'
 import { heightfieldDesc } from '../../world/terrain/collider'
 import { createTerrainMaterial } from '../../world/terrain/material'
 import { classifySurface, sampleGrid } from '../../world/terrain/surface'
@@ -49,6 +45,7 @@ import {
   type SpaceBaseLod,
 } from '../../world/architecture/meshBuilder'
 import { waitForLabRelease } from './lifetime'
+import { createSpaceBasesLighting } from './spaceBasesLighting'
 import {
   SPACE_BASE_DESIGNS,
   SPACE_BASE_LIGHTING,
@@ -280,19 +277,11 @@ export async function mountSpaceBases(
   let groundCollider: RAPIER.Collider | undefined
   let iceCollider: RAPIER.Collider | undefined
 
-  const sky = new AlienSkyMesh()
-  sky.scale.setScalar(9000)
-  const key = new T.DirectionalLight(0xfff4e0, 2.35)
-  const fill = new T.HemisphereLight(0x8bc9ff, 0x4b4238, 0.95)
-  const fog = new T.FogExp2(0x9bc8e4, 0.00028)
-  scene.fog = fog
-  scene.add(sky, key, fill)
-  const reflections = new SkyEnvironmentMap(scene, renderer, sky)
-
   const ground = createTerrainMaterial()
-  ground.setDetail(0.55)
   const groundMesh = new T.Mesh(new T.BufferGeometry(), ground.material)
+  groundMesh.receiveShadow = true
   const water = createWaterSurface('still')
+  const lighting = createSpaceBasesLighting(scene, renderer, ground, water, landscape.clientWidth <= 640, q.get('shadows') !== '0')
   const lava = createLavaMaterial({ far: true })
   const ice = new T.MeshStandardMaterial({ color: 0xaacde2, roughness: 0.34 })
   const seaMesh = new T.Mesh(new T.CircleGeometry(2300, 96).rotateX(-Math.PI / 2), water.material as T.Material)
@@ -404,49 +393,8 @@ export async function mountSpaceBases(
 
   function applyLighting(id: SpaceBaseLightingId): void {
     const preset = SPACE_BASE_LIGHTING[id]
-    const recipe = biome.recipe.values
-    const sunDir = new T.Vector3(...sunDirection(preset.hour, Number(recipe['sun.tilt'] ?? 30), Number(recipe['sun.azimuth'] ?? 0)))
-    key.color.setHex(preset.keyColor)
-    key.intensity = preset.keyIntensity
-    key.position.copy(sunDir).multiplyScalar(140)
-    fill.color.setHex(preset.hemiSky)
-    fill.groundColor.setHex(preset.hemiGround)
-    fill.intensity = preset.hemiIntensity
-    renderer.toneMappingExposure = preset.exposure
-    fog.color.setHex(preset.fogColor)
-    fog.density = Number(recipe['weather.fogDensity'] ?? preset.fogDensity)
-    if (site.data.settings.look === 8) fog.color.lerp(new T.Color(0x78896b), 0.5)
-    if (site.data.settings.look === 9) fog.color.lerp(new T.Color(0xa8695b), 0.5)
-
-    const defaults = currentSkyParams()
-    const sp = {
-      ...defaults,
-      rayleighColor: [
-        Number(recipe['sky.rayleighR'] ?? defaults.rayleighColor[0]),
-        Number(recipe['sky.rayleighG'] ?? defaults.rayleighColor[1]),
-        Number(recipe['sky.rayleighB'] ?? defaults.rayleighColor[2]),
-      ] as [number, number, number],
-      rayleigh: Number(recipe['sky.rayleigh'] ?? defaults.rayleigh),
-      turbidity: Number(recipe['sky.turbidity'] ?? defaults.turbidity),
-      mieCoefficient: Number(recipe['sky.mieCoefficient'] ?? defaults.mieCoefficient),
-      mieDirectionalG: Number(recipe['sky.mieDirectionalG'] ?? defaults.mieDirectionalG),
-      atmosphere: Number(recipe['world.atmosphere'] ?? 1),
-      blueSunset: Number(recipe['sky.blueSunset'] ?? 0),
-    }
-    sky.betaR.value.fromArray(betaR(sp))
-    sky.betaM.value.fromArray(betaM(sp))
-    sky.mieDirectionalG.value = sp.mieDirectionalG
-    sky.sunDirection.value.copy(sunDir)
-    sky.sunE.value = sunE(sunDir.y)
-    sky.twilightColor.value.fromArray(twilightTint(sp)).multiplyScalar(twilightAmount(sunDir.y) * TWILIGHT_LEVEL)
-    sky.nightColor.value.set(id === 'night' ? 0.025 : 0, id === 'night' ? 0.04 : 0, id === 'night' ? 0.085 : 0)
-    sky.starBrightness.value = id === 'night' ? 1 : 0
-    sky.starFieldGain.value = id === 'night' ? 1 : 0
+    lighting.apply(id, biome.recipe.values, site.data.settings.look)
     glowGain.value = 1.45 - preset.daylight * 0.83
-    scene.userData.headlightLevel = id === 'night' ? 1 : id === 'dusk' ? 0.65 : 0
-    ground.setSun(sunDir, preset.daylight)
-    water.setSun(sunDir, key.color)
-    reflections.update(0, 2)
 
     for (const [lid, btn] of lightingButtons) btn.setAttribute('aria-pressed', String(lid === id))
   }
@@ -461,6 +409,7 @@ export async function mountSpaceBases(
     }
     if (currentBase.mistMesh) currentBase.mistMesh.visible = lod <= 2
     if (currentBase.butterflyMesh) currentBase.butterflyMesh.visible = lod <= 1
+    lighting.invalidateShadows()
     const tris = currentBase.lodTris[lod]
     statsEl.textContent = `${LOD_LABELS[lod]} · ${tris.toLocaleString()} tris`
   }
@@ -598,6 +547,7 @@ export async function mountSpaceBases(
     scene.add(activeVehicle.object)
     // Settle visual transform immediately.
     activeVehicle.update(0, 1)
+    lighting.invalidateShadows()
     if (state.mode === 'drive') snapChaseCamera()
   }
 
@@ -668,6 +618,7 @@ export async function mountSpaceBases(
       const b = builtByLod[lod]
       const sm = new T.Mesh(buildMergedSolidBuffer(b), solidMaterial)
       sm.name = `${root.name}-solid-lod${lod}`
+      sm.castShadow = true
       sm.receiveShadow = true
       root.add(sm)
       solidList.push(sm)
@@ -714,6 +665,7 @@ export async function mountSpaceBases(
       new T.Vector3(...built1.bounds.min),
       new T.Vector3(...built1.bounds.max),
     ).applyMatrix4(root.matrix)
+    lighting.fitSite(bounds)
 
     currentBase = {
       plan,
@@ -959,7 +911,10 @@ export async function mountSpaceBases(
       orbit.update()
     }
 
-    if (currentBase) void renderer.render(scene, camera)
+    if (currentBase) {
+      if (activeVehicle) lighting.updateVehicleShadow(activeVehicle.object, now)
+      void renderer.render(scene, camera)
+    }
     freeRetired(renderer as unknown as RetireRenderer)
   }
   raf = requestAnimationFrame(stepFrame)
@@ -1044,7 +999,7 @@ export async function mountSpaceBases(
     disposeActiveVehicle()
     disposeCurrentBase()
     world.free()
-    scene.remove(groundMesh, seaMesh, sky, key, fill)
+    scene.remove(groundMesh, seaMesh)
     groundMesh.geometry.dispose()
     seaMesh.geometry.dispose()
     ground.dispose()
@@ -1055,10 +1010,7 @@ export async function mountSpaceBases(
     glassMaterial.dispose()
     mistMaterial.dispose()
     butterflyMaterial.dispose()
-    sky.geometry.dispose()
-    if (Array.isArray(sky.material)) sky.material.forEach(m => m.dispose())
-    else sky.material.dispose()
-    reflections.dispose()
+    lighting.dispose()
     waitForLabRelease(signal, renderer.dispose())
   }, { once: true })
 }
