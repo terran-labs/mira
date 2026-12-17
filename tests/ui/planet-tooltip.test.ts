@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyPlanetCards } from '../../shared/previewParams'
 import {
-  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PINNED_MIN_HEIGHT, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePinnedCard, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
+  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PINNED_BODY_FADE, PINNED_MIN_HEIGHT, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, pinnedBodyMask, placePinnedCard, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
 } from '../../src/ui/galaxy/PlanetTooltip'
 import { planetCardById } from '../../src/world/planetFacts'
 import { PLANETS } from '../../src/world/planets'
@@ -126,6 +126,18 @@ describe('where the card stands', () => {
     const at = placePinnedCard({ x: 200, y: 270, radius: 10, visible: true, caption: 30 }, host, box, dock)
     expect(at.side).toBe('below')
     expect(at.y + at.height).toBeLessThanOrEqual(dock.y - CARD_MARGIN)
+  })
+
+  it('fades a fitted card\'s body only at an edge with more to scroll beyond it', () => {
+    // At rest nothing is above: no fade there. At the end the last fact is clear of any fade.
+    expect(pinnedBodyMask(0, 0)).toBeUndefined()
+    expect(pinnedBodyMask(0.3, 0.2)).toBeUndefined()
+    const top = pinnedBodyMask(0, PINNED_BODY_FADE)!
+    expect(top.startsWith('linear-gradient(to bottom, #000 0, #000 0px')).toBe(true)
+    expect(top.endsWith(`calc(100% - ${PINNED_BODY_FADE}px), transparent 100%)`)).toBe(true)
+    const end = pinnedBodyMask(PINNED_BODY_FADE, 0)!
+    expect(end.startsWith('linear-gradient(to bottom, transparent 0')).toBe(true)
+    expect(end.endsWith('calc(100% - 0px), #000 100%)')).toBe(true)
   })
 
   it('draws an icon for every fact, as a path and never a file', () => {
