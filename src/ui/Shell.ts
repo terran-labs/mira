@@ -3748,6 +3748,40 @@ export class Shell implements System {
     let bannerTop: number | undefined
     let landscapeSky: ReturnType<typeof compactLandscapeSky>
     let wordmarkAnchor: number | undefined
+    // The open card sits centred in the free band below the scene (#747). The lift is held while
+    // the card stays open: it is set when the lobby reports where its scene ends, never from the
+    // card's own size changing, so new rows grow the card in place instead of moving it.
+    let sceneBottom: number | undefined, cardLift = 0, cardFrame = 0, cardShrinkOnly = false
+    const setCardLift = (lift: number) => {
+      if (Math.abs(lift - cardLift) < 2 && !(lift === 0 && cardLift !== 0)) return
+      cardLift = lift
+      if (lift) banner.element.style.setProperty('--planet-card-lift', `${lift}px`)
+      else banner.element.style.removeProperty('--planet-card-lift')
+    }
+    const centreCard = () => {
+      cardFrame = 0
+      const shrinkOnly = cardShrinkOnly
+      cardShrinkOnly = false
+      if (!banner.open || landscapeSky || sceneBottom === undefined) { setCardLift(0); return }
+      const layer = labels.getBoundingClientRect(), rect = banner.element.getBoundingClientRect()
+      if (!layer.height || !rect.height) return
+      // Measured without the current lift: the card's resting bottom edge, as the scene fit sees it.
+      const restingBottom = rect.bottom - layer.top + cardLift
+      const lift = Math.max(0, Math.floor((restingBottom - (sceneBottom + 12) - rect.height) / 2))
+      // The card's own growth (new rows) may only lower the lift, so it never rises into the scene.
+      setCardLift(shrinkOnly ? Math.min(lift, cardLift) : lift)
+    }
+    const queueCentreCard = (shrinkOnly: boolean) => {
+      cardShrinkOnly = cardFrame ? cardShrinkOnly && shrinkOnly : shrinkOnly
+      if (!cardFrame) cardFrame = requestAnimationFrame(centreCard)
+    }
+    // The card's size changing, and the screen's (a turn to landscape onto the side rail).
+    const cardResize = new ResizeObserver(entries => {
+      if (!banner.open || sceneBottom === undefined) return
+      queueCentreCard(entries.every(entry => entry.target === banner.element))
+    })
+    cardResize.observe(banner.element); cardResize.observe(labels)
+    this.abort.signal.addEventListener('abort', () => cardResize.disconnect(), { once: true })
     const measure = (immediate = false) => {
       if (measureFrame && !immediate) return
       const read = () => {
@@ -3780,7 +3814,8 @@ export class Shell implements System {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element && banner.open) bannerTop = top - layer.top
+          // The fit reads the card's resting edge, not its lifted one, so the two never chase.
+          if (control === banner.element && banner.open) bannerTop = top - layer.top + cardLift
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -4142,6 +4177,11 @@ export class Shell implements System {
       landscapeSky: () => landscapeSky,
       overviewBlockers: () => space?.blockers,
       overviewDock: () => overviewDock,
+      onSceneBottom: y => {
+        sceneBottom = y
+        if (y === undefined) { setCardLift(0); return }
+        queueCentreCard(false)
+      },
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
         if (next === wordmarkAnchor) return

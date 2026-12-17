@@ -42,6 +42,15 @@ export const returnTime = defineParam({ ...P, id: 'lobby.returnTime', lobbyGroup
  * 2026: planets on a phone were too small to read their terrain). 0 draws portrait as landscape.
  */
 export const portraitSqueeze = defineParam({ ...P, id: 'lobby.portraitSqueeze', lobbyGroup: 'Planets', label: 'Lobby on a portrait screen: fit orbits to the width (0 off)', default: 1, min: 0, max: 1, step: 1 })
+/**
+ * The view while a world's card is open (#747, the owner, 16 December 2026: "flatten the
+ * galactic plane out more, and potentially even rotate it a bit if other planets are blocking the
+ * selected planet"). Chosen once when a world is selected, eased to, and eased back on close.
+ */
+export const selectFraming = defineParam({ ...P, id: 'lobby.select.framing', lobbyGroup: 'Camera', label: 'Selected world: frame the view (0 leaves the view alone)', default: 1, min: 0, max: 1, step: 1 })
+export const selectPitch = defineParam({ ...P, id: 'lobby.select.pitch', lobbyGroup: 'Camera', label: 'Selected world: view tilt above the plane (rad)', default: 0.16, min: 0.04, max: 0.6, step: 0.01 })
+export const selectZoom = defineParam({ ...P, id: 'lobby.select.zoom', lobbyGroup: 'Camera', label: 'Selected world: distance (share of the overview distance)', default: 1, min: 0.6, max: 1.4, step: 0.02 })
+export const selectYawMax = defineParam({ ...P, id: 'lobby.select.yawMax', lobbyGroup: 'Camera', label: 'Selected world: largest turn to clear a blocked world (rad)', default: 0.35, min: 0, max: 1, step: 0.05 })
 export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 2, min: 0, max: 3, step: 0.05 })
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */

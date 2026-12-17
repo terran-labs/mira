@@ -41,7 +41,7 @@ function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmar
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
 import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
-import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
@@ -154,6 +154,12 @@ export interface GalaxyOptions {
   overviewBlockers?(): readonly ScreenBox[] | undefined
   overviewDock?(): ScreenBox | undefined
   onWordmarkAnchor?(y: number): void
+  /**
+   * While a world's card is open and the view has settled: the lowest edge, in host pixels, that
+   * any orbit can reach in this view (its whole lap, so orbit motion never moves it). The host
+   * centres the card in the space below. undefined when no card is open.
+   */
+  onSceneBottom?(y: number | undefined): void
   liftTop?(): number | undefined
   onPresence?(values: Populations, total: LobbyPopulationSnapshot | null): void
   presenceVisible?(): boolean
@@ -1274,6 +1280,37 @@ export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: Ove
     }
   }
   return best
+}
+
+/**
+ * The view for a selected world: the given (flatter) tilt and distance at the current heading,
+ * turned by the smallest step up to `yawMax` only when the world is blocked there: overlapped
+ * by a nearer globe, or crowded by another globe or the sun. Judged once, at selection.
+ */
+export function selectedWorldPose(places: readonly OrbitPlace[], index: number, pose: OverviewPose, yawMax: number,
+  viewport: Pick<OverviewViewport, 'width' | 'height' | 'frame'>): OverviewPose {
+  const clearanceAt = (yaw: number) => {
+    const view = poseView({ yaw, pitch: pose.pitch, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
+    const { project, sun } = overviewProjection(view, viewport)
+    const discs = places.map(place => project(place.position, place.radius))
+    const own = discs[index]
+    if (!own?.visible) return -Infinity
+    let clearance = Math.hypot(own.x - sun.x, own.y - sun.y) - own.radius - sun.radius
+    for (const [k, disc] of discs.entries()) {
+      if (k === index || !disc.visible || places[k].parent === index || places[index].parent === k) continue
+      clearance = Math.min(clearance, Math.hypot(own.x - disc.x, own.y - disc.y) - own.radius - disc.radius)
+    }
+    return clearance - Math.max(8, own.radius * 0.5)
+  }
+  if (clearanceAt(pose.yaw) >= 0 || yawMax <= 0) return pose
+  let best = { yaw: pose.yaw, clearance: clearanceAt(pose.yaw) }
+  for (let step = 1; step <= 8; step++) for (const sign of [1, -1]) {
+    const yaw = pose.yaw + sign * yawMax * step / 8
+    const clearance = clearanceAt(yaw)
+    if (clearance >= 0) return { ...pose, yaw }
+    if (clearance > best.clearance) best = { yaw, clearance }
+  }
+  return { ...pose, yaw: best.yaw }
 }
 
 /** Ease local render offsets without ever changing the simulation or camera. */
@@ -2451,6 +2488,9 @@ export class Galaxy {
   private readonly resizeObserver: ResizeObserver
 
   constructor(private readonly host: HTMLElement, private readonly options: GalaxyOptions) {
+    // A framing control changed while a card is open: frame it again, from the view as it is (#747).
+    const stopFraming = params.onChange(id => { if (id.startsWith('lobby.select.')) this.frameSelection() })
+    this.abort.signal.addEventListener('abort', stopFraming, { once: true })
     // The first view frames every orbit.
     this.distance = this.reach = fitDistance(options.worlds.map(bodyOf))
     const recipes = [...new Set(options.worlds.filter(w => w.id !== 'custom').map(w => w.recipe ?? w.id))]
@@ -2586,8 +2626,28 @@ export class Galaxy {
     const width = this.hostWidth > 1 ? this.hostWidth : this.host.clientWidth
     const height = this.hostHeight > 1 ? this.hostHeight : this.host.clientHeight
     const home = arrivalPose(this.options.worlds.map(bodyOf), width, height)
+    if (this.selectedBiome !== undefined && this.selectionPose) return this.selectionPose
     const overview = this.overviewHome
     return overview ? { yaw: overview.yaw, pitch: overview.pitch, distance: home.distance * this.overviewZoomScale } : home
+  }
+  /** The view chosen when a world's card opened (selectedWorldPose), while it stays open. */
+  private selectionPose?: { yaw: number; pitch: number; distance: number }
+  private sceneBottom?: number
+  private sceneBottomKey = ''
+  private pendingEase?: { yaw: number; pitch: number; distance: number }
+  /**
+   * Ease to a pose keeping the name lit (frameName's ease). Reduced motion jumps there. Not
+   * during a flight, the opening or another return: those write the view themselves.
+   */
+  private easeTo(to: { yaw: number; pitch: number; distance: number }): void {
+    if (this.chosen >= 0 || this.flight || this.opening !== null || (this.returnTo && !this.returnTo.framing)) return
+    // The tap that selected a world is still down: an ease begun now would end at once (stepReturn
+    // yields to a held pointer). Start it when the pointer lifts; a drag from that press wins instead.
+    if (!this.reduced?.matches && (this.drag || this.pointers.size > 0)) { this.pendingEase = to; this.wake = 2; return }
+    this.pendingEase = undefined
+    this.handled = performance.now(); this.wake = 2
+    if (this.reduced?.matches) { this.applyPose(to); this.target = [0, 0, 0]; this.reach = to.distance; this.markRig.pose = null; return }
+    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach, framing: true }
   }
   /** Apply the current graphics level and host thermal policy to ladder floor, render scale, and crisp pass. */
   syncQuality(): void {
@@ -2657,6 +2717,10 @@ export class Galaxy {
   }
   /** One frame of returnHome's ease; true while it runs. */
   private stepReturn(): boolean {
+    if (this.pendingEase) {
+      if (this.drag?.moved) this.pendingEase = undefined
+      else if (!this.drag && this.pointers.size === 0 && !this.returnTo) this.easeTo(this.pendingEase)
+    }
     const r = this.returnTo
     if (!r) return false
     if (this.drag || this.pointers.size > 0) { this.endReturn(); return false }
@@ -3762,6 +3826,16 @@ export class Galaxy {
     // The sun's bright core, which labels keep clear of.
     const toSun = sub([0, 0, 0], view.eye), sunZ = Math.max(dot(toSun, view.forward), 0.001)
     this.sunScreen = { x: width * this.framing[0] + (dot(toSun, view.right) / (sunZ * view.tan)) * short / 2, y: height * (1 - this.framing[1]) - (dot(toSun, view.up) / (sunZ * view.tan)) * short / 2, radius: Math.max(6, short * 0.02), depth: sunZ }
+    // The open card's scene edge (onSceneBottom), worked out again only when the screen or its frame changes.
+    if (this.selectedBiome !== undefined) {
+      // A drag re-fits the portrait frame as it goes: the card holds still until the view rests
+      // again on the selected world's framing, or the screen itself changes size.
+      const key = [width, height, ...this.framing, this.orbitCompression].map(v => v.toFixed(3)).join()
+      const rest = this.selectionPose ?? this.overviewHome
+      const resting = !this.drag && this.pointers.size === 0 && !this.returnTo && !this.pendingEase && (!rest || Math.abs(this.pitch - rest.pitch) < 0.01)
+      const resized = !this.sceneBottomKey.startsWith(`${width.toFixed(3)},${height.toFixed(3)},`)
+      if (key !== this.sceneBottomKey && (resting || resized)) this.reportSceneBottom(this.selectionPose ?? this.freshPose())
+    } else if (this.selectedBiome === undefined && this.sceneBottom !== undefined) { this.sceneBottom = undefined; this.options.onSceneBottom?.(undefined) }
     if (twinsVisible && this.twinRenderer) {
       this.twinsVisible = true
       this.twinScreen = projectTwins(this.screen, this.sunScreen, width, height, id => {
@@ -4047,7 +4121,13 @@ export class Galaxy {
     // The name stands at its resting height whatever the view's side of the plane (issue 446): it no longer
     // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
     const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
-    if (overview && !lift && halfShort > 0) {
+    // The name stands at a height above the sun found at the overview's rest view, and keeps it
+    // in the world elsewhere (#747, the owner: "positioning the logo in actual world place relative
+    // to the central Sun"): tilting down carries it up and out with the planets, and a selected
+    // world's flatter view sees it where it stands. Only at rest is the height solved again.
+    const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
+      Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
+    if (overview && !lift && halfShort > 0 && (atRest || this.overviewMarkRise === 0)) {
       const target = (frameY - anchor) / halfShort * view.tan
       this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
     }
@@ -4282,7 +4362,9 @@ export class Galaxy {
     // Never while a finger is down, round a chosen world, behind a sheet or under reduced motion.
     if (!this.reduced.matches && !held && this.pointers.size === 0 && this.chosen < 0 && !this.flight && this.opening === null && this.backdrop === 1) {
       // Past a tilt limit too (a drag stretches it there): the limit's own spring and this pull the same way, toward rest.
-      this.swingPitch = pitchHome(this.swingPitch, dt, this.overviewHome?.pitch ?? REST.pitch, pitchReturn.value * SWING.coast)
+      // With a world's card open the rest is its framed view (selectedWorldPose), not the overview's.
+      const restPitch = this.selectedBiome !== undefined && this.selectionPose ? this.selectionPose.pitch : this.overviewHome?.pitch ?? REST.pitch
+      this.swingPitch = pitchHome(this.swingPitch, dt, restPitch, pitchReturn.value * SWING.coast)
     }
     if (this.reduced.matches) {
       // No spring, coast or stretch: the view is where the finger or key put it, within limits.
@@ -4341,8 +4423,54 @@ export class Galaxy {
     if (id === this.selectedBiome) return
     if (id === undefined || this.selectedBiome === undefined) this.portraitBannerFit = undefined
     else if (this.portraitBannerFit) this.portraitBannerFit.targetTop = this.portraitBannerFit.appliedTop
+    const previous = this.selectedBiome
     this.selectedBiome = id
     this.wake = 2
+    // Frame the selected world once, at selection (no per-frame correction), and go back on close.
+    if (id !== undefined) this.frameSelection()
+    else if (previous !== undefined && this.selectionPose) {
+      this.selectionPose = undefined
+      this.easeTo({ ...this.freshPose(), yaw: this.yaw })
+    } else this.selectionPose = undefined
+  }
+  /**
+   * Choose and ease to the view for the open card: on selection, on a switch, and when a framing
+   * control changes (lobby.select.*), never from a planet's motion. With framing off, an open
+   * card's view goes back to the overview tilt.
+   */
+  private frameSelection(): void {
+    const id = this.selectedBiome
+    if (id === undefined || !this.controllable) return
+    if (selectFraming.value <= 0) {
+      if (this.selectionPose) { this.selectionPose = undefined; this.easeTo({ ...this.freshPose(), yaw: this.yaw }) }
+      return
+    }
+    const index = this.options.worlds.findIndex(world => world.id === id)
+    if (index < 0) return
+    const width = this.hostWidth, height = this.hostHeight
+    const home = arrivalPose(this.options.worlds.map(bodyOf), width, height)
+    const distance = home.distance * this.overviewZoomScale * selectZoom.value
+    const places = orbitLayout(this.options.worlds.map(bodyOf), this.orbitClock, false, 'lobby-display')
+    this.selectionPose = selectedWorldPose(places, index, { yaw: this.yaw, pitch: selectPitch.value, distance }, selectYawMax.value,
+      { width, height, frame: this.framing })
+    // Tell the host where the scene will end in the view being eased to, so the card is placed
+    // once, before it shows, rather than moving when the ease lands.
+    this.reportSceneBottom(this.selectionPose, places)
+    this.easeTo(this.selectionPose)
+  }
+  /**
+   * The lowest edge any orbit reaches in a pose (its whole lap: orbit motion never moves it), sent
+   * to the host for the open card. From the chosen pose, never the live view, so a drag or a
+   * planet's motion does not move the card; again only when the screen or its frame changes.
+   */
+  private reportSceneBottom(pose: OverviewPose, places = orbitLayout(this.options.worlds.map(bodyOf), this.orbitClock, false, 'lobby-display')): void {
+    const width = this.hostWidth, height = this.hostHeight
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
+    const { sun } = overviewProjection(view, { width, height, frame: this.framing })
+    const [, below] = lobbyOrbitExtent(places, view, Math.min(width, height) / 2)
+    this.sceneBottom = sun.y + below * this.framing[2] * this.orbitCompression
+    this.sceneBottomKey = [width, height, ...this.framing, this.orbitCompression].map(v => v.toFixed(3)).join()
+    this.options.onSceneBottom?.(this.sceneBottom)
   }
   get pinnedWorld(): string | undefined { return this.pinned }
   pin(id: string): void {

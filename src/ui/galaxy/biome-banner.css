@@ -1,7 +1,8 @@
 /* The planet-card surface, rim, sheen, labels, icons and entry actions come from planet-tooltip.css. */
 .mira-shell .biome-pane.planet-card:not([hidden]) {
   z-index: 9;
-  inset: auto 0 max(14px, env(safe-area-inset-bottom)) 0;
+  /* --planet-card-lift (Shell, #747) centres the open card in the free band below the scene. */
+  inset: auto 0 calc(max(14px, env(safe-area-inset-bottom)) + var(--planet-card-lift, 0px)) 0;
   margin-inline: auto;
   width: min(1016px, calc(100% - 44px));
   max-height: min(70vh, calc(100% - 110px));

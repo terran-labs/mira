@@ -1,4 +1,5 @@
 import { CARD_CLOSE } from '../ui/cardClose'
+import { params } from '../../shared/params'
 import {
   getWordmarkStudy, setWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_DEPTH,
   WORDMARK_STUDY_PRESETS, type WordmarkStudyOptions,
@@ -15,6 +16,24 @@ export function clampLogoPanelPosition(point: Point, area: Size, panel: Size): P
     y: Math.max(0, Math.min(point.y, area.height - panel.height)),
   }
 }
+
+/** The selected-world framing controls (#747): registry parameters, so they persist and share like any other. */
+const FRAMING_CONTROLS = [
+  { id: 'lobby.select.pitch', label: 'View tilt (rad)' },
+  { id: 'lobby.select.zoom', label: 'Distance' },
+  { id: 'lobby.select.yawMax', label: 'Turn to clear (rad)' },
+  { id: 'lobby.logo.planeFadeTop', label: 'Name solid above (°)' },
+] as const
+/** Starting points for the owner's flat hand-framed Tropic view (#747, 16 December 2026). */
+const FRAMING_PRESETS: Record<string, Record<string, number>> = {
+  'Owner target': { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.14, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.35, 'lobby.logo.planeFadeTop': 4 },
+  Gentle: { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.22, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.25, 'lobby.logo.planeFadeTop': 6 },
+  Before: { 'lobby.select.framing': 0, 'lobby.logo.planeFadeTop': 19 },
+}
+
+/** True while every selected-world control holds its shipped default (Reset has nothing of these to restore). */
+const framingAtDefaults = () => ['lobby.select.framing', ...FRAMING_CONTROLS.map(c => c.id)]
+  .every(id => { const p = params.get(id); return !p || p.value === p.def.default })
 
 const MOVE_KEYS: Partial<Record<string, Point>> = {
   ArrowLeft: { x: -16, y: 0 },
@@ -57,6 +76,15 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
             <label class="mira-logo-study-option"><span>Face camera vertically</span><input type="checkbox" name="facing"></label>
             <label class="mira-logo-study-option"><span>Holographic dissolve</span><input type="checkbox" name="dissolve"></label>
             <button class="mira-logo-study-reset liquid-glass" type="button">Reset to standard</button>
+            <h3 class="mira-study-subhead">Selected world</h3>
+            <div class="mira-logo-study-presets" role="group" aria-label="Selected world framing">
+              ${Object.keys(FRAMING_PRESETS).map(name => `<button class="liquid-glass" type="button" data-framing="${name}" aria-pressed="false">${name}</button>`).join('')}
+            </div>
+            ${FRAMING_CONTROLS.map(c => `<div class="mira-logo-study-depth" data-param="${c.id}">
+              <label for="mira-study-${c.id}">${c.label}</label>
+              <output aria-hidden="true"></output>
+              <input id="mira-study-${c.id}" type="range">
+            </div>`).join('')}
           </div>
           <div class="mira-study-controls" role="tabpanel" id="mira-study-motion" aria-labelledby="mira-study-motion-tab" hidden></div>
         </div>
@@ -125,7 +153,7 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
       button.setAttribute('aria-pressed', String(!!selected && selected.depth === preset.depth
         && selected.verticalFacing === preset.verticalFacing && selected.dissolve === preset.dissolve))
     }
-    reset.disabled = selected === null
+    reset.disabled = selected === null && framingAtDefaults()
   }
 
   let launcherDragged = false
@@ -175,6 +203,9 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   }
   reset.addEventListener('click', () => {
     setWordmarkStudy(null)
+    // Standard framing too: every selected-world control back to its shipped default.
+    for (const id of ['lobby.select.framing', ...FRAMING_CONTROLS.map(c => c.id)]) { const p = params.get(id); if (p) params.set(id, p.def.default) }
+    syncFraming()
     presets[0].focus({ preventScroll: true })
   }, { signal })
   for (const button of presets) button.addEventListener('click', () => {
@@ -184,6 +215,33 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   distance.addEventListener('input', () => edit({ depth: distance.valueAsNumber }), { signal })
   facing.addEventListener('change', () => edit({ verticalFacing: facing.checked }), { signal })
   dissolve.addEventListener('change', () => edit({ dissolve: dissolve.checked }), { signal })
+
+  const framingButtons = [...area.querySelectorAll<HTMLButtonElement>('[data-framing]')].filter(button => button.dataset?.framing)
+  const framingRows = [...area.querySelectorAll<HTMLElement>('[data-param]')].filter(row => row.dataset?.param)
+  const syncFraming = () => {
+    for (const row of framingRows) {
+      const p = params.get(row.dataset.param!)
+      if (!p) continue
+      const input = row.querySelector('input')!, out = row.querySelector('output')!
+      input.min = String(p.def.min); input.max = String(p.def.max); input.step = String(p.def.step)
+      input.value = String(p.value); out.value = String(p.value)
+    }
+    for (const button of framingButtons) {
+      const preset = FRAMING_PRESETS[button.dataset.framing!]
+      button.setAttribute('aria-pressed', String(Object.entries(preset).every(([id, v]) => params.get(id)?.value === v)))
+    }
+    reset.disabled = getWordmarkStudy() === null && framingAtDefaults()
+  }
+  for (const row of framingRows) {
+    row.querySelector('input')!.addEventListener('input', event => {
+      params.set(row.dataset.param!, (event.target as HTMLInputElement).valueAsNumber); syncFraming()
+    }, { signal })
+  }
+  for (const button of framingButtons) button.addEventListener('click', () => {
+    for (const [id, v] of Object.entries(FRAMING_PRESETS[button.dataset.framing!])) params.set(id, v)
+    syncFraming()
+  }, { signal })
+  syncFraming()
 
   widget.addEventListener('keydown', event => event.stopPropagation(), { signal })
   for (const event of ['click', 'dblclick', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel']) {
