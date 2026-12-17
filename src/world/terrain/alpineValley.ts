@@ -7,8 +7,13 @@ import { KIND_ALPINE } from './settings'
 export const ALPINE_VALLEY_SEED = 373048
 export const ALPINE_VALLEY_START = { x: 186, z: 92.8 }
 
+export function alpineAscentActive(data: Pick<TerrainData, 'seed' | 'settings'>): boolean {
+  return data.seed === ALPINE_VALLEY_SEED && data.settings.kind === KIND_ALPINE && data.settings.alpineAscent === 1
+}
+
 export function alpineValleyActive(data: Pick<TerrainData, 'seed' | 'settings'>): boolean {
-  return data.seed === ALPINE_VALLEY_SEED && data.settings.kind === KIND_ALPINE && data.settings.alpineValleyPilot === 1
+  return alpineAscentActive(data)
+    || (data.seed === ALPINE_VALLEY_SEED && data.settings.kind === KIND_ALPINE && data.settings.alpineValleyPilot === 1)
 }
 
 /** Mostly open turf on the floor, breaking into shorter uphill mats and exposed scree. */
@@ -40,7 +45,7 @@ function segment(road: Road, from: number, to: number): RoadPoint[] {
  * The pilot follows the existing graded valley approach, foot road and granite switchbacks.
  * Keep the road meshes, heightfield and the nearby spring outlet exactly where they meet today.
  */
-export function alpineValleyRoute(data: TerrainData): RoadPoint[] {
+export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
   if (!alpineValleyActive(data)) return []
   const { x, z } = ALPINE_VALLEY_START
   const plains = data.roads.filter(road => road.kind === 'plain')
@@ -76,6 +81,44 @@ export function alpineValleyRoute(data: TerrainData): RoadPoint[] {
     ...segment(a, approach.first, join.end),
     ...segment(foot, join.i, footJoin),
     ...climb.points.slice(climbJoin + 1),
-    ...rim.points.slice(1),
-  ].filter((p, i, points) => i === 0 || distance(p, points[i - 1]) > 0.5)
+  ]
+}
+
+export function alpineValleyRoute(data: TerrainData): RoadPoint[] {
+  const approach = alpineValleyApproach(data)
+  if (!approach.length) return []
+  const rim = data.roads.find(road => road.kind === 'rim')
+  return [...approach, ...(rim?.points.slice(1) ?? [])]
+    .filter((p, i, points) => i === 0 || distance(p, points[i - 1]) > 0.5)
+}
+
+export function alpineAscentRoute(data: TerrainData, descending = false): readonly RoadPoint[] {
+  const route = data.alpineAscent?.route
+  if (!alpineAscentActive(data) || !route) return []
+  return descending ? [...route].reverse() : route
+}
+
+/** Metres along the driven route, starting at the crown for descent. Heading 0 faces -Z. */
+export function sampleAlpineAscentRoute(data: TerrainData, metres: number, descending = false) {
+  const ascent = data.alpineAscent
+  if (!alpineAscentActive(data) || !ascent || !Number.isFinite(metres)) return null
+  const { route, stations, length } = ascent
+  const travelled = Math.max(0, Math.min(metres, length))
+  const station = descending ? length - travelled : travelled
+  let low = 0, high = stations.length - 1
+  while (high - low > 1) {
+    const mid = (low + high) >>> 1
+    if (stations[mid] <= station) low = mid
+    else high = mid
+  }
+  const a = route[low], b = route[high]
+  const t = (station - stations[low]) / (stations[high] - stations[low])
+  const dx = b.x - a.x, dz = b.z - a.z
+  const x = a.x + dx * t, z = a.z + dz * t
+  const sign = descending ? 1 : -1
+  return {
+    x, z, y: new HeightSampler(data).heightAt(x, z),
+    heading: Math.atan2(sign * dx, sign * dz),
+    distance: travelled, length,
+  }
 }

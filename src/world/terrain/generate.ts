@@ -35,6 +35,7 @@ import type { CavernPlacement } from './caves/cavernShape'
 import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
+import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, hasMarsOceans, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -337,6 +338,8 @@ export interface TerrainData {
   architectures?: ArchitecturePlacement[]
   /** Seed-driven procedural sci-fi space bases & biosphere domes (#542). See architecture/spaceBaseLayout.ts. */
   spaceBases?: SpaceBasePlacement[]
+  /** Surveyed #762 driving corridor and physical approach lake on the opt-in Alpine seed. */
+  alpineAscent?: AlpineAscentRegion
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -1483,7 +1486,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */
