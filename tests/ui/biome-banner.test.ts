@@ -205,6 +205,51 @@ describe('biome banner directory', () => {
     expect(element.cloneNode).toHaveBeenCalledOnce()
   })
 
+  // Bug caught in review (#747): a fast switch cleared the moving reveal, then re-measured the
+  // detached copy of the outgoing card, which has no size, so it guessed another aspect and could
+  // pick another atlas or the still pattern mid-reveal. The copy keeps exactly what was showing.
+  it('keeps the outgoing card\'s own moving reveal when a switch interrupts it', () => {
+    const shown = new Map<string, string>([
+      ['--biome-hologram-mask', 'url(band-wide)'], ['--biome-hologram-light', 'url(light-wide)'], ['--biome-hologram-frames', '9'],
+      ['--biome-hologram-unit', '98px'], ['--biome-hologram-tile', '196px'],
+    ])
+    const element = {
+      ...paneSurface('biome-banner', 'is-hologram-revealing', 'is-hologram-animated'),
+      hidden: false, before: vi.fn(),
+      getBoundingClientRect: vi.fn(() => ({ width: 1016, height: 342 })),
+      cloneNode: vi.fn(),
+    }
+    for (const [name, value] of shown) element.style.setProperty(name, value)
+    const copy = {
+      ...paneSurface('biome-banner'), inert: false, animate: vi.fn(() => pendingAnimation()), remove: vi.fn(),
+      setAttribute: vi.fn(), removeAttribute: vi.fn(), querySelectorAll: () => [], querySelector: () => ({ scrollTop: 0 }),
+      // A detached copy measures nothing; it must never be asked.
+      getBoundingClientRect: vi.fn(() => ({ width: 0, height: 0 })),
+    }
+    element.cloneNode.mockImplementation(() => copy)
+    vi.stubGlobal('getComputedStyle', () => ({
+      opacity: '0.8',
+      getPropertyValue: (name: string) => ({ '--biome-hologram-front': '131px', '--biome-hologram-frame': '4' })[name] ?? '',
+    }))
+    const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
+      element, reducedMotion: { matches: false }, facts: { parentElement: { scrollTop: 0 } },
+      scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 },
+    })
+    banner['retirePane']()
+    expect(copy.style.getPropertyValue('--biome-hologram-mask')).toBe('url(band-wide)')
+    expect(copy.style.getPropertyValue('--biome-hologram-light')).toBe('url(light-wide)')
+    expect(copy.style.getPropertyValue('--biome-hologram-frames')).toBe('9')
+    expect(copy.style.getPropertyValue('--biome-hologram-unit')).toBe('98px')
+    expect(copy.style.getPropertyValue('--biome-hologram-tile')).toBe('196px')
+    expect(copy.style.getPropertyValue('--biome-hologram-frame')).toBe('4')
+    expect(copy.style.getPropertyValue('--biome-hologram-front')).toBe('131px')
+    expect(copy.classList.contains('is-hologram-animated')).toBe(true)
+    expect(copy.getBoundingClientRect).not.toHaveBeenCalled()
+    // The visible card itself is cleared for its successor.
+    expect(element.classList.contains('is-hologram-revealing')).toBe(false)
+    expect(element.style.getPropertyValue('--biome-hologram-mask')).toBe('')
+  })
+
   it('preserves server recommendation order while a newly full room moves behind joinable rows', () => {
     const reached = [row(3), row(8), row(9, { players: 0, active: 0, held: 1 })]
     const next = [row(3, { players: 11, held: 1, availableSeats: 0 }), row(9, { players: 0, active: 0 }), row(2)]

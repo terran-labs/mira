@@ -22,12 +22,11 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { HOLOGRAM_REVEAL_GLSL, hologramFront } from '../brand/hologramReveal'
 import {
   deepenWordmark, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
   surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkDissolveFront, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
   wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH,
-  MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP,
+  MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_TOP,
   MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
 } from '../brand/wordmarkScene'
 import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
@@ -1689,7 +1688,6 @@ float lobbyMarkPlaneHeight(float height, float markY, float front) {
 vec3 toScreen(vec3 p) { vec3 d = p - uEye; float z = dot(d, uForward); return vec3(dot(d, uRight), dot(d, uUp), z) / vec3(max(z, 0.0001) * uTan, max(z, 0.0001) * uTan, 1.0); }
 // The wordmark standing in space, when lobby.wordmark places it there (src/ui/brand/wordmarkScene.ts).
 ${WORDMARK_SCENE_GLSL}
-${HOLOGRAM_REVEAL_GLSL}
 // The glow round the world under the pointer (hoverGlow.ts).
 ${GLOW_GLSL}
 uniform float uPulse[${MAX}];      // the lobby at rest: each world's breath of its own glow (idlePulse.ts)
@@ -2066,24 +2064,47 @@ void main() {
         abovePlane = lobbyMarkPlaneHeight(dot(at - uEye, planeN) / planeDen, markAt.y, uMarkPlaneFront);
       }
       if (${import.meta.env.DEV ? 'uMarkStudyPlane < 1.0 || ' : ''}abovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) {
+      // The original, time-driven hologram (bbc8e56), restored for #747: drifting two-octave grain, a
+      // rolling scan, a wide ragged arrival frontier and sparks. The banner plays the same motion
+      // (hologramReveal.ts originalWipeSample).
       float wipeActive = 0.0, holoScan = 0.0, holoZone = 0.0, wipeMask = 1.0, wipeSeam = 0.0, holoSparks = 0.0;
+      bool needHolo = wipeW < 0.999 || (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)});
+      float holoN2 = 0.0, holoNoise = 0.5;
+      if (needHolo) {
+        float holoN1 = noise(vec3(markAt.xy * vec2(11.0, 15.0), uTime * 0.55));
+        holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
+        float holoGrain = holoN1 * 0.62 + holoN2 * 0.38;
+        holoScan = 0.5 + 0.5 * sin(markAt.y * 140.0 - uTime * 11.0);
+        holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
+      }
       if (wipeW < 0.999) {
         // Arrival dissolve when returning from a world (backFromWorld reveal.mark: 0 -> 1).
-        float front = mix(${hologramFront(0, 0, 1).toFixed(3)}, ${hologramFront(1, 0, 1).toFixed(3)}, wipeW);
-        vec4 pattern = hologramReveal(markUv.x, markUv.y - front, holoScan);
-        wipeMask = pattern.x; holoZone = pattern.y; wipeSeam = pattern.z; holoSparks = pattern.w;
-        wipeActive = 1.0;
+        float wipeV = clamp(markUv.y, 0.0, 1.0);
+        wipeActive = sin(wipeW * 3.14159265);
+        float wipeFront = mix(-0.30, 1.30, 1.0 - wipeW);
+        float wipeDist = (wipeV + (holoNoise - 0.5) * 0.44 * wipeActive) - wipeFront;
+        float wipeFade = hermite(wipeW, 0.0, 1.0 / 0.06);
+        holoZone = invHermite(abs(wipeDist), 0.28, 1.0 / 0.28) * wipeActive;
+        wipeMask = hermite(wipeDist, -0.15, 1.0 / 0.28) * mix(1.0, 0.58 + 0.42 * holoScan, holoZone) * wipeFade;
+        float wSeamT = wipeDist / 0.06, wSparkT = (wipeDist + 0.06) / 0.11;
+        wipeSeam = exp(-(wSeamT * wSeamT)) * wipeActive * wipeFade;
+        holoSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(wSparkT * wSparkT)) * wipeActive * wipeFade;
       }
       if (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}) {
-        float planeScan;
-        vec4 pattern = hologramReveal(markUv.x, abovePlane, planeScan);
-        float planeWeight = ${import.meta.env.DEV ? 'uMarkStudyPlane' : '1.0'};
-        wipeMask *= mix(1.0, pattern.x, planeWeight);
-        if (pattern.z * planeWeight > wipeSeam) holoScan = planeScan;
-        wipeActive = max(wipeActive, planeWeight);
-        holoZone = max(holoZone, pattern.y * planeWeight);
-        wipeSeam = max(wipeSeam, pattern.z * planeWeight);
-        holoSparks = max(holoSparks, pattern.w * planeWeight);
+        // Reuse the original holographic grain and scan as the projected gap closes.
+        float noiseRamp = invHermite(abovePlane, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}, 1.0 / 0.03);
+        float pDist = abovePlane + (holoNoise - 0.5) * ${MARK_PLANE_DISSOLVE_NOISE.toFixed(3)} * noiseRamp;
+        float pZone = invHermite(abs(abovePlane + 0.025), 0.06, 1.0 / 0.05) * noiseRamp;
+        float pMask = hermite(pDist, ${MARK_PLANE_DISSOLVE_BOT.toFixed(3)}, ${(1 / (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_BOT - 0.005)).toFixed(4)}) * mix(1.0, 0.58 + 0.42 * holoScan, pZone);
+        float pSeamT = (abovePlane + 0.012) / 0.022;
+        float pSparkT = (abovePlane + 0.042) / 0.038;
+        float pSeam = exp(-(pSeamT * pSeamT)) * noiseRamp;
+        float pSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(pSparkT * pSparkT)) * noiseRamp;
+        wipeMask *= ${import.meta.env.DEV ? 'mix(1.0, pMask, uMarkStudyPlane)' : 'pMask'};
+        wipeActive = max(wipeActive, noiseRamp${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
+        holoZone = max(holoZone, pZone${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
+        wipeSeam = max(wipeSeam, pSeam${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
+        holoSparks = max(holoSparks, pSparks${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
       }
 #ifdef MARK_ONLY
       float d = earlyD, cover = earlyCoverBase * wipeMask * resolved * clear;
@@ -2175,7 +2196,7 @@ void main() {
         if (wipeActive > 0.001) {
           vec3 holoCyan = mix(vec3(0.56, 0.90, 1.0), vec3(1.0, 0.94, 0.80), 0.28);
           mark = mix(mark, holoCyan * (0.85 + 0.45 * holoScan), clamp(holoZone * 0.55 + wipeSeam * 0.5, 0.0, 0.85));
-          mark += HOLOGRAM_CYAN * dot(vec2(wipeSeam, holoSparks), HOLOGRAM_GAIN);
+          mark += vec3(0.76, 0.96, 1.0) * (wipeSeam * 2.1 + holoSparks * 2.8);
         }
         // The opening: the shafts' front lights the letters as it sweeps across them.
         // Each letter kindles as the front reaches it, then settles back to its resting glow.
@@ -4228,7 +4249,12 @@ export class Galaxy {
   }
   private studyMarkPlacement(p: Placement, rig: ReturnType<typeof poseView>, live: ReturnType<typeof poseView>, lift: number, system: number, correction: number): Placement {
     const { depth, facing } = this.markStudyBlend
-    const distant = deepenWordmark(p, rig.eye, depth)
+    // Deepen about a stable reference: the resting view's tilt and reach at the mark's own heading,
+    // not the live camera, so a tilt or drag never pulls the distant mark along (#747). The heading
+    // is the mark's, so it keeps its place above the Sun as the view turns, as at depth 1.
+    const resting = this.freshPose(), heading = this.markRig.pose?.yaw ?? this.yaw
+    const anchorView = poseView({ yaw: heading, pitch: resting.pitch, reach: resting.distance, target: [0, 0, 0] }, VIEW_TAN)
+    const distant = deepenWordmark(p, anchorView.eye, depth)
     const rest = this.restMarkCache?.view
     if (!rest || facing === 0 || lift >= 1) return distant
     // Keep the corrected shape at the resting view. Follow the change in the live camera's

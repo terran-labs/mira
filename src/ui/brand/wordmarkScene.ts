@@ -154,7 +154,7 @@ export const MARK_PLANE_FEATHER = 0.015
  *     MARK_PLANE_DISSOLVE_CLEAR, staying locked 1:1 to the plane as the camera pitches vertically.
  */
 export { HOLOGRAM_TOP as MARK_PLANE_DISSOLVE_TOP, HOLOGRAM_BOTTOM as MARK_PLANE_DISSOLVE_BOT,
-  HOLOGRAM_CLEAR as MARK_PLANE_DISSOLVE_CLEAR } from './hologramReveal'
+  HOLOGRAM_CLEAR as MARK_PLANE_DISSOLVE_CLEAR, HOLOGRAM_GRAIN_DEPTH as MARK_PLANE_DISSOLVE_NOISE } from './hologramReveal'
 /** The raised lobby mark begins dissolving before it reaches the projected orbit plane. */
 export const LOBBY_MARK_PLANE_APPROACH = 0.35
 export const LOBBY_MARK_LIMB_FEATHER = 1.6
@@ -375,7 +375,12 @@ export function planeSide(view: View): number {
   return x * x * (3 - 2 * x) * 2 - 1
 }
 
-/** Perspective dilation about the rig eye keeps every point on its reference ray. */
+/**
+ * Distance (#747): the mark moves away along the ray from a reference eye through its centre, in
+ * world space, and keeps its physical size, so it really is farther: smaller on screen by about the
+ * depth, behind what now stands in front of it, and still on its anchor as seen from that eye. Its
+ * cylinder grows about the same eye so the letters keep their shape. Depth 1 is the mark unchanged.
+ */
 export function deepenWordmark(p: Placement, eye: Vec3, depth: number): Placement {
   if (depth === 1) return p
   const translate = scale(eye, 1 - depth)
@@ -384,12 +389,11 @@ export function deepenWordmark(p: Placement, eye: Vec3, depth: number): Placemen
   const shape = s.kind === 0 ? s : {
     ...s,
     radius: s.radius * depth,
-    size: s.size * depth,
     offset: translate[1] + s.offset * depth,
     axisX: translate[0] + s.axisX * depth,
     axisZ: translate[2] + s.axisZ * depth,
   }
-  return { ...p, centre, shape, right: scale(p.right, depth), up: scale(p.up, depth), sunDistance: len3(centre) }
+  return { ...p, centre, shape, sunDistance: len3(centre) }
 }
 
 /** Elevation of the camera relative to the mark's horizontal forward normal. */
