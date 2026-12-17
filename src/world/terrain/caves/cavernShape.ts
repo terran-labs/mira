@@ -151,6 +151,8 @@ export interface CavernPlacement {
   seed: number
   /** Surveyed Alpine 373048 cliff spring outlet (#572); exclusively set on that surveyed pilot. */
   outletPilot?: true
+  /** The real-hole trial (realHoles.ts): not carved; owns its cells of the terrain. */
+  realHole?: true
   /** Semantic role of this carved placement (`'cavern'` when omitted, #705). */
   kind?: CavernKind
   /** Seed-selected geological mouth and gallery cross-section profile (`'arch'` when omitted, #705). */
