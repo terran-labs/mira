@@ -11,7 +11,9 @@
  * 5. Single-frame audio snaps when transitioning between ground and air.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { GameAudio } from '../../src/audio'
 import { Engine, motionMix, motorLevel, voiceProfile, type MotionAudio } from '../../src/audio/Engine'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { OmegaVoice, omegaMix } from '../../src/audio/omegaVoice'
 import { engineIdle, engineRange, engineVolume, omegaAirWhine, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from '../../src/audio/params'
 
@@ -107,6 +109,75 @@ function fakeEngineContext() {
 }
 
 describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
+  it('reads Cyber pedal load with fuelled thrusters, and wheel spool only in wheel attitude mode', () => {
+    const audio = Object.create(GameAudio.prototype) as GameAudio
+    const cyber = {
+      kind: 'cyber', wheelsGrounded: 0, wingsOpen: false, hasThrusters: true, thrusterFuel: 1,
+      body: { linvel: () => ({ x: 55, y: 0, z: 0 }) }, object: { position: { x: 0, y: 10, z: 0 } },
+      input: { y: 0, brakes: false }, airAttitude: { spool: 0 }, unloadedWheelSpeed: 25,
+      zorb: { followsRemotePose: false },
+    }
+    const sample = { speed: 0, throttle: 0, airborne: false }
+    const read = () => audio['readVehicle'](cyber as unknown as Vehicle, sample)
+    const coast = voiceProfile(read()).pitch
+    cyber.input.y = 1
+    expect(read().airSpool).toBeUndefined()
+    expect(voiceProfile(read()).pitch).toBeGreaterThan(coast)
+    cyber.input.brakes = true
+    expect(read().throttle).toBe(1)
+    expect(voiceProfile(read()).pitch).toBe(coast)
+    cyber.input.brakes = false
+
+    cyber.thrusterFuel = 0
+    expect(voiceProfile(read()).pitch).toBe(coast)
+    cyber.airAttitude.spool = 1
+    expect(read().wheelSpeed).toBe(cyber.unloadedWheelSpeed)
+    expect(voiceProfile(read()).pitch).toBeGreaterThan(coast)
+    cyber.hasThrusters = false
+    cyber.thrusterFuel = 1
+    expect(read().airSpool).toBe(cyber.airAttitude.spool)
+    cyber.input.brakes = true
+    expect(read().airSpool).toBe(0)
+    expect(voiceProfile(read()).pitch).toBe(coast)
+
+    cyber.zorb.followsRemotePose = true
+    cyber.input.brakes = false
+    expect(read().airSpool).toBeUndefined()
+    expect(read().wheelSpeed).toBe(0)
+    expect(voiceProfile(read()).pitch).toBeGreaterThan(coast)
+    cyber.input.brakes = true
+    expect(voiceProfile(read()).pitch).toBe(coast)
+  })
+
+  it.each(['buggy-classic', 'buggy-syn3h', 'cyber'])('%s follows airborne gyro spool and wheel speed through pedal release', kind => {
+    const held: MotionAudio = { kind, speed: 18, throttle: 1, airborne: true, airSpool: 0, wheelSpeed: 44 }
+    const coast = { ...held, throttle: 0, wheelSpeed: 0 }
+    expect(voiceProfile(held)).toEqual(voiceProfile(coast))
+    expect(motionMix(held)).toEqual(motionMix(coast))
+
+    const spooled = { ...held, airSpool: 1 }
+    expect(voiceProfile(spooled).pitch).toBeGreaterThan(voiceProfile(held).pitch)
+    expect(voiceProfile(spooled).pitch).toBeGreaterThan(voiceProfile({ ...spooled, wheelSpeed: 0 }).pitch)
+    expect(motionMix(spooled).engine).toBeGreaterThan(motionMix(held).engine)
+    expect(voiceProfile({ ...spooled, throttle: -1, wheelSpeed: -44 })).toEqual(voiceProfile(spooled))
+
+    const releasing = { ...spooled, throttle: 0, airSpool: 0.5 }
+    expect(voiceProfile(releasing).pitch).toBeGreaterThan(voiceProfile(coast).pitch)
+    expect(voiceProfile(releasing).pitch).toBeLessThan(voiceProfile(spooled).pitch)
+    expect(motionMix(releasing).engine).toBeGreaterThan(motionMix(coast).engine)
+
+    const fast = { ...spooled, speed: 65 }
+    const lagging = { ...fast, wheelSpeed: 22 }
+    const fastCoast = { ...fast, throttle: 0, airSpool: 0 }
+    expect(voiceProfile(lagging).pitch).toBeGreaterThan(voiceProfile(fastCoast).pitch)
+    expect(voiceProfile(fast).pitch).toBeGreaterThan(voiceProfile(lagging).pitch)
+
+    const landed = { ...spooled, airborne: false }
+    const loaded = { ...landed, airSpool: undefined, wheelSpeed: undefined }
+    expect(voiceProfile(landed)).toEqual(voiceProfile(loaded))
+    expect(motionMix(landed)).toEqual(motionMix(loaded))
+  })
+
   it('keeps airborne fundamentals and tone cutoffs warm and attenuates airborne wheeled motor gain <= 0.65x grounded', () => {
     const wheeledKinds = ['buggy-syn3h', 'buggy-classic', 'cyber'] as const
     for (const kind of wheeledKinds) {

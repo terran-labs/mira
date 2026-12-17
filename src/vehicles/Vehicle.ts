@@ -305,6 +305,8 @@ export abstract class Vehicle implements System {
    * release and press again the way a driver must, and tests read its pitch output.
    */
   get airAttitude(): AirGyroState | null { return null }
+  /** Unloaded motor or wheel rim speed (m/s) for the airborne engine voice. */
+  get unloadedWheelSpeed(): number { return 0 }
   /** True while wings (or a flight mode) are deployed. For audio and effects. */
   wingsOpen = false
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
