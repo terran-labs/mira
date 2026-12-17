@@ -9,8 +9,8 @@ import { muted as mutedSetting } from '../audio/params'
 
 /** Sound on: a speaker with two waves (#739). */
 export const SPEAKER_ICON = 'M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4Z M15.4 9.3C16.2 10 16.7 11 16.7 12S16.2 14 15.4 14.7 M17.9 6.9C19.4 8.2 20.3 10 20.3 12S19.4 15.8 17.9 17.1'
-/** Sound off: the same speaker with a cross where the waves were (#739). */
-export const SPEAKER_MUTED_ICON = 'M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4Z M15.6 9.6L20.4 14.4 M20.4 9.6L15.6 14.4'
+/** Sound off: a slashed circle over a speaker, with breaks in the speaker outline at the slash (#739). */
+export const SPEAKER_MUTED_ICON = 'M12 1.5A10.5 10.5 0 1 1 12 22.5A10.5 10.5 0 1 1 12 1.5Z M4.58 4.58L19.42 19.42 M7.1 9.5H6V14.5H9L14 18V16.7 M14 11.3V6L11 8.1'
 /** The mute button's icon, accessible name and pressed state for a mute setting (#739). */
 export function muteButtonState(isMuted: boolean): { icon: string; label: string; pressed: 'true' | 'false' } {
   return isMuted ? { icon: SPEAKER_MUTED_ICON, label: 'Unmute sound', pressed: 'true' } : { icon: SPEAKER_ICON, label: 'Mute sound', pressed: 'false' }
