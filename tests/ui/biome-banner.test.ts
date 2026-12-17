@@ -137,7 +137,8 @@ describe('biome banner directory', () => {
   // pick another atlas or the still pattern mid-reveal. The copy keeps exactly what was showing.
   it('keeps the outgoing card\'s own moving reveal when a switch interrupts it', () => {
     const shown = new Map<string, string>([
-      ['--biome-hologram-mask', 'url(atlas-wide)'], ['--biome-hologram-light', 'url(seam-wide)'], ['--biome-hologram-frames', '9'],
+      ['--biome-hologram-mask', 'url(band-wide)'], ['--biome-hologram-light', 'url(light-wide)'], ['--biome-hologram-frames', '9'],
+      ['--biome-hologram-unit', '98px'], ['--biome-hologram-tile', '196px'],
     ])
     const element = {
       ...paneSurface('biome-banner', 'is-hologram-revealing', 'is-hologram-animated'),
@@ -155,18 +156,20 @@ describe('biome banner directory', () => {
     element.cloneNode.mockImplementation(() => copy)
     vi.stubGlobal('getComputedStyle', () => ({
       opacity: '0.8',
-      getPropertyValue: (name: string) => ({ '--biome-hologram-position': '62%', '--biome-hologram-frame': '4' })[name] ?? '',
+      getPropertyValue: (name: string) => ({ '--biome-hologram-front': '131px', '--biome-hologram-frame': '4' })[name] ?? '',
     }))
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
       element, reducedMotion: { matches: false }, facts: { parentElement: { scrollTop: 0 } },
       scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 },
     })
     banner['retirePane']()
-    expect(copy.style.getPropertyValue('--biome-hologram-mask')).toBe('url(atlas-wide)')
-    expect(copy.style.getPropertyValue('--biome-hologram-light')).toBe('url(seam-wide)')
+    expect(copy.style.getPropertyValue('--biome-hologram-mask')).toBe('url(band-wide)')
+    expect(copy.style.getPropertyValue('--biome-hologram-light')).toBe('url(light-wide)')
     expect(copy.style.getPropertyValue('--biome-hologram-frames')).toBe('9')
+    expect(copy.style.getPropertyValue('--biome-hologram-unit')).toBe('98px')
+    expect(copy.style.getPropertyValue('--biome-hologram-tile')).toBe('196px')
     expect(copy.style.getPropertyValue('--biome-hologram-frame')).toBe('4')
-    expect(copy.style.getPropertyValue('--biome-hologram-position')).toBe('62%')
+    expect(copy.style.getPropertyValue('--biome-hologram-front')).toBe('131px')
     expect(copy.classList.contains('is-hologram-animated')).toBe(true)
     expect(copy.getBoundingClientRect).not.toHaveBeenCalled()
     // The visible card itself is cleared for its successor.

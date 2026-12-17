@@ -111,97 +111,163 @@ export function valueNoise(x: number, y: number, z: number): number {
 }
 
 /**
- * The original arrival wipe at one point of a surface, in the logo's own units (height 1): `x` and
- * `v` the point (v up), `seconds` the hologram clock, `wipe` 0 hidden to 1 shown. Mask and glow as
- * the shader computes them; the glow adds the scan-lit zone the shader tints toward cyan.
+ * The original arrival wipe at one point of the logo, in its own units (height 1): `x` and `v` the
+ * point (v up), `seconds` the hologram clock, `wipe` 0 hidden to 1 shown, its frontier from 1.30 to -0.30.
  */
-export function originalWipeSample(x: number, v: number, seconds: number, wipe: number): { mask: number; glow: number } {
+export function originalWipeSample(x: number, v: number, seconds: number, wipe: number): ReturnType<typeof originalBandSample> {
+  const o = ORIGINAL_HOLOGRAM.front
+  return originalBandSample(x, v, Math.max(0, Math.min(1, v)) - (o.from + (o.to - o.from) * clamp(wipe)), seconds, wipe)
+}
+
+/** smootherstep: the logo's arrival ease (opening.ts `smoother`, returningMark over 0.8 s). */
+export const smootherstep = (t: number) => { const c = clamp(t); return c * c * c * (c * (c * 6 - 15) + 10) }
+/** The logo's arrival wipe lasts RETURN_FADE_SECONDS (opening.ts); the card plays the same clock. */
+export const BANNER_HOLOGRAM_MS = 800
+
+/**
+ * The card's moving hologram (#747), matched to the logo rather than to the card: one band of the
+ * original wipe, a logo height tall and two logo heights wide, centred on the frontier. Grain, scan,
+ * seam and sparks keep the logo's size on screen because the band is drawn at the logo's height in
+ * CSS pixels (`unit`); it tiles across the card, the noise wrapping at the tile so the seams never show.
+ * One frame per 60 Hz display frame of the 0.8 s reveal, each with its own clock, ease and frontier.
+ * Above the band the card is shown, below it hidden (biome-banner.css composites the three).
+ */
+const SLICE_MS = 6
+export const BANNER_BAND = { frames: 48, pixelsPerUnit: 96, tileUnits: 2, clockStart: 7.3 } as const
+export interface BannerHologramBand { mask: string; light: string; frames: number; tileUnits: number; ratio: number }
+/** Where the frontier sits on a card `height` px tall with the logo `unit` px tall, `wipe` 0 to 1, px from its top. */
+export function bannerBandFront(wipe: number, height: number, unit: number): number {
+  const { from, to } = ORIGINAL_HOLOGRAM.front
+  // The logo's front runs from 0.30 above its top to 0.30 below its bottom; the card's does the same.
+  return -(from - 1) * unit + clamp(wipe) * (height + (from - 1 - to) * unit)
+}
+/** Frame k of the reveal: its share of the 0.8 s clock, eased progress and the frontier at its centre. */
+export function bannerBandFrame(k: number, frames: number = BANNER_BAND.frames): { tau: number; wipe: number } {
+  const tau = (k + 0.5) / frames
+  return { tau, wipe: smootherstep(tau) }
+}
+
+/** The shader's value noise with its lattice wrapped every `period` cells in x, so a tile repeats seamlessly. */
+function tiledNoise(x: number, y: number, z: number, period: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z)
+  let fx = x - ix, fy = y - iy, fz = z - iz
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz)
+  const x0 = ((ix % period) + period) % period, x1 = (x0 + 1) % period
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+  const z0 = (cx: number, cy: number) => lerp(cornerHash(cx, cy, iz), cornerHash(cx, cy, iz + 1), fz)
+  return lerp(lerp(z0(x0, iy), z0(x1, iy), fx), lerp(z0(x0, iy + 1), z0(x1, iy + 1), fx), fy)
+}
+
+/**
+ * One point of the logo's arrival wipe, Galaxy.ts line for line: `x` and `v` the point in logo
+ * heights (v up), `ahead` its height above the frontier, `seconds` the hologram clock, `wipe` 0 to 1.
+ * Returns the mask and the light the shader puts on the letters there, as one straight-alpha colour
+ * that a normal blend lays over the card: the zone's cyan tint (a mix) plus seam and sparks (added).
+ */
+export function originalBandSample(x: number, v: number, ahead: number, seconds: number, wipe: number, period = 0):
+  { mask: number; light: [number, number, number, number] } {
   const o = ORIGINAL_HOLOGRAM
-  const n1 = valueNoise(x * o.grain[0][0], v * o.grain[0][1], seconds * o.grain[0][2] + o.grain[0][3])
-  const n2 = valueNoise(x * o.grain[1][0], v * o.grain[1][1], seconds * o.grain[1][2] + o.grain[1][3])
+  const noise3 = period ? (a: number, b: number, c: number, cells: number) => tiledNoise(a, b, c, cells) : (a: number, b: number, c: number) => valueNoise(a, b, c)
+  const n1 = noise3(x * o.grain[0][0], v * o.grain[0][1], seconds * o.grain[0][2] + o.grain[0][3], period * o.grain[0][0])
+  const n2 = noise3(x * o.grain[1][0], v * o.grain[1][1], seconds * o.grain[1][2] + o.grain[1][3], period * o.grain[1][0])
   const grain = n1 * o.grainMix + n2 * (1 - o.grainMix)
   const scan = 0.5 + 0.5 * Math.sin(v * o.scan.lines - seconds * o.scan.speed)
   const noise = grain + (grain * (0.66 + 0.34 * scan) - grain) * 0.55
-  const active = Math.sin(wipe * Math.PI)
-  const front = o.front.from + (o.front.to - o.front.from) * wipe
-  const distance = (Math.max(0, Math.min(1, v)) + (noise - 0.5) * o.push * active) - front
+  const active = Math.sin(clamp(wipe) * Math.PI)
+  const distance = ahead + (noise - 0.5) * o.push * active
   const fade = smooth(0, o.fade, wipe)
   const zone = (1 - smooth(0, o.zone, Math.abs(distance))) * active
-  const mask = smooth(o.floor, o.floor + o.zone, distance) * (1 + (0.58 + 0.42 * scan - 1) * zone) * fade
+  const mask = clamp(smooth(o.floor, o.floor + o.zone, distance) * (1 + (0.58 + 0.42 * scan - 1) * zone) * fade)
   const seam = line(distance / o.seam) * active * fade
   const sparks = smooth(0.64, 0.90, n2) * line((distance + o.spark.offset) / o.spark.width) * active * fade
-  return { mask, glow: 1 - Math.exp(-(seam * 2.1 + sparks * 2.8 + zone * 0.55 * scan * 0.6)) }
+  if (active <= 0.001) return { mask, light: [0, 0, 0, 0] }
+  // mark = mix(mark, holoCyan * (0.85 + 0.45 * scan), tint); mark += SPARK_CYAN * (seam * 2.1 + sparks * 2.8)
+  const tint = Math.min(0.85, Math.max(0, zone * 0.55 + seam * 0.5)), bright = 0.85 + 0.45 * scan, add = seam * 2.1 + sparks * 2.8
+  const lit = HOLO_CYAN.map((c, i) => Math.min(1, c * bright) * tint + CYAN[i] * add)
+  // Straight alpha over the card: exact while the light stays under the tint's alpha, else the alpha
+  // rises just enough to carry it (the card darkens by its own, already dark, colour times the rise).
+  const alpha = Math.min(1, Math.max(tint, ...lit))
+  return { mask, light: alpha > 0 ? [Math.min(1, lit[0] / alpha), Math.min(1, lit[1] / alpha), Math.min(1, lit[2] / alpha), alpha] : [0, 0, 0, 0] }
 }
+const HOLO_CYAN = [0.56 + (1 - 0.56) * 0.28, 0.90 + (0.94 - 0.90) * 0.28, 1 + (0.80 - 1) * 0.28] as const
 
-/** The banner's original-hologram frames: one atlas row of `frames` panes, each three pane heights tall. */
-export interface BannerHologramAtlas { mask: string; seam: string; frames: number }
-export const BANNER_ATLAS = { frames: 14, width: 160, paneHeight: 64, clockStart: 7.3 } as const
-/** Mask position (CSS %, from the top) that puts the original wipe's frontier at `wipe` on the pane. */
-export function originalMaskPosition(wipe: number): number {
-  const o = ORIGINAL_HOLOGRAM.front
-  return ((o.from + (o.to - o.from) * clamp(wipe)) + 0.5) * 50
-}
-/** The reveal's ease, cubic-bezier(1/3, 0, 2/3, 1), is exactly smoothstep. */
-export const revealEase = (t: number) => { const c = clamp(t); return c * c * (3 - 2 * c) }
+/** Card height over logo height, the one shape a band depends on (how fast the frontier crosses the grain). */
+const ratioKey = (ratio: number) => Math.max(2, Math.min(8, Math.round(Number.isFinite(ratio) ? ratio : 4)))
+const bands = new Map<number, BannerHologramBand | 'pending'>()
 
-const atlases = new Map<number, BannerHologramAtlas | 'pending'>()
-const aspectKey = (aspect: number) => Math.max(0.5, Math.min(4, Math.round(aspect * 2) / 2))
-
-/**
- * The atlas for a pane of this width:height: its own once generated, else the nearest ready one (a
- * rotated phone or a resized window keeps its motion, the grain a little wider or narrower until its
- * own frames are ready). Undefined only while none is ready.
- */
-export function bannerHologramAtlas(aspect: number): BannerHologramAtlas | undefined {
-  const key = aspectKey(aspect)
-  let best: BannerHologramAtlas | undefined, gap = Infinity
-  for (const [k, atlas] of atlases) {
-    if (atlas === 'pending') continue
-    if (Math.abs(k - key) < gap) { gap = Math.abs(k - key); best = atlas }
+/** The band for a card this many logo heights tall: its own once generated, else the nearest ready one. */
+export function bannerHologramBand(ratio: number): BannerHologramBand | undefined {
+  const key = ratioKey(ratio)
+  let best: BannerHologramBand | undefined, gap = Infinity
+  for (const [k, band] of bands) {
+    if (band === 'pending') continue
+    if (Math.abs(k - key) < gap) { gap = Math.abs(k - key); best = band }
   }
   return best
 }
 
+/** Bands composite with mask-composite; without it the card keeps the still reveal. */
+export function bannerBandSupported(): boolean {
+  return typeof CSS !== 'undefined' && typeof document !== 'undefined' && !!CSS.registerProperty &&
+    CSS.supports('mask-composite', 'intersect') && CSS.supports('mask-image', 'linear-gradient(white, transparent)')
+}
+
 /**
- * Generate the atlas for this aspect in idle time, a frame per idle slice, so opening a card never
- * waits on it (the static reveal stands in until it is ready). Each frame k is the original wipe at
- * the moment the reveal shows it: clock (k + 1/2) / frames of BANNER_REVEAL_MS, frontier at that
- * moment's eased position, grain pinned to the pane rather than to the moving mask.
+ * Generate the band for this card shape at idle, rows at a time within each idle slice, so opening a
+ * card never waits on it (the still reveal stands in until it is ready). Encoded off the main thread
+ * (toBlob) and decoded before first use; the canvases are released once encoded.
  */
-export function prepareBannerHologram(aspect: number, schedule: (work: () => void) => void = idle): void {
-  const key = aspectKey(aspect)
-  if (atlases.has(key) || typeof document === 'undefined') return
-  if (typeof CSS === 'undefined' || !CSS.supports('mask-image', 'linear-gradient(white, transparent)') || !CSS.registerProperty) return
-  const { frames, width, paneHeight, clockStart } = BANNER_ATLAS
-  const height = paneHeight * 3
+export function prepareBannerHologram(ratio: number, schedule: (work: (deadline?: IdleDeadline) => void) => void = idle): void {
+  const key = ratioKey(ratio)
+  if (bands.has(key) || !bannerBandSupported()) return
+  const { frames, pixelsPerUnit: p, tileUnits, clockStart } = BANNER_BAND
+  const width = p * tileUnits
   const matte = document.createElement('canvas'), light = document.createElement('canvas')
-  matte.width = light.width = width * frames; matte.height = light.height = height
+  matte.width = light.width = width; matte.height = light.height = p * frames
   const mc = matte.getContext('2d'), lc = light.getContext('2d')
   if (!mc || !lc) return
-  atlases.set(key, 'pending')
-  let k = 0
-  const step = () => {
-    const tau = (k + 0.5) / frames, wipe = revealEase(tau), seconds = clockStart + tau * BANNER_REVEAL_MS / 1000
-    const front = ORIGINAL_HOLOGRAM.front.from + (ORIGINAL_HOLOGRAM.front.to - ORIGINAL_HOLOGRAM.front.from) * wipe
-    const m = mc.createImageData(width, height), l = lc.createImageData(width, height)
-    for (let y = 0; y < height; y++) {
-      // Mask row y sits at pane height v once the mask is positioned for this frame's frontier.
-      const distance = 1.5 - 3 * (y + 0.5) / height, v = distance + front
+  bands.set(key, 'pending')
+  const m = mc.createImageData(width, p), l = lc.createImageData(width, p)
+  let k = 0, row = 0
+  // At most SLICE_MS of rows per idle slice, so a tap that arrives meanwhile waits no longer than that.
+  const step = (deadline?: IdleDeadline) => {
+    const until = performance.now() + SLICE_MS
+    do {
+      const { tau, wipe } = bannerBandFrame(k, frames), seconds = clockStart + tau * BANNER_HOLOGRAM_MS / 1000
+      // Pane coordinates in logo heights, v up from the card's top; the frontier at this frame's place
+      // on a card `key` logo heights tall.
+      const front = bannerBandFront(wipe, key, 1)
+      const ahead = 0.5 - (row + 0.5) / p, v = -(front - ahead)
       for (let x = 0; x < width; x++) {
-        const { mask, glow } = originalWipeSample((x + 0.5) / width * key, v, seconds, wipe)
-        const i = (y * width + x) * 4
-        m.data[i + 3] = clamp(mask) * 255
-        l.data[i] = CYAN[0] * 255; l.data[i + 1] = CYAN[1] * 255; l.data[i + 2] = CYAN[2] * 255
-        l.data[i + 3] = clamp(glow) * 255
+        const { mask, light: lit } = originalBandSample((x + 0.5) / p, v, ahead, seconds, wipe, tileUnits)
+        const i = (row * width + x) * 4
+        m.data[i + 3] = mask * 255
+        l.data[i] = lit[0] * 255; l.data[i + 1] = lit[1] * 255; l.data[i + 2] = lit[2] * 255; l.data[i + 3] = lit[3] * 255
       }
-    }
-    mc.putImageData(m, k * width, 0); lc.putImageData(l, k * width, 0)
-    if (++k < frames) { schedule(step); return }
-    atlases.set(key, { mask: `url(${matte.toDataURL()})`, seam: `url(${light.toDataURL()})`, frames })
+      if (++row === p) {
+        mc.putImageData(m, 0, k * p); lc.putImageData(l, 0, k * p)
+        row = 0
+        if (++k === frames) { void finish(); return }
+      }
+    } while (performance.now() < until && (!deadline || deadline.timeRemaining() > 1))
+    schedule(step)
+  }
+  const finish = async () => {
+    try {
+      const [mask, glow] = await Promise.all([encode(matte), encode(light)])
+      matte.width = matte.height = light.width = light.height = 0
+      bands.set(key, { mask: `url(${mask})`, light: `url(${glow})`, frames, tileUnits, ratio: key })
+    } catch { bands.delete(key) }
   }
   schedule(step)
 }
-function idle(work: () => void): void {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => work(), { timeout: 400 })
-  else setTimeout(work, 16)
+async function encode(canvas: HTMLCanvasElement): Promise<string> {
+  const blob = await new Promise<Blob | null>(done => canvas.toBlob ? canvas.toBlob(done, 'image/png') : done(null))
+  const url = blob ? URL.createObjectURL(blob) : canvas.toDataURL()
+  if (typeof Image === 'function') { const image = new Image(); image.src = url; await image.decode().catch(() => {}) }
+  return url
+}
+function idle(work: (deadline?: IdleDeadline) => void): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(deadline => work(deadline), { timeout: 400 })
+  else setTimeout(() => work(), 16)
 }
