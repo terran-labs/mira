@@ -20,7 +20,7 @@
  * physics does not have, so a fragment within those few centimetres of the drawn surface can sit on
  * the other side of it; and a body narrower than a cell, or two bodies closer than a cell, blend.
  */
-import { If, float, floor, int, ivec2, renderGroup, select, sin, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, If, float, floor, int, ivec2, renderGroup, select, sin, uniform, vec2, vec4 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import { FIELD_DRY, FIELD_SEA_OFFSET, waterField, waterFieldTex } from '../weather/waterLevelMap'
 import { liquidShoal, liquidWaveOffset, liquidWaves, type LiquidBody } from './liquidWaves'
@@ -119,17 +119,47 @@ function syncWaves(frame?: { frameId?: number }): void {
   seaShoalVec.set(s.shoalDepth, s.shoalFloor, s.shoalLip)
 }
 const inlandWave = inlandVecs.map((v) => uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => { syncWaves(frame); return v }))
-const inlandShoal = uniform(inlandShoalVec).setGroup(renderGroup).onRenderUpdate((frame) => { syncWaves(frame); return inlandShoalVec })
-const seaShoal = uniform(seaShoalVec).setGroup(renderGroup).onRenderUpdate((frame) => { syncWaves(frame); return seaShoalVec })
+export const inlandShoal: N = uniform(inlandShoalVec).setGroup(renderGroup).onRenderUpdate((frame) => { syncWaves(frame); return inlandShoalVec })
+export const seaShoal: N = uniform(seaShoalVec).setGroup(renderGroup).onRenderUpdate((frame) => { syncWaves(frame); return seaShoalVec })
 
-/** liquidShoal in a shader: `p` is (deep depth, floor share, lip depth). */
-export function shoalNode(depth: N, p: N): N {
+// Pure laid-out helpers (no closed-over uniforms or textures, so three may share one body across
+// materials): emitted once per shader however many split callers inline the reader.
+const shoalFn = Fn(([depth, p]: [N, N]) => {
   const lipU = depth.div(p.z).clamp(0, 1)
   const deepU = depth.div(p.x).clamp(0, 1)
   const lip = lipU.mul(lipU).mul(float(3).sub(lipU.mul(2)))
   const deep = deepU.mul(deepU).mul(float(3).sub(deepU.mul(2)))
   return select(depth.greaterThan(0), lip.mul(p.y.add(float(1).sub(p.y).mul(deep))), float(0))
+}).setLayout({ name: 'waterFieldShoal', type: 'float', inputs: [{ name: 'depth', type: 'float' }, { name: 'p', type: 'vec3' }] })
+
+/** liquidShoal in a shader: `p` is (deep depth, floor share, lip depth). */
+export function shoalNode(depth: N, p: N): N {
+  return shoalFn(depth, p)
 }
+
+/** One field cell's share of the blend: vec4(weight if it holds water, weighted level, weighted depth, weighted sea). */
+const cellShareFn = Fn(([texel, w]: [N, N]) => {
+  const out = vec4(0).toVar()
+  If(texel.x.greaterThan(FIELD_DRY / 2), () => {
+    const isSea = texel.x.greaterThan(FIELD_SEA_OFFSET / 2).toFloat()
+    out.assign(vec4(w, w.mul(texel.x.sub(isSea.mul(FIELD_SEA_OFFSET))), w.mul(texel.y), w.mul(isSea)))
+  })
+  return out
+}).setLayout({ name: 'waterFieldCell', type: 'vec4', inputs: [{ name: 'texel', type: 'vec2' }, { name: 'w', type: 'float' }] })
+
+/** The four cells' shares summed into vec4(wet, level, depth, sea share). */
+const blendFn = Fn(([acc]: [N]) => {
+  const out = vec4(0, -1e6, -1e4, 0).toVar()
+  If(acc.x.greaterThan(1e-6), () => {
+    const d = acc.z.div(acc.x)
+    out.assign(vec4(d.greaterThan(0).toFloat(), acc.y.div(acc.x), d, acc.w.div(acc.x)))
+  })
+  return out
+}).setLayout({ name: 'waterFieldBlend', type: 'vec4', inputs: [{ name: 'acc', type: 'vec4' }] })
+
+/** One travelling sine (kx, kz, phase, amplitude) at `xz`. */
+const chopSlotFn = Fn(([xz, u]: [N, N]) => u.w.mul(sin(u.x.mul(xz.x).add(u.y.mul(xz.y)).add(u.z))))
+  .setLayout({ name: 'waterFieldChop', type: 'float', inputs: [{ name: 'xz', type: 'vec2' }, { name: 'u', type: 'vec4' }] })
 
 /**
  * The water field at flat world `xz`: vec4(wet 0|1, rest level, depth, sea share). Four whole-texel loads,
@@ -142,27 +172,24 @@ export function localWaterNode(xz: N): N {
     const uv = xz.mul(waterFieldParams.z).add(0.5).mul(res).sub(0.5).toVar()
     const base = floor(uv).toVar()
     const f = uv.sub(base).toVar()
-    const sum = float(0).toVar(), level = float(0).toVar(), depth = float(0).toVar(), sea = float(0).toVar()
-    for (let k = 0; k < 4; k++) {
-      const di = k & 1, dj = k >> 1
-      const w = (di ? f.x : float(1).sub(f.x)).mul(dj ? f.y : float(1).sub(f.y))
-      const cell = base.add(vec2(di, dj))
-      const wrapped = cell.sub(floor(cell.div(res)).mul(res))
-      const texel = waterFieldTex.load(ivec2(int(wrapped.x), int(wrapped.y))).toVar()
-      If(texel.x.greaterThan(FIELD_DRY / 2), () => {
-        const isSea = texel.x.greaterThan(FIELD_SEA_OFFSET / 2).toFloat().toVar()
-        sum.addAssign(w)
-        level.addAssign(w.mul(texel.x.sub(isSea.mul(FIELD_SEA_OFFSET))))
-        depth.addAssign(w.mul(texel.y))
-        sea.addAssign(w.mul(isSea))
-      })
-    }
-    If(sum.greaterThan(1e-6), () => {
-      const d = depth.div(sum)
-      out.assign(vec4(d.greaterThan(0).toFloat(), level.div(sum), d, sea.div(sum)))
-    })
+    const wrapped = base.sub(floor(base.div(res)).mul(res)).toVar()
+    const i0 = int(wrapped.x), j0 = int(wrapped.y), r = int(res)
+    const i1 = i0.add(1).mod(r), j1 = j0.add(1).mod(r)
+    const gx = float(1).sub(f.x), gz = float(1).sub(f.y)
+    const acc = cellShareFn(waterFieldTex.load(ivec2(i0, j0)).xy, gx.mul(gz))
+      .add(cellShareFn(waterFieldTex.load(ivec2(i1, j0)).xy, f.x.mul(gz)))
+      .add(cellShareFn(waterFieldTex.load(ivec2(i0, j1)).xy, gx.mul(f.y)))
+      .add(cellShareFn(waterFieldTex.load(ivec2(i1, j1)).xy, f.x.mul(f.y)))
+    out.assign(blendFn(acc))
   })
   return out
+}
+
+/** The inland chop above the rest level at `xz`, unshoaled: four travelling sines. Inline in a Fn. */
+export function inlandChopNode(xz: N): N {
+  let sum: N = chopSlotFn(xz, inlandWave[0])
+  for (let i = 1; i < INLAND_COMPONENTS; i++) sum = sum.add(chopSlotFn(xz, inlandWave[i]))
+  return sum
 }
 
 /** The sea's swell and surf above its level at `xz` (sideOfSurface.ts registers it; 0 until then). */
@@ -177,12 +204,7 @@ export function localSurfaceHeightNode(xz: N, water: N, seaWave: (xz: N, level: 
   const h = water.y.toVar()
   const inland = float(0).toVar(), sea = float(0).toVar()
   If(water.w.lessThan(0.9999), () => {
-    let sum: N = float(0)
-    for (let i = 0; i < INLAND_COMPONENTS; i++) {
-      const c = inlandWave[i]
-      sum = sum.add(c.w.mul(sin(c.x.mul(xz.x).add(c.y.mul(xz.y)).add(c.z))))
-    }
-    inland.assign(sum.mul(shoalNode(water.z, inlandShoal)))
+    inland.assign(inlandChopNode(xz).mul(shoalNode(water.z, inlandShoal)))
   })
   If(water.w.greaterThan(0.0001), () => {
     sea.assign(seaWave(xz, water.y).mul(shoalNode(water.z, seaShoal)))
