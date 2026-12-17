@@ -27,6 +27,27 @@ function mix() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('loading audio', () => {
+  it('fades only the SolarForge music envelope and restores it on exit', () => {
+    const { audio, clock, output } = mix()
+    const music = param(), master = param()
+    audio['labMusic'] = output as unknown as GainNode
+    audio['music'] = { ...node(), gain: music } as unknown as GainNode
+    audio['master'] = { ...node(), gain: master } as unknown as GainNode
+    try {
+      audio.setLabAudioDuck(true)
+      audio.setLabAudioDuck(true)
+      expect(output.gain.linearRampToValueAtTime.mock.calls).toEqual([[0, expect.any(Number)]])
+      expect(output.gain.linearRampToValueAtTime.mock.lastCall![1]).toBeGreaterThan(clock.currentTime)
+      audio.setLabAudioDuck(false)
+      expect(output.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(1, expect.any(Number))
+      expect(music.linearRampToValueAtTime).not.toHaveBeenCalled()
+      expect(master.linearRampToValueAtTime).not.toHaveBeenCalled()
+      clock.state = 'suspended'
+      audio.setLabAudioDuck(true)
+      expect(output.gain.setValueAtTime).toHaveBeenLastCalledWith(0, clock.currentTime)
+    } finally { audio.dispose() }
+  })
+
   it('schedules silence on the speaker clock before another frame and resumes only after the last entry releases', () => {
     const { audio, clock, output, mix: source, meter, connect } = mix()
     try {

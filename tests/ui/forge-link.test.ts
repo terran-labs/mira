@@ -2,6 +2,9 @@ import { expect, it, vi } from 'vitest'
 import { applyChannelDefaults, params, sunPortal } from '../../shared/params'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { Shell } from '../../src/ui/Shell'
+import { visitCreationVoid } from '../../src/ui/galaxy/creationPortal'
+
+vi.mock('../../src/ui/galaxy/creationPortal', () => ({ visitCreationVoid: vi.fn() }))
 
 function addressFor(href: string) {
   const location = { href }
@@ -29,4 +32,37 @@ it('obeys the effective portal setting before starting the lazy visit', async ()
     expect(Shell.prototype.openForgeLink.call(shell as unknown as Shell, addressFor('https://beta.mira.cc/?forge=1').address)).toBe(false)
     expect(Shell.prototype.openForgeLink.call(shell as unknown as Shell, addressFor('https://mira.cc/?forge=1').address)).toBe(false)
   } finally { applyChannelDefaults('production'); params.set(sunPortal.def.id, previous) }
+})
+
+it('holds the parent only at full cover and restores it when SolarForge closes', async () => {
+  const previous = sunPortal.value
+  const overlay = { inert: false }
+  const galaxy = { live: true, enabled: true, sunScreen: { x: 200, y: 350, radius: 8 } }
+  const audio = { setLabAudioDuck: vi.fn() }
+  const onForgeCover = vi.fn()
+  const shell = { menuVisible: true, transitioning: false, overlay, galaxy, audio, onForgeCover,
+    creationOpen: false, lobbySheets: [], abort: new AbortController() }
+  vi.stubGlobal('document', { activeElement: null })
+  vi.mocked(visitCreationVoid).mockImplementationOnce(async (_disc, _audio, _entry, _signal, cover) => {
+    expect(overlay.inert).toBe(true)
+    expect(audio.setLabAudioDuck.mock.calls).toEqual([[true]])
+    expect(galaxy.enabled).toBe(true)
+    expect(onForgeCover).not.toHaveBeenCalled()
+    cover()
+    expect(galaxy.enabled).toBe(false)
+    expect(onForgeCover.mock.calls).toEqual([[true]])
+    return undefined
+  })
+  try {
+    params.set(sunPortal.def.id, true)
+    await Shell.prototype['enterSun'].call(shell as unknown as Shell, undefined, new URL('https://mira.cc/?forge=1'))
+    expect(visitCreationVoid).toHaveBeenCalledOnce()
+    expect(audio.setLabAudioDuck.mock.calls).toEqual([[true], [false]])
+    expect(onForgeCover.mock.calls).toEqual([[true], [false]])
+    expect(overlay.inert).toBe(false)
+    expect(galaxy.enabled).toBe(true)
+  } finally {
+    params.set(sunPortal.def.id, previous)
+    vi.unstubAllGlobals()
+  }
 })

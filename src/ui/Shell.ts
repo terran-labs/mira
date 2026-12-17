@@ -364,6 +364,7 @@ export class Shell implements System {
   private flatTwinPresence?: PresenceFeed
   private readonly abort = new AbortController()
   private creationOpen = false
+  onForgeCover: ((covered: boolean) => void) | undefined
   private readonly nameInput: HTMLInputElement
   private readonly roomInput: HTMLInputElement
   private readonly overlay: HTMLElement
@@ -3592,7 +3593,7 @@ export class Shell implements System {
     sunKey.type = 'button'
     sunKey.className = 'galaxy-world-key'
     sunKey.setAttribute('aria-haspopup', 'dialog')
-    sunKey.textContent = 'Enter The Forge'
+    sunKey.textContent = 'Enter SolarForge'
     sunKey.disabled = !sunPortal.value
     sunKey.addEventListener('click', () => this.galaxy?.activate('sun'))
     sunKey.addEventListener('focus', () => { focusedKey = sunKey; updateRing() })
@@ -3627,7 +3628,7 @@ export class Shell implements System {
       const canvas = this.galaxy?.canvas
       const active = pointingSun && !sunKey.disabled
       if (canvas) {
-        if (active) canvas.title = 'The Forge'
+        if (active) canvas.title = 'SolarForge'
         else canvas.removeAttribute('title')
       }
       this.overlay.classList.toggle('pointing-sun', active)
@@ -4589,6 +4590,7 @@ export class Shell implements System {
     this.overlay.inert = true
     const signal = this.abort.signal
     const output = entry ? Promise.resolve(undefined) : this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
+    let covered = false
     try {
       const { visitCreationVoid } = await import('./galaxy/creationPortal')
       if (signal.aborted) return
@@ -4596,18 +4598,24 @@ export class Shell implements System {
       if (!entry) origin.searchParams.delete('forge')
       const sun = galaxy?.sunScreen
       const disc = sun && sun.radius > 0 ? sun : { x: innerWidth / 2, y: innerHeight / 2, radius: 8 }
-      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false }, active => this.audio.setLabAudioDuck(active))
+      this.audio.setLabAudioDuck(true)
+      const url = await visitCreationVoid(disc, output, origin, signal, () => {
+        covered = true
+        if (galaxy) galaxy.enabled = false
+        this.onForgeCover?.(true)
+      })
       if (url && !signal.aborted) location.assign(url.href)
     } catch {
-      if (!signal.aborted) this.say('The Forge could not open. Try the Sun again.')
+      if (!signal.aborted) this.say('SolarForge could not open. Try the Sun again.')
     } finally {
       this.audio.setLabAudioDuck(false)
       this.creationOpen = false
       if (!signal.aborted && this.menuVisible) {
         this.overlay.inert = false
-        if (galaxy) galaxy.enabled = true
+        if (covered && galaxy) galaxy.enabled = true
         if (restoreKey) opener?.focus({ preventScroll: true })
       }
+      if (covered && !signal.aborted) this.onForgeCover?.(false)
     }
   }
 

@@ -1,6 +1,7 @@
 import { disposeLabDocument, disposeLabFrame, labLifetime, waitForLabRelease } from './lifetime'
 import { CARD_CLOSE, trackFocusModality } from '../../ui/cardClose'
 import { mountScrollBoundaryFades } from '../../ui/scrollBoundaryFade'
+import { wordmarkSvg } from '../../ui/brand/logo'
 import { sections, sectionFromQuery, sectionLink } from './routes'
 
 async function mount() {
@@ -9,8 +10,8 @@ async function mount() {
   const signal = labLifetime()
   const main = document.querySelector('main')!
   const close = document.querySelector<HTMLButtonElement>('.card-close')!
+  document.querySelector('.forge-logo')!.innerHTML = wordmarkSvg('forge-wordmark')
   function navigate(href: string) {
-    if (portal) parent.postMessage({ type: 'mira-lab-audio', active: false }, location.origin)
     document.body.inert = true
     const pending = disposeLabDocument(document)
     const go = () => portal ? location.replace(href) : location.assign(href)
@@ -19,7 +20,6 @@ async function mount() {
   }
   const finish = () => {
     if (portal) {
-      parent.postMessage({ type: 'mira-lab-audio', active: false }, location.origin)
       parent.postMessage({ type: 'mira-lab-close' }, location.origin)
     } else navigate('/')
   }
