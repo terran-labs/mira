@@ -458,4 +458,49 @@ describe('lobby portrait framing and subtle orbital traces', () => {
   it('restores the subtle original orbital trace opacity', () => {
     expect(orbitLineOpacity.def.default).toBe(0.1)
   })
+
+  // #747 (7801815818): the first card reveal crossed Glacial while the globe still rose through the lifted
+  // card's top. The hold releases once, when the selected globe's drawn limb clears the drawn card top,
+  // and on every exit; an unmeasured top is not taken as clear while the view still eases.
+  it('holds a first portrait reveal while the selected globe crosses the card, and releases it once', () => {
+    const view = poseView({ yaw: 0, pitch: 0, reach: 10, target: [0, 0, 0] }, 0.62)
+    const place = { position: [0, 0.5, 0] as [number, number, number], radius: 0.4 }
+    const disc = overviewProjection(view, { width: 390, height: 844, frame: [0.5, 0.5, 1] }).project(place.position, place.radius)
+    const bottom = disc.y + disc.limb
+    let top: number | undefined = bottom - 4
+    const rig = () => Object.assign(Object.create(Galaxy.prototype), {
+      selectedBiome: 'ice', options: { bannerDrawnTop: () => top }, hostWidth: 390, hostHeight: 844, framing: [0.5, 0.5, 1],
+      reduced: { matches: false }, active: true, returnTo: { framing: true }, selectionManual: false, followCancelled: false,
+      screen: [{ id: 'ice', visible: true }], revealHold: null, wake: 0,
+    }) as Galaxy
+    const step = (g: Galaxy) => g['stepRevealHold']([place] as never, view)
+    // Crossing, then clearing: one release, nothing after.
+    let g = rig(), released = 0
+    expect(g.holdFirstReveal(() => released++)).toBe(true)
+    step(g); step(g)
+    expect(released).toBe(0)
+    top = bottom + 1
+    step(g); step(g)
+    expect(released).toBe(1)
+    expect(g['revealHold']).toBeNull()
+    // Unmeasured card top: held while easing, released when the ease ends.
+    top = undefined; g = rig(); released = 0
+    g.holdFirstReveal(() => released++); step(g)
+    expect(released).toBe(0)
+    Object.assign(g, { returnTo: null }); step(g)
+    expect(released).toBe(1)
+    // Each exit releases once: the ease ends with the globe still in the way, the globe not drawn,
+    // manual control, another selection.
+    for (const exit of [{ returnTo: null }, { screen: [{ id: 'ice', visible: false }] }, { selectionManual: true }, { selectedBiome: 'alpine' }]) {
+      top = bottom - 4; g = rig(); released = 0
+      g.holdFirstReveal(() => released++)
+      Object.assign(g, exit); step(g); step(g)
+      expect(released, JSON.stringify(exit)).toBe(1)
+    }
+    // Never held: landscape, reduced motion, no ease under way, manual control.
+    for (const no of [{ hostWidth: 844, hostHeight: 390 }, { reduced: { matches: true } }, { returnTo: null }, { selectionManual: true }]) {
+      g = Object.assign(rig(), no)
+      expect(g.holdFirstReveal(() => {}), JSON.stringify(no)).toBe(false)
+    }
+  })
 })

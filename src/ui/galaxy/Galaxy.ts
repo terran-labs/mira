@@ -2986,6 +2986,7 @@ export class Galaxy {
       // A world's card open across a rotation: the name's height above the Sun was found at the other
       // layout's rest, so stepMark solves it once for this one (#747). Not on other resizes.
       if (rotated && this.selectedBiome !== undefined) this.markRiseLayoutStale = true
+      if (rotated) this.releaseRevealHold()
       if (rotated) this.recheckOnRotation()
       this.hostWidth = w
       this.hostHeight = h
@@ -2996,7 +2997,7 @@ export class Galaxy {
         this.loop(performance.now(), true, snapBannerFit)
       }
     }); this.resizeObserver.observe(host)
-    document.addEventListener('visibilitychange', () => { this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseRevealHold(); this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
   }
   /** False when WebGL 2 is not available: the caller keeps the ordinary lobby. */
   static supported(): boolean { try { return Boolean(document.createElement('canvas').getContext('webgl2')) } catch { return false } }
@@ -3068,7 +3069,7 @@ export class Galaxy {
     this.syncPresence()
     // Each showing of the lobby fades the logo in afresh (a context restore, below, does not),
     // and counts as handling the view, so the resting tilt waits its few seconds again.
-    if (!value) { this.release(); return }
+    if (!value) { this.releaseRevealHold(); this.release(); return }
     this.logoSeen = false; this.handled = performance.now()
     // The time in play is not lobby time: the orbits carry on from where they were left.
     this.present.resume(performance.now())
@@ -3088,6 +3089,8 @@ export class Galaxy {
   private selectionPose?: { yaw: number; pitch: number; distance: number }
   /** The player has moved the view (drag, pinch, wheel, keys) since this world was selected: no automatic name reserve. */
   private selectionManual = false
+  /** The card's first reveal for this selection, held until the selected globe clears the card's drawn top (#747). */
+  private revealHold: { id: string; release: () => void } | null = null
   private sceneBottom?: number
   private sceneBottomKey = ''
   /** A new selection's scene bottom still waits for the first frame that can fit its card (#747). */
@@ -4306,6 +4309,7 @@ export class Galaxy {
       return { id: worlds[i].id, x: cx + dot(d, view.right) * invZTan, y: cy - dot(d, view.up) * invZTan, radius: place.radius * invZTan, visible: z > 0 && (i < nPlaces ? arrival[i] : 1) >= 0.3, labelled: reveal.labels[lanes[i]] ?? true, depth: z }
     })
     this.screen = projected
+    if (this.revealHold) this.stepRevealHold(places, view)
     this.portraitBannerFit = fitPortraitCard && appliedTop !== undefined
       ? { targetTop: reuseFit ? heldFit.targetTop : appliedTop, appliedTop } : undefined
     this.screenDetailsPan = this.detailsPanShown
@@ -5036,6 +5040,7 @@ export class Galaxy {
   private selectedBiome: string | undefined
   selectBiome(id: string | undefined): void {
     if (id === this.selectedBiome) return
+    this.releaseRevealHold()
     if (id === undefined || this.selectedBiome === undefined) this.portraitBannerFit = undefined
     else if (this.portraitBannerFit) this.portraitBannerFit.targetTop = this.portraitBannerFit.appliedTop
     const previous = this.selectedBiome
@@ -5053,6 +5058,43 @@ export class Galaxy {
       this.selectionPose = undefined
       this.easeTo({ ...this.freshPose(), yaw: this.yaw })
     } else this.selectionPose = undefined
+  }
+  /**
+   * Hold the open card's first reveal while the selected globe, still easing into its selected view,
+   * is in the way of the card's drawn (lifted) top (#747). Only for an automatic portrait selection with
+   * its ease under way and frames running; `release` is called once, from the frame loop, when the
+   * selected globe's drawn limb clears that edge, or on any exit: the ease ends, the globe is not drawn,
+   * manual control, another selection, a rotation, reduced motion, a hidden page or the lobby closing.
+   * Returns false when nothing is held (the caller reveals at once).
+   */
+  holdFirstReveal(release: () => void): boolean {
+    const id = this.selectedBiome
+    const portrait = this.options.landscapeSky?.() === undefined && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
+    if (id === undefined || !portrait || this.reduced.matches || !this.active || (typeof document !== 'undefined' && document.hidden) || this.selectionManual) return false
+    if (!this.returnTo?.framing && !this.pendingEase) return false
+    this.releaseRevealHold()
+    this.revealHold = { id, release }
+    this.wake = 2
+    return true
+  }
+  private releaseRevealHold(): void {
+    const hold = this.revealHold
+    this.revealHold = null
+    hold?.release()
+  }
+  private stepRevealHold(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>): void {
+    const hold = this.revealHold
+    if (!hold) return
+    if (this.selectedBiome !== hold.id || this.selectionManual || this.followCancelled || this.reduced.matches) { this.releaseRevealHold(); return }
+    const easing = Boolean(this.returnTo?.framing || this.pendingEase)
+    const index = this.screen.findIndex(disc => disc.id === hold.id)
+    if (index < 0 || !this.screen[index].visible) { this.releaseRevealHold(); return }
+    const top = this.options.bannerDrawnTop?.()
+    // Not measured yet: not known to be clear while the view still eases; the ease's end releases it.
+    if (top === undefined) { if (!easing) this.releaseRevealHold(); return }
+    const { project } = overviewProjection(view, { width: this.hostWidth, height: this.hostHeight, frame: this.framing })
+    const disc = project(places[index].position, places[index].radius)
+    if (!disc.visible || disc.y + disc.limb <= top || !easing) this.releaseRevealHold()
   }
   /** The worlds move as the plain display formation: no orbit study (World Clock or another) is shaping them. */
   private displayFormation(): boolean {

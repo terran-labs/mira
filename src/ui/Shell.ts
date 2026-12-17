@@ -3339,7 +3339,8 @@ export class Shell implements System {
   private openingPublicWorld = false
   private refreshOpenBiomeBanner?: () => void
 
-  private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement): void {
+  /** `tapped`: a pointer tap on the globe itself, whose first card reveal may wait for the globe to clear the card (#747). */
+  private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement, tapped = false): void {
     const recipe = cleanRecipeId(world.recipe)
     if (recipe && world.id === recipe && this.biomeBanner && this.publicDirectoryVisible()) {
       this.closePlanetDetails()
@@ -3350,7 +3351,9 @@ export class Shell implements System {
       }
       this.galaxy?.selectBiome(recipe)
       this.trackBiomeSelection()
-      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name)
+      const galaxy = this.galaxy
+      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name,
+        tapped && galaxy ? release => galaxy.holdFirstReveal(release) : undefined)
       this.refreshOpenBiomeBanner?.()
       return
     }
@@ -4302,8 +4305,10 @@ export class Shell implements System {
         if (!world) return true
         if (world.forming) { this.biomeBanner?.close(false); this.closePlanetDetails(); return false }
         const key = keys.get(chosen)
-        const opener = document.activeElement === key ? key : chips.get(chosen)
-        this.activateGalaxyWorld(world, opener)
+        const byKey = document.activeElement === key
+        const opener = byKey ? key : chips.get(chosen)
+        // Keyboard activation never holds the card's reveal (#747).
+        this.activateGalaxyWorld(world, opener, !byKey)
         return true
       },
       onFocus: id => {
