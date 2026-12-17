@@ -310,6 +310,24 @@ function interior(p: StockParts) {
   )
   p.rings('cabin', tub)
   p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
+  // Bridge the dash to the underside of the windshield sill. The outer
+  // sections reach back beside the dash, inboard of the door glass slot.
+  const cowlHalf = [
+    [0, 0.83, 0.421, 0.488],
+    [0.65, 0.77, 0.406, 0.488],
+    [0.74, 0.56, 0.355, 0.488],
+    [0.83, 0.51, 0.376, 0.483],
+    [glassX(0.465) - 0.02, 0.58, 0.404, 0.462],
+  ]
+  p.rings('matte', [
+    ...cowlHalf.slice(1).reverse().map(([x, ...section]) => [-x, ...section]),
+    ...cowlHalf,
+  ].map(([x, rear, rearTop, frontTop]): Point[] => [
+    [x, rear, 0.29],
+    [x, 1.10, 0.29],
+    [x, 1.10, frontTop],
+    [x, rear, rearTop],
+  ]), 38)
   // The light upper pad wraps down to a broad metallic rail. The pods sit
   // proud of that rail while the lower dashboard recedes into shadow.
   p.rings('matte', [-0.77, -0.66, 0, 0.66, 0.77].map((x) => {
