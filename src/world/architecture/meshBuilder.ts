@@ -14,8 +14,10 @@
  */
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { routeLanes, standsInLane, withRouteRailGaps, type RouteLane } from './routeJoins'
+import { withRouteRailGaps } from './routeJoins'
+import { SupportClearance } from './supportClearance'
 import {
+  RAMP_APPROACH,
   LEVIATHAN_ENVELOPE,
   type ArchMaterialRole,
   type BiosphereSpec,
@@ -119,7 +121,10 @@ function footingBottomY(
   localGroundY?: (lx: number, lz: number) => number,
 ): number {
   if (!localGroundY) return defaultFloor
-  return Math.min(defaultFloor, localGroundY(x, z) - 4.0)
+  // Anchor the whole foot on a cross-slope, including the downhill edge.
+  const radius = 1.85
+  return Math.min(defaultFloor, localGroundY(x, z) - 4, localGroundY(x - radius, z) - 4,
+    localGroundY(x + radius, z) - 4, localGroundY(x, z - radius) - 4, localGroundY(x, z + radius) - 4)
 }
 
 class MeshCollector {
@@ -132,8 +137,23 @@ class MeshCollector {
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
   readonly biosphereDomes: BiosphereDomeAnchor[] = []
-  /** Every drivable route of the plan being built; supports never stand in one (#542). */
-  lanes: readonly RouteLane[] = []
+  readonly clearance = new SupportClearance()
+  readonly supports: Array<{ owner: number; emit: () => void }> = []
+  collectFaces = true
+  roadDepth = 0
+  elevatedFloor = false
+
+  deferSupport(emit: () => void): void {
+    this.supports.push({ owner: this.clearance.owner, emit })
+  }
+
+  emitSupports(): void {
+    this.collectFaces = false
+    for (const { owner, emit } of this.supports) {
+      this.clearance.owner = owner
+      emit()
+    }
+  }
 
   constructor(readonly buildCollider = true) {}
 
@@ -263,6 +283,11 @@ class MeshCollector {
     const base = p.length / 3
     p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
     id.push(base, base + 1, base + 2)
+    if (this.collectFaces && (collide || role === 'glass')) {
+      const upward = (b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])
+      const road = upward && (role === 'deck' || this.elevatedFloor) && collide
+      this.clearance.addFace(a, b, c, road ? this.roadDepth : 0, road)
+    }
     if (collide && this.buildCollider) {
       const cb = this.colPos.length / 3
       this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
@@ -555,21 +580,25 @@ function emitDeck(
   if (d.columns && d.columns > 0 && yBot > 0.2) {
     const colR = innerRadius > 0 ? (radius + innerRadius) * 0.5 : radius * 0.72
     const colSides = lod === 0 ? 12 : lod === 1 ? 8 : lod === 2 ? 6 : 5
+    const stride = Math.PI * 2 / d.columns
     for (let i = 0; i < d.columns; i++) {
-      const a = yaw + ((i + 0.5) / d.columns) * Math.PI * 2
-      const cx = x + Math.cos(a) * colR, cz = z + Math.sin(a) * colR
-      if (standsInLane(m.lanes, cx, cz, 1.85, yBot)) continue
-      const colBot = footingBottomY(cx, cz, -6.0, localGroundY)
-      m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
-      if (lod === 0) {
-        // Hero close-up beveled column capital & terrain-seated base plinth collar.
-        const collarY = localGroundY ? Math.min(yBot - 1.4, localGroundY(cx, cz) - 0.15) : 0.0
-        m.addCylinder('accent', cx, yBot - 1.1, cz, 0.98, 1.55, 1.12, colSides, false)
-        m.addCylinder('trim', cx, collarY, cz, 1.85, 1.42, 0.95, colSides, false)
-      }
-      if (lod <= 1) {
-        m.addTorusRing('glow', cx, yBot - 0.8, cz, 1.15, 0.14, lod === 0 ? 14 : 10, 5)
-      }
+      const nominal = yaw + (i + 0.5) * stride
+      m.deferSupport(() => {
+        for (const offset of [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45]) {
+          const angle = nominal + offset * stride
+          const cx = x + Math.cos(angle) * colR, cz = z + Math.sin(angle) * colR
+          const colBot = footingBottomY(cx, cz, -6, localGroundY)
+          if (!m.clearance.isClear(cx, cz, 1.85, colBot, yBot + 0.05)) continue
+          m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
+          if (lod === 0) {
+            const collarY = localGroundY ? Math.min(yBot - 1.4, localGroundY(cx, cz) - 0.15) : 0
+            m.addCylinder('accent', cx, yBot - 1.1, cz, 0.98, 1.55, 1.12, colSides, false)
+            m.addCylinder('trim', cx, collarY, cz, 1.85, 1.42, 0.95, colSides, false)
+          }
+          if (lod <= 1) m.addTorusRing('glow', cx, yBot - 0.8, cz, 1.15, 0.14, lod === 0 ? 14 : 10, 5)
+          break
+        }
+      })
     }
   }
 }
@@ -705,16 +734,28 @@ function emitRibbon(
       }
     }
 
-    if (supportEvery > 0 && i > 0 && i % supportEvery === 0 && p0[1] > 1.8 && !standsInLane(m.lanes, p0[0], p0[2], 1.32, p0[1] - thickness)) {
-      const supSides = lod === 0 ? 12 : lod === 1 ? 8 : lod === 2 ? 6 : 5
-      const supBot = footingBottomY(p0[0], p0[2], -6.0, localGroundY)
-      m.addCylinder('shell', p0[0], supBot, p0[2], 1.15, 0.85, p0[1] - thickness - supBot + 0.05, supSides, true)
-      if (lod === 0) {
-        m.addCylinder('accent', p0[0], p0[1] - thickness - 0.85, p0[2], 0.88, 1.32, 0.88, supSides, false)
-      }
-      if (lod <= 1) {
-        m.addTorusRing('glow', p0[0], p0[1] - thickness - 0.5, p0[2], 1.0, 0.12, lod === 0 ? 12 : 8, 5)
-      }
+  }
+  if (supportEvery > 0) {
+    const sides = lod === 0 ? 12 : lod === 1 ? 8 : lod === 2 ? 6 : 5
+    for (let i = supportEvery; i < count; i += supportEvery) {
+      m.deferSupport(() => {
+        // Search either side of the nominal station, staying inside its share of the span.
+        for (const offset of [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45]) {
+          const station = i + offset * supportEvery
+          if (station <= 0 || station >= count) continue
+          const k = Math.floor(station), t = station - k
+          const a = pts[k], b = pts[(k + 1) % n]
+          const x = a[0] + (b[0] - a[0]) * t, z = a[2] + (b[2] - a[2]) * t
+          const top = a[1] + (b[1] - a[1]) * t - thickness
+          if (top - (localGroundY?.(x, z) ?? 0) < 0.75) continue
+          const bottom = footingBottomY(x, z, -6, localGroundY)
+          if (!m.clearance.isClear(x, z, 1.32, bottom, top + 0.05)) continue
+          m.addCylinder('shell', x, bottom, z, 1.15, 0.85, top - bottom + 0.05, sides, true)
+          if (lod === 0) m.addCylinder('accent', x, top - 0.85, z, 0.88, 1.32, 0.88, sides, false)
+          if (lod <= 1) m.addTorusRing('glow', x, top - 0.5, z, 1, 0.12, lod === 0 ? 12 : 8, 5)
+          break
+        }
+      })
     }
   }
   if (railedSegments) {
@@ -792,6 +833,29 @@ export function anchorRampPointsToTerrain(
   return pts
 }
 
+/** Keep the graded ground ahead of a ramp open even where there is no deck mesh. */
+function addGroundApproach(
+  clearance: SupportClearance, ramp: RampSpec, localGroundY?: (x: number, z: number) => number,
+): void {
+  const [toe, next] = ramp.points
+  if (!next || toe[1] > 1.5) return
+  const dx = next[0] - toe[0], dz = next[2] - toe[2]
+  const length = Math.hypot(dx, dz)
+  if (length < 1e-4) return
+  const section = (distance: number, side: number): V3 => {
+    const offset = side * ramp.halfWidth
+    const x = toe[0] - (dx * distance + dz * offset) / length
+    const z = toe[2] - (dz * distance - dx * offset) / length
+    return [x, localGroundY?.(x, z) ?? 0, z]
+  }
+  for (let at = 0; at < RAMP_APPROACH; at += 2) {
+    const a = section(at, -1), b = section(at, 1)
+    const c = section(at + 2, 1), d = section(at + 2, -1)
+    clearance.addFace(a, b, c, 0, true)
+    clearance.addFace(a, c, d, 0, true)
+  }
+}
+
 function emitRamp(
   m: MeshCollector,
   r: RampSpec,
@@ -827,7 +891,7 @@ function emitSkybridge(
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
   // Keep LOD0 and LOD1 bridge camber segments identical so LOD0 road matches the LOD1 Rapier collider.
-  const steps = lod <= 1 ? 8 : lod === 2 ? 6 : 4
+  const steps = 8
   const pts: [number, number, number][] = []
   for (let i = 0; i <= steps; i++) {
     const t = i / steps
@@ -1962,8 +2026,17 @@ export function buildSpaceBaseGeometry(
   const m = new MeshCollector(buildCollider)
   // Rails open wherever one route runs onto another at its own height (#542).
   const joined = withRouteRailGaps(plan)
-  m.lanes = routeLanes(joined)
-  for (const prim of joined.primitives) {
+  const hasSupports = joined.primitives.some(p =>
+    p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||
+    (p.kind === 'deck' && (p.columns ?? 0) > 0) || (p.kind === 'skybridge' && (p.pylons ?? 0) > 0),
+  )
+  for (const [index, prim] of joined.primitives.entries()) {
+    m.clearance.owner = index
+    m.collectFaces = hasSupports && prim.kind !== 'plinth'
+    m.roadDepth = prim.kind === 'room' ? 0.7 : 'thickness' in prim ? prim.thickness : 0
+    m.elevatedFloor = prim.kind === 'girih-rosette' && prim.orientation === 'horizontal' ||
+      prim.kind === 'oasis-pool' || prim.kind === 'room'
+    if (hasSupports && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
@@ -1981,6 +2054,7 @@ export function buildSpaceBaseGeometry(
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
     }
   }
+  m.emitSupports()
   return m.finish(plan, lod)
 }
 
