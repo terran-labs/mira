@@ -319,6 +319,13 @@ function interior(p: StockParts) {
     return section.map(([y, z]): Point => [x, y + taper, z - taper])
   }), 38)
   p.box('trimlight', [1.25, 0.13, 0.013], [0, 0.74, 0.437], 0.004)
+  // Back the shelf just inside its bevel and rake the return into the pad.
+  p.rings('matte', [-0.6215, 0.6215].map((x): Point[] => [
+    [x, 0.691, 0.406],
+    [x, 0.718, 0.406],
+    [x, 0.718, 0.433],
+    [x, 0.6785, 0.433],
+  ]), 38)
   p.box('matte', [1.46, 0.3, 0.204], [0, 0.702, 0.235], 0.024)
   for (const [x, w] of [[-0.51, 0.49], [0.46, 0.58]]) {
     p.box('matte', [w, 0.055, 0.073], [x, 0.545, 0.335], 0.012)
