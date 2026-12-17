@@ -2,16 +2,16 @@ import * as T from 'three'
 
 export const looks = [
   {
-    sun: [-0.79, 0.39, 0.46], direct: '#ffddab', skyLight: '#a0b6d2', zenith: '#3368a5',
-    horizon: '#a9c5dd', mist: '#9bb6cd', water: '#285958', snowline: 119, haze: 0.00122, wind: 0.75,
+    sun: [-0.79, 0.39, 0.46], direct: '#ffddab', skyLight: '#a0b6d2', zenith: '#416eaa',
+    horizon: '#a9c5dd', mist: '#9bb6cd', water: '#285958', snowline: 119, haze: 0.00110, wind: 0.75,
   },
   {
-    sun: [-0.59, 0.66, 0.42], direct: '#fff0d7', skyLight: '#a4c1e4', zenith: '#29588c',
-    horizon: '#adcae5', mist: '#8caeca', water: '#2e7682', snowline: 72, haze: 0.00148, wind: 1.24,
+    sun: [-0.59, 0.66, 0.42], direct: '#fff0d7', skyLight: '#a4c1e4', zenith: '#38639a',
+    horizon: '#adcae5', mist: '#8caeca', water: '#2e7682', snowline: 72, haze: 0.00135, wind: 1.24,
   },
   {
     sun: [-0.70, 0.51, 0.42], direct: '#d7dec3', skyLight: '#b0c1bd', zenith: '#829ca7',
-    horizon: '#d1d7c5', mist: '#a5b7ab', water: '#3d6157', snowline: 105, haze: 0.0046, wind: 0.40,
+    horizon: '#d1d7c5', mist: '#a5b7ab', water: '#3d6157', snowline: 105, haze: 0.0062, wind: 0.40,
   },
 ] as const
 
@@ -31,6 +31,14 @@ export function climate() {
     eye: { value: new T.Vector3() },
     clock: { value: 0 },
   }
+  let standardHaze: number = looks[0].haze
+  let hazeMultiplier = .55
+  function setHaze(multiplier: number) {
+    if (!Number.isFinite(multiplier)) return
+    hazeMultiplier = Math.max(0, multiplier)
+    uniforms.haze.value = standardHaze * hazeMultiplier
+  }
+
   function set(i: number) {
     const look = looks[i]
     if (!look) return
@@ -42,11 +50,12 @@ export function climate() {
     uniforms.mistColor.value.set(look.mist)
     uniforms.waterColor.value.set(look.water)
     uniforms.snowline.value = look.snowline
-    uniforms.haze.value = look.haze
+    standardHaze = look.haze
+    uniforms.haze.value = standardHaze * hazeMultiplier
     uniforms.wind.value = look.wind
   }
   set(0)
-  return { uniforms, set }
+  return { uniforms, set, setHaze }
 }
 
 export type Climate = ReturnType<typeof climate>['uniforms']
@@ -138,12 +147,14 @@ export function makeSky(uniforms: Climate) {
         if (detail > .5) filaments += noise2(p * 14.3 + 2.0) * .06;
         else filaments += .03;
         float density = body + filaments;
+        float wisps = noise2(p * 32.0 + 5.4);
+        density += (wisps - .5) * .053;
         float edgeAA = clamp(.90 * fwidth(density), .006, .041);
-        float cloud = smoothstep(.563 - edgeAA,.593 + edgeAA,density);
+        float cloud = smoothstep(.61 - edgeAA,.695 + edgeAA,density);
         float veil = .15 * smoothstep(.49,.56,density);
         if (detail > .5) veil *= .62 + .77 * noise2(p * vec2(4.0,9.0));
         float deck = smoothstep(.045,.20,height);
-        vec3 silver = mix(vec3(.51,.61,.72), vec3(.97,.955,.915),smoothstep(.56,.71,density));
+        vec3 silver = mix(vec3(.47,.56,.68), vec3(.97,.955,.915),smoothstep(.58,.78,density));
         silver += directLight * (.06 + .08 * pow(alignment,3.0));
         sky = mix(sky, silver, deck * clamp(cloud * .93 + veil,0.0,1.0));
         gl_FragColor = vec4(sky, 1.0);
