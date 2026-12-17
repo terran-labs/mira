@@ -17,12 +17,14 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { withRouteRailGaps } from './routeJoins'
 import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
 import { anchorRampPointsToTerrain } from './rampGrounding'
+import { terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import {
   RAMP_APPROACH,
   LEVIATHAN_ENVELOPE,
   type ArchMaterialRole,
   type AvenueSpec,
+  type AvenueTerrainGrid,
   type BiosphereSpec,
   type DeckSpec,
   type DomeSpec,
@@ -784,10 +786,18 @@ function addGroundApproach(
 }
 
 /** Draw a terrain decal as one ribbon. Its inlays never enter the base collider. */
-function emitAvenue(m: MeshCollector, avenue: AvenueSpec, ground?: LocalGround): void {
+function emitAvenue(
+  m: MeshCollector, avenue: AvenueSpec, ground?: LocalGround, grid?: AvenueTerrainGrid,
+): void {
   const { points, halfWidth } = avenue
   const { left, right } = ribbonEdges(points, halfWidth, false)
   const bands = [0, 0.025, 0.037, 0.07, 0.28, 0.496, 0.504, 0.72, 0.93, 0.963, 0.975, 1]
+  let role: ArchMaterialRole = 'trim'
+  const emit = (a: V3, b: V3, c: V3) => {
+    m.addTri(role, a, b, c, false)
+    if (m.collectFaces) m.clearance.addFace(a, b, c, 0, true)
+  }
+  const triangle = ground && grid ? terrainAvenueSurface(grid, ground, emit) : emit
   const rows = points.map((point, i) => bands.map((t): V3 => {
     const x = left[i][0] + (right[i][0] - left[i][0]) * t
     const z = left[i][2] + (right[i][2] - left[i][2]) * t
@@ -799,13 +809,10 @@ function emitAvenue(m: MeshCollector, avenue: AvenueSpec, ground?: LocalGround):
     const step = Math.hypot(points[i][0] - points[i - 1][0], points[i][2] - points[i - 1][2])
     const laneDash = (distance + step * 0.5) % 12 < 5
     for (let j = 1; j < bands.length; j++) {
-      const role = j === 2 || j === 10 ? 'glow' : j === 6 && laneDash ? 'accent'
+      role = j === 2 || j === 10 ? 'glow' : j === 6 && laneDash ? 'accent'
         : j <= 3 || j >= 9 ? 'deck' : 'trim'
-      m.addQuad(role, a[j - 1], a[j], b[j], b[j - 1], false)
-      if (m.collectFaces) {
-        m.clearance.addFace(a[j - 1], a[j], b[j], 0, true)
-        m.clearance.addFace(a[j - 1], b[j], b[j - 1], 0, true)
-      }
+      triangle(a[j - 1], a[j], b[j])
+      triangle(a[j - 1], b[j], b[j - 1])
     }
     distance += step
   }
@@ -2007,7 +2014,7 @@ function emitBasePrimitives(
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
-      case 'avenue': emitAvenue(m, prim, localGroundY); break
+      case 'avenue': emitAvenue(m, prim, localGroundY, joined.avenueTerrainGrid); break
       case 'ramp': emitRamp(m, prim, lod, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, localGroundY); break
       case 'skybridge': emitSkybridge(m, prim, lod, localGroundY); break

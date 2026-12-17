@@ -82,7 +82,11 @@ export function spaceBaseSite(source: TerrainData, design: SpaceBaseDesignId, se
       )
       if (!placed) continue
       applySiteGrade(data, placed.grade)
-      return { data, sampler, core, plan: placed.plan, x, y, z, yaw }
+      const plan: SpaceBasePlan = {
+        ...placed.plan,
+        avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
+      }
+      return { data, sampler, core, plan, x, y, z, yaw }
     }
   }
   return null
