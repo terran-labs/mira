@@ -216,7 +216,9 @@ export class RemotePlayer {
     this.buffer.clear()
     this.setPhysical(false)
     const t = this.vehicle.body.translation()
-    const groundY = heightAt(t.x, t.z)
+    // From the newest known height (#705 trial): under a roof the floor beneath, else heightAt as before.
+    const refY = newest ? newest.p[1] : t.y
+    const groundY = Number.isFinite(refY) ? this.vehicle.groundUnder(t.x, refY, t.z) : heightAt(t.x, t.z)
     const y = preserveNewest && newest
       ? Math.max(newest.p[1], (Number.isFinite(groundY) ? groundY : 0) + 0.25)
       : (Number.isFinite(groundY) ? groundY : 0) + this.vehicle.restHeight()

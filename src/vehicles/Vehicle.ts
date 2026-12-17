@@ -670,7 +670,7 @@ export abstract class Vehicle implements System {
     const half = this.terrain.size * 0.5
     let ground = NaN
     if (Math.abs(t.x) < half && Math.abs(t.z) < half) {
-      ground = this.terrain.heightAt(t.x, t.z)
+      ground = this.groundUnder(t.x, t.y, t.z)
       if (t.y < ground - 0.5) {
         this.safetyRay.origin = t
         const below = this.game.world.castRay(
@@ -930,10 +930,23 @@ export abstract class Vehicle implements System {
    * centre met the surface, lifted just clear, and loses only the part of its velocity
    * that points into the ground, so it carries on along the surface.
    */
+  /**
+   * The ground a body at height `y` stands on at (x, z): the terrain's `supportBelow` where it has
+   * one (a tunnel's floor under a roof, #705 trial), else `heightAt` exactly as before.
+   */
+  groundUnder(x: number, y: number, z: number): number {
+    const terrain = this.terrain
+    return terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
+  }
+
   private guardGround(to: { x: number; y: number; z: number }, kinematic: boolean): boolean {
     const b = this.body
     if (!Vehicle.groundGuard || kinematic) return false
     const from = this.currPos, terrain = this.terrain
+    // The ground is the one under where the step began (#705): in a tunnel, its floor; on a hill, the
+    // hill. A step that sinks into the hill is caught whatever lies under it.
+    const ref = from.y + 0.25
+    const groundAt = (x: number, z: number) => this.groundUnder(x, ref, z)
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
     const reach = terrain.size * 0.5 + GUARD_EDGE
@@ -945,14 +958,14 @@ export abstract class Vehicle implements System {
     let slices = 1
     let hit = 0
     if (distSq <= GUARD_SLICE * GUARD_SLICE) {
-      if (to.y - terrain.heightAt(to.x, to.z) >= -GUARD_DEPTH) return false
+      if (to.y - groundAt(to.x, to.z) >= -GUARD_DEPTH) return false
       hit = 1
     } else {
       slices = Math.ceil(Math.sqrt(distSq) / GUARD_SLICE)
       const invSlices = 1 / slices
       for (let i = 1; i <= slices; i++) {
         const k = i * invSlices
-        if (from.y + dy * k - terrain.heightAt(from.x + dx * k, from.z + dz * k) < -GUARD_DEPTH) { hit = i; break }
+        if (from.y + dy * k - groundAt(from.x + dx * k, from.z + dz * k) < -GUARD_DEPTH) { hit = i; break }
       }
       if (!hit) return false
     }
@@ -960,12 +973,12 @@ export abstract class Vehicle implements System {
     let lo = (hit - 1) / slices, hi = hit / slices
     for (let i = 0; i < 6; i++) {
       const mid = (lo + hi) * 0.5
-      if (from.y + dy * mid - terrain.heightAt(from.x + dx * mid, from.z + dz * mid) < 0) hi = mid
+      if (from.y + dy * mid - groundAt(from.x + dx * mid, from.z + dz * mid) < 0) hi = mid
       else lo = mid
     }
     const x = from.x + dx * lo, z = from.z + dz * lo
     const fv = this.forceScratch
-    fv.x = x; fv.y = terrain.heightAt(x, z) + GUARD_LIFT; fv.z = z
+    fv.x = x; fv.y = groundAt(x, z) + GUARD_LIFT; fv.z = z
     b.setTranslation(fv, true)
     const n = terrain.normalAt(x, z, this.guardNormal), v = b.linvel()
     const into = v.x * n.x + v.y * n.y + v.z * n.z

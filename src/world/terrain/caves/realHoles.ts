@@ -318,3 +318,35 @@ export function applyRealHoleTrial(data: TerrainData): RealHoleState | null {
   states.set(data, state)
   return state
 }
+
+/** What `supportBelow` found: the ground's height and where it came from. */
+export interface Support { y: number; kind: 'exterior' | 'cave' | 'none' }
+
+/**
+ * The highest ground at or just below height `y` at (x, z) on a world with real holes, from the
+ * terrain's heights and the trial caves' own shapes, on the CPU, whether or not a cave's collider
+ * is built: the terrain's surface unless the cave opens it there, and the floor of any trial tunnel
+ * whose plan holds the point. `h` is the terrain's height there. `kind` 'none' only where neither
+ * applies (the exterior's height is still returned, so callers keep their old answer).
+ */
+export function supportBelowAt(data: TerrainData, x: number, y: number, z: number, h: number): Support {
+  const state = states.get(data)
+  if (!state) return { y: h, kind: 'exterior' }
+  const tol = 0.5
+  let best = -Infinity, kind: Support['kind'] = 'none'
+  let opened = false
+  const local = { s: 0, t: 0 }
+  for (const i of state.caverns) {
+    const c = data.caverns![i]
+    toLocal(c, x, z, local)
+    const pd = planDistance(c, local.s, local.t)
+    if (pd > c.clearRadius) continue
+    if (pd <= 0) {
+      const floor = floorAt(c, local.s) + FLOOR_LIFT
+      if (floor <= y + tol && floor > best) { best = floor; kind = 'cave' }
+    }
+    if (pd < 14 && surfaceField(data, c, x, z) < 0) opened = true
+  }
+  if (!opened && h <= y + tol && h > best) { best = h; kind = 'exterior' }
+  return best > -Infinity ? { y: best, kind } : { y: h, kind: 'none' }
+}

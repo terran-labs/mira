@@ -64,8 +64,9 @@ export function freshVehicle(
  * to a spawn pad: the player has not gone anywhere (the owner's rule of 18 November 2026,
  * see AGENTS.md). A sea-level glide is not a rebuild and moves nobody.
  */
-export function reseatPosition(at: { x: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
-  const ground = terrain.heightAt(at.x, at.z)
+export function reseatPosition(at: { x: number; y?: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
+  // From the vehicle's own height where it has one: under a roof (#705 trial) that is the floor beneath.
+  const ground = terrain.supportBelow && at.y !== undefined && Number.isFinite(at.y) ? terrain.supportBelow(at.x, at.y, at.z) : terrain.heightAt(at.x, at.z)
   const liquid = terrain.liquidHeightAt?.(at.x, at.z) ?? -Infinity
   return new THREE.Vector3(at.x, Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) + clearance, at.z)
 }
@@ -85,7 +86,7 @@ export function headingOf(r: { x: number; y: number; z: number; w: number }): nu
  * Put the player's vehicle on a rebuilt terrain: a different world starts at the designated
  * materialization pad, the same world re-seats it in place (`reseatPosition`).
  */
-export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
+export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
   if (entered) {
     const s = terrain.materializationPoint?.() ?? terrain.spawnPoint(slot)
     vehicle.teleport(reseatPosition(s.position, terrain, vehicle.restHeight()), s.heading)

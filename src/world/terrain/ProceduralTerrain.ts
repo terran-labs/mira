@@ -22,7 +22,7 @@ import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQual
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders } from './collider'
-import { applyRealHoleTrial } from './caves/realHoles'
+import { applyRealHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -1057,6 +1057,11 @@ export class ProceduralTerrain implements Terrain {
 
   private inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
     return this.volcanics?.inlandIceHeightAt(x, z, normal) ?? -Infinity
+  }
+
+  /** See Terrain.supportBelow: heightAt, unless the #705 real-hole trial has opened the terrain here. */
+  supportBelow(x: number, y: number, z: number): number {
+    return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
   }
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */

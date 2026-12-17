@@ -127,6 +127,11 @@ export interface Terrain {
    * over a cavern, whose floor is the height grid: from above, the ground is the hill's surface.
    */
   viewHeightAt?(x: number, z: number, y: number): number
+  /**
+   * The ground a body at height `y` stands on at (x, z): `heightAt` everywhere except on a world with
+   * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
+   */
+  supportBelow?(x: number, y: number, z: number): number
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** Base grid spacing for exact visual segment/triangle intersection samples. */
