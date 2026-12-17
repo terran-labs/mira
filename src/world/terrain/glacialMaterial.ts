@@ -31,6 +31,9 @@ const impact = Fn(([uv, width, count, seed]: [GroundNode, GroundNode, GroundNode
     rim.mul(wear).mul(0.088).add(ejecta.mul(erosion).mul(0.051)).sub(bowl.mul(0.115))).mul(visible)
 })
 
+/** A facet's lean from its cell id (a hash, no noise). */
+const facetTilt = (id: GroundNode) => vec3(id.mul(31.2).fract().sub(0.5), 0, id.mul(17.9).fract().sub(0.5)).mul(0.94)
+
 /** Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps. */
 export function glacialSurface(
   uv: GroundNode, phases: GroundNode, normal: GroundNode, toEye: GroundNode,
@@ -90,45 +93,61 @@ export function glacialSurface(
     return response.mul(bare)
   })().toVar()
 
-  const iceColour = Fn(() => {
-    const depth = color(0x63a6ae)
-    const pearl = color(0xeae8de)
-    const inhomogeneity = signals.z.mul(4).add(signals.w.mul(3)).cos().toVar()
-    const milky = mix(depth, pearl, inhomogeneity.mul(0.24).add(0.73))
-    const out = vec3(milky).toVar()
+  const pearl = color(0xeae8de)
+  const inhomogeneity = signals.z.mul(4).add(signals.w.mul(3)).cos().toVar()
+  const view = toEye.normalize().toVar()
+  const n = normal.normalize().toVar()
+  const cosView = n.dot(view).clamp(0, 1).toVar()
+  const lit = smoothstep(-0.04, 0.32, n.dot(sun)).toVar()
+  // The sunlit facets, once: x their colour weight (lit, facing the sun's half vector), y the lit shard
+  // itself (its roughness and normal follow it, so its highlight turns with the view), z its cell id.
+  // Within the existing resolution falloff, on ice only, and nothing but hashes of the cell.
+  const facets = Fn(() => {
+    const out = vec4(0).toVar()
     const cellCount = 448
     const grid = uv.mul(cellCount).toVar()
     const fieldWidth = max(footprint(grid.x), footprint(grid.y)).toVar()
     // Screen-space filtering is evaluated outside the branch, using continuous tile coordinates.
     const resolution = float(1).sub(smoothstep(0.15, 0.49, fieldWidth)).toVar()
+    If(signals.x.greaterThan(0).and(fieldWidth.lessThan(0.49)), () => {
+      const id = cellNoise(grid.floor(), cellCount, phases.y.mul(7)).toVar()
+      const center = vec2(id.mul(29.3).fract(), id.mul(61.1).fract()).mul(0.34).add(0.33)
+      const local = grid.fract().sub(center).toVar()
+      const skew = id.mul(7.7).fract().sub(0.5).mul(1.45)
+      const facet = vec2(local.x.add(local.y.mul(skew)), local.y.mul(1.65).sub(local.x.mul(0.30)))
+      const shard = float(1).sub(smoothstep(0.005, 0.038, facet.dot(facet))).toVar()
+      const tilt = facetTilt(id)
+      const halfway = sun.add(view).toVar()
+      const facing = n.add(tilt).normalize().dot(halfway.div(halfway.length().max(1e-4))).toVar()
+      const flashed = smoothstep(0.45, 0.91, facing).mul(lit)
+      const shardLit = smoothstep(0.70, 0.92, id).mul(shard).mul(lit).mul(resolution).mul(signals.x).toVar()
+      out.assign(vec4(shardLit.mul(flashed), shardLit, id, 0))
+    })
+    return out
+  })().toVar()
+
+  const iceColour = Fn(() => {
+    const depth = color(0x63a6ae)
+    const milky = mix(depth, pearl, inhomogeneity.mul(0.24).add(0.73))
+    const out = vec3(milky).toVar()
     If(signals.x.greaterThan(0), () => {
-      const view = toEye.normalize().toVar()
-      const n = normal.normalize().toVar()
-      const cosView = n.dot(view).clamp(0, 1).toVar()
-      const lit = smoothstep(-0.04, 0.32, n.dot(sun)).toVar()
       const cool = color(0x72e5cd), violet = color(0xbc99fb)
       const grazing = float(1).sub(smoothstep(0.04, 0.78, cosView))
       const interference = cosView.mul(4.8).add(inhomogeneity.mul(1.3)).cos()
       const pearlTint = mix(color(0x98e1d4), color(0xd3baf4), smoothstep(-0.52, 0.64, interference))
       out.assign(mix(out, pearlTint, grazing.mul(lit).mul(0.38)))
 
-      If(fieldWidth.lessThan(0.49), () => {
-        const id = cellNoise(grid.floor(), cellCount, phases.y.mul(7)).toVar()
-        const center = vec2(id.mul(29.3).fract(), id.mul(61.1).fract()).mul(0.34).add(0.33)
-        const local = grid.fract().sub(center).toVar()
-        const skew = id.mul(7.7).fract().sub(0.5).mul(1.45)
-        const facet = vec2(local.x.add(local.y.mul(skew)), local.y.mul(1.65).sub(local.x.mul(0.30)))
-        const shard = float(1).sub(smoothstep(0.005, 0.038, facet.dot(facet))).toVar()
-        const tilt = vec3(id.mul(31.2).fract().sub(0.5), 0, id.mul(17.9).fract().sub(0.5)).mul(0.94)
+      If(facets.x.greaterThan(0), () => {
+        // The facet's own hue from its cell, as before; the facing for its rim from the same tilt.
+        const id = facets.z
         const halfway = sun.add(view).toVar()
-        const facing = n.add(tilt).normalize().dot(halfway.div(halfway.length().max(1e-4))).toVar()
-        const flashed = smoothstep(0.45, 0.91, facing).mul(lit).toVar()
+        const facing = n.add(facetTilt(id)).normalize().dot(halfway.div(halfway.length().max(1e-4)))
         const shift = cosView.mul(0.87).add(id.mul(23.3).fract().mul(0.35))
         const spectral = mix(cool, violet, smoothstep(0.18, 0.78, shift))
         const hue = mix(spectral, color(0xffc494), smoothstep(0.964, 0.994, id).mul(0.9))
         const rimLight = mix(hue, pearl, smoothstep(0.90, 1.0, facing).mul(0.28))
-        const amount = smoothstep(0.70, 0.92, id).mul(shard).mul(flashed).mul(resolution)
-        out.assign(mix(out, rimLight.mul(1.20).min(vec3(1)), amount))
+        // Full strength in the flashed core (the clamp at 1.2 left them faint against pale ice).
+        out.assign(mix(out, rimLight.mul(1.20).min(vec3(1)), facets.x.mul(1.6).min(1)))
       })
     })
     const cleaved = mix(out, color(0x31959e), layers.x.mul(0.66))
@@ -139,8 +158,10 @@ export function glacialSurface(
   // through the shared terrain noise, with a restrained warm albedo bias under the cold sky.
   const bare = signals.y
   const ash = smoothstep(-0.54, 0.53, regolith.x.mul(0.85).add(regolith.y.mul(0.85))).toVar()
-  const dryTone = ash.mul(0.30).add(0.45).add(regolith.y.mul(0.12))
-  const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(bare)
+  // About the former mean tone (ash near 0.5, fine noise near 0), with a quarter of its broad blotches
+  // and a quarter of its grain relief: the Moon palette's own variation and the craters carry the rest.
+  const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(0.60)
+  const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(bare).mul(0.25)
   const near = float(1).sub(smoothstep(20, 100, distance))
   const mineralBalance = mix(vec3(1.04, 0.96, 0.80), vec3(1.17, 1.00, 0.65), near)
   return {
@@ -152,5 +173,9 @@ export function glacialSurface(
     rockCoverage: bare,
     rockRoughness: float(0.84).add(ash.mul(0.11)),
     iceRoughness: float(0.46).add(layers.x.mul(0.11)),
+    /** The lit shard, 0 to 1: its roughness and normal follow it (material.ts). */
+    facet: facets.y,
+    /** The shard's tilt, x and z, for its normal. */
+    facetTilt: facetTilt(facets.z).xz,
   }
 }

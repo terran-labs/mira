@@ -2776,8 +2776,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const curSnow = withSnow ? base.snow : float(0)
     const grainMix: GroundNode = curCloseGrain.y
     const glacial = curGlacial
+    // A lit ice facet is glossier, so the sun's highlight on it turns with the view (#756).
     const withGlacial = (r: GroundNode) => glacial
-      ? mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice)
+      ? mix(mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice), float(0.2), glacial.facet)
       : r
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
@@ -3057,6 +3058,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
+    // A lit Glacial ice facet leans by its own tilt, as the sparkle does below, so its highlight is directional (#756).
+    if (glacial) {
+      const facet = glacial.facet
+      If(facet.greaterThan(0), () => {
+        out.assign(out.add(vec3(glacial.facetTilt.x, glacial.facetTilt.y, 0).mul(facet).mul(0.6)).normalize())
+      })
+    }
     if (!richSurface || !withGlint) return vec3(out)
     const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {
