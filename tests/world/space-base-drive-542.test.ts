@@ -18,6 +18,7 @@ import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cy
 import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, MAX_DRIVABLE_RAMP_SLOPE_DEG, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
+import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { harness } from '../vehicles2/harness'
 import { followRoute, resample, VEHICLES, type P } from './spaceBaseDriver'
@@ -38,13 +39,18 @@ const UNDER = 0.45
 
 /** Seeds to build each design from; the blocking run uses one, wider sweeps set BASE_SEEDS. */
 const SEEDS = (process.env.BASE_SEEDS ?? '42').split(',').map(Number)
+const DISTRICTS = process.env.BASE_DISTRICTS === '1'
 
 function designs(): { id: string; plan: SpaceBasePlan }[] {
   const out: { id: string; plan: SpaceBasePlan }[] = []
   for (const seed of SEEDS) {
     const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
-    for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS]) out.push({ id: id + tag, plan: generateWorldSpaceBase(id, 1, seed) })
-    out.push({ id: 'arrival-court' + tag, plan: buildArrivalCourtPlan(2, seed, () => 0) })
+    for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court'] as const) {
+      const ground = () => 0
+      const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
+      out.push({ id: id + tag, plan })
+      if (DISTRICTS) out.push({ id: id + tag + ' district', plan: withSpaceBaseDistrict(plan, id, ground) })
+    }
   }
   return out
 }

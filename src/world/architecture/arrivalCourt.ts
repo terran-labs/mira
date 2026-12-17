@@ -1,9 +1,6 @@
 import { buildStraightRampPoints, paletteForLook, type ArchPrimitive, type SpaceBasePlan } from './grammar'
 
-import { withSpaceBaseDistrict } from "./districtLayout"
-
-const ARRIVAL_CORE_RADIUS = 88
-export const ARRIVAL_COURT_RADIUS = 350
+export const ARRIVAL_COURT_RADIUS = 88
 
 /** The portal arrival keeps the centre and forward vista open. Local -Z follows the pad heading. */
 export function buildArrivalCourtPlan(
@@ -211,14 +208,14 @@ export function buildArrivalCourtPlan(
     radius: lookR + 2.4, sides: 16, thickness: 0.85, glowRim: true,
   })
 
-  return withSpaceBaseDistrict({
+  return {
     archetype: 'geodesic-overpass',
     title: 'Connected Arrival Base',
     subtitle: 'Linked pavilions around the primary arrival pad',
     seed: (seed ^ 0x5670) >>> 0,
     palette,
-    footprintRadius: ARRIVAL_CORE_RADIUS,
+    footprintRadius: ARRIVAL_COURT_RADIUS,
     primitives,
     scaleVehiclePose: { x: 0, y: 0.08, z: -6, yaw: 0 },
-  }, "arrival-court", localTerrainY)
+  }
 }
