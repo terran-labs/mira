@@ -20,21 +20,23 @@ export function createDayPause() {
   const lookParam = params.get('terrain.look')
   let seed = seedParam?.value, look = lookParam?.value
   let room: string | undefined, assigned: string | null | undefined
-  let resume = ORBIT_DEFAULT
+  let resume: number | undefined
 
   const sync = () => {
     const net = hostControls()
     const nextRoom = net?.room, nextAssigned = net?.actualRoomName
     if (seed !== seedParam?.value || look !== lookParam?.value || room !== nextRoom ||
       (nextAssigned != null && nextAssigned !== (assigned ?? room))) {
-      resume = ORBIT_DEFAULT
+      resume = undefined
     }
     // A reconnect briefly hides the assigned seat. Keep it until the room confirms a seat.
     if (room !== nextRoom || nextAssigned != null) assigned = nextAssigned
     seed = seedParam?.value; look = lookParam?.value; room = nextRoom
 
     const rate = sunDayLength.value
-    if (rate !== 0) resume = rate
+    // A local write of the legacy -1 setting selects today's planet default. Store the
+    // actual duration so resuming a legacy room keeps the pace it had before pausing.
+    if (rate !== 0) resume = effectiveDayLength(rate)
     return rate === 0
   }
 
@@ -42,7 +44,7 @@ export function createDayPause() {
     sync,
     set(paused: boolean): void {
       if (sync() === paused || !canEditWorld()) return
-      params.set(sunDayLength.def.id, paused ? 0 : resume, 'local')
+      params.set(sunDayLength.def.id, paused ? 0 : resume ?? planetDayLength(currentPlanet().id), 'local')
     },
   }
 }

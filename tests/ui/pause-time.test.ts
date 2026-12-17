@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
 import { createDayPause } from '../../src/ui/inspector/dayLength'
-import { ORBIT_DEFAULT, bindDayClock, currentHour, effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
+import { currentPlanet } from '../../src/world/planets'
+import { ORBIT_DEFAULT, bindDayClock, currentHour, effectiveDayLength, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 
 const lengthId = sunDayLength.def.id
+const defaultDay = () => planetDayLength(currentPlanet().id)
 let now: number
 let unbind: () => void
 let room: { room: string; actualRoomName: string | null; canEditWorld: boolean }
@@ -14,7 +16,7 @@ beforeEach(() => {
   room = { room: 'world', actualRoomName: 'world', canEditWorld: true }
   vi.stubGlobal('window', { miraNet: room })
   params.set(worldSeed.def.id, worldSeed.def.default, 'remote')
-  params.set(lengthId, ORBIT_DEFAULT, 'remote')
+  params.set(lengthId, defaultDay(), 'remote')
   params.set(sunTimeOfDay.def.id, 9, 'remote')
   params.set(sunDayEpoch.def.id, now, 'remote')
   setDayClock(() => now)
@@ -50,10 +52,9 @@ describe('Pause time', () => {
 
   it('tracks a stop from Day length and clears the pause on reset', () => {
     const pause = createDayPause()
-    const orbitDay = effectiveDayLength()
     pause.set(true)
     pause.set(false)
-    expect(effectiveDayLength()).toBe(orbitDay)
+    expect(effectiveDayLength()).toBe(defaultDay())
 
     params.set(lengthId, 283)
     expect(pause.sync()).toBe(false)
@@ -67,7 +68,32 @@ describe('Pause time', () => {
     expect(pause.sync()).toBe(false)
     pause.set(true)
     pause.set(false)
-    expect(effectiveDayLength()).toBe(orbitDay)
+    expect(effectiveDayLength()).toBe(defaultDay())
+  })
+
+  it('resumes a legacy room at its previous effective rate without changing the hour', () => {
+    params.set(lengthId, ORBIT_DEFAULT, 'remote')
+    const legacyDay = effectiveDayLength()
+    expect(legacyDay).not.toBe(defaultDay())
+    const pause = createDayPause()
+    now += 20
+    const hour = currentHour()
+    pause.set(true)
+    now += 200
+    pause.set(false)
+    expect(effectiveDayLength()).toBe(legacyDay)
+    expect(currentHour()).toBeCloseTo(hour, 6)
+    now += legacyDay / 4
+    expect(currentHour()).toBeCloseTo((hour + 6) % 24, 6)
+  })
+
+  it('resumes an already-paused room at the current planet default when its rate is unknown', () => {
+    params.set(lengthId, 0, 'remote')
+    const pause = createDayPause()
+    const hour = currentHour()
+    pause.set(false)
+    expect(sunDayLength.value).toBe(defaultDay())
+    expect(currentHour()).toBeCloseTo(hour, 6)
   })
 
   it('reflects the host clock without allowing a locked guest to change it', () => {
@@ -82,17 +108,16 @@ describe('Pause time', () => {
 
   it('does not carry a custom rate into another room or terrain seed', () => {
     const pause = createDayPause()
-    const orbitDay = effectiveDayLength()
     params.set(lengthId, 283)
     pause.set(true)
     room.actualRoomName = 'world#2'
     pause.set(false)
-    expect(effectiveDayLength()).toBe(orbitDay)
+    expect(effectiveDayLength()).toBe(defaultDay())
 
     params.set(lengthId, 283)
     pause.set(true)
     params.set(worldSeed.def.id, worldSeed.def.default + 1, 'remote')
     pause.set(false)
-    expect(effectiveDayLength()).toBe(orbitDay)
+    expect(effectiveDayLength()).toBe(defaultDay())
   })
 })
