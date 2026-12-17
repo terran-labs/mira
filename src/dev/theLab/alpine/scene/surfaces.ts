@@ -55,13 +55,14 @@ function graniteMap() {
       const crushed = tile(u, v, 42, 47, 18)
       const grains = tile(u, v, 68, 61, 81)
       const fineChips = tile(u, v, 102, 97, 135)
-      const edge = jointEdge(u * cells + (warped - .5) * .90, v * cells + (packet - .5) * .92)
-      const seam = clamp(1 - edge * mix(8.7, 19, packet)) * mix(.30, 1, warped)
+      const edge = jointEdge(u * cells + (warped - .5) * .40 + .06 * crushed,
+        v * cells + (packet - .5) * .46 + .05 * grains)
+      const seam = clamp(1 - edge * mix(4, 14, packet)) * clamp(2 * warped - .48)
       const index = j * size + i
       const offset = index * 4
-      heights[index] = .37 * ribs + .24 * crushed - .22 * seam
-      const chips = .60 * crushed + .28 * grains + .12 * fineChips
-      pixels[offset + 2] = Math.round(clamp(.5 + (chips - .5) * 1.70) * 255)
+      heights[index] = .36 * ribs + .18 * crushed - .28 * seam + .14 * packet
+      const chips = .25 * crushed + .23 * grains + .31 * fineChips + .21 * noise(i, j)
+      pixels[offset + 2] = Math.round(clamp(.5 + (chips - .5) * 2.2) * 255)
       pixels[offset + 3] = Math.round(seam * 255)
     }
   }
@@ -135,34 +136,36 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         float distanceToEye = length(world - eye);
         float slope = clamp(n.y,0.0,1.0);
         vec3 gradient;
-        vec2 slab = projection(world * .019, n, gradient);
+        vec2 slab = projection(world * .0115, n, gradient);
         vec3 fineGradient;
         // Match the broad material's projection so flecks keep their shape
         // across the sides and shoulders of the boulder.
-        vec2 chips = projection(world * .66, n, fineGradient);
+        vec2 chips = projection(world * .87, n, fineGradient);
         float chipAmount = 1.0 - smoothstep(mix(12.0,21.0,detail), mix(47.0,74.0,detail), distanceToEye);
-        float cliff = (1.0 - smoothstep(.24,.77,slope)) * smoothstep(9.0,45.0,world.y);
+        float cliff = (1.0 - smoothstep(.33,.86,slope)) * smoothstep(8.0,31.0,world.y);
         // A shared oblique strike carries dark joints across several slabs.
         // Horizontal variation meanders along the strike and stops the
         // contours in weathered pockets. Derivatives only filter coverage.
         vec2 alongFace = vec2(world.x + .31 * world.z - .24 * world.y, world.y);
         float wash = noise2(alongFace * vec2(.019,.017) + world.z * vec2(.011,-.004));
-        float jointField = noise2(alongFace * vec2(.053,.012) + vec2(wash * 1.23, world.z * .017));
-        float edge = abs(jointField - .53);
-        float edgeWidth = clamp(fwidth(jointField),.003,.062);
-        float longJoint = (1.0 - smoothstep(.018,.047 + edgeWidth,edge)) *
-          smoothstep(.32,.64,wash) * cliff;
-        float flakeScar = smoothstep(.57,.77,jointField) * smoothstep(.43,.68,wash) * cliff;
-        float broadMottle = smoothstep(.20,.79,mix(slab.x,wash,cliff * .79));
+        // Two scales of erosion. Narrow drainage lines follow the fall of
+        // the cliff. Sheet edges run across it and break at exposed ribs.
+        vec2 face = vec2(world.x + .52 * world.z, world.y + .32 * world.z);
+        vec4 runnel = texture2D(granite, face * vec2(.008,.0014) + .032 * wash);
+        vec4 sheet = texture2D(granite, vec2(face.x * .002, (face.y - .14 * face.x) * .0055) + wash * .046);
+        float darkRun = smoothstep(.44,.78,runnel.b + .28 * (wash - .5));
+        float longJoint = clamp(runnel.a * 2.4 + sheet.a * 2.6 + darkRun * .63,0.,1.) * cliff;
+        float flakeScar = smoothstep(.56,.76,sheet.b) * (1. - darkRun) * cliff;
+        float broadMottle = smoothstep(.22,.76,mix(slab.x,wash * .47 + sheet.b * .53,cliff));
         float mineral = mix(slab.x,chips.x,chipAmount * .57);
         mineral = mix(mineral, .5, cliff * .56 * (1.0 - chipAmount));
         float wetShore = 1.0 - smoothstep(.00,.86,world.y + chips.x * .23);
-        float slabJoint = smoothstep(.060,.54,slab.y) * (.58 + .34 * slab.x);
-        float closeFissure = smoothstep(.075,.56,chips.y) * chipAmount;
-        float seam = max(slabJoint * mix(1.0,.42,cliff),closeFissure);
+        float slabJoint = smoothstep(.025,.37,slab.y);
+        float closeFissure = smoothstep(.075,.56,chips.y) * chipAmount * .45;
+        float seam = max(slabJoint,closeFissure);
         float wetStreak = (seam * .55 + longJoint * .67 + flakeScar * .15) * (1.0 - smoothstep(.31,.77,slope));
         float cavity = 1.0 - clamp(seam * .39 + longJoint * .51 + flakeScar * .19,0.0,.66);
-        vec3 rock = mix(vec3(.205,.229,.240),vec3(.54,.517,.466),broadMottle);
+        vec3 rock = mix(vec3(.106,.126,.148),vec3(.47,.458,.432),broadMottle);
         rock *= .85 + .28 * mineral;
         rock += vec3(.080,.072,.061) * flakeScar * (1.0 - longJoint);
         float mica = (1.0 - smoothstep(.20,.39,chips.x)) * chipAmount;
@@ -173,18 +176,17 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
           * chipAmount * (1.0 - .82 * seam) * (1.0 - .79 * wetShore);
         vec3 lichenColor = mix(vec3(.16,.188,.065),vec3(.38,.305,.126),feldspar);
         rock = mix(rock,lichenColor,lichen * .60);
-        rock *= 1.0 - .48 * seam - .29 * longJoint - .13 * wetStreak;
+        rock *= max(.12,1.0 - .55 * seam - .65 * longJoint - .16 * wetStreak);
         float ao = 1.0;
         vec3 albedo = rock * tint;
         float rockExposure = 1.0;
         #if LAND
           float grass = smoothstep(.49,.92,slope) * smoothstep(.56,2.8,world.y)
             * (1.0 - smoothstep(27.0,62.0,world.y)) * smoothstep(.17,.51,slab.x);
-          // The overlook sits on a weathered sheet above the shore. Expose
-          // the underside of its projecting shelf without changing ground.
+          // The overlook sits on a weathered sheet above the shore.
           vec2 ledge = world.xz - vec2(50.0,-20.0);
-          vec2 sheet = vec2(ledge.x + .29 * ledge.y, ledge.y - .22 * ledge.x);
-          float exposure = 1.0 - smoothstep(.54,1.0,length(sheet / vec2(13.0,19.0)));
+          vec2 shelf = vec2(ledge.x + .29 * ledge.y, ledge.y - .22 * ledge.x);
+          float exposure = 1.0 - smoothstep(.54,1.0,length(shelf / vec2(13.0,19.0)));
           grass *= 1.0 - exposure * (.62 + .21 * broadMottle);
           float turf = mix(slab.x, smoothstep(.17,.82,chips.x), chipAmount * .77);
           vec3 meadow = mix(vec3(.043,.067,.023),vec3(.154,.193,.072),turf);
@@ -201,9 +203,10 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
           }
         #endif
 
-        gradient += fineGradient * chipAmount * .15;
+        gradient += fineGradient * chipAmount * .27;
+        gradient.xy += (slopes(runnel) + slopes(sheet)) * cliff * .45;
         vec3 tangentGradient = gradient - n * dot(n,gradient);
-        float relief = mix(.10,.19,detail) * rockExposure * (1.0 - cliff * .36);
+        float relief = mix(.26,.36,detail) * rockExposure;
         vec3 roughNormal = normalize(n - tangentGradient * relief);
         float incidence = max(0.0,dot(roughNormal,sunDir));
         float crevice = 1.0 - rockExposure * (1.0 - mix(.40,1.0,cavity) * (1.0 - .22 * seam));

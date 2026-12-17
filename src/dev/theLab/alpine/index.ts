@@ -83,6 +83,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
       <div><p class="alpine-label">Solar Laboratory · Field study</p><h2 id="alpine-title" tabindex="-1">Alpine</h2></div>
       <p>Follow the fractures from the skyline to the shore. Try Traverse to inspect the rock under four wheels. This experiment runs separately from the Alpine drive.</p>
     </header>
+    <div class="alpine-viewer">
     <div class="alpine-vista" id="alpine-vista" tabindex="-1" aria-label="Alpine vista">
       <div class="alpine-canvas" role="group" aria-label="Procedurally rendered Alpine vista"></div>
       <p class="alpine-loading" role="status">Preparing the live vista…</p>
@@ -119,6 +120,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
         <p>Scrub the route. Peaks mark where Low and High disagree most under a wheel. This compares visible triangles, without vehicle physics.</p>
       </div>
     </section>
+    </div>
     <p class="alpine-vista-help">Drag or use the arrow keys to look around. Zoom with Shift + wheel or the + and − keys. Compare the high ridges at 55% and 100% of each look’s haze.</p>
     <nav class="alpine-jumps" aria-label="Alpine study sections">
       <a href="#alpine-looks-title">Looks</a>

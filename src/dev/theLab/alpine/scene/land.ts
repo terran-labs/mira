@@ -86,23 +86,29 @@ function escarpment(x: number, z: number, wall: Wall) {
   const section = intoWall - incision * throughFace
   const shoulder = clamp(1 - Math.abs(u) ** 3.1)
   const outline = shoulder ** .67 * smooth(0, .20, shoulder)
-  const crest = .91 + .17 * smooth(-.68, -.15, u - wall.crown)
-    - .27 * smooth(.19, .79, u - wall.crown)
-    + .056 * (noise(along * .046, wall.variation) - .5)
+  const crest = .96 + .16 * smooth(-.57, -.49, u - wall.crown)
+    - .16 * smooth(.29, .36, u - wall.crown)
+    - .12 * smooth(.60, .72, u - wall.crown)
+    + .085 * (noise(along * .077, wall.variation) - .5)
   const back = 1 - smooth(wall.depth * .39, wall.depth, intoWall)
 
   // Three hand-placed plates make broad, uneven shelves. One flank loses
   // its middle shelf where the face opens into a chute.
   const oblique = section + (u - wall.crown) * 9 + 5 * quarry
-  const terrace = .20 * smooth(-19, -6, oblique)
-    + .45 * smooth(-2, 11, oblique)
-    + .35 * smooth(12, 27, oblique + 6 * u * u)
+  // Displace the rock front along the strike. A vertical cleft should read
+  // from the crest through the face, even where the ledge below it turns.
+  const strike = along + .22 * section + 5 * quarry
+  const fissure = noise(strike * .11, wall.variation)
+  const rise = oblique - 8 * fissure ** 3 + 3 * noise(strike * .24, section * .031)
+  const terrace = .17 * smooth(-19, -6, rise)
+    + .56 * smooth(-2, 8, rise)
+    + .27 * smooth(9, 21, rise + 6 * u * u)
   const bedrock = wall.height * outline * crest * terrace * back
-  const scoopFloor = 1 - .16 * smooth(7, 25, incision) * throughFace
+  const scoopFloor = 1 - .09 * smooth(7, 25, incision) * throughFace
   const apron = 16 * smooth(-58, 1, intoWall) * (1 - smooth(8, 36, intoWall))
     * (1 - smooth(.64, 1.19, Math.abs(u))) * (.67 + .26 * noise(u * 5.5, wall.variation))
   const flakeField = noise(along * .17 + intoWall * .07, intoWall * .14 + wall.variation)
-  const flakes = (flakeField - .5) * 3.1 * smooth(21, 64, bedrock) * throughFace
+  const flakes = (flakeField - .5) * 7.5 * smooth(21, 64, bedrock) * throughFace
   return bedrock * scoopFloor + apron + flakes
 }
 
