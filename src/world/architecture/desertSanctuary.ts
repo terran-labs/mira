@@ -1,4 +1,3 @@
-import { withSpaceBaseDistrict } from "./districtLayout"
 /**
  * Futuristic Arabian Nights Desert Sanctuary procedural archetypes (#546, extending #542).
  *
@@ -790,10 +789,10 @@ export function generateDesertSanctuary(
   const s = seed | 0
   switch (archetype) {
     case 'celestial-onion-citadel':
-      return withSpaceBaseDistrict(buildCelestialOnionCitadel(s, paletteOverride ?? DESERT_SANCTUARY_PALETTES.celestialAlabaster))
+      return buildCelestialOnionCitadel(s, paletteOverride ?? DESERT_SANCTUARY_PALETTES.celestialAlabaster)
     case 'oasis-colonnade-bridge':
-      return withSpaceBaseDistrict(buildOasisColonnadeBridge(s, paletteOverride ?? DESERT_SANCTUARY_PALETTES.lapisGold))
+      return buildOasisColonnadeBridge(s, paletteOverride ?? DESERT_SANCTUARY_PALETTES.lapisGold)
     case 'star-pavilion-biosphere':
-      return withSpaceBaseDistrict(buildStarPavilionBiosphere(s, paletteOverride ?? DESERT_SANCTUARY_PALETTES.gildedOasis))
+      return buildStarPavilionBiosphere(s, paletteOverride ?? DESERT_SANCTUARY_PALETTES.gildedOasis)
   }
 }

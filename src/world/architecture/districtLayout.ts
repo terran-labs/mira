@@ -16,7 +16,7 @@ interface DistrictShape {
 
 const SHAPES: Record<DistrictStyle, DistrictShape> = {
   'arrival-court': { form: 'crescent', reach: 38, spread: 31, lift: 6, satellites: [1] },
-  'mire-spire-atrium': { form: 'fold', reach: 48, spread: 29, lift: 7.5, satellites: [-1] },
+  'mire-spire-atrium': { form: 'fold', reach: 48, spread: 29, lift: 6.0, satellites: [-1] },
   'geodesic-overpass': { form: 'oval', reach: 46, spread: 37, lift: 9, satellites: [-1, 1] },
   'spiral-skydeck': { form: 'fold', reach: 55, spread: 38, lift: 10, satellites: [1] },
   'pavilion-hangar': { form: 'crescent', reach: 42, spread: 35, lift: 7, satellites: [-1] },
@@ -169,12 +169,44 @@ export function withSpaceBaseDistrict(
   }
   const angles = Array.from({ length: open ? 65 : 64 }, (_, i) =>
     startAngle + (TAU - 2 * startAngle) * i / 64)
+  const satelliteSites = shape.satellites.map(side => {
+    const quarter = side > 0 ? 0.25 : 0.75
+    const angle = folded ? Math.PI : startAngle + (TAU - 2 * startAngle) * quarter
+    const junction = local(angle)
+    const radius = style === 'celestial-onion-citadel' ? 24 : 20.5
+    return {
+      junction, angle, radius,
+      u: junction.u + (folded ? 62 : 0),
+      v: junction.v + side * (radius + 31),
+    }
+  })
   let level = folded ? shape.lift + 7.2 : 9.5
   if (terrainY) {
+    const raiseForGround = (u: number, v: number, rise: number, radius: number, clearance: number) => {
+      const q = at(u, 0, v)
+      level = Math.max(level, terrainY(q[0], q[2]) + clearance - rise)
+      for (let i = 0; i < 8; i++) {
+        const sample = i * TAU / 8
+        const r = at(u + radius * Math.cos(sample), 0, v + radius * Math.sin(sample))
+        level = Math.max(level, terrainY(r[0], r[2]) + clearance - rise)
+      }
+    }
     for (const angle of angles) {
       const { u, v } = local(angle)
-      const q = at(u, 0, v)
-      level = Math.max(level, terrainY(q[0], q[2]) + 6.0 - crest(angle))
+      raiseForGround(u, v, crest(angle), HALF_WIDTH, 6.0)
+    }
+    for (const angle of [startAngle, Math.PI, ...(open ? [TAU - startAngle] : [])]) {
+      const { u, v } = local(angle)
+      raiseForGround(u, v, crest(angle), 15, 6.0)
+    }
+    for (const site of satelliteSites) {
+      const { u, v, angle, radius, junction } = site
+      const rise = crest(angle)
+      raiseForGround(u, v, rise, radius, 6.0)
+      for (let i = 1; i <= 10; i++) {
+        const t = i / 10
+        raiseForGround(junction.u + t * (u - junction.u), junction.v + t * (v - junction.v), rise, HALF_WIDTH, 6.0)
+      }
     }
   }
   const routeAt = (angle: number): Point => {
@@ -227,11 +259,12 @@ export function withSpaceBaseDistrict(
     // Stop the connector inside a satellite rim, leaving its central landmark and turning lane clear.
     const inset = toStation && toStation.radius > STATION_RADIUS ? toStation.radius - 4.2 : 0
     const tip: Point = [to[0] - tx * inset, to[1], to[2] - tz * inset]
-    const link: RampSpec = {
+    const link: RampSpec & { groundEntry?: true } = {
       kind: 'ramp',
       points: straight(from, tip, fromStation ? fromStation.radius + 2 : (terrainEntry ? 0 : 7),
         toStation ? toStation.radius + 2 - inset : 0),
       halfWidth: HALF_WIDTH,
+      ...(terrainEntry ? { groundEntry: true } : {}),
       thickness: SLAB, supportEvery: 5, guardRails: true, glowRails: true,
     }
     district.push(link)
@@ -274,15 +307,10 @@ export function withSpaceBaseDistrict(
   const outerLocal = local(Math.PI)
   addEntry(outerLocal.u, outerLocal.v, outer, 1)
 
-  for (const side of shape.satellites) {
-    const quarter = side > 0 ? 0.25 : 0.75
-    const angle = startAngle + (TAU - 2 * startAngle) * quarter
+  for (const { u, v, angle, radius } of satelliteSites) {
     // Folded roads cross at these bearings. Take the spur near the outer turnaround instead.
     const junction = folded ? outer : routeAt(angle)
-    const j = local(folded ? Math.PI : angle)
-    const radius = style === 'celestial-onion-citadel' ? 24 : 20.5
-    const offset = folded ? side * (b + radius + 30) : side * (radius + 31)
-    const satellite = at(j.u + (folded ? 29 : 0), junction[1], j.v + offset)
+    const satellite = at(u, junction[1], v)
     if (!folded) addStation(junction, STATION_RADIUS, 5, angle)
     addStation(satellite, radius, 8)
     addLink(junction, satellite)

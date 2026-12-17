@@ -1,4 +1,3 @@
-import { withSpaceBaseDistrict } from "./districtLayout"
 /**
  * Four playful, non-militant, explorational utopian sci-fi procedural space base archetypes (#542).
  *
@@ -1087,13 +1086,13 @@ export function generateBaseArchetype(
   const s = seed | 0
   switch (archetype) {
     case 'mire-spire-atrium':
-      return withSpaceBaseDistrict(buildMireSpireAtrium(s, paletteOverride ?? ARCH_PALETTES.mire))
+      return buildMireSpireAtrium(s, paletteOverride ?? ARCH_PALETTES.mire)
     case 'geodesic-overpass':
-      return withSpaceBaseDistrict(buildGeodesicOverpass(s, paletteOverride ?? ARCH_PALETTES.utopian))
+      return buildGeodesicOverpass(s, paletteOverride ?? ARCH_PALETTES.utopian)
     case 'spiral-skydeck':
-      return withSpaceBaseDistrict(buildSpiralSkydeck(s, paletteOverride ?? ARCH_PALETTES.alpine))
+      return buildSpiralSkydeck(s, paletteOverride ?? ARCH_PALETTES.alpine)
     case 'pavilion-hangar':
-      return withSpaceBaseDistrict(buildPavilionHangar(s, paletteOverride ?? ARCH_PALETTES.desert))
+      return buildPavilionHangar(s, paletteOverride ?? ARCH_PALETTES.desert)
   }
 }
 
