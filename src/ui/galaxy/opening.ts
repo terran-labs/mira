@@ -26,11 +26,21 @@ export const OPENING_SECONDS = 8.6
 /** Seconds from the opening's first frame to the pop (openingState below): where the score's drop lands when a tap began it. */
 export const POP_SECONDS = 1.2
 /**
- * When a tap began the opening (src/ui/TapToBegin.ts): the performance.now() at which its sound
- * is heard. The galaxy starts the opening there, not on whatever frame comes next, so a slow
- * frame cannot pull the picture and the sound apart.
+ * The page-clock time at which the opening sound is heard. A tap gate supplies the time
+ * before revealing the lobby; an already-authorized opening gets one try on its first frame.
  */
-export const openingCue: { at: number | null } = { at: null }
+export const openingCue: { at: number | null; firstFrame?: () => number | undefined } = { at: null }
+
+export function resolveOpeningCue(): void {
+  const firstFrame = openingCue.firstFrame
+  openingCue.firstFrame = undefined
+  openingCue.at ??= firstFrame?.() ?? null
+}
+
+export function clearOpeningCue(): void {
+  openingCue.firstFrame = undefined
+  openingCue.at = null
+}
 export const SETTLED_SECONDS = 7.8
 
 export type OpeningMode = 1 | 2

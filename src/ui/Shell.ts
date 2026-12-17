@@ -1774,6 +1774,18 @@ export class Shell implements System {
    * and made again once it can be; returns true when it took the entry.
    */
   deferEntry?: (enter: () => void) => boolean
+  private releaseDeferredEntryAudio?: () => void
+
+  resumeDeferredEntry(enter: () => void, releaseAudio?: () => void): void {
+    this.releaseDeferredEntryAudio = releaseAudio
+    try { enter() } finally { this.releaseDeferredEntryHold() }
+  }
+
+  private releaseDeferredEntryHold(): void {
+    const release = this.releaseDeferredEntryAudio
+    this.releaseDeferredEntryAudio = undefined
+    release?.()
+  }
 
   play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
     if (this.dropping) return
@@ -1795,7 +1807,7 @@ export class Shell implements System {
     try {
       this.galaxy?.setSurfaceWorld(galaxyId)
       // A direct join publishes its world before covered preparation stages any terrain.
-      join(); void this.enterWithoutFlight()
+      join(); void this.enterWithoutFlight(undefined, false, { arrivalCue: !automatic })
     } finally { releaseAudio() }
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
@@ -1930,7 +1942,7 @@ export class Shell implements System {
   }
 
   /** Reduced motion, direct play and autoplay use the same covered production draws. */
-  private async enterWithoutFlight(changeWorld?: () => void | boolean, switchingRoom = false) {
+  private async enterWithoutFlight(changeWorld?: () => void | boolean, switchingRoom = false, { arrivalCue = true } = {}) {
     if (this.dropping) return
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
@@ -1941,12 +1953,14 @@ export class Shell implements System {
     const ground = changeWorld ? this.ground : undefined
     const staged = ground?.staged
     let entering = true
+    let prepared = false
     try {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
+      prepared = true
     } catch (error) {
       console.warn('World preparation failed; entering anyway.', error)
     } finally {
@@ -1966,7 +1980,15 @@ export class Shell implements System {
           if (!this.playing) setNativeGameState(false, 'none')
           releaseAudio()
         }
-        this.onWorldArrival?.()
+        let playArrival = false
+        if (arrivalCue && prepared && this.playing && !this.abort.signal.aborted) {
+          const room = this.sessionNet()
+          // The existing wait can time out into solo fallback. A network arrival needs a welcome
+          // and completed placement, which onPrepareWorldArrival finishes before the reveal.
+          playArrival = !room || (room.connected && !room.arrivalPlacementPending && !room.joinStatus)
+        }
+        if (playArrival) this.audio.roomArrival(() => this.onWorldArrival?.())
+        else this.onWorldArrival?.()
         this.showHelp(false)
       }
     }
@@ -1987,6 +2009,9 @@ export class Shell implements System {
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
     let seen = 0
     try { seen = Number(localStorage.getItem('mira.descents')) || 0; localStorage.setItem('mira.descents', String(seen + 1)) } catch { /* Storage is optional. */ }
+    // The flight needs the first hold to schedule its warp. Direct entry still overlaps
+    // the pending hold with its own silent loading hold.
+    this.releaseDeferredEntryHold()
     // The music slows and fades over the dive (issue 453), ending before the cloud covers the view.
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
@@ -2218,7 +2243,7 @@ export class Shell implements System {
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
-    if (this.leftWorld) { void this.enterWithoutFlight(); return }
+    if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
     this.lobbyAddress?.showPlay(this.sessionNet()?.room ?? this.room)
     this.sessionNet()?.returnToWorld()
     this.biomeBanner?.close(false)
@@ -5697,8 +5722,9 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     ready() {
       stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = undefined
       const enter = pending
-      pending = undefined; show()
-      try { enter?.() } finally { releasePendingAudio?.(); releasePendingAudio = undefined }
+      const releaseAudio = releasePendingAudio
+      pending = undefined; releasePendingAudio = undefined
+      shell.resumeDeferredEntry(() => { show(); enter?.() }, releaseAudio)
     },
     dispose() {
       stopPreLoop(); stopGate(); events.abort(); clearInterval(countdown); line.remove(); resetStackLayout()

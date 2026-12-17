@@ -28,7 +28,8 @@ import type { VeilHold } from './LoadingScreen'
 
 /** The parts of GameAudio the gate uses. */
 export interface BeginAudio {
-  begin(popSeconds: number): Promise<void>
+  begin(popSeconds: number, stillOpening: () => boolean): Promise<void>
+  beginIfRunning(popSeconds: number): boolean
   cancelBegin(): void
   /** Set by begin: when the sound will be heard, on the page's clock. */
   readonly bangAt?: { page: number }
@@ -87,13 +88,27 @@ export async function soundBlocked(context: AudioContext | undefined = audioCont
 
 /** The hold for LoadingScreen.finish, or undefined where this load never waits. */
 export function tapToBegin(audio: BeginAudio): VeilHold | undefined {
-  if (!mayHold(entrySearch(), navigator.webdriver)) return undefined
-  return lift => { void hold(audio, lift) }
+  const search = entrySearch(), automated = navigator.webdriver
+  if (!mayHold(search, automated)) return undefined
+  const query = new URLSearchParams(search)
+  const normalOpening = !automated && !query.has('forge') && !ENTERING.some(key => query.has(key))
+  return lift => { void hold(audio, lift, normalOpening) }
 }
 
-async function hold(audio: BeginAudio, lift: () => void): Promise<void> {
+async function hold(audio: BeginAudio, lift: () => void, normalOpening: boolean): Promise<void> {
   const root = document.documentElement
-  if (!(await soundBlocked()) || root.dataset.boot !== 'loading') { lift(); return }
+  const blocked = await soundBlocked()
+  if (root.dataset.boot !== 'loading') { lift(); return }
+  const opening = introMode.value > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (!blocked) {
+    // The native clock can run before GameAudio finishes building its graph. Only the
+    // opening's first visible frame may try the cue, without holding up the veil.
+    if (normalOpening && opening) {
+      openingCue.firstFrame = () => audio.beginIfRunning(POP_SECONDS) ? audio.bangAt?.page : undefined
+    }
+    lift()
+    return
+  }
   root.dataset.boot = 'ready'
   const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches
   let storage: Storage | undefined
@@ -110,28 +125,31 @@ async function hold(audio: BeginAudio, lift: () => void): Promise<void> {
 
   const abort = new AbortController(), signal = abort.signal
   // A startup failure or the loading time limit lifts the veil without us: go with it.
-  const watch = new MutationObserver(() => { if (root.dataset.boot !== 'ready') end() })
+  const stillOpening = () => !signal.aborted && root.dataset.boot === 'ready'
+  const watch = new MutationObserver(() => { if (!stillOpening()) end() })
   let begun = false, grace: ReturnType<typeof setTimeout> | undefined
   const end = () => {
     if (signal.aborted) return
-    abort.abort(); clearTimeout(grace); watch.disconnect()
+    abort.abort(); clearTimeout(grace); watch.disconnect(); audio.cancelBegin()
     lift()
     gate.classList.add('is-leaving')
     setTimeout(() => gate.remove(), 400)
   }
   // The pop: where the opening plays, the score's drop lands on it; otherwise at once.
-  const opening = introMode.value > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches
   // Armed now, before any gesture: the clock may start inside the gesture's first event
   // (pointerdown on desktop, touchend on a phone), before the button hears its click. Whenever
   // it runs, the score's swell is scheduled and the veil lifts with it.
   // The opening starts where the sound is heard (openingCue), whichever frame draws it first.
-  audio.begin(opening ? POP_SECONDS : 0.05).then(() => { if (audio.bangAt) openingCue.at = audio.bangAt.page; end() }, end)
+  audio.begin(opening ? POP_SECONDS : 0.05, stillOpening).then(() => {
+    if (stillOpening() && audio.bangAt) openingCue.at = audio.bangAt.page
+    end()
+  }, end)
   // A gesture the browser did not accept as starting sound still begins, without it, so no
   // one has to tap twice. Sound then joins on the next gesture, fading in as usual.
   const tapped = () => {
     if (begun) return
     begun = true
-    grace = setTimeout(() => { audio.cancelBegin(); end() }, GRACE_MS)
+    grace = setTimeout(end, GRACE_MS)
   }
   gate.addEventListener('click', tapped, { signal })
   window.addEventListener('keydown', event => {

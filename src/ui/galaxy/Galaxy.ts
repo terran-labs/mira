@@ -45,7 +45,7 @@ import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOu
 import { PresentClock } from './presentClock'
 import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
-import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
+import { clearOpeningCue, introMode, LEAVING_SECONDS, openingCue, resolveOpeningCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
 let openingPlayed = false
 /** The loading veil is still up: loading, or waiting for the tap that begins (src/ui/TapToBegin.ts). */
@@ -3439,7 +3439,7 @@ export class Galaxy {
         // skip immediately. Pointer picking still needs a drawn frame.
         if (this.opening.start === null && !(event instanceof KeyboardEvent && event.key === 'Enter')) return
         if (event instanceof PointerEvent) this.skipped = { pointer: event.pointerId, screen: this.screen, sun: this.sunScreen }
-        this.opening = null; this.chrome(null); this.wake = 2
+        clearOpeningCue(); this.opening = null; this.chrome(null); this.wake = 2
       }, { capture: true, passive: true, signal })
       canvas.addEventListener('webglcontextlost', event => {
         if (this.canvas !== canvas || this.gl !== gl) return
@@ -3544,7 +3544,7 @@ export class Galaxy {
     this.clearTwinLayout()
     this.markStart = null; this.markRig.pose = null; this.leaving = null
     // An opening cut short here must not leave the lobby's controls held back.
-    if (this.opening) { this.opening = null; this.chrome(null) }
+    if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
     this.home()
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
@@ -4438,7 +4438,7 @@ export class Galaxy {
   /** For screenshots only: holds the opening at this many seconds in. */
   openingAt: number | null = null
   /** Plays the opening again now (for screenshots and checks). */
-  replayOpening(mode: number): void { if (mode > 0 && !this.reduced.matches) { this.opening = { start: performance.now(), mode: mode as OpeningMode }; this.wake = 2 } }
+  replayOpening(mode: number): void { if (mode > 0 && !this.reduced.matches) { clearOpeningCue(); this.opening = { start: performance.now(), mode: mode as OpeningMode }; this.wake = 2 } }
   /**
    * Holds the lobby's own controls (the hint, the links, the preview menu) while the opening
    * plays and fades them in as it settles: index.html's html[data-opening] rules. A skip
@@ -4453,9 +4453,16 @@ export class Galaxy {
   private chromeTimer: ReturnType<typeof setTimeout> | undefined
   private stepOpening(places: readonly { orbit: number }[]): OpeningState {
     const o = this.opening
-    if (!o) return SETTLED
+    if (!o) {
+      if (openingCue.firstFrame && !veiled()) clearOpeningCue()
+      return SETTLED
+    }
     // Held while the veil is up: loading, then waiting for the tap that begins it (TapToBegin.ts).
-    if (o.start === null && !veiled()) { o.start = openingCue.at ?? performance.now(); openingCue.at = null }
+    if (o.start === null && !veiled()) {
+      if (this.openingAt === null && introMode.value > 0) resolveOpeningCue()
+      else openingCue.firstFrame = undefined
+      o.start = openingCue.at ?? performance.now(); openingCue.at = null
+    }
     const at = this.openingAt ?? (o.start === null ? -1 : (performance.now() - o.start) / 1000)
     const state = openingState(at, o.mode, places.length)
     if (state.done) {
@@ -4904,7 +4911,7 @@ export class Galaxy {
     if (!this.gl) { this.options.onArrive(id); return }
     this.chosen = index; this.arriving = 0; this.arrived = false; this.settleTilt()
     // The name goes the way it came, from this instant: see leavingMark.
-    this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
+    clearOpeningCue(); this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
     const at = this.places()[index].position, sun = Math.atan2(-at[0], -at[2])
     const settle = approach(sun, this.spin(index, at), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
