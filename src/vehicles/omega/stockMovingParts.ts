@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { ROOF_BAY_Z } from './omegaGlb'
+import { glassX } from './stockTrim'
 
 const tau = Math.PI * 2
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -16,6 +17,7 @@ function buildGlass() {
     back = new StockParts(),
     roof = new StockParts()
   const top = (y: number) => crown(y) - 0.087
+  const roofZ = (x: number, y: number) => crown(y) - 0.02 * (x / 0.9) ** 2 - 0.004
   for (const side of [-1, 1]) {
     const frontPane = [
       [0.8, 0.469],
@@ -34,7 +36,6 @@ function buildGlass() {
     ]) {
       const verts: Point[] = [],
         faces: number[][] = []
-      const roofZ = (x: number, y: number) => crown(y) - 0.02 * (x / 0.9) ** 2 - 0.004
       for (let layer = 0; layer < 2; layer++)
         for (let i = 0; i < 5; i++)
           for (let j = 0; j < 5; j++) {
@@ -60,6 +61,15 @@ function buildGlass() {
         face([b, a, a + 25, b + 25])
       })
       roof.surface('glass', verts, faces, 32)
+      // Thin flexible seals belong to each pane. Their outer lip meets the side
+      // window in the closed state and withdraws before the roof starts to drop.
+      roof.rings('glass', [0, 0.25, 0.5, 0.75, 1].map(t => {
+        const y = mix(start - 0.012, end + 0.012, t)
+        const inner = roofZ(0.731, y) - 0.005, outer = top(y) + 0.002
+        const edge = glassX(top(y)) - 0.002
+        return [[0.731, inner], [edge, outer], [edge - 0.004, outer - 0.003], [0.731, inner - 0.004]]
+          .map(([x, z]): Point => [side * x, y, z])
+      }), 35)
     }
   }
   // A shallow crown lets a reflection travel across the liftgate without
@@ -76,7 +86,19 @@ function buildGlass() {
     backFaces.push([i, i + 1, i + 6, i + 5])
   }
   back.surface('glass', backPoints, backFaces)
-  return [group('omega-roof', roof), group('omega-drop-glass-side', sides), group('omega-drop-glass-back', back)]
+  const panels = group('omega-roof', roof)
+  for (const pane of panels.children) {
+    if (!(pane instanceof T.Mesh)) continue
+    const position = pane.geometry.attributes.position
+    const uv = new Float32Array(position.count * 2)
+    for (let i = 0; i < position.count; i++) {
+      if (Math.abs(position.getX(i)) < 0.7305) continue
+      uv[i * 2] = 2
+      uv[i * 2 + 1] = roofZ(0.727, -position.getZ(i)) - 0.008
+    }
+    pane.geometry.setAttribute('uv', new T.BufferAttribute(uv, 2))
+  }
+  return [panels, group('omega-drop-glass-side', sides), group('omega-drop-glass-back', back)]
 }
 function steering() {
   const p = new StockParts()
@@ -108,7 +130,7 @@ function steering() {
 
 function frontRoofBar() {
   const parts = new StockParts()
-  parts.rings('gloss', [0.624, 0.4, 0.05, -0.22].map(y =>
+  parts.rings('gloss', [0.611, 0.4, 0.05, -0.194].map(y =>
     [[-0.040, -0.025], [0.040, -0.025], [0.036, 0.002], [-0.036, 0.002]]
       .map(([x, dz]): Point => [x, y, crown(y) + dz]),
   ), 38)

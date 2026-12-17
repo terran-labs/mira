@@ -25,7 +25,7 @@ import { stockDraws } from '../skins/stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import {
-  OMEGA_6X6_REAR_SHIFT_Z, ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, splitByTriangle,
+  OMEGA_6X6_REAR_SHIFT_Z, ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, roofSealRetraction, splitByTriangle,
   type GlassPose, type OmegaGlbMaterial, type RoofPanelPose,
 } from './omegaGlb'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
@@ -93,6 +93,7 @@ export interface OmegaSculptedParts {
   roof: T.Group
   panels: T.Group[]
   panelHomes: T.Vector3[]
+  retractSeals: (amount: number) => void
   frontRoofBar?: T.Group
   frontRoofBarHome?: T.Vector3
   /** The drop glass: the group that drops, and each pane's pivot at its foot. */
@@ -567,12 +568,37 @@ export class OmegaBody {
     for (const pane of fixedPanes) fixedGlass.add(pane)
     body.add(fixedGlass)
     const panelParts = splitByTriangle(roofBaked, 4, (x, _y, z) => (z > ROOF_BOW_Z ? 2 : 0) + (x > 0 ? 1 : 0))
+    const sealEdits: ((amount: number) => void)[] = []
     const panels = panelParts.map((part, index) => {
       shade(part, false)
       mergeStatic(part, true)
-      const home = new T.Box3().setFromObject(part).getCenter(new T.Vector3())
+      const rigid = new T.Box3(), point = new T.Vector3()
+      part.traverse(o => {
+        if (!(o instanceof T.Mesh)) return
+        const { position, uv } = o.geometry.attributes
+        const seal: { i: number; x: number; y: number; dx: number; dy: number }[] = []
+        for (let i = 0; i < position.count; i++) {
+          point.fromBufferAttribute(position, i)
+          if (uv?.getX(i) !== 2) rigid.expandByPoint(point)
+          else seal.push({ i, x: point.x, y: point.y, dx: Math.sign(point.x) * 0.727 - point.x, dy: uv.getY(i) - point.y })
+        }
+        if (seal.length) sealEdits.push(amount => {
+          for (const { i, x, y, dx, dy } of seal) {
+            position.setX(i, x + dx * amount)
+            position.setY(i, y + dy * amount)
+          }
+          position.needsUpdate = true
+        })
+      })
+      const home = rigid.getCenter(new T.Vector3())
       return pivotAt(part, home, `omega-roof-panel-${index}`)
     })
+    let sealRetraction = 0
+    const retractSeals = (amount: number) => {
+      if (amount === sealRetraction) return
+      sealRetraction = amount
+      for (const edit of sealEdits) edit(amount)
+    }
     const panelHomes = panels.map(panel => panel.position.clone())
     const roof = new T.Group(); roof.name = 'omega-roof'
     roof.add(...panels)
@@ -633,7 +659,7 @@ export class OmegaBody {
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
     this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]
-    this.glb = { roof, panels, panelHomes, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, fixedGlass, steer }
+    this.glb = { roof, panels, panelHomes, retractSeals, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, fixedGlass, steer }
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
   }
@@ -642,6 +668,7 @@ export class OmegaBody {
   private poseGlbRoof(open: number): void {
     const glb = this.glb
     if (!glb) return
+    glb.retractSeals(roofSealRetraction(open))
     for (let i = 0; i < glb.panels.length; i++) {
       const pose = omegaRoofPanelPose(i, open, this.is6x6, this.panelPose), home = glb.panelHomes[i], panel = glb.panels[i]
       panel.position.set(home.x, home.y + pose.dy, home.z + pose.dz)

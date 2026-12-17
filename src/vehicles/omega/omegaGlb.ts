@@ -129,6 +129,8 @@ export const ROOF_BAY_PITCH = 0.937
 export const ROOF_BOW_Z = 0.267
 /** How far each pair drops below the roof's skin to slide under it: the rears clear the shell, the fronts the rears. */
 export const ROOF_DROP_REAR = 0.052, ROOF_DROP_FRONT = 0.070
+const ROOF_SEAL_RELEASE = 0.035
+export const roofSealRetraction = (open: number): number => smooth(clamp01(open) / ROOF_SEAL_RELEASE)
 /** The roof's front edge, and its rear lip on the 4x4 and the 6x6, along the body (blender ROOF_Y0, Y_SPOIL). */
 const ROOF_FRONT_Z = -0.72, ROOF_LIP_Z = 2.15, ROOF_STRETCH = 1.3, ROOF_STOCK_SPAN = 2.87
 /** The roof's measured top line as a share of its length (blender CROWN). */
@@ -161,7 +163,7 @@ export interface RoofPanelPose {
  * Each panel follows the roof's curve as it goes, so it never shows through the skin above it.
  */
 export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, out: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }): RoofPanelPose {
-  const t = clamp01(open), front = index < 2
+  const t = clamp01((open - ROOF_SEAL_RELEASE) / (1 - ROOF_SEAL_RELEASE)), front = index < 2
   const a = clamp01(t / 0.45), b = clamp01((t - 0.5) / 0.45)
   // Drop clear of the fixed sockets before sliding into the next bay.
   const slideA = ROOF_BAY_PITCH * smooth((a - 0.22) / 0.78), slideB = ROOF_BAY_PITCH * smooth((b - 0.22) / 0.78)
