@@ -12,7 +12,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics, RAPIER, GROUP_ALL, GROUP_TERRAIN, groups } from '../../src/core/physics'
+import { initPhysics, RAPIER, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, groups } from '../../src/core/physics'
 import type { VehicleKind } from '../../src/vehicles'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, LEVIATHAN_ENVELOPE, MAX_DRIVABLE_RAMP_SLOPE_DEG, type DeckSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
@@ -20,6 +20,7 @@ import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { resolveRoads } from '../../src/world/architecture/roadLanding'
 import { harness } from '../vehicles2/harness'
 import { followRoute, resample, VEHICLES, type P } from './spaceBaseDriver'
 
@@ -36,6 +37,7 @@ const SHOULDER = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.belt[1])) + LEV
 const CABIN_HALF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[0])) + 0.35
 const ROOF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[1])) + LEVIATHAN_DRAWING_GROUND + 0.3
 const UNDER = 0.45
+const COLLIDER_LOD = 1
 
 /** Seeds to build each design from; the blocking run uses one, wider sweeps set BASE_SEEDS. */
 const SEEDS = (process.env.BASE_SEEDS ?? '42').split(',').map(Number)
@@ -61,38 +63,40 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number }[
 /** Each drivable route in a plan, in both directions. */
 function routes(plan: SpaceBasePlan, districtStart = plan.primitives.length): Route[] {
   const out: Route[] = []
+  const roads = resolveRoads(plan.primitives, COLLIDER_LOD)
   const stations = plan.primitives.slice(districtStart).filter((p): p is DeckSpec => p.kind === 'deck' && p.guardRails === true)
   const add = (label: string, pts: P[]) => { out.push({ label, points: pts }, { label: `${label} (back)`, points: [...pts].reverse() }) }
   plan.primitives.forEach((p, i) => {
+    const road = roads.get(i)
+    const pts = road?.points.map(([x, y, z]): P => [x, y, z])
     if (p.kind === 'ramp') {
-      const pts = p.points.map(q => [q[0], q[1], q[2]] as P)
+      if (!pts) throw new Error(`Missing resolved ramp ${i}`)
       if (i >= districtStart && !p.openTip) {
+        // Identify the station by the authored tip. A fitted end can move along the approach.
+        const authoredTip = p.points[p.points.length - 1]
         const tip = pts[pts.length - 1], previous = pts[pts.length - 2]
         const deck = stations.find(d =>
-          Math.hypot(tip[0] - d.x, tip[2] - d.z) < 0.1 && Math.abs(d.y - tip[1]) < 0.1)
+          Math.hypot(authoredTip[0] - d.x, authoredTip[2] - d.z) < 0.1 && Math.abs(d.y - authoredTip[1]) < 0.1)
         if (deck) {
           const dx = tip[0] - previous[0], dz = tip[2] - previous[2]
           const spacing = Math.hypot(dx, dz)
+          if (spacing === 0) throw new Error(`No landing direction for ramp ${i}`)
           // Move a full vehicle length onto the plaza before asking the driver to stop or reverse.
           // Its nose stays inside the perimeter, so crossing an external guard cannot pass this test.
           const distance = Math.min(LEVIATHAN_ENVELOPE.length + 0.7, deck.radius - HALF_L - 1)
-          pts.push([tip[0] + dx / spacing * distance, deck.y, tip[2] + dz / spacing * distance])
+          const runout: P = [deck.x + dx / spacing * distance, deck.y, deck.z + dz / spacing * distance]
+          if ((runout[0] - tip[0]) * dx + (runout[2] - tip[2]) * dz > 0) pts.push(runout)
         }
       }
       // A jump kicker (open tip) is driven up only: it ends in the air by design.
       if (p.openTip) out.push({ label: `ramp ${i} (jump)`, points: pts })
       else add(`ramp ${i}`, pts)
     }
-    else if (p.kind === 'skybridge') {
-      // The drawn bridge arches 0.45 m up at mid-span (emitSkybridge); the route follows it.
-      const pts: P[] = []
-      for (let k = 0; k <= 16; k++) {
-        const t = k / 16
-        pts.push([p.from[0] + (p.to[0] - p.from[0]) * t, p.from[1] + (p.to[1] - p.from[1]) * t + Math.sin(t * Math.PI) * 0.45, p.from[2] + (p.to[2] - p.from[2]) * t])
-      }
-      add(`skybridge ${i}`, pts)
+    else if (p.kind === 'skybridge' || p.kind === 'overpass') {
+      if (!pts) throw new Error(`Missing resolved ${p.kind} ${i}`)
+      if (p.kind === 'overpass' && p.closed) pts.push(pts[0])
+      add(`${p.kind} ${i}`, pts)
     }
-    else if (p.kind === 'overpass') add(`overpass ${i}`, p.points.map(q => [q[0], q[1], q[2]] as P))
     else if (p.kind === 'room') {
       const dx = Math.sin(p.yaw), dz = Math.cos(p.yaw), h = p.length / 2 + 4
       add(`room ${i}`, [[p.x - dx * h, p.y, p.z - dz * h], [p.x + dx * h, p.y, p.z + dz * h]])
@@ -119,7 +123,7 @@ const formatXYZ = ({ x, y, z }: RAPIER.Vector) => [x, y, z].map(v => v.toFixed(3
 
 /** The primary collider is one mesh. Report a few of its faces in the failing box's frame. */
 function intersectingFaces(
-  mesh: ReturnType<typeof buildSpaceBaseGeometry>['collider'],
+  mesh: Pick<ReturnType<typeof buildSpaceBaseGeometry>['collider'], 'vertices' | 'indices'>,
   center: RAPIER.Vector,
   rotation: THREE.Quaternion,
   half: RAPIER.Vector,
@@ -145,14 +149,14 @@ function intersectingFaces(
     const points = [triangle.a, triangle.b, triangle.c].map(p => `(${formatXYZ(p)})`).join(' ')
     faces.push(`  face ${i / 3}: box-local normal (${formatXYZ(triangle.getNormal(normal))}), vertices ${points}`)
   }
-  return faces.join('\n') || '  no face overlap found in the primary mesh'
+  return faces.join('\n') || '  no face overlap found in the mesh'
 }
 
 describe('every vehicle drives every route of every space base (#542)', () => {
   const all = designs()
   for (const { id, plan, districtStart } of all) {
     describe(id, () => {
-      const built = buildSpaceBaseGeometry(plan, 1, true)
+      const built = buildSpaceBaseGeometry(plan, COLLIDER_LOD, true)
       const rs = routes(plan, districtStart)
 
       it('has routes to drive', () => { expect(rs.length).toBeGreaterThan(0) })
@@ -170,7 +174,8 @@ describe('every vehicle drives every route of every space base (#542)', () => {
         h.world.step()
         const body = new RAPIER.Cuboid(LANE_HALF, (SHOULDER - UNDER) / 2, HALF_L)
         const cabin = new RAPIER.Cuboid(CABIN_HALF, (ROOF - SHOULDER) / 2, HALF_L)
-        const filter = groups(GROUP_ALL, GROUP_TERRAIN)
+        // The sweep world has only the flat floor and the base. Use chassis membership for both queries.
+        const filter = groups(GROUP_VEHICLE, GROUP_ALL)
         const faults: string[] = []
         for (const r of rs.filter(r => !r.label.endsWith('(back)'))) {
           const pts = resample(r.points, 1)
@@ -199,10 +204,13 @@ describe('every vehicle drives every route of every space base (#542)', () => {
             if (bodyHit || cabinHit) {
               const detail = (name: string, hit: RAPIER.Collider | null, center: RAPIER.Vector, half: RAPIER.Vector) => {
                 if (!hit) return `${name}: clear`
-                const collisionGroups = `0x${(hit.collisionGroups() >>> 0).toString(16).padStart(8, '0')}`
+                const bits = hit.collisionGroups() >>> 0
+                const collisionGroups = `0x${bits.toString(16).padStart(8, '0')}`
                 const primary = hit.handle === baseCollider.handle
-                const label = `${name}: ${primary ? 'base mesh' : 'other collider'} groups=${collisionGroups}, center (${formatXYZ(center)}), half extents (${formatXYZ(half)})`
-                return primary ? label + '\n' + intersectingFaces(built.collider, center, q, half) : label
+                const guard = !primary && ((bits >>> 16) & GROUP_TERRAIN) === 0 && built.collider.guards
+                const mesh = primary ? built.collider : guard
+                const label = `${name}: ${primary ? 'base mesh' : guard ? 'guard mesh' : 'flat floor'} groups=${collisionGroups}, center (${formatXYZ(center)}), half extents (${formatXYZ(half)})`
+                return mesh ? label + '\n' + intersectingFaces(mesh, center, q, half) : label
               }
               faults.push([
                 `${r.label}: sample ${i} of ${pts.length} at (${a.map(v => v.toFixed(3)).join(', ')}), seat Y ${base.toFixed(3)}, yaw ${yaw.toFixed(3)}, pitch ${(-Math.atan(slope)).toFixed(3)} rad`,
