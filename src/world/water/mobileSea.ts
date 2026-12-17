@@ -21,7 +21,7 @@ import {
 } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopWeight0, currentSeaDetailSnapshot, detailHeight, detailOn,
-  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, visual,
 } from './seaDetail'
 import {
   waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
@@ -414,6 +414,15 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     return out.set(lowSunBoost * sunAbove * 0.65, alongExp, sunMax, 1 / sunMax)
   }
   const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
+  // Terms the same for every pixel, worked out once a frame here instead of per pixel (#743): x the whitecap wind
+  // gate, y the rough-sea cap (with x), z the rolling foam's wind gain, w daylight on the sun's highlight.
+  const smooth01 = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
+  const uniformTermsVec = new THREE.Vector4()
+  const uniformTerms = uniform(uniformTermsVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const w = currentSeaDetailSnapshot().windStrength
+    const windCap = smooth01(0.22, 0.22 + 0.66, w)
+    return uniformTermsVec.set(windCap, smooth01(0.45, 0.45 + 1.55, ampTotal.value * 2) * windCap, 0.35 + w * 0.45, smooth01(0, 0.08, sunDir.value.y))
+  })
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
   const sunLowShare = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sssSunShare(sunDir.value.y))
   const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
@@ -517,7 +526,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const sharedNoise = float(0).toVar()
     const hasChop = resolved(CHOP[0][0]).greaterThan(0.001).toVar()
     const nearShore = faceDirection.greaterThan(0).and(depth.lessThan(3.6)).and(depth.greaterThan(-0.25))
-    const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66).toVar()
+    const windCap = uniformTerms.x
     const crestN = crest.mul(invAmpTotal).mul(shoalHere).toVar()
     const capCrest = hermite(crestN, capParams.x, capParams.y).toVar()
     const mayCap = faceDirection.greaterThan(0).and(uIsSea).and(windCap.mul(capCrest).greaterThan(0.001))
@@ -607,13 +616,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         foam.assign(shoreBand.mul(shoreBand).mul(broken).mul(shoreFoam).mul(mix(float(0.8), float(1), waterModeU.x)))
         If(uIsSea.and(depth.lessThan(2.6)).and(breakup.greaterThan(0.35)), () => {
           const lines = smoothstep(0.76, 0.98, sin(depth.add(breakup.mul(1.2)).mul(1.7).add(seaFoamPhase.y)))
-          const roll = lines.mul(invHermite(depth, 0.5, 1 / 2.1)).mul(hermite(depth, 0.12, 1 / 0.35)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
+          const roll = lines.mul(invHermite(depth, 0.5, 1 / 2.1)).mul(hermite(depth, 0.12, 1 / 0.35)).mul(hermite(breakup, 0.35, 2.5)).mul(uniformTerms.z)
           foam.assign(max(foam, roll))
         })
         foam.mulAssign(detailShare)
       })
       If(mayCap, () => {
-        const roughCap = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
+        const roughCap = uniformTerms.y
         const capBreakup = hermite(breakup, capParams.z, capParams.w)
         foam.assign(max(foam, capCrest.mul(max(roughCap, hermite(slopeSq.sqrt(), 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(visual.min(1.2))))
       })
@@ -694,7 +703,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
       const diffuse = aboveCol.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
-      const dayAt = smoothstep(0, 0.08, sunDir.y)
+      const dayAt = uniformTerms.w
       let sunSpec: N
       if (f16) {
         sunSpec = mobileSeaSunF16({
