@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyPlanetCards } from '../../shared/previewParams'
 import {
-  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
+  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PINNED_MIN_HEIGHT, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePinnedCard, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
 } from '../../src/ui/galaxy/PlanetTooltip'
 import { planetCardById } from '../../src/world/planetFacts'
 import { PLANETS } from '../../src/world/planets'
@@ -90,6 +90,42 @@ describe('where the card stands', () => {
     expect(top.y).toBeGreaterThan(200 + 40 + 100)
     expect(bottom.y + box.height).toBeLessThan(640 - 40 - 100)
     for (const at of [top, bottom]) { expect(at.x).toBeGreaterThanOrEqual(CARD_MARGIN); expect(at.x + box.width).toBeLessThanOrEqual(host.width - CARD_MARGIN) }
+  })
+
+  it('held open on an upright phone, leaves the planet and the finger that pinned it uncovered (#747)', () => {
+    // The 390 x 844 held card, 336 x 446, over Fire at 205,432: placePlanetCard lays it over the
+    // planet, and a second tap where the first landed reached Enter World.
+    const host = { width: 390, height: 844 }, box = { width: 336, height: 446 }
+    const fire = { x: 205, y: 432, radius: 10, visible: true, caption: 30 }
+    const old = placePlanetCard(fire, host, box)
+    expect(old.y < fire.y && old.y + box.height > fire.y).toBe(true)
+    for (const size of [host, { width: 320, height: 568 }]) for (let y = 160; y < size.height - 160; y += 13) for (const radius of [3, 10, 18]) {
+      const p = { x: size.width / 2 + 17, y, radius, visible: true, caption: 30 }
+      const at = placePinnedCard(p, size, box)
+      const label = `${size.width}x${size.height} planet y ${y} r${radius}`
+      expect(at.height, label).toBeGreaterThanOrEqual(PINNED_MIN_HEIGHT)
+      expect(at.height, label).toBeLessThanOrEqual(box.height)
+      expect(at.y, label).toBeGreaterThanOrEqual(CARD_MARGIN)
+      expect(at.y + at.height, label).toBeLessThanOrEqual(size.height - CARD_MARGIN)
+      // Clear of the disc and its gap above, and of its name below.
+      if (at.side === 'above') expect(at.y + at.height, label).toBeLessThanOrEqual(y - radius - CARD_GAP)
+      else expect(at.y, label).toBeGreaterThanOrEqual(y + radius + CARD_GAP + 28)
+    }
+  })
+
+  it('held open where it fits whole beside the planet, stands where it always has, at full height', () => {
+    const host = { width: 1280, height: 800 }, box = { width: 336, height: 446 }
+    const p = { x: 676, y: 386, radius: 19, visible: true, caption: 40 }
+    expect(placePinnedCard(p, host, box)).toEqual({ ...placePlanetCard(p, host, box), height: box.height })
+  })
+
+  it('held open and fitted, stops short of the lobby\'s buttons below it', () => {
+    // Too tall to fit whole above or below; more room below, down to the buttons, than above.
+    const host = { width: 390, height: 700 }, box = { width: 336, height: 446 }
+    const dock = { x: 20, y: 600, width: 350, height: 90 }
+    const at = placePinnedCard({ x: 200, y: 270, radius: 10, visible: true, caption: 30 }, host, box, dock)
+    expect(at.side).toBe('below')
+    expect(at.y + at.height).toBeLessThanOrEqual(dock.y - CARD_MARGIN)
   })
 
   it('draws an icon for every fact, as a path and never a file', () => {

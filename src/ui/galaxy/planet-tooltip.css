@@ -229,6 +229,19 @@
   .planet-card.is-pinned .pc-history { display: none; }
   .planet-card.is-pinned .pc-enter { margin-top: 10px; min-height: 44px; }
 }
+/* The history and facts are one body, laid out as if the wrapper were not there... */
+.planet-card .pc-body { display: contents; }
+/* ...until a held card is fitted to the space above or below its planet (placePinnedCard, #747):
+   then the name and the buttons stay whole and the body between them scrolls. */
+.planet-card.is-pinned.is-fitted { display: flex; flex-direction: column; }
+.planet-card.is-pinned.is-fitted > * { flex: none; }
+.planet-card.is-pinned.is-fitted > .pc-body {
+  display: block; flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  /* The cut edge fades, so a part line reads as more to scroll, not as a fault. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+}
 
 /* Under a finger: a compact strip. The history steps aside so the facts fit a phone. */
 .planet-card.is-strip { width: min(366px, calc(100vw - 24px)); padding: 12px 14px 11px; }
