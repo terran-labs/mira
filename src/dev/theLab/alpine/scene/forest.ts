@@ -77,11 +77,14 @@ function spray(builder: MeshBuilder, from: T.Vector3, to: T.Vector3, width: numb
   }
 }
 
+const canopySources = new WeakMap<T.DataTexture, Uint8Array>()
+
 export function needleTexture() {
   const size = 256
   const bytes = new Uint8Array(size * size * 4)
   // Store foliage coverage separately from the needle tone so mipmaps retain clean cutout edges.
   for (let i = 0; i < size * size; i++) bytes.set([112, 125, 92], i * 4)
+  const detail = bytes.slice()
   const rand = random(seed + 115)
   // UV.x points from trunk to limb tip. Pack overlapping fans along the
   // whole length with dense centers and porous needle edges.
@@ -105,6 +108,24 @@ export function needleTexture() {
         bytes[offset + 1] = Math.min(255, value * 1.17)
         bytes[offset + 2] = Math.min(255, value * .77)
         bytes[offset + 3] = alpha
+
+        // Angle the flecks out from the fan's center line. Dense tufts open
+        // into combed edges, and the dark gaps get larger at the shoulders.
+        const lateral = y - cy
+        const along = x - cx - lateral * lean
+        const needleAxis = along - Math.abs(lateral) * .37
+        const warp = noise(needleAxis * .16, lateral * .12)
+        const tine = .5 + .5 * Math.cos((needleAxis * .29 + warp * 1.17) * Math.PI * 2)
+        const tuft = noise(needleAxis * .15, lateral * .075 + warp * .73)
+        const fiber = noise((along - lateral * .52) * .47, lateral * .19)
+        const notch = .079 + .17 * (1 - tine) + .14 * (1 - tuft)
+        const rim = Math.max(0, Math.min(1, (edge - radial - notch) * 5.8))
+        const porous = radial > .32 && tuft < .29 && tine < .37
+        detail[offset + 3] = Math.round(255 * rim * (porous ? .29 : .97))
+        const fleck = tone * (.51 + .27 * fiber + .36 * tine + .19 * tuft)
+        detail[offset] = Math.min(255, fleck)
+        detail[offset + 1] = Math.min(255, fleck * 1.16)
+        detail[offset + 2] = Math.min(255, fleck * (.71 + .14 * tuft))
       }
     }
   }
@@ -121,12 +142,22 @@ export function needleTexture() {
     }
     fan(x, 128 + mix(-9,9,rand()), mix(26,35,rand()), mix(25,37,rand()), .17, mix(93,132,rand()))
   }
-  return needleMap(bytes, size)
+  const texture = needleMap(detail, size, bytes)
+  canopySources.set(texture, bytes)
+  return texture
 }
 
-function needleMap(bytes: Uint8Array, size: number) {
+function needleMap(bytes: Uint8Array, size: number, coarseSource?: Uint8Array) {
   const texture = new T.DataTexture(bytes, size, size, T.RGBAFormat)
-  texture.mipmaps = needleMips(bytes, size)
+  const mips = needleMips(bytes, size)
+  if (coarseSource) {
+    // Small cards keep the dense fan footprint after individual needles
+    // begin to share the same screen pixel.
+    const canopyMips = needleMips(coarseSource, size)
+    texture.mipmaps = mips.map((mip, level) => mip.width <= 32 ? canopyMips[level] : mip)
+  } else {
+    texture.mipmaps = mips
+  }
   texture.magFilter = T.LinearFilter
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.needsUpdate = true
@@ -135,7 +166,7 @@ function needleMap(bytes: Uint8Array, size: number) {
 
 export function distantNeedleTexture(source: T.DataTexture) {
   const { width, height, data } = source.image
-  const original = data as Uint8Array
+  const original = canopySources.get(source) ?? (data as Uint8Array)
   const bytes = original.slice()
   // At treeline distances neighboring shoots occupy the same pixel. Merge small gaps
   // inside a spray before filtering its cutout, leaving the gaps between boughs intact.
