@@ -2,7 +2,7 @@ import { WordmarkRig, placeWordmark, wordmarkGlobeWipe, poseView, raisePlacement
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { WORDMARK_STUDY_REST } from '../../src/ui/brand/wordmarkStudy'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyWordmarkCenter, orbitLayout, orbitalPaths, overviewProjection, portraitBannerFitTop, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -186,6 +186,58 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const way = lobbyInkSunFloor(cutSun - 30, cutSun, top, bottom, inkAt(0.4, rise), inkGoal)
     expect(way - inkAt(0.4, rise)).toBeCloseTo(cutSun - inkGoal, 6)
     expect(lobbyInkSunFloor(0, 200, top, bottom, 10_000, 10)).toBe(bottom)
+  })
+
+  // #747: on a phone the card's centring used a scene bottom projected with the overview framing still
+  // drawn at the tap, then stepped up about 21 px when the ease landed and the portrait fit had raised
+  // the scene. A new selection keeps one pending report until the card is measured, then reports the
+  // landing fit once.
+  it('reports the landing scene bottom once for a new portrait selection, after the card is measured', () => {
+    const worlds = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp'].map(id => ({ id, seed: 1 }))
+    const bodies = worlds.map(world => bodyOf(world as Parameters<typeof bodyOf>[0]))
+    const width = 390, height = 844, top = 12, bannerTop = 374
+    const pose = { yaw: 0.7, pitch: 0.17, distance: 16.263 }
+    const reported: (number | undefined)[] = []
+    const make = (extra: object = {}): Galaxy => Object.assign(Object.create(Galaxy.prototype), {
+      options: { worlds, onSceneBottom: (y: number | undefined) => reported.push(y) },
+      hostWidth: width, hostHeight: height, orbitClock: 40, framing: [0.5, 0.5, 1], orbitCompression: 1,
+      selectedBiome: 'ice', selectionPose: pose, selectionManual: false, sceneBottomPending: true,
+      returnTo: { framing: true }, pendingEase: undefined, ...extra,
+    })
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const places = orbitLayout(bodies, 40, false, 'lobby-display')
+    // The landing framing as the frame's goal builds it: the card fit, then its details pan.
+    const fit = lobbyBannerFit([0.5, 0.5, 1], places, view, width, height, top, bannerTop, 24)
+    const galaxy = make()
+    const details = galaxy['detailsPan'](fit.frame, places, view, bannerTop, top, fit.compression, false)
+    const landing = { framing: [fit.frame[0], fit.frame[1] + details.pan / height, fit.frame[2]] as const, compression: fit.compression }
+    // Mid ease, eligible but not yet measured: nothing reported, still pending.
+    expect(galaxy['settlePendingSceneBottom'](true, undefined)).toBe(false)
+    expect(reported).toEqual([])
+    // Measured: one report, from the landing fit.
+    expect(galaxy['settlePendingSceneBottom'](true, () => landing)).toBe(true)
+    // Later frames: nothing more.
+    expect(galaxy['settlePendingSceneBottom'](true, () => landing)).toBe(false)
+    expect(reported.length).toBe(1)
+    // It is the bottom the landed view reports, with every globe drawn there still inside it.
+    const landed = make({ framing: landing.framing, orbitCompression: landing.compression })
+    landed['reportSceneBottom'](pose)
+    expect(reported[0]).toBe(reported[1])
+    const { project, sun } = overviewProjection(view, { width, height, frame: landing.framing })
+    for (const place of places) {
+      const disc = project(place.position, place.radius)
+      if (disc.visible) expect(reported[0]!).toBeGreaterThanOrEqual(sun.y + (disc.y - sun.y) * landing.compression + disc.radius)
+    }
+    // Dropped without a report: a manual move, deselection, leaving the portrait card layout, and a view at
+    // rest before any measurement (reduced motion's snap, or a card never measured).
+    for (const [extra, eligible] of [[{ selectionManual: true }, true], [{ selectedBiome: undefined }, true], [{}, false],
+      [{ returnTo: null }, true]] as const) {
+      const other = make(extra)
+      reported.length = 0
+      expect(other['settlePendingSceneBottom'](eligible, undefined)).toBe(false)
+      expect(other['settlePendingSceneBottom'](true, () => landing)).toBe(false)
+      expect(reported).toEqual([])
+    }
   })
 
   it.each([

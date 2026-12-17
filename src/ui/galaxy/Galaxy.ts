@@ -3090,6 +3090,8 @@ export class Galaxy {
   private selectionManual = false
   private sceneBottom?: number
   private sceneBottomKey = ''
+  /** A new selection's scene bottom still waits for the first frame that can fit its card (#747). */
+  private sceneBottomPending = false
   private pendingEase?: { yaw: number; pitch: number; distance: number }
   /**
    * Ease to a pose keeping the name lit (frameName's ease). Reduced motion jumps there. Not
@@ -3914,15 +3916,15 @@ export class Galaxy {
     // on (#747): the selected pitch and distance, with the frozen rise. Not the trailing rig.
     const cardMark = fitBanner && !compactLandscape && this.selectedBiome !== undefined && this.selectionPose
       ? this.selectedMarkAbove(frame[2])?.(this.selectionPose.pitch) : undefined
-    const fitAt = (detailsTop: number | undefined) => {
+    const fitAt = (detailsTop: number | undefined, at: ReturnType<typeof poseView> = view) => {
       const bottom = compactLandscape ? fitBottom : detailsTop
       const portrait = fitBanner && bottom !== undefined
-        ? this.frameForBanner(frame, places, view, fitTop, bottom, cardMark) : undefined
+        ? this.frameForBanner(frame, places, at, fitTop, bottom, cardMark) : undefined
       const fitted: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing
         ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
       const compression = portrait?.compression ?? 1
       const details = fitOverview && detailsTop !== undefined
-        ? this.detailsPan(fitted, places, view, detailsTop, fitTop, compression, compactLandscape, cardMark) : undefined
+        ? this.detailsPan(fitted, places, at, detailsTop, fitTop, compression, compactLandscape, cardMark) : undefined
       return { fitted, compression, details }
     }
     const fitPortraitCard = fitBanner && !compactLandscape && this.selectedBiome !== undefined
@@ -3940,6 +3942,21 @@ export class Galaxy {
       }
     }
     const { fitted: fittedFrame, compression: compressionGoal, details } = fit
+    // A new automatic portrait selection: the card is placed from the scene the view will land on, in
+    // the first frame that can fit it (the card's fitting top measured), not from the overview framing
+    // still drawn at the tap. The same fit, details pan and name reserve as the frame's own goal, at the
+    // selected pose; reported once, so the card does not step up when the ease lands (#747).
+    if (this.sceneBottomPending) {
+      // Eligible: the portrait card layout, whether or not the card's fitting top is measured yet.
+      // Ready: measured, so the frame's own fit can be evaluated at the selected pose.
+      const eligible = fitOverview && !compactLandscape && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
+      const pose = this.selectionPose
+      this.settlePendingSceneBottom(eligible, pose && fitPortraitCard && appliedTop !== undefined ? () => {
+        const landing = fitAt(appliedTop, poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN))
+        const pan = landing.details?.pan ?? 0
+        return { framing: pan > 0 ? [landing.fitted[0], landing.fitted[1] + pan / this.hostHeight, landing.fitted[2]] : landing.fitted, compression: landing.compression }
+      } : undefined)
+    }
     const extraPan = details?.pan ?? 0
     const frameGoal: Readonly<Vec> = extraPan > 0 ? [fittedFrame[0], fittedFrame[1] + extraPan / this.hostHeight, fittedFrame[2]] : fittedFrame
     const detailsPanGoal = fitOverview && bannerTop !== undefined
@@ -5029,7 +5046,7 @@ export class Galaxy {
     this.followSearch = null; this.followChoice = null; this.followCancelled = false; this.followRecheck = false
     this.followAnchor = id !== undefined ? this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock : null
     this.followSelected = id !== undefined
-    if (id === undefined) this.followPending = false
+    if (id === undefined) { this.followPending = false; this.sceneBottomPending = false }
     if (id !== undefined) this.frameSelection()
     else if (previous !== undefined && (this.selectionPose || this.pendingEase)) {
       this.pendingEase = undefined
@@ -5160,6 +5177,8 @@ export class Galaxy {
     // Tell the host where the scene will end in the view being eased to, so the card is placed
     // once, before it shows, rather than moving when the ease lands.
     this.reportSceneBottom(this.selectionPose)
+    // Where the card's fit can be computed, the first frame replaces this with the landing scene.
+    this.sceneBottomPending = true
     this.easeTo(this.selectionPose)
   }
   /**
@@ -5167,11 +5186,31 @@ export class Galaxy {
    * to the host for the open card. From the chosen pose, never the live view, so a drag or a
    * planet's motion does not move the card; again only when the screen or its frame changes.
    */
-  private reportSceneBottom(pose: OverviewPose): void {
+  /**
+   * A new selection's one first-open report (#747), from the render loop. Kept while the selection is
+   * automatic and the screen keeps the portrait card layout; made once, with `landing` (the frame's goal
+   * fit at the selected pose), as soon as the card's fitting top is measured. Dropped on leaving that
+   * layout, deselecting or a manual camera move, and when the view rests before any measurement (its
+   * resting report then stands in, as before). Returns whether it reported.
+   */
+  private settlePendingSceneBottom(eligible: boolean, landing: (() => { framing: Readonly<Vec>; compression: number }) | undefined): boolean {
+    if (!this.sceneBottomPending) return false
+    const pose = this.selectionPose
+    if (!eligible || !pose || this.selectedBiome === undefined || this.selectionManual) { this.sceneBottomPending = false; return false }
+    if (landing) {
+      const { framing, compression } = landing()
+      this.sceneBottomPending = false
+      this.reportSceneBottom(pose, framing, compression)
+      return true
+    }
+    if (!this.returnTo && !this.pendingEase) this.sceneBottomPending = false
+    return false
+  }
+  private reportSceneBottom(pose: OverviewPose, framing: Readonly<Vec> = this.framing, compression = this.orbitCompression): void {
     const width = this.hostWidth, height = this.hostHeight
     const at = { ...pose, reach: pose.distance, target: [0, 0, 0] as Vec }
     const view = this.options.landscapeSky?.() !== undefined ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
-    const { project, sun } = overviewProjection(view, { width, height, frame: this.framing })
+    const { project, sun } = overviewProjection(view, { width, height, frame: framing })
     // The lowest any globe actually reaches over a whole lap in this view (sampled from one set of
     // display paths), plus room for its name below it: static for the pose, so the card never
     // follows a planet and no planet later runs into it. The orbits' silhouette overstated this.
@@ -5181,10 +5220,10 @@ export class Galaxy {
     // label reached 4 px into a phone card between 24 samples). Run only when the pose or screen changes.
     for (let k = 0; k < SCENE_BOTTOM_SAMPLES; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / SCENE_BOTTOM_SAMPLES)) {
       const disc = project(place.position, place.radius)
-      if (disc.visible) lowest = Math.max(lowest, sun.y + (disc.y - sun.y) * this.orbitCompression + disc.radius + SCENE_LABEL_ROOM)
+      if (disc.visible) lowest = Math.max(lowest, sun.y + (disc.y - sun.y) * compression + disc.radius + SCENE_LABEL_ROOM)
     }
     this.sceneBottom = lowest
-    this.sceneBottomKey = [width, height, ...this.framing, this.orbitCompression].map(v => v.toFixed(3)).join()
+    this.sceneBottomKey = [width, height, ...framing, compression].map(v => v.toFixed(3)).join()
     this.options.onSceneBottom?.(this.sceneBottom)
   }
   get pinnedWorld(): string | undefined { return this.pinned }
