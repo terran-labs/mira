@@ -73,7 +73,7 @@ export function districtFootprintClear(
       case 'ramp': return ribbon(p.points, p.halfWidth, false, p.groundEntry || p.terrainSeated || (!p.openTip && (p.points[0]?.[1] ?? Infinity) <= 1.5), road)
       case 'avenue': return ribbon(p.points, p.halfWidth, false)
       case 'overpass': return ribbon(p.points, p.halfWidth, p.closed ?? false, false, road)
-      case 'skybridge': return ribbon(skybridgeCenterline(p.from, p.to), p.halfWidth, false, false, road)
+      case 'skybridge': return ribbon(skybridgeCenterline(p.from, p.to, p.halfWidth), p.halfWidth, false, false, road)
       case 'deck': return disk(p.x, p.z, p.radius, p.y)
       case 'dome':
       case 'onion-dome':

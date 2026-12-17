@@ -111,10 +111,32 @@ describe('Space base road landings', () => {
   })
 
   it('does not turn a short bridge between level decks into an undrivable crest', () => {
-    const shape = skybridgeCenterline([0, 8, 0], [1.95, 8, 0])
+    const shape = skybridgeCenterline([0, 8, 0], [1.95, 8, 0], 4.5)
     for (let i = 1; i < shape.length; i++) {
       const [x, y] = shape[i], [px, py] = shape[i - 1]
       expect(Math.abs(y - py)).toBeLessThan((x - px) * MAX_DRIVABLE_RAMP_TAN)
+    }
+  })
+
+  it('seats both Spiral mouths across the shoulders on the actual polygon deck', () => {
+    const base = generateWorldSpaceBase('spiral-skydeck', 3, 42)
+    const roads = resolveRoads(base.primitives, 1)
+    const built = buildSpaceBaseGeometry(base)
+    const { deck: surface } = built.meshes
+    for (const [index, receiver] of [[2, 9], [3, 4]] as const) {
+      const road = roads.get(index)!
+      const l = road.edges.left.at(-1)!, r = road.edges.right.at(-1)!
+      const tip = road.points.at(-1)!
+      const deckOnly = buildSpaceBaseGeometry({ ...base, primitives: [base.primitives[receiver]] }).meshes.deck
+      for (const t of [0.075, 0.49, 0.925]) {
+        const x = l[0] + (r[0] - l[0]) * t, z = l[2] + (r[2] - l[2]) * t
+        expect(surfaceHits(deckOnly.positions, deckOnly.indices, x, z, true).some(y => Math.abs(y - tip[1]) < 1e-5)).toBe(true)
+        const upper = surfaceHits(surface.positions, surface.indices, x, z, true)
+          .filter(y => Math.abs(y - tip[1]) < 0.12)
+        expect(upper.length, `Spiral route ${index} cross-section ${t}`).toBeGreaterThan(0)
+        expect(Math.max(...upper) - Math.min(...upper)).toBeLessThan(1e-5)
+        expect(upper[0]).toBeCloseTo(tip[1], 5)
+      }
     }
   })
 
@@ -162,7 +184,7 @@ it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landin
     for (const [index, route] of plan.primitives.entries()) {
       if (route.kind !== 'ramp' && route.kind !== 'skybridge') continue
       const points = resolved.get(index)!.points
-      const authored = route.kind === 'ramp' ? route.points : skybridgeCenterline(route.from, route.to)
+      const authored = route.kind === 'ramp' ? route.points : skybridgeCenterline(route.from, route.to, route.halfWidth)
       for (const end of [0, points.length - 1]) {
         const tip = points[end], previous = points[end === 0 ? 1 : end - 1]
         if (!previous || tip[1] <= 1.5 || (route.kind === 'ramp' && route.openTip && end !== 0)) continue

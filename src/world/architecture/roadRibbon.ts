@@ -32,10 +32,12 @@ export function ribbonEdges(points: readonly RoadPoint[], halfWidth: number, clo
   return { left, right, rightVecs }
 }
 
-export function skybridgeCenterline(from: RoadPoint, to: RoadPoint): RoadVertex[] {
+export function skybridgeCenterline(from: RoadPoint, to: RoadPoint, halfWidth = 0): RoadVertex[] {
   const span = Math.hypot(to[0] - from[0], to[2] - from[2])
   // Reserve half the available grade for saddles where the deck and bridge meet.
-  const crown = Math.min(0.45, Math.max(0, span * MAX_DRIVABLE_RAMP_TAN - Math.abs(to[1] - from[1])) / (2 * Math.PI))
+  // A connector shorter than its own half-width is a landing, with no separate arch.
+  const crown = span <= halfWidth ? 0
+    : Math.min(0.45, Math.max(0, span * MAX_DRIVABLE_RAMP_TAN - Math.abs(to[1] - from[1])) / (2 * Math.PI))
   return Array.from({ length: 9 }, (_, i) => {
     const t = i / 8
     return [

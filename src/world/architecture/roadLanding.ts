@@ -6,6 +6,7 @@ import { anchorRampPointsToTerrain } from './rampGrounding'
 const EPSILON = 1e-7
 const END_HEIGHT_TOLERANCE = 0.15
 const MAX_LANDING_CORRECTION = 1.1
+const PROFILE_OVERLAP = 0.10
 
 interface FlatLandingSurface {
   readonly y: number
@@ -81,11 +82,14 @@ function inside(point: RoadPoint, boundary: readonly RoadPoint[]): boolean {
 function seatChord(
   tip: RoadPoint, next: RoadPoint, halfWidth: number,
   fits: (left: RoadVertex, right: RoadVertex, center: RoadVertex) => boolean,
+  ring = false,
 ): RoadVertex | undefined {
   const heading = Math.atan2(tip[2] - next[2], tip[0] - next[0])
   // Try the authored heading first. A curved approach can finish tangentially just outside
   // a polygon corner, so also allow a shallow inward correction along the existing approach.
-  const directions = [0, -0.18, 0.18, -0.36, 0.36, -0.54, 0.54].map(turn =>
+  const turns = [0, -0.18, 0.18, -0.36, 0.36, -0.54, 0.54]
+  if (ring) turns.push(-0.75, 0.75, -1, 1, -1.25, 1.25, -Math.PI / 2, Math.PI / 2)
+  const directions = turns.map(turn =>
     [Math.cos(heading + turn), Math.sin(heading + turn)])
   for (let run = 0; run <= halfWidth * 2.5; run += 0.25) {
     for (const [dx, dz] of directions) {
@@ -154,7 +158,7 @@ export function landedRoadFaces(faces: readonly RoadVertex[][], landing: DeckLan
     for (const polygon of outsideDeck(face, landing)) {
       for (let i = 1; i + 1 < polygon.length; i++) {
         const a = polygon[0], b = polygon[i], c = polygon[i + 1]
-        if (roadTriangleArea(a, b, c) > EPSILON) output.push([a, b, c])
+        if (hasStoredArea(a, b, c)) output.push([a, b, c])
       }
     }
   }
@@ -191,8 +195,17 @@ export function resolveFlatLandings(
     }).sort((a, b) => Math.abs(tip[1] - a.y) - Math.abs(tip[1] - b.y))
     for (const deck of candidates) {
       const { outer, inner } = deck
-      const seated = seatChord(tip, next, halfWidth, (left, right) =>
-        inside(left, outer) && inside(right, outer) && (!inner.length || !chordCoverage(left, right, [inner]).length))
+      const covered = (left: RoadVertex, right: RoadVertex) =>
+        inside(left, outer) && inside(right, outer) && (!inner.length || !chordCoverage(left, right, [inner]).length)
+      const seated = seatChord(tip, next, halfWidth, (left, right, center) => {
+        if (!covered(left, right)) return false
+        // Tight bends can hold the inside edge at the previous station. Verify the emitted
+        // chord as well as the unclamped road width before removing the overlapping surface.
+        const candidate = points.slice()
+        candidate[end] = center
+        const edges = ribbonEdges(candidate, halfWidth, false)
+        return covered(edges.left[end], edges.right[end])
+      }, inner.length > 0)
       if (!seated) continue
       seated[1] = deck.y
       points[end] = seated
@@ -243,9 +256,17 @@ interface RoadPlan {
 
 interface ProfileLanding {
   readonly end: number
-  readonly previous: RoadPoint
   readonly seat: RoadVertex
   readonly faces: readonly RoadFace[]
+}
+
+/** A positive area in doubles can collapse once the collider and render buffers use float32. */
+function hasStoredArea(a: RoadVertex, b: RoadVertex, c: RoadVertex): boolean {
+  if (roadTriangleArea(a, b, c) <= EPSILON) return false
+  const ax = Math.fround(a[0]), az = Math.fround(a[2])
+  const bx = Math.fround(b[0]), bz = Math.fround(b[2])
+  const cx = Math.fround(c[0]), cz = Math.fround(c[2])
+  return (bz - az) * (cx - ax) - (bx - ax) * (cz - az) > EPSILON * 2
 }
 
 export interface ResolvedRoad {
@@ -321,18 +342,55 @@ function chooseProfile(
       const height = profileHeight(ahead(d), faces)
       return height !== undefined && Math.abs(height - tip[1]) <= 0.55
     })) continue
-    const seat = seatChord(tip, previous, halfWidth, (left, right) => coversChord(left, right, faces))
+    const seat = seatChord(tip, previous, halfWidth, (left, right, center) => {
+      if (!coversChord(left, right, faces)) return false
+      const segmentX = center[0] - previous[0], segmentZ = center[2] - previous[2]
+      const segmentLength = Math.hypot(segmentX, segmentZ)
+      if (segmentLength <= PROFILE_OVERLAP) return false
+      // Positive overlap lets subtraction split the donor at every crease in the receiver.
+      // A chord that only touches the boundary interpolates past the receiver's center crest.
+      const behind = (p: RoadVertex): RoadVertex => [
+        p[0] - segmentX * PROFILE_OVERLAP / segmentLength, p[1], p[2] - segmentZ * PROFILE_OVERLAP / segmentLength,
+      ]
+      return coversChord(behind(left), behind(right), faces)
+    })
     if (!seat) continue
     const travel = Math.hypot(seat[0] - tip[0], seat[2] - tip[2])
     if (travel >= nearest) continue
     seat[1] = profileHeight(seat, faces) ?? tip[1]
-    best = { end, previous: tip, seat, faces }
+    best = { end, seat, faces }
     nearest = travel
   }
   return best
 }
 
-function subtractProfile(faces: readonly RoadFace[], profile: ProfileLanding): RoadFace[] {
+function fittedProfilePoint(p: RoadVertex, profile: ProfileLanding, blendRun: number): RoadVertex {
+  const onDeck = profileHeight(p, profile.faces)
+  if (onDeck !== undefined) return Math.abs(onDeck - p[1]) <= MAX_LANDING_CORRECTION ? [p[0], onDeck, p[2]] : p
+  let nearest2 = blendRun * blendRun
+  let height = p[1]
+  for (const face of profile.faces) {
+    for (let i = 0; i < face.length; i++) {
+      const a = face[i], b = face[(i + 1) % face.length]
+      const dx = b[0] - a[0], dz = b[2] - a[2], length2 = dx * dx + dz * dz
+      if (length2 < EPSILON) continue
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[2] - a[2]) * dz) / length2))
+      const distance2 = (p[0] - a[0] - t * dx) ** 2 + (p[2] - a[2] - t * dz) ** 2
+      if (distance2 >= nearest2) continue
+      nearest2 = distance2
+      height = a[1] + (b[1] - a[1]) * t
+    }
+  }
+  const t = Math.sqrt(nearest2) / blendRun
+  const weight = 1 - t * t * (3 - 2 * t)
+  return weight > EPSILON && Math.abs(height - p[1]) <= MAX_LANDING_CORRECTION
+    ? [p[0], p[1] + (height - p[1]) * weight, p[2]] : p
+}
+
+function subtractProfile(
+  faces: readonly RoadFace[], profile: ProfileLanding, blendRun: number,
+  flatEdge?: readonly [RoadVertex, RoadVertex],
+): RoadFace[] {
   const output: RoadFace[] = []
   for (const face of faces) {
     let exposed: RoadFace[] = [face]
@@ -340,17 +398,19 @@ function subtractProfile(faces: readonly RoadFace[], profile: ProfileLanding): R
       exposed = exposed.flatMap(polygon => {
         const outside: RoadFace[] = []
         const shared = clip(polygon, receiver, outside)
-        return coversArea(shared) ? outside : [polygon]
+        const sameLevel = shared.every(p => {
+          const height = profileHeight(p, [receiver])
+          return height !== undefined && Math.abs(height - p[1]) <= MAX_LANDING_CORRECTION
+        })
+        return sameLevel && coversArea(shared) ? outside : [polygon]
       })
     }
     for (const piece of exposed) {
-      const fitted = piece.map((p): RoadVertex => {
-        const y = profileHeight(p, profile.faces)
-        return y === undefined || Math.abs(y - p[1]) < EPSILON ? p : [p[0], y, p[2]]
-      })
+      const fitted = piece.map(p => flatEdge && Math.abs(side(flatEdge[0], flatEdge[1], p)) < EPSILON
+        ? p : fittedProfilePoint(p, profile, blendRun))
       for (let i = 1; i + 1 < fitted.length; i++) {
         const a = fitted[0], b = fitted[i], c = fitted[i + 1]
-        if (roadTriangleArea(a, b, c) > EPSILON) output.push([a, b, c])
+        if (hasStoredArea(a, b, c)) output.push([a, b, c])
       }
     }
   }
@@ -361,34 +421,27 @@ function buildRoad(road: RoadPlan, profiles: readonly ProfileLanding[] = []): Re
   const points = road.points.slice()
   for (const profile of profiles) points[profile.end] = profile.seat
   const edges = ribbonEdges(points, road.spec.halfWidth, road.closed)
+  const sourceLeft = edges.left.slice(), sourceRight = edges.right.slice()
   const count = points.length - (road.closed ? 0 : 1)
   const sectionProfiles = new Map<number, ProfileLanding>()
+  const blendRun = Math.max(3, road.spec.halfWidth * 2)
+  const isFlat = (station: number) => road.landings.some(landing => station >= landing.firstSegment && station <= landing.lastSegment + 1)
   for (const profile of profiles) {
     const end = profile.end, step = end === 0 ? 1 : -1
-    const blendRun = Math.max(3, road.spec.halfWidth * 2)
     const fittedCorners = new Map<RoadVertex, RoadVertex>()
-    let distance = 0
-    for (let k = end; k >= 0 && k < points.length && distance < blendRun; k += step) {
-      if (road.landings.some(landing => k >= landing.firstSegment && k <= landing.lastSegment + 1)) break
-      const t = Math.min(1, distance / blendRun)
-      const weight = 1 - t * t * (3 - 2 * t)
+    for (let k = end; k >= 0 && k < points.length; k += step) {
+      if (isFlat(k)) break
+      let shifted = false
       for (const edge of [edges.left, edges.right]) {
-        const p = edge[k], seam = edge[end]
-        const fitted = fittedCorners.get(p)
-        if (fitted) {
-          edge[k] = fitted
-          continue
-        }
-        const rise = (profileHeight(seam, profile.faces) ?? profile.seat[1]) - profile.previous[1]
-        const y = profileHeight(p, profile.faces)
-        edge[k] = [p[0], y ?? (k === end ? profile.seat[1] : p[1] + rise * weight), p[2]]
-        fittedCorners.set(p, edge[k])
+        const p = edge[k]
+        const fitted = fittedCorners.get(p) ?? fittedProfilePoint(p, profile, blendRun)
+        fittedCorners.set(p, fitted)
+        edge[k] = fitted
+        shifted ||= fitted !== p
       }
-      const next = points[k + step]
-      if (!next) break
+      if (!shifted || !points[k + step]) break
       const segment = Math.min(k, k + step)
       sectionProfiles.set(segment, profile)
-      distance += Math.hypot(next[0] - points[k][0], next[2] - points[k][2])
     }
   }
   const approach = Array.from({ length: count }, (_, i) => {
@@ -399,7 +452,11 @@ function buildRoad(road: RoadPlan, profiles: readonly ProfileLanding[] = []): Re
     const flat = road.landings.find(landing => i >= landing.firstSegment && i <= landing.lastSegment)
     if (flat) return landedRoadFaces(faces, flat)
     const profile = sectionProfiles.get(i)
-    return profile ? subtractProfile(faces, profile) : faces
+    if (!profile) return faces
+    const j = i + 1
+    const flatStation = isFlat(i) ? i : isFlat(j) ? j : -1
+    const flatEdge = flatStation < 0 ? undefined : [sourceLeft[flatStation], sourceRight[flatStation]] as const
+    return subtractProfile(ribbonTriangles(sourceLeft[i], sourceRight[i], sourceRight[j], sourceLeft[j]), profile, blendRun, flatEdge)
   })
   return { points, edges, approach, sections }
 }
@@ -413,7 +470,7 @@ export function resolveRoads(
     if (spec.kind === 'overpass') {
       plans.set(index, { spec, points: spec.points, landings: [], closed: Boolean(spec.closed) })
     } else if (spec.kind === 'ramp' || spec.kind === 'skybridge') {
-      const points = spec.kind === 'skybridge' ? skybridgeCenterline(spec.from, spec.to)
+      const points = spec.kind === 'skybridge' ? skybridgeCenterline(spec.from, spec.to, spec.halfWidth)
         : spec.terrainSeated ? spec.points : anchorRampPointsToTerrain(spec.points, spec.halfWidth, ground, spec.groundEntry)
       plans.set(index, { spec, ...resolveFlatLandings(points, spec.halfWidth, flats), closed: false })
     }
