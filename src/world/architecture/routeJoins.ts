@@ -10,6 +10,8 @@ export interface GuardEdge {
   readonly height: number
   readonly curb: number
   readonly glow: boolean
+  /** Ribbon station and its immediate neighbors, which share this same shoulder. */
+  readonly section?: readonly [number, number, number]
   /** Offset toward the drop, used only to classify coincident road boundaries. */
   readonly outward: readonly [number, number]
 }
@@ -18,6 +20,7 @@ interface RoadFace {
   readonly owner: number
   readonly corners: Triangle
   readonly area: number
+  readonly section?: number
 }
 
 const CELL = 16
@@ -73,15 +76,16 @@ function at(from: Point, to: Point, t: number): Point {
   return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t]
 }
 
-/** Uses the triangles emitted for this LOD, including the clipped ramp triangles at landings. */
+/** Uses the LOD's exact drivable footprints. At landings the donor retains its approach
+ * footprint as a rail opening, even where the receiving surface supplies the floor. */
 export class RouteGuards {
   readonly edges: GuardEdge[] = []
   private readonly road = new Map<string, RoadFace[]>()
 
-  addSurface(owner: number, a: Point, b: Point, c: Point): void {
+  addSurface(owner: number, a: Point, b: Point, c: Point, section?: number): void {
     const area = cross(a, b, c[0], c[2])
     if (Math.abs(area) < EDGE_EPSILON) return
-    const face: RoadFace = { owner, corners: [a, b, c], area }
+    const face: RoadFace = { owner, corners: [a, b, c], area, section }
     cells(face.corners, key => {
       const bucket = this.road.get(key)
       if (bucket) bucket.push(face)
@@ -95,7 +99,11 @@ export class RouteGuards {
       const neighbors = new Set<RoadFace>()
       cells([edge.from, edge.to], key => {
         for (const face of this.road.get(key) ?? []) {
-          if (face.owner !== edge.owner) neighbors.add(face)
+          // A folded ribbon can meet itself at road level. Its own local sections only
+          // define the shoulder and cannot open it; an independent span can.
+          if (face.owner !== edge.owner || (face.section !== undefined && edge.section && !edge.section.includes(face.section))) {
+            neighbors.add(face)
+          }
         }
       })
       const covered: Interval[] = []

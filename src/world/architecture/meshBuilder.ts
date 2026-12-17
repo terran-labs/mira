@@ -161,12 +161,20 @@ class MeshCollector {
 
   constructor(readonly buildCollider = true, readonly clearanceOnly = false) {}
 
-  addGuard(from: V3, to: V3, height: number, curb: number, glow: boolean, outwardX: number, outwardZ: number): void {
+  addGuard(
+    from: V3, to: V3, height: number, curb: number, glow: boolean, outwardX: number, outwardZ: number,
+    section?: readonly [number, number, number],
+  ): void {
     if (this.clearanceOnly) return
     const magnitude = Math.hypot(outwardX, outwardZ)
     if (magnitude < 1e-6) return
-    this.guards.edges.push({ from, to, owner: this.clearance.owner, height: Math.max(1.8, height), curb, glow,
+    this.guards.edges.push({ from, to, owner: this.clearance.owner, height: Math.max(1.8, height), curb, glow, section,
       outward: [outwardX / magnitude, outwardZ / magnitude] })
+  }
+
+  addGuardApproach(section: number, triangles: readonly (readonly V3[])[]): void {
+    if (this.clearanceOnly) return
+    for (const [a, b, c] of triangles) this.guards.addSurface(this.clearance.owner, a, b, c, section)
   }
 
   emitGuards(lod: SpaceBaseLod): void {
@@ -650,14 +658,18 @@ function emitRibbon(
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
 
+    // Keep the fitted footprint through a join where the deck replaces the ribbon top.
+    // The donor approach still defines the opening in the recipient's guard.
+    m.addGuardApproach(i, road.approach[i])
     const groundEntryFlare = !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
     const railedHere = guardRails && !groundEntryFlare && !(openTip && i === count - 1) && (
       localGroundY ? (p0[1] - localGroundY(p0[0], p0[2]) > 0.45 || p1[1] - localGroundY(p1[0], p1[2]) > 0.45) : (p0[1] > 0.35 || p1[1] > 0.35)
     )
     if (railedHere) {
       const outwardX = r0[0] + r1[0], outwardZ = r0[1] + r1[1]
-      m.addGuard(edgeL[i], edgeL[j], railHeight, curbHeight, glowRails, -outwardX, -outwardZ)
-      m.addGuard(edgeR[i], edgeR[j], railHeight, curbHeight, glowRails, outwardX, outwardZ)
+      const adjacent: [number, number, number] = [i, closed ? (i + count - 1) % count : i - 1, closed ? (i + 1) % count : i + 1]
+      m.addGuard(edgeL[i], edgeL[j], railHeight, curbHeight, glowRails, -outwardX, -outwardZ, adjacent)
+      m.addGuard(edgeR[i], edgeR[j], railHeight, curbHeight, glowRails, outwardX, outwardZ, adjacent)
     }
   }
   if (supportEvery > 0) {
@@ -865,10 +877,9 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
     const flank = roomRoofFlank(r, side)
     const [bx, by, bz] = pt(flank.center, flank.height - 0.35, 0)
     m.addBox('deck', bx, by, bz, flank.halfWidth, 0.35, flank.halfLength, yaw, true)
-    const railX = side * (halfWidth * 0.96)
-    const rY = ceilingHeight + 1.0
-    const p0 = pt(railX, rY, -halfL * 0.94), p1 = pt(railX, rY, halfL * 0.94)
-    const inside = pt(0, rY, -halfL * 0.94)
+    const railX = flank.center + side * flank.halfWidth
+    const p0 = pt(railX, flank.height, -flank.halfLength), p1 = pt(railX, flank.height, flank.halfLength)
+    const inside = pt(flank.center, flank.height, -flank.halfLength)
     m.addGuard(p0, p1, 1.18, 0.34, true, p0[0] - inside[0], p0[2] - inside[2])
   }
 
@@ -1917,8 +1928,7 @@ function emitBasePrimitives(
   const roads = resolveRoads(plan.primitives, lod, localGroundY)
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
-    m.routeSurface = prim.kind === 'deck' || prim.kind === 'ramp' || prim.kind === 'overpass' ||
-      prim.kind === 'skybridge' || prim.kind === 'room'
+    m.routeSurface = prim.kind === 'deck' || prim.kind === 'room'
     m.collectFaces = collectFaces && prim.kind !== 'plinth'
     m.roadDepth = prim.kind === 'room' ? 0.7 : 'thickness' in prim ? prim.thickness : 0
     m.elevatedFloor = prim.kind === 'girih-rosette' && prim.orientation === 'horizontal' ||

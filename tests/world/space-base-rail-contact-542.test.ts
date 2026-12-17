@@ -5,7 +5,7 @@ import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
-import type { ArchPrimitive, DeckSpec, RampSpec, SpaceBasePlan } from '../../src/world/architecture/grammar'
+import type { ArchPrimitive, DeckSpec, RampSpec, RoomSpec, SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { localBox } from '../../src/world/water/vehicleWaterFx'
 import { harness } from '../vehicles2/harness'
@@ -71,6 +71,31 @@ describe('Space-base guardrails (#542)', () => {
       expect(cast({ x: 0, y: ROAD_Y + 1, z: -10 }, outward, 9)).toBeNull()
       expect(cast({ x: 0, y: ROAD_Y + 4, z: -20 }, down, 6)).toBeNull()
       expect(ground.isValid()).toBe(false)
+    } finally {
+      world.free()
+    }
+  })
+
+  it('keeps the cut-back Pavilion roof approach open while retaining the guard beside it', () => {
+    const roof: RoomSpec = {
+      kind: 'room', x: 0, y: 1, z: 0, yaw: 0, halfWidth: 18, length: 56, ceilingHeight: 6,
+      wallThickness: 0.4, portalHalfWidth: 6, portalHeight: 4, skylight: true,
+    }
+    const approach: RampSpec = {
+      ...RAMP, halfWidth: 5,
+      points: [[45, ROAD_Y - 2, 0], [30, ROAD_Y - 1, 0], [21, ROAD_Y, 0], [12, ROAD_Y, 0]],
+    }
+    const { world } = harness(9.81, false)
+    try {
+      const ground = attachSpaceBaseCollider(world, buildSpaceBaseGeometry(fixture(roof, approach)))
+      world.step()
+      const crossMouth = (z: number) => world.castRay(new RAPIER.Ray(
+        { x: 28, y: ROAD_Y + 0.8, z }, { x: -1, y: 0, z: 0 },
+      ), 15, true, undefined, groups(GROUP_VEHICLE, GROUP_ALL), ground)
+      for (const z of [-4, 0, 4]) expect(crossMouth(z), `shoulder z=${z}`).toBeNull()
+      for (const z of [-8, 8]) expect(crossMouth(z), `adjacent guard z=${z}`).not.toBeNull()
+      expect(groundHeight(world, 16, 0)).toBeCloseTo(ROAD_Y, 3)
+      expect(groundHeight(world, 20, 0)).toBeCloseTo(ROAD_Y, 2)
     } finally {
       world.free()
     }
