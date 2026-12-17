@@ -132,7 +132,9 @@ try {
       } else {
         const body = page.locator('dialog.lobby-sheet[open] .lobby-sheet-body')
         const before = await body.boundingBox()
-        assert.ok(close.top >= open.box.y + open.box.height - 1, `${name}, ${sheet}: close below the wordmark`)
+        // The X may stand beside the name, above the scroll region (#758), but never on it.
+        const b = open.box
+        assert.ok(close.right <= b.x || close.left >= b.x + b.width || close.bottom <= b.y || close.top >= b.y + b.height, `${name}, ${sheet}: close clear of the wordmark ${JSON.stringify({ close, box: b })}`)
         // The X stands immediately above the scroll region, the right end of its drawn stroke on the
         // right edge of the content below (the body's content box), its whole button on screen (#758).
         const column = await body.evaluate(el => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return r.right - parseFloat(cs.paddingRight) })
