@@ -132,7 +132,11 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'coastal-drive', title: 'Coastal drive, groundcover and crabs', issues: [708, 711, 707], status: 'Needs Sign-Off', category: 'Exploration', print: 'grove',
     working: 'Take the Omega across Tropic grass and down to the beach to review groundcover and the rebuilt crabs. The daytime crab catchlight is still a proposal.',
     lookFor: ['Drive through grass and flowers and watch them flatten under the wheels.', 'On desktop, press Z to toggle the Zorb and X to pause and resume.', 'At the beach, watch the crabs scuttle, dance and burrow.'],
-    actions: [world('archipelago', 7, 'omega', DAY, 'Drive the Tropic coast')],
+    actions: [
+      world('archipelago', 7, 'omega', DAY, 'Drive the Tropic coast'),
+      study('Vegetation', { item: 'groundcover', biome: 'archipelago' }, 'Meadow grass specimen'),
+      study('Vegetation', { item: 'wildflowers', biome: 'archipelago' }, 'Daisy tuft specimen'),
+    ],
   },
   {
     id: 'terrain-lod', title: 'Adaptive terrain detail', issues: [400], status: 'Needs Sign-Off', category: 'Performance', print: 'volcano',
