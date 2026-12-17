@@ -35,6 +35,7 @@ import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine } from './alpineIce'
+import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
@@ -393,6 +394,7 @@ interface PendingStillBody {
   useLip: boolean
   calm: boolean
   minY: number
+  alpineAscentLake?: boolean
 }
 
 interface PendingWaterRiver {
@@ -747,9 +749,11 @@ export class Volcanics implements System {
     order: number,
     hot: boolean,
     collider?: RAPIER.Collider,
+    alpineAscentLake = false,
   ): void {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.userData.spacing = spacing
+    if (alpineAscentLake) mesh.userData.alpineAscentLake = true
     mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
     // A river or fall laid over still water (RIVER_OVER_STILL, FALL_OVER_RIVER) is a water sheet
     // itself, ordered among the sheets, not something seen through them (#736).
@@ -773,7 +777,7 @@ export class Volcanics implements System {
       p.ground, body.x, body.y, body.z, body.radius, body.spacing,
       body.useLip ? p.lip : undefined, body.calm, body.minY,
     )
-    this.addMesh(geom, p.hot ? this.lavaStill.material : this.newStill.material, true, body.spacing, 0, p.hot)
+    this.addMesh(geom, p.hot ? this.lavaStill.material : this.newStill.material, true, body.spacing, 0, p.hot, undefined, body.alpineAscentLake)
     this.hasStillMesh = true
   }
 
@@ -939,9 +943,9 @@ export class Volcanics implements System {
     // Frozen Alpine / ice worlds build alpineIceGround + Rapier trimesh colliders synchronously so
     // inlandIceHeightAt() is populated before the first physics step (#572).
     const defer = this.deferInland && !qualityOnly && !(Number.isFinite(iceLine) && !hot)
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
+    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0, alpineAscentLake = false) => {
       if (!Number.isFinite(iceLine) || hot) {
-        this.addMesh(geometry, material, worldUv, spacing, order, hot)
+        this.addMesh(geometry, material, worldUv, spacing, order, hot, undefined, alpineAscentLake)
         return
       }
       // A still basin has one phase, including its tucked-down shore skirt. A river uses
@@ -962,7 +966,7 @@ export class Volcanics implements System {
         )
         this.addMesh(ice, this.seaIce, false, spacing, 0, hot, collider)
       }
-      if (water) this.addMesh(water, material, worldUv, spacing, order, hot)
+      if (water) this.addMesh(water, material, worldUv, spacing, order, hot, undefined, alpineAscentLake)
       if (geometry !== ice && geometry !== water) geometry.dispose()
     }
     if (!hot) {
@@ -976,18 +980,21 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean) => {
+      const queueStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, alpineAscentLake = false) => {
         if (defer) {
-          pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
+          pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel, alpineAscentLake })
         } else {
-          add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true)
+          add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true, stillSpacing, 0, alpineAscentLake)
           this.hasStillMesh = true
         }
       }
       if (lava.lake && aboveSea(lava.lake.surface)) queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
+      const routeLake = alpineAscentActive(data) ? data.alpineAscent?.lake : null
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
-        queueStill(p.x, p.surface, p.z, p.radius, true, false)
+        const alpineAscentLake = routeLake != null && p.x === routeLake.x && p.z === routeLake.z &&
+          p.surface === routeLake.surface && p.radius === routeLake.radius
+        queueStill(p.x, p.surface, p.z, p.radius, true, false, alpineAscentLake)
       }
       const caves = data.caves ?? []
       for (const c of caves) {

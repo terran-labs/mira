@@ -232,7 +232,11 @@ export const SPAWN_CLEAR = { from: 80, to: 220 }
  * Build a world's fog map from its ground and seed. `clearings` are the spawn pads: no bank
  * lies on one, so a player never arrives inside fog, whatever the hour.
  */
-export function buildFogMap(ground: FogGround, sea: number, seed: number, cells = FOG_MAP_CELLS, clearings: ReadonlyArray<{ x: number; z: number }> = []): FogMap {
+export function buildFogMap(
+  ground: FogGround, sea: number, seed: number, cells = FOG_MAP_CELLS,
+  clearings: ReadonlyArray<{ x: number; z: number }> = [],
+  alpineAscentLake?: { x: number; z: number; radius: number; surface: number },
+): FogMap {
   const n = cells, size = ground.size, half = size * 0.5, cell = size / n
   const h = new Float32Array(n * n), water = new Uint8Array(n * n), land = new Uint8Array(n * n)
   const lavaCoast = fogLavaCoast.value
@@ -289,6 +293,18 @@ export function buildFogMap(ground: FogGround, sea: number, seed: number, cells 
       // blurred so neighbouring cells of one hollow share it.
       // The seeded fine noise breaks the top into an uneven, wispy surface.
       data[o + 2] = Math.max(0, h[i] + VALLEY_FILL * (diff > 0 ? diff : 0) + (pf - 0.5) * valleyRough2)
+      if (alpineAscentLake) {
+        // Use the authored basin for the valley channel on this route. Terrain, water
+        // and open sky all see the same bank through the existing fog graph.
+        const px = -half + (x + 0.5) * cell
+        const dx = px - alpineAscentLake.x, dz = pz - alpineAscentLake.z
+        const distance = Math.hypot(dx - Math.round(dx / size) * size, dz - Math.round(dz / size) * size)
+        const waterLevel = alpineAscentLake.surface - sea
+        const spread = 1 - smooth(alpineAscentLake.radius, alpineAscentLake.radius + 115, distance)
+        const shelter = 1 - smooth(waterLevel + 14, waterLevel + 38, h[i])
+        data[o + 1] = spread * shelter * (0.55 + 0.3 * patch[i] + 0.15 * pf)
+        data[o + 2] = waterLevel + 8 + 6 * pf
+      }
     }
   }
   return { data, cells: n, size, sea }

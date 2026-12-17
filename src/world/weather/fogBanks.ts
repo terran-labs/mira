@@ -7,6 +7,8 @@ import * as THREE from 'three/webgpu'
 import { renderGroup, texture, uniform } from 'three/tsl'
 import { params } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
+import type { TerrainData } from '../terrain/generate'
+import { alpineAscentActive } from '../terrain/alpineValley'
 import { seaLevel } from '../seaLevel'
 import type { FogBanksInput } from './fog'
 import { FOG_BANK_DENSITY, FOG_BANK_GLOW, FOG_MAP_CELLS, type FogMap, buildFogMap, createFogMapTexture, fogAllDay, fogBankDetail, fogBankHeight, fogBanks, fogCoast, fogHourWeights, fogValley, sampleFogMap, writeFogMap } from './fogMap'
@@ -68,6 +70,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
   const weightsVec = weights.value as THREE.Vector2
   const atCameraVec = atCamera.value as THREE.Vector3
   let map: FogMap | null = null
+  let ascentMist = false
   let pending = Boolean(options?.deferInitialBuild)
   let disposed = false
   let revision = 0
@@ -103,7 +106,13 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     // The spawn pads: the first eight players each get their own (terrain/spawn.ts).
     const pads: { x: number; z: number }[] = []
     for (let i = 0; i < 8; i++) { const p = terrain.spawnPoint?.(i)?.position; if (p) pads.push({ x: p.x, z: p.z }) }
-    map = buildFogMap(ground, seaLevel(), Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads)
+    // ProceduralTerrain exposes the generated route. Placeholder terrains have no plan.
+    const data = (terrain as Terrain & { data?: TerrainData }).data
+    const sea = seaLevel()
+    const lake = data && alpineAscentActive(data) ? data.alpineAscent?.lake : undefined
+    const mistLake = lake && lake.surface > sea + 0.02 ? lake : undefined
+    ascentMist = mistLake !== undefined
+    map = buildFogMap(ground, sea, Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads, mistLake)
     writeFogMap(tex, map)
     invSize.value = 1 / map.size
   }
@@ -163,10 +172,12 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         const strength = banksVal * air * FOG_BANK_DENSITY
         let wCoast = 0
         let wValley = 0
-        if (strength > 0) {
+        if (strength > 0 || ascentMist) {
           const w = fogHourWeights(hour, allDayVal, hourWeights)
           wCoast = strength * coastVal * w.coast
           wValley = strength * valleyVal * w.valley
+          // Leave a trace over the lake at midday, with a thicker bank around dawn.
+          if (ascentMist) wValley = Math.max(wValley, air * FOG_BANK_DENSITY * valleyVal * (0.13 + 0.12 * w.valley))
         }
         // The mist rising toward the cloud keeps a share of itself through the day: cloud holds it.
         const wBridge = strength > 0 && postCloudFogBridge.value > 0 ? strength * valleyVal * BRIDGE_DENSITY * bridgeHourShare(hourWeights.valley) : 0

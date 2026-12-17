@@ -39,6 +39,7 @@ import { cutCockpit } from './vehicleCutout'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
+import { alpineLakeLook } from './alpineLakeLook'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -427,6 +428,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
+  const lakeLook = alpineLakeLook()
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
@@ -696,7 +698,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
-      const diffuse = aboveCol.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
+      const bodyWithGravel = lakeLook.gravel(aboveCol, p.xz, depth, path, viewDir, dist, foam)
+      const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
       let sunSpec: N
       if (f16) {
@@ -730,10 +733,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         sunSpec = sp
       }
 
-        const rgb = diffuse.add(envSpec.mul(fresnel)).add(sunSpec)
+        const rgb = diffuse.add(envSpec.mul(fresnel)).add(sunSpec.mul(lakeLook.glint))
         const foamOp = foam.mul(0.9).toVar()
         const bedDist = sightPath(depth, grazingHere)
-        const waterOp = callWaterOpacity(float(0), foamOp, bedDist, negInvClarity1, grazingHere)
+        const opticalGrazing = lakeLook.grazing(grazingHere, upNormal, viewDir)
+        const waterOp = callWaterOpacity(float(0), foamOp, bedDist, negInvClarity1.mul(lakeLook.extinction), opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface)
         out.assign(vec4(rgb, alpha))
       })
