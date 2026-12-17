@@ -320,7 +320,7 @@ export async function mountSpaceBases(
     return biome.ice ? Math.max(y, biome.sea) : y
   }
   const liquidLevelAt = (x: number, z: number) =>
-    !biome.ice && biome.sea > -60 && heightAt(x, z) < biome.sea ? biome.sea : -Infinity
+    !biome.ice && heightAt(x, z) < biome.sea ? biome.sea : -Infinity
   const surfaceNormal = new T.Vector3()
   const previewTerrain: Terrain = {
     get size() { return site.data.size },
@@ -380,7 +380,7 @@ export async function mountSpaceBases(
     water.setColours(pal.seaShallow, pal.seaDeep)
     seaMesh.material = biome.ice ? ice : biome.lava ? lava.material : water.material
     seaMesh.position.y = biome.sea
-    seaMesh.visible = biome.sea > -60
+    seaMesh.visible = data.heights.some(height => height < biome.sea)
     ground.setSea(biome.sea)
     ground.setLook(settings.look, biome.lava, biome.lava, settings.snowLine * data.layout.volcano.height)
     ground.setSummit(data.layout.volcano.height)
