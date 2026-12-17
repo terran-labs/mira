@@ -156,10 +156,10 @@ describe('blue sunsets', () => {
 })
 
 describe('its moonlets', () => {
-  it('are two, as its recipe says, and other worlds keep theirs', () => {
+  it('are two, as its recipe says, and no other world gains one (#284)', () => {
     expect(ares.body?.moonlets).toBe(2)
     expect(moonletCount('ares')).toBe(2)
-    for (const planet of PLANETS) if (planet.id !== 'ares') { expect(planet.body?.moonlets).toBeUndefined(); expect([1, 2]).toContain(moonletCount(planet.id)) }
+    for (const planet of PLANETS) if (planet.id !== 'ares') { expect(planet.body?.moonlets).toBeUndefined(); expect(moonletCount(planet.id)).toBe(0) }
   })
 
   it('are close and quick: the inner one crosses the sky more than once a day', () => {
