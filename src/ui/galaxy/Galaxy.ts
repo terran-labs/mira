@@ -31,7 +31,7 @@ import {
 } from '../brand/wordmarkScene'
 import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
-import { ASPECT } from '../brand/wordmarkMesh'
+import { ASPECT, wordmarkContours } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
 import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
 import { frameCapMs } from '../../core/quality'
@@ -238,12 +238,52 @@ export function lobbyBannerFrame(
  * the selected view's heading choice (followHeadingSearch, each scored moment at its own view) share it.
  */
 export function lobbyBannerFit(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
-  width: number, height: number, top: number, bannerTop: number, markHalf: number,
+  width: number, height: number, top: number, bannerTop: number, markHalf: number, markAbove?: number,
 ): ReturnType<typeof lobbyBannerFrame> {
   const [above, below, globeRadius] = lobbyOrbitExtent(places, view, Math.min(width, height) / 2)
   const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
   const sunSlope = -dot(view.eye, view.up) / sunDepth
-  return lobbyBannerFrame(frame, width, height, top, bannerTop, sunSlope / view.tan, above, below, markHalf, globeRadius)
+  const fit = lobbyBannerFrame(frame, width, height, top, bannerTop, sunSlope / view.tan, above, below, markHalf, globeRadius)
+  if (markAbove === undefined) return fit
+  // The name's ink (star included) stands markAbove over the Sun in this view (lobbyMarkInkAbove). A fit
+  // that leaves it below `top` is kept as it is. Otherwise the name's band is widened to hold the real
+  // ink above the globes' own reserve, so the Sun sits lower and the orbits compress to make the room.
+  const sun = height * (1 - fit.frame[1]) - sunSlope / view.tan * Math.min(width, height) * fit.frame[2] / 2
+  if (sun - markAbove >= top) return fit
+  return lobbyBannerFrame(frame, width, height, top, bannerTop, sunSlope / view.tan, above, below,
+    Math.max(markHalf, markAbove / 2 - globeRadius * frame[2]), globeRadius)
+}
+
+/**
+ * The wordmark's ink along its top (#747): the outline points of the active path that reach the
+ * tallest letter's top line, in wordmark units. With the Mira path that is the star's upper half,
+ * its tip at the box's top edge, and the letters' top line 12.2% of the height below it.
+ * The halo is not ink. Read once, from the path the page draws (a ?mark candidate included).
+ */
+let markInkTop: readonly (readonly [number, number])[] | undefined
+export function wordmarkInkTop(): readonly (readonly [number, number])[] {
+  if (markInkTop) return markInkTop
+  const contours = wordmarkContours()
+  const tops = contours.map(contour => Math.max(...contour.points.map(point => point[1])))
+  const tallest = tops.indexOf(Math.max(...tops))
+  const letters = Math.max(-0.5, ...tops.filter((_, i) => i !== tallest))
+  return markInkTop = contours.flatMap(contour => contour.points.filter(point => point[1] >= letters - 0.01).map(([x, y]) => [x, y] as const))
+}
+
+/**
+ * How far the name's highest ink stands above the Sun on screen, px, for `place` seen in `view` at
+ * the framing's `scale`. The framing's centre moves the Sun and the name together, and the orbits'
+ * compression touches neither, so this depends on the pose and the scale only.
+ */
+export function lobbyMarkInkAbove(place: Placement, view: ReturnType<typeof poseView>, width: number, height: number, scale: number): number {
+  const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
+  const sun = -dot(view.eye, view.up) / sunDepth
+  let ink = -Infinity
+  for (const [x, y] of wordmarkInkTop()) {
+    const d = sub(surfacePoint(place, x, y), view.eye)
+    ink = Math.max(ink, dot(d, view.up) / Math.max(0.001, dot(d, view.forward)))
+  }
+  return (ink - sun) * Math.min(width, height) * scale / (2 * view.tan)
 }
 
 /** Compress centre positions along one screen axis, preserving their depth and radius. */
@@ -1498,7 +1538,9 @@ export interface FollowHeadingInput {
    * (lobbyBannerFit), not the one the starting view had. `bannerTop` is the top the fit uses, which can
    * differ from the drawn `cardTop` that is scored; `pan` is the details pan, held as it is.
    */
-  bannerFit?: { frame: Readonly<Vec>; top: number; bannerTop: number; markHalf: number; pan: number }
+  bannerFit?: { frame: Readonly<Vec>; top: number; bannerTop: number; markHalf: number; pan: number
+    /** The name's ink above the Sun at a tilt (lobbyMarkInkAbove), on the automatic portrait card only. */
+    markAbove?: (pitch: number) => number }
 }
 
 /** The worst gaps of one pose over the lap ahead, px. `hard` must not be negative; `otherSun` is preferred. */
@@ -1547,16 +1589,25 @@ export function* followHeadingSearch(input: FollowHeadingInput): Generator<undef
     lap.push({ t, places: placesAt(paths, input.clock + t, undefined, paths.map((_, i) => moons.includes(i) ? m * Math.PI / 4 : undefined)) })
   }
   const fitInput = input.bannerFit
+  // One value per tilt: the name stands on the camera's bearing, so the turn and the moment do not move it.
+  const marks = new Map<number, number>()
+  const markAt = (pitch: number) => {
+    if (!fitInput?.markAbove) return undefined
+    let above = marks.get(pitch)
+    if (above === undefined) marks.set(pitch, above = fitInput.markAbove(pitch))
+    return above
+  }
   const score = (yaw: number, pitch: number, giveUpBelow: number): FollowScore => {
     let hard = Infinity, otherSun = Infinity, selectedShown = true
     const fits = new Map<number, { framing: Readonly<Vec>; compression: number }>()
+    const markAbove = markAt(pitch)
     for (const { t, places, opening } of lap) {
       const at = { yaw: yaw - LOBBY_FOLLOW_RATE * t, pitch, reach: pose.distance, target: [0, 0, 0] as Vec }
       const view = input.landscape ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
       let fit = fits.get(t)
       if (!fit) {
         if (fitInput) {
-          const live = lobbyBannerFit(fitInput.frame, places, view, width, height, fitInput.top, fitInput.bannerTop, fitInput.markHalf)
+          const live = lobbyBannerFit(fitInput.frame, places, view, width, height, fitInput.top, fitInput.bannerTop, fitInput.markHalf, markAbove)
           fit = { framing: [live.frame[0], live.frame[1] + fitInput.pan / height, live.frame[2]], compression: live.compression }
         } else fit = { framing: input.framing, compression: input.compression }
         fits.set(t, fit)
@@ -2997,6 +3048,8 @@ export class Galaxy {
   }
   /** The view chosen when a world's card opened (selectedWorldPose), while it stays open. */
   private selectionPose?: { yaw: number; pitch: number; distance: number }
+  /** The player has moved the view (drag, pinch, wheel, keys) since this world was selected: no automatic name reserve. */
+  private selectionManual = false
   private sceneBottom?: number
   private sceneBottomKey = ''
   private pendingEase?: { yaw: number; pitch: number; distance: number }
@@ -3363,7 +3416,7 @@ export class Galaxy {
       this.host.addEventListener('focusin', event => this.focusCaption(label(event.target) ?? null), options)
       this.host.addEventListener('focusout', () => this.focusCaption(null), options)
       for (const type of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(type, event => this.up(event, type === 'pointerup'), options)
-      canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; this.cancelFollowSearch(); if (this.chosen < 0) { this.overviewInput = this.handled; this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) } }, { signal, passive: false })
+      canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; this.cancelFollowSearch(); this.selectionManual = true; if (this.chosen < 0) { this.overviewInput = this.handled; this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) } }, { signal, passive: false })
       // The first view is the arrival view for this screen (arrivalPose).
       if (!this.framed) {
         this.framed = true
@@ -3819,15 +3872,19 @@ export class Galaxy {
     const fitBanner = fitOverview && fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     // The rail hides the notice. Keep its sky reservation through both states.
     const fitTop = landscapeSky?.top ?? usableTop
+    // On the automatic portrait card, the name's real ink above the Sun at the pose the view settles
+    // on (#747): the selected pitch and distance, with the frozen rise. Not the trailing rig.
+    const cardMark = fitBanner && !compactLandscape && this.selectedBiome !== undefined && this.selectionPose
+      ? this.selectedMarkAbove(frame[2])?.(this.selectionPose.pitch) : undefined
     const fitAt = (detailsTop: number | undefined) => {
       const bottom = compactLandscape ? fitBottom : detailsTop
       const portrait = fitBanner && bottom !== undefined
-        ? this.frameForBanner(frame, places, view, fitTop, bottom) : undefined
+        ? this.frameForBanner(frame, places, view, fitTop, bottom, cardMark) : undefined
       const fitted: Readonly<Vec> = behindVeil ? [0.5, baseFrameY, 1] : this.editing
         ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (portrait?.frame ?? frame)
       const compression = portrait?.compression ?? 1
       const details = fitOverview && detailsTop !== undefined
-        ? this.detailsPan(fitted, places, view, detailsTop, fitTop, compression, compactLandscape) : undefined
+        ? this.detailsPan(fitted, places, view, detailsTop, fitTop, compression, compactLandscape, cardMark) : undefined
       return { fitted, compression, details }
     }
     const fitPortraitCard = fitBanner && !compactLandscape && this.selectedBiome !== undefined
@@ -4354,7 +4411,7 @@ export class Galaxy {
   private screenDetailsPan = 0
   private portraitBannerFit?: { targetTop: number; appliedTop: number }
   private detailsPan(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
-    bannerTop: number, top: number, compression: number, sideRail: boolean,
+    bannerTop: number, top: number, compression: number, sideRail: boolean, markAbove?: number,
   ): { pan: number; bottom: number } {
     const width = this.hostWidth, height = this.hostHeight
     const { project, sun } = overviewProjection(view, { width, height, frame })
@@ -4367,14 +4424,32 @@ export class Galaxy {
       sceneBottom = Math.max(sceneBottom, centre + disc.limb)
     }
     const markHeight = this.options.logo?.()?.box.height ?? 0
-    const pan = lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail)
+    let pan = lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail)
+    // The pan lifts the Sun and the name together: never past the name's real ink (#747).
+    if (markAbove !== undefined) pan = Math.min(pan, Math.max(0, sun.y - markAbove - top))
     return { pan, bottom: sceneBottom - pan }
   }
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
-    top: number, bannerTop: number,
+    top: number, bannerTop: number, markAbove?: number,
   ): ReturnType<typeof lobbyBannerFrame> {
     const markHalf = (this.options.logo?.()?.box.height ?? 0) / 2
-    return lobbyBannerFit(frame, places, view, this.hostWidth, this.hostHeight, top, bannerTop, markHalf)
+    return lobbyBannerFit(frame, places, view, this.hostWidth, this.hostHeight, top, bannerTop, markHalf, markAbove)
+  }
+  /**
+   * The name's ink above the Sun at a tilt of the selected view (lobbyMarkInkAbove), for the
+   * automatic portrait card: where the name stands once the rig catches up, at the selected distance,
+   * with the rise held while a world is selected. Undefined after the player moves the view, while
+   * a lobby study shapes the name, or before the name has been placed.
+   */
+  private selectedMarkAbove(scale: number): ((pitch: number) => number) | undefined {
+    const f = this.markFrame, pose = this.selectionPose
+    if (!f || f.mode <= 0 || !pose || this.selectionManual || this.selectedBiome === undefined) return undefined
+    if (import.meta.env.DEV && this.markStudyActive) return undefined
+    const rise = f.correction + this.overviewMarkRise, yaw = this.yaw, width = this.hostWidth, height = this.hostHeight
+    return pitch => {
+      const view = poseView({ yaw, pitch, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
+      return lobbyMarkInkAbove(raisePlacement(placeWordmark(f.mode, view, f.screen, f.system), rise), view, width, height, scale)
+    }
   }
   private overviewMarkRise = 0
   private overviewMarkAnchor?: number
@@ -4671,7 +4746,7 @@ export class Galaxy {
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
   private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
-  private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now(); this.cancelFollowSearch()
+  private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now(); this.cancelFollowSearch(); this.selectionManual = true
     // Keys and sticks move the aim; the view eases after it as it does after a finger.
     this.wake = 2; this.adopt()
     const yaw = this.swingYaw, pitch = this.swingPitch
@@ -4819,6 +4894,7 @@ export class Galaxy {
     else if (this.portraitBannerFit) this.portraitBannerFit.targetTop = this.portraitBannerFit.appliedTop
     const previous = this.selectedBiome
     this.selectedBiome = id
+    this.selectionManual = false
     this.wake = 2
     // Frame the selected world once, at selection (no per-frame correction), and go back on close.
     this.followSearch = null; this.followChoice = null
@@ -4880,7 +4956,8 @@ export class Galaxy {
       // Scored at the framing's goal, the one the frame settles on and draws the lap with.
       this.followFit = { framing: [...fit.framing], compression: fit.compression, cardTop, banner: fit.banner }
       // The mark's half height, read once here (frameForBanner reads it each frame) for the modelled fit.
-      const bannerFit = fit.banner ? { ...fit.banner, markHalf: (this.options.logo?.()?.box.height ?? 0) / 2 } : undefined
+      const bannerFit = fit.banner ? { ...fit.banner, markHalf: (this.options.logo?.()?.box.height ?? 0) / 2,
+        markAbove: landscape ? undefined : this.selectedMarkAbove(fit.banner.frame[2]) } : undefined
       this.followSearch = followHeadingSearch({
         bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
         pose: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
@@ -5029,14 +5106,14 @@ export class Galaxy {
       const [a, b] = [...this.pointers.values()], pdx = a.x - b.x, pdy = a.y - b.y, gap = Math.sqrt(pdx * pdx + pdy * pdy)
       if (this.pinch > 0 && this.chosen < 0) {
         this.overviewInput = this.handled
-        this.cancelFollowSearch()
+        this.cancelFollowSearch(); this.selectionManual = true
         this.distance = Math.min(this.farthest, Math.max(6, this.distance * this.pinch / Math.max(1, gap)))
       }
       this.pinch = gap; return
     }
     if (!this.drag || this.drag.id !== event.pointerId) return
     const ddx = event.clientX - this.drag.x, ddy = event.clientY - this.drag.y
-    if (ddx * ddx + ddy * ddy > 49) { if (!this.drag.moved) this.cancelFollowSearch(); this.drag.moved = true }
+    if (ddx * ddx + ddy * ddy > 49) { if (!this.drag.moved) { this.cancelFollowSearch(); this.selectionManual = true } this.drag.moved = true }
     if (!this.drag.moved) return
     this.overviewInput = this.handled
     this.adopt()
