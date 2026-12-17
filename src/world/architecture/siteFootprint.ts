@@ -2,7 +2,8 @@ import type { HeightSampler } from '../terrain/sampler'
 import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
 import { gradeFitsFeatures, planSiteGrade, sampleSiteGrade, type SiteGrade } from './siteGrading'
 
-import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
+import { ribbonEdges, ribbonTriangles, skybridgeCenterline } from './roadRibbon'
+import { landingSurfaces, resolveFlatLandings } from './roadLanding'
 import { anchorRampPointsToTerrain } from './rampGrounding'
 
 export type ExpandSpaceBase = (core: SpaceBasePlan, ground: (x: number, z: number) => number) => SpaceBasePlan | null
@@ -27,7 +28,9 @@ export function districtFootprintClear(
     }
     return true
   }
-  const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, entry = false): boolean => {
+  const receivers = roadsOnly ? landingSurfaces(plan.primitives, 1) : []
+  const ribbon = (authored: readonly Point[], halfWidth: number, closed: boolean, entry = false, joins = false): boolean => {
+    const points = joins ? resolveFlatLandings(authored, halfWidth, receivers).points : authored
     const { left, right } = ribbonEdges(points, halfWidth + (roadsOnly ? 0 : 0.3), closed)
     const lerp = (a: Point, b: Point, t: number): Point =>
       [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
@@ -37,6 +40,21 @@ export function districtFootprintClear(
       const length = Math.hypot(b[0] - a[0], b[2] - a[2])
       if (length < 1e-4) continue
       const steps = Math.ceil(length / 1.5)
+      if (roadsOnly) {
+        // A trimmed landing and the receiving deck share a plane. Sampling the whole section
+        // also checks for terrain piercing the part now supplied by the receiver.
+        for (const [p, q, r] of ribbonTriangles(left[i], right[i], right[j], left[j])) {
+          for (let k = 0; k <= steps; k++) {
+            const t = k / steps
+            const l = lerp(p, r, t), rowEnd = lerp(q, r, t)
+            for (const across of [0, 0.25, 0.5, 0.75, 1]) {
+              const [x, y, z] = lerp(l, rowEnd, across)
+              if (!clear(x, z, y, entry)) return false
+            }
+          }
+        }
+        continue
+      }
       for (let k = 0; k <= steps; k++) {
         const t = k / steps
         // The diagonal is where the two rendered triangles meet. Include it because the ribbon
@@ -53,10 +71,10 @@ export function districtFootprintClear(
   const primitiveClear = (p: ArchPrimitive): boolean => {
     if (roadsOnly && p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'skybridge') return true
     switch (p.kind) {
-      case 'ramp': return ribbon(p.points, p.halfWidth, false, p.groundEntry || p.terrainSeated || (!p.openTip && (p.points[0]?.[1] ?? Infinity) <= 1.5))
+      case 'ramp': return ribbon(p.points, p.halfWidth, false, p.groundEntry || p.terrainSeated || (!p.openTip && (p.points[0]?.[1] ?? Infinity) <= 1.5), roadsOnly)
       case 'avenue': return ribbon(p.points, p.halfWidth, false)
       case 'overpass': return ribbon(p.points, p.halfWidth, p.closed ?? false)
-      case 'skybridge': return ribbon(skybridgeCenterline(p.from, p.to), p.halfWidth, false)
+      case 'skybridge': return ribbon(skybridgeCenterline(p.from, p.to), p.halfWidth, false, false, roadsOnly)
       case 'deck': return disk(p.x, p.z, p.radius, p.y)
       case 'dome':
       case 'onion-dome':

@@ -16,8 +16,8 @@ import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
-import { ribbonEdges, ribbonNormals, ribbonTriangles, roadTriangleArea, skybridgeCenterline } from './roadRibbon'
-import { deckSideCount, outsideDeck, resolveDeckLandings, type DeckLanding } from './roadLanding'
+import { ribbonEdges, ribbonNormals, ribbonTriangles, skybridgeCenterline } from './roadRibbon'
+import { deckSideCount, landedRoadFaces, landingSurfaces, resolveFlatLandings, roomRoofFlank, type DeckLanding } from './roadLanding'
 import { anchorRampPointsToTerrain } from './rampGrounding'
 import { terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
@@ -656,17 +656,9 @@ function emitRibbon(
     const lB1 = base(lT1, p1, botY1), rB1 = base(rT1, p1, botY1)
 
     const landing = landings.find(p => i >= p.firstSegment && i <= p.lastSegment)
-    for (const [a, b, c] of roadFaces[i]) {
-      if (landing) {
-        for (const polygon of outsideDeck([a, b, c], landing)) {
-          for (let k = 1; k + 1 < polygon.length; k++) {
-            const x = polygon[0], y = polygon[k], z = polygon[k + 1]
-            if (roadTriangleArea(x, y, z) > 1e-7) m.addTri('deck', x, y, z, true, [up, up, up])
-          }
-        }
-      } else {
-        m.addTri('deck', a, b, c, true, [normals.get(a) ?? up, normals.get(b) ?? up, normals.get(c) ?? up])
-      }
+    const faces = landing ? landedRoadFaces(roadFaces[i], landing) : roadFaces[i]
+    for (const [a, b, c] of faces) {
+      m.addTri('deck', a, b, c, true, [normals.get(a) ?? up, normals.get(b) ?? up, normals.get(c) ?? up])
     }
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
@@ -767,11 +759,11 @@ function emitRamp(
   m: MeshCollector,
   r: RampSpec,
   lod: SpaceBaseLod,
-  decks: readonly DeckSpec[],
+  receivers: ReturnType<typeof landingSurfaces>,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
   const anchoredPts = r.terrainSeated ? r.points : anchorRampPointsToTerrain(r.points, r.halfWidth, localGroundY, r.groundEntry)
-  const { points, landings } = resolveDeckLandings(anchoredPts, r.halfWidth, decks, lod)
+  const { points, landings } = resolveFlatLandings(anchoredPts, r.halfWidth, receivers)
   emitRibbon(
     m, points, r.halfWidth, r.thickness, false,
     r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
@@ -797,10 +789,10 @@ function emitSkybridge(
   m: MeshCollector,
   s: SkybridgeSpec,
   lod: SpaceBaseLod,
-  decks: readonly DeckSpec[],
+  receivers: ReturnType<typeof landingSurfaces>,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const { points: pts, landings } = resolveDeckLandings(skybridgeCenterline(s.from, s.to), s.halfWidth, decks, lod)
+  const { points: pts, landings } = resolveFlatLandings(skybridgeCenterline(s.from, s.to), s.halfWidth, receivers)
   const steps = pts.length - 1
   const supportStep = s.pylons && s.pylons > 0 ? Math.max(2, Math.floor(steps / (s.pylons + 1))) : 0
   emitRibbon(
@@ -886,8 +878,9 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
     )
   }
   for (const side of [-1, 1]) {
-    const [bx, by, bz] = pt(side * (halfWidth * 0.62), ceilingHeight + 0.65, 0)
-    m.addBox('deck', bx, by, bz, halfWidth * 0.36, 0.35, halfL * 0.94, yaw, true)
+    const flank = roomRoofFlank(r, side)
+    const [bx, by, bz] = pt(flank.center, flank.height - 0.35, 0)
+    m.addBox('deck', bx, by, bz, flank.halfWidth, 0.35, flank.halfLength, yaw, true)
     const railX = side * (halfWidth * 0.96)
     const rY = ceilingHeight + 1.0
     const p0 = pt(railX, rY, -halfL * 0.94), p1 = pt(railX, rY, halfL * 0.94)
@@ -1937,7 +1930,7 @@ export function buildSpaceBaseGeometry(
 function emitBasePrimitives(
   m: MeshCollector, plan: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
 ): void {
-  const decks = plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck')
+  const receivers = landingSurfaces(plan.primitives, lod)
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
     m.routeSurface = prim.kind === 'deck' || prim.kind === 'ramp' || prim.kind === 'overpass' ||
@@ -1951,9 +1944,9 @@ function emitBasePrimitives(
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
       case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
-      case 'ramp': emitRamp(m, prim, lod, decks, localGroundY); break
+      case 'ramp': emitRamp(m, prim, lod, receivers, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, localGroundY); break
-      case 'skybridge': emitSkybridge(m, prim, lod, decks, localGroundY); break
+      case 'skybridge': emitSkybridge(m, prim, lod, receivers, localGroundY); break
       case 'room': emitRoom(m, prim, lod); break
       case 'dome': emitDome(m, prim, lod); break
       case 'spire': emitSpire(m, prim, lod, localGroundY); break

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { generateBaseArchetype } from '../../src/world/architecture/archetypes'
-import type { DeckSpec, RampSpec } from '../../src/world/architecture/grammar'
+import { generateBaseArchetype, generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
+import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
+import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
+import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, type DeckSpec, type RampSpec } from '../../src/world/architecture/grammar'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { anchorRampPointsToTerrain } from '../../src/world/architecture/rampGrounding'
 import { resolveDeckLandings } from '../../src/world/architecture/roadLanding'
-import { ribbonEdges, ribbonNormals, ribbonTriangles } from '../../src/world/architecture/roadRibbon'
+import { ribbonEdges, ribbonNormals, ribbonTriangles, skybridgeCenterline, type RoadPoint } from '../../src/world/architecture/roadRibbon'
 
-function surfaceHits(vertices: Float32Array, indices: Uint32Array, x: number, z: number): number[] {
+function surfaceHits(vertices: Float32Array, indices: Uint32Array, x: number, z: number, edges = false): number[] {
   const hits: number[] = []
   for (let i = 0; i < indices.length; i += 3) {
     const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3
@@ -16,7 +18,7 @@ function surfaceHits(vertices: Float32Array, indices: Uint32Array, x: number, z:
     if (area <= 1e-7) continue
     const dx = x - vertices[a], dz = z - vertices[a + 2]
     const u = (dz * vx - dx * vz) / area, v = (uz * dx - ux * dz) / area
-    if (u > 0 && v > 0 && u + v < 1) {
+    if (edges ? u >= -1e-7 && v >= -1e-7 && u + v <= 1 + 1e-7 : u > 0 && v > 0 && u + v < 1) {
       hits.push(vertices[a + 1] * (1 - u - v) + vertices[b + 1] * u + vertices[c + 1] * v)
     }
   }
@@ -78,10 +80,87 @@ describe('Space base road landings', () => {
     expect(atStation.size).toBe(1)
   })
 
+  it('joins a rotated hangar flank at roof height across both wheel tracks', () => {
+    const base = generateBaseArchetype('pavilion-hangar', 42)
+    const roof = base.primitives.find(p => p.kind === 'room')!
+    const y = roof.y + roof.ceilingHeight + 1
+    const cos = Math.cos(roof.yaw), sin = Math.sin(roof.yaw)
+    const p = (x: number, z: number, height: number): RoadPoint => [roof.x + x * cos + z * sin, height, roof.z + z * cos - x * sin]
+    const rim = roof.halfWidth * 0.98
+    const approach = { ...ramp, points: [
+      p(rim + 12, 0, y - 1.8), p(rim + 7, 0, y - 0.8),
+      p(rim + 3, 0, y - 0.4), p(rim - 1, 0, y + 0.02),
+    ] }
+    const built = buildSpaceBaseGeometry({ ...base, primitives: [roof, approach] })
+    for (const across of [-3.13, 0.17, 3.21]) {
+      for (const outward of [-0.71, -0.31, 0.19, 0.61]) {
+        const [x, , z] = p(rim + outward, across, y)
+        const upper = surfaceHits(built.meshes.deck.positions, built.meshes.deck.indices, x, z)
+          .filter(height => Math.abs(height - y) < 1)
+        expect(upper).toHaveLength(1)
+        expect(upper[0]).toBeCloseTo(y, 5)
+      }
+    }
+  })
+
   it('preserves the far landing while seating a short ground approach', () => {
     const points = [[0, 0.2, 0], [10, 2, 0]] as const
     const grounded = anchorRampPointsToTerrain(points, 2, (x, z) => x < 1 && z > 0 ? 1 : 0.19, true)
     expect(grounded[0][1]).toBeGreaterThan(points[0][1])
     expect(grounded.at(-1)).toEqual(points.at(-1))
   })
+})
+
+it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landing width coverage for all eight districts', () => {
+  const seed = Number(process.env.BASE_LANDING_SEED ?? 42)
+  const ground = () => 0
+  const ids = [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court'] as const
+  for (const id of ids) {
+    const base = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
+    const plan = withSpaceBaseDistrict(base, id, ground)
+    const receivers = plan.primitives.flatMap((p, index) => {
+      if (p.kind !== 'deck' && p.kind !== 'overpass' && p.kind !== 'room' && p.kind !== 'skybridge') return []
+      const mesh = buildSpaceBaseGeometry({ ...plan, primitives: [p] }, 1, false).meshes.deck
+      return [{ kind: p.kind, index, mesh }]
+    })
+    const mesh = buildSpaceBaseGeometry(plan, 1, false).meshes.deck
+    const height = (data: typeof mesh, x: number, z: number, near: number) =>
+      surfaceHits(data.positions, data.indices, x, z, true).filter(y => Math.abs(y - near) < 1.25).sort((a, b) => b - a)[0]
+    for (const [index, route] of plan.primitives.entries()) {
+      if (route.kind !== 'ramp' && route.kind !== 'skybridge') continue
+      const points = route.kind === 'ramp' ? route.points : skybridgeCenterline(route.from, route.to)
+      for (const end of [0, points.length - 1]) {
+        const tip = points[end], previous = points[end === 0 ? 1 : end - 1]
+        if (!previous || tip[1] <= 1.5 || (route.kind === 'ramp' && route.openTip && end !== 0)) continue
+        const run = Math.hypot(tip[0] - previous[0], tip[2] - previous[2])
+        if (run < 1e-6) continue
+        const tx = (tip[0] - previous[0]) / run, tz = (tip[2] - previous[2]) / run
+        const sample = (distance: number, across: number): [number, number] =>
+          [tip[0] + tx * distance - tz * across, tip[2] + tz * distance + tx * across]
+        const candidates = receivers.filter(receiver => receiver.index !== index && [-4, -2, 0, 2].some(distance =>
+          height(receiver.mesh, ...sample(distance, 0), tip[1]) !== undefined))
+        const tracks = [-0.85, 0, 0.85].map(scale => {
+          const across = route.halfWidth * scale
+          const hits = Array.from({ length: 33 }, (_, i) => {
+            const distance = -4 + i * 0.25
+            const p = sample(distance, across)
+            const levels = surfaceHits(mesh.positions, mesh.indices, ...p, true).filter(y => Math.abs(y - tip[1]) < 1.25)
+            const floor = levels.length ? Math.max(...levels) : undefined
+            return { distance, floor, overlap: levels.length > 1 ? Math.max(...levels) - Math.min(...levels) : 0,
+              receives: candidates.some(candidate => height(candidate.mesh, ...p, tip[1]) !== undefined) }
+          })
+          const first = hits.findIndex(hit => hit.receives)
+          const before = hits[first - 1]?.floor
+          const at = hits[first]?.floor
+          return {
+            scale, firstReceiver: hits[first]?.distance ?? null,
+            gapBeforeReceiver: first > 0 && hits.slice(0, first).some(hit => hit.floor === undefined),
+            heightChange: before === undefined || at === undefined ? null : Math.round((at - before) * 1000) / 1000,
+            maxOverlap: Math.round(Math.max(...hits.map(hit => hit.overlap)) * 1000) / 1000,
+          }
+        })
+        console.log(JSON.stringify({ id, seed, route: index, kind: route.kind, end, receivers: candidates.map(({ kind, index }) => ({ kind, index })), tracks }))
+      }
+    }
+  }
 })

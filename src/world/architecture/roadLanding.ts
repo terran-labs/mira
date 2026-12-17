@@ -1,15 +1,18 @@
-import { MAX_DRIVABLE_RAMP_TAN, type DeckSpec } from './grammar'
+import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type DeckSpec, type RoomSpec } from './grammar'
 import type { SpaceBaseLod } from './meshBuilder'
-import { ribbonEdges, type RoadPoint, type RoadVertex } from './roadRibbon'
+import { ribbonEdges, roadTriangleArea, type RoadPoint, type RoadVertex } from './roadRibbon'
 
 const EPSILON = 1e-7
 const END_HEIGHT_TOLERANCE = 0.15
 const MAX_LANDING_CORRECTION = 1.1
 
-export interface DeckLanding {
-  readonly deck: DeckSpec
+interface FlatLandingSurface {
+  readonly y: number
   readonly outer: readonly RoadVertex[]
   readonly inner: readonly RoadVertex[]
+}
+
+export interface DeckLanding extends FlatLandingSurface {
   readonly firstSegment: number
   readonly lastSegment: number
 }
@@ -23,6 +26,47 @@ function rim(deck: DeckSpec, sides: number, radius: number): RoadVertex[] {
     const angle = (deck.yaw ?? 0) + (i / sides) * Math.PI * 2
     return [deck.x + Math.cos(angle) * radius, deck.y, deck.z + Math.sin(angle) * radius]
   })
+}
+
+function deckLandingSurface(deck: DeckSpec, lod: SpaceBaseLod): FlatLandingSurface {
+  const sides = deckSideCount(deck, lod)
+  const innerRadius = deck.innerRadius ?? 0
+  return { y: deck.y, outer: rim(deck, sides, deck.radius), inner: innerRadius > 0.2 ? rim(deck, sides, innerRadius) : [] }
+}
+
+export function roomRoofFlank(room: RoomSpec, side: number) {
+  return {
+    center: side * (room.halfWidth * 0.62),
+    halfWidth: room.halfWidth * 0.36,
+    halfLength: room.length * 0.5 * 0.94,
+    height: room.ceilingHeight + 1.0,
+  }
+}
+
+function roomLandingSurfaces(room: RoomSpec): FlatLandingSurface[] {
+  const cos = Math.cos(room.yaw), sin = Math.sin(room.yaw)
+  return [-1, 1].map(direction => {
+    const { center, halfWidth, halfLength, height } = roomRoofFlank(room, direction)
+    const y = room.y + height
+    const at = (x: number, z: number): RoadVertex => [room.x + x * cos + z * sin, y, room.z + z * cos - x * sin]
+    return {
+      y,
+      outer: [
+        at(center - halfWidth, -halfLength), at(center + halfWidth, -halfLength),
+        at(center + halfWidth, halfLength), at(center - halfWidth, halfLength),
+      ],
+      inner: [],
+    }
+  })
+}
+
+export function landingSurfaces(primitives: readonly ArchPrimitive[], lod: SpaceBaseLod): FlatLandingSurface[] {
+  const surfaces: FlatLandingSurface[] = []
+  for (const primitive of primitives) {
+    if (primitive.kind === 'deck' && primitive.y > 0.65) surfaces.push(deckLandingSurface(primitive, lod))
+    if (primitive.kind === 'room') surfaces.push(...roomLandingSurfaces(primitive))
+  }
+  return surfaces
 }
 
 function side(a: RoadPoint, b: RoadPoint, point: RoadPoint): number {
@@ -76,12 +120,31 @@ export function outsideDeck(polygon: readonly RoadVertex[], landing: DeckLanding
   return exposed
 }
 
+export function landedRoadFaces(faces: readonly RoadVertex[][], landing: DeckLanding): RoadVertex[][] {
+  const output: RoadVertex[][] = []
+  for (const face of faces) {
+    for (const polygon of outsideDeck(face, landing)) {
+      for (let i = 1; i + 1 < polygon.length; i++) {
+        const a = polygon[0], b = polygon[i], c = polygon[i + 1]
+        if (roadTriangleArea(a, b, c) > EPSILON) output.push([a, b, c])
+      }
+    }
+  }
+  return output
+}
+
 /**
  * Resolve flat receiving decks at either end of an open ribbon. Keep authored stations so
  * supports and rail gaps can still be located along the same road.
  */
 export function resolveDeckLandings(
   authored: readonly RoadPoint[], halfWidth: number, decks: readonly DeckSpec[], lod: SpaceBaseLod,
+): { points: readonly RoadPoint[]; landings: DeckLanding[] } {
+  return resolveFlatLandings(authored, halfWidth, landingSurfaces(decks, lod))
+}
+
+export function resolveFlatLandings(
+  authored: readonly RoadPoint[], halfWidth: number, surfaces: readonly FlatLandingSurface[],
 ): { points: readonly RoadPoint[]; landings: DeckLanding[] } {
   const landings: DeckLanding[] = []
   if (authored.length < 2) return { points: authored, landings }
@@ -92,15 +155,15 @@ export function resolveDeckLandings(
     const length = Math.hypot(tip[0] - next[0], tip[2] - next[2])
     if (length < EPSILON) continue
     const tx = (tip[0] - next[0]) / length, tz = (tip[2] - next[2]) / length
-    const candidates = decks.filter(deck => {
-      const radius = Math.hypot(tip[0] - deck.x, tip[2] - deck.z)
-      return deck.y > 0.65 && Math.abs(tip[1] - deck.y) <= END_HEIGHT_TOLERANCE &&
-        radius <= deck.radius + 0.5 && radius >= (deck.innerRadius ?? 0) - 0.5
+    const candidates = surfaces.filter(deck => {
+      if (Math.abs(tip[1] - deck.y) > END_HEIGHT_TOLERANCE) return false
+      return deck.outer.every((a, i) => {
+        const b = deck.outer[(i + 1) % deck.outer.length]
+        return side(a, b, tip) >= -Math.max(0.5, halfWidth * 0.5) * Math.hypot(b[0] - a[0], b[2] - a[2])
+      })
     }).sort((a, b) => Math.abs(tip[1] - a.y) - Math.abs(tip[1] - b.y))
     for (const deck of candidates) {
-      const sides = deckSideCount(deck, lod)
-      const outer = rim(deck, sides, deck.radius)
-      const inner = (deck.innerRadius ?? 0) > 0.2 ? rim(deck, sides, deck.innerRadius!) : []
+      const { outer, inner } = deck
       // Move farther onto the deck only along the incoming heading, preserving the lane width.
       // An edge-only contact can leave half the vehicle outside; require the complete chord.
       let seated: RoadVertex | undefined
@@ -142,7 +205,7 @@ export function resolveDeckLandings(
         points[k] = [p[0], deck.y, p[2]]
       }
       landings.push({
-        deck, outer, inner,
+        y: deck.y, outer, inner,
         firstSegment: Math.min(end, flatStation),
         lastSegment: Math.max(end, flatStation) - 1,
       })
