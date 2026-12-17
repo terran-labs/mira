@@ -8,6 +8,7 @@ import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
 import { audioAtmosphericAcoustics, descentWarp } from './params'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
+import { synthRoomArrival } from './RoomArrival'
 import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
@@ -264,6 +265,7 @@ export class GameAudio implements System {
   private fadeToBackground(): void {
     if (this.disposed || this.backgrounded) return
     this.backgrounded = true
+    this.stopRoomArrival?.()
     this.score?.synth.setLevel(0, AUDIO_BG_FADE_OUT)
     clearTimeout(this.bgTimer)
     const context = this.context
@@ -491,7 +493,11 @@ export class GameAudio implements System {
   /** Resolves once the first unlock has built the mix. Nothing is downloaded or decoded. */
   async ready(): Promise<void> { await this.unlocking }
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
-  setLobbyVisible(visible: boolean): void { if (visible && this.loadingHolds === 0) this.score?.resetDescent() }
+  setLobbyVisible(visible: boolean): void {
+    if (!visible) return
+    this.stopRoomArrival?.()
+    if (this.loadingHolds === 0) this.score?.resetDescent()
+  }
   private descentWhoosh?: DescentWhoosh
   /** Fade every speaker path, including the score's sustained oscillators, before world loading can block frames. */
   /**
@@ -502,6 +508,7 @@ export class GameAudio implements System {
    */
   holdLoadingAudio(options?: { descentSeconds?: number }): () => void {
     if (++this.loadingHolds === 1) {
+      this.stopRoomArrival?.()
       if (!this.warpLoadingOutput(options?.descentSeconds)) this.fadeLoadingOutput(0, .12)
       this.sweepScrapes(true)
       for (const listener of this.loadingListeners) listener(true)
@@ -595,6 +602,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.stopRoomArrival?.()
     clearTimeout(this.bgTimer)
     clearTimeout(this.pauseTimer)
     const context = this.context
@@ -675,6 +683,7 @@ export class GameAudio implements System {
   }
   private syncMix(): void {
     if (!this.context) return
+    if (this.silenced || cuesVolume.value <= 0) this.stopRoomArrival?.()
     const now = this.context.currentTime
     // A pause or background fade owns the master gain until it ends; other buses follow their sliders.
     if (!this.paused && !this.backgrounded) {
@@ -808,6 +817,35 @@ export class GameAudio implements System {
     stop = synthZorbPulse(this.context, output.node, () => { this.cueStops.delete(stop); output.dispose() })
     this.cueStops.add(stop)
   }
+  private stopRoomArrival?: () => void
+  private revealingRoomArrival = false
+  /** Play on an uncovered direct arrival. Keep the local materialization visual without its second sound. */
+  roomArrival(reveal: () => void): void {
+    this.startRoomArrival()
+    this.revealingRoomArrival = true
+    try { reveal() } catch (error) { this.stopRoomArrival?.(); throw error }
+    finally { this.revealingRoomArrival = false }
+  }
+
+  private startRoomArrival(): void {
+    const context = this.context, output = this.uiCueBus
+    if (!output || context?.state !== 'running' || !this.enabled || this.loadingHolds > 0 ||
+        this.disposed || this.paused || this.backgrounded || this.silenced || cuesVolume.value <= 0 || this.cueStops.size >= 32) return
+    this.stopRoomArrival?.()
+    let stop: () => void
+    try {
+      stop = synthRoomArrival(context, output, whiteBuffer(context), () => {
+        this.cueStops.delete(stop)
+        this.stopRoomArrival = undefined
+      })
+    } catch (error) {
+      this.errors.push(String(error))
+      return
+    }
+    this.cueStops.add(stop)
+    this.stopRoomArrival = stop
+  }
+
   /** Follow the switch lifecycle; cancellation must not sound like a successful drop. */
   materialize(cue: 'materializeStart' | 'materializeRelease' | 'materializeCancel', position: Position, vehicle: object, holdSeconds?: number): void {
     const previous = this.materializing.get(vehicle)
@@ -815,6 +853,7 @@ export class GameAudio implements System {
     if (cue === 'materializeCancel') { previous?.stop(); return }
     if (cue === 'materializeRelease' && !expired) { previous?.release(); return }
     previous?.stop()
+    if (this.revealingRoomArrival && vehicle === this.local) return
     if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= 32) return
     const output = this.output(position)
     if (cue === 'materializeRelease') {

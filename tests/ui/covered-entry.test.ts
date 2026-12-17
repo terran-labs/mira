@@ -15,7 +15,8 @@ import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 
 function loadingAudio() {
   const release = vi.fn()
-  return { release, holdLoadingAudio: vi.fn((_options?: { descentSeconds?: number }) => release), cutLoadingFade: vi.fn() }
+  return { release, holdLoadingAudio: vi.fn((_options?: { descentSeconds?: number }) => release), cutLoadingFade: vi.fn(),
+    roomArrival: vi.fn((reveal: () => void) => reveal()) }
 }
 
 function entry(systems: System[], gpuDone: () => Promise<void>) {
@@ -102,6 +103,7 @@ it('keeps the galaxy pan free of world building and holds the cloud through the 
   expect(shell.closeMenu).toHaveBeenCalledOnce()
   expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
   expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+  expect(shell.audio.roomArrival).not.toHaveBeenCalled()
 })
 
 it('returns a cancelled world switch to a usable lobby without preparing or revealing the destination', async () => {
@@ -199,12 +201,16 @@ it('keeps the default Alpine row title after entering a generated room', () => {
   expect(name({ ...anchor, room: 'public-alpine#2', slot: 2 })).toBe(publicPlanetIdentity('alpine', 2)!.name)
 })
 
-it('holds audio across a direct join without changing when terrain preparation begins', async () => {
+it.each([false, true])('holds audio across direct entry and only cues a manual join (automatic: %s)', async automatic => {
   const { shell } = flight()
   let holds = 0
   shell.audio.holdLoadingAudio = () => { holds++; return () => { holds-- } }
+  shell.audio.roomArrival.mockImplementation((reveal: () => void) => { expect(holds).toBe(0); reveal() })
+  const sessionNet = vi.fn(() => ({ connected: true, arrivalPlacementPending: false, joinStatus: '' }))
   Object.assign(shell, {
-    stopAttract: vi.fn(), unlockAudio: vi.fn(), begin: () => { shell.started = true },
+    menuVisible: true, closeMenu: () => { shell.menuVisible = false },
+    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(), lobbySolarHour: () => 13,
+    begin: () => { shell.started = true }, sessionNet,
     onPlay: () => {
       expect(holds).toBe(1)
       expect(shell.game.holdDraws || shell.ground.staged).toBe(false)
@@ -212,11 +218,27 @@ it('holds audio across a direct join without changing when terrain preparation b
     onPrepareWorldArrival: vi.fn(() => expect(holds).toBe(1)),
     onWorldArrival: vi.fn(() => expect(holds).toBe(0)),
   })
-  shell.play(false, true, undefined, 'desert')
+  shell.play(false, automatic, undefined, 'desert')
   expect(shell.game.holdDraws).toBe(true)
   await vi.runAllTimersAsync()
   expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
   expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+  if (automatic) {
+    expect(sessionNet).not.toHaveBeenCalled()
+    expect(shell.audio.roomArrival).not.toHaveBeenCalled()
+  } else expect(shell.audio.roomArrival).toHaveBeenCalledOnce()
+})
+
+it('reveals the fallback without a room arrival cue when a network join times out without a refusal', async () => {
+  const { shell } = flight()
+  Object.assign(shell, {
+    started: true, menuVisible: true, closeMenu: () => { shell.menuVisible = false },
+    sessionNet: () => ({ connected: false, arrivalPlacementPending: false, joinStatus: '' }),
+    onWorldArrival: vi.fn(),
+  })
+  await shell.enterWithoutFlight()
+  expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+  expect(shell.audio.roomArrival).not.toHaveBeenCalled()
 })
 
 it('holds input and stages a changed world until its destination draws are ready', async () => {

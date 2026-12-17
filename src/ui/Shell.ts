@@ -1657,7 +1657,7 @@ export class Shell implements System {
     try {
       this.galaxy?.setSurfaceWorld(galaxyId)
       // A direct join publishes its world before covered preparation stages any terrain.
-      join(); void this.enterWithoutFlight()
+      join(); void this.enterWithoutFlight(undefined, { arrivalCue: !automatic })
     } finally { releaseAudio() }
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
@@ -1792,7 +1792,7 @@ export class Shell implements System {
   }
 
   /** Reduced motion, direct play and autoplay use the same covered production draws. */
-  private async enterWithoutFlight(changeWorld?: () => void | boolean) {
+  private async enterWithoutFlight(changeWorld?: () => void | boolean, { arrivalCue = true } = {}) {
     if (this.dropping) return
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
@@ -1803,12 +1803,14 @@ export class Shell implements System {
     const ground = changeWorld ? this.ground : undefined
     const staged = ground?.staged
     let entering = true
+    let prepared = false
     try {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
       await this.waitForEntryWorld()
       await this.warmEntryGraphics()
+      prepared = true
     } catch (error) {
       console.warn('World preparation failed; entering anyway.', error)
     } finally {
@@ -1828,7 +1830,15 @@ export class Shell implements System {
           if (!this.playing) setNativeGameState(false, 'none')
           releaseAudio()
         }
-        this.onWorldArrival?.()
+        let playArrival = false
+        if (arrivalCue && prepared && this.playing && !this.abort.signal.aborted) {
+          const room = this.sessionNet()
+          // The existing wait can time out into solo fallback. A network arrival needs a welcome
+          // and completed placement, which onPrepareWorldArrival finishes before the reveal.
+          playArrival = !room || (room.connected && !room.arrivalPlacementPending && !room.joinStatus)
+        }
+        if (playArrival) this.audio.roomArrival(() => this.onWorldArrival?.())
+        else this.onWorldArrival?.()
         this.showHelp(false)
       }
     }
@@ -2077,7 +2087,7 @@ export class Shell implements System {
     // flipped to playing just before the ascent hid the game and reopened the lobby. Each
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
-    if (this.leftWorld) { void this.enterWithoutFlight(); return }
+    if (this.leftWorld) { void this.enterWithoutFlight(undefined, { arrivalCue: false }); return }
     this.lobbyAddress?.showPlay(this.sessionNet()?.room ?? this.room)
     this.sessionNet()?.returnToWorld()
     this.biomeBanner?.close(false)
