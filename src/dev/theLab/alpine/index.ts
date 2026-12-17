@@ -4,6 +4,7 @@ import { mountCalculator, mountWildlife } from './models'
 import references from './references.json'
 import systems from './systems.json'
 import terrain from './terrain.json'
+import climb from './climb.json'
 
 type Quality = 'auto' | 'low' | 'high'
 type Stats = Record<string, string | number>
@@ -34,6 +35,34 @@ const looks = [
   { name: 'Blue glacial high country', color: '#648899', description: 'Blue water and snow shelves pick out the cold, exposed faces above the tree line.' },
   { name: 'Misty old growth', color: '#637866', description: 'Low mist separates the darker forest into layers. Rock and lake appear through gaps in the canopy.' },
 ]
+
+function climbProfile() {
+  const { raw, graded, length } = climb
+  const bottom = Math.floor(Math.min(...raw, ...graded))
+  const top = Math.ceil(Math.max(...raw, ...graded))
+  // Equal scales on both axes preserve the actual grade of the climb.
+  const scale = 360 / length
+  const height = Math.ceil((top - bottom) * scale)
+  const x = (metres: number) => 44 + metres * scale
+  const y = (elevation: number) => 16 + (top - elevation) * scale
+  function line(samples: number[]) {
+    return samples.map((v, i) =>
+      x(length * i / (samples.length - 1)).toFixed(2) + ',' + y(v).toFixed(2)
+    ).join(' ')
+  }
+  return `
+    <figure class="alpine-climb">
+      <svg viewBox="0 0 426 ${height + 54}" role="img" aria-label="Centreline elevation over distance. The graded route connects the two ends through the steep hump of the original shelf.">
+        ${[bottom, top].map(h => `<path d="M44 ${y(h)}h360" stroke="#aac0b5"/>
+          <text x="38" y="${y(h) + 4}" text-anchor="end">${h} m</text>`).join('')}
+        <polygon points="44,${y(bottom)} ${line(raw)} 404,${y(bottom)}" fill="#d5e2d6"/>
+        <polyline points="${line(raw)}" stroke="#2b624e" stroke-width="2.5" fill="none"/>
+        <polyline points="${line(graded)}" stroke="#984a23" stroke-width="2.5" stroke-dasharray="7 3" fill="none"/>
+        ${[0,10,20,30].map(m => `<text x="${x(m)}" y="${height + 36}" text-anchor="middle">${m} m</text>`).join('')}
+      </svg>
+      <figcaption>Height above the lake along the route. The solid line follows the original rock. The dashed line shows the experimental grade. Both axes use the same scale.</figcaption>
+    </figure>`
+}
 
 function addNotes(host: HTMLElement, id: string) {
   const note = notes.find(item => item.id === id)
@@ -108,7 +137,10 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
           <path data-profile></path><line data-cursor x1="0" y1="0" x2="0" y2="50"></line>
         </svg>
         <input id="alpine-travel" type="range" min="0" max="100" value="0">
-        <label class="alpine-match"><input id="alpine-shared" type="checkbox"> Share shelf geometry</label>
+        <div class="alpine-survey-actions">
+          <label class="alpine-match"><input id="alpine-shared" type="checkbox"> Share shelf geometry</label>
+          <button type="button" data-rim>To rim</button>
+        </div>
       </div>
       <div>
         <dl class="alpine-encounter">
@@ -146,6 +178,21 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
         <div><h4>Forest structure</h4><p>Read the skyline first. Vary age, crown width and spacing in clusters, with gaps around exposed rock. Keep individual branches near the camera and preserve the canopy outline at a distance.</p></div>
         <div><h4>Granite relief</h4><p>Group broad, curved exfoliation sheets. Break some against oblique joints and leave lighter faces between the groups. Set snow on sheltered shelves and hold the big ledges in the far silhouette.</p></div>
       </div>
+      <div class="alpine-columns alpine-instrument">
+        <div>
+          <h4>Can the Buggy climb it?</h4>
+          <p>The original shelf rises sharply, then drops towards the rim. At 55% throttle the Buggy got as far as <strong>15.37 m in 20 seconds</strong>. The steepest slope under the four probes measured 50.7°.</p>
+          <p>On a second surface we connected the same endpoints at about 20°. The Buggy reached the <strong>29.73 m target in 13.72 seconds</strong> with all four wheels supported throughout.</p>
+          <p>I would try a bend around the hump first. Going straight cost up to 7.83 m of excavation and 1.84 m of fill. A short switchback could keep that rock intact.</p>
+        </div>
+        ${climbProfile()}
+      </div>
+      <details class="alpine-method">
+        <summary>How we tested the climb</summary>
+        <p>These are recorded offline runs of Mira’s standard Buggy on isolated Rapier surfaces, without scenery obstacles. The live Traverse camera follows the original shelf. Sharing its geometry changes how Low draws it. The separate graded experiment changed the physical shape.</p>
+        <p>We used the High mesh for the original collision surface. For the second run we graded a 5.6 m strip along the same centreline, tapering the change to zero at 7.2 m either side of the line and easing back into the original terrain over 6 m at the ends. That experimental mesh added 13,440 triangles. The 304 triangles in the vista belong to the separate Low detail comparison.</p>
+        <p>Both runs used 50 physics steps per second, one second to settle on the brake, then fixed throttle and steering towards a point about 2.6 m ahead. The finish was at 98% of the 30.33 m route. We stopped at the finish, at 20 seconds, or if the Buggy tipped, strayed over 4 m from the line or returned invalid coordinates. The chart uses 62 centreline samples per surface.</p>
+      </details>
       <div data-notes="terrain"></div>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-field-title">
@@ -231,6 +278,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   const survey = page.querySelector<HTMLElement>('[data-survey]')!
   const travel = survey.querySelector<HTMLInputElement>('#alpine-travel')!
   const shared = survey.querySelector<HTMLInputElement>('#alpine-shared')!
+  const rim = survey.querySelector<HTMLButtonElement>('[data-rim]')!
   const station = survey.querySelector<HTMLOutputElement>('output')!
   const profile = survey.querySelector<SVGPathElement>('[data-profile]')!
   const cursor = survey.querySelector<SVGLineElement>('[data-cursor]')!
@@ -292,7 +340,15 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     updateCaption()
   }
   view.addEventListener('change', showView, { signal })
-  travel.addEventListener('input', () => scene?.setTravel(travel.valueAsNumber / 100), { signal })
+  function moveAlongShelf() {
+    rim.textContent = travel.value === '100' ? 'To start' : 'To rim'
+    scene?.setTravel(travel.valueAsNumber / 100)
+  }
+  travel.addEventListener('input', moveAlongShelf, { signal })
+  rim.addEventListener('click', () => {
+    travel.value = travel.value === '100' ? '0' : '100'
+    moveAlongShelf()
+  }, { signal })
   shared.addEventListener('change', () => scene?.setSharedShelf(shared.checked), { signal })
   let plotted: readonly number[] | undefined
   function updateSurvey(r: Stats) {

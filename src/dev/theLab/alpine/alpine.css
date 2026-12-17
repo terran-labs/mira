@@ -178,6 +178,17 @@
 .alpine-transect line { stroke: #a74716; stroke-width: 3; vector-effect: non-scaling-stroke }
 .alpine-match { display: flex; align-items: center; gap: 8px; min-height: 36px; font-weight: 600 }
 .alpine-match input { margin: 0; width: 20px; height: 20px; accent-color: #345649 }
+.alpine-survey-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px }
+.alpine-survey-actions button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid #879186;
+  background: #fffdf7;
+  border-radius: 8px;
+  cursor: pointer;
+  min-height: 40px;
+  min-width: 5em;
+}
 [data-survey] .alpine-encounter { margin-top: 0 }
 [data-survey] p { margin: 0; max-width: 58ch; line-height: 1.5; color: var(--alpine-muted) }
 @media (max-width: 760px) {
@@ -206,6 +217,13 @@
 .alpine-section p, .alpine-section ol { max-width: 74ch; margin: 0 0 12px; line-height: 1.58 }
 .alpine-section a { color: #315649; text-underline-offset: 3px }
 .alpine-section li + li { margin-top: 5px }
+
+.alpine-climb { margin: 0; align-self: center; min-width: 0 }
+.alpine-climb svg { display: block; width: 100%; font: 13px system-ui; fill: var(--alpine-ink) }
+.alpine-climb figcaption { font-size: .86rem; line-height: 1.5; color: var(--alpine-muted) }
+.alpine-method { margin-block: 10px 22px }
+.alpine-method summary { cursor: pointer; padding-block: 12px; font-weight: 600 }
+.alpine-section .alpine-instrument.alpine-columns { margin-top: 18px }
 
 .alpine-looks, .alpine-columns {
   display: grid;
