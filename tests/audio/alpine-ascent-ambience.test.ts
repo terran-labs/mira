@@ -19,13 +19,16 @@ function lakeTerrain(body: LiquidBody | null = inland): AudioTerrain {
       settings: { ...defaultTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1 },
     },
     heightAt: () => 8,
+    normalAt: (_x, _z, out) => out.set(0, 1, 0),
+    spawnPoint: () => ({ position: new Vector3(0, 12, 0), heading: 0 }),
+    dispose() {},
     // A finite level alone does not imply a body. The real wet query can return null
     // at a dry sample even when liquidLevelAt returns the sea or basin level.
     liquidLevelAt: () => 10,
     liquidBodyAt: () => body,
     liquidHeightAt: () => body && !body.frozen ? 10 : -Infinity,
     liquidKindAt: () => body && !body.frozen ? body.liquid : null,
-  } as AudioTerrain
+  }
 }
 
 describe('Alpine ascent ambience', () => {
