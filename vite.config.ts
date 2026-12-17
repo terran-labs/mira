@@ -18,6 +18,24 @@ import { shareCardAsset } from './tools/brand/share-card.mjs'
 // opens. Hot reload has to connect back through it over WSS.
 const origin = process.env.PASEO_PREVIEW_ORIGIN ? new URL(process.env.PASEO_PREVIEW_ORIGIN) : null
 
+function forgeEntry(): Plugin {
+  return {
+    name: 'mira-forge-entry',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url && (req.method === 'GET' || req.method === 'HEAD')) {
+          const { pathname, search, searchParams } = new URL(req.url, 'http://vite.local')
+          const legacy = (pathname === '/' || pathname === '/index.html') && searchParams.has('forge')
+          if (legacy || pathname === '/forge' || pathname === '/forge/' || pathname === '/forge.html') {
+            req.url = '/lab.html' + search
+          }
+        }
+        next()
+      })
+    },
+  }
+}
+
 /**
  * Starts the multiplayer room server beside the dev server, so one command gives a working
  * multiplayer game. Skipped when MIRA_NO_ROOM_SERVER is set (tests that run their own).
@@ -122,7 +140,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,

@@ -330,6 +330,15 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: { allow: 'GET' } })
     return env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID)).fetch(new Request(`https://registry/${url.pathname === '/presence' ? 'presence' : 'totals'}`))
   }
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const direct = url.pathname.startsWith('/v/') ? DIRECT.exec(url.pathname) : null
+    const path = direct?.[2] ?? url.pathname
+    const legacy = (path === '/' || path === '/index.html') && url.searchParams.has('forge')
+    if (legacy || path === '/forge' || path === '/forge/' || path === FORGE_DOCUMENT) {
+      const forge = await serveForgeDocument(req, url, env, legacy, direct?.[1])
+      if (forge) return forge
+    }
+  }
   // The standalone present test and Creation Void documents keep their .html addresses:
   // Workers Assets' default html_handling answers /name.html with a 307 to /name, and the
   // release guard (tools/frozen-versions.mjs check) wants that release's file at the address
@@ -524,7 +533,8 @@ async function clientPost(req: Request, url: URL, env: Env): Promise<Response> {
 }
 
 const CREATION_PAGE = /^\/assets\/creation-[a-f0-9]{40}\/(?:lab|vehicle-lab)\.html$/
-const isStandalonePage = (path: string) => path === '/webgpu-present-test.html' || CREATION_PAGE.test(path)
+const FORGE_DOCUMENT = '/forge.html'
+const isStandalonePage = (path: string) => path === '/webgpu-present-test.html' || path === FORGE_DOCUMENT || CREATION_PAGE.test(path)
 /** Read the extensionless static asset while preserving the document's public URL. */
 function htmlAsset(assets: Fetcher): Fetcher {
   // Only fetch: it is all serveVersioned and the functions it calls use of ASSETS.
@@ -540,6 +550,35 @@ function htmlAsset(assets: Fetcher): Fetcher {
       return out
     },
   } as unknown as Fetcher
+}
+
+async function serveForgeDocument(req: Request, url: URL, env: Env, legacy: boolean, pathVersion?: string): Promise<Response | undefined> {
+  const versions = url.searchParams.getAll('v').map(versionOf)
+  if (pathVersion) versions.push(pathVersion)
+  const version = versions[0]
+  if (versions.some(value => !value || value !== version)) {
+    return unknownVersion(url.searchParams.get('v') ?? '', await frozenVersions(req, env))
+  }
+
+  const target = new URL(req.url)
+  target.pathname = version ? `/v/${version}${FORGE_DOCUMENT}` : FORGE_DOCUMENT
+  target.search = ''
+  const assetEnv = { ...env, ASSETS: htmlAsset(env.ASSETS) }
+  const asset = version
+    ? await serveVersioned(req, target, assetEnv)
+    : await assetEnv.ASSETS.fetch(new Request(target, { method: req.method, headers: req.headers }))
+  if (asset.status === 404 && legacy && version) {
+    // Releases predating the standalone page still open Forge through their own game shell.
+    if (!pathVersion) return
+    target.pathname = '/'
+    target.search = url.search
+    target.searchParams.set('v', version)
+    return serveVersioned(req, target, env)
+  }
+  const page = new Response(asset.body, asset)
+  page.headers.set('cache-control', 'no-store')
+  page.headers.set('x-frame-options', 'SAMEORIGIN')
+  return page
 }
 
 /**
@@ -630,7 +669,7 @@ async function fromOwnAssets(req: Request, env: Env, path: string, version: stri
   return out
 }
 const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
-const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/(?![/\\])[^\\]+)$/
+const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/(?![/\\])[^\\]*)$/
 const HASHED_ASSET = /^\/assets\/.*-[A-Za-z0-9_-]{8}\.(?:js|css|wasm|glb|md|json)$/
 const HASHED_INVITE = /^\/assets\/archipelago-invite-[0-9a-f]{8}\.webp$/
 async function serveVersioned(req: Request, url: URL, env: Env): Promise<Response> {
@@ -638,7 +677,7 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
   if (url.pathname === '/v/versions.json') return env.ASSETS.fetch(req)
   // A frozen page's own address for a file: /v/<version>/<path>.
   const direct = DIRECT.exec(url.pathname)
-  if (direct) {
+  if (direct && direct[2] !== '/') {
     if (direct[1] === await ownVersion(req, env)) return fromOwnAssets(req, env, direct[2], direct[1], 'direct')
     return (await fromR2(req, env, direct[1], direct[2], 'direct')) ?? notFound()
   }
