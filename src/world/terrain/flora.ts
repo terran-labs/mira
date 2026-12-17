@@ -26,6 +26,7 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
+import { seaLevel } from '../seaLevel'
 
 // ---------------------------------------------------------------------------------------
 // The ground at a cell, and what grows there
@@ -1359,7 +1360,12 @@ function alpineLayers(treeLine: number): LayerSpec[] {
   ]
 }
 
-function desertLayers(): LayerSpec[] {
+/**
+ * `sparseOpen`: Desert's own (#763, the owner 17 December 2026: "far too many succulents in the large
+ * open desert sections"): succulents keep to stony shelter and runoff, and the open sand between is
+ * left genuinely bare. Badlands shares these layers as they were.
+ */
+function desertLayers(sparseOpen = false): LayerSpec[] {
   return [
     {
       // Dry grass in clumps with bare sand between, greener by the water.
@@ -1386,7 +1392,26 @@ function desertLayers(): LayerSpec[] {
         setTint(out, unit(h, 4) < 0.6 ? 0xf8ecc8 : 0xe0b890, 0.15, h)
       },
     },
-    {
+    sparseOpen ? {
+      // Succulent rosettes where a succulent finds shelter: in little colonies on stony ground and along
+      // the runoff by water, and only a rare one out on the open sand (#763).
+      n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: true,
+      grow(c, h, out) {
+        const roll = unit(h, 22)
+        // Shelter where stone meets sand: the rock mask's margin, not its uniform core, since on Desert
+        // the mask is the massif's whole influence and stays near 1 across its broad slopes.
+        const edge = smooth(0.15, 0.4, c.rock) * (1 - 0.75 * smooth(0.6, 0.9, c.rock))
+        // Runoff by rivers and pools only: near the sea, flow is the low coastal ground itself
+        // (groundcover.ts flowAt), which is open sand, not runoff.
+        const runoff = smooth(0.25, 0.8, c.flow) * smooth(15.8, 17, c.y - seaLevel())
+        const habitat = Math.max(edge, runoff)
+        const base = 0.003 + 0.12 * habitat
+        if (roll > base + 0.22 * habitat) return
+        if (roll > base && roll > base + 0.22 * habitat * smooth(0.3, 0.55, c.region) * smooth(0.45, 0.25, c.patch)) return
+        out.scale = 0.7 + 1.0 * unit(h, 2)
+        setTint(out, unit(h, 4) < 0.5 ? 0xd85a3a : 0xc8a050, 0.15, h)
+      },
+    } : {
       // Succulent rosettes, alone or in little colonies on firmer, rockier ground.
       n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: false,
       grow(c, h, out) {
@@ -1584,7 +1609,7 @@ const BARE: Flora = { layers: () => [], shade: 0xffffff }
  */
 export const FLORA: Record<number, Flora> = {
   0: { layers: () => volcanicLayers(EMBERS), shade: 0x4a2a2a },
-  1: { layers: () => desertLayers(), shade: 0xa08a68 },
+  1: { layers: () => desertLayers(true), shade: 0xa08a68 },
   2: { layers: (treeLine) => alpineLayers(treeLine), shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },
   4: BARE,
