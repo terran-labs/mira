@@ -55,15 +55,25 @@ function spray(builder: MeshBuilder, from: T.Vector3, to: T.Vector3, width: numb
   const dir = to.clone().sub(from)
   const lateral = new T.Vector3().crossVectors(dir, up).normalize()
   lateral.applyAxisAngle(dir.clone().normalize(), roll)
-  let previous = 0
+  let previous: number[] = []
   for (let i = 0; i <= ledge; i++) {
     const t = i / ledge
     const point = from.clone().lerp(to, t)
-    point.y -= Math.sin(Math.PI * t) * width * .20
-    const left = builder.vertex(point.clone().addScaledVector(lateral, -width), t, 0)
-    const right = builder.vertex(point.addScaledVector(lateral, width), t, 1)
-    if (i) builder.quad(previous, previous + 1, left, right)
-    previous = left
+    point.y -= Math.sin(Math.PI * t) * width * .30
+    const tapered = width * mix(.62, 1, Math.sin(t * Math.PI))
+    const left = point.clone().addScaledVector(lateral, -tapered)
+    const right = point.clone().addScaledVector(lateral, tapered)
+    const edges = [builder.vertex(left, t, 0)]
+    if (ledge > 1) {
+      point.y += Math.sin(t * Math.PI) * width * .34
+      edges.push(builder.vertex(point, t, .5))
+      right.y -= Math.sin(t * Math.PI) * width * .29
+    }
+    edges.push(builder.vertex(right, t, 1))
+    if (i) for (let edge = 1; edge < edges.length; edge++) {
+      builder.quad(previous[edge - 1], previous[edge], edges[edge - 1], edges[edge])
+    }
+    previous = edges
   }
 }
 
@@ -92,22 +102,30 @@ export function needleTexture() {
     }
   }
   line(11, 128, 250, 126, 1.9, 112)
-  for (let branch = 0; branch < 21; branch++) {
-    const t = (branch + 1 + rand() * .7) / 23
-    const side = branch % 2 ? 1 : -1
+  for (let branch = 0; branch < 27; branch++) {
+    const t = (branch + .5 + rand() * 1.8) / 30
+    const side = rand() < .5 ? 1 : -1
     const x = mix(13, 223, t)
     const y = 128 + Math.sin(t * 7.1) * 4
-    const length = (27 + 91 * Math.sin(t * Math.PI) ** .72) * mix(.68, 1, rand())
-    const endX = Math.min(250, x + mix(17, 45, rand()))
+    const length = (25 + 89 * Math.sin(t * Math.PI) ** .72) * mix(.46, 1.05, rand())
+    const endX = Math.min(250, x + mix(14, 57, rand()))
     const endY = y + side * length
     line(x, y, endX, endY, 1.25, 134)
-    for (let needle = 0; needle < 39; needle++) {
-      const s = (needle + rand()) / 39
-      const nx = mix(x, endX, s), ny = mix(y, endY, s)
-      const fan = Math.sin(Math.PI * mix(.14, .98, s))
-      const reach = (10 + 17 * rand()) * fan
-      line(nx, ny, nx + reach * (needle % 2 ? .96 : -.66), ny + side * reach * .63,
-        mix(1.05, 1.65, rand()), Math.round(mix(98, 221, rand())))
+    for (let twig = 0; twig < 9; twig++) {
+      const s = (twig + rand()) / 10
+      const tx = mix(x, endX, s), ty = mix(y, endY, s)
+      const fan = Math.sin(Math.PI * mix(.14, .95, s))
+      const reach = (8 + 16 * rand()) * fan
+      const ex = tx + reach * (twig % 2 ? .92 : -.88)
+      const ey = ty + side * reach * mix(.21, .76, rand())
+      line(tx,ty,ex,ey,.85,129)
+      for (let needle = 0; needle < 13; needle++) {
+        const v = (needle + rand()) / 13
+        const nx = mix(tx,ex,v), ny = mix(ty,ey,v)
+        const spread = mix(2.8, 8.5,rand()) * Math.sin(Math.PI * mix(.21,.91,v))
+        line(nx,ny,nx + spread * mix(-.44,.97,rand()),ny + side * spread * (needle % 2 ? 1 : -.78),
+          mix(.86,1.55,rand()),Math.round(mix(83,226,rand())))
+      }
     }
   }
   const texture = new T.DataTexture(bytes, size, size, T.RGBAFormat)
@@ -132,18 +150,19 @@ function crown(form: number, lod: number) {
     const height = mix(bare, .985, progress)
     const azimuth = windward + i * 2.39996 + (rand() - .5) * .62
     const exposed = mix(.68, 1.22, .5 + .5 * Math.cos(azimuth - windward))
-    const reach = Math.pow(1 - progress, .70) * .30 * breadth * exposed * mix(.64, 1.23, rand())
+    const gap = .71 + .29 * Math.sin(progress * 23.1 + form * 1.8) ** 2
+    const reach = Math.pow(1 - progress, .69) * .35 * breadth * exposed * gap * mix(.63, 1.19, rand())
     const roll = (rand() - .46) * .84
-    const sweep = mix(-.60, .12, rand())
+    const sweep = mix(-.76, .30, rand())
     const forkRandom = random(seed + form * 563 + i * 331)
-    if (lod === 2 && i % 3 === 1) continue
+    if (lod === 2 && i % 2 === 1) continue
     const base = center(height)
     const dir = new T.Vector3(Math.cos(azimuth), 0, Math.sin(azimuth))
     const elbow = base.clone().addScaledVector(dir, reach * .51)
     elbow.y += sweep * reach * .39
     const tip = base.clone().addScaledVector(dir, reach)
     tip.y += reach * (sweep + .2)
-    if (lod < 2) stem(wood, [base, elbow, tip], reach * .056, reach * .006, lod === 0 ? 5 : 4)
+    if (lod < 2) stem(wood, [base, elbow, tip], reach * .041, reach * .003, 4)
     spray(needles, base.clone().lerp(elbow, .31), tip, reach * .40, roll, lod === 2 ? 1 : 2)
     const forks = lod === 0 ? 5 : lod === 1 ? 3 : 1
     for (let fork = 0; fork < forks; fork++) {
@@ -152,7 +171,7 @@ function crown(form: number, lod: number) {
       split.y -= Math.sin(t * Math.PI) * reach * .073
       const twig = dir.clone().applyAxisAngle(up, (fork % 2 ? 1 : -1) * mix(.48, 1.0, forkRandom()))
       const end = split.clone().addScaledVector(twig, reach * mix(.39, .66, forkRandom()))
-      end.y += reach * mix(-.22, .14, forkRandom())
+      end.y += reach * mix(-.27, .36, forkRandom())
       spray(needles, split, end, reach * mix(.17, .27, forkRandom()), roll + (fork % 2 ? -.81 : .81), lod === 2 ? 1 : 2)
       if (lod === 0 && fork < 2) stem(wood, [split, end], reach * .013, reach * .002, 4)
     }
@@ -235,4 +254,91 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
     })
   }
   return { root, update }
+}
+
+export function brushTexture() {
+  const size = 128
+  const rgba = new Uint8Array(size * size * 4)
+  const rand = random(seed + 903)
+  for (let pixel = 0; pixel < size * size; pixel++) rgba.set([133,146,96,0], pixel * 4)
+  for (let j = 0; j < 23; j++) {
+    const t = (j + .3 + rand() * 1.6) / 24
+    const sign = j % 2 ? 1 : -1
+    const span = 8 + 33 * Math.sin(Math.PI * t) ** .76
+    const x = 8 + t * 105, y = 64 + sign * mix(.22,1,rand()) * span
+    const angle = mix(.18, .91, rand()) * sign
+    const c = Math.cos(angle), s = Math.sin(angle)
+    const length = mix(6,12,rand()), breadth = mix(2,6,rand())
+    const tone = mix(115,207,rand())
+    for (let row = Math.max(0,Math.floor(y-15)); row < Math.min(size,y+16); row++) {
+      for (let col = Math.max(0,Math.floor(x-15)); col < Math.min(size,x+16); col++) {
+        const u = ((col-x)*c+(row-y)*s)/length, v = ((row-y)*c-(col-x)*s)/breadth
+        const edge = Math.abs(v) - Math.max(0, 1 - u*u) ** .79
+        if (Math.abs(u) > 1 || edge > .08) continue
+        const k = (row * size + col) * 4
+        const value = tone * mix(.75,1,Math.abs(v)) + 17 * Math.max(0,1-Math.abs(v)*7) + u*9
+        rgba[k] = value
+        rgba[k+1] = Math.min(255,value*1.12)
+        rgba[k+2] = value*.75
+        rgba[k+3] = Math.round(255 * Math.min(1,(.08-edge)*7))
+      }
+    }
+  }
+  const texture = new T.DataTexture(rgba, size, size, T.RGBAFormat)
+  texture.generateMipmaps = true
+  texture.magFilter = T.LinearFilter
+  texture.minFilter = T.LinearMipmapLinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+
+export function makeUnderstory(material: T.Material, contacts: Contact[]) {
+  const root = new T.Group()
+  const rand = random(seed + 402)
+  const frame = new T.Object3D()
+  const shadow = new T.Color('#314c30'), sunlit = new T.Color('#879e4e')
+  for (let form = 0; form < 3; form++) {
+    const builder = new MeshBuilder()
+    for (let stem = 0; stem < 13; stem++) {
+      const angle = stem * 2.40 + rand() * .56
+      const direction = new T.Vector3(Math.cos(angle),0,Math.sin(angle))
+      const end = direction.clone().multiplyScalar(mix(.35, .77, rand()))
+      end.y = mix(.33, 1.05, rand())
+      const from = new T.Vector3().lerp(end,mix(.09,.35,rand()))
+      spray(builder,from,end,mix(.15,.25,rand()),mix(-.43,.65,rand()),2)
+      const shoot = end.clone().addScaledVector(direction.clone().applyAxisAngle(up,mix(.32,1.26,rand())),.26)
+      shoot.y += mix(-.14,.25,rand())
+      spray(builder,from.clone().lerp(end,.54),shoot,.135,mix(.27,.83,rand()),1)
+    }
+    const batch = new T.InstancedMesh(builder.finish(), material, 39)
+    let count = 0
+    function plant(x: number, z: number, size: number) {
+      const y = ground(x,z)
+      if (y < .19 || count >= batch.instanceMatrix.count) return
+      frame.position.set(x,y-.11,z)
+      frame.rotation.set(0,rand()*6.28,(rand()-.5)*.31)
+      frame.scale.set(size * mix(.83,1.27,rand()),size,size)
+      frame.updateMatrix()
+      batch.setColorAt(count,shadow.clone().lerp(sunlit, rand() ** 1.9))
+      batch.setMatrixAt(count++,frame.matrix)
+      contacts.push({ x, z, radius: size * 1.01, shade: .55 })
+    }
+    if (form === 0) {
+      for (const [x,z,size] of [
+        [-11.4,14.8,1.20], [-10.2,11.8,1.12], [-13.9,9,1.45], [-12.3,19.6,1.35],
+        [13.7,10.2,1.28], [14.5,8.8,1.41], [14.7,15.2,1.18], [15.1,7.5,.96],
+        [-27.5,14.3,1.30], [-26.9,13.5,.87], [-29.1,14.7,1.30], [-28.7,8.9,1.52],
+      ]) plant(x,z,size)
+    }
+    for (let attempt = 0; attempt < 450 && count < 39; attempt++) {
+      const x = mix(-44,42,rand()), z = mix(-49,33,rand())
+      const shore = lakeDistance(x,z)
+      if (shore < .36 || shore > 16 || noise(x*.23,z*.18) < .50) continue
+      plant(x,z,mix(.42,1.34,rand() ** 1.7))
+    }
+    batch.count = count
+    batch.computeBoundingSphere()
+    root.add(batch)
+  }
+  return root
 }

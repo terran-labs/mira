@@ -126,6 +126,15 @@ export function cover(rock: T.Material, grass: T.Material, contacts: Contact[]) 
   }
   return {
     root,
+    clearance(x: number, z: number) {
+      let floor = 0
+      for (const { sites } of rockTiers) for (const site of sites) {
+        if (Math.hypot(x - site.x,z - site.z) < site.size * 1.8) {
+          floor = Math.max(floor, ground(site.x,site.z) + site.size * 1.12 + .8)
+        }
+      }
+      return floor
+    },
     update(eye: T.Vector3, low: boolean) {
       for (const { mesh, economy, full } of grassTiers) mesh.count = low ? economy : full
       for (const { meshes, sites } of rockTiers) {

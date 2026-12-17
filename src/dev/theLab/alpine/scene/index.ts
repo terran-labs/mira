@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { makeForest, needleTexture } from './forest'
+import { brushTexture, makeForest, makeUnderstory, needleTexture } from './forest'
 import { clamp, contactMap, ground, terrain, type Contact } from './land'
 import { climate, makeSky } from './light'
 import { cover } from './shore'
@@ -12,7 +12,7 @@ type Stats = Record<string, number | string>
 const views = [
   { eye: [0, 2.85, 35], target: [-5, 15, -157] },
   { eye: [-29, 0, 20], target: [-25, 8.4, -19] },
-  { eye: [36, 0, 11], target: [51, 11, -18] },
+  { eye: [38, 0, 13], target: [51, 10, -17] },
 ] as const
 
 export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
@@ -38,7 +38,9 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   const camera = new T.PerspectiveCamera(54, 1, .21, 1200)
   const contacts: Contact[] = []
   const needleMap = needleTexture()
+  const brushMap = brushTexture()
   const forest = makeForest(bark(light.uniforms), plants(light.uniforms, needleMap), contacts)
+  const understory = makeUnderstory(plants(light.uniforms, brushMap), contacts)
   const rocks = stone(light.uniforms, null, false)
   const shore = cover(rocks, plants(light.uniforms), contacts)
   const contact = contactMap(contacts)
@@ -46,7 +48,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   const landHigh = new T.Mesh(terrain(false), landMaterial)
   const landLow = new T.Mesh(terrain(true), landMaterial)
   const water = lake(light.uniforms)
-  world.add(makeSky(light.uniforms), landHigh, landLow, forest.root, shore.root, water)
+  world.add(makeSky(light.uniforms), landHigh, landLow, forest.root, understory, shore.root, water)
 
   const coarsePointer = window.matchMedia('(pointer: coarse)')
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -69,7 +71,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   function updateCamera() {
     const preset = views[view]
     const [x, y, z] = preset.eye
-    const floor = view === 0 ? y : ground(x,z) + 2.12
+    const floor = view === 0 ? y : Math.max(ground(x,z) + 2.12, shore.clearance(x,z))
     camera.position.set(x, floor, z)
     direction.fromArray(preset.target).sub(camera.position).normalize()
     const heading = Math.atan2(direction.x, -direction.z) + turn
@@ -313,6 +315,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
       for (const material of materials) material.dispose()
       water.dispose()
       needleMap.dispose()
+      brushMap.dispose()
       contact.dispose()
       renderer.dispose()
     },
