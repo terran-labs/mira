@@ -11,7 +11,8 @@ import { renderGroup, uniform } from 'three/tsl'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import { worldGravity } from '../../../shared/params'
-import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, createWorld, groups, initPhysics, RAPIER } from '../../core/physics'
+import { clipCameraAgainstWorld } from '../../core/ChaseCamera'
 import { Input, emptyInput } from '../../core/Input'
 import type { Game } from '../../core/Game'
 import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
@@ -23,9 +24,13 @@ import { paletteFor } from '../../world/terrain/palettes'
 import { AlienSkyMesh } from '../../world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../world/sky/SkyEnvironmentMap'
 import { currentSkyParams } from '../../world/sky/skyParams'
-import { betaM, betaR, sunDirection, sunE } from '../../world/sky/skyMath'
-import { generateWorldSpaceBase } from '../../world/architecture/archetypes'
-import { buildArrivalCourtPlan } from '../../world/architecture/arrivalCourt'
+import { betaM, betaR, sunDirection, sunE, twilightAmount, twilightTint, TWILIGHT_LEVEL } from '../../world/sky/skyMath'
+import { heightfieldDesc } from '../../world/terrain/collider'
+import { createTerrainMaterial } from '../../world/terrain/material'
+import { classifySurface, sampleGrid } from '../../world/terrain/surface'
+import { createLavaMaterial } from '../../fx/material'
+import { createWaterSurface } from '../../world/water/surface'
+import { spaceBaseBiome, spaceBaseSite } from './spaceBasesTerrain'
 import {
   buildBiosphereButterflyGeometry,
   buildBiosphereMistGeometry,
@@ -63,39 +68,6 @@ import {
 } from './spaceBasesState'
 
 const LOD_LABELS: readonly string[] = ['LOD 0 · Hero', 'LOD 1 · Standard', 'LOD 2 · Mid', 'LOD 3 · Horizon']
-
-/** Build a procedural tiled apron texture so ground motion and scale read clearly while driving. */
-function buildApronTexture(): T.CanvasTexture {
-  const size = 256
-  const c = document.createElement('canvas')
-  c.width = size
-  c.height = size
-  const ctx = c.getContext('2d')
-  if (ctx) {
-    ctx.fillStyle = '#c9bfae'
-    ctx.fillRect(0, 0, size, size)
-    ctx.strokeStyle = 'rgba(255, 252, 244, 0.22)'
-    ctx.lineWidth = 2
-    ctx.strokeRect(1, 1, size - 2, size - 2)
-    ctx.strokeStyle = 'rgba(40, 35, 28, 0.12)'
-    ctx.lineWidth = 1
-    for (let i = 1; i < 4; i++) {
-      const p = (size / 4) * i
-      ctx.beginPath()
-      ctx.moveTo(p, 0)
-      ctx.lineTo(p, size)
-      ctx.moveTo(0, p)
-      ctx.lineTo(size, p)
-      ctx.stroke()
-    }
-  }
-  const tex = new T.CanvasTexture(c)
-  tex.wrapS = T.RepeatWrapping
-  tex.wrapT = T.RepeatWrapping
-  tex.repeat.set(72, 72)
-  tex.colorSpace = T.SRGBColorSpace
-  return tex
-}
 
 /** Wrap window listeners behind an AbortSignal so Input never leaks across Lab tab navigation. */
 function createScopedWindowTarget(signal: AbortSignal): Window {
@@ -158,15 +130,13 @@ export async function mountSpaceBases(
       </div>
       <span class="flight-help" id="sb-help"></span>
     </article>
-    <aside class="bench sb-bench">
-      <h2>Space Bases</h2>
+    <aside class="bench sb-bench" aria-label="Space Base controls">
       <fieldset>
         <legend>Base Design</legend>
-        <label>Archetype<select id="sb-design"></select></label>
         <div class="sb-design-pills" id="sb-design-pills" role="group" aria-label="Space Base designs"></div>
       </fieldset>
       <fieldset>
-        <legend>Test Vehicle (Real Physics)</legend>
+        <legend>Test Vehicle</legend>
         <div class="sb-vehicle-grid" id="sb-vehicles" role="group" aria-label="Drive vehicles"></div>
         <div class="sb-config-row" id="sb-config-row" hidden>
           <button type="button" id="sb-config-standard" aria-pressed="true">Standard</button>
@@ -175,7 +145,7 @@ export async function mountSpaceBases(
       </fieldset>
       <fieldset>
         <legend>World &amp; Detail</legend>
-        <label>Biome palette<select id="sb-biome"></select></label>
+        <label>World biome<select id="sb-biome"></select></label>
         <div class="seed-row">
           <label>Seed<input type="number" id="sb-seed" min="1" max="999998" step="1" value="${state.seed}"></label>
           <button type="button" id="sb-rand-seed">Random</button>
@@ -186,7 +156,7 @@ export async function mountSpaceBases(
       <fieldset>
         <legend>Full Planet Test</legend>
         <a class="sb-world-cta" id="sb-world-cta" target="_top">Drive in Full World</a>
-        <p class="audio-hint">Opens a private room with Space Bases opted in while keeping public worlds clear.</p>
+        <p class="audio-hint">Opens a private room with the biome and seed shown above. The world chooses its own sites and designs. Vehicle configuration comes from the in-game picker.</p>
       </fieldset>
     </aside>`
 
@@ -195,7 +165,6 @@ export async function mountSpaceBases(
   const status = document.querySelector<HTMLElement>('#state')!
   status.textContent = 'Preparing Space Base workbench…'
 
-  const designSelect = find<HTMLSelectElement>('sb-design')
   const designPills = find<HTMLElement>('sb-design-pills')
   const vehicleBox = find<HTMLElement>('sb-vehicles')
   const configRow = find<HTMLElement>('sb-config-row')
@@ -218,15 +187,17 @@ export async function mountSpaceBases(
 
   const designButtons = new Map<SpaceBaseDesignId, HTMLButtonElement>()
   for (const d of SPACE_BASE_DESIGNS) {
-    designSelect.add(new Option(`${d.label} (${d.group})`, d.id))
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.textContent = d.label
+    const home = PLANETS.find(planet => planet.id === d.defaultBiome)
+    btn.append(d.label)
+    const biome = document.createElement('small')
+    biome.textContent = home?.label ?? d.defaultBiome
+    btn.append(biome)
     btn.dataset.archetype = d.id
     designButtons.set(d.id, btn)
     designPills.append(btn)
   }
-  designSelect.value = state.archetype
 
   const vehicleButtons = new Map<SpaceBaseVehicleId, HTMLButtonElement>()
   for (const v of SPACE_BASE_VEHICLES) {
@@ -294,7 +265,7 @@ export async function mountSpaceBases(
   canvas.tabIndex = 0
   canvas.setAttribute(
     'aria-label',
-    'Interactive Space Base preview and vehicle test pad. Drag to orbit in preview mode or use WASD/arrows in drive mode.',
+    'Interactive Space Base preview and driving site. Drag to orbit in preview mode or use WASD/arrows in drive mode.',
   )
   landscape.prepend(canvas)
   const disposeEarly = () => waitForLabRelease(signal, renderer.dispose())
@@ -315,16 +286,13 @@ export async function mountSpaceBases(
   orbit.minDistance = 8
   orbit.maxDistance = 260
 
-  const world = createWorld(worldGravity.value)
-  // Flat 720 m x 720 m Rapier ground slab with top surface at y = 0.
-  const groundCollider = world.createCollider(
-    RAPIER.ColliderDesc.cuboid(360, 2, 360)
-      .setTranslation(0, -2, 0)
-      .setFriction(0.9)
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
-  )
+  const world = createWorld(worldGravity.def.default)
+  let biome = spaceBaseBiome(state.biome, state.seed)
+  let biomeKey = `${state.biome}:${state.seed}`
+  let site: ReturnType<typeof spaceBaseSite>
+  let groundCollider: RAPIER.Collider | undefined
+  let iceCollider: RAPIER.Collider | undefined
 
-  // Sunlit sky + reflection probe + ground apron.
   const sky = new AlienSkyMesh()
   sky.scale.setScalar(9000)
   const key = new T.DirectionalLight(0xfff4e0, 2.35)
@@ -334,19 +302,14 @@ export async function mountSpaceBases(
   scene.add(sky, key, fill)
   const reflections = new SkyEnvironmentMap(scene, renderer, sky)
 
-  const apronTex = buildApronTexture()
-  const apronMat = new T.MeshStandardMaterial({
-    map: apronTex,
-    color: 0xd4c8b4,
-    roughness: 0.92,
-    metalness: 0.02,
-  })
-  const apronGeom = new T.PlaneGeometry(720, 720)
-  apronGeom.rotateX(-Math.PI / 2)
-  const apronMesh = new T.Mesh(apronGeom, apronMat)
-  apronMesh.name = 'sb-ground-apron'
-  apronMesh.receiveShadow = true
-  scene.add(apronMesh)
+  const ground = createTerrainMaterial()
+  ground.setDetail(0.55)
+  const groundMesh = new T.Mesh(new T.BufferGeometry(), ground.material)
+  const water = createWaterSurface('still')
+  const lava = createLavaMaterial({ far: true })
+  const ice = new T.MeshStandardMaterial({ color: 0xaacde2, roughness: 0.34 })
+  const seaMesh = new T.Mesh(new T.CircleGeometry(2300, 96).rotateX(-Math.PI / 2), water.material as T.Material)
+  scene.add(groundMesh, seaMesh)
 
   // Shared procedural Space Base materials (matching SpaceBaseSystem.ts).
   const baseClock = uniform(0).setGroup(renderGroup)
@@ -361,28 +324,88 @@ export async function mountSpaceBases(
   const input = new Input(createScopedWindowTarget(signal))
   input.suspended = state.mode !== 'drive'
 
-  let currentLookIndex = Math.max(0, RECIPE_IDS.indexOf(state.biome))
+
   let currentBase: BuiltBaseHandle | null = null
   let activeVehicle: Vehicle | null = null
 
-  const flatTerrain: Terrain = {
-    size: 720,
-    heightAt: () => 0,
-    renderHeightAt: () => 0,
-    normalAt: (_x, _z, out) => out.set(0, 1, 0),
+  const heightAt = (x: number, z: number) => {
+    const y = site.sampler.heightAt(site.x + x, site.z + z)
+    return biome.ice ? Math.max(y, biome.sea) : y
+  }
+  const liquidLevelAt = (x: number, z: number) =>
+    !biome.ice && biome.sea > -60 && heightAt(x, z) < biome.sea ? biome.sea : -Infinity
+  const surfaceNormal = new T.Vector3()
+  const previewTerrain: Terrain = {
+    get size() { return site.data.size },
+    heightAt,
+    renderHeightAt: heightAt,
+    normalAt: (x, z, out) => biome.ice && heightAt(x, z) === biome.sea
+      ? out.set(0, 1, 0)
+      : site.sampler.normalAt(site.x + x, site.z + z, out),
     spawnPoint: () => {
-      const s = currentBase?.spawn ?? { x: 0, y: 0, z: 36, heading: 0 }
+      const s = currentBase!.spawn
       return {
         position: new T.Vector3(s.x, s.y + vehicleOptionById(state.vehicle).spawnHeight, s.z),
         heading: s.heading,
       }
     },
-    liquidHeightAt: () => -Infinity,
-    liquidLevelAt: () => -Infinity,
-    liquidKindAt: () => null,
-    surfaceAt: () => 'rock',
-    lookIndex: () => currentLookIndex,
+    liquidHeightAt: liquidLevelAt,
+    liquidLevelAt,
+    liquidKindAt: (x, z) => Number.isFinite(liquidLevelAt(x, z)) ? (biome.lava ? 'lava' : 'water') : null,
+    surfaceAt: (x, z) => {
+      const { data } = site
+      const height = heightAt(x, z)
+      return classifySurface({
+        look: data.settings.look, slope: 1 - previewTerrain.normalAt(x, z, surfaceNormal).y,
+        height, sea: biome.sea, lavaSea: biome.lava,
+        snowHeight: data.settings.snowLine * data.layout.volcano.height,
+        volcanic: sampleGrid(data, data.volcanic, site.x + x, site.z + z),
+        roadDist: Infinity, madeRoad: false,
+        waterDepth: biome.ice ? 0 : Math.max(0, biome.sea - height),
+      })
+    },
+    lookIndex: () => biome.data.settings.look,
     dispose: () => {},
+  }
+
+  function rebuildGround(): void {
+    const key = `${state.biome}:${state.seed}`
+    if (biomeKey !== key) {
+      biome = spaceBaseBiome(state.biome, state.seed)
+      biomeKey = key
+    }
+    site = spaceBaseSite(biome.data, state.archetype, biome.sea)
+    const { data, x, z } = site
+    const { size, resolution, settings } = data
+    const geometry = new T.PlaneGeometry(size, size, resolution - 1, resolution - 1).rotateX(-Math.PI / 2)
+    const positions = geometry.getAttribute('position')
+    for (let i = 0; i < positions.count; i++) positions.setY(i, data.heights[i])
+    geometry.setAttribute('volcanic', new T.BufferAttribute(data.volcanic, 1))
+    geometry.setAttribute('road', new T.BufferAttribute(data.roadDist, 1))
+    geometry.computeVertexNormals()
+    groundMesh.geometry.dispose()
+    groundMesh.geometry = geometry
+    groundMesh.position.set(-x, 0, -z)
+
+    if (groundCollider) world.removeCollider(groundCollider, true)
+    if (iceCollider) world.removeCollider(iceCollider, true)
+    groundCollider = world.createCollider(heightfieldDesc(data, 0).setTranslation(-x, 0, -z))
+    iceCollider = biome.ice ? world.createCollider(RAPIER.ColliderDesc.cuboid(size / 2, 1, size / 2)
+      .setTranslation(-x, biome.sea - 1, -z)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))) : undefined
+    world.gravity = { x: 0, y: -Number(biome.recipe.values['world.gravity'] ?? worldGravity.def.default), z: 0 }
+
+    const pal = paletteFor(settings.look)
+    water.setColours(pal.seaShallow, pal.seaDeep)
+    seaMesh.material = biome.ice ? ice : biome.lava ? lava.material : water.material
+    seaMesh.position.y = biome.sea
+    seaMesh.visible = biome.sea > -60
+    ground.setSea(biome.sea)
+    ground.setLook(settings.look, biome.lava, biome.lava, settings.snowLine * data.layout.volcano.height)
+    ground.setSummit(data.layout.volcano.height)
+    ground.setRoads([], size)
+    water.update(biome.sea)
+    applyLighting(state.lighting)
   }
 
   const labGame = {
@@ -400,7 +423,8 @@ export async function mountSpaceBases(
 
   function applyLighting(id: SpaceBaseLightingId): void {
     const preset = SPACE_BASE_LIGHTING[id]
-    const sunDir = new T.Vector3(...sunDirection(preset.hour, 32, 20))
+    const recipe = biome.recipe.values
+    const sunDir = new T.Vector3(...sunDirection(preset.hour, Number(recipe['sun.tilt'] ?? 30), Number(recipe['sun.azimuth'] ?? 0)))
     key.color.setHex(preset.keyColor)
     key.intensity = preset.keyIntensity
     key.position.copy(sunDir).multiplyScalar(140)
@@ -409,20 +433,38 @@ export async function mountSpaceBases(
     fill.intensity = preset.hemiIntensity
     renderer.toneMappingExposure = preset.exposure
     fog.color.setHex(preset.fogColor)
-    fog.density = preset.fogDensity
+    fog.density = Number(recipe['weather.fogDensity'] ?? preset.fogDensity)
+    if (biome.data.settings.look === 8) fog.color.lerp(new T.Color(0x78896b), 0.5)
+    if (biome.data.settings.look === 9) fog.color.lerp(new T.Color(0xa8695b), 0.5)
 
-    const sp = currentSkyParams()
+    const defaults = currentSkyParams()
+    const sp = {
+      ...defaults,
+      rayleighColor: [
+        Number(recipe['sky.rayleighR'] ?? defaults.rayleighColor[0]),
+        Number(recipe['sky.rayleighG'] ?? defaults.rayleighColor[1]),
+        Number(recipe['sky.rayleighB'] ?? defaults.rayleighColor[2]),
+      ] as [number, number, number],
+      rayleigh: Number(recipe['sky.rayleigh'] ?? defaults.rayleigh),
+      turbidity: Number(recipe['sky.turbidity'] ?? defaults.turbidity),
+      mieCoefficient: Number(recipe['sky.mieCoefficient'] ?? defaults.mieCoefficient),
+      mieDirectionalG: Number(recipe['sky.mieDirectionalG'] ?? defaults.mieDirectionalG),
+      atmosphere: Number(recipe['world.atmosphere'] ?? 1),
+      blueSunset: Number(recipe['sky.blueSunset'] ?? 0),
+    }
     sky.betaR.value.fromArray(betaR(sp))
     sky.betaM.value.fromArray(betaM(sp))
     sky.mieDirectionalG.value = sp.mieDirectionalG
     sky.sunDirection.value.copy(sunDir)
     sky.sunE.value = sunE(sunDir.y)
-    sky.twilightColor.value.set(id === 'dusk' ? 0.35 : 0, id === 'dusk' ? 0.16 : 0, id === 'dusk' ? 0.08 : 0)
+    sky.twilightColor.value.fromArray(twilightTint(sp)).multiplyScalar(twilightAmount(sunDir.y) * TWILIGHT_LEVEL)
     sky.nightColor.value.set(id === 'night' ? 0.025 : 0, id === 'night' ? 0.04 : 0, id === 'night' ? 0.085 : 0)
     sky.starBrightness.value = id === 'night' ? 1 : 0
     sky.starFieldGain.value = id === 'night' ? 1 : 0
     glowGain.value = 1.45 - preset.daylight * 0.83
     scene.userData.headlightLevel = id === 'night' ? 1 : id === 'dusk' ? 0.65 : 0
+    ground.setSun(sunDir, preset.daylight)
+    water.setSun(sunDir, key.color)
     reflections.update(0, 2)
 
     for (const [lid, btn] of lightingButtons) btn.setAttribute('aria-pressed', String(lid === id))
@@ -464,9 +506,11 @@ export async function mountSpaceBases(
 
   function frameOrbitCamera(): void {
     const r = currentBase?.orbitRadius ?? 42
-    const dist = Math.max(46, r * 1.65)
-    camera.position.set(dist * 0.72, dist * 0.42, dist * 0.72)
-    orbit.target.set(0, Math.max(5, r * 0.16), 0)
+    const fit = Math.min(1, camera.aspect)
+    const dist = Math.max(46, r * 2.3 / Math.max(0.62, fit))
+    camera.position.set(dist * 0.72, site.y + dist * 0.42, dist * 0.72)
+    orbit.target.set(0, site.y + Math.max(5, r * 0.16), 0)
+    orbit.maxDistance = Math.max(300, dist * 1.5)
     orbit.update()
   }
 
@@ -477,6 +521,13 @@ export async function mountSpaceBases(
   const vehQuat = new T.Quaternion()
   const chaseGoal = new T.Vector3()
   const lookGoal = new T.Vector3()
+  const chasePivot = new T.Vector3()
+  function placeChaseCamera(): void {
+    chasePivot.copy(vehPos)
+    chasePivot.y += 1.15
+    clipCameraAgainstWorld(world, chasePivot, chasePos, 0.38, camera.position, activeVehicle?.body)
+    camera.lookAt(chaseLook)
+  }
 
   function snapChaseCamera(): void {
     if (!activeVehicle) return
@@ -492,8 +543,7 @@ export async function mountSpaceBases(
     const up = state.vehicle === 'omega' || state.vehicle === 'cyber' ? 5.4 : state.vehicle === 'rey' ? 3.0 : 4.4
     chasePos.copy(vehPos).addScaledVector(vehFwd, -back).add(new T.Vector3(0, up, 0))
     chaseLook.copy(vehPos).addScaledVector(vehFwd, 6).add(new T.Vector3(0, 0.9, 0))
-    camera.position.copy(chasePos)
-    camera.lookAt(chaseLook)
+    placeChaseCamera()
   }
 
   // Touch & pointer state for phone/tablet driving without a physical keyboard.
@@ -536,7 +586,7 @@ export async function mountSpaceBases(
     const pose = currentBase?.spawn ?? { x: 0, y: 0, z: 36, heading: 0 }
     const opt = vehicleOptionById(kind)
     const startPos = new T.Vector3(pose.x, pose.y + opt.spawnHeight + (effectiveConfig !== 0 ? 0.35 : 0), pose.z)
-    activeVehicle = createVehicle(labGame, flatTerrain, kind, startPos, pose.heading, effectiveConfig, true)
+    activeVehicle = createVehicle(labGame, previewTerrain, kind, startPos, pose.heading, effectiveConfig, true)
     scene.add(activeVehicle.object)
     // Settle visual transform immediately.
     activeVehicle.update(0, 1)
@@ -546,18 +596,13 @@ export async function mountSpaceBases(
 
   function rebuildBase(): void {
     disposeCurrentBase()
-    currentLookIndex = Math.max(0, RECIPE_IDS.indexOf(state.biome))
-    const groundPal = paletteFor(currentLookIndex)
-    const plan: SpaceBasePlan =
-      state.archetype === 'arrival-court'
-        ? buildArrivalCourtPlan(currentLookIndex, state.seed, () => 0)
-        : generateWorldSpaceBase(state.archetype, currentLookIndex, state.seed)
-
+    disposeActiveVehicle()
+    rebuildGround()
+    const { plan } = site
     glassTint.value.set(plan.palette.glass)
-    apronMat.color.set(plan.palette.ground || groundPal.groundLight)
 
-    // Arrival Court builds its own wheel-track aprons inside buildArrivalCourtPlan (match SpaceBaseSystem.ts).
-    const labGroundY = state.archetype === 'arrival-court' ? undefined : () => 0
+    // Arrival Court already builds its wheel-track aprons against the terrain.
+    const labGroundY = state.archetype === 'arrival-court' ? undefined : (x: number, z: number) => heightAt(x, z) - site.y
     const built1 = buildSpaceBaseGeometry(plan, 1, true, labGroundY)
     const built0 = buildSpaceBaseGeometry(plan, 0, false, labGroundY)
     const built2 = buildSpaceBaseGeometry(plan, 2, false, labGroundY)
@@ -607,9 +652,11 @@ export async function mountSpaceBases(
       root.add(butterflyMesh)
     }
 
+    root.position.y = site.y
     scene.add(root)
-    const collider = attachSpaceBaseCollider(world, built1, { x: 0, y: 0, z: 0 }, 0)
-    const spawn = spaceBaseSpawnPose(plan, state.archetype)
+    const collider = attachSpaceBaseCollider(world, built1, root.position)
+    const pose = spaceBaseSpawnPose(plan, state.archetype)
+    const spawn = { ...pose, y: Math.max(site.y + pose.y, heightAt(pose.x, pose.z)) }
     const maxSpan = Math.max(
       Math.abs(built1.bounds.max[0] - built1.bounds.min[0]),
       Math.abs(built1.bounds.max[2] - built1.bounds.min[2]),
@@ -630,11 +677,12 @@ export async function mountSpaceBases(
     }
 
     const meta = designById(state.archetype)
-    find('sb-eyebrow').textContent = `Space Bases · ${meta.group}`
+    find('sb-eyebrow').textContent = `${biome.recipe.label} · Seed ${state.seed}`
     find('sb-title').textContent = meta.label
-    find('sb-summary').textContent = meta.summary
+    find('sb-summary').textContent = site.prepared
+      ? `${meta.summary} This seed uses a prepared test site.`
+      : meta.summary
     for (const [did, btn] of designButtons) btn.setAttribute('aria-pressed', String(did === state.archetype))
-    designSelect.value = state.archetype
 
     applyBaseLod(state.lod)
     spawnVehicle(state.vehicle)
@@ -659,7 +707,7 @@ export async function mountSpaceBases(
     speedEl.hidden = !driving
     helpEl.textContent = driving
       ? 'WASD / Arrows drive · R/F throttle · Shift brake · Space mode · U flip · Backspace reset'
-      : 'Drag to orbit · Scroll to zoom · Switch to Drive Vehicle to test ramps'
+      : 'Drag to orbit · Pinch or scroll to zoom'
     if (driving) {
       snapChaseCamera()
       canvas.focus({ preventScroll: true })
@@ -671,11 +719,13 @@ export async function mountSpaceBases(
 
   // Wire UI controls.
   const selectDesign = (id: SpaceBaseDesignId) => {
+    if (state.archetype === id && state.biome === designById(id).defaultBiome) return
     state.archetype = id
+    state.biome = designById(id).defaultBiome
+    biomeSelect.value = state.biome
     rebuildBase()
     syncUrlAndWorldLink()
   }
-  designSelect.addEventListener('change', () => selectDesign(designSelect.value as SpaceBaseDesignId), { signal })
   for (const [id, btn] of designButtons) {
     btn.addEventListener('click', () => selectDesign(id), { signal })
   }
@@ -770,22 +820,23 @@ export async function mountSpaceBases(
         input.pressSpecial()
         return
       }
+      btn.setPointerCapture(event.pointerId)
       heldTouch.add(action)
       btn.setAttribute('aria-pressed', 'true')
       syncTouchExternal()
     }, { signal })
     btn.addEventListener('pointerup', release, { signal })
     btn.addEventListener('pointercancel', release, { signal })
-    btn.addEventListener('pointerleave', release, { signal })
+    btn.addEventListener('lostpointercapture', release, { signal })
   }
 
   // Initial build.
-  applyLighting(state.lighting)
   rebuildBase()
   setMode(state.mode)
   status.textContent = ''
 
   // Responsive canvas sizing.
+  let firstResize = true
   const resize = () => {
     const width = Math.max(1, Math.round(landscape.clientWidth))
     const height = Math.max(1, Math.round(landscape.clientHeight))
@@ -793,6 +844,8 @@ export async function mountSpaceBases(
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
+    if (firstResize && state.mode === 'preview') frameOrbitCamera()
+    firstResize = false
   }
   resize()
   const ro = new ResizeObserver(resize)
@@ -826,13 +879,7 @@ export async function mountSpaceBases(
         accum -= FIXED_DT
         steps++
       }
-      // Keep vehicle inside the 340 m test apron if someone flies off the edge.
-      const tr = activeVehicle.body.translation()
-      if (tr.y < -15 || Math.hypot(tr.x, tr.z) > 340) {
-        spawnVehicle(state.vehicle)
-      } else {
-        activeVehicle.update(dt, accum / FIXED_DT)
-      }
+      activeVehicle.update(dt, accum / FIXED_DT)
     }
 
     if (state.mode === 'drive' && activeVehicle) {
@@ -849,21 +896,21 @@ export async function mountSpaceBases(
       const back = (state.vehicle === 'omega' || state.vehicle === 'cyber' ? 13 : state.vehicle === 'rey' ? 6.8 : 10) + (state.config === 3 ? 3 : 0)
       const up = state.vehicle === 'omega' || state.vehicle === 'cyber' ? 5.4 : state.vehicle === 'rey' ? 3.0 : 4.4
       chaseGoal.copy(vehPos).addScaledVector(vehFwd, -back)
-      chaseGoal.y = Math.max(1.8, vehPos.y + up)
+      chaseGoal.y = vehPos.y + up
       lookGoal.copy(vehPos).addScaledVector(vehFwd, 6)
       lookGoal.y = vehPos.y + 0.9
 
       const blend = 1 - Math.exp(-7.5 * dt)
       chasePos.lerp(chaseGoal, blend)
       chaseLook.lerp(lookGoal, blend)
-      camera.position.copy(chasePos)
-      camera.lookAt(chaseLook)
+      placeChaseCamera()
 
       hudTick += dt
       if (hudTick >= 0.12) {
         hudTick = 0
         const kmh = Math.round(Math.hypot(lv.x, lv.y, lv.z) * 3.6)
-        speedEl.textContent = `${vehicleOptionById(state.vehicle).label} · ${kmh} km/h`
+        const config = state.config === 3 ? ' Leviathan' : ''
+        speedEl.textContent = `${vehicleOptionById(state.vehicle).label}${config} · ${kmh} km/h`
       }
     } else {
       orbit.update()
@@ -881,13 +928,13 @@ export async function mountSpaceBases(
     ready: true,
     plan: () => currentBase?.plan ?? null,
     look(p: readonly [number, number, number], t: readonly [number, number, number]): void {
-      camera.position.set(p[0], p[1], p[2])
-      orbit.target.set(t[0], t[1], t[2])
+      camera.position.set(p[0], site.y + p[1], p[2])
+      orbit.target.set(t[0], site.y + t[1], t[2])
       orbit.update()
     },
     place(x: number, y: number, z: number, yaw: number): void {
       if (!activeVehicle) return
-      const at = new T.Vector3(x, y, z)
+      const at = new T.Vector3(x, y + site.y, z)
       // Each vehicle has its own forward at heading 0; turn it so it faces along yaw (atan2(dx, dz)).
       activeVehicle.teleport(at, 0)
       const q = activeVehicle.body.rotation()
@@ -899,7 +946,7 @@ export async function mountSpaceBases(
       if (!activeVehicle) return null
       const tr = activeVehicle.body.translation(), lv = activeVehicle.body.linvel(), q = activeVehicle.body.rotation()
       const f = new T.Vector3(0, 0, -1).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w))
-      return { x: tr.x, y: tr.y, z: tr.z, vx: lv.x, vy: lv.y, vz: lv.z, fx: f.x, fz: f.z, up: new T.Vector3(0, 1, 0).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w)).y }
+      return { x: tr.x, y: tr.y - site.y, z: tr.z, vx: lv.x, vy: lv.y, vz: lv.z, fx: f.x, fz: f.z, up: new T.Vector3(0, 1, 0).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w)).y }
     },
     frames: (n: number) => new Promise<void>(resolve => {
       let left = n
@@ -917,13 +964,14 @@ export async function mountSpaceBases(
     orbit.dispose()
     disposeActiveVehicle()
     disposeCurrentBase()
-    if (groundCollider.isValid()) world.removeCollider(groundCollider, true)
     world.free()
-    scene.remove(apronMesh, sky, key, fill)
-    retire(apronMesh)
-    apronGeom.dispose()
-    apronMat.dispose()
-    apronTex.dispose()
+    scene.remove(groundMesh, seaMesh, sky, key, fill)
+    groundMesh.geometry.dispose()
+    seaMesh.geometry.dispose()
+    ground.dispose()
+    water.material.dispose()
+    lava.material.dispose()
+    ice.dispose()
     solidMaterial.dispose()
     glassMaterial.dispose()
     mistMaterial.dispose()

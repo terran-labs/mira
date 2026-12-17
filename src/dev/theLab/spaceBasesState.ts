@@ -55,7 +55,7 @@ export const SPACE_BASE_DESIGNS: readonly SpaceBaseDesignOption[] = [
     id: 'pavilion-hangar',
     label: 'Pavilion Hangar',
     group: 'Sci-Fi Station',
-    defaultBiome: 'volcanic',
+    defaultBiome: 'ares',
     summary: 'Drive-through skylight hangar with a railed roof skybridge and paired geodesic conservatories.',
   },
   {

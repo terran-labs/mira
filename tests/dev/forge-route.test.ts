@@ -46,16 +46,18 @@ it('opens the actual workbench exhibits with their valid options', () => {
   expect(route('forge=audio&world=invalid&variation=99&state=nope')).toEqual({ section: 'audio' })
   for (const alias of ['space-bases', 'spacebases']) expect(route('forge=' + alias)).toEqual({ section: 'space bases' })
   expect(route('forge=arrival-court')).toEqual({ section: 'space bases', archetype: 'arrival-court' })
-  expect(route('forge=space-bases&archetype=mire-spire-atrium&biome=mire&vehicle=omega&mode=drive&lod=1&lighting=dusk&seed=77')).toEqual({
+  expect(route('forge=space-bases&archetype=mire-spire-atrium&biome=mire&vehicle=omega&config=3&mode=drive&lod=1&lighting=dusk&seed=77')).toEqual({
     section: 'space bases',
     archetype: 'mire-spire-atrium',
     biome: 'swamp',
     vehicle: 'omega',
+    config: '3',
     mode: 'drive',
     lod: '1',
     lighting: 'dusk',
     seed: '77',
   })
+  expect(route('forge=space-bases&vehicle=buggy&config=3')).toEqual({ section: 'space bases', vehicle: 'buggy' })
   expect(route('forge=space-bases&archetype=nope&biome=invalid&vehicle=tank&mode=fly&lod=9&lighting=noon&seed=-5')).toEqual({
     section: 'space bases',
   })

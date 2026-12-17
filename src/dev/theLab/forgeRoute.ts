@@ -3,6 +3,7 @@ import { GAMEPLAY_STATES } from '../../audio/score/soundscapes'
 import { ATMOSPHERE_CAMERA_IDS, DEFAULT_ATMOSPHERE_PLANET, normalizeAtmospherePlanet } from './atmospherePresets'
 import { sections } from './routes'
 import {
+  parseSpaceBasesState,
   SPACE_BASE_DESIGN_IDS,
   SPACE_BASE_LIGHTING_IDS,
   SPACE_BASE_MODES,
@@ -62,6 +63,8 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
       result.set('biome', rawBiome)
     }
     choice('vehicle', SPACE_BASE_VEHICLE_IDS)
+    const { config } = parseSpaceBasesState(query)
+    if (config) result.set('config', String(config))
     choice('mode', SPACE_BASE_MODES)
     choice('lod', ['0', '1', '2', '3'])
     choice('lighting', SPACE_BASE_LIGHTING_IDS)
