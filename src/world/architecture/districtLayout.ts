@@ -18,7 +18,7 @@ const SHAPES: Record<DistrictStyle, DistrictShape> = {
   'arrival-court': { form: 'crescent', reach: 38, spread: 31, lift: 6, satellites: [1] },
   'mire-spire-atrium': { form: 'fold', reach: 48, spread: 29, lift: 7.5, satellites: [-1] },
   'geodesic-overpass': { form: 'oval', reach: 46, spread: 37, lift: 9, satellites: [-1, 1] },
-  'spiral-skydeck': { form: 'fold', reach: 55, spread: 38, lift: 10, satellites: [] },
+  'spiral-skydeck': { form: 'fold', reach: 55, spread: 38, lift: 10, satellites: [1] },
   'pavilion-hangar': { form: 'crescent', reach: 42, spread: 35, lift: 7, satellites: [-1] },
   'celestial-onion-citadel': { form: 'oval', reach: 44, spread: 49, lift: 8, satellites: [1] },
   'oasis-colonnade-bridge': { form: 'crescent', reach: 57, spread: 24, lift: 5, satellites: [-1, 1] },
@@ -95,11 +95,13 @@ function findDock(plan: SpaceBasePlan, phase: number, reach: number, arrival: bo
   return undefined
 }
 
-function straight(from: Point, to: Point): Point[] {
-  const n = Math.ceil(Math.hypot(to[0] - from[0], to[2] - from[2]) / 3.5)
+function straight(from: Point, to: Point, flatStart: number, flatEnd: number): Point[] {
+  const length = Math.hypot(to[0] - from[0], to[2] - from[2])
+  const n = Math.ceil(length / 2)
   return Array.from({ length: n + 1 }, (_, i): Point => {
     const t = i / n
-    const rise = t * t * (3 - 2 * t)
+    const gradeT = Math.max(0, Math.min(1, (length * t - flatStart) / (length - flatStart - flatEnd)))
+    const rise = gradeT * gradeT * (3 - 2 * gradeT)
     return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * rise, from[2] + (to[2] - from[2]) * t]
   })
 }
@@ -123,7 +125,7 @@ export function withSpaceBaseDistrict(
   const folded = shape.form === 'fold'
   const startAngle = open ? 0.50 : 0
   const center = (dock?.endsAt ?? reach + 82) + a * Math.cos(startAngle)
-  const cross = -Math.sin(startAngle) * b
+  const cross = -Math.sin(startAngle) * b - shear * Math.sin(startAngle) ** 2
   const at = (u: number, y: number, v: number): Point => [
     origin[0] + u * axisX - v * axisZ,
     y,
@@ -135,9 +137,9 @@ export function withSpaceBaseDistrict(
   })
   // The road is level through each station. Broad vertical curves begin outside its turning area.
   const crest = (angle: number) => {
-    const s = Math.sin(angle)
-    const rise = Math.max(0, (Math.abs(s) - (open ? 0.68 : 0.40)) / (open ? 0.32 : 0.60))
-    return (folded ? Math.sign(s) : 1) * shape.lift * rise ** 2 * (3 - 2 * rise)
+    const t = open ? (angle - startAngle) * TAU / (TAU - 2 * startAngle) : angle
+    const s = Math.sin(t)
+    return shape.lift * (folded ? s ** 3 : s ** 2)
   }
   const angles = Array.from({ length: open ? 65 : 64 }, (_, i) =>
     startAngle + (TAU - 2 * startAngle) * i / 64)
@@ -155,11 +157,13 @@ export function withSpaceBaseDistrict(
   }
   const points = angles.map(routeAt)
   const district: ArchPrimitive[] = []
+  const stations = new Map<Point, { index: number; radius: number }>()
   let boundary = reach
   const include = (q: Point, padding: number) => {
     boundary = Math.max(boundary, Math.hypot(q[0], q[2]) + padding)
   }
   const addStation = (q: Point, radius: number, columns: number) => {
+    stations.set(q, { index: district.length, radius })
     district.push({
       kind: 'deck', x: q[0], y: q[1] - 0.018, z: q[2], radius, sides: 40,
       thickness: SLAB, columns, guardRails: true, glowRim: true,
@@ -167,8 +171,29 @@ export function withSpaceBaseDistrict(
     include(q, radius)
   }
   const addLink = (from: Point, to: Point, terrainEntry = false) => {
+    const run = Math.hypot(to[0] - from[0], to[2] - from[2])
+    const fromStation = stations.get(from), toStation = stations.get(to)
+    const tx = (to[0] - from[0]) / run, tz = (to[2] - from[2]) / run
+    for (const [q, station, direction] of [[from, fromStation, 1], [to, toStation, -1]] as const) {
+      if (!station) continue
+      const deck = district[station.index] as DeckSpec
+      district[station.index] = {
+        ...deck,
+        railGaps: [...(deck.railGaps ?? []), {
+          x: q[0] + direction * tx * station.radius,
+          z: q[2] + direction * tz * station.radius,
+          radius: HALF_WIDTH + 2.0,
+        }],
+      }
+    }
+    // Stop the connector inside a satellite rim, leaving its central landmark and turning lane clear.
+    const inset = toStation && toStation.radius > STATION_RADIUS ? toStation.radius - 4.2 : 0
+    const tip: Point = [to[0] - tx * inset, to[1], to[2] - tz * inset]
     const link: RampSpec = {
-      kind: 'ramp', points: straight(from, to), halfWidth: HALF_WIDTH,
+      kind: 'ramp',
+      points: straight(from, tip, fromStation ? fromStation.radius + 2 : (terrainEntry ? 0 : 7),
+        toStation ? toStation.radius + 2 - inset : 0),
+      halfWidth: HALF_WIDTH,
       thickness: SLAB, supportEvery: 5, guardRails: true, glowRails: true,
     }
     district.push(link)
@@ -176,7 +201,8 @@ export function withSpaceBaseDistrict(
     include(to, HALF_WIDTH)
   }
   const addEntry = (u: number, v: number, destination: Point, direction: -1 | 1) => {
-    let run = 48
+    const landing = STATION_RADIUS + 2
+    let run = Math.max(48, Math.abs(destination[1]) * 3.7 + landing)
     let toe = at(u + direction * run, 0.10, v)
     if (terrainY) {
       for (let i = 0; i < 4; i++) {
@@ -184,8 +210,8 @@ export function withSpaceBaseDistrict(
         const ground = Math.min(...[-HALF_WIDTH, 0, HALF_WIDTH].map(side =>
           terrainY(toe[0] - side * axisZ, toe[2] + side * axisX)))
         toe = [toe[0], ground - 0.12, toe[2]]
-        if (Math.abs(ground - destination[1]) <= run * 0.27) break
-        run = Math.max(run + 12, Math.abs(ground - destination[1]) / 0.26)
+        if (Math.abs(ground - destination[1]) <= (run - landing) * 0.27) break
+        run = Math.max(run + 12, Math.abs(ground - destination[1]) * 3.7 + landing)
       }
     }
     addLink(toe, destination, true)
@@ -211,7 +237,8 @@ export function withSpaceBaseDistrict(
   addEntry(outerLocal.u, outerLocal.v, outer, 1)
 
   for (const side of shape.satellites) {
-    const angle = side > 0 ? Math.PI / 2 : 3 * Math.PI / 2
+    const quarter = side > 0 ? 0.25 : 0.75
+    const angle = startAngle + (TAU - 2 * startAngle) * quarter
     // Folded roads cross at these bearings. Take the spur near the outer turnaround instead.
     const junction = folded ? outer : routeAt(angle)
     const j = local(folded ? Math.PI : angle)
