@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest'
+import { alpineLakesideApproach } from '../../src/world/terrain/alpineLakeside'
+import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START } from '../../src/world/terrain/alpineValley'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
+import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
+import type { Road } from '../../src/world/terrain/roads'
+import { KIND_ALPINE } from '../../src/world/terrain/settings'
+
+function valley() {
+  const size = 512, cell = 2, resolution = size / cell + 1
+  const lake = { x: 253, z: 32, radius: 18, surface: 9.75 }
+  const stock = [
+    ALPINE_VALLEY_START, { x: 166, z: 65 }, { x: 145, z: 42 }, { x: 170, z: 28 },
+    { x: 192, z: 14 }, { x: 204, z: 6 }, { x: 212, z: 0 }, { x: 221, z: -7 },
+  ].map(p => ({ ...p, y: 10 }))
+  const road: Road = { kind: 'plain', width: ROAD_WIDTH, closed: false, fords: [], points: stock }
+  const heights = new Float32Array(resolution ** 2).fill(10)
+  const roadDist = new Float32Array(heights.length)
+  for (let row = 0; row < resolution; row++) for (let col = 0; col < resolution; col++) {
+    const x = col * cell - size / 2, z = row * cell - size / 2
+    const i = row * resolution + col
+    if (Math.hypot(x - lake.x, z - lake.z) < lake.radius) heights[i] = lake.surface - 2
+    roadDist[i] = distanceToPolylineCapped(stock, false, x, z, 32)
+  }
+  const data = {
+    size, cell, resolution, heights, roadDist, layout: { spawns: [] },
+    seed: ALPINE_VALLEY_SEED, settings: { alpineAscent: 1, kind: KIND_ALPINE, dry: 0 },
+    lava: { lake: null, rivers: [], pools: [lake] }, roads: [road],
+  } as TerrainData
+  return { data, road, lake }
+}
+
+describe('Alpine lakeside approach', () => {
+  it('joins a visible dry lake approach without carving the old road strip or lake', () => {
+    const { data, road, lake } = valley()
+    const before = data.heights.slice(), originalDist = data.roadDist.slice()
+    const route = alpineLakesideApproach(data, road.points, lake)
+    expect(route?.[0]).toMatchObject(ALPINE_VALLEY_START)
+    expect(route?.at(-1)).toEqual(road.points.at(-1))
+    expect(data.roads[0]).toBe(road)
+    expect(data.roads).toHaveLength(2)
+    const connector = data.roads[1].points
+    for (let i = 1; i < connector.length; i++) {
+      const a = connector[i - 1], b = connector[i]
+      const run = Math.hypot(a.x - b.x, a.z - b.z)
+      expect(Math.abs(a.y - b.y) / run).toBeLessThanOrEqual(MAX_GRADE + 0.001)
+    }
+    const touchedProtectedGround = data.heights.some((height, i) =>
+      (originalDist[i] <= ROAD_FLAT_HALF || before[i] < lake.surface) && height !== before[i])
+    expect(touchedProtectedGround).toBe(false)
+  })
+
+  it('leaves the original pilot alone when the ascent is off', () => {
+    const { data, road, lake } = valley()
+    data.settings.alpineAscent = 0
+    const before = data.heights.slice()
+    expect(alpineLakesideApproach(data, road.points, lake)).toBeUndefined()
+    expect(data.heights).toEqual(before)
+    expect(data.roads).toEqual([road])
+  })
+})
