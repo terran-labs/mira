@@ -1296,8 +1296,17 @@ export class Inspector {
     this.queueResets()
     sync(param.value)
     row.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') this.detail(def, explicitChoices) })
-    row.addEventListener('focusin', () => this.detail(def, explicitChoices))
-    row.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') this.detail(def, explicitChoices) })
+    const showDetail = (event: Event) => {
+      // The separate Pause time control shares the clock row for layout. Opening the clock
+      // tooltip here can change what is under a finger before its native click arrives.
+      if (event.target instanceof Element && event.target.closest('.wi-pause-time')) {
+        if (!this.tooltip.hidden) this.hideTooltip()
+        return
+      }
+      this.detail(def, explicitChoices)
+    }
+    row.addEventListener('focusin', showDetail)
+    row.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') showDetail(event) })
     row.addEventListener('pointerleave', () => { this.tooltipTimer = setTimeout(() => this.hideTooltip(), 160) })
     row.addEventListener('focusout', event => { if (!row.contains(event.relatedTarget as Node)) this.hideTooltip() })
     for (const control of row.querySelectorAll('input, button')) control.setAttribute('aria-describedby', 'setting-tooltip')
