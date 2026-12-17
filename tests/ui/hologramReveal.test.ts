@@ -78,7 +78,7 @@ describe('shared logo and biome banner reveal', () => {
 
   // A fresh copy of the module per test (its band cache is module state), with canvases, blob URLs and
   // image decoding stubbed; `run` plays the queued idle slices and settles the encodes.
-  async function bandRig(decode: (src: string) => Promise<void> = () => Promise.resolve()) {
+  async function bandRig(decode: (src: string) => Promise<void> = () => Promise.resolve(), deadline?: () => IdleDeadline) {
     vi.resetModules()
     const canvases: { width: number; height: number }[] = []
     const revoke = vi.fn()
@@ -98,9 +98,9 @@ describe('shared logo and biome banner reveal', () => {
     vi.stubGlobal('Image', class { src = ''; decode() { return decode(this.src) } })
     const m = await import('../../src/ui/brand/hologramReveal')
     const queue: (() => void)[] = []
-    let peak = 0
+    let peak = 0, slices = 0
     const live = () => canvases.filter(c => c.height > 0).length / 2
-    const schedule = (work: () => void) => { queue.push(work) }
+    const schedule = (work: (deadline?: IdleDeadline) => void) => { slices++; queue.push(() => work(deadline?.())) }
     const prepare = (ratio: number) => { m.prepareBannerHologram(ratio, schedule); peak = Math.max(peak, live()) }
     const step = () => { queue.shift()?.(); peak = Math.max(peak, live()) }
     const run = async () => {
@@ -110,8 +110,41 @@ describe('shared logo and biome banner reveal', () => {
         if (!queue.length) return
       }
     }
-    return { m, prepare, step, run, live, peak: () => peak, pairs: () => canvases.length / 2, revoke }
+    return { m, prepare, step, run, live, peak: () => peak, pairs: () => canvases.length / 2, revoke, slices: () => slices }
   }
+
+  // Bug caught (#747): with the lobby animating every frame no idle period comes, so each slice ran from
+  // its timeout with timeRemaining() 0 and did one row: a band took minutes and every card kept the still
+  // reveal. A timed-out slice spends the same wall-clock budget as one with no deadline; a real idle
+  // period that runs short still stops early. The clock steps per read, so nothing waits.
+  it('lets a timed-out idle slice spend its time budget while a short idle period still stops early', async () => {
+    const slicesFor = async (deadline?: () => IdleDeadline) => {
+      let now = 0
+      vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.25))
+      const rig = await bandRig(undefined, deadline)
+      rig.prepare(4)
+      await rig.run()
+      expect(rig.m.bannerHologramBand(4)?.ratio).toBe(4)
+      vi.restoreAllMocks()
+      return rig.slices()
+    }
+    try {
+      const rows = BANNER_BAND.frames * BANNER_BAND.pixelsPerUnit
+      const free = await slicesFor()
+      const timedOut = await slicesFor(() => ({ didTimeout: true, timeRemaining: () => 0 }))
+      const shortIdle = await slicesFor(() => ({ didTimeout: false, timeRemaining: () => 0.5 }))
+      // Bounded and yielding: the same slices as the wall-clock budget alone, many of them, not one.
+      expect(timedOut).toBe(free)
+      expect(timedOut).toBeGreaterThan(1)
+      // Useful progress: far fewer slices than rows (it did one row per slice before).
+      expect(timedOut).toBeLessThan(rows / 2)
+      // A real idle period that runs short still yields after a row.
+      expect(shortIdle).toBeGreaterThanOrEqual(rows)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
 
   // Bug caught (#747 review): resizing or rotating while a band generated ran two generations at once,
   // each with its own 7.6 MiB canvas pair. One pair at a time; a burst ends in the last shape's band.

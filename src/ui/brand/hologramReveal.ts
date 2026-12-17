@@ -288,7 +288,11 @@ function generate(key: number, schedule: Scheduler): void {
         row = 0
         if (++k === frames) { void finish(); return }
       }
-    } while (performance.now() < until && (!deadline || deadline.timeRemaining() > 1))
+      // A slice the browser ran because its timeout passed (no idle period came, as in a lobby that
+      // animates every frame) has no idle time left to read: it spends the wall-clock budget, or it
+      // would do one row per 400 ms and a band would take minutes (#747). A real idle period still
+      // stops when it runs out.
+    } while (performance.now() < until && (!deadline || deadline.didTimeout || deadline.timeRemaining() > 1))
     schedule(step)
   }
   // Encoding is never cancelled: a newer shape waits the few milliseconds it takes.
