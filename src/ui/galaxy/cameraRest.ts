@@ -36,6 +36,12 @@ export const returnTime = defineParam({ ...P, id: 'lobby.returnTime', lobbyGroup
  * the camera: 2 is the least that shows Mire's dark ground, with the fill lifting dark
  * albedo more than bright so Mire reads like Tropic.
  */
+/**
+ * Portrait screens are narrow and tall: squeeze the drawn orbits along the screen's width so
+ * the whole lap fits without zooming out, keeping every globe its true size (#747, 16 December
+ * 2026: planets on a phone were too small to read their terrain). 0 draws portrait as landscape.
+ */
+export const portraitSqueeze = defineParam({ ...P, id: 'lobby.portraitSqueeze', lobbyGroup: 'Planets', label: 'Lobby on a portrait screen: fit orbits to the width (0 off)', default: 1, min: 0, max: 1, step: 1 })
 export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 2, min: 0, max: 3, step: 0.05 })
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */

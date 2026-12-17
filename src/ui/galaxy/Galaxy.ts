@@ -41,7 +41,7 @@ function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmar
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
 import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
-import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
@@ -274,6 +274,35 @@ export function lobbyOrbitWidthCompression(width: number, sunX: number, scale: n
   return Math.max(0.01, Math.min(1,
     (sunX - clearance) / Math.max(1, left * scale),
     (width - sunX - clearance) / Math.max(1, right * scale)))
+}
+
+/**
+ * The horizontal squeeze for a view: how far the drawn orbits are compressed along the screen's
+ * width so every orbit, at any phase, fits `width` with each globe at its true size. It depends
+ * on the view alone, never on where a planet is, so nothing moves a planet frame to frame.
+ */
+export function lobbyWidthSqueeze(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
+  width: number, height: number, frame: Readonly<Vec>,
+): { compression: number, axis: Vec } {
+  const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
+  const sunSlopeX = -dot(view.eye, view.right) / sunDepth
+  const half = Math.min(width, height) / 2
+  const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
+  const sunX = width * frame[0] + sunSlopeX * half * frame[2] / view.tan
+  const axis: Vec = [view.right[0] - view.forward[0] * sunSlopeX, view.right[1] - view.forward[1] * sunSlopeX, view.right[2] - view.forward[2] * sunSlopeX]
+  return { compression: lobbyOrbitWidthCompression(width, sunX, frame[2], right, left, radius), axis }
+}
+
+/** Apply a width squeeze to planet centres. A moon keeps its own offset from its squeezed planet. */
+export function squeezeLobbyPlaces(places: readonly OrbitPlace[], view: ReturnType<typeof poseView>, squeeze: { compression: number, axis: Vec }): Vec[] {
+  if (squeeze.compression >= 1) return places.map(place => place.position)
+  const centres = places.map(place => place.position)
+  return places.map(place => {
+    const parent = place.parent === undefined ? undefined : centres[place.parent]
+    if (!parent) return compressLobbyOrbitPoint(place.position, squeeze.axis, view.right, squeeze.compression)
+    const centre = compressLobbyOrbitPoint(parent, squeeze.axis, view.right, squeeze.compression)
+    return [centre[0] + place.position[0] - parent[0], centre[1] + place.position[1] - parent[1], centre[2] + place.position[2] - parent[2]]
+  })
 }
 
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
@@ -1145,6 +1174,8 @@ interface OverviewViewport {
   blockers: readonly ScreenBox[]
   landscape?: boolean
   dock?: ScreenBox
+  /** A portrait screen whose drawn orbits are squeezed to its width (lobbyWidthSqueeze). */
+  squeeze?: boolean
 }
 
 type OverviewView = ReturnType<typeof poseView>
@@ -1185,21 +1216,29 @@ export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: Ove
   let best = home, bestScore = -Infinity
   // Left alone the view drifts round in yaw (swing), so the whole lap must stay inside the
   // screen at every yaw the drift reaches, for a given zoom and tilt.
+  const axisX = viewport.width * viewport.frame[0], axisY = viewport.height * (1 - viewport.frame[1])
+  const offAxisLimit = Math.sqrt(1.15 * 1.15 - 1) * Math.min(viewport.width, viewport.height) * viewport.frame[2] / 2 / VIEW_TAN
   const lapClearance = (zoom: number, pitch: number) => {
     if (!cycle.length) return Infinity
     let worst = Infinity
     for (let i = 0; i < 16 && worst > -Infinity; i++) {
       const pose = { yaw: home.yaw + i * Math.PI / 8, pitch, reach: home.distance * zoom, target: [0, 0, 0] as Vec }
-      const { project } = overviewProjection(viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN), viewport)
-      for (const frame of cycle) for (const place of frame) {
-        const disc = project(place.position, place.radius)
+      const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
+      const { project } = overviewProjection(view, viewport)
+      const squeeze = viewport.squeeze ? lobbyWidthSqueeze(places, view, viewport.width, viewport.height, viewport.frame) : undefined
+      for (const frame of cycle) for (const [k, centre] of (squeeze ? squeezeLobbyPlaces(frame, view, squeeze) : frame.map(p => p.position)).entries()) {
+        const place = frame[k], disc = project(centre, place.radius)
         if (!disc.visible) return -Infinity
         worst = Math.min(worst, disc.x - bounds.left - disc.radius, bounds.right - disc.x - disc.radius,
           disc.y - bounds.top - disc.radius, bounds.bottom - disc.y - disc.radius)
+        // A tall portrait view is wide in angle: keep every globe near enough the optical axis
+        // that perspective stretches it by at most 15% (#747: Glacial drawn as an egg).
+        if (squeeze) worst = Math.min(worst, offAxisLimit - Math.hypot(disc.x - axisX, disc.y - axisY))
       }
     }
     return worst
   }
+  // Never closer than the arrival distance: a nearer camera stretches a passing globe off axis.
   for (const zoom of [1, 1.15, 1.32, 1.5, 1.7]) for (const pitch of [home.pitch, 0.48, 0.62]) {
     const lap = lapClearance(zoom, pitch)
     for (let i = 0; i < 16; i++) {
@@ -1207,7 +1246,9 @@ export function chooseLobbyOverviewPose(places: readonly OrbitPlace[], home: Ove
       const pose = { yaw, pitch, reach: distance, target: [0, 0, 0] as Vec }
       const view = viewport.landscape ? shortLandscapeOrbitView(pose) : poseView(pose, VIEW_TAN)
       const { project, sun } = overviewProjection(view, viewport)
-      const discs = places.map(place => project(place.position, place.radius))
+      const squeeze = viewport.squeeze ? lobbyWidthSqueeze(places, view, viewport.width, viewport.height, viewport.frame) : undefined
+      const centres = squeeze ? squeezeLobbyPlaces(places, view, squeeze) : places.map(place => place.position)
+      const discs = places.map((place, k) => project(centres[k], place.radius))
       if (discs.some(disc => !disc.visible)) continue
       let clearance = Infinity, meanX = 0
       for (const [j, disc] of discs.entries()) {
@@ -2882,10 +2923,13 @@ export class Galaxy {
         const frame = this.options.frame?.() ?? [0.5, FRAME_Y, 1 - Math.min(0.3, top / Math.max(1, height))]
         const bounds = { left: 12, right: (sky?.width ?? width) - 12, top: (sky?.top ?? top) + 8, bottom: height - 24 }
         const time = this.clockHold ? this.clock : this.orbitClock
-        // The formation repeats every LOBBY_ORBIT_PERIOD: frame the whole lap once at arrival.
-        const cycle = Array.from({ length: 24 }, (_, k) => orbitLayout(bodies, time + LOBBY_ORBIT_PERIOD * k / 24, false, 'lobby-display'))
-        const pose = chooseLobbyOverviewPose(orbitLayout(bodies, time, false, 'lobby-display'), home, {
-          width, height, frame, bounds, blockers: this.options.overviewBlockers?.() ?? [], landscape: sky !== undefined,
+        // The formation repeats every LOBBY_ORBIT_PERIOD: frame the whole lap once at arrival,
+        // sampling one set of display paths rather than rebuilding them for each moment.
+        const paths = orbitalPaths(bodies, false, 'lobby-display')
+        const cycle = Array.from({ length: 24 }, (_, k) => placesAt(paths, time + LOBBY_ORBIT_PERIOD * k / 24))
+        const squeeze = sky === undefined && width < height && portraitSqueeze.value > 0
+        const pose = chooseLobbyOverviewPose(placesAt(paths, time), home, {
+          width, height, frame, bounds, blockers: this.options.overviewBlockers?.() ?? [], landscape: sky !== undefined, squeeze,
         }, cycle)
         this.overviewHome = pose
         this.overviewZoomScale = pose.distance / home.distance
@@ -3365,12 +3409,14 @@ export class Galaxy {
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
     const sunSlopeX = -dot(view.eye, view.right) / sunDepth
     let horizontalCompression = 1
-    if (skyWidth !== undefined) {
+    // The short landscape sky column, or a portrait screen's width (lobby.portraitSqueeze).
+    const squeezeWidth = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
+    if (squeezeWidth !== undefined) {
       const half = Math.min(this.hostWidth, this.hostHeight) / 2
       const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
       const scale = this.framing[2]
       const sunX = this.hostWidth * this.framing[0] + sunSlopeX * half * scale / view.tan
-      horizontalCompression = lobbyOrbitWidthCompression(skyWidth, sunX, scale, right, left, radius)
+      horizontalCompression = lobbyOrbitWidthCompression(squeezeWidth, sunX, scale, right, left, radius)
     }
     const orbitAxisX: Vec = [
       view.right[0] - view.forward[0] * sunSlopeX,
@@ -3451,7 +3497,7 @@ export class Galaxy {
       if (horizontalCompression < 1) point = compressLobbyOrbitPoint(point, orbitAxisX, view.right, horizontalCompression)
       return point
     }
-    if (skyWidth !== undefined) {
+    if (squeezeWidth !== undefined) {
       const orbitCentres = places.map(place => place.position)
       for (const place of places) {
         const parent = place.parent === undefined ? undefined : orbitCentres[place.parent]
