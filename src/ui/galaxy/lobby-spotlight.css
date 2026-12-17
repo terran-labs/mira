@@ -94,6 +94,8 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
 #lobby-spotlight .spotlight-field.wi-row {
   display: grid; grid-template-columns: minmax(0, 1fr) 100px var(--wi-num, 50px); align-items: center; gap: 6px;
   box-sizing: border-box; min-height: var(--wi-row, 44px); height: auto; margin: 0; padding-block: 0;
+  /* The slider rows keep a slot for their reset at the right; so does this, so its control ends where their numbers end. */
+  padding-inline-end: var(--reset-slot, 0px);
 }
 #lobby-spotlight .spotlight-field > :is(select, input) {
   grid-column: 2 / -1; justify-self: end; box-sizing: border-box;
