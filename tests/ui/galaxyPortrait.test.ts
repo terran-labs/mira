@@ -1,7 +1,8 @@
-import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
+import { WordmarkRig, placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
+import { WORDMARK_STUDY_REST } from '../../src/ui/brand/wordmarkStudy'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -277,6 +278,56 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(captionMove(false, true, 1)).toBe('fade')
     expect(captionMove(true, true, 0)).toBe('reanchor')
     expect(captionMove(true, false, 100)).toBe('reanchor')
+  })
+
+  // #747: a world's card open across a rotation. The name's height above the Sun is found at the
+  // overview's rest and held while a world is selected; carried over from the other layout it stood
+  // the name off a landscape screen. The resize marks it stale and stepMark replaces it once.
+  it.each([[390, 844, 844, 390], [844, 390, 390, 844]])('replaces the held name height when a card rotates from %i by %i', (w0, h0, w1, h1) => {
+    const worlds = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'swamp', 'moon'].map(id => ({ id, seed: 1 }))
+    const paths = orbitalPaths(worlds.map(world => bodyOf(world as Parameters<typeof bodyOf>[0])))
+    const orbits = paths.map(path => ({ ...path, position: path.positionAt(0) }))
+    const arrival = new Float32Array(orbits.length).fill(1)
+    const short = (w: number, h: number) => w > h && h <= 480
+    // The short landscape layout supplies its frame and rail (Shell); a portrait card fit lowers the Sun.
+    const cardFrame = (w: number, h: number): [number, number, number] => short(w, h) ? [0.2761, 0.408, 1.0156] : [0.5, 0.7774, 1]
+    const layout = (w: number, h: number) => ({
+      hostWidth: w, hostHeight: h, framing: cardFrame(w, h), canvas: { width: w * 3, height: h * 3 },
+      options: { worlds, safeTop: () => 12, logo: () => ({ box: { x: w / 2 - 110, y: 20, width: 220, height: 52 }, level: 1 }),
+        ...(short(w, h) ? { landscapeSky: () => ({ top: 8, width: Math.round(w * 0.56) }), frame: () => [0.2761, 0.4163, 1.0156] } : {}) },
+    })
+    const galaxy: Galaxy = Object.assign(Object.create(Galaxy.prototype), layout(w0, h0), {
+      chosen: -1, flight: false, diving: false, dive: 0, markStudyBlend: WORDMARK_STUDY_REST, detailsPanShown: 0, landscapeLens: 0, screen: [],
+      drag: null, pointers: new Map(), reduced: { matches: false }, logo: { distanceField: { ok: true } }, markRig: new WordmarkRig(),
+      markLift: 0, liftShown: 0, returnTo: null, returning: null, opening: false, present: { now: 0 }, markStart: null, markWipe: NaN,
+      overviewMarkRise: 0, overviewZoomScale: 1, markSamples: new Float64Array(36), selectedBiome: 'volcanic',
+      yaw: 0.25, pitch: 0.16, reach: 16.3, target: [0, 0, 0],
+    })
+    const step = () => {
+      const pose = { yaw: galaxy['yaw'] as number, pitch: galaxy['pitch'] as number, reach: galaxy['reach'] as number, target: [0, 0, 0] as [number, number, number] }
+      const view = short(galaxy['hostWidth'], galaxy['hostHeight']) ? shortLandscapeOrbitView(pose) : poseView(pose, 0.62)
+      return galaxy['stepMark'](1 / 60, false, view, 12, orbits, arrival)
+    }
+    // A selection in the first layout holds the height found there.
+    step()
+    const held = galaxy['overviewMarkRise'] as number
+    expect(Number.isFinite(held) && held !== 0).toBe(true)
+    // The rotation, as the resize callback leaves it: the new size, and the height marked stale.
+    Object.assign(galaxy, layout(w1, h1), { markRiseLayoutStale: true })
+    const rotated = step()
+    const solved = galaxy['overviewMarkRise'] as number
+    expect(galaxy['markRiseLayoutStale']).toBe(false)
+    expect(Math.abs(solved - held)).toBeGreaterThan(1e-6)
+    // Usable in the new layout: the drawn name sits on screen.
+    for (const box of [rotated.box!]) {
+      expect(box.y + box.height / 2).toBeGreaterThan(0)
+      expect(box.y + box.height / 2).toBeLessThan(h1)
+      expect(box.x + box.width / 2).toBeGreaterThan(0)
+      expect(box.x + box.width / 2).toBeLessThan(w1)
+    }
+    // Then held in the world: the formation's turn and a small tilt do not solve it again.
+    for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; step() }
+    expect(galaxy['overviewMarkRise']).toBe(solved)
   })
 
   it('restores the subtle original orbital trace opacity', () => {
