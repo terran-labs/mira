@@ -69,7 +69,7 @@ it('shares clean links and explicit world overrides in both directions across ch
 })
 
 it('retains old saved values, fills omissions, and honors explicit link off on resume', async () => {
-  const { early, params } = await boot('beta.mira.cc')
+  const { early, params, planetById } = await boot('beta.mira.cc')
   const { applyStartWorld } = await import('../../src/core/startWorld')
   const { savedWorldPlan } = await import('../../src/ui/galaxy/savedWorlds')
   const snapshot: ResumeSnapshot = {
@@ -88,9 +88,18 @@ it('retains old saved values, fills omissions, and honors explicit link off on r
   const { saved } = applyStartWorld(new URLSearchParams(`world=alpine.42~${previewId}=0`), storage)
   expect(early.value).toBe(0)
   expect(saved?.p).toEqual(snapshot.p)
-  expect(params.get('world.gravity')?.value).toBe(4)
+  // The link names its destination, and a legacy lobby save cannot prove it is the same world
+  // (#757): gravity is the destination's default from the registry, and the save itself is kept.
+  const gravity = params.get('world.gravity')!
+  expect(gravity.value).toBe(planetById('alpine')?.values['world.gravity'] ?? gravity.def.default)
+  expect(snapshot.world['world.gravity']).toBe(4)
   applyStartWorld(new URLSearchParams('world=alpine.43'), noSession)
   expect(early.value).toBe(1)
+  // An exact host resume with no world link, in a named private room, restores the saved gravity.
+  const privateSave = { ...snapshot, room: 'private-world', world: { 'world.gravity': 4 } }
+  const privateStorage = { getItem: () => JSON.stringify(privateSave) }
+  expect(applyStartWorld(new URLSearchParams('room=private-world'), privateStorage).source).toBe('resume')
+  expect(gravity.value).toBe(4)
 
   const libraryEntry = {
     id: '80281141-e3a9-4bea-a91f-215d5dc0b8aa', savedAt: 0, recipeId: 'alpine' as const, seed: 42,
