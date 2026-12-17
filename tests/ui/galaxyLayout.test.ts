@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
@@ -1041,30 +1041,43 @@ describe('galaxy layout', () => {
   })
 
   it('still cancels the heading choice on a clock jump and manual input, and leaves reduced motion alone', () => {
-    // A jump of the orbit clock (a held clock let go, a long hidden tab) inside one frame.
-    const jumped = followRig(tropicTap)
-    jumped.g['pointers'].clear()
-    for (let i = 0; i < 70; i++) jumped.frame(1000 / 60)
-    expect(jumped.g['followPending'], 'the choice is still under way').toBe(true)
-    jumped.g['orbitClock'] += 30
-    for (let i = 0; i < 600; i++) jumped.frame(1000 / 60)
-    expect(jumped.g['followPending']).toBe(false)
-    expect(jumped.g['followChoice']).toBeNull()
-    // The player's own control: no choice after it, however long the card stays open.
-    const manual = followRig(tropicTap)
-    manual.g['pointers'].clear()
-    for (let i = 0; i < 60; i++) manual.frame(1000 / 60)
-    manual.g['cancelFollowSearch']()
-    for (let i = 0; i < 600; i++) manual.frame(1000 / 60)
-    expect(manual.g['followPending']).toBe(false)
-    expect(manual.g['followChoice']).toBeNull()
-    // Reduced motion: no search and no turn of its own.
-    const still = followRig(tropicTap)
-    Object.assign(still.g, { reduced: { matches: true } })
-    still.g['pointers'].clear()
-    for (let i = 0; i < 300; i++) still.frame(1000 / 60)
-    expect(still.g['followSearch']).toBeNull()
-    expect(still.g['followChoice']).toBeNull()
+    // The search runs for a wall-clock budget each frame (FOLLOW_SEARCH_MS), so on a fast machine it can
+    // finish within a fixed number of frames. Give it a clock that advances a fixed step per reading,
+    // so each frame takes the same few search steps on any machine, and act only while it is in flight.
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.5))
+    try {
+      const startSearch = (rig: ReturnType<typeof followRig>) => {
+        rig.g['pointers'].clear()
+        for (let i = 0; i < 600 && !rig.g['followSearch']; i++) rig.frame(1000 / 60)
+        expect(rig.g['followSearch'], 'the search has begun').not.toBeNull()
+        expect(rig.g['followPending'], 'the choice is still under way').toBe(true)
+        expect(rig.g['followChoice'], 'no choice yet').toBeNull()
+      }
+      // A jump of the orbit clock (a held clock let go, a long hidden tab) inside one frame.
+      const jumped = followRig(tropicTap)
+      startSearch(jumped)
+      jumped.g['orbitClock'] += 30
+      for (let i = 0; i < 600; i++) jumped.frame(1000 / 60)
+      expect(jumped.g['followPending']).toBe(false)
+      expect(jumped.g['followChoice']).toBeNull()
+      // The player's own control: no choice after it, however long the card stays open.
+      const manual = followRig(tropicTap)
+      startSearch(manual)
+      manual.g['cancelFollowSearch']()
+      for (let i = 0; i < 600; i++) manual.frame(1000 / 60)
+      expect(manual.g['followPending']).toBe(false)
+      expect(manual.g['followChoice']).toBeNull()
+      // Reduced motion: no search and no turn of its own.
+      const still = followRig(tropicTap)
+      Object.assign(still.g, { reduced: { matches: true } })
+      still.g['pointers'].clear()
+      for (let i = 0; i < 300; i++) still.frame(1000 / 60)
+      expect(still.g['followSearch']).toBeNull()
+      expect(still.g['followChoice']).toBeNull()
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   // #747 (7799421161): at 320x568 Fire the choice was scored with the banner fit of the view it started
