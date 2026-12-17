@@ -1935,6 +1935,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     lensTwin = twin
     return twin
   })
+  // The twin lives and dies with its water material.
+  material.addEventListener('dispose', () => { lensTwin?.dispose(); lensTwin = null })
 
   return {
     material,

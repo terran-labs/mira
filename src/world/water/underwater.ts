@@ -1003,6 +1003,8 @@ export class Underwater {
     const wet = Number.isFinite(depth) && depth > 0
     // #563 trial: the drawn water itself at the lens (drawnSurface.ts waterLensCapture), for any water
     // body or none; lava keeps the plane. Off by default, and then the existing paths run unchanged.
+    // Lava at the lens takes the plane: the capture is handed back first so no stale sheet is read.
+    if (kind === 'lava' && lensCaptureNow()) setLensCapture(false)
     const captured = kind !== 'lava' && this.lensCapture()
     const split = captured || this.lensPlane(kind, surface)
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
@@ -1195,8 +1197,11 @@ export class Underwater {
     proxies: Map<T.Mesh, T.Mesh>; sources: T.Mesh[]; scannedAt: number; clear: T.Color
   } | null = null
   private capFrame = 0
-  /** Last capture's cost and contents, for the trial's measurements. */
-  readonly captureStats = { frames: 0, ms: 0, lastMs: 0, drawn: 0, sources: 0, half: 0 }
+  /**
+   * Last capture's cost and contents, for the trial's measurements. `cpuMs` is the CPU time to submit the
+   * capture (culling, proxies, the render call), not the GPU's execution time, which is not measured here.
+   */
+  readonly captureStats = { frames: 0, cpuMs: 0, lastCpuMs: 0, drawn: 0, sources: 0, half: 0 }
 
   /** Conservative metres the drawn water can stand above or below its rest level, from the registry. */
   private captureAmplitude(): number {
@@ -1216,7 +1221,7 @@ export class Underwater {
    */
   private lensCapture(): boolean {
     if (!(waterLensCapture.value > 0.5) || !waterSplitView.value || resolvedQualityProfile() === 'mobile') {
-      if (lensCaptureNow()) setLensCapture(false)
+      if (this.cap || lensCaptureNow()) this.disposeCapture()
       return false
     }
     const camera = this.game.camera, p = camera.position
@@ -1264,7 +1269,10 @@ export class Underwater {
     for (const src of cap.sources) {
       let proxy = cap.proxies.get(src)
       // Cull on the CPU: only meshes whose bounds, widened by the waves, reach the captured square.
-      let visible = src.visible && src.parent !== null
+      // Drawn only if it and every ancestor are visible and it still hangs in the game's scene.
+      let visible = true
+      let node: T.Object3D | null = src
+      while (node && visible) { visible = node.visible; if (!node.parent && node !== this.game.scene) visible = false; node = node.parent }
       if (visible) {
         const g = src.geometry
         if (!g.boundingSphere) g.computeBoundingSphere()
@@ -1284,6 +1292,11 @@ export class Underwater {
         cap.proxies.set(src, proxy)
         cap.scene.add(proxy)
       }
+      // A rebuild may swap the mesh's geometry or material in place: always draw the current ones.
+      if (proxy.geometry !== src.geometry) proxy.geometry = src.geometry
+      const twin = waterLensTwinOf(src.material as T.Material)
+      if (!twin) { proxy.visible = false; continue }
+      if (proxy.material !== twin) proxy.material = twin
       // The same object state the water's vertex stage reads: user data, position and world matrix.
       proxy.userData = src.userData
       proxy.position.copy(src.position)
@@ -1303,17 +1316,25 @@ export class Underwater {
     const prevAlpha = renderer.getClearAlpha()
     renderer.getClearColor(cap.clear)
     const prevAuto = renderer.autoClear
-    renderer.setRenderTarget(cap.target)
-    renderer.setClearColor(0x000000, 0)
-    renderer.autoClear = true
-    renderer.render(cap.scene, oc)
-    renderer.setRenderTarget(prevTarget)
-    renderer.setClearColor(cap.clear, prevAlpha)
-    renderer.autoClear = prevAuto
+    try {
+      renderer.setRenderTarget(cap.target)
+      renderer.setClearColor(0x000000, 0)
+      renderer.autoClear = true
+      renderer.render(cap.scene, oc)
+    } catch (error) {
+      // A failed capture hands the lens back to the existing paths rather than reading a half-drawn sheet.
+      setLensCapture(false)
+      console.warn('Water lens capture failed', error)
+      return false
+    } finally {
+      renderer.setRenderTarget(prevTarget)
+      renderer.setClearColor(cap.clear, prevAlpha)
+      renderer.autoClear = prevAuto
+    }
     setLensPlane(false)
     const ms = performance.now() - t0
     const st = this.captureStats
-    st.frames++; st.ms += ms; st.lastMs = ms; st.drawn = drawn; st.sources = cap.sources.length; st.half = half
+    st.frames++; st.cpuMs += ms; st.lastCpuMs = ms; st.drawn = drawn; st.sources = cap.sources.length; st.half = half
     return true
   }
   private capSphere: T.Sphere | null = null
@@ -1341,7 +1362,20 @@ export class Underwater {
     return lensNearSeaNow()
   }
 
+  /** Release the lens capture: its target and proxies (the twins belong to their water materials). */
+  private disposeCapture(): void {
+    setLensCapture(false)
+    const cap = this.cap
+    if (!cap) return
+    for (const proxy of cap.proxies.values()) cap.scene.remove(proxy)
+    cap.proxies.clear()
+    cap.sources.length = 0
+    cap.target.dispose()
+    this.cap = null
+  }
+
   dispose() {
+    this.disposeCapture()
     setLensPlane(false)
     resetWaterSplitSurface()
     resetWaterSight()
