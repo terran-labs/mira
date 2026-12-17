@@ -24,7 +24,12 @@ import {
   POST_MAX_BYTES, postKey, PostLimiter, PRESENCE_SNAPSHOT_MS, readCapped, ROOM_ROWS_PER_MINUTE, RowBudget, type SessionRecord,
 } from './analytics'
 import { PresenceReporter } from './presenceReporter'
-import { LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
+import { LOBBY_POPULATION_DAY_MS, LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
+import {
+  PLAYERS_TODAY_HEADER, PLAYERS_TODAY_ID, PLAYERS_TODAY_TIMEOUT_MS, SharedPlayersToday, newPlayerId, playerCookie,
+  playersTodayDigest, readPlayerId, readPlayersTodayDigest,
+} from './playersToday'
+export { PlayersTodayDO } from './playersToday'
 import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
@@ -93,6 +98,13 @@ export interface FrozenBucket {
 
 interface Env {
   ROOMS: DurableObjectNamespace
+  /**
+   * The shared Players today counter (server/playersToday.ts, #759). Bound only where that host's
+   * count is shared; without it a registry counts its own host's day, as before.
+   */
+  PLAYERS_TODAY?: DurableObjectNamespace
+  /** The domain whose hosts share one Players today id (mira.cc when unset). */
+  PLAYERS_COOKIE_DOMAIN?: string
   ASSETS: Fetcher
   /** Frozen versions in R2 (v/<version>/<path>); absent in local dev and tests that omit it. */
   FROZEN?: FrozenBucket
@@ -146,6 +158,10 @@ interface Attachment {
   voiceChannel?: VoiceChannel
   /** Epoch ms the socket was accepted, for the close line's openMs. */
   at?: number
+  /** The browser's Players today digest (#759), from the Worker, kept for a wake. */
+  pt?: string
+  /** The page reported browser automation (#759), kept for a wake. */
+  auto?: true
   /** The player was paused as last seen (Room.pausedOf), so a wake counts them right (adopt). */
   paused?: boolean
   /** Last binary vehicle state (base64), kept for hibernation wakes so newcomers see parked players. */
@@ -173,9 +189,30 @@ export default {
       if (beta) return withSecurityHeaders(new Response(null, { status: 404 }))
       return withSecurityHeaders(new Response('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://mira.cc/</loc></url></urlset>', { headers: { 'content-type': 'application/xml; charset=utf-8' } }))
     }
-    if (!beta) return withSecurityHeaders(await route(req, env, url))
-    return withSecurityHeaders(await forBeta(await route(req, env, url), url.origin))
+    const routed = withPlayerCookie(req, url, env, await route(req, env, url))
+    if (!beta) return withSecurityHeaders(routed)
+    return withSecurityHeaders(await forBeta(routed, url.origin))
   },
+}
+
+/**
+ * The Players today cookie (#759). Every page this Worker serves (the entry page, a frozen
+ * version's page, any HTML) sets it, or refreshes the one the browser sent. A room connection only
+ * refreshes a cookie it carries and never makes one: an id made there would not be the one that
+ * connection is counted by, and a browser that cannot keep cookies would get a new id on every
+ * connection. Such a browser keeps its own stable key in its rooms (Room.presence). Every other
+ * response passes untouched.
+ */
+export function withPlayerCookie(req: Request, url: URL, env: Env, res: Response): Response {
+  const sent = readPlayerId(req.headers.get('cookie'))
+  const socket = url.pathname === '/ws' && (res.status === 101 || Boolean((res as { webSocket?: unknown }).webSocket))
+  const page = req.method === 'GET' && res.status === 200 && /^text\/html\b/i.test(res.headers.get('content-type') ?? '')
+  if (socket ? !sent : !page) return res
+  const id = sent ?? newPlayerId()
+  const headers = new Headers(res.headers)
+  headers.append('set-cookie', playerCookie(id, url, env.PLAYERS_COOKIE_DOMAIN))
+  if (socket) return new Response(null, { status: 101, webSocket: (res as { webSocket?: unknown }).webSocket, headers } as ResponseInit)
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
 /** Baseline HTTP hardening headers; WebSocket upgrades pass through untouched. */
@@ -224,6 +261,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const headers = new Headers(req.headers)
     headers.delete(PUBLIC_ROOM_HEADER)
     headers.delete(PUBLIC_WORLD_HEADER)
+    // The room hears this browser only by its Players today digest (#759): never the raw cookie,
+    // and never a digest the client wrote itself. A socket without the cookie has none.
+    const playerId = readPlayerId(req.headers.get('cookie'))
+    headers.delete('cookie')
+    headers.delete(PLAYERS_TODAY_HEADER)
+    if (playerId) headers.set(PLAYERS_TODAY_HEADER, playersTodayDigest(playerId))
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
     const asked = url.searchParams.get('room') ?? ''
     const exactBase = exactPublicBase(asked)
@@ -735,6 +778,23 @@ export class RoomDO {
   private publicWorldsReady: Promise<PublicWorldClaims> | null = null
   private population: LobbyPopulation | null = null
   private populationStoreFailed = false
+  /** On the registry, where the shared counter is bound: what it gathers for it (#759). */
+  private readonly sharedToday = new SharedPlayersToday()
+  private sharedBackfilled = false
+
+  /** Send what the shared counter is owed, in the background; never awaited by a room or the lobby. */
+  private flushSharedToday(now: number): void {
+    const counter = this.env.PLAYERS_TODAY
+    if (!counter || !this.sharedToday.due(now)) return
+    const stub = counter.get(counter.idFromName(PLAYERS_TODAY_ID))
+    this.state.waitUntil(this.sharedToday.flush(now, async entries => {
+      const res = await stub.fetch(entries
+        ? new Request('https://players-today/report', { method: 'POST', body: JSON.stringify({ entries }), signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) })
+        : new Request('https://players-today/count', { signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) }))
+      if (!res.ok) throw new Error(`players today ${res.status}`)
+      return (await res.json() as { today?: unknown }).today as number
+    }).catch(() => logEvent('error', { where: 'players_today' })))
+  }
 
   private populationStore(): LobbyPopulationStore | null {
     const { sql } = this.state.storage
@@ -750,8 +810,9 @@ export class RoomDO {
   }
 
   private async recordPopulation(room: string, active: number, keys: unknown, now: number): Promise<void> {
-    // A live room with a legacy or incomplete report cannot confirm a global zero.
-    const members = active === 0 ? [] : Array.isArray(keys) && keys.length > 0
+    // A live room with a legacy report (no key list) cannot confirm a global zero. An explicit
+    // empty list is complete: a room whose only active players are bots, its people paused (#759).
+    const members = active === 0 ? [] : Array.isArray(keys)
       && keys.length <= MAX_ROOM_PLAYERS && keys.length <= active
       && keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key)) ? keys : null
     const storage = this.state.storage
@@ -766,6 +827,13 @@ export class RoomDO {
       storage.transactionSync(() => store.report(roomKey, members, now))
       if (members) this.population.report(roomKey, members, now)
       else this.population.awaitReport(roomKey, now)
+      if (this.env.PLAYERS_TODAY) {
+        // The first time, everything this host already counted, each with its own expiry, so the
+        // shared count takes it over without extending any visit.
+        if (!this.sharedBackfilled) { this.sharedToday.note(this.population.seenEntries(now), now); this.sharedBackfilled = true }
+        if (members?.length) this.sharedToday.note(members.map(key => [key, now + LOBBY_POPULATION_DAY_MS] as const), now)
+        this.flushSharedToday(now)
+      }
       await this.schedulePopulationExpiry(store)
       this.populationStoreFailed = false
     } catch {
@@ -782,13 +850,35 @@ export class RoomDO {
       try {
         const store = this.populationStore()
         if (!store) return undefined
-        if (!store.exists()) return hasKnownRooms ? undefined : { online: 0, today: 0 }
+        if (!store.exists()) {
+          if (hasKnownRooms) return undefined
+          if (!this.env.PLAYERS_TODAY) return { online: 0, today: 0 }
+          // An empty host bound to the shared counter: its live zero is exact, but the day is the
+          // counter's (other hosts may have counted players today), so it is read, never assumed 0.
+          this.flushSharedToday(now)
+          const today = this.sharedToday.today(now)
+          return today === null ? { online: 0 } : { online: 0, today }
+        }
         this.population = store.load(now)
       } catch {
         return undefined
       }
     }
-    return this.population.ready(now) ? this.population.snapshot(now) : undefined
+    // Only what is exact (#759). Just after this registry wakes, the live count waits for each
+    // remembered room's next report (or its lease's end); the day's count, saved as reports arrive,
+    // stays unless a live room's players' keys are unknown. Nothing exact: no snapshot at all.
+    const local = this.population.known(now)
+    const online = local.online !== undefined ? { online: local.online } : {}
+    if (!this.env.PLAYERS_TODAY) return local.online !== undefined || local.today !== undefined ? local : undefined
+    // Shared: the day's count is the counter's, or left out while it cannot be read. Never this
+    // host's own smaller number in its place. The live count stays this host's. The read is kept
+    // warm while rooms are still reporting, so the day's count is ready as soon as it can be.
+    this.flushSharedToday(now)
+    const today = this.sharedToday.today(now)
+    // A live room whose players' keys are unknown never reached the counter either: its day would
+    // undercount, so it is withheld (still warmed) until fresh complete reports or the lease's end.
+    if (today === null || local.today === undefined) return local.online !== undefined ? online : undefined
+    return { ...online, today }
   }
   /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
   private overflowReady: Promise<boolean> | null = null
@@ -1064,13 +1154,16 @@ export class RoomDO {
     const server = pair[1]
     this.state.acceptWebSocket(server)
     const requireOccupied = name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
+    const pt = readPlayersTodayDigest(req.headers.get(PLAYERS_TODAY_HEADER))
     server.serializeAttachment({
       room: name, channel, at: Date.now(), ...(requireOccupied ? { requireOccupied: true } : {}),
       ...(createdWorld ? { createdWorld } : {}), ...(pending ? { creationPending: true } : {}),
+      ...(pt ? { pt } : {}),
     } satisfies Attachment)
     const geo = geoFromHeader(req.headers.get(GEO_HEADER))
     if (geo.channel) this.channel = geo.channel
     room.setGeo(this.peer(server), geo)
+    room.setPlayersTodayKey(this.peer(server), pt)
     room.connect(this.peer(server), channel)
     logEvent('socket_open', { room: room.tag, sockets: this.state.getWebSockets().length })
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
@@ -1124,7 +1217,7 @@ export class RoomDO {
         if (info) {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}) } satisfies Attachment)
           if (state) this.stateWrittenAt.set(ws, Date.now())
         }
       } else {
@@ -1348,6 +1441,7 @@ export class RoomDO {
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
+      if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
       if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page)
       else room.connect(this.peer(ws), socketChannel)
     }

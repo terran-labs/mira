@@ -199,6 +199,8 @@ interface Player {
   /** The anonymous id the client sent (server/banish.ts identifies a banished person by it). */
   aid?: string
   populationKey?: string
+  /** The page said it is under browser automation (navigator.webdriver): left out of the lobby's counts (#759). */
+  automated?: boolean
   /** The player's own choice to show their region and country (PlayerInfo.country, region). */
   shareLocation?: boolean
   /** Explicit local driving state, independent of hidden-tab heartbeats. */
@@ -428,6 +430,10 @@ export class Room {
   /** Connected peers that have not said hello yet, mapped to connection timestamp (ms). */
   private readonly pending = new Map<Peer, number>()
   private readonly players = new Map<Peer, Player>()
+  /** Players today digests by socket, from the Worker (setPlayersTodayKey). */
+  private readonly todayKeys = new WeakMap<Peer, string>()
+  /** Sockets whose page reported browser automation, kept across a wake. */
+  private readonly automatedPeers = new WeakSet<Peer>()
   private readonly voice: RoomVoice
   private readonly trackTask?: (p: Promise<unknown>) => void
   private readonly reportSender: ReportSender | null
@@ -539,15 +545,18 @@ export class Room {
     const populationKeys = includePopulation ? new Set<string>() : undefined
     const searchNames = includePopulation && publicRoomAddress(this.name) ? [] as string[] : undefined
     const now = searchNames ? this.now() : 0
-    for (const p of this.players.values()) {
+    for (const [peer, p] of this.players) {
       if (p.heldUntil || this.isPaused(p)) continue
       active++
       if (searchNames) {
         const name = this.publicSearchName(p, now)
         if (name) searchNames.push(foldPublicSearch(name))
       }
-      if (populationKeys && !p.info.bot) {
-        if (!p.populationKey) {
+      // Automated pages are not players for the lobby's counts (#759), live or daily.
+      if (populationKeys && !p.info.bot && !p.automated && !this.automatedPeers.has(peer)) {
+        const today = this.todayKeys.get(peer)
+        if (today) p.populationKey = today
+        else if (!p.populationKey) {
           const aid = p.aid ?? p.session?.facts.aid
           const session = p.session
             ? `${this.name}:${p.info.id}:${p.session.start}`
@@ -1048,6 +1057,21 @@ export class Room {
     this.geo.set(peer, geo)
   }
 
+  /**
+   * The Players today digest the Worker derived from this socket's browser cookie (#759), at
+   * connection and again after a wake. It is the player's population key whenever present, so the
+   * same browser is one player across reconnects, tabs and Mira's public hosts.
+   */
+  setPlayersTodayKey(peer: Peer, key: string | null | undefined, automated = false): void {
+    if (key) this.todayKeys.set(peer, key)
+    if (automated) this.automatedPeers.add(peer)
+  }
+
+  /** Whether the page on this socket reported browser automation, for its attachment (#759). */
+  automatedOf(peer: Peer): boolean {
+    return this.players.get(peer)?.automated === true || this.automatedPeers.has(peer)
+  }
+
   private track(event: EventName, common: Common, extra?: Extra): void {
     try { this.analytics?.(event, common, extra) } catch { /* analytics never affects play */ }
   }
@@ -1272,6 +1296,7 @@ export class Room {
     if (held) {
       const [key, player] = held
       if (aid && !player.populationKey) player.populationKey = sha256Hex(`lobby-browser:${aid}`)
+      player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
       this.voice.leave(player)
       this.rekey(key, peer, player)
@@ -1384,6 +1409,7 @@ export class Room {
     }
     const player = this.newPlayer(info)
     player.aid = aid
+    if ((msg as { auto?: unknown }).auto === 1) player.automated = true
     player.shareLocation = msg.shareLocation !== false
     // Two connections must never share a secret (a duplicated tab copies it): the second is
     // an ordinary new player with none.

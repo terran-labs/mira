@@ -108,8 +108,11 @@ export const buildVersion = (): string => {
 }
 
 /** Facts about this client, sent with the hello and with every report. */
-export function clientFacts(backend: 'webgpu' | 'webgl' | string | undefined): { aid?: string; build?: string; device: string; backend?: string; quality: number; ref?: string } {
-  const out: { aid?: string; build?: string; device: string; backend?: string; quality: number; ref?: string } = { device: deviceClass(), quality: levelNumber(qualityLevel.value) }
+export function clientFacts(backend: 'webgpu' | 'webgl' | string | undefined): { aid?: string; build?: string; device: string; backend?: string; quality: number; ref?: string; auto?: 1 } {
+  const out: { aid?: string; build?: string; device: string; backend?: string; quality: number; ref?: string; auto?: 1 } = { device: deviceClass(), quality: levelNumber(qualityLevel.value) }
+  // A page under browser automation says so (the standard navigator.webdriver flag, no other
+  // signal), so the lobby's player counts leave it out (#759).
+  if (typeof navigator !== 'undefined' && navigator.webdriver === true) out.auto = 1
   const id = anonymousId(), build = buildVersion()
   if (id) out.aid = id
   if (build) out.build = build
