@@ -88,6 +88,20 @@ test('prepare refuses a build that changes a root file a frozen version also ser
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('the Worker can serve a newer Forge document while retaining the archived copy', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mira-frozen-'))
+  try {
+    const store = join(root, 'archive')
+    const first = build(root, 'first', 'one', '26.11.1503')
+    const next = build(root, 'next', 'two', '26.11.1600')
+    writeFileSync(join(first, 'dist', 'forge.html'), 'first Forge')
+    writeFileSync(join(next, 'dist', 'forge.html'), 'next Forge')
+    archive(first, 'v26.11.1503', store)
+    assert.deepEqual(prepare(next, 'v26.11.1600', store), ['26.11.1503', '26.11.1600'])
+    assert.equal(readFileSync(join(store, '26.11.1503', 'forge.html'), 'utf8'), 'first Forge')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('versions are written one way', () => {
   assert.equal(bareVersion('v26.11.1503'), '26.11.1503')
   assert.equal(bareVersion('26.11.1503'), '26.11.1503')
