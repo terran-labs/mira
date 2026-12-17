@@ -103,9 +103,8 @@ export class BiomeBanner {
   private readonly landscapeRail = matchMedia('(orientation: landscape) and (max-height: 480px) and (max-width: 900px), (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse)')
   private entryNotice?: { room: string; message: string }
   private revealEntryNotice = false
-  /** A first reveal held while the selected globe crosses the card (#747): its token, and a click to swallow. */
+  /** A first reveal held while the selected globe crosses the card (#747): its token. */
   private heldReveal?: object
-  private swallowClick = false
   private readonly more: HTMLButtonElement
   private readonly controls = new Map<string, RoomControl>()
   private readonly pointers = new Set<number>()
@@ -240,12 +239,12 @@ export class BiomeBanner {
       const phone = innerWidth <= 650
       prepareBannerHologram((phone ? innerHeight * .45 : 342) / this.markUnit())
     }
-    // A held card is laid out and focused but not yet drawn (#747). The first tap or key on it reveals
-    // it at once; a tap's click and an activating key are swallowed so nothing invisible is acted on.
-    // Other keys (Tab, arrows, Escape) keep their meaning. Programmatic focus does not release it.
-    banner.addEventListener('pointerdown', () => this.heldPointer(), { ...listeners, capture: true })
-    banner.addEventListener('click', event => this.heldClick(event), { ...listeners, capture: true })
-    banner.addEventListener('keydown', event => this.heldKey(event), { ...listeners, capture: true })
+    // A held card is laid out and focused but not yet drawn (#747), and takes no pointer input
+    // (.is-reveal-held). Keyboard or assistive input on it shows it whole at once; an activating key
+    // or click is withheld so nothing unseen is acted on. Other keys (Tab, Escape) keep their meaning.
+    // Programmatic focus does not count.
+    banner.addEventListener('click', event => this.heldInput(event, true), { ...listeners, capture: true })
+    banner.addEventListener('keydown', event => this.heldInput(event, event.key === 'Enter' || event.key === ' '), { ...listeners, capture: true })
     this.reducedMotion.addEventListener('change', () => {
       if (this.reducedMotion.matches) this.clearFade()
     }, listeners)
@@ -304,11 +303,8 @@ export class BiomeBanner {
     this.facts.parentElement!.scrollTop = 0
     if (!this.reducedMotion.matches) {
       const unit = this.markUnit()
-      const token = {}
-      this.heldReveal = first && holdReveal ? token : undefined
       // Held: undrawn (no mask frame shows, not even the first) until released; else revealed now.
-      if (this.heldReveal) this.element.style.setProperty('opacity', '0')
-      if (!this.heldReveal || !holdReveal!(() => this.releaseHeldReveal(token))) this.releaseHeldReveal(token, true)
+      if (!(first && holdReveal && this.holdReveal(holdReveal))) this.revealPane(unit)
       // A card of another shape (a rotated phone, a resized window) has its band ready next time.
       const height = typeof this.element.getBoundingClientRect === 'function' ? this.element.getBoundingClientRect().height : 0
       if (height > 0) prepareBannerHologram(height / unit)
@@ -354,32 +350,36 @@ export class BiomeBanner {
     for (const property of BAND_PROPERTIES) this.element.style.removeProperty(property)
   }
 
-  private heldPointer(): void {
-    this.swallowClick = this.heldReveal !== undefined
-    if (this.heldReveal) this.releaseHeldReveal(this.heldReveal)
+  /** Hold the first reveal undrawn while `holdReveal` (the galaxy) says the selected globe is in the way. */
+  private holdReveal(holdReveal: (release: () => void) => boolean): boolean {
+    const token = {}
+    this.heldReveal = token
+    this.element.style.setProperty('opacity', '0')
+    this.element.classList.add('is-reveal-held')
+    if (holdReveal(() => this.releaseHeldReveal(token))) return true
+    this.endHold()
+    return false
   }
-  private heldClick(event: Pick<Event, 'preventDefault' | 'stopPropagation'>): void {
-    if (!this.swallowClick) return
-    this.swallowClick = false
-    event.preventDefault(); event.stopPropagation()
-  }
-  private heldKey(event: Pick<KeyboardEvent, 'key' | 'preventDefault' | 'stopPropagation'>): void {
-    // A keyboard click never inherits a swallow left by a pointer that did not click.
-    this.swallowClick = false
-    if (!this.heldReveal) return
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation() }
-    this.releaseHeldReveal(this.heldReveal)
-  }
-  /** Start the held reveal now (#747); a stale token (closed, switched, reduced motion) does nothing. */
-  private releaseHeldReveal(token: object, now = false): void {
-    if (!now && this.heldReveal !== token) return
+  private endHold(): void {
     this.heldReveal = undefined
     this.element.style.removeProperty('opacity')
+    this.element.classList.remove('is-reveal-held')
+  }
+  /** The galaxy's release: the normal reveal starts now. A stale token (closed, switched) does nothing. */
+  private releaseHeldReveal(token: object): void {
+    if (this.heldReveal !== token) return
+    this.endHold()
     if (this.open && !this.reducedMotion.matches) this.revealPane(this.markUnit())
+  }
+  /** Keyboard or assistive input on a held card: show it whole now; withhold an activation it could not see. */
+  private heldInput(event: Pick<Event, 'preventDefault' | 'stopPropagation'>, activates: boolean): void {
+    if (!this.heldReveal) return
+    if (activates) { event.preventDefault(); event.stopPropagation() }
+    this.endHold()
   }
 
   private clearFade(): void {
-    if (this.heldReveal) { this.heldReveal = undefined; this.element.style.removeProperty('opacity') }
+    if (this.heldReveal) this.endHold()
     this.clearReveal()
     this.retireFade?.cancel()
     this.retireFade = undefined

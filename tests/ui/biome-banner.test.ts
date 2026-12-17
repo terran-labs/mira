@@ -206,9 +206,10 @@ describe('biome banner directory', () => {
   })
 
   // #747 (7801815818): a first opening's reveal held while the selected globe crosses the card. Held means
-  // undrawn (no mask frame at all) yet focused; the first tap or activating key reveals it without acting
-  // on an invisible control; a close or reduced motion cancels the hold; switches never hold.
-  it('holds a first reveal undrawn, releases it once, and never acts on an unseen control', () => {
+  // undrawn (no mask frame at all), focused, and out of pointer hit testing. Keyboard or assistive input
+  // shows it whole at once and never acts on an unseen control; Tab and the like still work; the galaxy's
+  // release plays the normal reveal; a close cancels; switches, declines and reduced motion never hold.
+  it('holds a first reveal undrawn, exposes it on intentional input, and never acts on an unseen control', () => {
     const animate = vi.fn(() => pendingAnimation())
     const focus = vi.fn()
     const reducedMotion = { matches: false }
@@ -224,57 +225,60 @@ describe('biome banner directory', () => {
     })
     let release: (() => void) | undefined
     const hold = vi.fn((r: () => void) => { release = r; return true })
-    const event = () => ({ key: 'Enter', preventDefault: vi.fn(), stopPropagation: vi.fn() })
-    // Held: undrawn, focused, no reveal yet; an activating key reveals it and is not passed on.
+    const input = () => ({ preventDefault: vi.fn(), stopPropagation: vi.fn() })
+    const held = () => element.style.getPropertyValue('opacity') === '0' && element.classList.contains('is-reveal-held')
+    // Held: undrawn and untouchable, yet focused (the programmatic focus does not release it).
     banner.show('ice', undefined, undefined, hold)
     expect(animate).not.toHaveBeenCalled()
-    expect(element.style.getPropertyValue('opacity')).toBe('0')
+    expect(held()).toBe(true)
     expect(focus).toHaveBeenCalled()
-    const enter = event()
-    banner['heldKey'](enter)
+    // An activating key (or an assistive click) shows the card whole at once and is withheld.
+    const enter = input()
+    banner['heldInput'](enter, true)
     expect(enter.preventDefault).toHaveBeenCalled()
-    expect(animate).toHaveBeenCalledOnce()
-    expect(element.style.getPropertyValue('opacity')).toBe('')
+    expect(held()).toBe(false)
+    expect(animate).not.toHaveBeenCalled()
     release!()
-    expect(animate).toHaveBeenCalledOnce()
-    // A later key is ordinary input.
-    const later = event()
-    banner['heldKey'](later)
+    expect(animate).not.toHaveBeenCalled()
+    // Ordinary input afterwards is untouched.
+    const later = input()
+    banner['heldInput'](later, true)
     expect(later.preventDefault).not.toHaveBeenCalled()
-    // A tap reveals it and its click is swallowed once.
+    // Tab (not activating) shows it whole and passes through.
     banner.close(false)
     banner.show('ice', undefined, undefined, hold)
-    banner['heldPointer']()
-    expect(animate).toHaveBeenCalledTimes(2)
-    const click = event()
-    banner['heldClick'](click)
-    expect(click.preventDefault).toHaveBeenCalled()
-    const next = event()
-    banner['heldClick'](next)
-    expect(next.preventDefault).not.toHaveBeenCalled()
-    // The galaxy's release reveals once; a close cancels the hold and a stale release does nothing.
+    const tab = input()
+    banner['heldInput'](tab, false)
+    expect(tab.preventDefault).not.toHaveBeenCalled()
+    expect(held()).toBe(false)
+    // The galaxy's release plays the normal reveal once.
     banner.close(false)
     banner.show('ice', undefined, undefined, hold)
     release!()
-    expect(animate).toHaveBeenCalledTimes(3)
+    expect(held()).toBe(false)
+    expect(animate).toHaveBeenCalledOnce()
+    release!()
+    expect(animate).toHaveBeenCalledOnce()
+    // A close cancels the hold; its stale release does nothing.
     banner.close(false)
     banner.show('ice', undefined, undefined, hold)
     banner.close(false)
-    expect(element.style.getPropertyValue('opacity')).toBe('')
+    expect(held()).toBe(false)
     release!()
-    expect(animate).toHaveBeenCalledTimes(3)
-    // Not held: when the galaxy declines, on a switch, and under reduced motion.
+    expect(animate).toHaveBeenCalledOnce()
+    // Not held: the galaxy declines, a switch, reduced motion.
     banner.show('ice', undefined, undefined, () => false)
-    expect(animate).toHaveBeenCalledTimes(4)
+    expect(held()).toBe(false)
+    expect(animate).toHaveBeenCalledTimes(2)
     hold.mockClear()
     banner.show('alpine', undefined, undefined, hold)
     expect(hold).not.toHaveBeenCalled()
-    expect(animate).toHaveBeenCalledTimes(5)
+    expect(animate).toHaveBeenCalledTimes(3)
     banner.close(false)
     reducedMotion.matches = true
     banner.show('ice', undefined, undefined, hold)
     expect(hold).not.toHaveBeenCalled()
-    expect(element.style.getPropertyValue('opacity')).toBe('')
+    expect(held()).toBe(false)
   })
 
   // Bug caught in review (#747): a fast switch cleared the moving reveal, then re-measured the

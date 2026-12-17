@@ -13,6 +13,8 @@
   pointer-events: auto;
 }
 .mira-shell .biome-pane.planet-card.is-retiring:not([hidden]) { z-index: 8; }
+/* A first reveal held while the selected globe crosses the card (#747): undrawn, so it takes no taps. */
+.mira-shell .biome-pane.planet-card.is-reveal-held, .mira-shell .biome-pane.planet-card.is-reveal-held * { pointer-events: none !important; }
 
 @property --biome-hologram-position {
   syntax: '<percentage>';
