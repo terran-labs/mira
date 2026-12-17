@@ -3,7 +3,7 @@ import { alpineLakesideApproach } from './alpineLakeside'
 import { alpineTurnout } from './alpineTurnout'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyApproach } from './alpineValley'
 import type { TerrainData, TerrainPass } from './generate'
-import { terrainSnowHeight } from './alpineIce'
+import { alpineIceLine, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, type LavaPool } from './lava'
 import { smoothstep } from './noise'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
@@ -14,6 +14,7 @@ export interface AlpineAscentRegion {
   crest: RoadPoint & { turnRadius: number }
   lookout: RoadPoint & { heading: number }
   lake: LavaPool | null
+  frozenShore?: LavaPool | null
   road: Road
   route: RoadPoint[]
   stations: number[]
@@ -510,17 +511,31 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
     ],
   }
   const controlA = { x: 60, z: -427 }
-  const controlB = { x: 20, z: -445 }
-  const end = { x: 33, z: -464, y: junction.y - 3, turnRadius: 16 }
+  const controlB = { x: 6, z: -454 }
+  const shoreBend = { x: 18, z: -470 }
+  const end = { x: 33, z: -467, y: junction.y - 3, turnRadius: 16 }
   const points: RoadPoint[] = []
-  const count = Math.ceil((distance(junction, controlA) + distance(controlA, controlB) + distance(controlB, end)) / 2.8)
+  const count = Math.ceil((distance(junction, controlA) + distance(controlA, controlB) + distance(controlB, shoreBend)) / 2.8)
   for (let i = 0; i <= count; i++) {
     const t = i / count, u = 1 - t
     const a = u ** 3, b = 3 * u * u * t, c = 3 * u * t * t, d = t ** 3
-    const x = junction.x * a + controlA.x * b + controlB.x * c + end.x * d
-    const z = junction.z * a + controlA.z * b + controlB.z * c + end.z * d
+    const x = junction.x * a + controlA.x * b + controlB.x * c + shoreBend.x * d
+    const z = junction.z * a + controlA.z * b + controlB.z * c + shoreBend.z * d
     const y = junction.y + (end.y - junction.y) * smoothstep(.12, .9, t)
     points.push({ x, y, z })
+  }
+  // Continue east along the uphill bank, then curve away onto the turning pad.
+  // The first handle keeps the tangent from the longer descent into the bend.
+  const bankA = { x: 23, z: -476.667 }
+  const bankB = { x: 31, z: -475 }
+  const bankCount = Math.ceil((distance(shoreBend, bankA) + distance(bankA, bankB) + distance(bankB, end)) / 2.8)
+  for (let i = 1; i <= bankCount; i++) {
+    const t = i / bankCount, u = 1 - t
+    points.push({
+      x: u ** 3 * shoreBend.x + 3 * u * u * t * bankA.x + 3 * u * t * t * bankB.x + t ** 3 * end.x,
+      z: u ** 3 * shoreBend.z + 3 * u * u * t * bankA.z + 3 * u * t * t * bankB.z + t ** 3 * end.z,
+      y: end.y,
+    })
   }
   const clearance = (p: Point, width: number, shared?: RoadJoin) => Math.max(Math.abs(p.x), Math.abs(p.z)) + width + 16 < data.size / 2
     && !wet(data, p.x, p.z) && !protectedSite(data, p.x, p.z, width) && !preserve(p)
@@ -749,6 +764,64 @@ function cutLake(data: TerrainData, lake: LavaPool, remember?: SaveCell): void {
   data.lava.pools.push(lake)
 }
 
+/** Pocket below the west lane, beyond the stock rim and the dry turning pad. */
+function placeFrozenShore(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion): LavaPool | null {
+  const shoulder = region.branches.find(branch => branch.id === 'shoulder')
+  const line = alpineIceLine(data)
+  if (!shoulder || data.settings.dry || !Number.isFinite(line)) return null
+  const x = 16, z = -501, radius = 12
+  const floor = sampler.heightAt(x, z)
+  const surface = Math.min(floor - 1.5, shoulder.turnaround.y - 3)
+  const pool: LavaPool = { x, z, radius, surface }
+  const bankRadius = radius + 2 * data.cell
+  const turn = shoulder.turnaround
+  const distanceToLane = roadSample(shoulder.points, x, z).distance
+  if (surface <= line + data.cell || distanceToLane < radius + ROAD_FLAT_HALF + data.cell
+      || distance(pool, turn) < radius + turn.turnRadius + data.cell
+      || protectedSite(data, x, z, bankRadius) || wet(data, x, z)
+      || !followsShore(shoulder.points, pool)) return null
+
+  // Prepare a single local edit. Never lower a cell that carries the existing
+  // road, the turn, or its tyre interpolation footprint on the 4 m grid.
+  const edits: [index: number, height: number][] = []
+  let blockedBed = false
+  editDisc(data, pool, bankRadius, (px, pz, i, r) => {
+    const guarded = data.roadDist[i] <= ROAD_FLAT_HALF + data.cell || distance({ x: px, z: pz }, turn) <= turn.turnRadius + data.cell
+      || protectedSite(data, px, pz, data.cell) || wet(data, px, pz)
+    if (guarded) {
+      if (r < radius) blockedBed = true
+      return
+    }
+    const phase = Math.atan2(pz - z, px - x)
+    const shore = radius - 1.8 + .6 * Math.cos(3 * phase + .7)
+    const target = surface + Math.max(-2.6, (r - shore) * .48)
+    const weight = smoothstep(bankRadius, radius, r)
+    const original = data.heights[i]
+    const value = original + (target - original) * weight
+    edits.push([i, value])
+  })
+  if (blockedBed || edits.length === 0) return null
+  for (const [i, height] of edits) data.heights[i] = height
+  data.lava.pools.push(pool)
+  return pool
+}
+
+function followsShore(points: readonly RoadPoint[], pool: LavaPool): boolean {
+  const reach = pool.radius + ROAD_FLAT_HALF + ROAD_SHOULDER
+  let continuous = 0
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], span = distance(a, b)
+    const steps = Math.ceil(span)
+    for (let j = 0; j < steps; j++) {
+      const t = (j + .5) / steps
+      const point = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }
+      continuous = distance(point, pool) <= reach ? continuous + span / steps : 0
+      if (continuous >= ROAD_WIDTH) return true
+    }
+  }
+  return false
+}
+
 export const alpineAscentPass: TerrainPass = {
   name: 'alpineAscent',
   run(data) {
@@ -781,7 +854,8 @@ export const alpineAscentPass: TerrainPass = {
     for (let i = 1; i < route.length; i++) stations.push(stations[i - 1] + distance(route[i - 1], route[i]))
     lookout.y = sampler.heightAt(lookout.x, lookout.z)
     const lookoutStation = stations[nearest(route, road.points[0])]
-    data.alpineAscent = { crest, lookout, lake, road, route, stations, length: stations[stations.length - 1], branches: [], lookoutStation }
+    data.alpineAscent = { crest, lookout, lake, frozenShore: null, road, route, stations, length: stations[stations.length - 1], branches: [], lookoutStation }
     addRidges(data, sampler, data.alpineAscent)
+    data.alpineAscent.frozenShore = placeFrozenShore(data, sampler, data.alpineAscent)
   },
 }
