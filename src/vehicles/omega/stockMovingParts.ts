@@ -30,7 +30,7 @@ function buildGlass() {
     }
     for (const [start, end] of [
       [0.62, -0.217],
-      [-0.317, -1.154]
+      [-0.317, -1.141]
     ]) {
       const verts: Point[] = [],
         faces: number[][] = []
@@ -38,12 +38,12 @@ function buildGlass() {
       for (let layer = 0; layer < 2; layer++)
         for (let i = 0; i < 5; i++)
           for (let j = 0; j < 5; j++) {
-            const x = side * [0.048, 0.218, 0.387, 0.725, 0.765][i],
+            const x = side * [0.048, 0.218, 0.387, 0.713, 0.730][i],
               y = mix(start - 0.012, end + 0.012, j / 4)
             const n = new T.Vector3((0.04 * x) / 0.81, -(crown(y + 0.0001) - crown(y - 0.0001)) / 0.0002, 1).normalize()
-            // The panel carries its own thicker outboard edge into stowage.
-            // Using its glazing material keeps the closed panes in one batch.
-            const depth = layer * (i === 4 ? 0.023 : 0.016)
+            // The narrow laminated edge travels inside the pillar and cargo
+            // rail clearance. The rear pane stops short of the fixed deck lip.
+            const depth = layer * (i === 4 ? 0.017 : 0.016)
             verts.push([x - depth * n.x, y - depth * n.y, roofZ(x, y) - depth * n.z])
           }
       const face = (loop: number[]) => faces.push(side > 0 ? loop.reverse() : loop)
@@ -427,7 +427,7 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   const result = group(name, p)
   for (const [bay, centre] of ROOF_BAY_Z.entries()) {
     const cover = new StockParts()
-    cover.box('gloss', [1.53, 0.82, 0.018], [0, -centre, spec.crown(-centre) - 0.016])
+    cover.box('gloss', [1.46, 0.82, 0.018], [0, -centre, spec.crown(-centre) - 0.016])
     for (const child of [...cover.build().children]) {
       if (!(child instanceof T.Mesh)) continue
       // These untextured faces carry their bay marker through mergeStatic's UV

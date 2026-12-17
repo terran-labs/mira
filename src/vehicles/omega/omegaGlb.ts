@@ -128,7 +128,7 @@ export const ROOF_BAY_PITCH = 0.937
 /** The bow's middle: a roof triangle in front of it is a front panel's, behind it a rear one's. */
 export const ROOF_BOW_Z = 0.267
 /** How far each pair drops below the roof's skin to slide under it: the rears clear the shell, the fronts the rears. */
-export const ROOF_DROP_REAR = 0.035, ROOF_DROP_FRONT = 0.070
+export const ROOF_DROP_REAR = 0.052, ROOF_DROP_FRONT = 0.070
 /** The roof's front edge, and its rear lip on the 4x4 and the 6x6, along the body (blender ROOF_Y0, Y_SPOIL). */
 const ROOF_FRONT_Z = -0.72, ROOF_LIP_Z = 2.15, ROOF_STRETCH = 1.3, ROOF_STOCK_SPAN = 2.87
 /** The roof's measured top line as a share of its length (blender CROWN). */
@@ -163,10 +163,12 @@ export interface RoofPanelPose {
 export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, out: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }): RoofPanelPose {
   const t = clamp01(open), front = index < 2
   const a = clamp01(t / 0.45), b = clamp01((t - 0.5) / 0.45)
-  const slideA = ROOF_BAY_PITCH * smooth((a - 0.15) / 0.85), slideB = ROOF_BAY_PITCH * smooth((b - 0.15) / 0.85)
+  // Drop clear of the fixed sockets before sliding into the next bay.
+  const slideA = ROOF_BAY_PITCH * smooth((a - 0.22) / 0.78), slideB = ROOF_BAY_PITCH * smooth((b - 0.22) / 0.78)
   const z0 = ROOF_BAY_Z[front ? 0 : 1]
   const dz = front ? slideA + slideB : slideB
-  const drop = front ? ROOF_DROP_FRONT * smooth(a / 0.2) : ROOF_DROP_REAR * smooth(b / 0.2)
+  const rearDrop = ROOF_DROP_REAR * smooth(b / 0.2)
+  const drop = front ? ROOF_DROP_FRONT * smooth(a / 0.2) + rearDrop : rearDrop
   out.dz = dz + 0
   out.dy = omegaRoofCrown(z0 + dz, is6x6) - omegaRoofCrown(z0, is6x6) - drop + 0
   out.tilt = Math.atan(crownSlope(z0, is6x6)) - Math.atan(crownSlope(z0 + dz, is6x6)) + 0

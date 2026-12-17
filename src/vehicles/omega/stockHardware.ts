@@ -340,7 +340,10 @@ function interior(p: StockParts) {
   p.box('trimlight', [0.2, 0.42, 0.012], [0, 0.2, 0.134])
   p.box('cabin', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
   p.box('cabin', [0.2, 0.55, 0.25], [0, -1.05, -0.16])
-  p.box('gloss', [0.25, 0.025, 0.065], [0, 0.6, stockCrown(0.6) - 0.1])
+  // Hang the mirror from the windshield header, ahead of the I-bar's
+  // straight-down release path.
+  p.box('gloss', [0.25, 0.025, 0.065], [0, 0.693, stockCrown(0.693) - 0.1])
+  p.box('matte', [0.04, 0.026, 0.062], [0, 0.702, stockCrown(0.702) - 0.047], 0.004)
   for (const side of sides) {
     for (const [y, l] of [
       [0.05, 0.92],
