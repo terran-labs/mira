@@ -134,6 +134,15 @@ export function addDistrictLandmark(
     case 'arrival-court':
     case 'geodesic-overpass': {
       const radius = range(next, 8.1, 10.2)
+      if (style === 'geodesic-overpass') {
+        // The two observatory ribs clear the dome and leave the entire outer driving ring open.
+        for (const [turn, height, sweep] of [[0.48, 23, 2.1], [1.46, 31, -2.4]]) {
+          out.push({
+            kind: 'arch', x, y, z, yaw: yaw + turn,
+            halfSpan: radius + 0.9, height, thickness: 0.9, sweep, glowSpine: true,
+          })
+        }
+      }
       out.push({
         kind: 'dome', x, y, z, radius, subdivisions: 3, haloRing: true,
         biosphere: {
