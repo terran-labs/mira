@@ -52,6 +52,8 @@ import type { SurfaceKind } from '../world/terrain/surface'
 import { synthHoverJump } from './VehicleCues'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
+import type { Cyber } from '../vehicles/cyber/Cyber'
+import { airThrottleArmed } from '../vehicles/chassis/BrushDrivetrain'
 import { Score, biomeSoundscapes, lobbyStyle, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
 import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes'
 import { applySubmerge } from './score/ScoreSynth'
@@ -1077,13 +1079,25 @@ export class GameAudio implements System {
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
     out.grounded=v.wheelsGrounded>0
+    const cyber = v.kind === 'cyber' ? v as Cyber : undefined
+    // With fuel left, Cyber uses thruster attitude control instead of the wheel gyro.
+    const thrusterControlled = cyber?.hasThrusters && cyber.thrusterFuel > 0
+    const airAttitude = v.wingsOpen || thrusterControlled ? null : v.airAttitude
+    // Network snapshots do not carry the owner's gyro spool or motor speed.
+    // Braking can still command the gyro without driving the unloaded motor voice.
+    out.airSpool = undefined
+    out.wheelSpeed = 0
+    if (!out.grounded && v.input.brakes && (airAttitude || thrusterControlled)) {
+      out.airSpool = 0
+    } else if (airAttitude && !v.zorb?.followsRemotePose) {
+      out.airSpool = out.grounded ? 0 : airAttitude.spool
+      if (!out.grounded) out.wheelSpeed = v.unloadedWheelSpeed
+    }
     if(v.kind==='omega'){
-      const om=v as { roofOpen?: number; crabLevel?: number; build?: { speed?: number }; unloadedWheelSpeed?: number; airSpool?: number }
+      const om=v as { roofOpen?: number; crabLevel?: number; build?: { speed?: number } }
       out.roofOpen=om.roofOpen ?? 0
       out.crab=om.crabLevel ?? v.input.w
       out.topSpeed=omegaSpeed.value*(om.build?.speed ?? 1)
-      out.wheelSpeed=v.input.brakes?0:(om.unloadedWheelSpeed ?? 0)
-      out.airSpool=v.input.brakes?0:(om.airSpool ?? 0)
       let sub=0
       if(this.terrain?.liquidKindAt?.(p.x,p.z)==='water'){
         const surf=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
@@ -1091,7 +1105,7 @@ export class GameAudio implements System {
       }
       out.submerged=sub
     }else{
-      out.roofOpen=0;out.crab=0;out.submerged=0;out.topSpeed=undefined;out.wheelSpeed=0;out.airSpool=0
+      out.roofOpen=0;out.crab=0;out.submerged=0;out.topSpeed=undefined
     }
     out.zorbed=v.zorbed
     out.kind=v.kind
@@ -1099,6 +1113,13 @@ export class GameAudio implements System {
     out.throttle=v.thrustMuted?0:v.kind==='jet'?(v.wingsOpen&&v.input.brakes?0:Math.max(0,v.input.z)):v.input.y
     out.airborne=v.wheelsGrounded===0
     out.wings=v.wingsOpen
+    out.airDrive = undefined
+    if (saveLocalVel && out.airborne && !v.input.brakes && !v.zorbed && !v.zorb?.followsRemotePose &&
+        (v.kind === 'buggy' || v.kind === 'buggy-syn3h') && airAttitude && Number.isFinite(airAttitude.airTime) && airAttitude.airTime > 0) {
+      // Match the gyro's pedal deadzone and direction latch, including a deliberate reverse.
+      const pedal = unit(Math.abs(out.throttle))
+      if (pedal > .05 && airThrottleArmed(airAttitude, out.throttle)) out.airDrive = pedal
+    }
     out.slip=slip
     out.slide=slide
     out.surface=surface

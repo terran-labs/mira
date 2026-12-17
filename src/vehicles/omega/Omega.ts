@@ -289,7 +289,7 @@ export class Omega extends Vehicle {
   /** Current unloaded drivetrain spin-up charge (0..1) while airborne (#570, #555). */
   get airSpool(): number { return this.airGyro.spool }
   /** Peak unloaded wheel rim speed (m/s) across hanging wheels while airborne, 0 when grounded (#555). */
-  get unloadedWheelSpeed(): number {
+  override get unloadedWheelSpeed(): number {
     if (this.wheelsGrounded > 0) return 0
     let peak = 0
     for (let i = 0; i < this.wheelCount; i++) {
