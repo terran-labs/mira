@@ -1,0 +1,128 @@
+{
+  "id": "terrain",
+  "title": "A drivable granite valley",
+  "lead": "The survey tests one small change to the visible ground. Here is how I would take the result into Mira’s terrain engine.",
+  "sections": [
+    {
+      "title": "What happens under a wheel",
+      "paragraphs": [
+        "The Lab follows a 30 m shelf. At 62 positions it lays out four probes, 2.6 m apart front to back and 1.7 m across. Each probe finds the triangle beneath it in each mesh and measures the vertical difference. The graph plots the largest difference at each stop. Slope comes from a plane fitted to the four heights on the selected mesh.",
+        "The two grids sample the same hill. They still disagree by up to 63 cm because their triangles cut across its curves differently. Sharing the shelf brings the measured peak to zero. The fine grid replaces the centre of a rectangle on Low, with four strips joining it to the coarse perimeter. Low goes from 45,530 to 45,834 terrain triangles. High stays at 115,000.",
+        "That extra 0.67% buys agreement along this route. It says little about GPU time. The Lab builds a second Low mesh on first use and releases it when you leave Traverse. The probes omit tyres, rock props, suspension and body contact. In play, compare each tier directly with the physics surface. Two matching pictures can still be wrong."
+      ],
+      "links": [
+        {
+          "title": "Mira’s triangle sampler",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/world/terrain/sampler.ts#L49"
+        },
+        {
+          "title": "How Omega checks the ground",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/vehicles/omega/Omega.ts#L632"
+        }
+      ]
+    },
+    {
+      "title": "Read the ridge through the air",
+      "paragraphs": [
+        "Look above the trees in Sierra Water. The forest across the inlet fades into the basin, yet you can trace the dark clefts all the way to the crest. I would keep that depth cue and clear the air higher up. In the Lab, 55% scales each look’s haze density. At 100% you see the new preset at full strength. The percentage does not measure lost contrast.",
+        "Mira combines distance, altitude, horizon colour and local weather. Start with clear Alpine mornings. Reduce the high veil separately from the bank of mist by the lake. Compare the same sunlit wall, waterline, vehicle and smoke at equal depth. A car that stays dark while the hillside disappears will look pasted on. Test a second world before touching the global default."
+      ],
+      "links": [
+        {
+          "title": "Sierra Water · inlet render",
+          "url": "https://patch.gg/api/v1/projects/rehan/sierra-water/repo/raw?path=shots%2Finlet.jpg"
+        },
+        {
+          "title": "How Mira combines atmospheric layers",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/world/weather/atmosphere.ts#L49"
+        },
+        {
+          "title": "Hillaire · scalable sky and aerial perspective",
+          "url": "https://onlinelibrary.wiley.com/doi/full/10.1111/cgf.14050"
+        }
+      ]
+    },
+    {
+      "title": "Give each fracture the right scale",
+      "paragraphs": [
+        "Start with two walls facing the same valley. Cut deep, unequal chutes down them, interrupt the rim with broad steps and let the rubble fan out at the foot. Carry the direction of a large joint through several smaller slabs. The eye can then follow one feature from across the lake to the road cut.",
+        "On the existing drive, test weather stains, broken seams and filtered mica first. Project the grain from three directions so the vertical faces keep their scale. Fade the finest layer before it flickers. This costs texture reads and shading time. It cannot change the outline. Any lip large enough to deflect a tyre needs real shape."
+      ],
+      "links": [
+        {
+          "title": "Sierra Water · landscape source",
+          "url": "https://patch.gg/rehan/sierra-water/files/src/landscape.js"
+        },
+        {
+          "title": "Yosemite · fractures and rockfall",
+          "url": "https://www.nps.gov/yose/learn/nature/rockfall.htm"
+        },
+        {
+          "title": "Mira’s terrain material",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/world/terrain/material.ts#L2397"
+        }
+      ]
+    },
+    {
+      "title": "Build the drivable slope once",
+      "paragraphs": [
+        "Mira’s default ground grid uses 4 m cells. Rapier and the height sampler split each cell along the same diagonal. Keep that split. Put the buttress, uphill approach and shelf into the seeded height grid before roads and placement. Protect bends, water outlets, cave roofs and spawn clearances. Check the final ground after grading. Leave the hillside open to off-road travel wherever its slope and grip allow.",
+        "Use the same triangles for wheel support, tracks, the chassis and close visible ground. Transition to coarser rings beyond the driving area. Test both the moving rings and the older chunk renderer. Give every player the same collision data, including players who arrive before optional scenery downloads finish.",
+        "Start with one wall on the existing grid. Halving the spacing to 2 m everywhere would quadruple the number of cells. Try local refinement only where the approach loses a shelf. Generate it ahead of the fastest vehicle and keep its edges fixed. If a patch is late, retain the last complete matching pair of ground and collider. Never drop support under a moving vehicle."
+      ],
+      "links": [
+        {
+          "title": "Mira’s generation order",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/world/terrain/generate.ts#L1486"
+        },
+        {
+          "title": "Rapier heightfield in Mira",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/world/terrain/collider.ts#L18"
+        },
+        {
+          "title": "NVIDIA · nested terrain grids",
+          "url": "https://developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-2-terrain-rendering-using-gpu-based-geometry"
+        }
+      ]
+    },
+    {
+      "title": "Where the road passes under rock",
+      "paragraphs": [
+        "A height grid has one elevation at each point. It can make a steep ramp. It cannot put the road and an overhanging lip at the same horizontal position. For that case, test a small solid mesh using the cave system as a precedent. Join the rim to the grid, remove overlapping contact faces and keep the visible and collision edges together.",
+        "Drive above and below the lip. Check the chase camera, grapple, tracks and suspension against both surfaces. Measure collider construction, memory and worst frame time when approaching at speed. Reserve this extra work for geometry a driver can actually reach or pass under."
+      ],
+      "links": [
+        {
+          "title": "Mira’s cave geometry",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/world/terrain/caves/Caverns.ts#L477"
+        },
+        {
+          "title": "Rapier · collider shapes",
+          "url": "https://rapier.rs/docs/user_guides/javascript/colliders/"
+        }
+      ]
+    },
+    {
+      "title": "The drive that would decide it",
+      "paragraphs": [
+        "Use the treeless Alpine seed 373048 as the control. In a separate test world, repeat the 2.83 km foothill climb and the Omega turn onto the lookout. Record the same weather and viewpoints before changing air, then material, then shape. Leave the road, cross the shoulder at speed, turn back onto the shelf and reverse over the join. Compare with the unchanged game on desktop and a real phone.",
+        "Log visible ground against suspension hits, lost support, camera clipping and any physics rescue. Cross both world seams and a corner. Drive the cave roof and floor, reload on a slope and in water, then bring in a second player on another detail level. Both must find the same ledge. Keep the generator revision with the seed, room and save so an older vehicle never wakes up inside a new hill.",
+        "Require the full test suite and a browser drive for changed ground. Test WebGPU and WebGL 2, first drivable frame, cold bytes, memory, frame times and sustained temperature. Reject changes that mask uneven motion by silently blurring the road. The current survey leaves these driving checks open."
+      ],
+      "links": [
+        {
+          "title": "Original climb and road measurements",
+          "url": "https://github.com/terran-labs/mira/issues/572#issuecomment-7603307070"
+        },
+        {
+          "title": "The bedrock turnout",
+          "url": "https://github.com/terran-labs/mira/issues/572#issuecomment-7604064326"
+        },
+        {
+          "title": "Resuming a vehicle pose",
+          "url": "https://github.com/terran-labs/mira/blob/dae764444914f775ef282e9c95347fb68559f54d/src/core/resume.ts#L89"
+        }
+      ]
+    }
+  ]
+}

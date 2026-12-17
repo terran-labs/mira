@@ -3,6 +3,7 @@ import { waitForLabRelease } from '../lifetime'
 import { mountCalculator, mountWildlife } from './models'
 import references from './references.json'
 import systems from './systems.json'
+import terrain from './terrain.json'
 
 type Quality = 'auto' | 'low' | 'high'
 type Stats = Record<string, string | number>
@@ -10,6 +11,10 @@ interface Scene {
   setLook(index: number): void
   setView(index: number): void
   setQuality(quality: Quality): void
+  setHaze(multiplier: number): void
+  setTravel(fraction: number): void
+  setSharedShelf(enabled: boolean): void
+  getTraverseProfile(): readonly number[]
   dispose(): void
 }
 interface Note {
@@ -19,7 +24,7 @@ interface Note {
   sections: { title: string; paragraphs: string[]; links: { title: string; url: string }[] }[]
 }
 
-const notes: readonly Note[] = [...references, ...systems]
+const notes: readonly Note[] = [...references, ...systems, terrain]
 const formatReading = (value: Stats[string]) => typeof value === 'number'
   ? Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : 'Unavailable'
   : value
@@ -76,7 +81,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   page.innerHTML = `
     <header class="alpine-head">
       <div><p class="alpine-label">Solar Laboratory · Field study</p><h2 id="alpine-title" tabindex="-1">Alpine</h2></div>
-      <p>Three takes on a Sierra lake, from the waterline to the granite above it. This is a standalone scene. The Alpine drive is unchanged.</p>
+      <p>Follow the fractures from the skyline to the shore. Try Traverse to inspect the rock under four wheels. This experiment runs separately from the Alpine drive.</p>
     </header>
     <div class="alpine-vista" id="alpine-vista" tabindex="-1" aria-label="Alpine vista">
       <div class="alpine-canvas" role="group" aria-label="Procedurally rendered Alpine vista"></div>
@@ -86,12 +91,35 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     <div class="alpine-vista-tools">
       <div class="alpine-controls">
         <label>Look <select id="alpine-look"></select></label>
-        <label>View <select id="alpine-view"><option value="0">Lake</option><option value="1">Forest</option><option value="2">Granite</option></select></label>
+        <label>View <select id="alpine-view"><option value="0">Lake</option><option value="1">Forest</option><option value="2">Granite</option><option value="3">Traverse</option></select></label>
         <label>Quality <select id="alpine-quality"><option value="auto">Auto</option><option value="low">Low</option><option value="high">High</option></select></label>
+        <label class="alpine-haze"><span>Haze <output for="alpine-haze">55%</output></span>
+          <input id="alpine-haze" type="range" min="0" max="150" step="5" value="55">
+        </label>
+        <button type="button" data-compare>Try 100%</button>
       </div>
       <p class="alpine-stat-summary" aria-label="Live renderer summary">Waiting for the renderer.</p>
     </div>
-    <p class="alpine-vista-help">Swipe horizontally to look around. On desktop, drag or focus the vista and use the arrow keys. Zoom with Shift + wheel or the + and − keys.</p>
+    <section data-survey hidden aria-label="Terrain survey">
+      <div class="alpine-transect">
+        <label for="alpine-travel">Along the shelf <output for="alpine-travel">0%</output></label>
+        <svg viewBox="0 0 500 50" preserveAspectRatio="none" aria-hidden="true">
+          <path data-profile></path><line data-cursor x1="0" y1="0" x2="0" y2="50"></line>
+        </svg>
+        <input id="alpine-travel" type="range" min="0" max="100" value="0">
+        <label class="alpine-match"><input id="alpine-shared" type="checkbox"> Share shelf geometry</label>
+      </div>
+      <div>
+        <dl class="alpine-encounter">
+          <div><dt>Slope</dt><dd data-slope>…</dd></div>
+          <div><dt>Wheel gap here</dt><dd data-gap>…</dd></div>
+          <div><dt>Route peak</dt><dd data-peak>…</dd></div>
+          <div><dt>Extra Low triangles</dt><dd data-cost>…</dd></div>
+        </dl>
+        <p>Scrub the route. Peaks mark where Low and High disagree most under a wheel. This compares visible triangles, without vehicle physics.</p>
+      </div>
+    </section>
+    <p class="alpine-vista-help">Drag or use the arrow keys to look around. Zoom with Shift + wheel or the + and − keys. Compare the high ridges at 55% and 100% of each look’s haze.</p>
     <nav class="alpine-jumps" aria-label="Alpine study sections">
       <a href="#alpine-looks-title">Looks</a>
       <a href="#alpine-terrain-title">Terrain</a>
@@ -102,7 +130,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     </nav>
     <aside class="alpine-takeaway" aria-labelledby="alpine-takeaway-title">
       <h3 id="alpine-takeaway-title">What to carry forward</h3>
-      <p>Start with Sierra gold and borrow the misty forest’s depth. Generate the whole valley, then test whether a small download improves the closest branches. Let the room take control when two players can touch the same animal.</p>
+      <p>Keep the high walls clear and the mist low over the lake. Give every driver the same rock ledges, even on Low. Test a small download for the closest branches. Let the room take control when two players can touch the same animal.</p>
     </aside>
     <section class="alpine-section" aria-labelledby="alpine-looks-title">
       <h3 id="alpine-looks-title" tabindex="-1">Compare the three looks</h3>
@@ -110,11 +138,13 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
       <div class="alpine-looks" role="group" aria-label="Landscape look"></div>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-terrain-title">
-      <h3 id="alpine-terrain-title" tabindex="-1">Forest below, granite above</h3>
+      <h3 id="alpine-terrain-title" tabindex="-1">From cliff face to tyre contact</h3>
+      <p>Select <strong>Traverse</strong> in the vista and drag the slider along the shelf. At a peak in the graph, switch between Low and High. Then turn on <strong>Share shelf geometry</strong>. Watch the wheel gap and count the extra triangles it takes to close it.</p>
       <div class="alpine-columns">
         <div><h4>Forest structure</h4><p>Read the skyline first. Vary age, crown width and spacing in clusters, with gaps around exposed rock. Keep individual branches near the camera and preserve the canopy outline at a distance.</p></div>
         <div><h4>Granite relief</h4><p>Group broad, curved exfoliation sheets. Break some against oblique joints and leave lighter faces between the groups. Set snow on sheltered shelves and hold the big ledges in the far silhouette.</p></div>
       </div>
+      <div data-notes="terrain"></div>
     </section>
     <section class="alpine-section" aria-labelledby="alpine-field-title">
       <h3 id="alpine-field-title" tabindex="-1">Field references</h3>
@@ -137,7 +167,8 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
           <p><a href="https://github.com/terran-labs/mira/blob/0b62fd9da3bd462047f6e55ec16e81b67c312d2d/docs/PERFORMANCE-STANDARDS.md" target="_blank" rel="noopener noreferrer">Mira performance standards</a></p>
         </div>
       </div>
-      <h4>Pixel 11 Pro · 17 December 2026</h4>
+      <h4>Pixel 11 Pro · First study · 17 December 2026</h4>
+      <p>These measurements predate the revised cliffs, haze and Traverse view. The new scene needs its own phone run.</p>
       <p>Chrome 158 on Android 17 held 60 fps in the Sierra gold lake view. After a minute of warmup, both the median and the 95th percentile were 16.7 ms across 901 frame intervals in 15 seconds. Auto chose Low, with 38 draws and 205,871 triangles. Android reported no thermal throttling during this sample.</p>
       <p>The USB test used a 723 × 300 buffer in landscape. The header left 227 pixels of the view visible, so this page now fits the vista beneath it on short screens. The timing covers a stationary camera. We checked the drag and Forest switch separately. A drive with vehicles, physics and other players still needs its own test.</p>
       <table class="alpine-cost">
@@ -192,6 +223,15 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   const lookSelect = page.querySelector<HTMLSelectElement>('#alpine-look')!
   const view = page.querySelector<HTMLSelectElement>('#alpine-view')!
   const quality = page.querySelector<HTMLSelectElement>('#alpine-quality')!
+  const haze = page.querySelector<HTMLInputElement>('#alpine-haze')!
+  const hazeValue = page.querySelector<HTMLOutputElement>('output[for="alpine-haze"]')!
+  const compare = page.querySelector<HTMLButtonElement>('[data-compare]')!
+  const survey = page.querySelector<HTMLElement>('[data-survey]')!
+  const travel = survey.querySelector<HTMLInputElement>('#alpine-travel')!
+  const shared = survey.querySelector<HTMLInputElement>('#alpine-shared')!
+  const station = survey.querySelector<HTMLOutputElement>('output')!
+  const profile = survey.querySelector<SVGPathElement>('[data-profile]')!
+  const cursor = survey.querySelector<SVGLineElement>('[data-cursor]')!
   const lookControls = page.querySelector('.alpine-looks')!
   const caption = page.querySelector<HTMLElement>('.alpine-vista-label')!
   const status = page.querySelector<HTMLElement>('.alpine-loading')!
@@ -228,7 +268,53 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   function updateCaption() {
     caption.querySelector('strong')!.textContent = view.selectedOptions[0].text + ' · ' + looks[look].name
   }
-  view.addEventListener('change', () => { scene?.setView(Number(view.value)); updateCaption() }, { signal })
+  function updateHaze() {
+    hazeValue.value = haze.value + '%'
+    compare.textContent = haze.value === '55' ? 'Try 100%' : 'Try 55%'
+    scene?.setHaze(haze.valueAsNumber / 100)
+  }
+  haze.addEventListener('input', updateHaze, { signal })
+  compare.addEventListener('click', () => {
+    haze.value = haze.value === '55' ? '100' : '55'
+    updateHaze()
+  }, { signal })
+
+  function showView() {
+    survey.hidden = view.value !== '3'
+    if (survey.hidden) shared.checked = false
+    scene?.setView(Number(view.value))
+    if (!survey.hidden) {
+      scene?.setTravel(travel.valueAsNumber / 100)
+      if (shared.checked) scene?.setSharedShelf(true)
+    }
+    updateCaption()
+  }
+  view.addEventListener('change', showView, { signal })
+  travel.addEventListener('input', () => scene?.setTravel(travel.valueAsNumber / 100), { signal })
+  shared.addEventListener('change', () => scene?.setSharedShelf(shared.checked), { signal })
+  let plotted: readonly number[] | undefined
+  function updateSurvey(r: Stats) {
+    if (survey.hidden || typeof r.traverseDistanceM !== 'number') return
+    const distances = scene?.getTraverseProfile()
+    if (distances && distances.length > 1 && plotted !== distances) {
+      plotted = distances
+      // Keep the vertical scale identical when switching grids.
+      const points = distances.map((gap, i) => {
+        const x = 500 * i / (distances.length - 1)
+        return x.toFixed(2) + ',' + (48 - gap * 46).toFixed(2)
+      })
+      profile.setAttribute('d', 'M0,50 L' + points.join(' ') + ' L500,50 Z')
+    }
+    const x = String(5 * travel.valueAsNumber)
+    cursor.setAttribute('x1', x)
+    cursor.setAttribute('x2', x)
+    station.value = r.traverseDistanceM.toFixed(1) + ' / ' + Number(r.traverseLengthM).toFixed(1) + ' m'
+    const gap = (value: Stats[string]) => (Number(value) * 100).toFixed(1) + ' cm'
+    survey.querySelector('[data-slope]')!.textContent = Number(r.traverseSlopeDeg).toFixed(1) + '°'
+    survey.querySelector('[data-gap]')!.textContent = gap(r.traverseWheelDeltaM)
+    survey.querySelector('[data-peak]')!.textContent = gap(r.traverseRouteWheelDeltaM)
+    survey.querySelector('[data-cost]')!.textContent = formatReading(r.traverseExtraTriangles)
+  }
   quality.addEventListener('change', () => scene?.setQuality(quality.value as Quality), { signal })
   const statRows = new Map<string, HTMLElement>()
   function updateStats(readings: Stats) {
@@ -248,7 +334,9 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     status.hidden = true
     caption.hidden = false
     stats.hidden = false
+    updateSurvey(readings)
     for (const [name, value] of Object.entries(readings)) {
+      if (name.startsWith('traverse')) continue
       let row = statRows.get(name)
       if (!row) {
         row = document.createElement('div')
@@ -284,7 +372,8 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
       }
       scene = mounted
       if (look !== 0) scene.setLook(look)
-      if (view.value !== '0') scene.setView(Number(view.value))
+      if (haze.value !== '55') updateHaze()
+      if (view.value !== '0') showView()
       if (quality.value !== 'auto') scene.setQuality(quality.value as Quality)
       updateCaption()
     } catch (error) {
