@@ -4,7 +4,7 @@ import {
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_FEATHER,
   followWordmarkAnchor, lobbyWordmarkWipe, logoDamping, logoLag, logoPlaneFade, logoPlaneFadeTop, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
   planeDissolveAtHeight, planeHeightAbove, planeWipeAtHeight, poseView, raisePlacement, surfacePoint,
-  wordmarkCurvature, wordmarkDissolveFront, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
+  wordmarkCurvature, wordmarkDissolveFront, wordmarkDrawnShare, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
   wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
 } from '../../src/ui/brand/wordmarkScene'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
@@ -316,6 +316,36 @@ describe('wordmark in space', () => {
     expect(stages[3]).toBe(0)
     expect(descent.slice().reverse().map(wipe)).toEqual(stages.slice().reverse())
     expect(wordmarkGlobeWipe(mark, [{ x: 400, y: 150, radius: 24 }])).toBe(1)
+  })
+
+  // Bug caught (#747, frames in 7796153390): a planet under letters the plane had already dissolved
+  // took the rest of the name at once. Globes keep clear of what is still drawn, never less.
+  it('keeps globes clear of the letters still drawn, not of letters the plane has dissolved', () => {
+    const mark = { x: 640, y: 100, width: 300, height: 100 }
+    const under = (gap: number) => [{ x: 790, y: 200 + 30 - gap, radius: 30 }]   // overlaps the box bottom by `gap`
+    // Fully drawn: the original behaviour, a globe inside the box takes the name.
+    expect(wordmarkDrawnShare(1)).toBe(1)
+    expect(wordmarkGlobeWipe(mark, under(5), wordmarkDrawnShare(1))).toBe(0)
+    expect(wordmarkGlobeWipe(mark, under(5), 1)).toBe(wordmarkGlobeWipe(mark, under(5)))
+    // Part dissolved: the same globe sits under the dissolved part and leaves the rest.
+    const wipe = [1, 0.8, 0.6, 0.4, 0.2, 0].find(w => wordmarkDrawnShare(w) < 0.6)!
+    expect(wordmarkGlobeWipe(mark, under(5), wordmarkDrawnShare(wipe))).toBeGreaterThan(0)
+    // A globe touching the letters still drawn takes them, however little is left.
+    const drawnBottom = mark.y + mark.height * wordmarkDrawnShare(wipe)
+    expect(wordmarkGlobeWipe(mark, [{ x: 790, y: drawnBottom + 25, radius: 30 }], wordmarkDrawnShare(wipe))).toBe(0)
+    // The falloff is the whole name's: the same clearance gives the same value at any drawn share.
+    const at = (drawn: number, clearance: number) => wordmarkGlobeWipe(mark, [{ x: 790, y: mark.y + mark.height * drawn + 30 + clearance, radius: 30 }], drawn)
+    for (const c of [5, 20, 40]) expect(at(0.3, c)).toBeCloseTo(at(1, c), 12)
+    // Nothing drawn, nothing to keep clear.
+    expect(wordmarkGlobeWipe(mark, under(50), wordmarkDrawnShare(0))).toBe(1)
+    // The drawn share has room for the ragged edge, seam and sparks: any height the plane dissolve can
+    // still cover at any wipe, with the grain pushing its edge down as far as it goes, is inside it.
+    for (let w = 0; w <= 1.0001; w += 0.05) {
+      const lowestDrawn = 0.5 - wordmarkDrawnShare(w)
+      for (let y = -0.5; y <= 0.5; y += 0.01) {
+        if (planeDissolveAtHeight(y - wordmarkDissolveFront(w), 1) > 0) expect(y, `wipe ${w.toFixed(2)}`).toBeGreaterThanOrEqual(lowestDrawn - 1e-9)
+      }
+    }
   })
 
   it('sweeps the original plane dissolve through the underline, letters, star and outer field', () => {

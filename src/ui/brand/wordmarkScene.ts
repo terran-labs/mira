@@ -240,11 +240,29 @@ export function followWordmarkAnchor(current: number, target: number, elapsed: n
 }
 
 /** The same sweep clears the whole mark as a globe approaches, independent of draw depth. */
-export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDisc[]): number {
+/**
+ * The share of the projected box, from its top, that the plane dissolve can still draw at plane wipe
+ * `planeWipe` (#747). The box spans local y -0.5 to 0.5; the shader draws nothing below the frontier
+ * plus HOLOGRAM_CLEAR, which leaves room under the frontier for its ragged edge, seam and sparks.
+ */
+export function wordmarkDrawnShare(planeWipe: number): number {
+  const lowest = Math.max(-0.5, wordmarkDissolveFront(Number.isFinite(planeWipe) ? planeWipe : 1) + MARK_PLANE_DISSOLVE_CLEAR)
+  return Math.max(0, Math.min(1, 0.5 - lowest))
+}
+
+/**
+ * 1 while every globe keeps clear of the name, easing to 0 as one reaches it. `drawn` is the share
+ * of the box still drawn from its top (wordmarkDrawnShare): a globe under letters the plane has
+ * already dissolved does not take the rest (#747). The falloff stays the full name's, so little
+ * left does not make the cut sharper.
+ */
+export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDisc[], drawn = 1): number {
+  if (!(drawn > 0)) return 1
+  const height = mark.height * Math.min(1, drawn)
   let clearance = Infinity
   for (const disc of discs) {
     const dx = Math.max(mark.x - disc.x, 0, disc.x - mark.x - mark.width)
-    const dy = Math.max(mark.y - disc.y, 0, disc.y - mark.y - mark.height)
+    const dy = Math.max(mark.y - disc.y, 0, disc.y - mark.y - height)
     clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
   }
   return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * 0.45))
