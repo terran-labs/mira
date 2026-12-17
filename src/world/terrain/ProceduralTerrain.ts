@@ -571,6 +571,8 @@ export class ProceduralTerrain implements Terrain {
       // Giant ferns on soft springs: a drag by their size, drivable jungle (#571, issue 710).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.grottos.interact(f.player.body, dt, otherBodies, this.wheelsOf)
+      // Mire succulents bend on the mushrooms' springs (#568, issue 710).
+      this.succulents.interact(f.player.body, dt, otherBodies, this.wheelsOf)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)
       // The soft reef's jointed springs (issue 710): every vehicle in one pass, as the land's.
@@ -1806,12 +1808,14 @@ export class ProceduralTerrain implements Terrain {
 
   hasFloraBody(bodyHandle: number): boolean {
     return this.grottos.hasFloraBody(bodyHandle) || this.trees.hasFloraBody(bodyHandle)
+      || (this.succulents?.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.benthic.floraSprings?.hasBody(bodyHandle) ?? false)
   }
 
   impulseFloraByBody(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean {
     if (this.grottos.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.trees.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.succulents?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     return this.benthic.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY) ?? false
   }
 
@@ -1823,17 +1827,20 @@ export class ProceduralTerrain implements Terrain {
   floraLocalOffset(bodyHandle: number, worldPoint: { x: number; y: number; z: number }, out: { x: number; y: number; z: number }): boolean {
     if (this.grottos.floraLocalOffset(bodyHandle, worldPoint, out)) return true
     if (this.trees.floraLocalOffset(bodyHandle, worldPoint, out)) return true
+    if (this.succulents?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     return this.benthic.floraSprings?.attachOffset(bodyHandle, worldPoint, out) ?? false
   }
 
   floraAnchorWorld(bodyHandle: number, localOffset: { x: number; y: number; z: number }, out: THREE.Vector3): boolean {
     if (this.grottos.floraAnchorWorld(bodyHandle, localOffset, out)) return true
     if (this.trees.floraAnchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.succulents?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     return this.benthic.floraSprings?.anchorWorld(bodyHandle, localOffset, out) ?? false
   }
 
   blastFlora(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
     const count = this.grottos.blastFlora(at, radius, strength) + this.trees.blastFlora(at, radius, strength)
+      + (this.succulents?.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.benthic.floraSprings?.blast(at, radius, strength) ?? 0)
     this.cover.pulse(at.x, at.z, Math.min(24, radius * 1.15), Math.min(1.5, 0.55 + strength * 0.04))
     // Forward to seabed only (NOT benthic too): both share one seaWake texture.
@@ -1847,6 +1854,7 @@ export class ProceduralTerrain implements Terrain {
   ): number {
     const count = this.grottos.gustFlora(origin, dir, range, coneCos, strength)
       + this.trees.gustFlora(origin, dir, range, coneCos, strength)
+      + (this.succulents?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.benthic.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
     const reach = Math.min(18, range * 0.45)
     this.cover.pulse(origin.x + dir.x * reach, origin.z + dir.z * reach, Math.min(18, range * 0.5), Math.min(1.4, 0.5 + strength * 0.035))
@@ -1863,6 +1871,7 @@ export class ProceduralTerrain implements Terrain {
     for (const pick of [
       this.grottos.pickFloraInCone(origin, dir, range, coneCos),
       this.trees.pickFloraInCone(origin, dir, range, coneCos),
+      this.succulents?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.benthic.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
     ]) if (pick && (!best || pick.score < best.score)) best = pick
     return best ? { handle: best.handle, x: best.x, y: best.y, z: best.z, local: best.local } : null

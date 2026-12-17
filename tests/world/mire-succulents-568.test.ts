@@ -10,7 +10,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
-import { initPhysics, RAPIER } from '../../src/core/physics'
+import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -25,7 +25,14 @@ import {
   buildSucculentGeometries,
   LOOK_MIRE,
   SucculentGroves,
+  succulentContact,
+  type SucculentInstance,
 } from '../../src/world/terrain/SucculentGroves'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { smallMushroom } from '../../src/world/terrain/mushroomContact'
+import { SpringFlora, mushroomShapes } from '../../src/world/terrain/springFlora'
+import { mushroomSpringUpgrade } from '../../shared/previewParams'
+import { makeBed } from '../vehicles/harness'
 import { Underwater } from '../../src/world/water/underwater'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
@@ -113,10 +120,10 @@ describe('Giant Mire succulent groves (#568)', () => {
     const layoutA = buildMixedSucculentLayout(data, sampler, liquidTop, wet)
     const layoutB = buildMixedSucculentLayout(data, sampler, liquidTop, wet)
     expect(layoutA).toEqual(layoutB)
-    expect(layoutA.paddles.length).toBeGreaterThanOrEqual(40)
-    expect(layoutA.rosettes.length).toBeGreaterThanOrEqual(35)
-    expect(layoutA.paddles.length + layoutA.rosettes.length).toBeLessThanOrEqual(120)
-    expect(layoutA.groveCenters.length).toBeGreaterThanOrEqual(6)
+    // Both kinds stay (the owner: "These weird lobe tree things are kind of cool").
+    expect(layoutA.paddles.length).toBeGreaterThan(0)
+    expect(layoutA.rosettes.length).toBeGreaterThan(0)
+    expect(layoutA.groveCenters.length).toBeGreaterThan(0)
 
     const pad0 = materializationPointOf(sampler)
     const slopeAt = (x: number, z: number) => {
@@ -125,6 +132,9 @@ describe('Giant Mire succulent groves (#568)', () => {
       return Math.hypot(gx, gz)
     }
     const grottos = buildGrottoLayout(data, (x, z) => sampler.heightAt(x, z), slopeAt, liquidTop, wet, 1, 0, 0.5)
+    // Slightly rarer than the mushrooms (#568, the owner on 16 December 2026).
+    const mushrooms = grottos.reduce((n, g) => n + g.plants.length, 0)
+    expect(layoutA.paddles.length + layoutA.rosettes.length).toBeLessThan(mushrooms)
     const half = data.size * 0.5
     const roadDistAt = (x: number, z: number) => {
       const ix = Math.max(0, Math.min(data.resolution - 1, Math.round((x + half) / data.cell)))
@@ -237,9 +247,11 @@ describe('Giant Mire succulent groves (#568)', () => {
     }
   })
 
-  it('wraps grove roots across the torus seam with synced matrixWorld, switches LOD, and streams Rapier trunk colliders cleanly', () => {
+  it('wraps grove roots across the torus seam with synced matrixWorld, switches LOD, and streams Rapier trunk colliders cleanly with spring physics off', () => {
     applyPlanet('swamp', 562949)
     snapSeaLevel()
+    const springsWere = params.get('world.scenerySpringPhysics')!.value
+    params.set('world.scenerySpringPhysics', 0)
     const data = sharedTerrain(562949, currentTerrainSettings())
     const sampler = new HeightSampler(data)
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
@@ -269,6 +281,140 @@ describe('Giant Mire succulent groves (#568)', () => {
     } finally {
       groves.dispose()
       expect(groves.colliderCount()).toBe(0)
+      world.free()
+      params.set('world.scenerySpringPhysics', springsWere)
+    }
+  })
+})
+
+/**
+ * The owner on 16 December 2026, of Mire's succulents: "The spring system when I try and run over
+ * the little ones is also retarded. And nothing happens when I run into the big ones. Both should
+ * spring much like the mushrooms do." Bugs these catch: a paddle that a truck stops dead against
+ * without it bending, a rosette that is a fixed stump under the wheels, and either one left bent
+ * after the truck has gone.
+ */
+describe('Mire succulents bend on rooted springs like mushrooms (#568, issue 710)', () => {
+  const paddleAt = (x: number, z: number, scale = 1.3): SucculentInstance => ({
+    x, y: 0, z, scale, yaw: 0.4, trunkRadius: 0.72 * scale, canopyRadius: 4.4 * scale,
+    minCanopyClearY: 3.8 * scale, groveId: 0, kind: 'paddles', colliderHalfH: 1.9 * scale,
+  })
+  const rosetteAt = (x: number, z: number, scale = 0.84): SucculentInstance => ({
+    x, y: 0, z, scale, yaw: 1.1, trunkRadius: 0.95 * scale, canopyRadius: 3.8 * scale,
+    minCanopyClearY: 2.1 * scale, groveId: 0, kind: 'rosettes', colliderHalfH: 0.75 * scale,
+  })
+
+  /**
+   * One Omega drive at a single succulent on flat ground: throttle `drive` for `driveSeconds`,
+   * then back off and let it stand. Returns the plant's peak bend, its bend when the truck left,
+   * and how the truck fared.
+   */
+  async function omegaMeets(plant: SucculentInstance, drive: number, driveSeconds: number) {
+    const bed = await makeBed()
+    const flora = new SpringFlora(bed.game.world, 1024)
+    const oldUpgrade = mushroomSpringUpgrade.value
+    mushroomSpringUpgrade.value = 1
+    const contact = succulentContact(plant)
+    let bend = 0, peak = 0, peakSpeed = 0, minZ = Infinity
+    const omega = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0))
+    // A local vehicle drives from the game's input, as a player's does.
+    omega.isLocal = true
+    const input = (bed.game.input as unknown as { state: { y: number; x: number; brakes: boolean } }).state
+    try {
+      flora.register({
+        x: plant.x, y: plant.y, z: plant.z, yaw: plant.yaw, radius: contact.height + contact.cap, mushroom: contact,
+        wake: contact.height + contact.cap + 16, visible: () => true,
+        shapes: () => mushroomShapes(contact.height, contact.stem, contact.cap),
+        draw(q) { bend = 2 * Math.acos(Math.min(1, Math.max(-1, q.w))); peak = Math.max(peak, bend) },
+      })
+      const step = () => {
+        flora.step(omega.body, FIXED_DT)
+        const v = omega.body.linvel()
+        peakSpeed = Math.max(peakSpeed, Math.hypot(v.x, v.z))
+        minZ = Math.min(minZ, omega.body.translation().z)
+      }
+      bed.run(0.5, step)
+      Object.assign(input, { y: drive, x: 0, brakes: false })
+      bed.run(driveSeconds, step)
+      const pressed = bend
+      // Release: reverse away, then stand.
+      Object.assign(input, { y: -0.6 })
+      bed.run(1.2, step)
+      Object.assign(input, { y: 0, brakes: true })
+      bed.run(3.5, step)
+      const t = omega.body.translation(), r = omega.body.rotation()
+      const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
+      return { peak, pressed, end: bend, peakSpeed, minZ, upY, finite: [t.x, t.y, t.z].every(Number.isFinite) }
+    } finally {
+      mushroomSpringUpgrade.value = oldUpgrade
+      flora.dispose()
+    }
+  }
+
+  it('sizes each succulent as the mushroom of its height: paddles firm with an open drive-under canopy, rosettes young and soft', () => {
+    for (const scale of [1.05, 1.3, 1.52]) {
+      const c = succulentContact(paddleAt(0, 0, scale))
+      expect(smallMushroom(c)).toBe(false)
+      expect(c.neckHeight).toBeGreaterThan(3.98)
+      expect(c.height).toBeGreaterThan(c.neckHeight)
+    }
+    for (const scale of [0.56, 0.7, 0.84]) expect(smallMushroom(succulentContact(rosetteAt(0, 0, scale)))).toBe(true)
+  })
+
+  it('a paddle hit head on bends at its root and springs back upright once the truck backs off', async () => {
+    const r = await omegaMeets(paddleAt(0, -16), 1, 2.6)
+    console.log('paddle direct', r)
+    expect(r.finite).toBe(true)
+    // Rooted and solid: the truck never drives through the trunk.
+    expect(r.minZ).toBeGreaterThan(-16)
+    expect(r.peak).toBeGreaterThan(0.05)
+    expect(r.end).toBeLessThan(0.02)
+  })
+
+  it('a paddle grazed at its trunk edge still answers the contact and returns', async () => {
+    const r = await omegaMeets(paddleAt(1.6, -16), 1, 2.6)
+    console.log('paddle glancing', r)
+    expect(r.finite).toBe(true)
+    expect(r.peak).toBeGreaterThan(0.01)
+    expect(r.end).toBeLessThan(0.02)
+  })
+
+  // As an elder mushroom's firm stem, a paddle takes a moving push: a truck that stalls against
+  // it stops pressing it over. What must hold is the bend on contact and the return on release.
+  it('a paddle pushed slowly bends on contact, holds the truck, and returns on release', async () => {
+    const r = await omegaMeets(paddleAt(0, -7), 0.2, 6)
+    console.log('paddle pressure', r)
+    expect(r.finite).toBe(true)
+    expect(r.upY).toBeGreaterThan(0.9)
+    expect(r.peak).toBeGreaterThan(0.02)
+    expect(r.end).toBeLessThan(0.02)
+  })
+
+  it('a rosette driven over bends under the truck instead of stopping it, and stands back up', async () => {
+    const r = await omegaMeets(rosetteAt(0, -14), 1, 3.5)
+    console.log('rosette over', r)
+    expect(r.finite).toBe(true)
+    expect(r.upY).toBeGreaterThan(0.7)
+    expect(r.minZ).toBeLessThan(-16)
+    expect(r.peak).toBeGreaterThan(0.1)
+    expect(r.end).toBeLessThan(0.02)
+  })
+
+  it('plants springs, not static trunks, in a real Mire grove while spring physics is on', () => {
+    applyPlanet('swamp', 562949)
+    snapSeaLevel()
+    const data = sharedTerrain(562949, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const groves = new SucculentGroves(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), () => 0, (x, z) => sampler.heightAt(x, z) <= 0)
+    try {
+      expect(groves.layout().length).toBeGreaterThan(0)
+      expect(groves.floraSprings).toBeDefined()
+      const c0 = groves.centers()[0]
+      groves.syncColliders(c0.x, c0.z)
+      expect(groves.colliderCount()).toBe(0)
+    } finally {
+      groves.dispose()
       world.free()
     }
   })
