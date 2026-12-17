@@ -272,15 +272,16 @@ export const buggyAirGyroPitch = defineParam({
 })
 /**
  * Air attitude arming (#712), shared by every wheeled vehicle with throttle attitude control.
- * Throttle, reverse or brake already held at takeoff gives no air pitch; the driver arms an input
- * by releasing it in the air and pressing it again. `airArmFlight` is how long every wheel must
- * be off the ground before a release counts (longer than a bump hop), and `airArmLanding` how
- * long a wheel must stay down before the flight is over and every input disarms (so a single
- * scrape in the middle of a jump does not end it).
+ * Throttle, reverse or brake held unchanged since takeoff gives no air pitch; changing it with the
+ * wheels off the ground arms it and the gyro acts on that step, with no confirm wait (the owner,
+ * 17 December 2026). `airArmChange` is how far the throttle must move from its takeoff value to
+ * count as a change, at least (at its largest, 1, a press from neutral to full still counts; a key or a full press moves it 1 or 2; a held analog stick's drift stays
+ * under it), and `airArmLanding` how long a wheel must stay down before the flight is over and
+ * every input disarms (so a single scrape in the middle of a jump does not end it).
  */
-export const vehicleAirArmFlight = defineParam({
-  id: 'vehicle.airArmFlight', label: 'Air control: flight confirm (s)', group: 'Vehicle', scope: 'world',
-  default: 0.25, min: 0.1, max: 1, step: 0.01,
+export const vehicleAirArmChange = defineParam({
+  id: 'vehicle.airArmChange', label: 'Air control: throttle change to arm', group: 'Vehicle', scope: 'world',
+  default: 0.2, min: 0.02, max: 1, step: 0.01,
 })
 export const vehicleAirArmLanding = defineParam({
   id: 'vehicle.airArmLanding', label: 'Air control: landing hold (s)', group: 'Vehicle', scope: 'world',

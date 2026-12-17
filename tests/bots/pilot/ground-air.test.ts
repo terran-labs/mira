@@ -79,8 +79,14 @@ it.each([false, true])('keeps countering pitch through rebound after a hard cont
     if (slidingBack) expect(v.input.y).toBeGreaterThan(0)
     else expect(v.input.y).toBe(0)
     v.wheelsGrounded = 0
-    // The pilot obeys the arming rule (#712): until the vehicle has seen the pedal released in
-    // this flight it lets go, and once armed it counters the pitch.
+    // The pilot obeys the arming rule (#712). A counter that differs from the pedal the vehicle
+    // took off with is itself the change that arms it, so it goes straight through.
+    pilot.drive(goal, v.input, FIXED_DT)
+    expect(v.input.y).toBeLessThan(0)
+    // One that matches the takeoff pedal lets go for a step (the release arms), then counters.
+    const arm = v.airAttitude!
+    arm.heldThrottle = v.input.y
+    arm.heldKnown = true
     pilot.drive(goal, v.input, FIXED_DT)
     expect(v.input.y).toBe(0)
     armAirControl(v)

@@ -1247,8 +1247,8 @@ export class Cyber extends Vehicle {
       }
     }
     const gyroAirborne = grounded === 0 && !this.creep && !this.inLiquid && !roofGrounded && !thrusterControlled && this.shoulderEase === 0 && this.rollState.charge === 0
-    // Arming (#712): input held from takeoff reads as coasting; only a release and press again in
-    // this flight reaches the gyro.
+    // Arming (#712): input held unchanged from takeoff reads as coasting; an input changed with the
+    // wheels off the ground reaches the gyro on that step.
     const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     // The pedal itself decides held or released; the smoothed throttle lingers after a release.
     ARM_IN.throttle = rawThrottle
@@ -1258,12 +1258,14 @@ export class Cyber extends Vehicle {
     const armedThrottle = armed.throttle !== 0 ? heldThrottle : 0
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
-    if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
+    // An armed command acts inside the airtime grace too (#712); the grace still keeps coasting roll quiet.
+    if (gyroAirborne && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       GYRO_IN.throttle = armedThrottle
       GYRO_IN.brakes = armed.brakes
       GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
       GYRO_IN.wheelSpin = build.isTracks ? 0 : this.motorSpeed / Math.max(0.25, radius)
       GYRO_IN.airTime = this.airGyro.airTime
+      GYRO_IN.armed = gyroCommand
       GYRO_IN.spool = this.airGyro.spool
       GYRO_IN.steer = this.steerInput
       GYRO_IN.rightY = r10

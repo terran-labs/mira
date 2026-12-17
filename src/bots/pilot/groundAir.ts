@@ -1,4 +1,4 @@
-import { botFlipBoldness, buggyAirGyroPitch, buggyAirGyroRoll, vehicleAirArmFlight } from '../../../shared/params'
+import { botFlipBoldness, buggyAirGyroPitch, buggyAirGyroRoll, vehicleAirArmChange } from '../../../shared/params'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { airThrottleArmed } from '../../vehicles/chassis/BrushDrivetrain'
@@ -90,12 +90,14 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
     stunt = 0
   }
 
-  // A bot obeys the driver's arming rule (#712): a pedal held from takeoff, or not yet released in
-  // this flight, does nothing to the attitude, so the pilot lets go until the vehicle has seen the
-  // release and then presses, the same release and retap a player makes.
+  // A bot obeys the driver's arming rule (#712): a pedal held unchanged from takeoff does nothing to
+  // the attitude. A command that differs from it is itself the change the vehicle arms on, so it
+  // goes straight through; one that matches it lets go for a step first (that release arms) and
+  // then presses, the same release and retap a player makes.
   function pedal(y: number) {
     const arm = vehicle.airAttitude
-    return arm && !airThrottleArmed(arm, y) ? 0 : y
+    if (!arm || airThrottleArmed(arm, y)) return y
+    return Math.abs(y - arm.heldThrottle) >= vehicleAirArmChange.value ? y : 0
   }
 
   return {
@@ -214,8 +216,8 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
           if ((draw & 3) < 2) {
             const dir = (draw & 1) === 0 ? 1 : -1
             const finish = grade + dir * TURN
-            // The pedals only act once the flight is confirmed and the pilot has released and pressed (#712).
-            const armWait = Math.max(0, vehicleAirArmFlight.value - age) + 0.05
+            // A pedal held from takeoff acts after the pilot's one-step release and press (#712).
+            const armWait = 0.05
             if (timeLeft > armWait + rotationTime((finish - pitch) * dir, rate * dir, drive, stopAuthority(dir)) + LANDING_RESERVE * spend + impactReserve(dir)) {
               stunt = dir
               target = finish
