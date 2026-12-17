@@ -242,11 +242,13 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   text-shadow:none;font-variant-numeric:tabular-nums
 }
 .sb-design-pills { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px }
-.sb-design-pills button,.sb-vehicle-grid button {
+.sb-design-pills button,.sb-vehicle-grid button,.sb-config-row button {
   text-align:left;cursor:pointer;padding:6px 8px;font-size:.74rem;line-height:1.2
 }
 .sb-vehicle-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px }
-.sb-design-pills button[aria-pressed=true],.sb-vehicle-grid button[aria-pressed=true],.dayparts button[aria-pressed=true] {
+.sb-config-row { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:6px }
+.sb-config-row[hidden] { display:none }
+.sb-design-pills button[aria-pressed=true],.sb-vehicle-grid button[aria-pressed=true],.sb-config-row button[aria-pressed=true],.dayparts button[aria-pressed=true] {
   background:#f1dfbd;color:#241f19;border-color:#f1dfbd;font-weight:600
 }
 .sb-world-cta {

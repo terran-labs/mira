@@ -37,10 +37,10 @@ export function buildArrivalCourtPlan(
       { angle: -Math.PI * 0.5, halfArc: 0.44 }, // North ramp down to world
     ],
   })
-  const domeR = 7.2
+  const domeR = 7.0
   primitives.push({
     kind: 'dome',
-    x: eastX + 3.6, y: eastDeckY + 0.08, z: eastZ - 1.2,
+    x: eastX + 4.2, y: eastDeckY + 0.08, z: eastZ - 1.2,
     radius: domeR, subdivisions: 2, haloRing: true,
     biosphere: {
       seed: (seed ^ 0x5671) >>> 0,
@@ -74,11 +74,11 @@ export function buildArrivalCourtPlan(
     },
   })
 
-  // Leave the east ground exit open beneath the bridge.
+  // Leave the east ground exit open beneath the bridge (flush rim junction, zero coplanar deck Z-fighting).
   primitives.push({
     kind: 'skybridge',
-    from: [eastX, eastDeckY, seZ - seR + 1.4],
-    to: [eastX, eastDeckY, eastZ + eastR - 1.4],
+    from: [eastX, eastDeckY + 0.015, seZ - seR + 0.35],
+    to: [eastX, eastDeckY + 0.015, eastZ + eastR - 0.35],
     halfWidth: bridgeHalfWidth,
     thickness: bridgeThickness,
     pylons: 0,
@@ -109,8 +109,10 @@ export function buildArrivalCourtPlan(
     kind: 'arch', x: westX, y: deckY, z: westZ,
     yaw: -Math.PI * 0.25, halfSpan: 8.6, height: 11.5, thickness: 1.45, sweep: 4.0, glowSpine: true,
   })
+  // The spire stands just outside the west deck's rim on the same bearing; inside it, it rose
+  // through the deck's driving surface (#542).
   primitives.push({
-    kind: 'spire', x: westX - 8.5, y: 0, z: westZ - 6.5,
+    kind: 'spire', x: westX - 12.7, y: 0, z: westZ - 9.7,
     baseRadius: 1.9, height: 26, fins: 3, haloRings: 4,
   })
 

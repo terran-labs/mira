@@ -210,6 +210,13 @@ export interface PlinthSkirtSpec {
   readonly yaw?: number
 }
 
+/** Circular XZ exclusion zone where guard railings & raised curbs open cleanly for a ramp or skybridge junction. */
+export interface RailGap {
+  readonly x: number
+  readonly z: number
+  readonly radius: number
+}
+
 /** Elevated or ground-level polygonal/circular drivable deck with glowing trim, optional columns, and guard rails. */
 export interface DeckSpec {
   readonly kind: 'deck'
@@ -229,6 +236,8 @@ export interface DeckSpec {
   readonly railHeight?: number
   /** Angles (radians) along the deck perimeter left open where ramps/skybridges connect. */
   readonly railOpenings?: readonly { readonly angle: number; readonly halfArc: number }[]
+  /** XZ circular zones where outer guardrails open cleanly for connecting ramps/skybridges. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Drivable ribbon ramp (straight, curved arc, or full multi-turn spiral) with automatic slope enforcement. */
@@ -246,6 +255,8 @@ export interface RampSpec {
   readonly railHeight?: number
   /** Keep the final lip open (e.g. jump kickers) instead of closing off with rails. */
   readonly openTip?: boolean
+  /** XZ circular zones where side guardrails/curbs open cleanly for side decks or junctions. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Elevated drivable overpass bridge or circular loop with guaranteed clearance underneath. */
@@ -260,6 +271,8 @@ export interface OverpassSpec {
   readonly glowRails?: boolean
   readonly guardRails?: boolean
   readonly railHeight?: number
+  /** XZ circular zones where overpass guardrails/curbs open cleanly for ramps and skybridges. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Elevated railed skybridge connecting a main hub structure to a satellite dome, pad, or deck. */
@@ -274,6 +287,8 @@ export interface SkybridgeSpec {
   readonly guardRails?: boolean
   readonly railHeight?: number
   readonly glowRails?: boolean
+  /** XZ circular zones where the bridge's rails open for a route that joins it (routeJoins.ts). */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Enclosed drive-through hangar/atrium room with open arched portals and optional skylight oculus. */
@@ -294,6 +309,8 @@ export interface RoomSpec {
   readonly skylight?: boolean
   readonly ribCount?: number
   readonly interiorBalconies?: boolean
+  /** XZ circular zones where rooftop side guardrails open cleanly for ramps and flanking skybridges. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Living greenhouse ecosystem housed inside a sealed Buckminster Fuller geodesic showcase dome. */
@@ -366,6 +383,8 @@ export interface OnionDomeSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Optional rotation around +Y (radians) so drive-through portals align with rotated bases. */
+  readonly yaw?: number
   /** Base drum radius (m); the bulbous belly swells cleanly beyond this before sweeping to a pointed apex. */
   readonly radius: number
   /** Height of the bulbous onion dome above its drum (m). */
@@ -667,4 +686,142 @@ export function buildStraightRampPoints(opts: {
     pts.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * yBlend, z0 + (z1 - z0) * t])
   }
   return pts
+}
+
+function pointToSegmentDist2D(
+  px: number, pz: number,
+  ax: number, az: number,
+  bx: number, bz: number,
+): number {
+  const dx = bx - ax, dz = bz - az
+  const l2 = dx * dx + dz * dz
+  if (l2 < 1e-6) return Math.hypot(px - ax, pz - az)
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2))
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t))
+}
+
+/** True when `(x, z)` sits at least `clearance` metres clear of every ramp, overpass, and skybridge roadway. */
+/**
+ * Clearance (m) a ground-level companion terrace keeps from every route and approach, beyond its
+ * own radius: its graded skirt (3 m flat, then up to MAX_CUT_FILL / SIDE_GRADE of taper in
+ * siteGrading.ts) must not reach an approach lane. A Spiral Skydeck terrace's skirt dug a 3 m
+ * hollow across the end of a lane on Alpine 3 (#542).
+ */
+export const TERRACE_SKIRT = 3 + 10 / 0.7 + 3
+
+/** Open ground (m) kept clear beyond each ground-entry ramp's toe for its approach. */
+export const RAMP_APPROACH = 30
+
+export function isClearOfDrivables(
+  x: number,
+  z: number,
+  clearance: number,
+  primitives: readonly ArchPrimitive[],
+  /** Height of the structure's base: an elevated deck only occupies the ground below it. */
+  baseY = 0,
+): boolean {
+  for (let i = 0; i < primitives.length; i++) {
+    const p = primitives[i]
+    if (p.kind === 'ramp' || p.kind === 'overpass') {
+      const pts = p.points
+      const count = p.kind === 'overpass' && p.closed ? pts.length : pts.length - 1
+      const minD = p.halfWidth + clearance
+      for (let k = 0; k < count; k++) {
+        const a = pts[k], b = pts[(k + 1) % pts.length]
+        if (pointToSegmentDist2D(x, z, a[0], a[2], b[0], b[2]) < minD) return false
+      }
+      // A ground-entry ramp is reached across open ground: its approach lane, straight out from
+      // the toe, is a route too (#542; a companion terrace stood on one on the Moon).
+      if (p.kind === 'ramp' && !p.openTip && pts.length >= 2 && pts[0][1] <= 1.5) {
+        const a = pts[0], b = pts[1], l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
+        const ex = a[0] + (a[0] - b[0]) / l * RAMP_APPROACH, ez = a[2] + (a[2] - b[2]) / l * RAMP_APPROACH
+        if (pointToSegmentDist2D(x, z, a[0], a[2], ex, ez) < minD) return false
+      }
+    } else if (p.kind === 'skybridge') {
+      const minD = p.halfWidth + clearance
+      if (pointToSegmentDist2D(x, z, p.from[0], p.from[2], p.to[0], p.to[2]) < minD) return false
+    } else if (p.kind === 'deck' && p.y > baseY + 1.5) {
+      // An elevated deck stands on columns and carries its own routes; nothing is built beneath it.
+      const d = Math.hypot(x - p.x, z - p.z)
+      if (d < p.radius + clearance && d > (p.innerRadius ?? 0) - clearance) return false
+    }
+  }
+  return true
+}
+
+/**
+ * True when an arc of bearings from `from` to `to` keeps at least `margin` rad from every bearing in
+ * `avoid`. Ramps that sweep round a deck use it to climb away from the bridges and jumps that leave
+ * the same deck, instead of passing beneath them with no headroom (#542).
+ */
+export function arcAvoids(from: number, to: number, avoid: readonly number[], margin: number): boolean {
+  const steps = Math.max(4, Math.ceil(Math.abs(to - from) / 0.05))
+  for (let k = 0; k <= steps; k++) {
+    const a = from + (to - from) * (k / steps)
+    for (const b of avoid) if (Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < margin) return false
+  }
+  return true
+}
+
+type RampLike = { readonly points: readonly (readonly [number, number, number])[]; readonly halfWidth: number }
+
+/** A ground-entry ramp's approach lane: open ground straight out from its toe, at y 0. */
+function approachOf(r: RampLike): (readonly [number, number, number])[] {
+  const a = r.points[0], b = r.points[1]
+  if (!b || a[1] > 1.5) return []
+  const l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
+  const out: [number, number, number][] = []
+  for (let u = 2; u <= RAMP_APPROACH; u += 2) out.push([a[0] + (a[0] - b[0]) / l * u, 0, a[2] + (a[2] - b[2]) / l * u])
+  return out
+}
+
+/**
+ * True when a ramp and any of the others come within a lane of each other below 4 m (where one
+ * would stand across the other), counting each ground ramp's approach lane as part of it (#542).
+ */
+export function rampsConflict(ramp: RampLike, others: readonly RampLike[]): boolean {
+  const mine = [...ramp.points, ...approachOf(ramp)]
+  for (const o of others) {
+    const theirs = [...o.points, ...approachOf(o)]
+    for (const p of mine) {
+      if (p[1] > 4) continue
+      for (const q of theirs) {
+        if (q[1] > 4) continue
+        if (Math.hypot(p[0] - q[0], p[2] - q[2]) < ramp.halfWidth + o.halfWidth + 1) return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * The nearest clear spot for a ground structure of the given clearance, searching round a circle
+ * about (cx, cz) from the intended bearing a0, then one ring further out. Returns null when none
+ * is clear. Used for companion domes, so a route in the way moves them instead of removing them (#542).
+ */
+export function findClearSpot(
+  cx: number, cz: number, a0: number, dist: number, clearance: number, primitives: readonly ArchPrimitive[], baseY = 0,
+): { x: number; z: number } | null {
+  for (const d of [dist, dist + 6, dist + 12]) {
+    for (let k = 0; k <= 26; k++) {
+      for (const sign of k === 0 ? [1] : [1, -1]) {
+        const a = a0 + sign * k * 0.12
+        const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d
+        if (isClearOfDrivables(x, z, clearance, primitives, baseY)) return { x, z }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Where to put a structure meant for (x, z) about the base centre: there when clear of every
+ * route, otherwise the nearest clear spot on the same bearing, or null when there is none. A
+ * spire or tower in a lane moves rather than disappears (#542).
+ */
+export function placeClear(
+  x: number, z: number, clearance: number, primitives: readonly ArchPrimitive[], baseY = 0,
+): { x: number; z: number } | null {
+  if (isClearOfDrivables(x, z, clearance, primitives, baseY)) return { x, z }
+  return findClearSpot(0, 0, Math.atan2(z, x), Math.hypot(x, z), clearance, primitives, baseY)
 }

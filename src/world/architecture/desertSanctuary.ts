@@ -24,9 +24,10 @@ import {
   type DesertSanctuaryId,
   type SpaceBasePlan,
   archRng,
-  buildArcRampPoints,
   buildLandingArcRampPoints,
   buildStraightRampPoints,
+  findClearSpot,
+  isClearOfDrivables,
   range,
   rangeInt,
 } from './grammar'
@@ -127,10 +128,11 @@ function buildCelestialOnionCitadel(seed: number, palette: ArchPalette): SpaceBa
     radius: plazaR, sides: 16, thickness: 0.8, yaw: baseYaw, glowRim: true,
   })
 
-  // Grand central ribbed turquoise-and-gold bulbous onion dome with 4-way Leviathan drive-through portals
+  // Grand central ribbed turquoise-and-gold bulbous onion dome with 4-way Leviathan drive-through portals aligned to baseYaw
   primitives.push({
     kind: 'onion-dome',
     x: 0, y: 0.4, z: 0,
+    yaw: -baseYaw,
     radius: domeR,
     domeHeight: domeH,
     drumHeight: drumH,
@@ -222,14 +224,17 @@ function buildCelestialOnionCitadel(seed: number, palette: ArchPalette): SpaceBa
   const rampEndA = rampStartA + chirality * Math.PI * 0.68
   const deckA = rampEndA + chirality * 0.26
   const deckDist = plazaR + 9.5
-  const citadelRampPts = buildArcRampPoints({
+  const tx = Math.cos(deckA) * deckDist
+  const tz = Math.sin(deckA) * deckDist
+  const citadelRampPts = buildLandingArcRampPoints({
     cx: 0, cz: 0,
-    rStart: plazaR + 14.0,
-    rEnd: deckDist,
+    rStart: plazaR + 15.0,
+    rClear: deckDist + 2.5,
+    rLand: deckDist,
     yStart: 0.2,
-    yEnd: upperY,
+    yEnd: upperY + 0.02,
     aStart: rampStartA,
-    aEnd: rampEndA,
+    aEnd: deckA - chirality * 0.21,
     steps: 18,
   })
   primitives.push({
@@ -241,48 +246,48 @@ function buildCelestialOnionCitadel(seed: number, palette: ArchPalette): SpaceBa
     supportEvery: 4,
     glowRails: true,
     guardRails: true,
+    railGaps: [{ x: tx, z: tz, radius: 12.2 }],
   })
-  const tx = Math.cos(deckA) * deckDist
-  const tz = Math.sin(deckA) * deckDist
   const rampTip = citadelRampPts[citadelRampPts.length - 1]
   const citadelEntryAngle = Math.atan2(rampTip[2] - tz, rampTip[0] - tx)
   primitives.push({
     kind: 'deck',
     x: tx, y: upperY, z: tz,
-    radius: 11.5, sides: 12, thickness: 1.1, columns: 5, glowRim: true,
+    radius: 12.0, sides: 12, thickness: 1.1, columns: 5, glowRim: true,
     guardRails: true,
     railOpenings: [
       { angle: citadelEntryAngle, halfArc: 0.62 },
       { angle: deckA, halfArc: 0.48 },
     ],
   })
-  // Companion pearlescent ribbed onion cupola crowning the elevated lookout balcony
+  // Companion pearlescent ribbed onion cupola crowning the elevated lookout balcony (4-way portals aligned with deckA!)
   primitives.push({
     kind: 'onion-dome',
     x: tx, y: upperY + 0.1, z: tz,
+    yaw: -deckA,
     radius: 5.2,
     domeHeight: 7.4,
-    drumHeight: 4.6,
+    drumHeight: 4.8,
     ribs: 12,
     swell: 1.20,
     finialHeight: 4.0,
     domeRole: 'shell',
     ribRole: 'accent',
     portalHalfWidth: 4.3,
-    portalHeight: 4.2,
-    portalAxes: 2,
+    portalHeight: 4.4,
+    portalAxes: 4,
     glowClerestory: true,
   })
-  // Playful desert sky-jump launch wing off the elevated terrace
+  // Playful desert sky-jump launch wing starting cleanly at the outer terrace rim (zero mid-deck overlap!)
   primitives.push({
     kind: 'ramp',
     points: buildStraightRampPoints({
-      x0: tx + Math.cos(deckA) * 7.5,
-      y0: upperY,
-      z0: tz + Math.sin(deckA) * 7.5,
-      x1: tx + Math.cos(deckA) * 22.0,
-      y1: upperY + 3.2,
-      z1: tz + Math.sin(deckA) * 22.0,
+      x0: tx + Math.cos(deckA) * 11.2,
+      y0: upperY + 0.02,
+      z0: tz + Math.sin(deckA) * 11.2,
+      x1: tx + Math.cos(deckA) * 26.0,
+      y1: upperY + 3.4,
+      z1: tz + Math.sin(deckA) * 26.0,
       steps: 6,
     }),
     halfWidth: 4.6,
@@ -392,10 +397,11 @@ function buildOasisColonnadeBridge(seed: number, palette: ArchPalette): SpaceBas
     ],
   })
 
-  // West Grand Pearlescent Alabaster & Gold Onion Dome (drive-through upper sanctuary!)
+  // West Grand Pearlescent Alabaster & Gold Onion Dome (drive-through portals aligned with skybridge yaw!)
   primitives.push({
     kind: 'onion-dome',
     x: lx, y: bridgeY + 0.1, z: lz,
+    yaw,
     radius: domeLeftR,
     domeHeight: domeLeftR * 1.48,
     drumHeight: 6.4,
@@ -409,10 +415,11 @@ function buildOasisColonnadeBridge(seed: number, palette: ArchPalette): SpaceBas
     portalAxes: 4,
     glowClerestory: true,
   })
-  // East Grand Deep Lapis / Turquoise & Gold Onion Dome (drive-through upper sanctuary!)
+  // East Grand Deep Lapis / Turquoise & Gold Onion Dome (drive-through portals aligned with skybridge yaw!)
   primitives.push({
     kind: 'onion-dome',
     x: rx, y: bridgeY + 0.1, z: rz,
+    yaw,
     radius: domeRightR,
     domeHeight: domeRightR * 1.52,
     drumHeight: 6.0,
@@ -427,9 +434,9 @@ function buildOasisColonnadeBridge(seed: number, palette: ArchPalette): SpaceBas
     glowClerestory: true,
   })
 
-  // Soaring elevated drivable colonnade skybridge connecting the twin onion domes over the oasis
-  const bridgeFrom = toW(-spanHalf + deckLeftR - 2.0, bridgeY, 0)
-  const bridgeTo = toW(spanHalf - deckRightR + 2.0, bridgeY, 0)
+  // Soaring elevated drivable colonnade skybridge connecting the twin onion domes over the oasis (flush rim junction)
+  const bridgeFrom = toW(-spanHalf + deckLeftR - 0.35, bridgeY + 0.015, 0)
+  const bridgeTo = toW(spanHalf - deckRightR + 0.35, bridgeY + 0.015, 0)
   primitives.push({
     kind: 'skybridge',
     from: bridgeFrom,
@@ -491,15 +498,26 @@ function buildOasisColonnadeBridge(seed: number, palette: ArchPalette): SpaceBas
     })
   }
 
-  // Four soaring fluted minaret sky-spires flanking the twin dome sanctuaries
+  // Four soaring fluted minaret sky-spires flanking the twin dome sanctuaries (strictly clear of curved ramps!)
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const [mx, , mz] = toW(sx * (spanHalf + 11.5), 0.3, sz * 15.5)
+      const baseR = range(next, 1.9, 2.3)
+      const h = range(next, 40, 48)
+      let [mx, , mz] = toW(sx * (spanHalf + 11.5), 0.3, sz * 15.5)
+      if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 3.5, primitives)) {
+        ;[mx, , mz] = toW(sx * (spanHalf + 24.0), 0.3, sz * 26.0)
+      }
+      if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 2.5, primitives)) {
+        // Still in a route: search round for the nearest clear spot rather than dropping it (#542).
+        const spot = findClearSpot(0, 0, Math.atan2(mz, mx), Math.hypot(mx, mz), baseR * 1.5 + 2.5, primitives)
+        if (!spot) continue
+        mx = spot.x; mz = spot.z
+      }
       primitives.push({
         kind: 'minaret',
         x: mx, y: 0.3, z: mz,
-        baseRadius: range(next, 1.9, 2.3),
-        height: range(next, 40, 48),
+        baseRadius: baseR,
+        height: h,
         flutes: 12,
         balconies: 2,
         haloRings: 2,
@@ -575,10 +593,11 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     glowCenter: true,
   })
 
-  // Central gilded burnished-gold & turquoise ribbed onion dome drive-through pavilion
+  // Central gilded burnished-gold & turquoise ribbed onion dome drive-through pavilion (portals aligned to baseYaw)
   primitives.push({
     kind: 'onion-dome',
     x: 0, y: 0.35, z: 0,
+    yaw: -baseYaw,
     radius: domeR,
     domeHeight: domeH,
     drumHeight: drumH,
@@ -606,7 +625,7 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     railOpenings: [
       { angle: bioA0, halfArc: 0.30 },
       { angle: bioA1, halfArc: 0.30 },
-      { angle: rampEndA - chirality * 0.06, halfArc: 0.38 },
+      { angle: rampEndA + chirality * 0.06, halfArc: 0.38 },
     ],
   })
 
@@ -634,14 +653,14 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
   for (let bIdx = 0; bIdx < 2; bIdx++) {
     const ba = bIdx === 0 ? bioA0 : bioA1
     const bioR = bIdx === 0 ? range(next, 9.0, 10.4) : range(next, 7.6, 8.8)
-    const bioDeckR = bioR + 4.4
+    const bioDeckR = bioR + 5.4
     const bioDist = upperOuterR + bioDeckR + 13.0
     const bx = Math.cos(ba) * bioDist
     const bz = Math.sin(ba) * bioDist
     maxExtent = Math.max(maxExtent, bioDist + bioDeckR + 3)
 
-    const bridgeFrom: [number, number, number] = [Math.cos(ba) * (upperOuterR - 1.5), upperY, Math.sin(ba) * (upperOuterR - 1.5)]
-    const bridgeTo: [number, number, number] = [Math.cos(ba) * (bioDist - bioDeckR + 1.5), upperY, Math.sin(ba) * (bioDist - bioDeckR + 1.5)]
+    const bridgeFrom: [number, number, number] = [Math.cos(ba) * (upperOuterR - 0.35), upperY + 0.015, Math.sin(ba) * (upperOuterR - 0.35)]
+    const bridgeTo: [number, number, number] = [Math.cos(ba) * (bioDist - bioDeckR + 0.35), upperY + 0.015, Math.sin(ba) * (bioDist - bioDeckR + 0.35)]
     primitives.push({
       kind: 'skybridge',
       from: bridgeFrom,
@@ -684,7 +703,10 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
   }
 
   // Sweeping spiraling sandstone-and-gold ramp climbing outside the star-ring before landing flush at upperY (#552)
-  const rampStartA = rampEndA - chirality * Math.PI * 0.72
+  // The climb sweeps round the back of the ring, away from both biosphere skybridges: sweeping
+  // towards baseYaw it passed beneath one with under 3 m of headroom and stopped every vehicle
+  // (#542). From 0.82 pi to 1.37 pi it stays 0.4 rad clear of the far bridge and its deck.
+  const rampStartA = rampEndA + chirality * Math.PI * 0.55
   primitives.push({
     kind: 'ramp',
     points: buildLandingArcRampPoints({
@@ -706,20 +728,36 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     guardRails: true,
   })
 
-  // Four delicate geometric star-filigree minarets framing the diagonal corners
+  // Four delicate geometric star-filigree minarets framing the diagonal corners (pushed clear of the spiraling ramp!)
   for (let i = 0; i < 4; i++) {
     const a = baseYaw + Math.PI * 0.25 + (i * Math.PI) * 0.5
-    const mr = upperOuterR + 3.2
+    const baseR = range(next, 1.85, 2.25)
+    const h = range(next, 38, 48)
+    const rings = rangeInt(next, 2, 3)
+    let mr = upperOuterR + 3.2
+    let mx = Math.cos(a) * mr
+    let mz = Math.sin(a) * mr
+    if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 3.5, primitives)) {
+      mr = upperOuterR + 19.5
+      mx = Math.cos(a) * mr
+      mz = Math.sin(a) * mr
+    }
+    if (!isClearOfDrivables(mx, mz, baseR * 1.5 + 2.5, primitives)) {
+      // Still in a route: search round for the nearest clear spot rather than dropping it (#542).
+      const spot = findClearSpot(0, 0, a, mr, baseR * 1.5 + 2.5, primitives)
+      if (!spot) continue
+      mx = spot.x; mz = spot.z
+    }
     primitives.push({
       kind: 'minaret',
-      x: Math.cos(a) * mr,
+      x: mx,
       y: 0.35,
-      z: Math.sin(a) * mr,
-      baseRadius: range(next, 1.85, 2.25),
-      height: range(next, 38, 48),
+      z: mz,
+      baseRadius: baseR,
+      height: h,
       flutes: 12,
       balconies: 2,
-      haloRings: rangeInt(next, 2, 3),
+      haloRings: rings,
       finialHeight: 6.2,
     })
   }
