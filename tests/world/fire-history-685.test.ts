@@ -83,8 +83,52 @@ describe('Fire history', () => {
         expect(p[k + 1]).toBeLessThan(p[k - 2])
         expect(Math.abs(sampler.heightAt(p[k], p[k + 2]) - p[k + 1])).toBeLessThan(1e-3)
       }
-      expect(s.endY).toBeLessThanOrEqual(s.y + 1e-6)
+      // The trace starts at the vent's texel (startY, which may sit above or below the vent's own
+      // ground y) and its end is the last sample, reported as it is.
+      expect(s.startY).toBe(p[1])
+      expect(s.endY).toBe(p[p.length - 2])
+      if (p.length > 3) expect(s.endY).toBeLessThan(s.startY!)
       expect(s.texels).toBeGreaterThan(0)
+    }
+  })
+
+  it('shows glass round a river-head flame vent, off the live channel', () => {
+    // On Fire, ventsPass puts a flame vent at the head of each lava river without a cave (lava.ts).
+    // One not standing in the summit lake or a pool is eligible; selected, its glass apron must
+    // survive beside the channel, not only under the lava that masks it.
+    const { lake, pools, rivers } = withHistory.lava
+    const size = history.size, half = size / 2
+    const inStanding = (x: number, z: number) =>
+      (!!lake && Math.hypot(wrapDelta(x, lake.x, size), wrapDelta(z, lake.z, size)) <= lake.radius)
+      || pools.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) <= p.radius)
+    const heads = withHistory.vents
+      .map((v, index) => ({ v, index }))
+      .filter(({ v }) => v.kind === 'flame' && !inStanding(v.x, v.z)
+        && rivers.some(r => Math.hypot(wrapDelta(v.x, r.points[0].x, size), wrapDelta(v.z, r.points[0].z, size)) < 1))
+    expect(heads.length, 'an eligible river-head flame vent on this seed').toBeGreaterThan(0)
+    const chosen = heads.filter(h => history.sources.some(s => s.kind === 'vent' && s.index === h.index))
+    expect(chosen.length, 'at least one is selected').toBeGreaterThan(0)
+    // Distance from a point to the nearest river centreline, wrapped.
+    const toChannel = (x: number, z: number) => {
+      let best = Infinity
+      for (const r of rivers) for (let k = 0; k + 1 < r.points.length; k++) {
+        const a = r.points[k], b = r.points[k + 1]
+        const ax = wrapDelta(x, a.x, size), az = wrapDelta(z, a.z, size)
+        const bx = wrapDelta(b.x, a.x, size), bz = wrapDelta(b.z, a.z, size)
+        const t = Math.max(0, Math.min(1, (ax * bx + az * bz) / Math.max(1e-9, bx * bx + bz * bz)))
+        best = Math.min(best, Math.hypot(ax - bx * t, az - bz * t) - r.width * 0.5)
+      }
+      return best
+    }
+    for (const { v } of chosen) {
+      const reach = (14 + 4 * v.size) * 1.8
+      let exposed = 0
+      for (let j = 0; j < history.n; j++) for (let i = 0; i < history.n; i++) {
+        const x = -half + (i + 0.5) * history.cell, z = -half + (j + 0.5) * history.cell
+        if (Math.hypot(wrapDelta(x, v.x, size), wrapDelta(z, v.z, size)) > reach) continue
+        if (at(history, i, j, 1) >= 0.2 && toChannel(x, z) > history.cell) exposed++
+      }
+      expect(exposed).toBeGreaterThan(0)
     }
   })
 

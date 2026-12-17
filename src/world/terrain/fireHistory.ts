@@ -35,11 +35,17 @@ export interface FireHistorySource {
   index: number
   x: number
   z: number
-  /** Ground height at the source. */
+  /** Ground height at the source itself (a vent: under the vent; a river: its first point's surface). */
   y: number
+  /**
+   * A vent's trace starts on the history grid at the texel nearest the vent: the ground height there.
+   * It can differ from `y` by the slope across half a texel, either way; the trace runs downhill
+   * from here, never from `y`.
+   */
+  startY?: number
   /** Metres of flow traced (vent) or of river followed (river). */
   length: number
-  /** Ground height where the trace ended. Always at or below `y`: flows only run downhill. */
+  /** The height of the last sample: a vent's last traced texel, a river's last point. Not clamped. */
   endY: number
   /**
    * Why a vent trace stopped: a hollow with no lower neighbour, the sea, or its full length. A trace
@@ -106,19 +112,39 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hg[j * n + i] = sampler.heightAt(xs(i), xs(j))
   const h = (i: number, j: number) => hg[wrapIdx(j) * n + wrapIdx(i)]
 
-  // Live lava covers every deposit: the lake, pools and river channels.
+  // Live lava covers every deposit: the lake, pools and river channels. A texel is covered inside a
+  // body's drawn radius, and also a texel's width beyond it where the ground lies below that body's
+  // surface (the lava spills past its nominal edge on a low bank).
   const { lake, pools, rivers } = data.lava
-  const coverDisc = (x: number, z: number, r: number) => {
+  const coverDisc = (x: number, z: number, r: number, surface: number) => {
     const ci = Math.round((x + half) / cell - 0.5), cj = Math.round((z + half) / cell - 0.5)
-    const k = Math.ceil(r / cell) + 1
+    const reach = r + cell
+    const k = Math.ceil(reach / cell) + 1
     for (let dj = -k; dj <= k; dj++) for (let di = -k; di <= k; di++) {
-      const i = wrapIdx(ci + di), j = wrapIdx(cj + dj)
-      if (Math.hypot(wrapDelta(xs(i), x, size), wrapDelta(xs(j), z, size)) <= r) covered[j * n + i] = 1
+      const i = wrapIdx(ci + di), j = wrapIdx(cj + dj), t = j * n + i
+      const d = Math.hypot(wrapDelta(xs(i), x, size), wrapDelta(xs(j), z, size))
+      if (d <= r || (d <= reach && hg[t] < surface)) covered[t] = 1
     }
   }
-  if (lake) coverDisc(lake.x, lake.z, lake.radius)
-  for (const p of pools) coverDisc(p.x, p.z, p.radius)
-  for (const r of rivers) for (const pt of r.points) coverDisc(pt.x, pt.z, r.width * 0.5)
+  if (lake) coverDisc(lake.x, lake.z, lake.radius, lake.surface)
+  for (const p of pools) coverDisc(p.x, p.z, p.radius, p.surface)
+  // Rivers: discs along every segment, no more than a quarter texel apart, so nothing between two
+  // sample points is missed; the surface height is interpolated along the segment.
+  for (const r of rivers) {
+    const pts = r.points
+    for (let s = 0; s < pts.length; s++) {
+      const a = pts[s], b = pts[Math.min(s + 1, pts.length - 1)]
+      const steps = s + 1 < pts.length ? Math.max(1, Math.ceil(Math.hypot(wrapDelta(b.x, a.x, size), wrapDelta(b.z, a.z, size)) / (cell * 0.25))) : 1
+      for (let q = 0; q < steps; q++) {
+        const f = q / steps
+        coverDisc(a.x + wrapDelta(b.x, a.x, size) * f, a.z + wrapDelta(b.z, a.z, size) * f, r.width * 0.5, a.y + (b.y - a.y) * f)
+      }
+    }
+  }
+  /** True when (x, z) is under the summit lake or a pool: a vent there would erupt into lava. */
+  const inStandingLava = (x: number, z: number) =>
+    (!!lake && Math.hypot(wrapDelta(x, lake.x, size), wrapDelta(z, lake.z, size)) <= lake.radius)
+    || pools.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) <= p.radius)
 
   // 1. Old ash: fall from the volcano and its cones, carried downwind.
   const L = data.layout
@@ -159,8 +185,9 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
   const next = rng(subSeed(data.seed, 686))
   const candidates = data.vents
     .map((v, index) => ({ v, index, score: (v.kind === 'flame' ? 2 : v.kind === 'embers' ? 1.5 : 0.5) + next() }))
-    // Hot vents on open ground: one under the lake or a pool would hide its apron under lava.
-    .filter(c => c.v.kind !== 'smoke' && !covered[wrapIdx(Math.round((c.v.z + half) / cell - 0.5)) * n + wrapIdx(Math.round((c.v.x + half) / cell - 0.5))])
+    // Hot vents not standing in the lake or a pool (one there would hide its apron under lava). A
+    // flame at a river's head is eligible: the channel covers only itself, and the apron shows around it.
+    .filter(c => c.v.kind !== 'smoke' && !inStandingLava(c.v.x, c.v.z))
     .sort((a, b) => b.score - a.score)
   const chosen: typeof candidates = []
   for (const c of candidates) {
@@ -228,7 +255,7 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
     const last = path[path.length - 1]
     const trace = new Float32Array(path.length * 3)
     path.forEach(([px, pz, py], s) => { trace[s * 3] = px; trace[s * 3 + 1] = py; trace[s * 3 + 2] = pz })
-    sources.push({ kind: 'vent', index, x: v.x, z: v.z, y: y0, length, endY: Math.min(y0, last[2]), end, texels: laid, path: trace })
+    sources.push({ kind: 'vent', index, x: v.x, z: v.z, y: y0, startY: path[0][2], length, endY: last[2], end, texels: laid, path: trace })
   }
 
   // Older levees along the existing lava rivers: earlier flows used the same channels.
@@ -246,7 +273,7 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
       })
     }
     const p0 = pts[0], pe = pts[pts.length - 1]
-    if (p0) sources.push({ kind: 'river', index, x: p0.x, z: p0.z, y: p0.y, length, endY: Math.min(p0.y, pe.y), texels: laid })
+    if (p0) sources.push({ kind: 'river', index, x: p0.x, z: p0.z, y: p0.y, length, endY: pe.y, texels: laid })
   })
 
   // Lay the deposits in order and pack them.
