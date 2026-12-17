@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -122,25 +122,48 @@ const brushScenes: BrushScene[] = [
   { label: 'atrium rim', plan: fixture(RING), edgeX: RING.innerRadius * ringFace, side: -1 },
 ]
 
-function projectedExtents(vehicle: Vehicle, side: number): { hull: number; tread: number } {
-  const q = vehicle.body.rotation()
+function chassisColliders(v: Vehicle): RAPIER.Collider[] {
+  return Array.from({ length: v.body.numColliders() }, (_, i) => v.body.collider(i)).filter(c => !c.isSensor())
+}
+
+function groupsOverlap(a: number, b: number): boolean {
+  const accepts = (member: number, filter: number) => ((member >>> 16) & (filter & 0xffff)) !== 0
+  return accepts(a, b) && accepts(b, a)
+}
+
+const still = { x: 0, y: 0, z: 0 }
+
+function secondsToGuard(shapes: readonly RAPIER.Collider[], guard: RAPIER.Collider, velocity: RAPIER.Vector): number {
+  const limit = HALF_WIDTH / Math.abs(velocity.x)
+  return Math.min(...shapes.map(shape => shape.castCollider(velocity, guard, still, 0, limit, true)?.time_of_impact ?? Infinity))
+}
+
+function supportedLaunch(v: Vehicle, world: RAPIER.World, position: THREE.Vector3, yaw: number): boolean {
+  const wheels = v.getWaterWheels(), q = v.body.rotation()
   const rotation = new THREE.Quaternion(q.x, q.y, q.z, q.w)
-  const lateral = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(rotation).x * side
-  let hull = 0, tread = 0
-  for (let i = 0; i < vehicle.body.numColliders(); i++) {
-    const collider = vehicle.body.collider(i)
-    const box = localBox(collider), t = collider.translationWrtParent()
-    if (collider.isSensor() || !box || !t) continue
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      hull = Math.max(hull, lateral(t.x + box.c.x + sx * box.h.x, 0, t.z + box.c.z + sz * box.h.z))
-    }
+  if (!wheels.length) {
+    // Repulsors have no tires. Keep the whole physical hull over the roadway at launch.
+    return chassisColliders(v).every(shape => {
+      const box = localBox(shape), offset = shape.translationWrtParent(), local = shape.rotationWrtParent()
+      if (!box || !offset || !local) return false
+      const shapeRotation = new THREE.Quaternion(local.x, local.y, local.z, local.w)
+      for (const side of [-1, 1]) for (const end of [-1, 1]) {
+        const at = new THREE.Vector3(box.c.x + side * box.h.x, box.c.y, box.c.z + end * box.h.z)
+          .applyQuaternion(shapeRotation).add(offset).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(position)
+        if (groundHeight(world, at.x, at.z) < ROAD_Y - 0.1) return false
+      }
+      return true
+    })
   }
-  for (const w of vehicle.getWaterWheels()) {
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      tread = Math.max(tread, lateral(w.x + sx * w.width * 0.5, w.y, w.z + sz * (w.length ?? w.radius) * 0.5))
+  return wheels.every(w => {
+    for (const side of [-1, 1]) for (const end of [-1, 1]) {
+      const at = new THREE.Vector3(w.x + side * w.width * 0.5, w.y, w.z + end * (w.length ?? w.radius) * 0.5)
+        .applyQuaternion(rotation).add(position)
+      const ground = groundHeight(world, at.x, at.z)
+      if (ground < ROAD_Y - 0.1 || at.y - w.radius - ground > w.radius * 0.5) return false
     }
-  }
-  return { hull, tread }
+    return true
+  })
 }
 
 function wheelClearance(v: Vehicle, world: RAPIER.World): number[] {
@@ -152,93 +175,120 @@ function wheelClearance(v: Vehicle, world: RAPIER.World): number[] {
   })
 }
 
-function touchingGuard(world: RAPIER.World, v: Vehicle, guard: RAPIER.Collider): boolean {
+function touchingGuard(world: RAPIER.World, shapes: readonly RAPIER.Collider[], guard: RAPIER.Collider): boolean {
   let touching = false
-  for (let i = 0; i < v.body.numColliders(); i++) {
-    world.contactPair(v.body.collider(i), guard, manifold => {
-      touching ||= manifold.numSolverContacts() > 0
+  for (const shape of shapes) {
+    world.contactPair(shape, guard, manifold => {
+      for (let i = 0; i < manifold.numSolverContacts(); i++) {
+        if (manifold.solverContactDist(i) <= 0.002) touching = true
+      }
     })
   }
   return touching
 }
 
+const BRUSHES = VEHICLES.flatMap(([kind, config, name]) => [-1, 1].map(direction =>
+  ({ kind, config, name, direction })))
+
 describe.each(brushScenes)('shallow $label brush', scene => {
-  it.each(VEHICLES)('%s config %i (%s) stays supported in both directions', (kind, cfg, name) => {
+  it.each(BRUSHES)('$name stays supported toward $direction', ({ kind, config, name, direction }) => {
     const built = buildSpaceBaseGeometry(scene.plan)
-    for (const direction of [-1, 1]) {
-      const h = harness(9.81, true)
-      const input = new Input(new EventTarget() as unknown as Window)
-      const game = h.game as unknown as { input: Input; time: number }
-      game.input = input
-      game.time = 0
-      attachSpaceBaseCollider(h.world, built)
-      h.world.step()
-      try {
-        const guard = h.world.castRay(new RAPIER.Ray(
-          { x: scene.edgeX - scene.side * 2, y: ROAD_Y + 0.8, z: 0 }, { x: scene.side, y: 0, z: 0 },
-        ), 4, true)?.collider
-        expect(guard, scene.label).toBeDefined()
-        if (!guard) continue
-        const start = new THREE.Vector3(scene.edgeX - scene.side * 5, ROAD_Y + 1.6, -direction * 12)
-        const v = createVehicle(h.game, h.terrain, kind, start, 0, cfg, false)
-        v.isLocal = true
-        const orientation = v.body.rotation()
-        const f = new THREE.Vector3(0, 0, -1)
-          .applyQuaternion(new THREE.Quaternion(orientation.x, orientation.y, orientation.z, orientation.w))
-        const lateralSpeed = 1.35 * scene.side
-        const yaw = Math.atan2(lateralSpeed, direction * PACE) - Math.atan2(f.x, f.z)
-        v.teleport(start, yaw)
-        const { hull, tread } = projectedExtents(v, scene.side)
-        start.x = scene.edgeX - scene.side * (Math.max(hull, tread) + 0.72)
-        start.y = groundHeight(h.world, start.x, start.z) + 1.6
-        v.teleport(start, yaw)
-        h.step(v, 65)
-        const initial = v.body.translation()
-        const bodyRest = initial.y - groundHeight(h.world, initial.x, initial.z)
-        const wheelRest = wheelClearance(v, h.world)
-        expect(groundHeight(h.world, initial.x, initial.z)).toBeGreaterThan(ROAD_Y - 0.1)
-        expect(wheelRest.every(height => Number.isFinite(height) && height < 0.35)).toBe(true)
-        expect(touchingGuard(h.world, v, guard)).toBe(false)
+    const h = harness(9.81, true)
+    const input = new Input(new EventTarget() as unknown as Window)
+    const game = h.game as unknown as { input: Input; time: number }
+    game.input = input
+    game.time = 0
+    const surface = attachSpaceBaseCollider(h.world, built)
+    h.world.step()
+    try {
+      const guard = h.world.castRay(new RAPIER.Ray(
+        { x: scene.edgeX - scene.side * 2, y: ROAD_Y + 0.8, z: 0 }, { x: scene.side, y: 0, z: 0 },
+      ), 4, true, undefined, groups(GROUP_VEHICLE, GROUP_ALL), surface)?.collider
+      expect(guard, scene.label).toBeDefined()
+      if (!guard) return
+      expect(guard.handle).not.toBe(surface.handle)
+      expect(groupsOverlap(guard.collisionGroups(), groundGroups)).toBe(false)
 
-        // Seed a single glancing approach velocity at a supported pose. Let the live vehicle
-        // suspension and Rapier solve every following step, with no velocity or pose correction.
-        v.body.setLinvel({ x: lateralSpeed, y: 0, z: direction * PACE }, true)
-        let contact = -1
-        let contactSpeed = PACE, outgoingSpeed = PACE
-        let rise = 0, wheelRise = 0, maxAcross = -Infinity
-        const entrySpeed = PACE
-        for (let step = 0; step < 105; step++) {
-          input.state.y = v.body.linvel().z * direction < entrySpeed ? 0.35 : 0
-          h.step(v)
-          game.time += FIXED_DT
-          if (contact === -1 && touchingGuard(h.world, v, guard)) {
-            contact = step
-            contactSpeed = v.body.linvel().z * direction
-          }
-          if (contact < 0) continue
-          if (step === contact + 8) outgoingSpeed = v.body.linvel().z * direction
-          const p = v.body.translation()
-          maxAcross = Math.max(maxAcross, (p.x - scene.edgeX) * scene.side)
-          rise = Math.max(rise, p.y - groundHeight(h.world, p.x, p.z) - bodyRest)
-          const wheels = wheelClearance(v, h.world)
-          wheels.forEach((height, index) => { wheelRise = Math.max(wheelRise, height - wheelRest[index]) })
-          if (step >= contact + 18) break
+      const origin = new THREE.Vector3(scene.edgeX - scene.side * HALF_WIDTH, ROAD_Y, -direction * 12)
+      origin.y = groundHeight(h.world, origin.x, origin.z) + 1.6
+      const v = createVehicle(h.game, h.terrain, kind, origin, 0, config, false)
+      v.isLocal = true
+      const velocity = { x: 1.75 * scene.side, y: 0, z: direction * PACE }
+      const yaw = Math.atan2(-velocity.x, -velocity.z)
+      v.teleport(origin, yaw)
+      h.step(v, 65)
+
+      const shapes = chassisColliders(v)
+      expect(shapes.length).toBeGreaterThan(0)
+      expect(shapes.every(shape => groupsOverlap(shape.collisionGroups(), guard.collisionGroups())
+        && groupsOverlap(shape.solverGroups(), guard.solverGroups()))).toBe(true)
+
+      // Position the whole, settled chassis a few physics ticks before the first real
+      // shape hit. A one-shot sideways velocity from farther inboard can be erased by tire
+      // side grip before a brush happens. The sweep sets the starting pose, never the result.
+      const sweep = secondsToGuard(shapes, guard, velocity)
+      expect(sweep, `${name} geometric approach toward ${direction}`).toBeGreaterThan(3 * FIXED_DT)
+      expect(Number.isFinite(sweep), `${name} chassis can physically reach the selected guard`).toBe(true)
+      const pose = v.body.translation(), q = v.body.rotation()
+      const originalGround = groundHeight(h.world, pose.x, pose.z)
+      const launch = [3, 5, 7, 9].map(ticks => {
+        const lead = sweep - ticks * FIXED_DT
+        const x = pose.x + velocity.x * lead, z = pose.z + velocity.z * lead
+        const height = groundHeight(h.world, x, z)
+        return new THREE.Vector3(x, pose.y + height - originalGround, z)
+      }).find(at => Number.isFinite(at.y) && supportedLaunch(v, h.world, at, yaw))
+      expect(launch, `${name} starts with its entire support footprint over the road`).toBeDefined()
+      if (!launch) return
+      const height = groundHeight(h.world, launch.x, launch.z)
+      expect(height).toBeGreaterThan(ROAD_Y - 0.1)
+      v.snapPose(launch, new THREE.Quaternion(q.x, q.y, q.z, q.w))
+      h.world.propagateModifiedBodyPositionsToColliders()
+      const checkedLead = secondsToGuard(shapes, guard, velocity)
+      expect(checkedLead, `${name} starts off the guard`).toBeGreaterThan(0)
+      expect(checkedLead, `${name} starts within a brief glancing approach`).toBeLessThan(12 * FIXED_DT)
+      expect(touchingGuard(h.world, shapes, guard)).toBe(false)
+      const bodyRest = launch.y - height
+      const wheelRest = wheelClearance(v, h.world)
+      v.body.setLinvel(velocity, true)
+
+      let contact = -1, contactSpeed = NaN, outgoingSpeed = NaN
+      let rise = 0, wheelRise = 0, maxAcross = -Infinity
+      let furthestApproach = -Infinity
+      for (let step = 0; step < 55; step++) {
+        input.state.y = v.body.linvel().z * direction < PACE ? 0.35 : 0
+        h.step(v)
+        game.time += FIXED_DT
+        const p = v.body.translation()
+        furthestApproach = Math.max(furthestApproach, (p.x - launch.x) * scene.side)
+        if (contact === -1 && touchingGuard(h.world, shapes, guard)) {
+          contact = step
+          contactSpeed = v.body.linvel().z * direction
         }
-
-        const detail = `${name} direction ${direction}, contact ${contact}, body rise ${rise.toFixed(2)} m, ` +
-          `tread rise ${wheelRise.toFixed(2)} m, along guard ${contactSpeed.toFixed(2)} to ${outgoingSpeed.toFixed(2)} m/s`
-        if (process.env.BASE_TRACE) console.info(`${scene.label} ${detail}`)
-        expect(contact, detail).toBeGreaterThanOrEqual(0)
-        expect(contact, detail).toBeLessThan(86)
-        expect(maxAcross, detail).toBeLessThan(0)
-        const wheelRadius = Math.min(...v.getWaterWheels().map(w => w.radius))
-        const kickHeight = Math.min(0.65, wheelRadius)
-        expect(rise, detail).toBeLessThan(kickHeight)
-        expect(wheelRise, detail).toBeLessThan(kickHeight)
-        expect(outgoingSpeed, detail).toBeGreaterThan(entrySpeed * 0.5)
-      } finally {
-        h.world.free()
+        if (contact < 0) continue
+        if (step === contact + 8) outgoingSpeed = v.body.linvel().z * direction
+        maxAcross = Math.max(maxAcross, (p.x - scene.edgeX) * scene.side)
+        rise = Math.max(rise, p.y - groundHeight(h.world, p.x, p.z) - bodyRest)
+        wheelClearance(v, h.world).forEach((clearance, i) => {
+          wheelRise = Math.max(wheelRise, clearance - wheelRest[i])
+        })
+        if (step >= contact + 18) break
       }
+
+      const detail = contact < 0
+        ? `${name} direction ${direction}, no guard contact, approach ${furthestApproach.toFixed(2)} m after a ${checkedLead.toFixed(3)} s shape cast`
+        : `${name} direction ${direction}, contact ${contact}, body rise ${rise.toFixed(2)} m, ` +
+          `tread rise ${wheelRise.toFixed(2)} m, along guard ${contactSpeed.toFixed(2)} to ${outgoingSpeed.toFixed(2)} m/s`
+      if (process.env.BASE_TRACE) console.info(`${scene.label} ${detail}`)
+      expect(contact, detail).toBeGreaterThanOrEqual(0)
+      expect(contact, detail).toBeLessThan(36)
+      expect(maxAcross, detail).toBeLessThan(0)
+      const wheelRadius = Math.min(...v.getWaterWheels().map(w => w.radius))
+      const kickHeight = Math.min(0.65, wheelRadius)
+      expect(rise, detail).toBeLessThan(kickHeight)
+      expect(wheelRise, detail).toBeLessThan(kickHeight)
+      expect(outgoingSpeed, detail).toBeGreaterThan(PACE * 0.5)
+    } finally {
+      h.world.free()
     }
   })
 })
