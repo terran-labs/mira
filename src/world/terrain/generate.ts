@@ -39,6 +39,7 @@ import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, hasMarsOceans, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
+import type { FireHistory } from './fireHistory'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
@@ -337,6 +338,12 @@ export interface TerrainData {
   architectures?: ArchitecturePlacement[]
   /** Seed-driven procedural sci-fi space bases & biosphere domes (#542). See architecture/spaceBaseLayout.ts. */
   spaceBases?: SpaceBasePlacement[]
+  /**
+   * Fire's eruption history (#685): old ash, folded glass at selected vents and young downhill
+   * basalt, read off the finished ground and lava. Built on demand (buildFireHistory) only while its
+   * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
+   */
+  fireHistory?: FireHistory | null
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }

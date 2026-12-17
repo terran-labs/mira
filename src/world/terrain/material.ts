@@ -22,6 +22,7 @@ import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialSurface } from './glacialMaterial'
+import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
@@ -2533,6 +2534,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
           out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95)))
         })
+        // Fire's eruption history (#685): old ash, folded glass at selected vents, young downhill
+        // basalt, laid over the regional ground. Strength 0 by default (terrain.fireHistory).
+        out.assign(applyFireHistory(out, p, cliff, paved, mid, fine))
       }
       if (withBadlands) {
         // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
@@ -3165,7 +3169,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong) : vec4(0.8, 0, 0, 0)
       curGeo = geologyOn ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
-      curKalraithObs = biomeKalraith ? makeKalraithObsidian() : float(0)
+      // The obsidian mask every Fire layer reads (colour, sheen, fissure glow): the history's glass replaces
+      // the old seedless veins as terrain.fireHistory rises (#685), so nothing of the old pattern is left at 1.
+      curKalraithObs = biomeKalraith ? fireHistoryObsidian(makeKalraithObsidian(), p) : float(0)
       curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
       curKerbMarkerEmissive = biomeRouteLook && includeDecking ? makeKerbMarkerEmissive(curLookAux, biomeAlpine ? base.zone : float(0)) : vec3(0)
       curSpark = (biomeSnow || biomeSparkle) ? makeSpark(curSnowNode ?? float(0), base.rockAmount, curRoadPad.paved) : float(0)
