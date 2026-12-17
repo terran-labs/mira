@@ -3058,13 +3058,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
-    // A lit Glacial ice facet leans by its own tilt, as the sparkle does below, so its highlight is directional (#756).
-    if (glacial) {
-      const facet = glacial.facet
-      If(facet.greaterThan(0), () => {
-        out.assign(out.add(vec3(glacial.facetTilt.x, glacial.facetTilt.y, 0).mul(facet).mul(0.6)).normalize())
-      })
-    }
     if (!richSurface || !withGlint) return vec3(out)
     const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {

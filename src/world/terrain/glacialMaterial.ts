@@ -100,7 +100,7 @@ export function glacialSurface(
   const cosView = n.dot(view).clamp(0, 1).toVar()
   const lit = smoothstep(-0.04, 0.32, n.dot(sun)).toVar()
   // The sunlit facets, once: x their colour weight (lit, facing the sun's half vector), y the lit shard
-  // itself (its roughness and normal follow it, so its highlight turns with the view), z its cell id.
+  // itself (its roughness follows it, so the sun's highlight sharpens on it as the view turns), z its cell id.
   // Within the existing resolution falloff, on ice only, and nothing but hashes of the cell.
   const facets = Fn(() => {
     const out = vec4(0).toVar()
@@ -173,9 +173,7 @@ export function glacialSurface(
     rockCoverage: bare,
     rockRoughness: float(0.84).add(ash.mul(0.11)),
     iceRoughness: float(0.46).add(layers.x.mul(0.11)),
-    /** The lit shard, 0 to 1: its roughness and normal follow it (material.ts). */
+    /** The lit shard, 0 to 1: its roughness follows it (material.ts). */
     facet: facets.y,
-    /** The shard's tilt, x and z, for its normal. */
-    facetTilt: facetTilt(facets.z).xz,
   }
 }
