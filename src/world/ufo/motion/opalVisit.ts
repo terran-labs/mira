@@ -47,6 +47,14 @@ export interface OpalVisitOptions {
   ready: () => boolean
   choice: OpalVisitChoice
   signal: AbortSignal
+  /**
+   * Hold automatic idle cruising (Daydream) while the craft is here, so a visitor who touches
+   * nothing still watches it. Called with true when the craft is placed and false when it is gone,
+   * however the visit ends; never called on a visit that never places one.
+   */
+  hold?: (on: boolean) => void
+  /** Called once when the visit is over, however it ended. */
+  onEnd?: () => void
   /** For tests: build the craft. */
   build?: (choice: OpalVisitChoice) => Craft
 }
@@ -93,7 +101,11 @@ export function sampleOpalVisit(plan: OpalVisitPlan, t: number, out = emptySampl
   if (t <= plan.approach) return plan.arrival.sample(t, out)
   if (t <= plan.approach + plan.pause) {
     plan.arrival.sample(plan.approach, out)
-    out.y += Math.sin((t - plan.approach) * 1.1) * 0.45
+    // A gentle bob, windowed so its height and its speed are zero at both ends of the pause: the
+    // craft settles into it from the approach and leaves it for the departure without a step.
+    const k = (t - plan.approach) / plan.pause
+    const window = Math.sin(Math.PI * k) ** 2
+    out.y += Math.sin((t - plan.approach) * 1.1) * 0.45 * window
     return out
   }
   // Back out along the approach, turning nose first over the first moments.
@@ -121,13 +133,16 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     craft!.object.position.set(origin.x + bent.x, origin.y + bent.y, origin.z + bent.z)
   }
 
+  let ended = false
   const remove = () => {
     if (craft) {
       craft.object.removeFromParent()
       craft.dispose()
       craft = null
+      o.hold?.(false)
     }
     stage = 'done'
+    if (!ended) { ended = true; o.onEnd?.() }
   }
   o.signal.addEventListener('abort', remove, { once: true })
 
@@ -153,6 +168,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       show()
       craft.setPresence(0, 1, 0)
       o.game.scene.add(craft.object)
+      o.hold?.(true)
       stage = 'preparing'
     } catch {
       // A craft that cannot be built leaves play exactly as it was.

@@ -177,6 +177,69 @@ describe('the flyby', () => {
   })
 })
 
+describe('the visit holds automatic cruising only while its craft is here', () => {
+  const choice = { shape: OPAL_SHAPES[2], finish: OPAL_SHAPES[2].finish }
+  const scene = () => {
+    const sc = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), player = new THREE.Object3D()
+    camera.lookAt(0, 0, -1); camera.updateMatrixWorld(); sc.add(player)
+    return { sc, camera, player }
+  }
+  const craft = () => ({ object: new THREE.Group(), setPresence() {}, update() {}, dispose() {} }) as unknown as Craft
+  function run(o: { ready?: () => boolean; build?: () => Craft; steps?: number; abortAt?: number }) {
+    const w = scene(), holds: boolean[] = [], ends: number[] = []
+    const controller = new AbortController()
+    const visit = createOpalVisit({
+      game: { scene: w.sc, camera: w.camera } as never, terrain: { heightAt: () => 0 }, player: () => w.player,
+      ready: o.ready ?? (() => true), choice, signal: controller.signal, build: o.build ?? craft,
+      hold: on => holds.push(on), onEnd: () => ends.push(1),
+    })
+    const steps = o.steps ?? 60 * 240
+    for (let i = 0; i < steps; i++) {
+      if (i === o.abortAt) controller.abort()
+      visit.update!(1 / 60, 0)
+    }
+    return { holds, ends, visit, controller, w }
+  }
+
+  it('holds from placement to departure and lets go once, ending once', () => {
+    const r = run({})
+    expect(r.holds).toEqual([true, false])
+    expect(r.ends).toEqual([1])
+  })
+
+  it('lets go at once when the visit is cancelled mid-flight', () => {
+    const r = run({ abortAt: 60 * 10 })
+    expect(r.holds).toEqual([true, false])
+    expect(r.ends).toEqual([1])
+  })
+
+  it('never holds for a player who never becomes ready, or a craft that cannot be built', () => {
+    expect(run({ ready: () => false, steps: 60 * 60 }).holds).toEqual([])
+    const failed = run({ build: () => { throw new Error('no craft') } })
+    expect(failed.holds).toEqual([])
+    expect(failed.ends).toEqual([1])
+  })
+
+  it('lets go when it is disposed', () => {
+    const r = run({ steps: 60 * 6 })
+    expect(r.holds).toEqual([true])
+    r.visit.dispose!()
+    expect(r.holds).toEqual([true, false])
+  })
+})
+
+describe('the flight has no jumps', () => {
+  it('meets the pause and leaves it without a step in height or position', () => {
+    for (const shape of OPAL_SHAPES) {
+      const plan = planOpalVisit({ shape, finish: shape.finish }, { x: 0, y: 30, z: -58, yaw: 0 })
+      for (const edge of [plan.approach, plan.approach + plan.pause]) {
+        const a = sampleOpalVisit(plan, edge - 1e-3), b = sampleOpalVisit(plan, edge + 1e-3)
+        expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), `${shape.id} at ${edge}`).toBeLessThan(0.02)
+      }
+    }
+  })
+})
+
 describe('the studies\' three shapes and their finishes', () => {
   it('offers only the triangle, the pyramid and the boomerang, and opens an old choice on the triangle', () => {
     expect([...ACTIVE_CRAFT_CHOICE_IDS]).toEqual(['triangle', 'pyramid', 'boomerang'])

@@ -104,6 +104,10 @@ async function main(): Promise<void> {
   // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
   const ufoVisit = takeUfoVisit(query)
   let ufoVisitAbort: AbortController | null = null
+  /** The visit's craft is here: automatic idle cruising waits, so a hands-off visitor still watches it. */
+  let ufoVisitHold = false
+  /** The player started Daydream on purpose during the visit: the visit holds nothing after that. */
+  let ufoVisitHoldWaived = false
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -402,8 +406,9 @@ async function main(): Promise<void> {
     name: shell.playerName, room: shell.room || roomFromQuery(query),
   }))
   if (glass) shell.driveGlassFrame = glass.driveFrame
-  bots.daydream.setBlocker(() => shell.daydreamBlocked)
-  shell.onStartDaydream = () => bots.daydream.engageNow()
+  bots.daydream.setBlocker(() => shell.daydreamBlocked || ufoVisitHold)
+  // Starting Daydream on purpose always works: it ends the visit's hold on automatic cruising.
+  shell.onStartDaydream = () => { ufoVisitHold = false; ufoVisitHoldWaived = true; return bots.daydream.engageNow() }
   // The HUD bridge, hints and the engine voice follow the slot.
   slot.onChange(setPlayer)
   // Arrivals and resting switches hold briefly. A moving switch scans as it drives.
@@ -910,15 +915,18 @@ async function main(): Promise<void> {
     // A world rebuilt while playing is another world (a switch or a new seed); the rebuilds of the
     // arrival itself are not.
     const unregenerate = terrain.onRegenerate?.(() => { if (shell.playing) visit.abort() })
-    visit.signal.addEventListener('abort', () => unregenerate?.(), { once: true })
+    // However the visit ends, its listener goes and automatic cruising is free again.
+    visit.signal.addEventListener('abort', () => { unregenerate?.(); ufoVisitHold = false }, { once: true })
     void import('./world/ufo/motion/opalVisit').then(m => {
       if (visit.signal.aborted) return
       game.add(m.createOpalVisit({
         game, terrain, choice: ufoVisit, signal: visit.signal,
+        hold: on => { ufoVisitHold = on && !visit.signal.aborted && !ufoVisitHoldWaived },
+        onEnd: () => visit.abort(),
         player: () => slot.current?.object,
         ready: () => shell.playing && !shell.transitioning && !materialize.isMaterializing(slot.current) && slot.current?.object.visible === true,
       }), 'UFO Studies visit')
-    }).catch(() => { /* No flyby; play goes on. */ })
+    }).catch(() => visit.abort()) // No flyby; play goes on.
   }
 
   // Handles for debugging and automated checks.
