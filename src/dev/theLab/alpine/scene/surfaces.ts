@@ -136,7 +136,15 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         float distanceToEye = length(world - eye);
         float slope = clamp(n.y,0.0,1.0);
         vec3 gradient;
+        // Sample the shelf and boulders at the scale of hand-sized chips.
+        // The distant walls get broader slabs. Blend the two samples in
+        // place so a moving camera never stretches the rock pattern.
         vec2 slab = projection(world * .0115, n, gradient);
+        float nearWeight = 1.0 - smoothstep(24., 83., distanceToEye);
+        vec3 plateGradient;
+        vec2 plates = projection(world * .105, n, plateGradient);
+        slab = mix(slab, plates, .78 * nearWeight);
+        gradient = mix(gradient, plateGradient, .86 * nearWeight);
         vec3 fineGradient;
         // Match the broad material's projection so flecks keep their shape
         // across the sides and shoulders of the boulder.
@@ -154,13 +162,13 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         vec4 runnel = texture2D(granite, face * vec2(.008,.0014) + .032 * wash);
         vec4 sheet = texture2D(granite, vec2(face.x * .002, (face.y - .14 * face.x) * .0055) + wash * .046);
         float darkRun = smoothstep(.44,.78,runnel.b + .28 * (wash - .5));
-        float longJoint = clamp(runnel.a * 2.4 + sheet.a * 2.6 + darkRun * .63,0.,1.) * cliff;
+        float longJoint = clamp(runnel.a * 2.2 + sheet.a * 2.4 + darkRun * .63,0.,1.) * cliff;
         float flakeScar = smoothstep(.56,.76,sheet.b) * (1. - darkRun) * cliff;
         float broadMottle = smoothstep(.22,.76,mix(slab.x,wash * .47 + sheet.b * .53,cliff));
         float mineral = mix(slab.x,chips.x,chipAmount * .57);
         mineral = mix(mineral, .5, cliff * .56 * (1.0 - chipAmount));
         float wetShore = 1.0 - smoothstep(.00,.86,world.y + chips.x * .23);
-        float slabJoint = smoothstep(.025,.37,slab.y);
+        float slabJoint = smoothstep(.025,.34,slab.y);
         float closeFissure = smoothstep(.075,.56,chips.y) * chipAmount * .45;
         float seam = max(slabJoint,closeFissure);
         float wetStreak = (seam * .55 + longJoint * .67 + flakeScar * .15) * (1.0 - smoothstep(.31,.77,slope));
@@ -168,8 +176,8 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         vec3 rock = mix(vec3(.106,.126,.148),vec3(.47,.458,.432),broadMottle);
         rock *= .85 + .28 * mineral;
         rock += vec3(.080,.072,.061) * flakeScar * (1.0 - longJoint);
-        float mica = (1.0 - smoothstep(.20,.39,chips.x)) * chipAmount;
-        float feldspar = smoothstep(.56,.76,chips.x) * chipAmount;
+        float mica = (1.0 - smoothstep(.22,.44,chips.x)) * chipAmount;
+        float feldspar = smoothstep(.56,.82,chips.x) * chipAmount;
         rock = mix(rock,vec3(.138,.145,.139),mica * .58);
         rock = mix(rock,vec3(.62,.585,.501),feldspar * .51);
         float lichen = smoothstep(.53,.70,slab.x) * smoothstep(.42,.60,chips.x)
@@ -181,19 +189,19 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
         vec3 albedo = rock * tint;
         float rockExposure = 1.0;
         #if LAND
-          float grass = smoothstep(.49,.92,slope) * smoothstep(.56,2.8,world.y)
-            * (1.0 - smoothstep(27.0,62.0,world.y)) * smoothstep(.17,.51,slab.x);
+          float grass = smoothstep(.53,.93,slope) * smoothstep(.56,2.8,world.y)
+            * (1.0 - smoothstep(27.0,62.0,world.y)) * smoothstep(.14,.47,slab.x + .32 * (wash - .5));
           // The overlook sits on a weathered sheet above the shore.
           vec2 ledge = world.xz - vec2(50.0,-20.0);
           vec2 shelf = vec2(ledge.x + .29 * ledge.y, ledge.y - .22 * ledge.x);
           float exposure = 1.0 - smoothstep(.54,1.0,length(shelf / vec2(13.0,19.0)));
-          grass *= 1.0 - exposure * (.62 + .21 * broadMottle);
+          grass *= 1.0 - exposure * (.80 + .19 * broadMottle);
           float turf = mix(slab.x, smoothstep(.17,.82,chips.x), chipAmount * .77);
           vec3 meadow = mix(vec3(.043,.067,.023),vec3(.154,.193,.072),turf);
           vec3 straw = vec3(.196,.174,.068) * (.66 + .34 * broadMottle);
           meadow = mix(meadow,straw,feldspar * broadMottle * .46);
           albedo = mix(rock, meadow, grass);
-          rockExposure = mix(1.0,.06,grass);
+          rockExposure = mix(1.0,.18,grass);
           float snow = smoothstep(snowline - 6.0, snowline + 18.0, world.y + slab.x * 14.0)
             * smoothstep(.51,.81,slope + .13 * slab.x);
           albedo = mix(albedo, vec3(.66,.72,.78) * (.83 + .17 * cavity), snow);

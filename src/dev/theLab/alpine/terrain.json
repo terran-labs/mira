@@ -8,7 +8,8 @@
       "paragraphs": [
         "The Lab follows a 30 m shelf. At 62 positions it lays out four probes, 2.6 m apart front to back and 1.7 m across. Each probe finds the triangle beneath it in each mesh and measures the vertical difference. The graph plots the largest difference at each stop. Slope comes from a plane fitted to the four heights on the selected mesh.",
         "The two grids sample the same hill. They still disagree by up to 63 cm because their triangles cut across its curves differently. Sharing the shelf brings the measured peak to zero. The fine grid replaces the centre of a rectangle on Low, with four strips joining it to the coarse perimeter. Low goes from 45,530 to 45,834 terrain triangles. High stays at 115,000.",
-        "That extra 0.67% buys agreement along this route. It says little about GPU time. The Lab builds a second Low mesh on first use and releases it when you leave Traverse. The probes omit tyres, rock props, suspension and body contact. In play, compare each tier directly with the physics surface. Two matching pictures can still be wrong."
+        "That extra 0.67% buys agreement along this route. It says little about GPU time. The Lab builds a second Low mesh on first use and releases it when you leave Traverse. These probes omit tyres, rock props, suspension and body contact. Two matching pictures can still be wrong.",
+        "In a separate physics check, we turned the High ground into a fixed Rapier triangle collider. We cast 248 vertical rays at the four wheel positions along the route and compared the hits with the visible triangles. The original Low surface missed by up to 63 cm. With the shared shelf, both surfaces agreed with the collider to within 0.011 mm. This checks a collider made from the study itself. Mira’s playable terrain uses a different grid."
       ],
       "links": [
         {

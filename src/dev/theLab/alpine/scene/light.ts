@@ -147,12 +147,14 @@ export function makeSky(uniforms: Climate) {
         if (detail > .5) filaments += noise2(p * 14.3 + 2.0) * .06;
         else filaments += .03;
         float density = body + filaments;
+        float wisps = noise2(p * 32.0 + 5.4);
+        density += (wisps - .5) * .053;
         float edgeAA = clamp(.90 * fwidth(density), .006, .041);
-        float cloud = smoothstep(.563 - edgeAA,.593 + edgeAA,density);
+        float cloud = smoothstep(.61 - edgeAA,.695 + edgeAA,density);
         float veil = .15 * smoothstep(.49,.56,density);
         if (detail > .5) veil *= .62 + .77 * noise2(p * vec2(4.0,9.0));
         float deck = smoothstep(.045,.20,height);
-        vec3 silver = mix(vec3(.51,.61,.72), vec3(.97,.955,.915),smoothstep(.56,.71,density));
+        vec3 silver = mix(vec3(.47,.56,.68), vec3(.97,.955,.915),smoothstep(.58,.78,density));
         silver += directLight * (.06 + .08 * pow(alignment,3.0));
         sky = mix(sky, silver, deck * clamp(cloud * .93 + veil,0.0,1.0));
         gl_FragColor = vec4(sky, 1.0);

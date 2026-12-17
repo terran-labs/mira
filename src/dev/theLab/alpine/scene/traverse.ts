@@ -114,8 +114,8 @@ export function makeTraverse(lowGeometry: BufferGeometry, highGeometry: BufferGe
     const obstacleFloor = MathUtils.lerp(rockLift[i], rockLift[Math.min(i + 1, routeStations - 1)], station - i)
     const surface = (low ? lowHeight : highHeight)(position.x, position.z)
     position.y = Math.max(support + eyeHeight, surface + .85, obstacleFloor, clearance(position.x, position.z))
-    // Look past the local shelf toward the valley while keeping the lake on the left.
-    target.set(MathUtils.lerp(38, 17, fraction), MathUtils.lerp(26, 21, fraction), MathUtils.lerp(-41, -103, fraction))
+    // Look across the fall line so the driver sees the shelf in profile.
+    target.set(-23, MathUtils.lerp(15, 23, fraction), MathUtils.lerp(-33, -103, fraction))
     return {
       position,
       target,
