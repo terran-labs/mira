@@ -1636,6 +1636,18 @@ export class Shell implements System {
    * and made again once it can be; returns true when it took the entry.
    */
   deferEntry?: (enter: () => void) => boolean
+  private releaseDeferredEntryAudio?: () => void
+
+  resumeDeferredEntry(enter: () => void, releaseAudio?: () => void): void {
+    this.releaseDeferredEntryAudio = releaseAudio
+    try { enter() } finally { this.releaseDeferredEntryHold() }
+  }
+
+  private releaseDeferredEntryHold(): void {
+    const release = this.releaseDeferredEntryAudio
+    this.releaseDeferredEntryAudio = undefined
+    release?.()
+  }
 
   play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
     if (this.dropping) return
@@ -1859,6 +1871,9 @@ export class Shell implements System {
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
     let seen = 0
     try { seen = Number(localStorage.getItem('mira.descents')) || 0; localStorage.setItem('mira.descents', String(seen + 1)) } catch { /* Storage is optional. */ }
+    // The flight needs the first hold to schedule its warp. Direct entry still overlaps
+    // the pending hold with its own silent loading hold.
+    this.releaseDeferredEntryHold()
     // The music slows and fades over the dive (issue 453), ending before the cloud covers the view.
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
@@ -5404,8 +5419,9 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     ready() {
       stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = undefined
       const enter = pending
-      pending = undefined; show()
-      try { enter?.() } finally { releasePendingAudio?.(); releasePendingAudio = undefined }
+      const releaseAudio = releasePendingAudio
+      pending = undefined; releasePendingAudio = undefined
+      shell.resumeDeferredEntry(() => { show(); enter?.() }, releaseAudio)
     },
     dispose() {
       stopPreLoop(); stopGate(); events.abort(); clearInterval(countdown); line.remove(); resetStackLayout()

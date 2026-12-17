@@ -60,6 +60,42 @@ function flight() {
   return { shell, galaxy, page, input }
 }
 
+it('gives a deferred cinematic flight the first loading hold for its warp', async () => {
+  const { shell, galaxy } = flight()
+  const descend = vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  const releasePending = vi.fn()
+  const releaseFlight = vi.fn()
+  let flightReleased = false
+  shell.audio.holdLoadingAudio.mockImplementation((options?: { descentSeconds?: number }) => {
+    expect(releasePending).toHaveBeenCalledOnce()
+    expect(options?.descentSeconds).toBeGreaterThan(0)
+    return () => {
+      if (flightReleased) return
+      flightReleased = true
+      releaseFlight()
+    }
+  })
+  shell.onWorldArrival = vi.fn()
+  let arriving!: Promise<void>
+  shell.resumeDeferredEntry(() => { arriving = shell.descent('desert', () => { shell.started = true }) }, releasePending)
+  await vi.runAllTimersAsync()
+  await arriving
+  expect(releasePending).toHaveBeenCalledOnce()
+  expect(shell.audio.holdLoadingAudio).toHaveBeenCalledOnce()
+  expect(descend).toHaveBeenCalledOnce()
+  expect(releaseFlight).toHaveBeenCalledOnce()
+  expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+})
+
+it('releases the pending physics hold when the deferred callback throws before entry', () => {
+  const { shell } = flight()
+  const releasePending = vi.fn()
+  const fail = () => { throw new Error('Entry failed') }
+  expect(() => shell.resumeDeferredEntry(fail, releasePending)).toThrow('Entry failed')
+  expect(releasePending).toHaveBeenCalledOnce()
+  expect(shell.audio.holdLoadingAudio).not.toHaveBeenCalled()
+})
+
 it('keeps the galaxy pan free of world building and holds the cloud through the last warm draw, even on skip', async () => {
   const { shell, galaxy, input, page } = flight()
   const dive = vi.spyOn(galaxy, 'descend')
@@ -201,7 +237,7 @@ it('keeps the default Alpine row title after entering a generated room', () => {
   expect(name({ ...anchor, room: 'public-alpine#2', slot: 2 })).toBe(publicPlanetIdentity('alpine', 2)!.name)
 })
 
-it.each([false, true])('holds audio across direct entry and only cues a manual join (automatic: %s)', async automatic => {
+it.each([false, true])('keeps deferred direct entry muted and only cues a manual join (automatic: %s)', async automatic => {
   const { shell } = flight()
   let holds = 0
   shell.audio.holdLoadingAudio = () => { holds++; return () => { holds-- } }
@@ -212,13 +248,15 @@ it.each([false, true])('holds audio across direct entry and only cues a manual j
     stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(), lobbySolarHour: () => 13,
     begin: () => { shell.started = true }, sessionNet,
     onPlay: () => {
-      expect(holds).toBe(1)
+      expect(holds).toBe(2)
       expect(shell.game.holdDraws || shell.ground.staged).toBe(false)
     },
     onPrepareWorldArrival: vi.fn(() => expect(holds).toBe(1)),
     onWorldArrival: vi.fn(() => expect(holds).toBe(0)),
   })
-  shell.play(false, automatic, undefined, 'desert')
+  const releasePending = shell.audio.holdLoadingAudio()
+  shell.resumeDeferredEntry(() => shell.play(false, automatic, undefined, 'desert'), releasePending)
+  expect(holds).toBe(1)
   expect(shell.game.holdDraws).toBe(true)
   await vi.runAllTimersAsync()
   expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()

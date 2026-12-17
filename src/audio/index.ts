@@ -387,37 +387,46 @@ export class GameAudio implements System {
     master.cancelScheduledValues(now); master.setValueAtTime(0, now)
     // Nothing to download, so the lobby has music from the first gesture.
     this.score?.setActive(true, Math.max(crossfade.value, ARRIVAL_SCORE_FADE))
-    const bang = this.bangPop
-    this.bangPop = undefined
-    if (bang !== undefined && !this.paused) {
-      // Begun by the tap that starts the Big Bang (src/ui/TapToBegin.ts): no fade. The score's
-      // swell starts with the opening's first frame and its drop lands on the pop. Scheduled
-      // early by the output's latency, so what is heard lines up with what is seen.
-      const latency = Math.min(0.1, Math.max(0, (context as { outputLatency?: number }).outputLatency || context.baseLatency || 0))
-      const start = now + Math.max(0.01, BANG_FRAME - latency)
-      master.setValueAtTime(muted.value ? 0 : masterVolume.value, start)
-      this.score?.synth.bang(start, start + bang)
-      this.bangAt = { context: start + latency, page: performance.now() + (start + latency - now) * 1000 }
-    } else if (!this.paused) master.linearRampToValueAtTime(muted.value ? 0 : masterVolume.value, now + ARRIVAL_FADE)
+    const bang = this.pendingBang
+    this.pendingBang = undefined
+    if (!(bang?.stillOpening() && this.beginIfRunning(bang.seconds, false)) && !this.paused) {
+      master.linearRampToValueAtTime(muted.value ? 0 : masterVolume.value, now + ARRIVAL_FADE)
+    }
     markSoundStarted()
   }
-  /** Seconds from the tap's opening to the pop, while a Big Bang start is asked for. */
-  private bangPop?: number
-  /** When the Big Bang's sound was scheduled to be heard, for checks: audio clock and page clock. */
+  private pendingBang?: { seconds: number; stillOpening: () => boolean }
+  /** When the Big Bang's sound was scheduled to be heard on the audio and page clocks. */
   bangAt?: { context: number; page: number }
-  /**
-   * Start sound for the lobby's Big Bang, from inside the gesture that begins it: the score
-   * arrives with a swell and lands its drop `popSeconds` later, on the opening's pop, instead
-   * of fading in. Resolves once the sound is scheduled, or at once if sound had already
-   * started (then nothing changes). Call it inside the gesture: Safari needs that to resume.
-   */
-  begin(popSeconds: number): Promise<void> {
-    if (this.disposed || this.context) return Promise.resolve()
-    this.bangPop = popSeconds
+
+  /** Arm the opening while the tap gate owns the veil. */
+  begin(popSeconds: number, stillOpening: () => boolean): Promise<void> {
+    if (this.disposed || this.bangAt || !stillOpening()) return Promise.resolve()
+    if (this.context) {
+      this.beginIfRunning(popSeconds)
+      return Promise.resolve()
+    }
+    this.pendingBang = { seconds: popSeconds, stillOpening }
     return this.unlock()
   }
+
+  /** Schedule at the reveal without queuing audio that could arrive after the opening. */
+  beginIfRunning(popSeconds: number, smoothScore = true): boolean {
+    const context = this.context, master = this.master?.gain, score = this.score
+    if (this.bangAt || this.disposed || this.paused || this.backgrounded || this.enabled || this.loadingHolds > 0 ||
+        this.silenced || this.musicSilenced || context?.state !== 'running' || !master || !score) return false
+    const now = context.currentTime
+    const latency = Math.min(0.1, Math.max(0, context.outputLatency || context.baseLatency || 0))
+    const start = now + Math.max(0.01, BANG_FRAME - latency)
+    // The lobby may already be fading in. Hold its current level and reach full gain
+    // by the first frame without a discontinuity in the speaker gain.
+    holdGain(master, now)
+    master.linearRampToValueAtTime(masterVolume.value, start)
+    score.synth.bang(start, start + popSeconds, smoothScore)
+    this.bangAt = { context: start + latency, page: performance.now() + (start + latency - now) * 1000 }
+    return true
+  }
   /** Forget a Big Bang start that did not happen in time: sound arriving later fades in as usual. */
-  cancelBegin(): void { this.bangPop = undefined }
+  cancelBegin(): void { this.pendingBang = undefined }
   /** The mix, in three steps with the page given a turn between them so no frame is held up. */
   private async buildGraph(context: AudioContext): Promise<void> {
     let mark = performance.now()
@@ -539,9 +548,12 @@ export class GameAudio implements System {
     const output = this.loadingGain, context = this.context
     if (!seconds || !(seconds > 0) || !descentWarp.value || !output || !context || this.disposed || this.paused || context.state !== 'running') return false
     const now = output.context.currentTime, end = now + seconds
+    const fadeOutStart = Math.max(now, end - .2)
     holdGain(output.gain, now)
-    // Level (or still rising from an earlier release) until the last fifth of a second, then to exact zero.
-    output.gain.linearRampToValueAtTime(1, Math.max(now, end - .2))
+    // A deferred join can hand the flight a silent output. Bring it up under the start
+    // of the whoosh and hold it there until the existing end fade.
+    output.gain.linearRampToValueAtTime(1, Math.min(now + .12, fadeOutStart))
+    output.gain.setValueAtTime(1, fadeOutStart)
     output.gain.linearRampToValueAtTime(0, end)
     this.score?.beginDescent(seconds)
     if (this.uiCueBus && cuesVolume.value > 0 && this.cueStops.size < 32) {

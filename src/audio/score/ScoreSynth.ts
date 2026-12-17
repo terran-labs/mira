@@ -23,6 +23,7 @@
 import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
 import type { SoundscapeProfile } from './soundscapes'
 import { IdlePlug, TimedPlug } from '../Engine'
+import { holdGain } from '../holdGain'
 import { kRate } from '../kRate'
 import { AirLevel } from '../airLevel'
 
@@ -954,10 +955,21 @@ export class ScoreSynth {
    * a swell through the squeeze from `start`, then on the pop a sub drop, a crash and a brass
    * hit, with the pads, drone and bass held back until that moment and blooming with it.
    */
-  bang(start: number, pop: number): void {
-    // Full level from the swell's first instant: setLevel's ease would choke its first frame.
-    this.setLevel(1, 0.05); this.out.gain.cancelScheduledValues(start); this.out.gain.setValueAtTime(1, start)
-    this.pump.gain.cancelScheduledValues(start); this.pump.gain.setValueAtTime(0, start)
+  bang(start: number, pop: number, smooth = false): void {
+    if (smooth) {
+      // The warm lobby can already be audible. Keep its current gains continuous
+      // and reach the same opening levels by the scheduled start of the riser.
+      if (this.parked) { this.out.connect(this.output); this.parked = false }
+      this.parkAt = Infinity
+      const now = this.context.currentTime
+      holdGain(this.out.gain, now); holdGain(this.pump.gain, now)
+      this.out.gain.linearRampToValueAtTime(1, start)
+      this.pump.gain.linearRampToValueAtTime(0, start)
+    } else {
+      // Full level from the swell's first instant: setLevel's ease would choke its first frame.
+      this.setLevel(1, 0.05); this.out.gain.cancelScheduledValues(start); this.out.gain.setValueAtTime(1, start)
+      this.pump.gain.cancelScheduledValues(start); this.pump.gain.setValueAtTime(0, start)
+    }
     this.riser(start, Math.max(0.05, pop - start))
     // The riser climbs from silence and is not heard for its first 0.1 s. Here its onset is the
     // tap's answer, so it starts soft but audible (about 10 dB under its peak), on the first frame.

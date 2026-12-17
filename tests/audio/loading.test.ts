@@ -31,6 +31,43 @@ function mix() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('loading audio', () => {
+  it('schedules the original opening once and ramps from the current master gain', () => {
+    const { audio, clock, output } = mix()
+    const bang = vi.fn()
+    audio['context'] = Object.assign(clock, { close: vi.fn(), baseLatency: .02 }) as unknown as AudioContext
+    audio['master'] = output as unknown as GainNode
+    audio['score'] = { synth: { bang }, dispose: vi.fn() } as unknown as NonNullable<typeof audio['score']>
+    try {
+      expect(audio.beginIfRunning(1.2)).toBe(true)
+      expect(audio.beginIfRunning(1.2)).toBe(false)
+      expect(bang).toHaveBeenCalledOnce()
+      const [start, pop] = bang.mock.calls[0]
+      expect(pop - start).toBeCloseTo(1.2)
+      expect(audio.bangAt?.context).toBeCloseTo(start + .02)
+      expect(output.gain.cancelAndHoldAtTime).toHaveBeenCalledWith(clock.currentTime)
+      expect(output.gain.linearRampToValueAtTime).toHaveBeenCalledWith(expect.any(Number), start)
+    } finally { audio.dispose() }
+  })
+
+  it('does not play a pending Bang after the veil has left while the graph is building', async () => {
+    const { audio, clock, output } = mix()
+    let finishGraph!: () => void, stillOpening = true
+    const bang = vi.fn()
+    audio['pending'] = Object.assign(clock, { close: vi.fn(), resume: vi.fn(async () => {}) }) as unknown as AudioContext
+    audio['graph'] = new Promise<void>(resolve => { finishGraph = resolve })
+    audio['master'] = { gain: { ...output.gain, cancelScheduledValues: vi.fn() }, disconnect: vi.fn() } as unknown as GainNode
+    audio['score'] = { synth: { bang }, setActive: vi.fn(), dispose: vi.fn() } as unknown as NonNullable<typeof audio['score']>
+    vi.spyOn(audio as unknown as { syncMix(): void }, 'syncMix').mockImplementation(() => {})
+    try {
+      const start = audio.begin(1.2, () => stillOpening)
+      stillOpening = false
+      finishGraph()
+      await start
+      expect(bang).not.toHaveBeenCalled()
+      expect(audio.bangAt).toBeUndefined()
+    } finally { audio.dispose() }
+  })
+
   it('schedules silence on the speaker clock before another frame and resumes only after the last entry releases', () => {
     const { audio, clock, output, mix: source, meter, connect } = mix()
     try {
