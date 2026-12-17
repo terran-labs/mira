@@ -105,7 +105,7 @@ const unit = (bits: number) => (bits & 1023) / 1023
  * mask's margin) or within 30 m of a river or pool, a fifth on open sand. A cell's hash is stateless,
  * so dropping a cactus moves no other tree.
  */
-function desertCactusShare(data: TerrainData, x: number, z: number, half: number, invCell: number): number {
+export function desertCactusShare(data: TerrainData, x: number, z: number, half: number, invCell: number): number {
   const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
   const rock = data.volcanic[i] ?? 0
   const edge = smoothstep(0.15, 0.4, rock) * (1 - 0.75 * smoothstep(0.6, 0.9, rock))
