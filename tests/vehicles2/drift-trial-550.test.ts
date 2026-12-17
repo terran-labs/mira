@@ -108,7 +108,7 @@ describe('sustained rear side grip', () => {
 })
 
 describe('front steering under a sustained pull (#550 comparison)', () => {
-  it('is stock when off, during the bite, unset, and the moment the pull ends', () => {
+  it('is stock when off, during the bite, unset, before the tail breaks loose, and the moment the pull ends', () => {
     const keep = DRIFT_TRIAL_TUNES['cyber.leviathan']
     try {
       const s = new DriftTrialState()
@@ -122,9 +122,17 @@ describe('front steering under a sustained pull (#550 comparison)', () => {
       t.step('cyber.leviathan', true, false, keep.bite * 0.5)
       expect(t.frontSteer(), 'during the bite').toBe(1)
       t.step('cyber.leviathan', true, false, keep.bite + keep.fade)
+      expect(t.frontSteer(), 'past the bite but never broken loose').toBe(1)
+      t.noteRearSlip(4 * Math.PI / 180)
+      expect(t.frontSteer(), 'a little slip is not breakaway').toBe(1)
+      t.noteRearSlip(10 * Math.PI / 180)
+      expect(t.frontSteer(), 'eases in from the moment it breaks loose').toBe(1)
+      t.step('cyber.leviathan', true, false, keep.fade)
       expect(t.frontSteer()).toBeCloseTo(0.8)
       t.step('cyber.leviathan', false, false, 1 / 60)
       expect(t.frontSteer(), 'released').toBe(1)
+      t.step('cyber.leviathan', true, false, keep.bite + keep.fade)
+      expect(t.frontSteer(), 'a new pull starts tight again').toBe(1)
     } finally { DRIFT_TRIAL_TUNES['cyber.leviathan'] = keep }
   })
 })

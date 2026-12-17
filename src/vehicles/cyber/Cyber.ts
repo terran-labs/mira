@@ -1008,6 +1008,7 @@ export class Cyber extends Vehicle {
       let recovery = 0
       if (rearLoose) {
         const slipAngle = Math.atan2(Math.abs(vS), Math.abs(vF))
+        this.driftTrial.noteRearSlip(slipAngle)
         const u = clamp(slipAngle / HANDBRAKE_RECOVERY_ANGLE, 0, 1)
         recovery = u * u * (3 - 2 * u)
       }

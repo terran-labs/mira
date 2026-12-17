@@ -40,6 +40,12 @@ export interface DriftTrialTune {
    * held; the instant it is released the front steers as stock again. A comparison setting (#550).
    */
   readonly frontSteer?: number
+  /**
+   * Degrees of rear tyre slip that count as the tail having broken loose (default 8). The front
+   * reduction waits for it within the current pull, so a pull that never breaks loose keeps stock
+   * steering, and it eases in over `fade` from the moment it does.
+   */
+  readonly frontSlipDeg?: number
 }
 
 /** The seven wheeled builds that carry the rear handbrake. Tracks (lab only) stay stock. */
@@ -79,6 +85,8 @@ const smooth = (u: number) => u * u * (3 - 2 * u)
 /** Per-vehicle state: how long the current pull has been held and how much release ramp is left. */
 export class DriftTrialState {
   private held = 0
+  /** Seconds into the current pull at which the tail was first seen loose, or -1 until it is. */
+  private looseAt = -1
   private releaseLeft = 0
   /** Was the trial on during the last step (stock steps never start a release ramp). */
   private active = false
@@ -93,13 +101,14 @@ export class DriftTrialState {
   step(build: DriftBuild | null, handbrake: boolean, serviceBraking: boolean, dt: number): void {
     this.build = build
     const tune = this.tune
-    if (!tune) { this.held = 0; this.releaseLeft = 0; this.active = false; return }
+    if (!tune) { this.held = 0; this.looseAt = -1; this.releaseLeft = 0; this.active = false; return }
     if (handbrake) {
       this.held += dt
       this.releaseLeft = 0
     } else {
       if (this.held > 0 && tune.release > 0) this.releaseLeft = 1
       this.held = 0
+      this.looseAt = -1
       this.releaseLeft = serviceBraking ? 0 : Math.max(0, this.releaseLeft - (tune.release > 0 ? dt / tune.release : 1))
     }
     this.active = true
@@ -114,11 +123,25 @@ export class DriftTrialState {
     return 1 + (tune.sustain - 1) * smooth(u)
   }
 
-  /** Multiplier on the front wheels' steering target: 1 unless a sustained pull is past its bite. */
+  /**
+   * A handbraked rear wheel's slip angle this step (radians). Once it reaches the tune's frontSlipDeg
+   * during a pull, the tail counts as loose until the pull ends.
+   */
+  noteRearSlip(angle: number): void {
+    const tune = this.tune
+    if (!tune || tune.frontSteer === undefined || this.held <= 0 || this.looseAt >= 0) return
+    if (angle >= (tune.frontSlipDeg ?? 8) * Math.PI / 180) this.looseAt = this.held
+  }
+
+  /**
+   * Multiplier on the front wheels' steering target: 1 unless a sustained pull is past its bite and
+   * its tail has broken loose, then eased to frontSteer over `fade` from that moment.
+   */
   frontSteer(): number {
     const tune = this.tune
-    if (!tune || !this.active || tune.frontSteer === undefined || tune.frontSteer === 1 || this.held <= tune.bite) return 1
-    const u = tune.fade > 0 ? Math.min(1, (this.held - tune.bite) / tune.fade) : 1
+    if (!tune || !this.active || tune.frontSteer === undefined || tune.frontSteer === 1 || this.held <= tune.bite || this.looseAt < 0) return 1
+    const from = Math.max(tune.bite, this.looseAt)
+    const u = tune.fade > 0 ? Math.min(1, Math.max(0, this.held - from) / tune.fade) : 1
     return 1 + (tune.frontSteer - 1) * smooth(u)
   }
 
@@ -139,7 +162,7 @@ export class DriftTrialState {
     return 1 + (hbBase - 1) * smooth(this.releaseLeft)
   }
 
-  reset(): void { this.held = 0; this.releaseLeft = 0; this.active = false }
+  reset(): void { this.held = 0; this.looseAt = -1; this.releaseLeft = 0; this.active = false }
 }
 
 /** The trial build for a kind and its configuration name, or null when it has none (Tracks). */
