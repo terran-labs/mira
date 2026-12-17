@@ -24,7 +24,7 @@ function cabin() {
   const box = (parts: StockParts, role: string, size: Point, at: Point, turn: Point = [0, 0, 0]) =>
     parts.box(role, size, at, 0, turn, 0)
   box(interior, 'CyberInterior', [1.76, 2.28, 0.06], [0, 0.3, 0.48])
-  dashboard(interior, trim, screen)
+  dashboard(interior, screen)
   box(interior, 'CyberInterior', [0.3, 1.3, 0.22], [0, 0.62, 0.61])
   box(seats, 'CyberSeat', [0.26, 0.42, 0.05], [0, 0.42, 0.745])
   box(interior, 'CyberLiner', [1.1, 0.012, 0.3], [0, -0.948, 1.22])
@@ -32,7 +32,6 @@ function cabin() {
   for (const side of [-1, 1]) {
     box(trim, 'CyberInteriorLight', [0.024, 0.014, 0.33], [side * 0.57, -0.946, 1.22])
     box(trim, 'CyberInteriorLight', [0.03, 0.1, 0.44], [side * 0.86, -0.075, 1.3], [0, side * 0.36, 0])
-    box(interior, 'CyberInterior', [0.03, 1.1, 0.4], [side * 0.9, 0.26, 0.83])
     const x = side * 0.42
     box(seats, 'CyberSeat', [0.5, 0.5, 0.13], [x, 0.54, 0.62])
     const dst = side < 0 ? driver : seats,
@@ -72,7 +71,7 @@ function cabin() {
   ]
 }
 
-function dashboard(interior: StockParts, trim: StockParts, screen: StockParts) {
+function dashboard(interior: StockParts, screen: StockParts) {
   const matte = 'CyberInterior'
   const satin = 'CyberInteriorLight'
   // The strip sits on the back of a formed channel, with the top lip and lower
@@ -83,10 +82,12 @@ function dashboard(interior: StockParts, trim: StockParts, screen: StockParts) {
     [1.46, 0.981], [1.86, 1.068],
   ]
   const stations = [-0.86, -0.68, 0.68, 0.86]
+  const endReturn = 0.11
+  const strip = 4
   const count = profile.length
   const points = stations.flatMap((x, i) => profile.map(([y, z]): Point => {
     // Return the brow into the door at each end, following the glazing taper.
-    const sideReturn = i === 0 || i === stations.length - 1 ? 0.11 : 0
+    const sideReturn = i === 0 || i === stations.length - 1 ? endReturn : 0
     return [x, y - sideReturn, z]
   }))
   const faces: number[][] = [profile.map((_, i) => count - 1 - i)]
@@ -96,17 +97,16 @@ function dashboard(interior: StockParts, trim: StockParts, screen: StockParts) {
     for (let i = 0; i < count; i++) {
       const next = (i + 1) % count
       faces.push([offset + i, offset + next, offset + next + count, offset + i + count])
-      materials.push(i === 4 ? satin : matte)
+      materials.push(i === strip ? satin : matte)
     }
   }
   faces.push(profile.map((_, i) => (stations.length - 1) * count + i))
   materials.push(matte)
   interior.surface(materials, points, faces, 0)
 
-  for (const side of [-1, 1]) {
-    // A low strip in the door cap continues the dash line and ends at the pillar.
-    trim.box(satin, [0.013, 0.70, 0.009], [side * 0.874, 0.78, 1.035], 0, [0, 0, 0], 0)
-  }
+  const [topY, topZ] = profile[strip]
+  const [bottomY, bottomZ] = profile[strip + 1]
+  doorCards(interior, matte, satin, stations.at(-1)!, [topY - endReturn, topZ], [bottomY - endReturn, bottomZ])
   interior.box(matte, [0.46, 0.036, 0.238], [0.02, 1.220, 1.124], 0.012, [-0.3, 0, 0], 0)
   // Sink the display into the chamfered housing. A taper flares into the shelf
   // behind it, leaving the offset display visibly supported when viewed sideways.
@@ -115,6 +115,43 @@ function dashboard(interior: StockParts, trim: StockParts, screen: StockParts) {
     [[-0.074, 1.25, 1.04], [0.114, 1.25, 1.04], [0.114, 1.39, 1.04], [-0.074, 1.39, 1.04]],
     [[-0.046, 1.228, 1.105], [0.086, 1.228, 1.105], [0.086, 1.266, 1.105], [-0.046, 1.266, 1.105]],
   ], 0)
+}
+
+/** The satin face is inset into the same door card that forms its cap and
+ * lower return. Follow the height and rake of the brow at the A-pillar. */
+function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: number, top: Pair, bottom: Pair) {
+  for (const side of [-1, 1]) {
+    const back = (y: number): Point[] => section(0.885, y, y)
+    const points = [...back(-0.29), ...back(0.38), ...section(dashEdge - 0.002, top[0], bottom[0])]
+    const count = points.length / 3
+    const faces = [Array.from({ length: count }, (_, i) => i)]
+    const roles = [matte]
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < count; i++) {
+        const a = row * count + i
+        const b = row * count + (i + 1) % count
+        faces.push([a, a + count, b + count, b])
+        roles.push(row === 1 && i === 4 ? satin : matte)
+      }
+    }
+    faces.push(Array.from({ length: count }, (_, i) => points.length - 1 - i))
+    if (side < 0) for (const face of faces) face.reverse()
+    roles.push(matte)
+    parts.surface(roles, points, faces, 0)
+
+    function section(x: number, topY: number, bottomY: number): Point[] {
+      const [zTop, zBottom] = [top[1], bottom[1]]
+      return [
+        [side * x, bottomY, 0.63],
+        [side * (x + 0.033), bottomY, 0.63],
+        [side * (x + 0.033), topY, zTop + 0.016],
+        [side * x, topY, zTop + 0.009],
+        [side * (x + 0.002), topY, zTop],
+        [side * (x + 0.002), bottomY, zBottom],
+        [side * x, bottomY, zBottom - 0.008],
+      ]
+    }
+  }
 }
 
 function thrusters() {

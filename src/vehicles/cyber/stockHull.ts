@@ -122,7 +122,7 @@ export function lightBarClip(end: 'front' | 'rear', role: string, border = 0): S
   return box(high.clone().sub(low).addScalar(2 * border), low.add(high).multiplyScalar(0.5), role)
 }
 
-function shutlines(finished: boolean) {
+function shutlines() {
   const cuts: Solid[] = []
   for (const side of [-1, 1]) {
     for (const [y, top] of [
@@ -137,15 +137,13 @@ function shutlines(finished: boolean) {
       dz = frontZ(1.88) - frontZ(2.58),
       pitch = Math.atan2(dz, dy),
       halfLength = Math.hypot(dy, dz) / 2
-    // The Standard hood gap opens at the surface and pinches into a dark
+    // The close hood gap opens at the surface and pinches into a dark
     // channel. The sloped walls catch light on both folded panel edges.
-    const hoodCut = finished
-      ? convex([-halfLength, halfLength].flatMap((y) =>
-        [[-0.006, -0.012], [0.006, -0.012], [-0.00275, 0.012], [0.00275, 0.012]]
-          .map(([x, z]) => v(x, y, z))), liner).map((face) => ({
-        ...face, mat: Math.abs(face.plane.normal.x) > 0.5 ? steel : liner,
-      }))
-      : box(v(0.0055, 2 * halfLength, 0.024), v(0, 0, 0), liner)
+    const hoodCut = convex([-halfLength, halfLength].flatMap((y) =>
+      [[-0.006, -0.012], [0.006, -0.012], [-0.00275, 0.012], [0.00275, 0.012]]
+        .map(([x, z]) => v(x, y, z))), liner).map((face) => ({
+      ...face, mat: Math.abs(face.plane.normal.x) > 0.5 ? steel : liner,
+    }))
     cuts.push(
       transform(hoodCut, (p) =>
         p
@@ -221,12 +219,11 @@ export function steelShell(
   detail: boolean,
   tubGuards = wells.length ? wellCutters(0.03) : [],
   bells = true,
-  finished = false,
 ) {
   const windows = buildCyberWindowCutters(),
     cuts = [...windows, ...wells]
   if (detail) {
-    cuts.push(...shutlines(finished))
+    cuts.push(...shutlines())
     if (bells) cuts.push(...bellyCuts(16))
   }
   const keep = [
@@ -258,7 +255,7 @@ export function steelShell(
     for (const cut of cuts) fs = fs.flatMap((q) => outside(q, cut))
     return fs
   })
-  return tonneau([...(finished ? dressApertures(outer, windows) : outer), ...inner], finished)
+  return tonneau([...(detail ? dressApertures(outer, windows) : outer), ...inner], detail)
 }
 
 function surface(hull: Solid, axis: 'x' | 'z', at: T.Vector3, positive: boolean) {
@@ -760,7 +757,7 @@ export function distant(geometry: Solid[], hardware: readonly T.Group[], level: 
 }
 export function buildCyberHull(hardware: readonly T.Group[]): T.Group[] {
   const { hull, rough, cabin, wells } = stockCyberEnvelope()
-  const skin = solidGroup('LOD0_Steel', [steelShell(hull, cabin, wells, true, undefined, true, true)])
+  const skin = solidGroup('LOD0_Steel', [steelShell(hull, cabin, wells, true)])
   const trim = solidGroup('LOD0_Cladding', cladding(hull, 0))
   const midTrim = cladding(rough, 1)
   const medium = distant([steelShell(rough, cabin, wells, false), ...midTrim], hardware, 1)
