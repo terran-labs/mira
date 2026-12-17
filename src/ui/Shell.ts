@@ -190,8 +190,12 @@ const clampTo = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo),
 const SHEET_BACKDROP = 0.7
 const BIOME_LOWER_CONTROLS = '.lobby-gear-dock, .lobby-version-dock, .galaxy-links, .galaxy-totals-footer, .lobby-footer'
 /** Point the licence disclosures in `root` at the captured entry version's copies. Only those links, never invite or networking links. */
+function pinLicenses(root: ParentNode): void {
+  for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href^="/brand/licenses/"]')) anchor.setAttribute('href', frozenResourceURL(anchor.getAttribute('href')!))
+}
+
 /** The space in a name that splits it most evenly in two, or -1 for a name of one word. */
-export function evenWordBreak(text: string): number {
+function evenWordBreak(text: string): number {
   let best = -1, longest = Infinity
   for (let i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) {
     const line = Math.max(i, text.length - i - 1)
@@ -204,11 +208,11 @@ export function evenWordBreak(text: string): number {
  * A planet's name in its caption (#747). Its most even word break is a space marked
  * .galaxy-name-break: one line as ever, and a line break only on a chip marked is-name-wrapped,
  * the last resort when no single line has room (labels.ts CaptionOption.wrap). A hidden twin
- * caption after it holds the two lines, and every rule that sets the name's type sets theirs
- * (shell.css): they are measured whatever the drawn name does, and a wrap cannot feed back
- * into the next layout.
+ * caption after it holds the name in one line and in its two, and every rule that sets the name's
+ * type sets theirs (shell.css): all three are measured whatever the drawn name does, so a wrap,
+ * a rotation or a new name while wrapped can never leave a stale size or feed back into the layout.
  */
-export function writeCaptionName(chip: HTMLElement, text: string): void {
+function writeCaptionName(chip: HTMLElement, text: string): void {
   const name = chip.querySelector<HTMLElement>('.galaxy-caption-text:not(.galaxy-name-lines) > strong')
   if (!name) return
   let twin = chip.querySelector<HTMLElement>(':scope > .galaxy-name-lines')
@@ -216,11 +220,12 @@ export function writeCaptionName(chip: HTMLElement, text: string): void {
     twin = document.createElement('span')
     twin.className = 'galaxy-caption-text galaxy-name-lines'
     twin.setAttribute('aria-hidden', 'true')
-    for (let i = 0; i < 2; i++) twin.append(Object.assign(document.createElement('span'), { className: 'galaxy-name-line' }))
+    for (let i = 0; i < 3; i++) twin.append(Object.assign(document.createElement('span'), { className: 'galaxy-name-line' }))
     chip.append(twin)
   }
   const at = evenWordBreak(text)
-  const [first, second] = twin.children
+  const [whole, first, second] = twin.children
+  whole.textContent = text
   if (at < 0) {
     name.textContent = text
     first.textContent = second.textContent = ''
@@ -232,10 +237,6 @@ export function writeCaptionName(chip: HTMLElement, text: string): void {
   name.replaceChildren(text.slice(0, at), gap, text.slice(at + 1))
   first.textContent = text.slice(0, at)
   second.textContent = text.slice(at + 1)
-}
-
-function pinLicenses(root: ParentNode): void {
-  for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href^="/brand/licenses/"]')) anchor.setAttribute('href', frozenResourceURL(anchor.getAttribute('href')!))
 }
 /** Keys that mean "I want to drive": they resume a pause and capture the cursor. */
 /**
@@ -3591,7 +3592,8 @@ export class Shell implements System {
       syncSunHover()
     })
     this.abort.signal.addEventListener('abort', stopFlag, { once: true })
-    const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean; lines?: readonly [HTMLElement, HTMLElement] }>()
+    // `line` and `lines` are the name's hidden twin (writeCaptionName): in one line, and in two.
+    const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean; line?: HTMLElement; lines?: readonly [HTMLElement, HTMLElement] }>()
     this.galaxyWorlds = worlds
     if (this.twins) {
       this.element.classList.add('lobby-twins')
@@ -3655,10 +3657,10 @@ export class Shell implements System {
       keys.set(world.id, key)
       this.labelCaption(chip, text)
       const moon = planetById(world.recipe ?? world.id)?.body?.parent
-      const lines = [...chip.querySelectorAll<HTMLElement>(':scope > .galaxy-name-lines > .galaxy-name-line')] as [HTMLElement, HTMLElement]
-      rows.set(world.id, { name, biome, count, moon: !!moon, lines })
+      const [line, ...lines] = chip.querySelectorAll<HTMLElement>(':scope > .galaxy-name-lines > .galaxy-name-line')
+      rows.set(world.id, { name, biome, count, moon: !!moon, line, lines: lines as [HTMLElement, HTMLElement] })
       for (const row of caption.children) this.chipSizes.observe(row)
-      for (const line of lines) this.chipSizes.observe(line)
+      for (const twin of [line, ...lines]) this.chipSizes.observe(twin)
       chip.addEventListener('click', event => {
         // Galaxy handles pointer gestures, including drags that begin on a caption.
         if (event.detail === 0 || !this.galaxy?.live) {
@@ -4043,14 +4045,15 @@ export class Shell implements System {
         const cssScale = captionScale(place.radius, short).toFixed(2)
         const scale = Number(cssScale)
         const row = rows.get(place.id)!
-        const name = this.chipSize.get(row.name)
+        // Measured on the hidden twin in one line, never on the drawn name, which may be wrapped.
+        const name = this.chipSize.get(row.line ?? row.name)
         const biome = row.biome.textContent ? this.chipSize.get(row.biome) : { width: 0, height: 0 }
         if (!name?.width || !name.height || !biome || (row.biome.textContent && (!biome.width || !biome.height))) return
         const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
         const baseId = this.twins && place.id.endsWith(':private') ? place.id.slice(0, -8) : undefined
         const twinOf = baseId ? byId.get(baseId) : undefined
-        // The name's two lines (writeCaptionName), measured apart from the drawn name so a wrap never feeds back.
-        const lineSizes = row.lines && row.name.querySelector('.galaxy-name-break') ? row.lines.map(line => this.chipSize.get(line)) : undefined
+        // The name's two lines (writeCaptionName): both measured, so it has a word break to wrap at.
+        const lineSizes = row.lines?.map(line => this.chipSize.get(line))
         const wrap = lineSizes?.every(size => size?.width && size.height) ? lineSizes as [CaptionSize, CaptionSize] : undefined
         const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf, wrap }, activeSpace, obstacles, sun)
         if (!options.length) return
@@ -4336,8 +4339,6 @@ export class Shell implements System {
   private readonly chipSizes = new ResizeObserver(entries => {
     let rowsChanged = false
     for (const entry of entries) {
-      // A wrapped name keeps its one-line size: its two lines are measured on their own (writeCaptionName).
-      if (entry.target.matches('.is-name-wrapped .galaxy-caption-text:not(.galaxy-name-lines) > strong')) continue
       const box = entry.borderBoxSize?.[0]
       this.chipSize.set(entry.target, box ? { width: box.inlineSize, height: box.blockSize } : { width: entry.contentRect.width, height: entry.contentRect.height })
       rowsChanged ||= entry.target.matches('.galaxy-caption-text > *')
