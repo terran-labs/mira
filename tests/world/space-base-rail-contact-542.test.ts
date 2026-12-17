@@ -42,6 +42,43 @@ const landing = fixture(
 )
 
 describe('Space-base guardrails (#542)', () => {
+  it('keeps a visible handrail at collider height across a welded seam and leaves a sightline below', () => {
+    const plan = fixture({ ...RAMP, points: [[0, ROAD_Y, -14], [0, ROAD_Y, 0], [0, ROAD_Y, 16]] })
+    const { world } = harness(9.81, false)
+    const built = buildSpaceBaseGeometry(plan)
+    attachSpaceBaseCollider(world, built)
+    world.step()
+    const meshHit = (ray: THREE.Ray, geometry: typeof built) => {
+      let distance = Infinity
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3()
+      for (const role of ['trim', 'shell', 'glow'] as const) {
+        const { positions, indices } = geometry.meshes[role]
+        for (let i = 0; i < indices.length; i += 3) {
+          a.fromArray(positions, 3 * indices[i])
+          b.fromArray(positions, 3 * indices[i + 1])
+          c.fromArray(positions, 3 * indices[i + 2])
+          if (ray.intersectTriangle(a, b, c, false, hit)) distance = Math.min(distance, ray.origin.distanceTo(hit))
+        }
+      }
+      return distance
+    }
+    try {
+      for (const geometry of [buildSpaceBaseGeometry(plan, 0), built]) {
+        for (const z of [-0.2, 0, 0.2]) {
+          const at = new THREE.Vector3(HALF_WIDTH, ROAD_Y + 3, z)
+          const top = world.castRay(new RAPIER.Ray(at, down), 2, true)
+          expect(top).not.toBeNull()
+          if (top) expect(meshHit(new THREE.Ray(at, new THREE.Vector3(0, -1, 0)), geometry)).toBeCloseTo(top.timeOfImpact, 3)
+          const eye = new THREE.Vector3(HALF_WIDTH - 1, ROAD_Y + 1, z)
+          expect(meshHit(new THREE.Ray(eye, new THREE.Vector3(1, 0, 0)), geometry)).toBeGreaterThan(2)
+          expect(world.castRay(new RAPIER.Ray(eye, { x: 1, y: 0, z: 0 }), 2, true)).not.toBeNull()
+        }
+      }
+    } finally {
+      world.free()
+    }
+  })
+
   it('opens only the level road join and removes all of the base contacts together', () => {
     const { world } = harness(9.81, false)
     const built = buildSpaceBaseGeometry(landing)

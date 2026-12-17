@@ -195,7 +195,7 @@ class MeshCollector {
     if (new Set(indices).size === 3) this.guardIdx.push(...indices)
   }
 
-  /** Use the same mitered slab for visible guard skins and welded contact faces. */
+  /** Derive the crash beam, handrail and welded contact slab from common mitered sections. */
   private emitGuardChain({ points: chain, edges }: GuardChain, lod: SpaceBaseLod): void {
     const halfThick = 0.26
     const closed = chain[0] === chain[chain.length - 1]
@@ -212,42 +212,81 @@ class MeshCollector {
       right: [p[0] + x, p[1], p[2] + z],
     })
     const above = (p: V3, dy: number): V3 => [p[0], p[1] + dy, p[2]]
-    const emitQuad = (role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3): void => {
-      this.addQuad(role, a, b, c, d)
+    const handrailHeight = 0.11
+    const beamHeight = 0.56
+    const mix = (a: V3, b: V3, t: number): V3 => [
+      a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+    ]
+    const inset = (s: RailSection, fraction: number): RailSection => ({
+      left: mix(s.left, s.right, fraction), right: mix(s.right, s.left, fraction),
+    })
+    const bands = (s: RailSection) => ({
+      beam: s,
+      handrail: inset(s, 0.34),
+    })
+    const contactQuad = (a: V3, b: V3, c: V3, d: V3): void => {
       this.addGuardTri(a, b, c)
       this.addGuardTri(a, c, d)
     }
-    const skin = (a: V3, b: V3, edge: GuardChain['edges'][number]): void => {
-      if (a === b) return
-      const topA = above(a, height), topB = above(b, height)
-      this.addGuardTri(a, topA, topB)
-      this.addGuardTri(a, topB, b)
-      if (lod <= 1) {
-        const lowerA = above(a, edge.curb), lowerB = above(b, edge.curb)
-        const capA = above(a, height - 0.06), capB = above(b, height - 0.06)
-        if (edge.curb > 0) this.addQuad('accent', a, lowerA, lowerB, b)
-        this.addQuad('trim', lowerA, capA, capB, lowerB)
-        this.addQuad(edge.glow ? 'glow' : 'accent', capA, topA, topB, capB)
-      } else this.addQuad('trim', a, topA, topB, b)
+    const skin = (a: V3, b: V3): void => {
+      if (a !== b) contactQuad(a, above(a, height), above(b, height), b)
+    }
+    const span = (
+      a: RailSection, b: RailSection, low: number, high: number,
+      sides: ArchMaterialRole, crown: ArchMaterialRole, marker = false,
+    ): void => {
+      const al = above(a.left, high), ar = above(a.right, high)
+      const bl = above(b.left, high), br = above(b.right, high)
+      this.addQuad(sides, above(a.left, low), al, bl, above(b.left, low))
+      this.addQuad(sides, above(b.right, low), br, ar, above(a.right, low))
+      if (marker) {
+        const sa = inset({ left: al, right: ar }, 0.44)
+        const sb = inset({ left: bl, right: br }, 0.44)
+        this.addQuad(crown, al, sa.left, sb.left, bl)
+        this.addQuad('glow', sa.left, sa.right, sb.right, sb.left)
+        this.addQuad(crown, sa.right, ar, br, sb.right)
+      } else this.addQuad(crown, al, ar, br, bl)
+      this.addQuad(sides, above(a.right, low), above(a.left, low), above(b.left, low), above(b.right, low))
+    }
+    const visibleEnd = (
+      s: RailSection, low: number, high: number, start: boolean, role: ArchMaterialRole,
+    ): void => {
+      const a = start ? s.right : s.left
+      const b = start ? s.left : s.right
+      this.addQuad(role, above(a, low), above(a, high), above(b, high), above(b, low))
     }
     const emit = (a: RailSection, b: RailSection, edge: GuardChain['edges'][number]): void => {
-      skin(a.left, b.left, edge)
-      skin(b.right, a.right, edge)
+      skin(a.left, b.left)
+      skin(b.right, a.right)
       const aLeftTop = above(a.left, height), aRightTop = above(a.right, height)
       const bLeftTop = above(b.left, height), bRightTop = above(b.right, height)
-      const role = 'trim'
-      if (a.left === b.left) {
-        this.addTri(role, aLeftTop, aRightTop, bRightTop)
-        this.addGuardTri(aLeftTop, aRightTop, bRightTop)
-      } else if (a.right === b.right) {
-        this.addTri(role, aLeftTop, aRightTop, bLeftTop)
-        this.addGuardTri(aLeftTop, aRightTop, bLeftTop)
-      } else emitQuad(role, aLeftTop, aRightTop, bRightTop, bLeftTop)
+      if (a.left === b.left) this.addGuardTri(aLeftTop, aRightTop, bRightTop)
+      else if (a.right === b.right) this.addGuardTri(aLeftTop, aRightTop, bLeftTop)
+      else contactQuad(aLeftTop, aRightTop, bRightTop, bLeftTop)
+
+      const visualA = bands(a), visualB = bands(b)
+      span(visualA.beam, visualB.beam, 0, beamHeight, 'trim', 'trim')
+      span(visualA.handrail, visualB.handrail, height - handrailHeight, height, 'trim', 'shell', edge.glow && lod === 0)
     }
     const cap = (s: RailSection, start: boolean): void => {
       const a = start ? s.right : s.left
       const b = start ? s.left : s.right
-      emitQuad('trim', a, above(a, height), above(b, height), b)
+      contactQuad(a, above(a, height), above(b, height), b)
+      const { beam, handrail } = bands(s)
+      visibleEnd(beam, 0, beamHeight, start, 'trim')
+      visibleEnd(handrail, height - handrailHeight, height, start, 'trim')
+    }
+    // Recess the posts within the crash beam's plan footprint and space them by metres.
+    // A tighter tessellation through a curve need not add a forest of stanchions.
+    const post = (a: RailSection, b: RailSection, start: number, end: number): void => {
+      const at = (t: number) => inset({ left: mix(a.left, b.left, t), right: mix(a.right, b.right, t) }, 0.36)
+      const from = at(start), to = at(end)
+      const low = beamHeight - 0.01, high = height - handrailHeight + 0.01
+      // The post top and bottom sit inside the solid rails.
+      this.addQuad('trim', above(from.left, low), above(from.left, high), above(to.left, high), above(to.left, low))
+      this.addQuad('trim', above(to.right, low), above(to.right, high), above(from.right, high), above(from.right, low))
+      visibleEnd(from, low, high, true, 'trim')
+      visibleEnd(to, low, high, false, 'trim')
     }
     const startSections: Array<RailSection | undefined> = []
     const endSections: Array<RailSection | undefined> = []
@@ -291,9 +330,32 @@ class MeshCollector {
         cap(start, true)
       }
     }
+    const spacing = lod <= 1 ? 4.2 : 8.4
+    const length = segments.reduce((sum, segment) => sum + (segment?.length ?? 0), 0)
+    const endInset = 0.1
+    const count = closed ? Math.max(1, Math.ceil(length / spacing))
+      : length < 1.2 ? 1 : Math.ceil((length - 2 * endInset) / spacing) + 1
+    const pitch = closed ? length / count : count === 1 ? 0 : (length - 2 * endInset) / (count - 1)
+    let nextPost = closed ? pitch * 0.5 : count === 1 ? length * 0.5 : endInset
+    let distance = 0
+    let postIndex = 0
     for (let i = 0; i < segments.length; i++) {
-      const a = startSections[i], b = endSections[i]
-      if (a && b) emit(a, b, edges[i])
+      const a = startSections[i], b = endSections[i], segment = segments[i]
+      if (!a || !b || !segment) continue
+      emit(a, b, edges[i])
+
+      const end = distance + segment.length
+      while (postIndex < count && nextPost <= end + 1e-6) {
+        // A schedule over the whole chain gives a junction one post position.
+        // Move the post wholly onto the owning span so its corners stay recessed.
+        const width = Math.min(0.16 / segment.length, 0.9)
+        const middle = (nextPost - distance) / segment.length
+        const from = Math.max(0, Math.min(middle - width * 0.5, 1 - width))
+        if (segment.length >= 0.08) post(a, b, from, from + width)
+        postIndex++
+        nextPost += pitch
+      }
+      distance = end
     }
   }
 
