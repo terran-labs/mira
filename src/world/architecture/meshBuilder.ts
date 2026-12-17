@@ -16,7 +16,8 @@ import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
-import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
+import { ribbonEdges, ribbonNormals, ribbonTriangles, roadTriangleArea, skybridgeCenterline } from './roadRibbon'
+import { deckSideCount, outsideDeck, resolveDeckLandings, type DeckLanding } from './roadLanding'
 import { anchorRampPointsToTerrain } from './rampGrounding'
 import { terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
@@ -118,6 +119,7 @@ class MeshCollector {
   private readonly idx: Record<ArchMaterialRole, number[]> = {
     shell: [], deck: [], glass: [], glow: [], trim: [], accent: [], foliage: [], soil: [], blossom: [],
   }
+  private readonly deckNormals = new Map<number, V3>()
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
   private readonly guardPos: number[] = []
@@ -158,7 +160,7 @@ class MeshCollector {
     })
   }
 
-  constructor(readonly buildCollider = true, private readonly clearanceOnly = false) {}
+  constructor(readonly buildCollider = true, readonly clearanceOnly = false) {}
 
   addGuard(from: V3, to: V3, height: number, curb: number, glow: boolean, outwardX: number, outwardZ: number): void {
     if (this.clearanceOnly) return
@@ -288,7 +290,7 @@ class MeshCollector {
     }
   }
 
-  addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false): void {
+  addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false, normals?: readonly [V3, V3, V3]): void {
     // A quad with a held (shared) corner is one triangle; skip the empty one.
     if (a === b || b === c || a === c) return
     if (this.routeSurface && collide && (role === 'deck' || role === 'glass') && !this.clearanceOnly
@@ -305,6 +307,9 @@ class MeshCollector {
     const base = p.length / 3
     p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
     id.push(base, base + 1, base + 2)
+    if (normals && role === 'deck') {
+      for (let i = 0; i < normals.length; i++) this.deckNormals.set(base + i, normals[i])
+    }
     if (collide && this.buildCollider) {
       const cb = this.colPos.length / 3
       this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
@@ -454,6 +459,9 @@ class MeshCollector {
         nArr[b] = nx; nArr[b + 1] = ny; nArr[b + 2] = nz
         nArr[c] = nx; nArr[c + 1] = ny; nArr[c + 2] = nz
       }
+      if (role === 'deck') {
+        for (const [vertex, normal] of this.deckNormals) nArr.set(normal, vertex * 3)
+      }
       triCount += iArr.length / 3
       meshes[role] = { positions: pArr, normals: nArr, indices: iArr }
     }
@@ -512,7 +520,7 @@ function emitDeck(
 ): void {
   const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15 } = d
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
-  const sides = lod <= 1 ? d.sides : lod === 2 ? Math.max(10, Math.round(d.sides * 0.6)) : Math.max(8, Math.round(d.sides * 0.45))
+  const sides = deckSideCount(d, lod)
   const yTop = y, yBot = y - thickness
   const isGroundPlaza = innerRadius <= 0.2 && y > 0.08 && y <= 0.65
   const apronR = radius + 2.0
@@ -607,20 +615,30 @@ function emitRibbon(
   openTip: boolean,
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
+  landings: readonly DeckLanding[] = [],
 ): void {
   const n = pts.length
   if (n < 2) return
   const count = closed ? n : n - 1
   const { left: edgeL, right: edgeR, rightVecs } = ribbonEdges(pts, halfWidth, closed)
+  const roadFaces = Array.from({ length: count }, (_, i) => {
+    const j = (i + 1) % n
+    return ribbonTriangles(edgeL[i], edgeR[i], edgeR[j], edgeL[j])
+  })
+  const up: V3 = [0, 1, 0]
+  const normals = m.clearanceOnly ? new Map<V3, V3>() : ribbonNormals(roadFaces.flat())
+  for (const { firstSegment, lastSegment } of landings) {
+    for (let i = firstSegment; i <= lastSegment + 1; i++) {
+      normals.set(edgeL[i], up)
+      normals.set(edgeR[i], up)
+    }
+  }
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % n
     const p0 = pts[i], p1 = pts[j]
     const r0 = rightVecs[i], r1 = rightVecs[j]
-    const lT0: V3 = [p0[0] - r0[0] * halfWidth, p0[1], p0[2] - r0[1] * halfWidth]
-    const rT0: V3 = [p0[0] + r0[0] * halfWidth, p0[1], p0[2] + r0[1] * halfWidth]
-    const lT1: V3 = [p1[0] - r1[0] * halfWidth, p1[1], p1[2] - r1[1] * halfWidth]
-    const rT1: V3 = [p1[0] + r1[0] * halfWidth, p1[1], p1[2] + r1[1] * halfWidth]
-    const subW = halfWidth * 0.88
+    const lT0 = edgeL[i], rT0 = edgeR[i]
+    const lT1 = edgeL[j], rT1 = edgeR[j]
     // Ground-entry ramp segments extend their foundation skirt below actual local terrain so
     // side-slopes never show a floating gap beneath the ramp edges (#552).
     let botY0 = p0[1] - thickness
@@ -631,12 +649,25 @@ function emitRibbon(
       botY0 = Math.min(botY0, g0 - 0.8)
       botY1 = Math.min(botY1, g1 - 0.8)
     }
-    const lB0: V3 = [p0[0] - r0[0] * subW, botY0, p0[2] - r0[1] * subW]
-    const rB0: V3 = [p0[0] + r0[0] * subW, botY0, p0[2] + r0[1] * subW]
-    const lB1: V3 = [p1[0] - r1[0] * subW, botY1, p1[2] - r1[1] * subW]
-    const rB1: V3 = [p1[0] + r1[0] * subW, botY1, p1[2] + r1[1] * subW]
+    const base = (edge: V3, center: readonly [number, number, number], y: number): V3 => [
+      center[0] + (edge[0] - center[0]) * 0.88, y, center[2] + (edge[2] - center[2]) * 0.88,
+    ]
+    const lB0 = base(lT0, p0, botY0), rB0 = base(rT0, p0, botY0)
+    const lB1 = base(lT1, p1, botY1), rB1 = base(rT1, p1, botY1)
 
-    m.addQuad('deck', edgeL[i], edgeR[i], edgeR[j], edgeL[j], true)
+    const landing = landings.find(p => i >= p.firstSegment && i <= p.lastSegment)
+    for (const [a, b, c] of roadFaces[i]) {
+      if (landing) {
+        for (const polygon of outsideDeck([a, b, c], landing)) {
+          for (let k = 1; k + 1 < polygon.length; k++) {
+            const x = polygon[0], y = polygon[k], z = polygon[k + 1]
+            if (roadTriangleArea(x, y, z) > 1e-7) m.addTri('deck', x, y, z, true, [up, up, up])
+          }
+        }
+      } else {
+        m.addTri('deck', a, b, c, true, [normals.get(a) ?? up, normals.get(b) ?? up, normals.get(c) ?? up])
+      }
+    }
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
@@ -736,13 +767,15 @@ function emitRamp(
   m: MeshCollector,
   r: RampSpec,
   lod: SpaceBaseLod,
+  decks: readonly DeckSpec[],
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
   const anchoredPts = r.terrainSeated ? r.points : anchorRampPointsToTerrain(r.points, r.halfWidth, localGroundY, r.groundEntry)
+  const { points, landings } = resolveDeckLandings(anchoredPts, r.halfWidth, decks, lod)
   emitRibbon(
-    m, anchoredPts, r.halfWidth, r.thickness, false,
+    m, points, r.halfWidth, r.thickness, false,
     r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, landings,
   )
 }
 
@@ -764,15 +797,16 @@ function emitSkybridge(
   m: MeshCollector,
   s: SkybridgeSpec,
   lod: SpaceBaseLod,
+  decks: readonly DeckSpec[],
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const pts = skybridgeCenterline(s.from, s.to)
+  const { points: pts, landings } = resolveDeckLandings(skybridgeCenterline(s.from, s.to), s.halfWidth, decks, lod)
   const steps = pts.length - 1
   const supportStep = s.pylons && s.pylons > 0 ? Math.max(2, Math.floor(steps / (s.pylons + 1))) : 0
   emitRibbon(
     m, pts, s.halfWidth, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
-    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY,
+    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY, landings,
   )
 }
 
@@ -1903,6 +1937,7 @@ export function buildSpaceBaseGeometry(
 function emitBasePrimitives(
   m: MeshCollector, plan: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
 ): void {
+  const decks = plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck')
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
     m.routeSurface = prim.kind === 'deck' || prim.kind === 'ramp' || prim.kind === 'overpass' ||
@@ -1916,9 +1951,9 @@ function emitBasePrimitives(
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
       case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
-      case 'ramp': emitRamp(m, prim, lod, localGroundY); break
+      case 'ramp': emitRamp(m, prim, lod, decks, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, localGroundY); break
-      case 'skybridge': emitSkybridge(m, prim, lod, localGroundY); break
+      case 'skybridge': emitSkybridge(m, prim, lod, decks, localGroundY); break
       case 'room': emitRoom(m, prim, lod); break
       case 'dome': emitDome(m, prim, lod); break
       case 'spire': emitSpire(m, prim, lod, localGroundY); break
@@ -1932,13 +1967,21 @@ function emitBasePrimitives(
   }
 }
 
+export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3 } as const
+
+const ROLE_FINISH: Partial<Record<ArchMaterialRole, number>> = {
+  deck: SPACE_BASE_FINISH.concrete,
+  shell: SPACE_BASE_FINISH.shell,
+  trim: SPACE_BASE_FINISH.trim,
+}
+
 /** Surface PBR + emissive metadata per opaque role: [roughness, metalness, emissiveBoost, pulseAmount]. */
 const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly [number, number, number, number]>> = {
-  shell: [0.38, 0.22, 0.0, 0.0],
-  deck: [0.64, 0.14, 0.0, 0.0],
-  trim: [0.34, 0.56, 0.0, 0.0],
-  accent: [0.40, 0.28, 0.12, 0.0],
-  glow: [0.20, 0.08, 2.25, 0.18],
+  shell: [0.54, 0.16, 0.0, 0.0],
+  deck: [0.83, 0.0, 0.0, 0.0],
+  trim: [0.57, 0.28, 0.0, 0.0],
+  accent: [0.46, 0.32, 0.06, 0.0],
+  glow: [0.36, 0.0, 1.05, 0.10],
   soil: [0.90, 0.02, 0.0, 0.0],
   foliage: [0.58, 0.04, 0.14, 0.0],
   blossom: [0.32, 0.06, 1.35, 0.22],
@@ -1946,8 +1989,8 @@ const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly
 
 /**
  * Merge all opaque architectural + botanical roles into 1 vertex-coloured `BufferGeometry`
- * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) so a whole
- * multi-structure space base draws in ONE opaque draw call.
+ * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) and the
+ * `aFinish` selector so a whole multi-structure space base draws in one opaque draw call.
  */
 export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeometry {
   let totalVerts = 0
@@ -1961,6 +2004,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   const normals = new Float32Array(totalVerts * 3)
   const colors = new Float32Array(totalVerts * 3)
   const surfaces = new Float32Array(totalVerts * 4)
+  const finishes = new Float32Array(totalVerts)
   const indices = new Uint32Array(totalIdx)
   const tmpColor = new THREE.Color()
 
@@ -1975,6 +2019,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
     normals.set(d.normals, vCursor * 3)
     tmpColor.set(pal[role])
     const [rough, metal, emis, pulse] = ROLE_SURFACE[role as Exclude<ArchMaterialRole, 'glass'>]
+    finishes.fill(ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain, vCursor, vCursor + vCount)
     for (let v = 0; v < vCount; v++) {
       const cOff = (vCursor + v) * 3
       colors[cOff] = tmpColor.r
@@ -1998,6 +2043,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geom.setAttribute('aSurface', new THREE.BufferAttribute(surfaces, 4))
+  geom.setAttribute('aFinish', new THREE.BufferAttribute(finishes, 1))
   geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.computeBoundingBox()
   geom.computeBoundingSphere()

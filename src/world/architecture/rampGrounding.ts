@@ -57,11 +57,11 @@ export function anchorRampPointsToTerrain(
     return extended
   }
 
-  // Case B: Terrain rises above the ramp toe -> gently lift the first 4 points so the entry never buries.
+  // Case B: Lift the entry towards the terrain while preserving the far landing.
   if (entryG.max > p0[1] + 0.12) {
     const lift = Math.min(3.2, entryG.max - p0[1] + 0.12)
     const lifted: [number, number, number][] = pts.map((p, i) => {
-      const w = i === 0 ? 1 : i === 1 ? 0.65 : i === 2 ? 0.35 : i === 3 ? 0.12 : 0
+      const w = i === pts.length - 1 ? 0 : ([1, 0.65, 0.35, 0.12][i] ?? 0)
       return [p[0], p[1] + lift * w, p[2]]
     })
     return lifted

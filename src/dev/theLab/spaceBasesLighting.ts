@@ -33,8 +33,6 @@ export function createSpaceBasesLighting(
   key.shadow.autoUpdate = false
   key.shadow.mapSize.setScalar(compact ? 1024 : 1536)
   key.shadow.intensity = 0.9
-  key.shadow.bias = -0.00012
-  key.shadow.normalBias = 0.09
   key.shadow.radius = 1.4
   ground.setDetail(0.72)
   scene.fog = fog
@@ -55,6 +53,13 @@ export function createSpaceBasesLighting(
       left: -spread, right: spread, bottom: -spread, top: spread,
       near: 2, far: distance + spread,
     })
+    // The camera fits an entire district. At that scale a fixed world-space
+    // offset is smaller than one shadow texel and grazing deck samples can read
+    // the next strip of their own surface. Scale both offsets with map coverage.
+    const texel = 2 * spread / key.shadow.mapSize.x
+    const grazing = Math.sqrt(Math.max(0, 1 - keyAxis.y * keyAxis.y))
+    key.shadow.normalBias = T.MathUtils.clamp(texel * 0.65, 0.09, 0.60)
+    key.shadow.bias = -Math.max(0.00012, 0.45 * texel * grazing / (shadowCamera.far - shadowCamera.near))
     shadowCamera.updateProjectionMatrix()
     invalidateShadows()
   }
@@ -105,7 +110,7 @@ export function createSpaceBasesLighting(
     key.intensity = preset.keyIntensity
     fill.color.setHex(preset.hemiSky)
     fill.groundColor.setHex(preset.hemiGround)
-    fill.intensity = preset.hemiIntensity * (night ? 0.8 : 0.62)
+    fill.intensity = preset.hemiIntensity * (night ? 0.8 : 0.72)
     renderer.toneMappingExposure = preset.exposure
 
     fog.color.setHex(preset.fogColor)
