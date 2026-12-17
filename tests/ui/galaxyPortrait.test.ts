@@ -114,7 +114,7 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(inkAt(0.48, rise)).toBeGreaterThan(inkGoal)
     // A fit that just clears the name at the settled tilt, and a Sun easing down onto it from above.
     const goalSun = top + inkGoal + 4
-    let previous: number | undefined
+    let previous: { sun: number; eased: number; inkLive: number } | undefined
     for (let k = 0; k <= 40; k++) {
       const t = k / 40, pitch = 0.48 + (settled - 0.48) * t, inkLive = inkAt(pitch, rise)
       const eased = goalSun - 60 * (1 - t) * (1 - t)
@@ -123,9 +123,11 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       expect(sun).toBeGreaterThanOrEqual(eased)
       expect(sun - inkLive).toBeGreaterThanOrEqual(top - 1e-9)
       expect(sun).toBeLessThanOrEqual(bottom)
-      // Continuous through intermediate tilts: no step larger than the eased path's own.
-      if (previous !== undefined) expect(Math.abs(sun - previous)).toBeLessThan(6)
-      previous = sun
+      // Continuous through intermediate tilts: with the bounds fixed, a max and min of the two moving
+      // inputs cannot step further than the larger of their own steps.
+      if (previous) expect(Math.abs(sun - previous.sun)).toBeLessThanOrEqual(
+        Math.max(Math.abs(eased - previous.eased), Math.abs(inkLive - previous.inkLive)) + 1e-9)
+      previous = { sun, eased, inkLive }
     }
     // Landed: tilt and framing on the goal, nothing asked of it.
     expect(lobbyInkSunFloor(goalSun, goalSun, top, bottom, inkGoal, inkGoal)).toBe(goalSun)
