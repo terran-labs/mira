@@ -17,6 +17,8 @@ export interface SpotlightResult {
 interface SpotlightOptions {
   settings(): readonly SpotlightResult[]
   controlsMounted?(): void
+  /** What the field invites a search for (the lobby searches worlds and players too; a world, settings only). */
+  placeholder?(): string
   savedWorlds(): readonly SpotlightResult[]
   publicResults(query: string, signal: AbortSignal): Promise<readonly SpotlightResult[]>
   closed?(): void
@@ -128,6 +130,7 @@ export class LobbySpotlight {
     this.opener = opener
     this.savedWorlds = this.options.savedWorlds()
     this.input.value = ''
+    this.input.placeholder = this.options.placeholder?.() ?? 'Settings, worlds, players'
     this.element.showModal()
     this.search()
     this.input.focus({ preventScroll: true })
