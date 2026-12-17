@@ -184,14 +184,21 @@ describe('hover to submarine study', () => {
         const picks = run.cuts.filter((_, i) => i % 4 === 0 || i === run.cuts.length - 1)
         for (const cut of picks) {
           checked++
-          // From the centre and from each point of the outline: the merged shell has seams at the lip that
-          // a single ray can slip through, but a light off the fender is far from the hull at every point.
-          let near = Infinity
-          for (const from of [cut.centre!, ...cut.outline]) for (let k = 0; k < 16; k++) {
-            const angle = k / 16 * Math.PI * 2
-            ray.set(from, new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0)); ray.far = 1
-            near = Math.min(near, ray.intersectObjects(blockers, false)[0]?.distance ?? Infinity)
+          // From the centre all round and tilted fore and aft (where the lip curves round the nose the hull
+          // lies ahead, not across), and from each point of the outline all round: the merged shell has seams at the lip
+          // that a single ray can slip through, but a light off the fender is far from the hull at every point.
+          const nearest = (from: THREE.Vector3, tilts: number[]) => {
+            let near = Infinity
+            for (let k = 0; k < 16; k++) for (const tilt of tilts) {
+              const angle = k / 16 * Math.PI * 2
+              ray.set(from, new THREE.Vector3(Math.cos(angle), Math.sin(angle), tilt).normalize()); ray.far = 1
+              near = Math.min(near, ray.intersectObjects(blockers, false)[0]?.distance ?? Infinity)
+            }
+            return near
           }
+          let near = nearest(cut.centre!, [0, .5, -.5])
+          // The outline only where the centre found no hull close by (a seam), to keep the check quick.
+          if (near > .03) for (const from of cut.outline) near = Math.min(near, nearest(from, [0]))
           if (near > gap) { gap = near; worst = `${cut.centre!.toArray().map(v => v.toFixed(3))}` }
         }
       }

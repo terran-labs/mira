@@ -74,7 +74,7 @@ function fenderSkin(rows: number[][], vertical: number, width: number, depth: nu
  * fitted view sees, had no light and only its rear end showed beside the fender plate (#373). Ahead of
  * about -1.70 the outermost point in the band climbs onto the nose and leaves the lip.
  */
-const LIP = { z0: -1.66, z1: -.76, steps: 24, y0: .07, y1: .22 }
+const LIP = { z0: -1.86, z1: -.76, steps: 27, y0: .07, y1: .22, follow: .015 }
 
 /**
  * Sample the visible outer lip of the stock front fender: on each section the outermost point of the
@@ -99,17 +99,23 @@ export function fenderLip(body: THREE.Object3D): THREE.Vector3[] {
   frame.updateMatrixWorld(true)
   const ray = new THREE.Raycaster()
   const direction = new V(-1, 0, 0)
+  // From the rear fender forward, each section's outermost point within a narrow band about the last
+  // one's height: the lip is followed round the nose's curve instead of jumping onto the deck above it,
+  // and the line ends where the lip does.
   const points: THREE.Vector3[] = []
-  for (let i = 0; i <= LIP.steps; i++) {
+  let height: number | undefined
+  for (let i = LIP.steps; i >= 0; i--) {
     const z = THREE.MathUtils.lerp(LIP.z0, LIP.z1, i / LIP.steps)
+    const [low, high] = height === undefined ? [LIP.y0, LIP.y1] : [height - LIP.follow, height + LIP.follow]
     let outer: THREE.Vector3 | undefined
-    for (let y = LIP.y0; y <= LIP.y1 + 1e-6; y += .004) {
+    for (let y = low; y <= high + 1e-6; y += .004) {
       ray.set(new V(2, y, z), direction)
       const hit = ray.intersectObjects(frame.children, false)[0]?.point
       if (hit && (!outer || hit.x > outer.x)) outer = hit
     }
-    if (!outer) continue
-    points.push(outer)
+    if (!outer) break
+    height = outer.y
+    points.unshift(outer)
   }
   // The lip is a knife edge sampled in 4 mm steps: ease the section-to-section jitter, then sit the
   // line just proud of the surface.
