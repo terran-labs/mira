@@ -592,6 +592,24 @@ async function verifyLobbySpotlight(view) {
     await open()
     await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
     assert.equal(await input.getAttribute('maxlength'), '64')
+    const quickRows = await dialog.getByRole('rowgroup', { name: 'Settings', exact: true }).locator('.wi-row').evaluateAll(rows => rows.map(row => {
+      const centerY = selector => {
+        const rect = row.querySelector(selector)?.getBoundingClientRect()
+        return rect?.height ? rect.top + rect.height / 2 : null
+      }
+      return { id: row.dataset.id, height: row.getBoundingClientRect().height,
+        slider: centerY('input[type=range]'), readout: centerY('.wi-num') }
+    }))
+    const heights = quickRows.map(row => row.height)
+    assert.equal(heights.length, 3, 'Search opens with three Quick settings rows')
+    const roundingTolerance = 1 // CSS pixel
+    assert.ok(Math.min(...heights) > 0 && Math.max(...heights) - Math.min(...heights) <= roundingTolerance,
+      `Quick settings row heights agree: ${heights.join(', ')}`)
+    for (const id of ['audio.master', 'audio.music']) {
+      const row = quickRows.find(row => row.id === id)
+      assert.ok(row && row.slider !== null && row.readout !== null && Math.abs(row.slider - row.readout) <= roundingTolerance,
+        `${id} readout shares a line with its slider`)
+    }
     await input.fill('frame rate cap')
     await dialog.getByRole('status').filter({ hasText: 'Public search is unavailable.' }).waitFor()
     const cap = dialog.getByRole('combobox', { name: 'Frame rate cap', exact: true })
