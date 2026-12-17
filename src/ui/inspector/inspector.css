@@ -107,6 +107,30 @@ html .mira-shell .world-inspector .is-search-hidden { display: none !important; 
 .mira-shell .world-inspector .wi-seg button { padding: 3px 9px; font-size: 12.5px; }
 .mira-shell .world-inspector .wi-gravity-presets { grid-column: 1 / -1; justify-content: center; }
 .mira-shell .world-inspector .wi-gravity-presets > button { min-height: 32px; }
+/* Earth, Mars and Moon share one centred line under the World slider, down to a 320 px phone (#757).
+   The group uses the row's whole width, its reset slots included, and the pills are a little
+   tighter than other segments; these rules outrank the right-aligned segment default in
+   card-chrome.css. With large text or an exceptionally narrow card the pills wrap, each line
+   still centred, and nothing clips. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets {
+  justify-content: center; flex-wrap: wrap; gap: 6px 4px; min-width: 0;
+  margin-inline: calc(-1 * var(--reset-slot, 24px));
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 8px; }
+@media (max-width: 360px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets {
+    margin-inline: calc(-1 * var(--reset-slot, 24px) - 6px); column-gap: 3px;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 6px; font-size: 12px; }
+}
+/* The row's reset stays beside the slider line, clear of the presets (as the Game mode row's does). */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="world.gravity"] > button.reset-control {
+  top: 0; bottom: auto; height: var(--wi-row, 44px); min-height: var(--wi-row, 44px);
+}
+/* A locked room disables the presets; the chosen one keeps its outline, dimmed with the rest. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button[aria-pressed="true"]:disabled {
+  outline: var(--control-hover-outline); outline-offset: -1px;
+}
 .mira-shell .wi-world-save { margin-top: 10px; }
 .mira-shell .wi-foot { margin-top: 10px; }
 /* A locked world dims the rows it locks: shared ones. Your own settings stay as they are. */
