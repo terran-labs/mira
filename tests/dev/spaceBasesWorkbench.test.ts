@@ -106,10 +106,15 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
           worlds.set(design.defaultBiome, biome)
         }
         const site = spaceBaseSite(biome.data, design.id, biome.sea)
-        const spawn = spaceBaseSpawnPose(site.plan, design.id)
-        const groundY = site.sampler.heightAt(site.x + spawn.x, site.z + spawn.z)
+        expect(site, design.id).not.toBeNull()
+        if (!site) continue
+        expect(site.plan.primitives.length, design.id).toBeGreaterThan(site.core.primitives.length)
+        const spawn = spaceBaseSpawnPose(site.core, design.id)
+        const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw)
+        const x = spawn.x * cos + spawn.z * sin, z = -spawn.x * sin + spawn.z * cos
+        const groundY = site.sampler.heightAt(site.x + x, site.z + z)
         const collider = physics.createCollider(heightfieldDesc(site.data, 0).setTranslation(-site.x, 0, -site.z))
-        const ray = new RAPIER.Ray({ x: spawn.x, y: groundY + 6, z: spawn.z }, { x: 0, y: -1, z: 0 })
+        const ray = new RAPIER.Ray({ x, y: groundY + 6, z }, { x: 0, y: -1, z: 0 })
         expect(collider.castRay(ray, 12, true), design.id).toBeCloseTo(6, 3)
         expect(groundY, design.id).toBeGreaterThan(biome.sea)
         physics.removeCollider(collider, true)
