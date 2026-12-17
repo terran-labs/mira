@@ -15,7 +15,7 @@ import * as THREE from 'three/webgpu'
 import { initPhysics, RAPIER, GROUP_ALL, GROUP_TERRAIN, groups } from '../../src/core/physics'
 import type { VehicleKind } from '../../src/vehicles'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
-import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, MAX_DRIVABLE_RAMP_SLOPE_DEG, type SpaceBasePlan } from '../../src/world/architecture/grammar'
+import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, LEVIATHAN_ENVELOPE, MAX_DRIVABLE_RAMP_SLOPE_DEG, type DeckSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
@@ -41,15 +41,17 @@ const UNDER = 0.45
 const SEEDS = (process.env.BASE_SEEDS ?? '42').split(',').map(Number)
 const DISTRICTS = process.env.BASE_DISTRICTS === '1'
 
-function designs(): { id: string; plan: SpaceBasePlan }[] {
-  const out: { id: string; plan: SpaceBasePlan }[] = []
+function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number }[] {
+  const out: ReturnType<typeof designs> = []
   for (const seed of SEEDS) {
     const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
     for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court'] as const) {
       const ground = () => 0
       const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
       out.push({ id: id + tag, plan })
-      if (DISTRICTS) out.push({ id: id + tag + ' district', plan: withSpaceBaseDistrict(plan, id, ground) })
+      if (DISTRICTS) out.push({
+        id: id + tag + ' district', plan: withSpaceBaseDistrict(plan, id, ground), districtStart: plan.primitives.length,
+      })
     }
   }
   return out
@@ -57,12 +59,26 @@ function designs(): { id: string; plan: SpaceBasePlan }[] {
 
 
 /** Each drivable route in a plan, in both directions. */
-function routes(plan: SpaceBasePlan): Route[] {
+function routes(plan: SpaceBasePlan, districtStart = plan.primitives.length): Route[] {
   const out: Route[] = []
+  const stations = plan.primitives.slice(districtStart).filter((p): p is DeckSpec => p.kind === 'deck' && p.guardRails === true)
   const add = (label: string, pts: P[]) => { out.push({ label, points: pts }, { label: `${label} (back)`, points: [...pts].reverse() }) }
   plan.primitives.forEach((p, i) => {
     if (p.kind === 'ramp') {
       const pts = p.points.map(q => [q[0], q[1], q[2]] as P)
+      if (i >= districtStart && !p.openTip) {
+        const tip = pts[pts.length - 1], previous = pts[pts.length - 2]
+        const deck = stations.find(d =>
+          Math.hypot(tip[0] - d.x, tip[2] - d.z) < 0.1 && Math.abs(d.y - tip[1]) < 0.1)
+        if (deck) {
+          const dx = tip[0] - previous[0], dz = tip[2] - previous[2]
+          const spacing = Math.hypot(dx, dz)
+          // Move a full vehicle length onto the plaza before asking the driver to stop or reverse.
+          // Its nose stays inside the perimeter, so crossing an external guard cannot pass this test.
+          const distance = Math.min(LEVIATHAN_ENVELOPE.length + 0.7, deck.radius - HALF_L - 1)
+          pts.push([tip[0] + dx / spacing * distance, deck.y, tip[2] + dz / spacing * distance])
+        }
+      }
       // A jump kicker (open tip) is driven up only: it ends in the air by design.
       if (p.openTip) out.push({ label: `ramp ${i} (jump)`, points: pts })
       else add(`ramp ${i}`, pts)
@@ -101,10 +117,10 @@ function gradeFaults(r: Route): string[] {
 
 describe('every vehicle drives every route of every space base (#542)', () => {
   const all = designs()
-  for (const { id, plan } of all) {
+  for (const { id, plan, districtStart } of all) {
     describe(id, () => {
       const built = buildSpaceBaseGeometry(plan, 1, true)
-      const rs = routes(plan)
+      const rs = routes(plan, districtStart)
 
       it('has routes to drive', () => { expect(rs.length).toBeGreaterThan(0) })
 

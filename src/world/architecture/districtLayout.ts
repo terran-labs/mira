@@ -1,7 +1,8 @@
 import { addAvenueGateway, addDistrictLandmark, type DistrictStyle } from './districtOrnament'
+import { ribbonEdges } from './roadRibbon'
 import {
   archRng, isClearOfDrivables, range,
-  type ArchPrimitive, type DeckSpec, type OverpassSpec, type RampSpec, type SpaceBasePlan,
+  type ArchPrimitive, type DeckSpec, type OverpassSpec, type RailGap, type RampSpec, type SpaceBasePlan,
 } from './grammar'
 
 type Point = readonly [number, number, number]
@@ -29,6 +30,45 @@ const HALF_WIDTH = 5.8
 const SLAB = 1.10
 const STATION_RADIUS = 12.5
 const TAU = 2 * Math.PI
+
+/** A station's perimeter is its guard. A level ribbon inside it must leave the plaza open. */
+function openStationRails(district: ArchPrimitive[], stations: readonly DeckSpec[]): void {
+  const decks = stations.map(deck => ({
+    deck,
+    // Use the polygon's inscribed radius and leave room for the full rail thickness.
+    inside: deck.radius * Math.cos(Math.PI / deck.sides) - 0.25,
+  }))
+  for (const [index, p] of district.entries()) {
+    if ((p.kind !== 'ramp' && p.kind !== 'overpass') || !p.guardRails) continue
+    const closed = p.kind === 'overpass' && !!p.closed
+    const { rightVecs } = ribbonEdges(p.points, p.halfWidth, closed)
+    const internal: RailGap[] = []
+    const external: RailGap[] = []
+    for (let i = 0; i < p.points.length - (closed ? 0 : 1); i++) {
+      const j = (i + 1) % p.points.length
+      for (const side of [-1, 1]) {
+        // The emitter uses different midpoints for the curb and the inset handrail.
+        for (const width of [p.halfWidth, p.halfWidth - 0.1]) {
+          const edge = (k: number): Point => [
+            p.points[k][0] + rightVecs[k][0] * side * width,
+            p.points[k][1],
+            p.points[k][2] + rightVecs[k][1] * side * width,
+          ]
+          const a = edge(i), b = edge(j)
+          const covered = decks.some(({ deck, inside }) => [a, b].every(q =>
+            Math.abs(q[1] - deck.y) <= 0.24 && Math.hypot(q[0] - deck.x, q[2] - deck.z) <= inside))
+          const gap = { x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, radius: 0.015 }
+          const list = covered ? internal : external
+          list.push(gap)
+        }
+      }
+    }
+    // Rail gaps are planar. A coincident exposed edge on a different level keeps its guard.
+    const gaps = internal.filter(g =>
+      external.every(q => Math.hypot(q.x - g.x, q.z - g.z) > g.radius))
+    if (gaps.length) district[index] = { ...p, railGaps: [...(p.railGaps ?? []), ...gaps] }
+  }
+}
 
 function solidFootprint(p: ArchPrimitive): { x: number; z: number; r: number } | undefined {
   switch (p.kind) {
@@ -353,6 +393,7 @@ export function withSpaceBaseDistrict(
     addStation(end, 15, 6, TAU - startAngle)
     addDistrictLandmark(district, style, end, yaw, next, plan, true)
   }
+  openStationRails(district, Array.from(stations.values(), ({ index }) => district[index] as DeckSpec))
   return {
     ...plan,
     footprintRadius: Math.ceil(boundary),
