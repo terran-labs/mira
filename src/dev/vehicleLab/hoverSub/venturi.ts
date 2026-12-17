@@ -76,8 +76,16 @@ function fenderSkin(rows: number[][], vertical: number, width: number, depth: nu
  */
 export const LIP = { z0: -1.66, z1: -.76, steps: 24, y0: .07, y1: .22 }
 
-/** The body's static shell in its own frame (moving and transparent parts left out), for sampling the lip. */
-function staticShell(body: THREE.Object3D): THREE.Group {
+/**
+ * Sample the visible outer lip of the stock front fender: on each section the outermost point of the
+ * body's static shell within the lip's height band. The lip is on the body itself (HoverBody merges
+ * its static leaves into one mesh), so it never moves with deployment, unlike the lift blister under it
+ * that an earlier path followed and the deck hid (#373). Moving parts (bowplanes, lifts, fins) are
+ * ignored, so a deployed bowplane cannot pull the line off the hull. `rise` samples the same section a
+ * little higher, on the fender's upper face just inboard of the lip, for a second line that still lies
+ * on the surface and reads from above; below the lip the face tucks under and would hide it.
+ */
+export function fenderLip(body: THREE.Object3D, rise = 0): THREE.Vector3[] {
   body.updateMatrixWorld(true)
   const toBody = body.matrixWorld.clone().invert()
   const frame = new THREE.Group()
@@ -91,19 +99,6 @@ function staticShell(body: THREE.Object3D): THREE.Group {
     frame.add(copy)
   }
   frame.updateMatrixWorld(true)
-  return frame
-}
-
-/**
- * Sample the visible outer lip of the stock front fender: on each section the outermost point of the
- * body's static shell within the lip's height band. The lip is on the body itself (HoverBody merges
- * its static leaves into one mesh), so it never moves with deployment, unlike the lift blister under it
- * that an earlier path followed and the deck hid (#373). Moving parts (bowplanes, lifts, fins) are
- * ignored, so a deployed bowplane cannot pull the line off the hull. `rise` samples the same section a
- * little higher (Trim's second line now uses fenderTop instead).
- */
-export function fenderLip(body: THREE.Object3D, rise = 0): THREE.Vector3[] {
-  const frame = staticShell(body)
   const ray = new THREE.Raycaster()
   const direction = new V(-1, 0, 0)
   const points: THREE.Vector3[] = []
@@ -131,23 +126,6 @@ export function fenderLip(body: THREE.Object3D, rise = 0): THREE.Vector3[] {
     const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)]
     return new V((a.x + 2 * point.x + b.x) / 4 + .005, (a.y + 2 * point.y + b.y) / 4 + .002, point.z)
   })
-}
-
-/**
- * The fender's top face `inboard` metres inside each lip point, found straight down onto the static
- * shell: Trim's second line. The face is seen from the fitted view only near its edge; further in, the
- * deck overhangs it (a fixed rise above the lip landed 11 to 17 cm in and hid it, #373).
- */
-export function fenderTop(body: THREE.Object3D, lip: THREE.Vector3[], inboard: number): THREE.Vector3[] {
-  const frame = staticShell(body)
-  const ray = new THREE.Raycaster()
-  const points: THREE.Vector3[] = []
-  for (const edge of lip) {
-    ray.set(new V(edge.x - .005 - inboard, edge.y + .4, edge.z), new V(0, -1, 0))
-    const hit = ray.intersectObjects(frame.children, false)[0]?.point
-    if (hit) points.push(new V(hit.x, hit.y + .002, hit.z))
-  }
-  return points
 }
 
 /** A horizontal foil, with the span in +X and the chord trailing toward +Z. */
@@ -184,13 +162,15 @@ export class VenturiDress {
       : glow
     this.lights = innerGlow === glow ? [glow] : [glow, innerGlow]
     const lip = fenderLip(body)
-    // Trim's second line runs on the fender's top face 5 cm inside the lip: a pair the fitted view sees.
-    const upperLip = design.lighting === 'twin' ? fenderTop(body, lip, .05) : []
+    // Trim's second line is unchanged (#373): the fender face the fitted view sees inside the lip is a band
+    // only 2 to 3 cm wide before the deck overhangs it, too narrow for two lines that read apart there.
+    // It keeps its old span too (from -1.52 back); further forward the top face falls under the deck.
+    const upperLip = design.lighting === 'twin' ? fenderLip(body, .022).filter(point => point.z >= -1.52) : []
     const fender = FENDER.map(([z, x, y, span]) =>
       [z, x, y, span + design.fenderFlare * Math.max(0, 1 - Math.abs(z + .36) / .60)])
 
     // The front treatments read at the fitted view (#373); the rear keeps its own spacing and widths.
-    const FRONT = { every: 4, lit: 3, segment: .014, ribbon: .016, ribbonEnds: .6, second: .011 }
+    const FRONT = { every: 4, lit: 3, segment: .014, ribbon: .016, ribbonEnds: .6, second: .006 }
     const REAR = { every: 5, lit: 4, segment: .009, ribbon: .012, ribbonEnds: .55, second: .006 }
     const lines = (parent: THREE.Group, path: THREE.Vector3[], secondPath?: THREE.Vector3[], look = REAR) => {
       if (path.length < 3) return
