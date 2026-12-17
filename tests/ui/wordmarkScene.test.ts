@@ -4,11 +4,12 @@ import {
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_FEATHER,
   followWordmarkAnchor, lobbyWordmarkWipe, logoDamping, logoLag, logoPlaneFade, logoPlaneFadeTop, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
   planeDissolveAtHeight, planeHeightAbove, planeWipeAtHeight, poseView, raisePlacement, surfacePoint,
-  wordmarkCurvature, wordmarkDissolveFront, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
+  wordmarkCurvature, wordmarkDissolveFront, wordmarkDrawnShare, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
   wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
 } from '../../src/ui/brand/wordmarkScene'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
+import { selectPitch } from '../../src/ui/galaxy/cameraRest'
 
 describe('wordmark in space', () => {
   // Bugs caught: the name pinned at a hard edge and snapping across when a turn reverses (the
@@ -246,12 +247,17 @@ describe('wordmark in space', () => {
     try {
       const bounds = () => {
         const top = logoPlaneFadeTop.value
-        const clear = deg(Math.asin(Math.min(logoPlaneFade.value, Math.sin(top * Math.PI / 180) / 2)))
+        const clear = -deg(Math.asin(logoPlaneFade.value))
         return { top, clear }
       }
       const { top, clear } = bounds()
-      // Fully solid above the bound, including a flat framed view a little above it.
-      for (const pitch of [top + 0.5, top + 3, 20]) expect(atPitch(pitch), `${pitch} degrees`).toBe(1)
+      // Fully solid above the bound, including a flat framed view a little above it and the selected
+      // world's view (#747: the owner's flat framed Tropic view keeps the whole name).
+      for (const pitch of [top + 0.5, top + 3, 20, deg(selectPitch.value)]) expect(atPitch(pitch), `${pitch} degrees`).toBe(1)
+      // It dissolves through the plane, not above it (#747: slowly as the view approaches and crosses it).
+      expect(clear).toBeLessThan(0)
+      expect(atPitch(0)).toBeGreaterThan(0)
+      expect(atPitch(0)).toBeLessThan(1)
       // Gradual between: strictly decreasing, never 0 or 1 inside the band.
       const between = [0.8, 0.6, 0.4, 0.2].map(k => clear + (top - clear) * k)
       const stages = between.map(atPitch)
@@ -260,17 +266,17 @@ describe('wordmark in space', () => {
         expect(w, `${between[i]} degrees`).toBeLessThan(1)
         if (i > 0) expect(w).toBeLessThan(stages[i - 1])
       }
-      // Clear at and below the lower edge, on both sides of the plane.
-      for (const pitch of [clear * 0.5, 0, -3.65]) expect(atPitch(pitch), `${pitch} degrees`).toBe(0)
+      // Clear at and below the lower edge, and never back further down (no reappearance under the plane).
+      for (let pitch = clear; pitch >= -40; pitch -= 0.5) expect(atPitch(pitch), `${pitch} degrees`).toBe(0)
       // Reversible: the same tilt gives the same dissolve going up as coming down.
-      const path = [top + 3, ...between, clear * 0.5, -3.65]
+      const path = [top + 3, ...between, clear, clear - 3]
       expect(path.slice().reverse().map(atPitch)).toEqual(path.map(atPitch).reverse())
       // Finite, bounded and never increasing on the way down at the extremes of both controls.
       for (const t of [logoPlaneFadeTop.def.min, logoPlaneFadeTop.def.max]) for (const f of [logoPlaneFade.def.min, logoPlaneFade.def.max]) {
         params.set('lobby.logo.planeFadeTop', t); params.set('lobby.logo.planeFade', f)
         const b = bounds()
         expect(b.clear).toBeLessThan(b.top)
-        const descent = Array.from({ length: 25 }, (_, i) => b.top + 2 - (b.top + 6) * i / 24).map(atPitch)
+        const descent = Array.from({ length: 25 }, (_, i) => b.top + 2 - (b.top - b.clear + 4) * i / 24).map(atPitch)
         for (const [i, w] of descent.entries()) {
           expect(Number.isFinite(w), `top ${t} fade ${f}`).toBe(true)
           expect(w).toBeGreaterThanOrEqual(0); expect(w).toBeLessThanOrEqual(1)
@@ -312,6 +318,36 @@ describe('wordmark in space', () => {
     expect(wordmarkGlobeWipe(mark, [{ x: 400, y: 150, radius: 24 }])).toBe(1)
   })
 
+  // Bug caught (#747, frames in 7796153390): a planet under letters the plane had already dissolved
+  // took the rest of the name at once. Globes keep clear of what is still drawn, never less.
+  it('keeps globes clear of the letters still drawn, not of letters the plane has dissolved', () => {
+    const mark = { x: 640, y: 100, width: 300, height: 100 }
+    const under = (gap: number) => [{ x: 790, y: 200 + 30 - gap, radius: 30 }]   // overlaps the box bottom by `gap`
+    // Fully drawn: the original behaviour, a globe inside the box takes the name.
+    expect(wordmarkDrawnShare(1)).toBe(1)
+    expect(wordmarkGlobeWipe(mark, under(5), wordmarkDrawnShare(1))).toBe(0)
+    expect(wordmarkGlobeWipe(mark, under(5), 1)).toBe(wordmarkGlobeWipe(mark, under(5)))
+    // Part dissolved: the same globe sits under the dissolved part and leaves the rest.
+    const wipe = [1, 0.8, 0.6, 0.4, 0.2, 0].find(w => wordmarkDrawnShare(w) < 0.6)!
+    expect(wordmarkGlobeWipe(mark, under(5), wordmarkDrawnShare(wipe))).toBeGreaterThan(0)
+    // A globe touching the letters still drawn takes them, however little is left.
+    const drawnBottom = mark.y + mark.height * wordmarkDrawnShare(wipe)
+    expect(wordmarkGlobeWipe(mark, [{ x: 790, y: drawnBottom + 25, radius: 30 }], wordmarkDrawnShare(wipe))).toBe(0)
+    // The falloff is the whole name's: the same clearance gives the same value at any drawn share.
+    const at = (drawn: number, clearance: number) => wordmarkGlobeWipe(mark, [{ x: 790, y: mark.y + mark.height * drawn + 30 + clearance, radius: 30 }], drawn)
+    for (const c of [5, 20, 40]) expect(at(0.3, c)).toBeCloseTo(at(1, c), 12)
+    // Nothing drawn, nothing to keep clear.
+    expect(wordmarkGlobeWipe(mark, under(50), wordmarkDrawnShare(0))).toBe(1)
+    // The drawn share has room for the ragged edge, seam and sparks: any height the plane dissolve can
+    // still cover at any wipe, with the grain pushing its edge down as far as it goes, is inside it.
+    for (let w = 0; w <= 1.0001; w += 0.05) {
+      const lowestDrawn = 0.5 - wordmarkDrawnShare(w)
+      for (let y = -0.5; y <= 0.5; y += 0.01) {
+        if (planeDissolveAtHeight(y - wordmarkDissolveFront(w), 1) > 0) expect(y, `wipe ${w.toFixed(2)}`).toBeGreaterThanOrEqual(lowestDrawn - 1e-9)
+      }
+    }
+  })
+
   it('sweeps the original plane dissolve through the underline, letters, star and outer field', () => {
     const coverage = (y: number, wipe: number) => planeDissolveAtHeight(y - wordmarkDissolveFront(wipe))
     const [bottom, height] = [FIELD_BOUNDS[1], FIELD_BOUNDS[3]]
@@ -323,7 +359,6 @@ describe('wordmark in space', () => {
 
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {
     const halfBand = logoPlaneFade.value
-    expect(logoPlaneFade.def.default).toBeLessThanOrEqual(0.03)
     // Fully solid while above the galactic plane (including resting 20 deg, 10 deg, and low 3 deg views).
     expect(planeWipeAtHeight(Math.sin(20 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
     expect(planeWipeAtHeight(Math.sin(10 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)

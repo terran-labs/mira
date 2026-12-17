@@ -116,15 +116,21 @@ export const wordmarkCurvature = defineParam({ id: 'lobby.logo.curvature', lobby
 export const logoSpring = defineParam({ id: 'lobby.logo.spring', lobbyGroup: 'Mira name', label: 'Name follow: spring stiffness (radians per second)', group: 'Lobby logo', scope: 'client', default: 6, min: 1.5, max: 25, step: 0.5 })
 export const logoDamping = defineParam({ id: 'lobby.logo.damping', lobbyGroup: 'Mira name', label: 'Name follow: damping ratio (1 settles without bouncing past)', group: 'Lobby logo', scope: 'client', default: 1, min: 0.5, max: 1.5, step: 0.01 })
 export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira name', label: 'Name follow: most it trails a turn (radians, soft)', group: 'Lobby logo', scope: 'client', default: 0.66, min: 0.05, max: 1, step: 0.01 })
-/** Camera height span (±sin of tilt around y = 0) over which the holographic dissolve wipes the name right as the letters cross the galactic plane. */
-export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: span around galactic plane', group: 'Lobby logo', scope: 'client', default: 0.025, min: 0.01, max: 0.25, step: 0.005 })
+/**
+ * How far below the galactic plane the name is gone, as the sine of the camera's tilt (#747, the
+ * owner, 16 December 2026: it should dissolve slowly as the view approaches and crosses the plane).
+ * 0.05 is about 2.9 degrees under it.
+ */
+export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: gone below the plane (sine of tilt)', group: 'Lobby logo', scope: 'client', default: 0.05, min: 0.01, max: 0.25, step: 0.005 })
 /**
  * The camera elevation, in degrees above the galactic plane, at which the name is fully solid
  * again (#747, the owner, 16 December 2026: it should dissolve only "when I rotate down towards and
  * below the galactic plane", and stay visible in a flat framed view). Below it the hologram sweeps
- * out gradually to the planeFade edge; it was fixed at 19 degrees before.
+ * out gradually, through the plane, to the planeFade edge under it. 7 keeps the selected world's
+ * view (lobby.select.pitch, 9.2 degrees) and the study panel's Owner target (8.0) whole; it was
+ * 4 on 16 December, which crossed in a quarter of the original's range, and 19 before that.
  */
-export const logoPlaneFadeTop = defineParam({ id: 'lobby.logo.planeFadeTop', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: fully solid above (degrees)', group: 'Lobby logo', scope: 'client', default: 4, min: 1, max: 30, step: 0.5 })
+export const logoPlaneFadeTop = defineParam({ id: 'lobby.logo.planeFadeTop', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: fully solid above (degrees)', group: 'Lobby logo', scope: 'client', default: 7, min: 1, max: 30, step: 0.5 })
 
 /**
  * Holographic vertical dissolve progress (1 fully solid -> 0 dissolved invisible) as a direct
@@ -212,9 +218,9 @@ export function wordmarkVisibleAbovePlane(p: Placement, view: View, sunScreenY =
 export function lobbyWordmarkWipe(p: Placement, view: View, sunScreenY: number): number {
   if (!wordmarkVisibleAbovePlane(p, view, sunScreenY)) return 0
   const elevation = view.eye[1] / Math.max(1e-6, len3(view.eye))
-  // Solid above logoPlaneFadeTop; the sweep runs down to the planeFade edge, never past half of it.
+  // Solid above logoPlaneFadeTop; the sweep runs down through the plane and is gone planeFade under it.
   const full = Math.sin(logoPlaneFadeTop.value * Math.PI / 180)
-  const clear = Math.min(logoPlaneFade.value, full / 2)
+  const clear = -logoPlaneFade.value
   return hermiteJs(elevation, clear, 1 / (full - clear))
 }
 
@@ -234,11 +240,29 @@ export function followWordmarkAnchor(current: number, target: number, elapsed: n
 }
 
 /** The same sweep clears the whole mark as a globe approaches, independent of draw depth. */
-export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDisc[]): number {
+/**
+ * The share of the projected box, from its top, that the plane dissolve can still draw at plane wipe
+ * `planeWipe` (#747). The box spans local y -0.5 to 0.5; the shader draws nothing below the frontier
+ * plus HOLOGRAM_CLEAR, which leaves room under the frontier for its ragged edge, seam and sparks.
+ */
+export function wordmarkDrawnShare(planeWipe: number): number {
+  const lowest = Math.max(-0.5, wordmarkDissolveFront(Number.isFinite(planeWipe) ? planeWipe : 1) + MARK_PLANE_DISSOLVE_CLEAR)
+  return Math.max(0, Math.min(1, 0.5 - lowest))
+}
+
+/**
+ * 1 while every globe keeps clear of the name, easing to 0 as one reaches it. `drawn` is the share
+ * of the box still drawn from its top (wordmarkDrawnShare): a globe under letters the plane has
+ * already dissolved does not take the rest (#747). The falloff stays the full name's, so little
+ * left does not make the cut sharper.
+ */
+export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDisc[], drawn = 1): number {
+  if (!(drawn > 0)) return 1
+  const height = mark.height * Math.min(1, drawn)
   let clearance = Infinity
   for (const disc of discs) {
     const dx = Math.max(mark.x - disc.x, 0, disc.x - mark.x - mark.width)
-    const dy = Math.max(mark.y - disc.y, 0, disc.y - mark.y - mark.height)
+    const dy = Math.max(mark.y - disc.y, 0, disc.y - mark.y - height)
     clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
   }
   return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * 0.45))
