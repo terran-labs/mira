@@ -27,7 +27,8 @@ import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
-import { alpineValleyActive } from './alpineValley'
+import { alpineAscentActive, alpineValleyActive } from './alpineValley'
+import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCanopyHabitat, alpineCanopyLine } from './alpineCanopy'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
@@ -47,8 +48,11 @@ export const SPECIES = {
   palm: 4,
   snag: 5,
   crystal: 6,
+  alpineFir: 7,
+  alpineHemlock: 8,
+  alpineKrum: 9,
 } as const
-export const SPECIES_COUNT = 7
+export const SPECIES_COUNT = Object.keys(SPECIES).length
 
 const forestIndexes = new WeakMap<Float32Array, SceneryOccupancy>()
 export function forestOccupancy(data: TerrainData): SceneryOccupancy {
@@ -128,9 +132,11 @@ export const forestPass: TerrainPass = {
     const cover = data.settings.treeCover
     // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
     const look = Math.round(data.settings.look)
-    if (alpineValleyActive(data) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
+    const ascent = alpineAscentActive(data)
+    if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
     const kind = data.settings.kind
     const occupancy = structuralOccupancy(data)
+    const grove = ascent ? new SceneryOccupancy(data.size) : null
     const L = data.layout
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
@@ -139,7 +145,7 @@ export const forestPass: TerrainPass = {
     const half = worldSize * 0.5
     const invCell = 1 / data.cell
     // Trees thin out toward the tree line, well below the snow.
-    const treeLine = L.summitHeight * 0.3
+    const treeLine = ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
     const lake = data.lava.lake
     const monument = data.monument
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
@@ -164,7 +170,8 @@ export const forestPass: TerrainPass = {
     }
     const n = { x: 0, y: 0, z: 0 }
     const out: number[] = []
-    const cells = Math.floor(worldSize / SPACING)
+    const spacing = ascent ? ALPINE_CANOPY_SPACING : SPACING
+    const cells = Math.floor(worldSize / spacing)
     const reach = L.islandRadius * 1.25
     const reachSq = reach * reach
     const edge0 = 0.62 - cover * 1.1
@@ -184,13 +191,14 @@ export const forestPass: TerrainPass = {
       const r = p.radius + 4
       return { x: p.x, z: p.z, r2: r * r }
     })
+    const ascentPools = ascent ? [lake, ...data.lava.rivers.flatMap(river => [river.source, river.pool])] : []
     const isAlpine = kind === KIND_ALPINE
     const isDesert = kind === KIND_DESERT
     for (let cz = 0; cz < cells && out.length < MAX_TREES * TREE_STRIDE; cz++) {
       for (let cx = 0; cx < cells; cx++) {
         const h = hash2(cx, cz, seed)
-        const x = -half + (cx + 0.15 + 0.7 * unit(h)) * SPACING
-        const z = -half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * SPACING
+        const x = -half + (cx + 0.15 + 0.7 * unit(h)) * spacing
+        const z = -half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * spacing
         if (x * x + z * z > reachSq) continue
         // Check stateless roll/pick gates before heightAt, monument, cavern, cave, and archPier
         // tests: rejects ~64% of Volcanic and ~44% of Desert cells with zero RNG state change.
@@ -207,7 +215,9 @@ export const forestPass: TerrainPass = {
         const y = s.heightAt(x, z)
         if (y < MIN_PLANT_HEIGHT) continue
         let yFactor = 0
-        if (isAlpine) {
+        if (ascent) {
+          if (y > treeLine || roll >= cover) continue
+        } else if (isAlpine) {
           if (y > treeLine) continue
           yFactor = smoothstep(treeLine, treeLineLow, y)
           // chance is bounded by yFactor and 0.07 * (1 - chance) <= 0.07, so skip obstacle + fbm checks when neither roll can pass.
@@ -254,7 +264,14 @@ export const forestPass: TerrainPass = {
         let respectVolcanic = true
         let riverKnown = false
         let riverDist = Infinity
-        if (isAlpine) {
+        let scale = 0.6 + unit(h2)
+        if (ascent) {
+          const habitat = alpineCanopyHabitat(s, x, y, z, maskSeed, treeLine)
+          if (roll >= habitat.chance * cover) continue
+          species = habitat.stunted ? SPECIES.alpineKrum : pick < 0.55 ? SPECIES.alpineFir : SPECIES.alpineHemlock
+          scale = habitat.growth * (0.62 + 1.1 * unit(h2) ** 1.55)
+          minNormal = 0.81
+        } else if (isAlpine) {
           // Woods and clearings, with stragglers thinning toward the edge of each wood.
           const m = fbm(x * 0.0035, z * 0.0035, maskSeed, 2)
           const chance = smoothstep(edge0, edge0 + 0.22, m) * yFactor
@@ -321,8 +338,20 @@ export const forestPass: TerrainPass = {
         if (!clear) continue
         // riverEdgeDistance(..., 6) >= riverEdgeDistance(..., 20) always, so riverDist >= 4 skips the second scan bit-exactly.
         if (species !== SPECIES.crystal && (!riverKnown || riverDist < 4) && riverEdgeDistance(data, x, z, 6) < 4) continue
-        const scale = 0.6 + unit(h2)
-        if (occupancy.overlaps(x, z, scale * SceneryCatalog.tree.radius, SceneryCatalog.tree.clearance)) continue
+        if (ascent) {
+          const radius = scale * ALPINE_CROWN_RADIUS
+          if (!alpineCanopyClear(data, x, z, radius) || nearSea(s, x, z, radius + 2)) continue
+          if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
+          if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.sqrt(p.r2) + radius)) continue
+          if (riverEdgeDistance(data, x, z, radius + 4) < radius + 4) continue
+          if (spawns.some(p => Math.hypot(x - p.x, z - p.z) < padClear + radius)) continue
+        }
+        const trunkRadius = scale * SceneryCatalog.tree.radius
+        if (occupancy.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
+        if (grove) {
+          if (grove.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
+          grove.register({ x, z, radius: trunkRadius, clearance: 0, category: 'tree' })
+        }
         out.push(x, y, z, scale, species)
         if (out.length >= MAX_TREES * TREE_STRIDE) break
       }
