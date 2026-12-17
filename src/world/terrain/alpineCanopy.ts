@@ -37,8 +37,15 @@ export function alpineCanopyRoadClearance(roadWidth: number, radius: number): nu
 }
 
 export function alpineCanopyClear(data: TerrainData, x: number, z: number, radius: number): boolean {
-  const crest = data.alpineAscent?.crest
-  if (crest && Math.hypot(x - crest.x, z - crest.z) < crest.turnRadius + radius + 5) return false
+  const ascent = data.alpineAscent
+  const turnBuffer = radius + 5
+  if (ascent) {
+    const { crest, branches } = ascent
+    if (Math.hypot(x - crest.x, z - crest.z) < crest.turnRadius + turnBuffer) return false
+    for (const { turnaround } of branches) {
+      if (Math.hypot(x - turnaround.x, z - turnaround.z) < turnaround.turnRadius + turnBuffer) return false
+    }
+  }
 
   // Keep the raised turnout and its downhill approach open across the full feathered apron.
   const dz = z - alpineTurnout.z
