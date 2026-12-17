@@ -55,9 +55,13 @@ describe('Rey sculpt', () => {
         Array.from({ length: attribute.count }, (_, i) => i)
           .find(i => originalPoint.fromBufferAttribute(attribute, i).distanceToSquared(target) < 1e-10)!
       const soleIndex = find(position, restSole)
+      // The distant deck shares this buffer and can sit at tread height.
+      // Only vertices driven by the ankle belong to this boot.
+      const jointsByVertex = body.geometry.getAttribute('skinIndex')
+      const ankle = jointsByVertex.getX(soleIndex)
       let toeIndex = soleIndex
       for (let i = 0; i < position.count; i++) {
-        if (position.getX(i) < -.10 && Math.abs(position.getY(i) - restSole.y) < .015 &&
+        if (jointsByVertex.getX(i) === ankle && Math.abs(position.getY(i) - restSole.y) < .015 &&
             position.getZ(i) < position.getZ(toeIndex)) toeIndex = i
       }
       const toe = new T.Vector3().fromBufferAttribute(position, toeIndex)
