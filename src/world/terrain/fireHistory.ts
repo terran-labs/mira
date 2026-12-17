@@ -112,34 +112,35 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hg[j * n + i] = sampler.heightAt(xs(i), xs(j))
   const h = (i: number, j: number) => hg[wrapIdx(j) * n + wrapIdx(i)]
 
-  // Live lava covers every deposit: the lake, pools and river channels. A texel is covered inside a
-  // body's drawn radius, and also a texel's width beyond it where the ground lies below that body's
-  // surface (the lava spills past its nominal edge on a low bank).
+  // Live lava covers every deposit, at its nominal footprint: the lake and pools inside their radius,
+  // each river within half its width of its centreline. Exact wrapped distances, no disc chains.
   const { lake, pools, rivers } = data.lava
-  const coverDisc = (x: number, z: number, r: number, surface: number) => {
+  const coverDisc = (x: number, z: number, r: number) => {
     const ci = Math.round((x + half) / cell - 0.5), cj = Math.round((z + half) / cell - 0.5)
-    const reach = r + cell
-    const k = Math.ceil(reach / cell) + 1
+    const k = Math.ceil(r / cell) + 1
     for (let dj = -k; dj <= k; dj++) for (let di = -k; di <= k; di++) {
-      const i = wrapIdx(ci + di), j = wrapIdx(cj + dj), t = j * n + i
-      const d = Math.hypot(wrapDelta(xs(i), x, size), wrapDelta(xs(j), z, size))
-      if (d <= r || (d <= reach && hg[t] < surface)) covered[t] = 1
+      const i = wrapIdx(ci + di), j = wrapIdx(cj + dj)
+      if (Math.hypot(wrapDelta(xs(i), x, size), wrapDelta(xs(j), z, size)) <= r) covered[j * n + i] = 1
     }
   }
-  if (lake) coverDisc(lake.x, lake.z, lake.radius, lake.surface)
-  for (const p of pools) coverDisc(p.x, p.z, p.radius, p.surface)
-  // Rivers: discs along every segment, no more than a quarter texel apart, so nothing between two
-  // sample points is missed; the surface height is interpolated along the segment.
+  if (lake) coverDisc(lake.x, lake.z, lake.radius)
+  for (const p of pools) coverDisc(p.x, p.z, p.radius)
+  /** Every texel within `r` of the segment a-b: exact distance to the segment, searched in its bounding box. */
+  const coverSegment = (ax: number, az: number, bx: number, bz: number, r: number) => {
+    const ex = wrapDelta(bx, ax, size), ez = wrapDelta(bz, az, size), len2 = ex * ex + ez * ez
+    const i0 = Math.floor((ax + Math.min(0, ex) - r + half) / cell - 0.5), i1 = Math.ceil((ax + Math.max(0, ex) + r + half) / cell - 0.5)
+    const j0 = Math.floor((az + Math.min(0, ez) - r + half) / cell - 0.5), j1 = Math.ceil((az + Math.max(0, ez) + r + half) / cell - 0.5)
+    for (let jj = j0; jj <= j1; jj++) for (let ii = i0; ii <= i1; ii++) {
+      const i = wrapIdx(ii), j = wrapIdx(jj)
+      const px = wrapDelta(xs(i), ax, size), pz = wrapDelta(xs(j), az, size)
+      const t = len2 > 0 ? Math.max(0, Math.min(1, (px * ex + pz * ez) / len2)) : 0
+      if (Math.hypot(px - ex * t, pz - ez * t) <= r) covered[j * n + i] = 1
+    }
+  }
   for (const r of rivers) {
     const pts = r.points
-    for (let s = 0; s < pts.length; s++) {
-      const a = pts[s], b = pts[Math.min(s + 1, pts.length - 1)]
-      const steps = s + 1 < pts.length ? Math.max(1, Math.ceil(Math.hypot(wrapDelta(b.x, a.x, size), wrapDelta(b.z, a.z, size)) / (cell * 0.25))) : 1
-      for (let q = 0; q < steps; q++) {
-        const f = q / steps
-        coverDisc(a.x + wrapDelta(b.x, a.x, size) * f, a.z + wrapDelta(b.z, a.z, size) * f, r.width * 0.5, a.y + (b.y - a.y) * f)
-      }
-    }
+    if (pts.length === 1) coverDisc(pts[0].x, pts[0].z, r.width * 0.5)
+    for (let s = 0; s + 1 < pts.length; s++) coverSegment(pts[s].x, pts[s].z, pts[s + 1].x, pts[s + 1].z, r.width * 0.5)
   }
   /** True when (x, z) is under the summit lake or a pool: a vent there would erupt into lava. */
   const inStandingLava = (x: number, z: number) =>
