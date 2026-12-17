@@ -139,9 +139,14 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="worl
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-label {
     grid-column: 1 / -1; padding-block: 8px 0;
   }
+  /* The presets reach past the row's box here, and content-visibility: auto paints a row only
+     inside its box: it cut the chosen Earth's and Moon's outlines. Paint this one row normally
+     and keep the line, focus ring included, inside the card body's clip. */
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] { content-visibility: visible; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-gravity-presets {
-    margin-inline: -18px calc(-1 * var(--reset-slot, 24px) - 6px);
+    margin-inline: -17px calc(-1 * var(--reset-slot, 24px) - 5px);
   }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row > .wi-gravity-presets > button { padding: 0 5px; }
 }
 /* A locked room disables the presets; the chosen one keeps its outline, dimmed with the rest. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button[aria-pressed="true"]:disabled {
