@@ -1,5 +1,35 @@
-import { Fn, If, color, float, min, mix, sin, smoothstep, vec2, vec4 } from 'three/tsl'
+import { Fn, If, color, float, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
+
+/** Scoured stone and sheltered drift on either side of a snowbound road. */
+export function ascentRoadWeather(
+  height: GroundNode, line: GroundNode, normal: GroundNode, roadDistance: GroundNode, halfWidth: number,
+  broad: GroundNode, mid: GroundNode, grain: GroundNode,
+): GroundNode {
+  return Fn(() => {
+    const out = vec2(0, 0).toVar()
+    const above = float(height).sub(float(line)).toVar()
+    If(float(line).lessThan(10000).and(above.greaterThan(-23)), () => {
+      const d = float(roadDistance).toVar()
+      If(d.lessThan(halfWidth + 14), () => {
+        // A fixed wind works from either driving direction. Its effect on the
+        // verge changes with the bank's facing, while the flat stone breaks
+        // into broad, uneven patches through the existing world-space noise.
+        const facing = vec3(normal).xz.dot(vec2(-0.8, 0.6)).toVar()
+        const patches = float(broad).mul(0.55).add(float(mid).mul(0.45)).toVar()
+        const weather = smoothstep(-18, 4, above.add(float(broad).mul(5))).toVar()
+        const ragged = d.add(patches.mul(4)).add(float(grain).mul(0.45)).toVar()
+        const sweep = float(1).sub(smoothstep(halfWidth * 0.35, halfWidth + 3, ragged.sub(facing.mul(5))))
+        const rock = smoothstep(-0.57, 0.49, patches.add(facing.mul(0.55))).mul(0.76).add(0.24)
+        const bank = smoothstep(halfWidth - 3, halfWidth + 2, ragged)
+          .mul(float(1).sub(smoothstep(halfWidth + 6, halfWidth + 13, d)))
+        const lee = smoothstep(-0.21, 0.45, patches.mul(0.36).sub(facing))
+        out.assign(vec2(sweep.mul(rock), bank.mul(lee)).mul(weather))
+      })
+    })
+    return out
+  })().toVar()
+}
 
 /**
  * Snow settles below the threshold on sheltered shelves and thins on the
@@ -9,16 +39,22 @@ import type { GroundNode } from './material'
 export function ascentSnow(
   height: GroundNode, slope: GroundNode, line: GroundNode,
   macro: GroundNode, shoulder: GroundNode, mid: GroundNode, grain: GroundNode,
+  roadWeather?: GroundNode,
 ): GroundNode {
   return Fn(() => {
     const out = vec2(0, 0).toVar()
     const above = height.sub(line).toVar()
+    const weather = roadWeather?.toVar()
     If(line.lessThan(10000).and(above.greaterThan(-58)).and(slope.lessThan(0.47)), () => {
       const lee = smoothstep(-0.37, 0.48, shoulder.sub(mid.mul(0.3))).toVar()
       const drift = macro.mul(22).add(shoulder.mul(16)).add(mid.mul(7)).add(grain.mul(1.8))
-      const deposition = above.add(drift).add(lee.mul(19).sub(9))
+      const naturalDeposition = above.add(drift).add(lee.mul(19).sub(9))
+      const deposition = weather
+        ? naturalDeposition.add(weather.y.mul(25)).sub(weather.x.mul(32))
+        : naturalDeposition
       const hold = float(1).sub(smoothstep(0.17, 0.47, slope.add(float(1).sub(lee).mul(0.065))))
-      const coverage = smoothstep(-12, 29, deposition).mul(hold)
+      const naturalCoverage = smoothstep(-12, 29, deposition).mul(hold)
+      const coverage = weather ? naturalCoverage.mul(float(1).sub(weather.x.mul(0.44))) : naturalCoverage
       const ice = smoothstep(21, 82, above).mul(float(1).sub(smoothstep(0.024, 0.16, slope)))
         .mul(smoothstep(0.55, 0.88, lee.add(mid.mul(0.16)))).mul(0.75)
       out.assign(vec2(coverage, ice))
