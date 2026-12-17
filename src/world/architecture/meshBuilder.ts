@@ -147,15 +147,29 @@ class MeshCollector {
     this.supports.push({ owner: this.clearance.owner, emit })
   }
 
-  emitSupports(): void {
-    this.collectFaces = false
-    for (const { owner, emit } of this.supports) {
-      this.clearance.owner = owner
-      emit()
-    }
+  private supportChoice: number | undefined
+  private supportAttempt = 0
+
+  acceptSupport(x: number, z: number, radius: number, bottom: number, top: number): boolean {
+    const attempt = this.supportAttempt++
+    if (this.supportChoice !== undefined) return attempt === this.supportChoice
+    if (!this.clearance.reserve(x, z, radius, bottom, top)) return false
+    this.supportChoice = attempt
+    return true
   }
 
-  constructor(readonly buildCollider = true) {}
+  emitSupports(choices?: readonly number[]): number[] {
+    this.collectFaces = false
+    return this.supports.map(({ owner, emit }, index) => {
+      this.clearance.owner = owner
+      this.supportAttempt = 0
+      this.supportChoice = choices?.[index]
+      emit()
+      return this.supportChoice ?? -1
+    })
+  }
+
+  constructor(readonly buildCollider = true, private readonly clearanceOnly = false) {}
 
   addColliderTri(a: V3, b: V3, c: V3): void {
     if (!this.buildCollider) return
@@ -279,15 +293,16 @@ class MeshCollector {
   addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false): void {
     // A quad with a held (shared) corner is one triangle; skip the empty one.
     if (a === b || b === c || a === c) return
-    const p = this.pos[role], id = this.idx[role]
-    const base = p.length / 3
-    p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-    id.push(base, base + 1, base + 2)
     if (this.collectFaces && (collide || role === 'glass')) {
       const upward = (b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])
       const road = upward && (role === 'deck' || this.elevatedFloor) && collide
       this.clearance.addFace(a, b, c, road ? this.roadDepth : 0, road)
     }
+    if (this.clearanceOnly) return
+    const p = this.pos[role], id = this.idx[role]
+    const base = p.length / 3
+    p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    id.push(base, base + 1, base + 2)
     if (collide && this.buildCollider) {
       const cb = this.colPos.length / 3
       this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
@@ -588,7 +603,7 @@ function emitDeck(
           const angle = nominal + offset * stride
           const cx = x + Math.cos(angle) * colR, cz = z + Math.sin(angle) * colR
           const colBot = footingBottomY(cx, cz, -6, localGroundY)
-          if (!m.clearance.isClear(cx, cz, 1.85, colBot, yBot + 0.05)) continue
+          if (!m.acceptSupport(cx, cz, 1.85, colBot, yBot + 0.05)) continue
           m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
           if (lod === 0) {
             const collarY = localGroundY ? Math.min(yBot - 1.4, localGroundY(cx, cz) - 0.15) : 0
@@ -749,7 +764,7 @@ function emitRibbon(
           const top = a[1] + (b[1] - a[1]) * t - thickness
           if (top - (localGroundY?.(x, z) ?? 0) < 0.75) continue
           const bottom = footingBottomY(x, z, -6, localGroundY)
-          if (!m.clearance.isClear(x, z, 1.32, bottom, top + 0.05)) continue
+          if (!m.acceptSupport(x, z, 1.32, bottom, top + 0.05)) continue
           m.addCylinder('shell', x, bottom, z, 1.15, 0.85, top - bottom + 0.05, sides, true)
           if (lod === 0) m.addCylinder('accent', x, top - 0.85, z, 0.88, 1.32, 0.88, sides, false)
           if (lod <= 1) m.addTorusRing('glow', x, top - 0.5, z, 1, 0.12, lod === 0 ? 12 : 8, 5)
@@ -2013,6 +2028,10 @@ function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): v
   }
 }
 
+type LocalGround = (x: number, z: number) => number
+
+const baseSupports = new WeakMap<SpaceBasePlan, { ground?: LocalGround; choices: readonly number[] }>()
+
 /**
  * Build visual meshes, biosphere anchors, and (optionally) Rapier collider triangles from a
  * `SpaceBasePlan` at the requested LOD (`0` Hero Close-Up, `1` Standard, `2` Mid, `3` Horizon).
@@ -2023,20 +2042,39 @@ export function buildSpaceBaseGeometry(
   buildCollider = true,
   localGroundY?: (lx: number, lz: number) => number,
 ): BuiltSpaceBase {
-  const m = new MeshCollector(buildCollider)
-  // Rails open wherever one route runs onto another at its own height (#542).
   const joined = withRouteRailGaps(plan)
   const hasSupports = joined.primitives.some(p =>
     p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||
     (p.kind === 'deck' && (p.columns ?? 0) > 0) || (p.kind === 'skybridge' && (p.pylons ?? 0) > 0),
   )
+  const cached = baseSupports.get(plan)
+  let choices = cached?.ground === localGroundY ? cached?.choices : undefined
+  if (hasSupports && !choices && lod !== 1) {
+    // Use the collider tier even when the horizon mesh is requested first. Cache only station
+    // choices, so a later tier needs neither the temporary faces nor another placement pass.
+    const clearance = new MeshCollector(false, true)
+    emitBasePrimitives(clearance, joined, 1, true, localGroundY)
+    choices = clearance.emitSupports()
+  }
+  const m = new MeshCollector(buildCollider)
+  emitBasePrimitives(m, joined, lod, hasSupports && !choices, localGroundY)
+  const supportChoices = m.emitSupports(choices)
+  if (hasSupports && (!cached || cached.ground !== localGroundY)) {
+    baseSupports.set(plan, { ground: localGroundY, choices: supportChoices })
+  }
+  return m.finish(plan, lod)
+}
+
+function emitBasePrimitives(
+  m: MeshCollector, joined: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
+): void {
   for (const [index, prim] of joined.primitives.entries()) {
     m.clearance.owner = index
-    m.collectFaces = hasSupports && prim.kind !== 'plinth'
+    m.collectFaces = collectFaces && prim.kind !== 'plinth'
     m.roadDepth = prim.kind === 'room' ? 0.7 : 'thickness' in prim ? prim.thickness : 0
     m.elevatedFloor = prim.kind === 'girih-rosette' && prim.orientation === 'horizontal' ||
       prim.kind === 'oasis-pool' || prim.kind === 'room'
-    if (hasSupports && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
+    if (collectFaces && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
@@ -2054,8 +2092,6 @@ export function buildSpaceBaseGeometry(
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
     }
   }
-  m.emitSupports()
-  return m.finish(plan, lod)
 }
 
 /** Surface PBR + emissive metadata per opaque role: [roughness, metalness, emissiveBoost, pulseAmount]. */
