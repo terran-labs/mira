@@ -3704,7 +3704,8 @@ export class Galaxy {
     if (have && (have.relief || !relief || this.reliefRefused.has(key))) return
     // The job being painted now covers this request, unless it was asked without relief that is now wanted:
     // then one relief job waits in the queue behind it, and the find below keeps it single.
-    if (this.paintingJob?.key === key && (this.paintingJob.relief || !relief)) return
+    const painting = this.paintingJob
+    if (painting && painting.key === key && (painting.relief || !relief)) return
     const queued = this.queue.find(job => job.key === key)
     if (queued) { if (relief) queued.relief = true; return }
     const job = { key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief }
@@ -3725,7 +3726,8 @@ export class Galaxy {
           const ok = relief && relief.data instanceof Uint8Array && relief.width === width >> 1 && relief.height === height >> 1 && relief.data.length === relief.width * relief.height
           // A repaint that only adds relief keeps the map's first painted time, so its site glow does not fade in again.
           const before = this.maps.get(key)
-          if (this.paintingJob?.key === key && this.paintingJob.relief && !ok) this.reliefRefused.add(key)
+          const job = this.paintingJob
+          if (job && job.key === key && job.relief && !ok) this.reliefRefused.add(key)
           this.paintingJob = undefined
           if (this.options.worlds.some(world => !world.forming && this.mapKey(world, [width, height]) === key)) this.maps.set(key, { data, width, height, site, paintedAt: before?.paintedAt ?? performance.now(), relief: ok ? relief : before?.relief })
           this.painting = false; this.wake = 2; this.next()
