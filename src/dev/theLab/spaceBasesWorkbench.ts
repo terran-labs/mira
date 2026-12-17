@@ -26,6 +26,7 @@ import { createTerrainMaterial } from '../../world/terrain/material'
 import { classifySurface, sampleGrid } from '../../world/terrain/surface'
 import { createLavaMaterial } from '../../fx/material'
 import { createWaterSurface } from '../../world/water/surface'
+import { stepSpaceBaseVehicle } from './spaceBasesSimulation'
 import { spaceBaseFramePoints, spaceBaseOrbitFrame } from './spaceBasesCamera'
 import { HeightSampler } from '../../world/terrain/sampler'
 import { spaceBaseRecipe, type SpaceBaseSite, type SpaceBaseSiteRequest, type SpaceBaseSiteResponse } from './spaceBasesTerrain'
@@ -485,10 +486,8 @@ export async function mountSpaceBases(
 
   function snapChaseCamera(): void {
     if (!activeVehicle) return
-    const t = activeVehicle.body.translation()
-    const r = activeVehicle.body.rotation()
-    vehPos.set(t.x, t.y, t.z)
-    vehQuat.set(r.x, r.y, r.z, r.w)
+    vehPos.copy(activeVehicle.object.position)
+    vehQuat.copy(activeVehicle.object.quaternion)
     vehFwd.set(0, 0, -1).applyQuaternion(vehQuat)
     vehFwd.y = 0
     if (vehFwd.lengthSq() < 1e-4) vehFwd.set(0, 0, -1)
@@ -875,8 +874,7 @@ export async function mountSpaceBases(
       accum = Math.min(accum + dt, FIXED_DT * 4)
       let steps = 0
       while (accum >= FIXED_DT && steps < 4) {
-        activeVehicle.fixedUpdate(FIXED_DT)
-        world.step()
+        stepSpaceBaseVehicle(world, activeVehicle)
         accum -= FIXED_DT
         steps++
       }
@@ -884,11 +882,9 @@ export async function mountSpaceBases(
     }
 
     if (state.mode === 'drive' && activeVehicle) {
-      const tr = activeVehicle.body.translation()
-      const rot = activeVehicle.body.rotation()
       const lv = activeVehicle.body.linvel()
-      vehPos.set(tr.x, tr.y, tr.z)
-      vehQuat.set(rot.x, rot.y, rot.z, rot.w)
+      vehPos.copy(activeVehicle.object.position)
+      vehQuat.copy(activeVehicle.object.quaternion)
       vehFwd.set(0, 0, -1).applyQuaternion(vehQuat)
       vehFwd.y = 0
       if (vehFwd.lengthSq() < 1e-4) vehFwd.set(0, 0, -1)
