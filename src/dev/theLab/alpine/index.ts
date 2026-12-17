@@ -216,8 +216,11 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
           <p><a href="https://github.com/terran-labs/mira/blob/0b62fd9da3bd462047f6e55ec16e81b67c312d2d/docs/PERFORMANCE-STANDARDS.md" target="_blank" rel="noopener noreferrer">Mira performance standards</a></p>
         </div>
       </div>
+      <h4>Pixel 11 Pro · Revised cliffs · 17 December 2026</h4>
+      <p>Chrome 158 on Android 17 held 60 fps at the lake with 55% haze. After a minute of warmup the median and 95th percentile were both 16.7 ms across 901 frame intervals in 15 seconds. Auto selected Low, with 36 draw calls and 207,265 triangles. Android reported no thermal throttling. Dragging the camera and switching to Forest worked in separate checks.</p>
+      <p>The landscape layout used a 509 × 203 drawing buffer. That is smaller than the first study, so these runs cannot establish a speedup. The USB development page showed the scene and stats after 1.66 seconds on the first visit and 1.45 seconds on reload. First submit took 596 and 313 ms respectively. The browser reported 7,766,698 and 12,600 bytes including the page. This was a stationary view with the browser cache intact.</p>
       <h4>Pixel 11 Pro · First study · 17 December 2026</h4>
-      <p>These measurements predate the revised cliffs, haze and Traverse view. The new scene needs its own phone run.</p>
+      <p>These measurements predate the revised cliffs, haze and Traverse view.</p>
       <p>Chrome 158 on Android 17 held 60 fps in the Sierra gold lake view. After a minute of warmup, both the median and the 95th percentile were 16.7 ms across 901 frame intervals in 15 seconds. Auto chose Low, with 38 draws and 205,871 triangles. Android reported no thermal throttling during this sample.</p>
       <p>The USB test used a 723 × 300 buffer in landscape. The header left 227 pixels of the view visible, so this page now fits the vista beneath it on short screens. The timing covers a stationary camera. We checked the drag and Forest switch separately. A drive with vehicles, physics and other players still needs its own test.</p>
       <table class="alpine-cost">
