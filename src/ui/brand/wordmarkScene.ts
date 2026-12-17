@@ -119,7 +119,7 @@ export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira nam
 /**
  * How far below the galactic plane the name is gone, as the sine of the camera's tilt (#747, the
  * owner, 16 December 2026: it should dissolve slowly as the view approaches and crosses the plane).
- * 0.05 is about 2.9 degrees under it. planeWipeAtHeight reads the same span either side of the plane.
+ * 0.05 is about 2.9 degrees under it.
  */
 export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: gone below the plane (sine of tilt)', group: 'Lobby logo', scope: 'client', default: 0.05, min: 0.01, max: 0.25, step: 0.005 })
 /**

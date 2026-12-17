@@ -231,8 +231,8 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
       if (!p) continue
       const input = row.querySelector('input')!, out = row.querySelector('output')!
       if (degreeRows.has(row)) {
-        input.min = toDegrees(p.def.min).toFixed(1); input.max = toDegrees(p.def.max).toFixed(1); input.step = '0.1'
-        input.value = toDegrees(p.value).toFixed(1); out.value = `${toDegrees(p.value).toFixed(1)}°`
+        input.min = toDegrees(Number(p.def.min)).toFixed(1); input.max = toDegrees(Number(p.def.max)).toFixed(1); input.step = '0.1'
+        input.value = toDegrees(Number(p.value)).toFixed(1); out.value = `${toDegrees(Number(p.value)).toFixed(1)}°`
       } else {
         input.min = String(p.def.min); input.max = String(p.def.max); input.step = String(p.def.step)
         input.value = String(p.value); out.value = String(p.value)
