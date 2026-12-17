@@ -55,9 +55,19 @@ export function spaceBaseSite(source: TerrainData, design: SpaceBaseDesignId, se
       candidates.push({ x: pad.x + radius * Math.cos(angle), z: pad.z + radius * Math.sin(angle) })
     }
   }
+  // A terrain-seated apron can straddle a heightfield edge. Refine the coarse search
+  // by one cell around each Arrival Court candidate while retaining the same clearance checks.
+  const positions = function* () {
+    yield* candidates
+    if (!arrival) return
+    const cell = data.cell
+    for (const [dx, dz] of [[cell, 0], [-cell, 0], [0, cell], [0, -cell]]) {
+      for (const { x, z } of candidates) yield { x: x + dx, z: z + dz }
+    }
+  }
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY)
-  for (const { x, z } of candidates) {
+  for (const { x, z } of positions()) {
     const interior = (wx: number, wz: number) => Math.abs(wx) < half && Math.abs(wz) < half
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !dry(x, z)) continue
     const y = sampler.heightAt(x, z)
