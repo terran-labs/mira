@@ -128,12 +128,35 @@ export function needleTexture() {
       }
     }
   }
+  return needleMap(bytes, size)
+}
+
+function needleMap(bytes: Uint8Array, size: number) {
   const texture = new T.DataTexture(bytes, size, size, T.RGBAFormat)
   texture.mipmaps = needleMips(bytes, size)
   texture.magFilter = T.LinearFilter
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.needsUpdate = true
   return texture
+}
+
+export function distantNeedleTexture(source: T.DataTexture) {
+  const { width, height, data } = source.image
+  const original = data as Uint8Array
+  const bytes = original.slice()
+  // At treeline distances neighboring shoots occupy the same pixel. Merge small gaps
+  // inside a spray before filtering its cutout, leaving the gaps between boughs intact.
+  for (let y = 3; y < height - 3; y++) for (let x = 3; x < width - 3; x++) {
+    const i = (y * width + x) * 4
+    let coverage = original[i + 3]
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const distance = Math.abs(dx) + Math.abs(dy)
+      if (distance > 4) continue
+      coverage = Math.max(coverage, original[i + (dy * width + dx) * 4 + 3] - distance * 29)
+    }
+    bytes[i + 3] = coverage
+  }
+  return needleMap(bytes, width)
 }
 
 function needleMips(base: Uint8Array, size: number) {
@@ -199,7 +222,9 @@ function crown(form: number, lod: number) {
     const tip = base.clone().addScaledVector(dir, reach)
     tip.y += reach * (sweep + .2)
     if (lod < 2) stem(wood, lod === 0 ? [base, elbow, tip] : [base, tip], reach * .041, reach * .003, 4)
-    spray(needles, base.clone().lerp(elbow, .31), tip, reach * .40, roll, lod === 2 ? 1 : 2)
+    const farPitch = i % 4 > 1 ? -.88 : .88
+    spray(needles, base.clone().lerp(elbow, .22), tip, reach * (lod === 2 ? .51 : .40),
+      lod === 2 ? roll * .55 + farPitch : roll, lod === 2 ? 1 : 2)
     const forks = lod === 0 ? 5 : lod === 1 ? 3 : 1
     for (let fork = 0; fork < forks; fork++) {
       const t = .19 + fork * .14
@@ -208,7 +233,9 @@ function crown(form: number, lod: number) {
       const twig = dir.clone().applyAxisAngle(up, (fork % 2 ? 1 : -1) * mix(.48, 1.0, forkRandom()))
       const end = split.clone().addScaledVector(twig, reach * mix(.39, .66, forkRandom()))
       end.y += reach * mix(-.27, .36, forkRandom())
-      spray(needles, split, end, reach * mix(.17, .27, forkRandom()), roll + (fork % 2 ? -.81 : .81), lod === 0 ? 2 : 1)
+      const spread = mix(.17, .27, forkRandom()) * (lod === 2 ? 1.5 : 1)
+      const pitch = lod === 2 ? -farPitch : roll + (fork % 2 ? -.81 : .81)
+      spray(needles, split, end, reach * spread, pitch, lod === 0 ? 2 : 1)
       if (lod === 0 && fork < 2) stem(wood, [split, end], reach * .013, reach * .002, 4)
     }
   }
@@ -222,11 +249,12 @@ interface Tree {
   z: number
 }
 
-export function makeForest(bark: T.Material, needles: T.Material, contacts: Contact[]) {
+export function makeForest(bark: T.Material, needles: T.Material, distantNeedles: T.Material, contacts: Contact[]) {
   const rand = random(seed + 93)
   const groups: Tree[][] = Array.from({ length: 4 }, () => [])
   const frame = new T.Object3D()
   const pale = new T.Color('#769054'), dark = new T.Color('#425e39')
+  const barkInShade = new T.Color('#9a9d8f')
   function add(x: number, z: number, h: number, rotation: number, treeline = 28) {
     const y = ground(x, z)
     if (y < .22 || y > treeline) return
@@ -282,7 +310,7 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
   const bins = groups.map((trees, form) => [0,1,2].map((lod) => {
     const geometry = crown(form, lod)
     const stems = new T.InstancedMesh(geometry.wood, bark, trees.length)
-    const foliage = new T.InstancedMesh(geometry.needles, needles, trees.length)
+    const foliage = new T.InstancedMesh(geometry.needles, lod === 2 ? distantNeedles : needles, trees.length)
     for (const mesh of [stems, foliage]) {
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
       mesh.frustumCulled = false
@@ -300,6 +328,7 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
         const { stems, foliage } = bins[form][lod]
         const i = counts[lod]++
         stems.setMatrixAt(i, tree.matrix)
+        if (lod === 2) stems.setColorAt(i, barkInShade)
         foliage.setMatrixAt(i, tree.matrix)
         foliage.setColorAt(i, tree.tint)
       }
@@ -307,6 +336,7 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
         stems.count = foliage.count = counts[lod]
         stems.visible = foliage.visible = counts[lod] > 0
         stems.instanceMatrix.needsUpdate = true
+        if (stems.instanceColor) stems.instanceColor.needsUpdate = true
         foliage.instanceMatrix.needsUpdate = true
         if (foliage.instanceColor) foliage.instanceColor.needsUpdate = true
       })
