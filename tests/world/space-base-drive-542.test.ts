@@ -115,6 +115,39 @@ function gradeFaults(r: Route): string[] {
   return f
 }
 
+const formatXYZ = ({ x, y, z }: RAPIER.Vector) => [x, y, z].map(v => v.toFixed(3)).join(', ')
+
+/** The primary collider is one mesh. Report a few of its faces in the failing box's frame. */
+function intersectingFaces(
+  mesh: ReturnType<typeof buildSpaceBaseGeometry>['collider'],
+  center: RAPIER.Vector,
+  rotation: THREE.Quaternion,
+  half: RAPIER.Vector,
+): string {
+  const inverse = rotation.clone().invert()
+  const box = new THREE.Box3(new THREE.Vector3(-half.x, -half.y, -half.z), new THREE.Vector3(half.x, half.y, half.z))
+  const triangle = new THREE.Triangle()
+  const normal = new THREE.Vector3()
+  const faces: string[] = []
+  const localVertex = (vertex: THREE.Vector3, offset: number) => {
+    vertex.fromArray(mesh.vertices, mesh.indices[offset] * 3)
+    vertex.set(vertex.x - center.x, vertex.y - center.y, vertex.z - center.z).applyQuaternion(inverse)
+  }
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    localVertex(triangle.a, i)
+    localVertex(triangle.b, i + 1)
+    localVertex(triangle.c, i + 2)
+    if (!box.intersectsTriangle(triangle)) continue
+    if (faces.length === 4) {
+      faces.push('  additional faces omitted')
+      break
+    }
+    const points = [triangle.a, triangle.b, triangle.c].map(p => `(${formatXYZ(p)})`).join(' ')
+    faces.push(`  face ${i / 3}: box-local normal (${formatXYZ(triangle.getNormal(normal))}), vertices ${points}`)
+  }
+  return faces.join('\n') || '  no face overlap found in the primary mesh'
+}
+
 describe('every vehicle drives every route of every space base (#542)', () => {
   const all = designs()
   for (const { id, plan, districtStart } of all) {
@@ -133,7 +166,7 @@ describe('every vehicle drives every route of every space base (#542)', () => {
 
       it('a Leviathan-sized body fits along every route', () => {
         const h = harness(9.81, true)
-        attachSpaceBaseCollider(h.world, built, { x: 0, y: 0, z: 0 }, 0)
+        const baseCollider = attachSpaceBaseCollider(h.world, built, { x: 0, y: 0, z: 0 }, 0)
         h.world.step()
         const body = new RAPIER.Cuboid(LANE_HALF, (SHOULDER - UNDER) / 2, HALF_L)
         const cabin = new RAPIER.Cuboid(CABIN_HALF, (ROOF - SHOULDER) / 2, HALF_L)
@@ -157,9 +190,27 @@ describe('every vehicle drives every route of every space base (#542)', () => {
             const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
             const rot = { x: q.x, y: q.y, z: q.z, w: q.w }
             const at = (h0: number) => ({ x: a[0] + up.x * h0, y: base + up.y * h0, z: a[2] + up.z * h0 })
-            const hit = h.world.intersectionWithShape(at((SHOULDER + UNDER) / 2), rot, body, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
-              || h.world.intersectionWithShape(at((ROOF + SHOULDER) / 2), rot, cabin, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
-            if (hit) { faults.push(`${r.label}: something in the lane at (${a[0].toFixed(0)}, ${a[1].toFixed(1)}, ${a[2].toFixed(0)})`); break }
+            const bodyAt = at((SHOULDER + UNDER) / 2)
+            const cabinAt = at((ROOF + SHOULDER) / 2)
+            const hitAt = (center: RAPIER.Vector, shape: RAPIER.Cuboid) =>
+              h.world.intersectionWithShape(center, rot, shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+            const bodyHit = hitAt(bodyAt, body)
+            const cabinHit = bodyHit ? null : hitAt(cabinAt, cabin)
+            if (bodyHit || cabinHit) {
+              const detail = (name: string, hit: RAPIER.Collider | null, center: RAPIER.Vector, half: RAPIER.Vector) => {
+                if (!hit) return `${name}: clear`
+                const collisionGroups = `0x${(hit.collisionGroups() >>> 0).toString(16).padStart(8, '0')}`
+                const primary = hit.handle === baseCollider.handle
+                const label = `${name}: ${primary ? 'base mesh' : 'other collider'} groups=${collisionGroups}, center (${formatXYZ(center)}), half extents (${formatXYZ(half)})`
+                return primary ? label + '\n' + intersectingFaces(built.collider, center, q, half) : label
+              }
+              faults.push([
+                `${r.label}: sample ${i} of ${pts.length} at (${a.map(v => v.toFixed(3)).join(', ')}), seat Y ${base.toFixed(3)}, yaw ${yaw.toFixed(3)}, pitch ${(-Math.atan(slope)).toFixed(3)} rad`,
+                detail('body', bodyHit, bodyAt, { x: LANE_HALF, y: (SHOULDER - UNDER) / 2, z: HALF_L }),
+                detail('cabin', bodyHit ? hitAt(cabinAt, cabin) : cabinHit, cabinAt, { x: CABIN_HALF, y: (ROOF - SHOULDER) / 2, z: HALF_L }),
+              ].join('\n'))
+              break
+            }
           }
         }
         h.world.free()
