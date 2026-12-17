@@ -195,41 +195,59 @@ factory picking this project up starts from the same rules.
 An issue names its branch, what is left and what done means. When the owner gives feedback
 on shipped work, record it on the matching issue, or open one, before building anything.
 
-**The issue is the record.** Set by the owner on 10 December 2026 and restated on
-11 December, after he opened `#612` to find a fix three hours old with no comments, no
-screenshots and none of the frames he had sent with his feedback: "Agents are supposed to
-post all their progress to issues."
+### Tell the development story on GitHub
 
-Someone who reads only the issue must be able to see what was reported, what was found, what
-changed and how it looks now. A folder on the build machine, a chat thread or a journal entry
-is not the record.
+Owner direction, 17 December 2026, after reading #542. This applies to every agent,
+including coordinators, builders and reviewers, on every issue, pull request and comment.
+Read [the four original space bases](https://github.com/terran-labs/mira/issues/542#issuecomment-7605034622)
+and [the ramp cross section](https://github.com/terran-labs/mira/issues/552#issuecomment-7602967199)
+for the standard of writing and illustration.
 
-- **Owner feedback goes on the issue first, with his media.** Quote his words exactly, name
-  the take, build and scene, and attach every screenshot or clip he sent, in the same comment,
-  before any building starts. A description of his image is not a substitute for the image.
-- **Post at each milestone, when it happens.** One comment each for: the fault reproduced, the
-  cause found, the fix committed, each matched before and after frame set, each suite or
-  browser result, the acceptance, and the beta that carries it. Never one summary at the end.
-- **Show it.** Any change a player can see carries matched before and after frames from the
-  same pose, scene, time and quality, at desktop and phone size where both apply, each with a
-  one-line caption saying what to look at. Include a short clip when the fault is in motion.
-- **Attach media to the comment.** Use GitHub's comment attachments through the installed
-  CLI: `gh issue comment <n> --body-file <file> --attach './frame.png#Alt text'` (images and
-  video; a `![alt](./frame.png)` reference in the body is rewritten to the uploaded asset;
-  see `gh issue comment --help`). Never commit evidence
-  images to the repository (that needs the owner's say-so each time) and never link a path on
-  the build machine as if a reader could open it.
-- **Say exactly what is true.** Each comment names the commit (read back from git), the
-  branch, and whether the thing is proposed, built, tested, accepted, on beta or live. Quote
-  result lines. State what was not checked, such as a scene or device the fix has not been
-  seen on.
-- **Read it back.** After posting, open the comment and confirm the text and every image
-  render.
-- **Acceptance checks the issue.** Whoever accepts a branch opens the issue and confirms the
-  owner's media, the matched frames and the result lines are there. A branch whose issue lacks
-  them is not accepted, whatever the tests say.
-- **Workers are told this in their first prompt.** A coordinator handing out work restates
-  this standard in the assignment and names the issue number.
+**The issue holds the history.** Record the owner's feedback first, in their exact words,
+with every supplied screenshot or clip in the same comment. Identify the scene, take and
+build when known. Preserve those originals and earlier discoveries as the work changes.
+
+**Give each development a reason to read on.** Start with what someone saw or tried.
+Show the moment that explained the problem, the choice it led to and how the experience
+changed. Include the promising idea that failed when it explains the design. For example,
+a bridge cleared the road below it, but its middle column stood squarely in the plaza.
+Show where the driver got stuck and where the column went.
+
+- Post when there is a discovery, a meaningful design change, a decision or a release
+  worth showing. Add related evidence to the same chapter. Skip the running commentary
+  on branches, integration, queues, handoffs, test runs, retries and validation.
+  Keep routine updates in the work journal and raw output in CI or the working notes.
+  A failed check earns a paragraph when it reveals something a reader needs to know.
+- For a visual change, lead with a carefully composed frame of the actual work. Show the
+  surroundings, then get close enough to see the detail. Match pose, scene, seed, time
+  and quality across before and after views, at desktop and phone sizes where relevant.
+  Caption each pair so the reader knows where to look. Show motion in a short clip.
+  Label sketches, diagrams, older frames and proposals accurately. Wait for the pictures
+  before publishing a visual result. Never substitute a promise of screenshots.
+- For work people cannot see, explain the consequence with a concrete example, a small
+  measured comparison or a clear diagram. Include the conditions behind a measurement.
+  Link to relevant checks. Keep required revision, branch, device, result lines and
+  reproduction details in a single compact, collapsed evidence section when needed.
+  Verify them against git and the actual results. Say plainly what remains unverified
+  and distinguish proposed, built, tested, accepted, on beta and live.
+- **Every PR stands on its own.** Give it a descriptive title. Open with the change a
+  player or maintainer will notice and why it matters. Put the strongest image or
+  comparison near the top, explain the important tradeoff, and tell the reviewer how
+  to try it. Link the issue for the full history. Update the PR body as the design
+  changes. Keep review comments specific to the decision or defect at hand.
+  Preserve the required authorship line and issue closing references.
+- Attach evidence directly on GitHub. The installed CLI supports `gh issue comment`
+  with `--body-file` and `--attach './frame.png#Alt text'`. Use descriptive alt text
+  and inline GitHub attachments in the PR too. Never link a local path or commit
+  evidence images without the owner's explicit permission.
+- **One editor per change.** The coordinator names the issue, editor and illustration
+  expectations in the first assignment. Workers send findings, exact evidence and media
+  to that editor. No duplicate progress posts. Keep branch state and acceptance evidence
+  current on the issue by editing the relevant chapter, including when work is parked.
+- **Read it before accepting it.** Open the rendered issue and PR. Check that the story
+  makes sense without the chat, the images and clips open, captions match and claims
+  have evidence. Fix stale or broken material before acceptance. If the only news is a
+  passing check, leave it in the checks.
 
 **Nothing built is left unshipped in silence.** Set by the owner on 11 December 2026, after
 he asked about the minimap's North Pole marker (`#586`) and learned it had sat built and tested
