@@ -104,7 +104,27 @@ describe('hover to submarine study', () => {
       .flatMap(object => object.children.filter((child): child is THREE.Mesh => child instanceof THREE.Mesh))
       .map(mesh => mesh.geometry.getAttribute('position'))
     const versions = buffers.map(buffer => (buffer as THREE.BufferAttribute).version)
-    expect(part('front-fender-light-R').children.length).toBeGreaterThan(0)
+    // Bug caught (#373): the front inlays sampled a blister mesh that HoverBody's static merge had
+    // folded away, so all three studies built empty front light groups. Every front and rear
+    // exterior light on both sides is real, shown geometry in the active study.
+    for (const suffix of ['R', 'L']) {
+      for (const name of [`front-fender-light-${suffix}`, `rear-fender-root-${suffix}`]) {
+        const inlays: THREE.Mesh[] = []
+        part(name).traverse(o => { if (o instanceof THREE.Mesh && /inlay/i.test(o.name)) inlays.push(o) })
+        expect(inlays.length, name).toBeGreaterThan(0)
+        for (const inlay of inlays) {
+          expect(shown(inlay, rig.object), name).toBe(true)
+          expect(inlay.geometry.getAttribute('position').count, name).toBeGreaterThan(0)
+        }
+      }
+    }
+    // The two front inlays mirror each other across the centreline.
+    rig.object.updateMatrixWorld(true)
+    const span = (name: string) => new THREE.Box3().setFromObject(part(name))
+    const [right, left] = [span('front-fender-light-R'), span('front-fender-light-L')]
+    expect(right.min.x).toBeGreaterThan(0)
+    expect(left.max.x).toBeCloseTo(-right.min.x, 4)
+    expect(left.min.z).toBeCloseTo(right.min.z, 4)
     expect(rig.surfaceParts()).toEqual(rig.allowedAtSurface())
     expect(part('wing-R').visible).toBe(false)
     expect(part('wing-L').visible).toBe(false)

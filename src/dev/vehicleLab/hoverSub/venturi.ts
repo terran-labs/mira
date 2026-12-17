@@ -68,14 +68,28 @@ function fenderSkin(rows: number[][], vertical: number, width: number, depth: nu
   }))
 }
 
-/** Sample the actual exterior of the stock shoulder blister. Its parent translates with lift retraction. */
+/**
+ * Sample the actual exterior of the stock shoulder blister. Its parent translates with lift retraction.
+ * HoverBody packs the lift's static leaves into one "Merged static surfaces" mesh (mergeStatic), so the
+ * blister is no longer a mesh of its own: rays are cast at every mesh under the lift, in the lift's
+ * frame, and the outermost hit on each section is the blister's flared lip (#373).
+ */
 function shoulderPath(lift: THREE.Object3D): THREE.Vector3[] {
-  const mesh = lift.children.find((child): child is THREE.Mesh => child instanceof THREE.Mesh && child.name === 'round3-paint')
-  if (!mesh) return []
-  // The exhibit may be bobbing or tilted when this study is first selected.
-  // The blister's geometry is already authored in its parent frame.
-  const shell = new THREE.Mesh(mesh.geometry, mesh.material)
-  const bounds = new THREE.Box3().setFromObject(shell, true)
+  // The exhibit may be bobbing or tilted when this study is first selected, so work in the lift's
+  // own frame: each mesh is placed by its transform relative to the lift, not the world.
+  lift.updateMatrixWorld(true)
+  const toLift = lift.matrixWorld.clone().invert()
+  const frame = new THREE.Group()
+  lift.traverse(child => {
+    if (!(child instanceof THREE.Mesh) || !child.visible) return
+    const copy = new THREE.Mesh(child.geometry, child.material)
+    copy.matrixAutoUpdate = false
+    copy.matrix.multiplyMatrices(toLift, child.matrixWorld)
+    frame.add(copy)
+  })
+  if (!frame.children.length) return []
+  frame.updateMatrixWorld(true)
+  const bounds = new THREE.Box3().setFromObject(frame, true)
   const ray = new THREE.Raycaster()
   const direction = new V(-1, 0, 0)
   const points: THREE.Vector3[] = []
@@ -87,7 +101,7 @@ function shoulderPath(lift: THREE.Object3D): THREE.Vector3[] {
     for (let h = 3; h <= 8; h++) {
       const y = THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, h / 9)
       ray.set(new V(bounds.max.x + .04, y, z), direction)
-      const hit = ray.intersectObject(shell, false)[0]?.point
+      const hit = ray.intersectObjects(frame.children, false)[0]?.point
       if (hit && (!outer || hit.x > outer.x)) outer = hit
     }
     if (outer) points.push(outer.add(new V(.006, .003, 0)))
