@@ -1,8 +1,10 @@
 /** Authored Omega configurations as the game mounts, articulates and releases them. */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { camMode, ChaseCamera } from '../../src/core/ChaseCamera'
 import { initPhysics } from '../../src/core/physics'
-import { RIDE_HULL_LAYER, RideVehicleLook, rideOverlayState } from '../../src/vehicles/effects/rideVisibility'
+import { RIDE_HULL_LAYER, RideVehicleLook, rideOverlayState, rideVehicleVisibility } from '../../src/vehicles/effects/rideVisibility'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
@@ -31,6 +33,13 @@ function triangles(root: THREE.Object3D): number {
   let n = 0
   root.traverse(o => { if (o instanceof THREE.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3 })
   return n
+}
+
+function shown(object: THREE.Object3D): boolean {
+  for (let part: THREE.Object3D | null = object; part; part = part.parent) {
+    if (!part.visible) return false
+  }
+  return true
 }
 /** The mean z, in the truck's frame, of every vertex drawn in source material `material`, wherever it was merged to. */
 function meanZ(root: THREE.Object3D, material: THREE.Material): number {
@@ -388,7 +397,7 @@ describe('Omega sculpted meshes mounted', () => {
         return { draws, casters }
       }
       truck.craft.setRoofOpen(0)
-      expect(parts.closedGlass!.visible).toBe(true)
+      expect(shown(parts.closedGlass!)).toBe(true)
       expect(parts.roof.visible).toBe(false)
       expect(parts.drop.visible).toBe(false)
       const closedCounts = countVisible()
@@ -398,22 +407,63 @@ describe('Omega sculpted meshes mounted', () => {
       expect(closedCounts.casters).toBeLessThanOrEqual(5)
 
       truck.craft.setRoofOpen(0.5)
-      expect(parts.closedGlass!.visible).toBe(false)
+      expect(shown(parts.closedGlass!)).toBe(false)
       expect(parts.roof.visible).toBe(true)
       expect(parts.drop.visible).toBe(true)
       const openCounts = countVisible()
       expect(openCounts.draws).toBeGreaterThan(closedCounts.draws)
 
       truck.craft.setRoofOpen(1)
-      expect(parts.closedGlass!.visible).toBe(false)
+      expect(shown(parts.closedGlass!)).toBe(false)
       expect(parts.roof.visible).toBe(true)
       expect(parts.drop.visible).toBe(true)
 
       truck.craft.setRoofOpen(0)
-      expect(parts.closedGlass!.visible).toBe(true)
+      expect(shown(parts.closedGlass!)).toBe(true)
       expect(parts.roof.visible).toBe(false)
       expect(parts.drop.visible).toBe(false)
     } finally {
+      truck.dispose()
+    }
+  })
+
+  it('restores only the current glass assembly when leaving Ride after moving the roof', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    const chase = new ChaseCamera({ ...h.game, camera: new THREE.PerspectiveCamera(60) }, h.terrain)
+    const savedMode = camMode.value, savedVisibility = rideVehicleVisibility.value
+    try {
+      truck.mountSculpted(base)
+      const parts = truck.craft.sculptedParts!
+      const closedGlass = parts.closedGlass!, openPanes: THREE.Mesh[] = []
+      expect(closedGlass).not.toBeNull()
+      for (const group of [parts.fixedGlass, parts.roof, parts.drop]) {
+        const panes: THREE.Mesh[] = []
+        group.traverse(o => { if (o instanceof THREE.Mesh) panes.push(o) })
+        expect(panes.length).toBeGreaterThan(0)
+        openPanes.push(...panes)
+      }
+      chase.setVehicle(truck)
+      params.set(rideVehicleVisibility.def.id, 100)
+      for (const [from, to] of [[0, 0.5], [0.5, 0], [0, 1], [1, 0]]) {
+        truck.craft.setRoofOpen(from)
+        params.set(camMode.def.id, 1)
+        chase.update(1 / 60)
+        truck.craft.setRoofOpen(to)
+        chase.update(1 / 60)
+        expect(shown(closedGlass)).toBe(false)
+        expect(openPanes.every(pane => !shown(pane))).toBe(true)
+
+        params.set(camMode.def.id, 0)
+        chase.update(1 / 60)
+        expect(shown(closedGlass)).toBe(to === 0)
+        expect(openPanes.every(pane => shown(pane) === (to !== 0))).toBe(true)
+      }
+    } finally {
+      chase.dispose()
+      params.set(camMode.def.id, savedMode)
+      params.set(rideVehicleVisibility.def.id, savedVisibility)
       truck.dispose()
     }
   })

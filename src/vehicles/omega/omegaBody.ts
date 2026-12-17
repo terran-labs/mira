@@ -102,6 +102,7 @@ export interface OmegaSculptedParts {
   glassBackHome: T.Vector3
   /** Single merged glass draw shown in place of the 7 moving roof/drop panes while closed (`open <= 1e-4`). */
   closedGlass: T.Mesh | null
+  closedGlassGate: T.Group
   fixedGlass: T.Group
   steer: T.Group
 }
@@ -544,6 +545,7 @@ export class OmegaBody {
     const roofBaked = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
     collectClosedGlass(roofBaked)
     const fixedGlass = new T.Group(), fixedPanes: T.Mesh[] = []
+    fixedGlass.name = 'omega-fixed-glass-gate'
     if (nodes.frontRoofBar) body.traverse(o => {
       if (o instanceof T.Mesh && o.material === this.glass) {
         fixedPanes.push(o)
@@ -621,7 +623,12 @@ export class OmegaBody {
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
     close.add(body, drop, roof, steer)
     if (frontRoofBar) close.add(frontRoofBar)
-    if (closedGlass) close.add(closedGlass)
+    const closedGlassGate = new T.Group()
+    closedGlassGate.name = 'omega-closed-glass-gate'
+    if (closedGlass) {
+      closedGlassGate.add(closedGlass)
+      close.add(closedGlassGate)
+    }
     markRideInterior(steer, () => true)
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
     close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
@@ -659,7 +666,7 @@ export class OmegaBody {
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
     this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]
-    this.glb = { roof, panels, panelHomes, retractSeals, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, fixedGlass, steer }
+    this.glb = { roof, panels, panelHomes, retractSeals, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, closedGlassGate, fixedGlass, steer }
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
   }
@@ -689,7 +696,9 @@ export class OmegaBody {
     glb.glass.back.position.z = glb.glassBackHome.z + glass.step
     if (glb.closedGlass) {
       const closed = open <= 1e-4
-      glb.closedGlass.visible = closed && glb.closedGlass.userData.rideSuppressed !== true
+      // Ride snapshots the glass leaves. Keep roof state on the parents so
+      // restoring those leaves in Chase cannot select an old roof assembly.
+      glb.closedGlassGate.visible = closed
       glb.fixedGlass.visible = !closed
       glb.roof.visible = !closed
       glb.drop.visible = !closed
