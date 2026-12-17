@@ -135,7 +135,7 @@ Other switches for this visit:
 
 | Switch | Values | What it does |
 | --- | --- | --- |
-| `?forge=DESTINATION` | `1`, `showcase`, a section or a study listed below | Enter The Forge through the lobby Sun when its portal is enabled. |
+| `?forge=DESTINATION` | `1`, `showcase`, a section or a study listed below | Open SolarForge from an existing direct link. |
 | `?gpudeadline=MS` | milliseconds, `0` waits forever | How long WebGPU startup may take before the game starts WebGL 2 instead. The default is 8000. |
 | `?post=1`, `?post=0` | any other value | Turn the post effects setting on (`0`, `false` and `off` turn it off) for this visit. |
 | `?cinematic=1` | present | The cinematic comparison preset: post effects, ground bounce light, aerial perspective and the terrain material extras. |
@@ -181,7 +181,9 @@ device:
 | `?tune=1` | `1` | A panel of sliders for every "Lobby logo" setting (src/ui/brand/mira/logoTuner.ts, loaded only with this switch). |
 | `?mark=ID`, `?worlds=N` | a candidate mark; a count | Development builds only: a candidate wordmark, and a galaxy crowded with N repeats of each planet. |
 
-Forge links open directly from the main address. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
+Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
+
+Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
 
 | Destination | Opens |
 | --- | --- |

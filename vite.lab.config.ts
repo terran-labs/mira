@@ -46,8 +46,13 @@ export default defineConfig({
         for (const page of pages) {
           const asset = bundle[page]
           if (asset?.type !== 'asset') this.error(`Missing Creation Void document: ${page}`)
-          const path = `assets/creation-${commit}/${page}`
-          this.emitFile({ type: 'asset', fileName: path, source: asset.source })
+          const creationDirectory = `assets/creation-${commit}`
+          this.emitFile({ type: 'asset', fileName: `${creationDirectory}/${page}`, source: asset.source })
+          if (page === 'lab.html') {
+            const html = typeof asset.source === 'string' ? asset.source : Buffer.from(asset.source).toString('utf8')
+            const meta = `<meta name="mira-forge-creation" content="/${creationDirectory}">`
+            this.emitFile({ type: 'asset', fileName: 'forge.html', source: html.replace('</head>', `${meta}\n</head>`) })
+          }
           delete bundle[page]
         }
       },

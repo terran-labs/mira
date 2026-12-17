@@ -3,10 +3,24 @@ import { CARD_CLOSE, trackFocusModality } from '../../ui/cardClose'
 import { mountScrollBoundaryFades } from '../../ui/scrollBoundaryFade'
 import { wordmarkSvg } from '../../ui/brand/logo'
 import { sections, sectionFromQuery, sectionLink } from './routes'
+import { forgeGalaxyURL, forgeVehicleURL, isStandaloneForgeEntry, standaloneForgeURL } from './standaloneRoute'
 
 async function mount() {
-  const query = new URLSearchParams(location.search)
-  const portal = query.get('portal') === '1' && parent !== window
+  let entry = new URL(location.href)
+  const standalone = isStandaloneForgeEntry(entry)
+  if (standalone) {
+    let legacy: URLSearchParams | undefined
+    const slug = entry.searchParams.get('forge')?.trim().toLowerCase()
+    if (slug !== undefined) {
+      // These links open the same showcase as /forge and need no exhibit selector code.
+      legacy = ['', '1', 'showcase', 'in this build'].includes(slug) ? new URLSearchParams()
+        : (await import('./forgeRoute')).forgeRoute(entry.searchParams)
+    }
+    entry = standaloneForgeURL(entry, legacy, import.meta.env.DEV)
+    if (entry.href !== location.href) history.replaceState(history.state, '', entry.href)
+  }
+  const query = entry.searchParams
+  const portal = !standalone && query.get('portal') === '1' && parent !== window
   const signal = labLifetime()
   const main = document.querySelector('main')!
   const close = document.querySelector<HTMLButtonElement>('.card-close')!
@@ -21,7 +35,7 @@ async function mount() {
   const finish = () => {
     if (portal) {
       parent.postMessage({ type: 'mira-lab-close' }, location.origin)
-    } else navigate('/')
+    } else navigate(standalone ? forgeGalaxyURL(entry).href : '/')
   }
   trackFocusModality(signal)
   mountScrollBoundaryFades(document.body, signal)
@@ -94,13 +108,16 @@ async function mount() {
   } else if (section === 'Vehicles') {
     const panel = document.querySelector<HTMLElement>('#showroom')!
     panel.hidden = false
-    if (query.has('item') && !query.has('vehicle')) query.set('vehicle', query.get('item')!)
-    if (!query.has('vehicle')) query.set('vehicle', 'hover-sub-morph')
-    query.delete('section')
-    query.set('studio', 'creation')
+    const vehicleQuery = new URLSearchParams(query)
+    if (!vehicleQuery.has('vehicle')) vehicleQuery.set('vehicle', vehicleQuery.get('item') ?? 'hover-sub-morph')
+    vehicleQuery.delete('section')
+    vehicleQuery.set('studio', 'creation')
     const frame = document.createElement('iframe')
     frame.title = 'Vehicle designs and showroom controls'
-    frame.src = new URL('vehicle-lab.html?' + query, location.href).href
+    const creationDirectory = standalone
+      ? document.querySelector<HTMLMetaElement>('meta[name="mira-forge-creation"]')?.content
+      : undefined
+    frame.src = forgeVehicleURL(entry, vehicleQuery, creationDirectory).href
     window.addEventListener('message', (event) => {
       if (event.origin !== location.origin || event.source !== frame.contentWindow) return
       if (event.data?.type === 'mira-lab-close') return finish()
