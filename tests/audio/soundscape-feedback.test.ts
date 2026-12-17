@@ -4,6 +4,9 @@ import { GameAudio } from '../../src/audio'
 import * as cues from '../../src/audio/Cues'
 import { rollingDetail, type MotionAudio } from '../../src/audio/Engine'
 import { effectsVolume } from '../../src/audio/params'
+import type { AudioTerrain } from '../../src/audio/WorldAudio'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
+import type { SurfaceKind } from '../../src/world/terrain/surface'
 
 function mix() {
   const cueStops = new Set<() => void>()
@@ -11,7 +14,7 @@ function mix() {
   const effects = { gain: { value: 1 } }
   const createPanner = vi.fn()
   const audio: GameAudio = Object.assign(Object.create(GameAudio.prototype), {
-    cueStops, effects, uiCueBus: {}, engine: {},
+    cueStops, effects, uiCueBus: {}, engine: {}, events: new Map(),
     score: { resetTravel, resetDescent, accent: vi.fn() },
     context: { state: 'running', createPanner, createGain: () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }) },
     sweepScrapes: vi.fn(), crashes: { reset: vi.fn() },
@@ -19,6 +22,39 @@ function mix() {
   })
   const synth = vi.spyOn(cues, 'synthCue').mockImplementation((_ctx, _output, _cue, _noise, close) => () => close?.())
   return { audio, cueStops, synth, effects, createPanner, resetTravel, resetDescent }
+}
+
+function rollingFixture() {
+  const { audio } = mix()
+  const p = { x: 3, y: 0, z: 5 }
+  const wheel = { grounded: true, point: p, slip: 0 }
+  const velocity = { x: 0, y: 0, z: 14 }
+  const liquidState = { hullWet: 0 }
+  const v = {
+    kind: 'buggy', wheelsGrounded: 1, zorbed: false, liquidState,
+    input: { y: .4, brakes: false },
+    object: { position: { x: 0, y: 1, z: 0 } },
+    body: { linvel: () => velocity }, getWheelEffects: () => [wheel],
+  }
+  const surfaceAt = vi.fn<() => SurfaceKind>(() => 'sand')
+  const isInsideCavernAt = vi.fn(() => false)
+  const liquidKindAt = vi.fn<() => 'water' | null>(() => null)
+  const unwatch = vi.fn()
+  let regenerate!: () => void
+  const terrain = {
+    heightAt: () => 0, surfaceAt, isInsideCavernAt,
+    liquidKindAt, liquidHeightAt: () => 1,
+    onRegenerate: (listener: () => void) => { regenerate = listener; return unwatch },
+  }
+  audio.enabled = true
+  audio.setPlayer(v as unknown as Vehicle, terrain as unknown as AudioTerrain)
+  const read = (refresh = false, local = true) => {
+    const out: MotionAudio = { speed: 0, throttle: 0, airborne: false }
+    // The fifth argument is the same due/not-due flag as GameAudio.update's spatial pass.
+    Reflect.get(audio, 'readVehicle').call(audio, v, out, local, !local, refresh)
+    return out
+  }
+  return { audio, terrain, v, wheel, velocity, surfaceAt, isInsideCavernAt, liquidKindAt, unwatch, read, regenerate }
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -81,5 +117,71 @@ describe('procedural soundscape feedback', () => {
     for (const variation of [{ airborne: true }, { rollingContact: 0 }, { submerged: 1 }, { zorbed: true }, { speed: 0 }]) {
       expect(rollingDetail({ ...rolling, ...variation })).toBe(0)
     }
+  })
+
+  it('classifies one dry local contact only when the spatial sample is due', () => {
+    const { read, surfaceAt, wheel } = rollingFixture()
+    expect(read().rollingSurface).toBeUndefined()
+    expect(read(true)).toMatchObject({ rollingSurface: 'sand', surface: undefined })
+    expect(surfaceAt).toHaveBeenCalledExactlyOnceWith(3, 5)
+    wheel.point.x++
+    expect(read().rollingSurface).toBe('sand')
+    expect(read(true, false).rollingSurface).toBeUndefined()
+    expect(surfaceAt).toHaveBeenCalledTimes(1)
+    surfaceAt.mockReturnValue('road')
+    expect(read(true).rollingSurface).toBe('road')
+    expect(read(true).rollingSurface).toBe('road')
+    expect(surfaceAt).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the rolling surface when contact, terrain or dry ground is lost', () => {
+    const { audio, terrain, v, wheel, velocity, read, surfaceAt, regenerate, isInsideCavernAt, liquidKindAt, unwatch } = rollingFixture()
+    expect(read(true).rollingSurface).toBe('sand')
+    for (const interrupt of [
+      () => { v.wheelsGrounded = 0; return () => { v.wheelsGrounded = 1 } },
+      () => { v.zorbed = true; return () => { v.zorbed = false } },
+      () => { v.liquidState.hullWet = .5; return () => { v.liquidState.hullWet = 0 } },
+      () => { velocity.z = 0; return () => { velocity.z = 14 } },
+    ]) {
+      const restore = interrupt()
+      const previousCalls = surfaceAt.mock.calls.length
+      expect(read(true).rollingSurface).toBeUndefined()
+      expect(surfaceAt).toHaveBeenCalledTimes(previousCalls)
+      restore()
+      expect(read().rollingSurface).toBeUndefined()
+      expect(read(true).rollingSurface).toBe('sand')
+    }
+    regenerate()
+    expect(read().rollingSurface).toBeUndefined()
+    expect(read(true).rollingSurface).toBe('sand')
+    const calls = surfaceAt.mock.calls.length
+    wheel.point.y = 2
+    expect(read(true).rollingSurface).toBeUndefined()
+    wheel.point.y = 0
+    isInsideCavernAt.mockReturnValue(true)
+    expect(read(true).rollingSurface).toBeUndefined()
+    isInsideCavernAt.mockReturnValue(false)
+    liquidKindAt.mockReturnValue('water')
+    expect(read(true).rollingSurface).toBeUndefined()
+    expect(surfaceAt).toHaveBeenCalledTimes(calls)
+    liquidKindAt.mockReturnValue(null)
+    expect(read(true).rollingSurface).toBe('sand')
+
+    const replacement = { ...terrain, surfaceAt: vi.fn<() => SurfaceKind>(() => 'rock') }
+    audio.setPlayer(v as unknown as Vehicle, replacement as unknown as AudioTerrain)
+    expect(unwatch).toHaveBeenCalledOnce()
+    expect(read().rollingSurface).toBeUndefined()
+    expect(read(true).rollingSurface).toBe('rock')
+    const setValueAtTime = vi.fn()
+    const suspend = vi.fn().mockResolvedValue(undefined)
+    Object.assign(audio, {
+      context: { currentTime: 1, state: 'running', suspend },
+      master: { gain: { cancelAndHoldAtTime: vi.fn(), setValueAtTime } },
+    })
+    audio.pause(0)
+    expect(setValueAtTime).toHaveBeenCalledWith(0, 1)
+    expect(suspend).toHaveBeenCalledOnce()
+    expect(read(true).rollingSurface).toBeUndefined()
+    expect(replacement.surfaceAt).toHaveBeenCalledOnce()
   })
 })

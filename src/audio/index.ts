@@ -201,6 +201,8 @@ export class GameAudio implements System {
   /** Scrapes of the player against each vehicle it is touching, and when each was last fed. */
   private readonly scrapes = new Map<Vehicle, { voice: ScrapeVoice; panner: { node: AudioNode; dispose: () => void }; at: number }>()
   private nextSpatial = 0
+  private rollingSample?: Position & { surface?: SurfaceKind }
+  private stopRollingTerrainWatch?: () => void
   private lavaNear = 0
   private waterfallNear = 0
   private match: MatchMood | null = null
@@ -270,6 +272,7 @@ export class GameAudio implements System {
   private fadeToBackground(): void {
     if (this.disposed || this.backgrounded) return
     this.backgrounded = true
+    this.rollingSample = undefined
     this.stopRoomArrival?.()
     this.score?.synth.setLevel(0, AUDIO_BG_FADE_OUT)
     clearTimeout(this.bgTimer)
@@ -509,6 +512,7 @@ export class GameAudio implements System {
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
   setLobbyVisible(visible: boolean): void {
     if (!visible) return
+    this.rollingSample = undefined
     this.stopRoomArrival?.()
     if (this.loadingHolds === 0) this.score?.resetDescent()
   }
@@ -522,6 +526,7 @@ export class GameAudio implements System {
    */
   holdLoadingAudio(options?: { descentSeconds?: number }): () => void {
     if (++this.loadingHolds === 1) {
+      this.rollingSample = undefined
       this.score?.resetTravel?.()
       this.stopRoomArrival?.()
       if (!this.warpLoadingOutput(options?.descentSeconds)) this.fadeLoadingOutput(0, .12)
@@ -620,6 +625,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.rollingSample = undefined
     this.score?.resetTravel?.()
     this.stopRoomArrival?.()
     clearTimeout(this.bgTimer)
@@ -983,7 +989,12 @@ export class GameAudio implements System {
     return IMPACT_SURFACE[surface]
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
-    if (terrain !== this.terrain) { this.ambience?.dispose(); this.ambience = undefined }
+    if (terrain !== this.terrain) {
+      this.ambience?.dispose(); this.ambience = undefined
+      this.stopRollingTerrainWatch?.()
+      this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => { this.rollingSample = undefined })
+    }
+    this.rollingSample = undefined
     this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()
   }
   setVehicles(source:()=>readonly Vehicle[]):void {this.vehicleSource=source}
@@ -1048,7 +1059,30 @@ export class GameAudio implements System {
   private lastCamQx = NaN; private lastCamQy = NaN; private lastCamQz = NaN; private lastCamQw = NaN
   private lastSubmergeDepth = NaN
   private airMix?: AtmosphericMix
-  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false):MotionAudio {
+  private readRollingSurface(contact: Position | undefined, refresh: boolean): SurfaceKind | undefined {
+    const terrain = this.terrain
+    if (!contact || !terrain?.surfaceAt) {
+      this.rollingSample = undefined
+      return
+    }
+    const previous = this.rollingSample
+    if (refresh) {
+      const { x, y, z } = contact
+      const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y
+      // Heightfield colors do not describe a bridge deck or the surface inside a cave.
+      const ground = wet ? undefined : terrain.heightAt?.(x, z)
+      if (ground === undefined || !(Math.abs(y - ground) <= .35) || terrain.isInsideCavernAt?.(x, y, z)) {
+        this.rollingSample = undefined
+      } else if (!previous || previous.x !== x || previous.y !== y || previous.z !== z) {
+        const sample = previous ?? (this.rollingSample = { x, y, z })
+        sample.x = x; sample.y = y; sample.z = z
+        sample.surface = terrain.surfaceAt(x, z)
+      }
+    }
+    return this.rollingSample?.surface
+  }
+
+  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false, refreshRolling = false):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position
     // Only hovercraft engines (ground effect roar) and an airborne local vehicle (score lift) read clearance.
     const needsClearance=v.kind==='hovercraft'||(saveLocalVel&&v.wheelsGrounded===0)
@@ -1056,13 +1090,21 @@ export class GameAudio implements System {
     if (saveLocalVel) { const lv = (this.localVel ??= { x: 0, y: 0, z: 0 }); lv.x = velocity.x; lv.y = velocity.y; lv.z = velocity.z }
     else if (saveRemoteVel) { const rv = (this.remoteVel ??= { x: 0, y: 0, z: 0 }); rv.x = velocity.x; rv.y = velocity.y; rv.z = velocity.z }
     let groundedCount=0,slip=0,contactCount=0
+    let rollingPoint: Position | undefined
     if(v.wheelsGrounded>0){
       const allWheels=v.getWheelEffects?.()
       if(allWheels){
         contactCount=allWheels.length
         for(let i=0;i<allWheels.length;i++){
           const w=allWheels[i]
-          if(w.grounded){groundedCount++;if(w.slip>slip)slip=w.slip}
+          if (w.grounded) {
+            groundedCount++
+            if (w.slip > slip) slip = w.slip
+            if (saveLocalVel && !rollingPoint) {
+              const p = w.point
+              if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) rollingPoint = p
+            }
+          }
         }
       }
     }
@@ -1123,8 +1165,16 @@ export class GameAudio implements System {
     out.slip=slip
     out.slide=slide
     out.surface=surface
-    const immersed = ('inLiquid' in v && v.inLiquid === true) || (out.submerged ?? 0) > 0
+    const liquid = v.liquidState
+    const immersed = ('inLiquid' in v && v.inLiquid === true) || (out.submerged ?? 0) > 0 ||
+      (liquid?.hullWet ?? 0) > 0 || (liquid?.hull?.mean ?? 0) > 0 || (liquid?.lavaDepth ?? 0) > 0 || (liquid?.skipping ?? 0) > 0
     out.rollingContact = !immersed && contactCount > 0 ? groundedCount / contactCount : 0
+    out.rollingSurface = undefined
+    if (saveLocalVel) {
+      const canRoll = this.enabled && !this.paused && !this.backgrounded && !this.loadingHolds &&
+        !out.airborne && !out.zorbed && out.speed > 2 && out.rollingContact > 0 && slide <= SLIP_ALLOW
+      out.rollingSurface = this.readRollingSurface(canRoll ? rollingPoint : undefined, refreshRolling)
+    }
     out.altitude=Math.max(0,p.y)
     out.clearance=Math.max(0,p.y-ground)
     return out
@@ -1301,8 +1351,10 @@ export class GameAudio implements System {
     this.eventsTicked = false
     const now = this.context.currentTime
     if (this.enabled !== this.mixedFor) this.syncMix()
+    const spatialDue = now >= this.nextSpatial
     const localAlive = !!(this.local && alive(this.local))
-    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
+    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true,false,spatialDue);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
+    else { this.rollingSample = undefined; this.motion.rollingSurface = undefined }
     // Skip matrixWorld.decompose() when the camera sits directly in the scene root.
     if (!this.camera.parent || this.camera.parent.type === 'Scene') {
       this.position.copy(this.camera.position)
@@ -1325,7 +1377,7 @@ export class GameAudio implements System {
       this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
       this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     }
-    if(now>=this.nextSpatial){
+    if(spatialDue){
       this.nextSpatial=now+.2
       const nearest=(this.nearestScratch??=[]);nearest.length=0
       if(this.enabled){
@@ -1468,6 +1520,8 @@ export class GameAudio implements System {
   }
   dispose(): void {
     this.loadingListeners.clear()
+    this.stopRollingTerrainWatch?.(); this.stopRollingTerrainWatch = undefined
+    this.rollingSample = undefined
     this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.bgTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
