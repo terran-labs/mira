@@ -33,6 +33,9 @@ const crestRadius = 17
 const shoreClearance = ROAD_FLAT_HALF + ROAD_SHOULDER + 4
 const valleyStart = ALPINE_VALLEY_START
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
+type Lookout = AlpineAscentRegion['lookout']
+type Crest = AlpineAscentRegion['crest']
+type SaveCell = (index: number) => void
 
 function lookoutPoint(crest: AlpineAscentRegion['crest'], destination: Point) {
   const length = Math.max(.001, distance(crest, destination))
@@ -56,9 +59,10 @@ export function alpineLakeSightlines(data: TerrainData, origin: RoadPoint, lake:
     let visible = 0
     for (const [ox, oz] of targets) {
       const x = lake.x + ox, z = lake.z + oz
+      if (sampler.heightAt(x, z) >= lake.surface) continue
       const count = Math.max(2, Math.ceil(Math.hypot(x - from.x, z - from.z) / (data.cell * .5)))
       let unobstructed = true
-      for (let i = 1; i < count; i++) {
+      for (let i = 0; i < count; i++) {
         const t = i / count
         if (sampler.heightAt(from.x + (x - from.x) * t, from.z + (z - from.z) * t) >= from.y + (lake.surface - from.y) * t) {
           unobstructed = false
@@ -121,6 +125,126 @@ function rimLegs(rim: Road, join: number): RoadPoint[][] {
   if (!rim.closed) return [rim.points.slice(join), rim.points.slice(0, join + 1).reverse()]
   return [1, -1].map(direction => Array.from({ length: Math.ceil(rim.points.length * .60) },
     (_, i) => rim.points[(join + direction * i + rim.points.length) % rim.points.length]))
+}
+
+type Reveal = { road: Road; crest: Crest; lookout: Lookout; lake: LavaPool; score: number }
+
+/** Join the upper stock road tangentially and arrive already facing the valley.
+ * The turning circle sits behind the stopping point, leaving a short lake-facing lip. */
+function revealSpur(anchor: RoadPoint, prior: RoadPoint, lake: LavaPool, run: number, offset: number) {
+  const span = distance(anchor, prior), reach = distance(anchor, lake)
+  if (span < 1 || reach < run * 2) return
+  const dx = (lake.x - anchor.x) / reach, dz = (lake.z - anchor.z) / reach
+  const end = { x: anchor.x + dx * run - dz * offset, z: anchor.z + dz * run + dx * offset }
+  const sight = distance(end, lake)
+  const outX = (lake.x - end.x) / sight, outZ = (lake.z - end.z) / sight
+  const entry = { x: anchor.x + (anchor.x - prior.x) / span * run * .27,
+    z: anchor.z + (anchor.z - prior.z) / span * run * .27 }
+  const exit = { x: end.x - outX * run * .34, z: end.z - outZ * run * .34 }
+  const points: RoadPoint[] = []
+  const count = Math.ceil((distance(anchor, entry) + distance(entry, exit) + distance(exit, end)) / 3)
+  const lift = Math.min(8, run * .10)
+  for (let i = 0; i <= count; i++) {
+    const t = i / count, q = 1 - t
+    const a = q ** 3, b = 3 * q * q * t, c = 3 * q * t * t, d = t ** 3
+    const x = anchor.x * a + entry.x * b + exit.x * c + end.x * d
+    const z = anchor.z * a + entry.z * b + exit.z * c + end.z * d
+    const y = anchor.y + lift * smoothstep(0, .78, t) - .65 * smoothstep(.79, 1, t)
+    const previous = points[points.length - 1]
+    if (previous) {
+      const chord = distance(previous, { x, z })
+      if (chord < .25 || Math.abs(y - previous.y) > .18 * chord) return
+    }
+    points.push({ x, y, z })
+  }
+  const lookout = { ...points[points.length - 1], heading: Math.atan2(-outX, -outZ) }
+  const crest = points.find(p => distance(p, lookout) < crestRadius - 3) ?? points[points.length - 2]
+  return { points, lookout, crest: { ...crest, turnRadius: crestRadius } }
+}
+
+function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lakes: readonly LavaPool[]): Reveal | undefined {
+  const rim = data.roads.find(road => road.kind === 'rim')
+  if (!rim || !lakes.length || !approach.length) return
+  const join = nearest(rim.points, approach[approach.length - 1])
+  const leg = rimLegs(rim, join).sort((a, b) => b.length - a.length)[0]
+  const stock = [...approach, ...leg.slice(1)]
+  const candidates: (Reveal & { departure: number })[] = []
+  for (const lake of lakes) {
+    const perLake: typeof candidates = []
+    for (let i = Math.max(3, stock.length - 100); i < stock.length; i += 4) {
+      const anchor = { ...stock[i], y: sampler.heightAt(stock[i].x, stock[i].z) }
+      if (anchor.y < data.layout.summitHeight - 25) continue
+      for (const run of [48, 64, 82, 104]) for (const offset of [-38, -18, 0, 18, 38]) {
+        const spur = revealSpur(anchor, stock[i - 3], lake, run, offset)
+        if (!spur) continue
+        const { points, crest, lookout } = spur
+        let earthwork = 0
+        const clear = points.every((p, j) => {
+          const nearJoin = distance(anchor, p) < 32 && j < points.length * .55
+          const width = distance(p, crest) < crest.turnRadius ? crestRadius : ROAD_FLAT_HALF
+          if (Math.max(Math.abs(p.x), Math.abs(p.z)) + width + 16 >= data.size / 2
+              || protectedSite(data, p.x, p.z, width) || (!nearJoin && faceLake(data, p)) || wet(data, p.x, p.z)
+              || distance(p, lake) < lake.radius + width + 14
+              || (!nearJoin && roadDistance(data, p.x, p.z) < width + ROAD_FLAT_HALF + data.cell)) return false
+          const fill = p.y - sampler.heightAt(p.x, p.z)
+          earthwork += Math.abs(fill) * (fill < 0 ? 3 : 1)
+          return nearJoin || (fill >= -6 && fill <= 38)
+        })
+        if (!clear) continue
+        // Long-distance screening cheaply rejects an intervening mountainside. Near
+        // the lip, only the trial's final shaped grid can tell whether a ray clears.
+        const rayLength = distance(lookout, lake)
+        let blocker = 0
+        for (let d = 34; d < rayLength - lake.radius; d += 8) {
+          const t = d / rayLength
+          blocker = Math.max(blocker, sampler.heightAt(
+            lookout.x + (lake.x - lookout.x) * t, lookout.z + (lake.z - lookout.z) * t,
+          ) - (lookout.y + 1.75 + (lake.surface - lookout.y - 1.75) * t))
+        }
+        perLake.push({ departure: i, crest, lookout, lake,
+          road: { kind: 'rim', surface: 'granite', closed: false, width: ROAD_WIDTH, points, fords: [] },
+          score: blocker * 7 + earthwork / points.length + (stock.length - i) * .04 })
+      }
+    }
+    candidates.push(...perLake.sort((a, b) => a.score - b.score).slice(0, 3))
+  }
+  let best: { trial: typeof candidates[number]; score: number } | undefined
+  for (const trial of candidates.sort((a, b) => a.score - b.score).slice(0, 10)) {
+    const saved = new Map<number, [number, number]>()
+    const remember: SaveCell = i => {
+      if (!saved.has(i)) saved.set(i, [data.heights[i], data.roadDist[i]])
+    }
+    const poolCount = data.lava.pools.length
+    try {
+      cutLake(data, trial.lake, remember)
+      cutCrest(data, trial.road, trial.crest, trial.lookout, 'crest', undefined, remember)
+      const path = trial.road.points
+      const headingAt = (i: number) => Math.atan2(path[i - 1].x - path[i].x, path[i - 1].z - path[i].z)
+      const lip = { ...trial.lookout, y: sampler.heightAt(trial.lookout.x, trial.lookout.z), heading: headingAt(path.length - 1) }
+      const visible = alpineLakeSightlines(data, lip, trial.lake, lip.heading)
+      const driver = visible.find(view => view.camera === 'driver')!.visible
+      const chase = visible.find(view => view.camera === 'chase')!.visible
+      let beforeIndex = path.length - 1, setback = 0
+      while (beforeIndex > 1 && setback < 32) {
+        setback += distance(path[beforeIndex], path[beforeIndex - 1])
+        beforeIndex--
+      }
+      const sheltered = path[beforeIndex]
+      const before = alpineLakeSightlines(data, { ...sheltered, y: sampler.heightAt(sheltered.x, sheltered.z) },
+        trial.lake, headingAt(beforeIndex))
+      const revealed = driver >= 2 && chase >= 2 && before.every(view => view.visible === 0)
+      const score = (revealed ? 100 : 0) + 8 * Math.min(driver, chase) + driver + chase
+        - before.reduce((sum, view) => sum + view.visible, 0) * 2 - trial.score * .05
+      if (!best || score > best.score) best = { trial, score }
+    } finally {
+      data.lava.pools.length = poolCount
+      for (const [i, [height, road]] of saved) {
+        data.heights[i] = height
+        data.roadDist[i] = road
+      }
+    }
+  }
+  return best && { ...best.trial, prefix: stock.slice(0, best.trial.departure + 1) }
 }
 
 function planCrest(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lake: LavaPool | null) {
@@ -229,6 +353,7 @@ function cutCrest(
   lookout: AlpineAscentRegion['lookout'] | null,
   form: 'crest' | AlpineRidgeBranch['id'] = 'crest',
   preserve?: (point: Point) => boolean,
+  remember?: SaveCell,
 ): void {
   const first = road.points[0]
   const centre = { x: (first.x + crest.x) / 2, z: (first.z + crest.z) / 2 }
@@ -256,63 +381,98 @@ function cutCrest(
       ? data.heights[i] + (cliff - data.heights[i]) * smoothstep(ROAD_FLAT_HALF + ROAD_SHOULDER, ROAD_FLAT_HALF, flat)
       : data.heights[i]
     const bank = Math.max(0, cliff - data.heights[i]) * blend * smoothstep(ROAD_FLAT_HALF, ROAD_FLAT_HALF + ROAD_SHOULDER, flat)
-    data.heights[i] = target + bank
+    let height = target + bank
+    // Keep five metres of gently sloping braking room beyond the last waypoint.
+    // Clear only the local snow lip and never cut more than 2.4 m of existing rock.
+    if (lookout) {
+      const dx = x - lookout.x, dz = z - lookout.z
+      const forward = -dx * Math.sin(lookout.heading) - dz * Math.cos(lookout.heading)
+      const lateral = Math.abs(dx * Math.cos(lookout.heading) - dz * Math.sin(lookout.heading))
+      if (forward > 0 && forward < 28 && lateral < 15) {
+        const lipGrade = lookout.y - Math.min(5, forward) * .15 - Math.max(0, forward - 5) * .58
+        const weight = smoothstep(15, 5, lateral) * smoothstep(28, 16, forward)
+        height += (Math.min(height, Math.max(data.heights[i] - 2.4, lipGrade)) - height) * weight
+      }
+    }
+    remember?.(i)
+    data.heights[i] = height
     data.roadDist[i] = Math.min(data.roadDist[i], flat)
   })
 }
 
 function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion): void {
-  const junction = region.route[region.route.length - 1]
   const towardLake = Math.atan2(-Math.sin(region.lookout.heading), -Math.cos(region.lookout.heading))
   const lookX = Math.sin(towardLake), lookZ = Math.cos(towardLake)
   const protectsReveal = (p: Point) => {
-    const dx = p.x - region.crest.x, dz = p.z - region.crest.z
-    const distanceFromCrest = Math.hypot(dx, dz)
-    return distanceFromCrest > region.crest.turnRadius - 3
-      && dx * lookX + dz * lookZ > distanceFromCrest * .80
+    const dx = p.x - region.lookout.x, dz = p.z - region.lookout.z
+    const forward = dx * lookX + dz * lookZ
+    const lateral = Math.abs(dx * lookZ - dz * lookX)
+    return forward > -10 && lateral < 12 + forward * .12
+  }
+  const departures = [9, 21, 34, 47, 61].map(back => {
+    const station = region.length - back
+    const found = region.stations.findIndex(s => s >= station)
+    return Math.max(0, found)
+  }).filter((index, i, indices) => indices.indexOf(index) === i)
+
+  function turnFits(point: Point, radius: number) {
+    for (let i = 0; i < 12; i++) {
+      const angle = i * Math.PI / 6
+      const x = point.x + Math.cos(angle) * (radius + data.cell)
+      const z = point.z + Math.sin(angle) * (radius + data.cell)
+      if (Math.max(Math.abs(x), Math.abs(z)) > data.size / 2 - 16 || protectsReveal({ x, z })
+          || wet(data, x, z) || protectedSite(data, x, z, data.cell) || roadDistance(data, x, z) < ROAD_FLAT_HALF + data.cell) return false
+    }
+    return true
   }
 
   for (const id of ['shoulder', 'spine'] as const) {
     const side = id === 'shoulder' ? -1 : 1
     const turnRadius = id === 'shoulder' ? 16 : 13
-    let best: { road: Road; end: AlpineRidgeBranch['turnaround']; score: number } | undefined
-    for (const angle of [1.38, 1.73, 2.02, 2.31, 2.60]) for (const run of [84, 108, 132]) {
+    let best: { road: Road; end: AlpineRidgeBranch['turnaround']; junctionStation: number; score: number } | undefined
+    for (const index of departures) for (const angle of [1.20, 1.62, 2.04, 2.42, 2.82, -1.42, -2.35]) for (const run of [66, 84, 108, 132]) {
+      const junction = region.route[index]
       const heading = towardLake + side * angle
       const dx = Math.sin(heading), dz = Math.cos(heading)
+      const bendAt = (u: number) => id === 'shoulder'
+        ? side * 13 * smoothstep(.15, 1, u)
+        : side * 23 * Math.sin(u * Math.PI * 1.28) * smoothstep(0, .34, u)
+      const endBend = bendAt(1)
+      const endGround = sampler.heightAt(junction.x + dx * run - dz * endBend, junction.z + dz * run + dx * endBend)
+      const rise = Math.max(-Math.min(8, (run - 21) * .085),
+        Math.min(endGround + 12 - junction.y, (run - 21) * .105, id === 'shoulder' ? 4.5 : 8))
       const points: RoadPoint[] = []
       let clear = true, score = 0
       for (let i = 0; i <= run; i += 3) {
         const u = i / run
-        const bend = id === 'shoulder'
-          ? side * 13 * smoothstep(.15, 1, u)
-          : side * 23 * Math.sin(u * Math.PI * 1.28) * smoothstep(0, .34, u)
+        const bend = bendAt(u)
         const x = junction.x + dx * i - dz * bend
         const z = junction.z + dz * i + dx * bend
-        const climb = smoothstep(12, run - 11, i) * (id === 'shoulder' ? 4.5 : 8)
+        const climb = smoothstep(10, run - 11, i) * rise
         const roll = id === 'shoulder' ? Math.sin(u * Math.PI * 2) * smoothstep(.17, .30, u)
-          * smoothstep(.83, .69, u) * 1.25 : 0
+          * smoothstep(.83, .69, u) * .72 : 0
         const point = { x, y: junction.y + climb + roll, z }
         const clearance = i > run - 18 ? turnRadius : ROAD_FLAT_HALF
         if (Math.abs(x) + clearance + 16 >= data.size / 2 || Math.abs(z) + clearance + 16 >= data.size / 2
-            || protectsReveal(point) || faceLake(data, point) || wet(data, x, z) || protectedSite(data, x, z, clearance)
+            || (i > 9 && protectsReveal(point)) || faceLake(data, point) || wet(data, x, z) || protectedSite(data, x, z, clearance)
             || (i >= 36 && roadDistance(data, x, z) < clearance + ROAD_FLAT_HALF + data.cell)) {
           clear = false
           break
         }
         const lift = point.y - sampler.heightAt(x, z)
-        if (i > 24 && (lift < -10 || lift > (id === 'shoulder' ? 62 : 105))) {
+        if (i > 24 && (lift < -7 || lift > (id === 'shoulder' ? 55 : 72))) {
           clear = false
           break
         }
         score += Math.abs(lift) * (lift < 0 ? 2.6 : 1)
         points.push(point)
       }
-      if (!clear) continue
-      score /= points.length
+      if (!clear || !turnFits(points[points.length - 1], turnRadius)) continue
+      score = score / points.length + (region.length - region.stations[index]) * .025 + (angle < 0 ? 8 : 0)
       if (!best || score < best.score) {
         best = {
           road: { kind: 'hill', surface: 'granite', closed: false, width: ROAD_WIDTH, points, fords: [] },
-          end: { ...points[points.length - 1], turnRadius }, score,
+          end: { ...points[points.length - 1], turnRadius }, junctionStation: region.stations[index], score,
         }
       }
     }
@@ -323,20 +483,20 @@ function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAsce
     let length = 0
     for (let i = 1; i < points.length; i++) length += distance(points[i], points[i - 1])
     region.branches.push({
-      id, junctionStation: region.length, points, length,
+      id, junctionStation: best.junctionStation, points, length,
       turnaround: { ...best.end, y: sampler.heightAt(best.end.x, best.end.z) },
     })
   }
 }
 
-function planLake(data: TerrainData, sampler: HeightSampler, approach: readonly RoadPoint[]): LavaPool | null {
-  if (data.settings.dry > 0) return null
+function planLakes(data: TerrainData, sampler: HeightSampler, approach: readonly RoadPoint[]): LavaPool[] {
+  if (data.settings.dry > 0) return []
   const ground = sampler.heightAt(valleyStart.x, valleyStart.z)
   const eye = ground + 2.4
   const firstRoadPoint = approach.find(point => distance(point, valleyStart) > 5) ?? approach[1]
   const towardX = firstRoadPoint.x - valleyStart.x, towardZ = firstRoadPoint.z - valleyStart.z
   const towardLength = Math.hypot(towardX, towardZ)
-  let best: { pool: LavaPool; score: number } | undefined
+  const directions: { pool: LavaPool; score: number }[] = []
   for (const reach of [66, 76, 96, 116, 140, 160]) for (let direction = 0; direction < 28; direction++) {
     const angle = direction * Math.PI / 14
     const dx = Math.cos(angle), dz = Math.sin(angle)
@@ -367,13 +527,14 @@ function planLake(data: TerrainData, sampler: HeightSampler, approach: readonly 
       }
       const angleScore = towardLength > 0 ? 1 - (towardX * dx + towardZ * dz) / towardLength : 1
       const score = rimCost / 16 + occluded * 22 + angleScore * 4 + reach * .024 - radius * .15
-      if (!best || score < best.score) best = { pool: { x, z, radius, surface }, score }
+      const sector = Math.floor(direction / 4)
+      if (!directions[sector] || score < directions[sector].score) directions[sector] = { pool: { x, z, radius, surface }, score }
     }
   }
-  return best?.pool ?? null
+  return directions.filter(Boolean).sort((a, b) => a.score - b.score).slice(0, 5).map(candidate => candidate.pool)
 }
 
-function cutLake(data: TerrainData, lake: LavaPool): void {
+function cutLake(data: TerrainData, lake: LavaPool, remember?: SaveCell): void {
   const influence = lake.radius + 14
   editDisc(data, lake, influence, (x, z, i, r) => {
     if (data.roadDist[i] < shoreClearance || wet(data, x, z)) return
@@ -381,6 +542,7 @@ function cutLake(data: TerrainData, lake: LavaPool): void {
     const shore = lake.radius - data.cell - 1.5 * (1 + Math.sin(phase * 3 + .9) * Math.cos(phase * 2))
     const y = lake.surface + Math.max(-3.6, (r - shore) * .27)
     const amount = smoothstep(influence, lake.radius, r)
+    remember?.(i)
     data.heights[i] += (y - data.heights[i]) * amount
   })
   data.lava.pools.push(lake)
@@ -393,20 +555,24 @@ export const alpineAscentPass: TerrainPass = {
     const approach = alpineValleyApproach(data)
     if (approach.length < 2) return
     const sampler = new HeightSampler(data)
-    const lake = planLake(data, sampler, approach)
-    const plan = planCrest(data, sampler, approach, lake)
+    const lakes = planLakes(data, sampler, approach)
+    const reveal = planReveal(data, sampler, approach, lakes)
+    const lake = reveal?.lake ?? lakes[0] ?? null
+    const fallback = reveal ? undefined : planCrest(data, sampler, approach, lake)
+    const plan = reveal ?? fallback
     if (!plan) return
     const { road, crest } = plan
-    const lookout = lookoutPoint(crest, lake ?? valleyStart)
-    cutCrest(data, road, crest, lookout)
-    if (plan.addedRoad) data.roads.push(road)
+    const lookout = reveal?.lookout ?? lookoutPoint(crest, lake ?? valleyStart)
     if (lake) cutLake(data, lake)
+    cutCrest(data, road, crest, lookout)
+    if (reveal || fallback?.addedRoad) data.roads.push(road)
     const arrivalHeight = sampler.heightAt(valleyStart.x, valleyStart.z)
     editDisc(data, valleyStart, 22, (_x, _z, i, r) => {
       const apron = smoothstep(22, 13, r)
       data.heights[i] += (arrivalHeight - data.heights[i]) * apron
     })
-    const route = [...approach, ...plan.rim, ...(plan.addedRoad ? road.points : [])].filter((p, i, points) => i === 0 || distance(p, points[i - 1]) > .5)
+    const prefix = reveal?.prefix ?? [...approach, ...(fallback?.rim ?? [])]
+    const route = [...prefix, ...(reveal || fallback?.addedRoad ? road.points : [])].filter((p, i, points) => i === 0 || distance(p, points[i - 1]) > .5)
       .map(p => ({ ...p, y: sampler.heightAt(p.x, p.z) }))
     const stations = [0]
     for (let i = 1; i < route.length; i++) stations.push(stations[i - 1] + distance(route[i - 1], route[i]))

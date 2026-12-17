@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
+import { alpineLakeSightlines } from '../../src/world/terrain/alpineAscent'
 import {
   ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive, alpineAscentBranchRoute, alpineAscentRoute,
   alpineValleyActive, sampleAlpineAscentRoute,
@@ -13,7 +14,7 @@ import { materializationPointOf, SPAWN_CLEARANCE } from '../../src/world/terrain
 import { ROAD_FLAT_HALF, MAX_GRADE } from '../../src/world/terrain/roadConstants'
 
 const alpine = PLANETS.find(planet => planet.id === 'alpine')!
-const settings = { ...settingsForRecipe(alpine), alpineAscent: 1, alpineValleyPilot: 0 }
+const settings = { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: .7 }
 
 describe('Alpine ascent playtest', () => {
   it('activates only on the opted-in Alpine seed and also activates the valley contract', () => {
@@ -46,6 +47,20 @@ describe('Alpine ascent playtest', () => {
     expect(finish.y).toBeGreaterThan(terrainSnowHeight(data))
     expect(region.crest.turnRadius).toBeGreaterThan(ROAD_FLAT_HALF)
 
+    function expectDryTurnaround(turn: typeof region.crest) {
+      const centreHeight = sampler.heightAt(turn.x, turn.z)
+      const reach = turn.turnRadius - data.cell
+      for (let i = 0; i < 12; i++) {
+        const angle = i * Math.PI / 6
+        const x = turn.x + Math.cos(angle) * reach, z = turn.z + Math.sin(angle) * reach
+        const height = sampler.heightAt(x, z)
+        expect(height).toBeGreaterThan(lavaSurfaceAt(data.lava, x, z, -Infinity))
+        expect(Math.abs(height - centreHeight) / reach).toBeLessThanOrEqual(MAX_GRADE)
+      }
+    }
+
+    expectDryTurnaround(region.crest)
+
     for (let i = 1; i < region.road.points.length; i++) {
       const a = region.road.points[i - 1], b = region.road.points[i]
       const dist = Math.hypot(b.x - a.x, b.z - a.z)
@@ -66,18 +81,29 @@ describe('Alpine ascent playtest', () => {
       expect(lavaSurfaceAt(data.lava, lake.x, lake.z, -Infinity)).toBe(lake.surface)
       expect(lake.surface).toBeGreaterThan(sampler.heightAt(lake.x, lake.z))
       expect(lake.surface).toBeLessThan(alpineIceLine(data))
+
+      const towardLake = Math.atan2(finish.x - lake.x, finish.z - lake.z)
+      expect(Math.cos(finish.heading - towardLake)).toBeGreaterThan(Math.cos(Math.PI / 4))
+      const sheltered = sampleAlpineAscentRoute(data, region.length - 32)!
+      expect(alpineLakeSightlines(data, sheltered, lake, sheltered.heading).map(view => view.visible)).toEqual([0, 0, 0])
+      const views = alpineLakeSightlines(data, finish, lake, finish.heading)
+      for (const camera of ['driver', 'chase']) {
+        expect(views.find(view => view.camera === camera)!.visible, camera).toBeGreaterThanOrEqual(2)
+      }
     }
 
     expect(region.branches.map(branch => branch.id)).toEqual(['shoulder', 'spine'])
     for (const branch of region.branches) {
       const onward = alpineAscentBranchRoute(data, branch.id)
       const wayBack = alpineAscentBranchRoute(data, branch.id, true)
-      expect(onward[0]).toMatchObject({ x: finish.x, z: finish.z })
-      expect(branch.junctionStation).toBe(region.length)
+      const junction = sampleAlpineAscentRoute(data, branch.junctionStation)!
+      expect(onward[0]).toMatchObject({ x: junction.x, z: junction.z, y: junction.y })
+      expect(branch.junctionStation).toBeLessThan(region.length)
       expect(wayBack).toEqual([...onward].reverse())
       expect(wayBack[0]).toMatchObject({ x: branch.turnaround.x, z: branch.turnaround.z })
       expect(branch.turnaround.turnRadius).toBeGreaterThan(ROAD_FLAT_HALF)
       expect(branch.turnaround.y).toBeGreaterThan(terrainSnowHeight(data))
+      expectDryTurnaround(branch.turnaround)
       for (let i = 1; i < onward.length; i++) {
         const a = onward[i - 1], b = onward[i]
         expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeLessThan(data.cell * 1.5)
