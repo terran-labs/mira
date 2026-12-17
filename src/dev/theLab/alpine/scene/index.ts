@@ -4,6 +4,7 @@ import { clamp, contactMap, ground, terrain, type Contact } from './land'
 import { climate, makeSky } from './light'
 import { cover } from './shore'
 import { bark, plants, stone } from './surfaces'
+import { makeTraverse, traverseView } from './traverse'
 import { lake } from './water'
 
 type Quality = 'auto' | 'low' | 'high'
@@ -34,6 +35,8 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   const signal = events.signal
   const world = new T.Scene()
   const light = climate()
+  let haze = .55
+  light.setHaze(haze)
   const eye = light.uniforms.eye.value
   const camera = new T.PerspectiveCamera(54, 1, .21, 1200)
   const contacts: Contact[] = []
@@ -57,6 +60,10 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   const detailEye = new T.Vector3(Infinity, 0, 0)
   let width = 0, height = 0, quality: Quality = 'auto', low = false
   let view = 0, turn = 0, tilt = 0, zoom = 1
+  let travel = 0
+  let traverse: ReturnType<typeof makeTraverse> | undefined
+  let traverseStats: Stats = {}
+  let frameStats: Stats = {}
   let raf = 0, disposed = false, ready = false, contextLost = false, intersecting = false
   let previous = 0, reportAt = 0, firstSubmitMs = 0, sceneTime = 0
   let autoScale = 1
@@ -69,12 +76,25 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     timings.length = 0
   }
 
+  function getTraverse() {
+    return traverse ??= makeTraverse(landLow.geometry, landHigh.geometry, shore.clearance)
+  }
+
   function updateCamera() {
-    const preset = views[view]
-    const [x, y, z] = preset.eye
-    const floor = view === 0 ? y : Math.max(ground(x,z) + 2.12, shore.clearance(x,z))
-    camera.position.set(x, floor, z)
-    direction.fromArray(preset.target).sub(camera.position).normalize()
+    if (view === traverseView) {
+      const survey = getTraverse().sample(travel, low)
+      camera.position.copy(survey.position)
+      direction.copy(survey.target)
+      traverseStats = survey.stats
+    } else {
+      const preset = views[view]
+      const [x, y, z] = preset.eye
+      const floor = view === 0 ? y : Math.max(ground(x,z) + 2.12, shore.clearance(x,z))
+      camera.position.set(x, floor, z)
+      direction.fromArray(preset.target)
+      traverseStats = {}
+    }
+    direction.sub(camera.position).normalize()
     const heading = Math.atan2(direction.x, -direction.z) + turn
     const pitch = clamp(Math.asin(direction.y) + tilt, -.57, .73)
     direction.set(Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), -Math.cos(heading) * Math.cos(pitch))
@@ -123,7 +143,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     const quantile = (p: number) => sorted[Math.round((sorted.length - 1) * p)]
     const mean = timings.reduce((sum, ms) => sum + ms, 0) / timings.length
     const render = renderer.info.render
-    const stats = {
+    frameStats = {
       fps: Math.round(1000 / mean),
       frameP50Ms: Number(quantile(.5).toFixed(1)),
       frameP90Ms: Number(quantile(.9).toFixed(1)),
@@ -138,7 +158,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
       bufferWidth: canvas.width,
       bufferHeight: canvas.height,
     }
-    onStats(stats)
+    onStats({ ...frameStats, ...traverseStats })
     if (disposed) return
     if (quality === 'auto' && low && timings.length >= 90 && quantile(.5) > 22 && autoScale > .70) {
       autoScale = Math.max(.70, autoScale * .88)
@@ -278,23 +298,49 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     setLook(i: number) {
       if (disposed || !Number.isInteger(i) || i < 0 || i > 2) return
       light.set(i)
+      light.setHaze(haze)
       water.forceUpdate = true
       resetSamples()
     },
     setView(i: number) {
-      if (disposed || !views[i]) return
+      if (disposed || (i !== traverseView && !views[i])) return
       view = i
       turn = tilt = 0
       zoom = 1
       updateCamera()
       updateDetail()
       resetSamples()
+      if (ready && !shaderError) onStats({ ...frameStats, ...traverseStats })
+    },
+    setTravel(fraction: number) {
+      if (disposed || !Number.isFinite(fraction)) return
+      const next = clamp(fraction)
+      if (next === travel) return
+      travel = next
+      if (view !== traverseView) return
+      updateCamera()
+      updateDetail()
+      if (ready && !shaderError) onStats({ ...frameStats, ...traverseStats })
+    },
+    getTraverseProfile(): readonly number[] {
+      return disposed ? [] : getTraverse().profile
+    },
+    setHaze(multiplier: number) {
+      if (disposed || !Number.isFinite(multiplier)) return
+      const next = clamp(multiplier, 0, 1.5)
+      if (next === haze) return
+      haze = next
+      light.setHaze(haze)
+      water.forceUpdate = true
     },
     setQuality(q: Quality) {
       if (disposed || quality === q) return
       quality = q
       autoScale = 1
       resize()
+      if (view === traverseView && ready && !shaderError) {
+        onStats({ ...frameStats, ...traverseStats, quality: low ? 'low' : 'high' })
+      }
     },
     dispose() {
       if (disposed) return
