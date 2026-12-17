@@ -1926,7 +1926,9 @@ void main() {
     before *= uWorlds;
     // Beyond the sun the core stays opaque in front of the world, but its wide bloom is only a
     // veil, as the haze is: the visible part of a far disc keeps its colour and detail.
-    sunLight = (sunCore + sunBloom * mix(1.0, 0.3, (1.0 - before) * uWorlds)) * mix(1.0, 0.06, before); sunHaze *= mix(1.0, mix(0.35, 0.06, before), uWorlds); sunShafts *= mix(1.0, mix(0.12, 0.0, before), uWorlds);
+    // before already carries the worlds' fade, so uWorlds - before is the far share faded once:
+    // a world in front of the sun keeps the full bloom at every stage of a sheet's fade.
+    sunLight = (sunCore + sunBloom * mix(1.0, 0.3, uWorlds - before)) * mix(1.0, 0.06, before); sunHaze *= mix(1.0, mix(0.35, 0.06, before), uWorlds); sunShafts *= mix(1.0, mix(0.12, 0.0, before), uWorlds);
   } else {
     c += sky * hermite(sunDistance, 0.08, 1.0 / 0.42) * uReveal.z + haloTint * uWorlds;
     if (trace > 0.0 && uOnly < 0) { orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * uOrbitLine * (1.0 - uDive) * uWorlds; c += orbitLines; }
