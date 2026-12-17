@@ -169,6 +169,24 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
   .mira-shell .biome-pane.planet-card:not([hidden]) { max-height: 45dvh; }
 }
 
+/* A phone held upright (#747): the card keeps one height whatever the directory says, so the
+   facts and New World for Me never jump as results arrive, and a little taller than the old cap so
+   the story and the first facts read whole. The facts take the top and scroll;
+   the worlds area below keeps a fixed share, enough for the button and the three-line empty
+   message at 320 px, and its room list scrolls under the button. Short landscape keeps its rail. */
+@media (max-width: 650px) and (orientation: portrait) {
+  .mira-shell .biome-pane.planet-card:not([hidden]) { height: 54dvh; max-height: 54dvh; }
+  .biome-pane-content { grid-template-rows: minmax(0, 1fr) max(132px, 40%); }
+  .biome-banner-worlds { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .biome-banner-worlds > * { flex: none; }
+  .biome-banner-worlds > .biome-banner-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
+  /* Text running past the facts' edge fades out rather than being sliced through a line. */
+  .biome-pane .biome-banner-facts { mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }
+}
+@media (max-width: 650px) and (max-height: 740px) and (orientation: portrait) {
+  .mira-shell .biome-pane.planet-card:not([hidden]) { height: 52dvh; max-height: 52dvh; }
+}
+
 @media (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
   (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
   .mira-shell .biome-pane.planet-card:not([hidden]) {
