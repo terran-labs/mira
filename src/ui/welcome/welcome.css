@@ -286,6 +286,10 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
   .welcome-cards li, .welcome-modes > div { display: grid; grid-template-columns: minmax(82px, 1fr) 2fr; column-gap: 12px; }
   .welcome-cards li > span { grid-column: 2; grid-row: 1 / span 2; }
   .welcome-cards li svg { align-self: end; }
+  /* A machine's name stays one word: at 390 px HOVERCRAFT broke as HOVERCRAF / T (#758). Its column
+     grows to the name and the description takes the rest. */
+  .welcome-cards li { grid-template-columns: minmax(max-content, 1fr) 2fr; }
+  .welcome-cards li > strong { white-space: nowrap; overflow-wrap: normal; }
 }
 
 /* Anchor navigation scrolls the reading column. Keep the full-screen dialog anchored. */

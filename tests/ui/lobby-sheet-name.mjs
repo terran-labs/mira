@@ -57,6 +57,13 @@ async function centeredRows(page, selector, name) {
   })
   assert.ok(rows.length && rows.every(offset => Math.abs(offset) < 2), `${name}: ${selector} rows are centered (${rows})`)
 }
+/** The lobby's player count: true shown, false hidden, null when this build shows none. */
+const footerShown = page => page.evaluate(() => {
+  const el = document.querySelector('.galaxy-ui > .galaxy-totals-footer')
+  if (!el || !el.getClientRects().length) return null
+  const cs = getComputedStyle(el)
+  return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.99
+})
 const browsers = new Map()
 try {
   for (const [name, engine, options] of sizes) {
@@ -78,6 +85,8 @@ try {
       whole(open, `${name}, ${sheet} open`)
       assert.ok(open.box.y <= 32, `${name}, ${sheet} open: the name sits at the full top of the screen (${JSON.stringify(open.box)})`)
       assert.ok(open.panelTop !== null && open.box.y + open.box.height <= open.panelTop + 1, `${name}, ${sheet} open: the name stands above the sheet ${JSON.stringify(open)}`)
+      // The player count steps aside under a sheet, where it read over captions (#758).
+      assert.equal(await footerShown(page), false, `${name}, ${sheet} open: the player count is hidden`)
       const close = await rect('dialog.lobby-sheet[open] .lobby-sheet-close')(page)
       inside(close, open.w, open.h, `${name}, ${sheet}: close`)
       assert.ok(close.width >= 44 && close.height >= 44, `${name}, ${sheet}: close is a full touch target`)
@@ -125,6 +134,14 @@ try {
         const before = await body.boundingBox()
         assert.ok(close.top >= open.box.y + open.box.height - 1, `${name}, ${sheet}: close below the wordmark`)
         assert.ok(close.bottom <= before.y + 1 && open.w - close.right <= close.width, `${name}, ${sheet}: close is above the scroller in the right gutter`)
+        if (sheet === 'aboutSheet') {
+          // Each machine's name on one line: HOVERCRAFT broke as HOVERCRAF / T on a phone (#758).
+          const lines = await page.locator('dialog.lobby-sheet-about[open] .welcome-cards li > strong').evaluateAll(els => els.map(el => {
+            const range = document.createRange(); range.selectNodeContents(el)
+            return { text: el.textContent, lines: new Set([...range.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top))).size }
+          }))
+          assert.ok(lines.length === 3 && lines.every(l => l.lines === 1), `${name}: machine names stay on one line ${JSON.stringify(lines)}`)
+        }
         if (sheet === 'keepSheet') {
           await centeredRows(page, '.keep-actions', name)
           await centeredRows(page, '.keep-newsletter-card .policy-links', name)
@@ -140,6 +157,7 @@ try {
       // Closed: the view is already there; only the name's own settle from over the sheet remains.
       whole(await view(page), `${name}, ${sheet} just closed`)
       await page.waitForTimeout(900)
+      assert.notEqual(await footerShown(page), false, `${name}, ${sheet} closed: the player count is back`)
     }
     assert.deepEqual(errors, [], `${name}: no page errors`)
     console.log(`${name}: ok`)
