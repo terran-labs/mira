@@ -1137,27 +1137,12 @@ export class Shell implements System {
         || this.lobbySheets.some(s => s.isOpen)
         || Boolean(this.element.querySelector('dialog.creator-portal[open]'))
         || !this.updateNotice.banner.hidden
-        // A world's card open (#747): the wordmark's height is held while a world is selected,
-        // so the band below the prompt cannot take it. The prompt waits and returns on close.
+        // A world's card open (#747): the selected view raises the wordmark to the top edge,
+        // under the prompt's glass, and holds its height there. The prompt waits and returns on
+        // close while still due.
         || !!this.biomeBanner?.open
         || document.documentElement.dataset.opening === 'playing',
     })
-    // The prompt takes the update banner's top-centre slot, so the galaxy keeps the same band
-    // clear under it (updateBand) and the wordmark is never drawn beneath its glass (#747).
-    // Measured only when the prompt shows, hides or changes size, never per frame.
-    const prompt = this.mobileNudge.element
-    const measurePrompt = () => {
-      const rect = prompt.hidden ? undefined : prompt.getBoundingClientRect()
-      const band = rect && rect.height > 0 ? Math.ceil(rect.bottom) + 12 : 0
-      if (band === this.promptBand) return
-      this.promptBand = band
-      if (band) this.element.style.setProperty('--lobby-prompt-band', `${band}px`)
-      else this.element.style.removeProperty('--lobby-prompt-band')
-    }
-    const promptSize = new ResizeObserver(measurePrompt)
-    promptSize.observe(prompt)
-    addEventListener('resize', measurePrompt, { signal })
-    signal.addEventListener('abort', () => promptSize.disconnect(), { once: true })
     if (isMobilePwaPlatform(pwaInstall.snapshot().platform)) {
       this.mobileNudgeTimer = setTimeout(() => {
         if (!this.playing && this.menuVisible && !this.dropping) this.mobileNudge.notifyWorldReturn()
@@ -1328,19 +1313,15 @@ export class Shell implements System {
   /**
    * Place the update banner at the top centre of the screen and return the height the galaxy
    * keeps clear for it, so no world, label or the wordmark (which now stands in the scene,
-   * src/ui/brand/wordmarkScene.ts) sits under it. The install prompt in the same slot keeps
-   * the same band (promptBand). 0 when neither is on screen.
+   * src/ui/brand/wordmarkScene.ts) sits under it. 0 when the banner is not on screen.
    */
   private updateBand(): number {
     const banner = this.updateNotice?.banner
-    const prompt = !this.menuVisible && this.started ? 0 : this.promptBand
-    if (!banner || banner.hidden || !this.menuVisible && this.started || banner.offsetParent === null) return prompt
+    if (!banner || banner.hidden || !this.menuVisible && this.started || banner.offsetParent === null) return 0
     const top = 'max(12px, env(safe-area-inset-top))'
     if (top !== this.bandTop) { this.bandTop = top; banner.style.top = top }
-    return Math.max(prompt, banner.offsetTop + banner.offsetHeight + 12)
+    return banner.offsetTop + banner.offsetHeight + 12
   }
-  /** The bottom of the install prompt plus a 12 px gap, or 0 while it is hidden (#747). */
-  private promptBand = 0
   /** Updates: the in-play guide at its Updates tab while playing, else the lobby's Updates sheet. */
   showUpdates(): void {
     if (this.playing) { this.openAbout('updates'); return }
