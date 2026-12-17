@@ -1324,10 +1324,13 @@ export class GameAudio implements System {
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras: WorldAudioMix = this.worldExtras ??= {}
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
-    // A world can change between spatial samples, including on a same-seed rebuild.
+    // A quick dive can start and end between spatial samples. Invalidate the old
+    // shore until we have sampled the listener's new position above water.
     const ascent = this.ascentAmbience
-    worldExtras.ascent = this.enabled && submerged <= 0 && ascent?.active && ascent.data === this.terrain?.data
-      ? ascent : undefined
+    if (ascent?.active && (!this.enabled || submerged > 0 || ascent.data !== this.terrain?.data)) {
+      ascent.active = false
+    }
+    worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion

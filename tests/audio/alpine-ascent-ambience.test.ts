@@ -80,16 +80,18 @@ describe('Alpine ascent ambience', () => {
     expect(mix?.ascent?.shore).toBeGreaterThan(0)
     camera.position.y = 9
     audio.update()
-    expect(updateWorld.mock.lastCall?.[2]).toBe(mix)
-    expect(mix?.ascent).toBeUndefined()
-    expect(sample.shore).toBeGreaterThan(0)
+    expect(updateWorld.mock.lastCall?.[2].ascent).toBeUndefined()
 
+    // Resurfacing before the next spatial sample must not replay the old bank.
     camera.position.y = listener.y
     audio.update()
-    expect(mix?.ascent?.shore).toBeGreaterThan(0)
+    expect(updateWorld.mock.lastCall?.[2].ascent).toBeUndefined()
+    sampleAlpineAscentAmbience(terrain, listener, 0, sample)
+    audio.update()
+    expect(updateWorld.mock.lastCall?.[2].ascent?.shore).toBeGreaterThan(0)
     // Same seed/settings, new terrain data, as on a world rebuild.
     Object.assign(audio, { terrain: lakeTerrain() })
     audio.update()
-    expect(mix?.ascent).toBeUndefined()
+    expect(updateWorld.mock.lastCall?.[2].ascent).toBeUndefined()
   })
 })
