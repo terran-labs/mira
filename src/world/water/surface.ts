@@ -1929,7 +1929,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const rel = positionWorld.y.sub(lensCaptureY).toVar()
     twin.colorNode = Fn(() => {
       If(positionWorld.y.lessThanEqual(bedHeight.add(0.005)), () => { Discard() })
-      return vec4(rel, 1, 0, 1)
+      // Stored with +RANGE: the material's output is clamped at zero, so a sheet below the lens (the usual
+      // case) would otherwise read as at the lens (the 17 December trial frames: everything under water).
+      return vec4(rel.add(LENS_CAPTURE_RANGE), 1, 0, 1)
     })()
     twin.depthNode = rel.abs().mul(1 / LENS_CAPTURE_RANGE).clamp(0, 1)
     lensTwin = twin

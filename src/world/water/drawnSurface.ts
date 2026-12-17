@@ -229,7 +229,8 @@ const capturedHeightAbove = Fn(([p]: [N]) => {
   const s = captureTexture.sample(uv).level(float(0)).toVar()
   const out = float(1e3).toVar()
   If(s.y.greaterThan(0.5), () => {
-    out.assign(p.y.sub(lensCaptureY).sub(s.x.div(s.y)))
+    // Heights are stored relative to the lens plus LENS_CAPTURE_RANGE (surface.ts: the output clamps at zero).
+    out.assign(p.y.sub(lensCaptureY).sub(s.x.div(s.y).sub(LENS_CAPTURE_RANGE)))
   })
   return out
 })
