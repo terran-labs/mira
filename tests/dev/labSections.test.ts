@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
-const views = vi.hoisted(() => ({ planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), ufoStudies: vi.fn(), collection: vi.fn() }))
+const views = vi.hoisted(() => ({ alpine: vi.fn(), planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), ufoStudies: vi.fn(), collection: vi.fn() }))
 vi.mock('../../src/dev/theLab/lifetime', () => ({ labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn() }))
 vi.mock('../../src/ui/scrollBoundaryFade', () => ({ mountScrollBoundaryFades: vi.fn() }))
 vi.mock('../../src/ui/cardClose', () => ({ CARD_CLOSE: '', trackFocusModality: vi.fn() }))
 vi.mock('../../src/dev/theLab/showcaseView', () => ({ mountShowcase: vi.fn() }))
+vi.mock('../../src/dev/theLab/alpine', () => ({ mountAlpine: views.alpine }))
 vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.planet }))
 vi.mock('../../src/dev/theLab/atmosphereWorkbench', () => ({ mountAtmosphere: views.atmosphere }))
 vi.mock('../../src/dev/theLab/spaceBasesWorkbench', () => ({ mountSpaceBases: views.spaceBases }))
@@ -61,7 +62,12 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
   await vi.waitFor(() => {
     const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
     expect(current.map((link) => link.textContent)).toEqual([section])
-    if (section === 'UFO Studies') {
+    if (section === 'Alpine') {
+      const panel = get('main').children[0]
+      expect(panel?.id).toBe('alpine-panel')
+      expect(views.alpine).toHaveBeenCalledExactlyOnceWith(panel, expect.any(AbortSignal))
+      expect(get('main').dataset.ready).toBe('true')
+    } else if (section === 'UFO Studies') {
       expect(get('main').children[0]?.id).toBe('ufo-panel')
       expect(views.ufoStudies).toHaveBeenCalledOnce()
     } else {
@@ -85,5 +91,18 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
       sections.map((s) => s.toLowerCase()),
     )
   })
+  if (section === 'Alpine') {
+    const [panel, signal] = views.alpine.mock.calls[0]
+    // Back/forward between fragment entries stays within the mounted Alpine document.
+    for (const hash of ['#alpine-wildlife-title', '#alpine-vista', '#alpine-wildlife-title']) {
+      url.hash = hash
+      window.dispatchEvent(new Event('popstate'))
+      window.dispatchEvent(new Event('hashchange'))
+    }
+    await vi.dynamicImportSettled()
+    expect(views.alpine).toHaveBeenCalledOnce()
+    expect(get('main').children).toEqual([panel])
+    expect(signal.aborted).toBe(false)
+  }
   expect(error).not.toHaveBeenCalled()
 })

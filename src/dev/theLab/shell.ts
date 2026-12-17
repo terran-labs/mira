@@ -50,7 +50,7 @@ async function mount() {
     nav.append(link)
   }
   document.addEventListener('click', event => {
-    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], nav a')
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], .mast nav a')
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     navigate(link.href)
@@ -66,6 +66,13 @@ async function mount() {
     const { mountPlanet } = await import('./planetWorkbench')
     if (signal.aborted) return
     await mountPlanet(panel, query, signal)
+  } else if (section === 'Alpine') {
+    const panel = document.createElement('div')
+    panel.id = 'alpine-panel'
+    main.prepend(panel)
+    const { mountAlpine } = await import('./alpine')
+    if (signal.aborted) return
+    mountAlpine(panel, signal)
   } else if (section === 'Atmosphere') {
     const panel = document.querySelector<HTMLElement>('#atmosphere-panel')!
     panel.hidden = false
