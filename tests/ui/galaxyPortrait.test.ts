@@ -1,7 +1,7 @@
 import { placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFrame, lobbyFrameY, lobbyWordmarkCenter, orbitalPaths, portraitBannerFitTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyMarkInkAbove, lobbyWordmarkCenter, orbitLayout, orbitalPaths, portraitBannerFitTop, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -51,6 +51,50 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(sun + below * compression * frame[2] + Math.max(22, globeRadius * frame[2])).toBeLessThan(bannerTop)
     expect(fit(width, height).frame).toBe(start)
     expect(fit(1440, 900, bannerTop).frame).toBe(start)
+  })
+
+  // #747: a world's card raises the name toward the top edge on a phone; the fit reserves the name's
+  // real ink (the star's tip and the letters' tops, from the path), never the glow.
+  it('keeps the name\'s ink on screen above an automatic portrait card and leaves a fitting view as it was', () => {
+    const ink = wordmarkInkTop()
+    // The star's tip is the box's top edge; the letters' tops come next; nothing lower is read.
+    expect(Math.max(...ink.map(([, y]) => y))).toBeCloseTo(0.5, 6)
+    expect(Math.min(...ink.map(([, y]) => y))).toBeGreaterThan(0.3)
+    expect(Math.min(...ink.map(([x]) => x))).toBeLessThan(-1)
+    expect(Math.max(...ink.map(([x]) => x))).toBeGreaterThan(1)
+
+    const ids = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
+    const bodies = ids.map(id => bodyOf({ id, seed: 1 } as Parameters<typeof bodyOf>[0]))
+    const width = 390, height = 844, top = 12, bannerTop = 354, markHalf = 24
+    const frame: [number, number, number] = [0.5, 0.5, 1]
+    const system = Math.max(...orbitalPaths(bodies, false, 'lobby-display').map(p => p.reach + p.radius))
+    const places = orbitLayout(bodies, 40, false, 'lobby-display')
+    const view = poseView({ yaw: 0.7, pitch: 0.2, reach: 16.263, target: [0, 0, 0] }, 0.62)
+    const above = (rise: number, v = view) => lobbyMarkInkAbove(raisePlacement(placeWordmark(7, v, { x: 0, y: 0, unit: 1 }, system), rise), v, width, height, frame[2])
+    const sunOf = (fit: ReturnType<typeof lobbyBannerFrame>) => {
+      const depth = -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2])
+      const slope = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / depth / view.tan
+      return height * (1 - fit.frame[1]) - slope * Math.min(width, height) * fit.frame[2] / 2
+    }
+    const plain = lobbyBannerFit(frame, places, view, width, height, top, bannerTop, markHalf)
+    // The name stands on the camera's bearing: the turn does not change its height over the Sun.
+    const turned = poseView({ yaw: 2.4, pitch: 0.2, reach: 16.263, target: [0, 0, 0] }, 0.62)
+    expect(above(3, turned)).toBeCloseTo(above(3), 6)
+    // A name standing high enough that the plain fit cuts its ink at the top edge.
+    let rise = 0
+    while (sunOf(plain) - above(rise) >= top - 10 && rise < 40) rise += 0.25
+    const high = above(rise)
+    expect(sunOf(plain) - high).toBeLessThan(top - 10)
+    const reserved = lobbyBannerFit(frame, places, view, width, height, top, bannerTop, markHalf, high)
+    expect(reserved.frame.every(Number.isFinite)).toBe(true)
+    expect(reserved.compression).toBeGreaterThan(0)
+    expect(reserved.compression).toBeLessThanOrEqual(1)
+    expect(sunOf(reserved) - high).toBeGreaterThanOrEqual(top)
+    expect(sunOf(reserved)).toBeLessThan(bannerTop)
+    // A name already below the top edge: the fit is exactly the one without the reserve.
+    const low = above(0)
+    expect(sunOf(plain) - low).toBeGreaterThanOrEqual(top)
+    expect(lobbyBannerFit(frame, places, view, width, height, top, bannerTop, markHalf, low)).toEqual(plain)
   })
 
   it.each([
