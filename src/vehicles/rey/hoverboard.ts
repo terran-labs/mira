@@ -2,10 +2,10 @@
  * Rey's Snowboard-Style Glowing Energy Field Hoverboard (#459).
  *
  * Follows the owner's 8 December 2026 look specification strictly:
- *   "Hoverboard should use similar maglev-style glows as the hovercraft does, but it should be
+ *   'Hoverboard should use similar maglev-style glows as the hovercraft does, but it should be
  *   one continuous glow wave underneath the whole board rather than separate coils in different
  *   areas of the craft. You can keep it clean and simple: a glowing force field for the board
- *   with the maglev underneath. You don't need hard structures on the board."
+ *   with the maglev underneath. You don't need hard structures on the board.'
  *
  * Geometry:
  *   - Zero solid structural hardware boxes, zero bitmap textures.
@@ -15,6 +15,7 @@
  *   - Explicitly registered with `registerAcrossWater` (`WATER_RENDER_ORDER`) for clean
  *     underwater refraction and surface draw ordering.
  */
+import { REY_BOARD_LENGTH, REY_BOARD_WIDTH, boardDeckHeight, boardWidthAt } from './boardContact'
 import * as T from 'three/webgpu'
 import {
   abs, float, mix, pow, sin, smoothstep, uniform, uv, vec3,
@@ -29,25 +30,14 @@ function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, seg
   const uvs: number[] = []
   const indices: number[] = []
   const halfL = length * 0.5
-  const halfW = width * 0.5
-
   for (let i = 0; i <= segL; i++) {
     const v = i / segL // 0 = nose (-Z), 1 = tail (+Z)
-    const s = v * 2 - 1 // -1..+1 along board length
-    const absS = Math.abs(s)
-    // Classic twin-tip snowboard sidecut: subtle waist taper in center, smoothly rounded tips.
-    const tipRound = absS > 0.72 ? Math.sqrt(Math.max(0.02, 1 - Math.pow((absS - 0.72) / 0.28, 2))) : 1
-    const sidecut = 1 - 0.14 * Math.cos(s * Math.PI * 0.5)
-    const wHere = halfW * sidecut * tipRound
-    // Upturned snowboard nose & tail kick so the silhouette reads instantly.
-    const kick = absS > 0.68 ? Math.pow((absS - 0.68) / 0.32, 2) * 0.11 : 0
-    const z = s * halfL
-
+    const s = v * 2 - 1
+    const halfWidth = boardWidthAt(s, width)
     for (let j = 0; j <= segW; j++) {
-      const u = j / segW // 0..1 across width
-      const xNorm = u * 2 - 1
-      const camber = (1 - xNorm * xNorm) * 0.018
-      verts.push(xNorm * wHere, kick + camber, z)
+      const u = j / segW
+      const across = u * 2 - 1
+      verts.push(across * halfWidth, boardDeckHeight(s, across), s * halfL)
       uvs.push(u, v)
     }
   }
@@ -155,6 +145,8 @@ export class EnergyHoverboard {
   readonly deckMesh: T.Mesh
   readonly waveMesh: T.Mesh
   readonly bundle: HoverboardShaderBundle
+  private readonly deckLevels: readonly T.BufferGeometry[]
+  private level: 0 | 1 | 2 = 0
   private deployAmount = 0
   private elapsed = 0
 
@@ -162,14 +154,16 @@ export class EnergyHoverboard {
     this.object.name = 'rey-hoverboard'
     this.bundle = createHoverboardMaterials(initialTint)
 
-    const deckGeom = buildSnowboardFieldGeometry(1.74, 0.48, 24, 8)
-    this.deckMesh = new T.Mesh(deckGeom, this.bundle.deckMaterial)
+    this.deckLevels = [
+      buildSnowboardFieldGeometry(REY_BOARD_LENGTH, REY_BOARD_WIDTH, 24, 8),
+      buildSnowboardFieldGeometry(REY_BOARD_LENGTH, REY_BOARD_WIDTH, 16, 4),
+    ]
+    this.deckMesh = new T.Mesh(this.deckLevels[0], this.bundle.deckMaterial)
     this.deckMesh.name = 'rey-hoverboard-deck'
     this.deckMesh.renderOrder = 2
 
-    // Continuous unbroken maglev wave layer floating softly just below the entire board length.
-    const waveGeom = buildSnowboardFieldGeometry(1.66, 0.56, 28, 6)
-    this.waveMesh = new T.Mesh(waveGeom, this.bundle.waveMaterial)
+    const waveGeometry = buildSnowboardFieldGeometry(1.66, 0.56, 28, 6)
+    this.waveMesh = new T.Mesh(waveGeometry, this.bundle.waveMaterial)
     this.waveMesh.name = 'rey-hoverboard-maglev-wave'
     this.waveMesh.position.y = -0.095
     this.waveMesh.renderOrder = 1
@@ -178,6 +172,19 @@ export class EnergyHoverboard {
     this.object.visible = false
     registerAcrossWater(this.deckMesh, 'auto')
     registerAcrossWater(this.waveMesh, 'auto')
+  }
+
+  get detail(): 0 | 1 | 2 {
+    return this.level
+  }
+
+  setDetail(level: 0 | 1 | 2): void {
+    if (level === this.level) return
+    this.level = level
+    // The character far tier supplies a combined rider and board silhouette.
+    this.deckMesh.visible = level !== 2
+    this.waveMesh.visible = level === 0
+    if (level !== 2) this.deckMesh.geometry = this.deckLevels[level]
   }
 
   setTint(color: T.ColorRepresentation): void {
@@ -202,9 +209,6 @@ export class EnergyHoverboard {
     this.bundle.carve.value = Math.max(-1, Math.min(1, Number.isFinite(carve) ? carve : 0))
     this.bundle.cushion.value = Math.max(0, Math.min(1, Number.isFinite(cushion) ? cushion : 0))
 
-    // Scale gently as the energy field expands from under Rey's boots.
-    const s = 0.65 + 0.35 * this.deployAmount
-    this.object.scale.set(s, 1, s)
     // Maglev wave thickens slightly underneath during landing cushion flare.
     this.waveMesh.position.y = -0.095 - this.bundle.cushion.value * 0.08
     this.object.visible = this.deployAmount > 0.01
@@ -213,7 +217,7 @@ export class EnergyHoverboard {
   dispose(): void {
     unregisterAcrossWater(this.deckMesh)
     unregisterAcrossWater(this.waveMesh)
-    this.deckMesh.geometry.dispose()
+    for (const geometry of this.deckLevels) geometry.dispose()
     this.waveMesh.geometry.dispose()
     this.bundle.deckMaterial.dispose()
     this.bundle.waveMaterial.dispose()
