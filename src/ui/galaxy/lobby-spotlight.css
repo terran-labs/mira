@@ -91,7 +91,10 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
 /* A setting borrowed as a lone field (Frame rate cap, Quality level, Player Name) is laid out as an
    inspector row (.wi-row): its label at the left and the control across the slider and number
    columns, right edge on the number's, with no pill or ring, at the row's height (#747). */
-#lobby-spotlight .spotlight-field.wi-row { grid-template-columns: minmax(0, 1fr) 100px var(--wi-num, 50px); align-items: center; }
+#lobby-spotlight .spotlight-field.wi-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 100px var(--wi-num, 50px); align-items: center; gap: 6px;
+  box-sizing: border-box; min-height: var(--wi-row, 44px); height: auto; margin: 0; padding-block: 0;
+}
 #lobby-spotlight .spotlight-field > :is(select, input) {
   grid-column: 2 / -1; justify-self: end; box-sizing: border-box;
   min-width: 0; width: auto; max-width: 100%; height: 30px; min-height: 0; margin: 0; padding: 0 4px;

@@ -7,7 +7,8 @@
  * field, the chat composer or an input method composing a character: there the keys keep their
  * meaning. The tooltip on Search names both (LobbySettings).
  */
-const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(
+// Chrome reports the platform as "macOS" (userAgentData), Safari and older browsers "MacIntel": either case.
+const mac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(
   (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || navigator.userAgent)
 
 /** The modified shortcut as this device writes it. */
