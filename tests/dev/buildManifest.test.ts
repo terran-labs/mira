@@ -80,7 +80,7 @@ describe('In This Build', () => {
     const card = buildManifest.find(feature => feature.id === 'space-bases-lab')
     const action = card?.actions.find(candidate => candidate.label === 'Drive the Arrival Court')
     expect(action).toMatchObject({
-      kind: 'study',
+      kind: 'inspect',
       section: 'Space Bases',
       query: { archetype: 'arrival-court', mode: 'drive' },
     })
