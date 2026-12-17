@@ -1,4 +1,5 @@
 import { graniteBench } from './alpineGranite'
+import { alpineLakesideApproach } from './alpineLakeside'
 import { alpineTurnout } from './alpineTurnout'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyApproach } from './alpineValley'
 import type { TerrainData, TerrainPass } from './generate'
@@ -660,7 +661,9 @@ export const alpineAscentPass: TerrainPass = {
       const apron = smoothstep(22, 13, r)
       data.heights[i] += (arrivalHeight - data.heights[i]) * apron
     })
-    const prefix = reveal?.prefix ?? [...approach, ...(fallback?.rim ?? [])]
+    // Grade the start against the finished lake and pad before measuring any fork stations.
+    const stock = reveal?.prefix ?? [...approach, ...(fallback?.rim ?? [])]
+    const prefix = alpineLakesideApproach(data, stock, lake) ?? stock
     const route = [...prefix, ...(reveal || fallback?.addedRoad ? road.points : [])].filter((p, i, points) => i === 0 || distance(p, points[i - 1]) > .5)
       .map(p => ({ ...p, y: sampler.heightAt(p.x, p.z) }))
     const stations = [0]
