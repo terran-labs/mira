@@ -2066,13 +2066,21 @@ function emitBasePrimitives(
   }
 }
 
+export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3 } as const
+
+const ROLE_FINISH: Partial<Record<ArchMaterialRole, number>> = {
+  deck: SPACE_BASE_FINISH.concrete,
+  shell: SPACE_BASE_FINISH.shell,
+  trim: SPACE_BASE_FINISH.trim,
+}
+
 /** Surface PBR + emissive metadata per opaque role: [roughness, metalness, emissiveBoost, pulseAmount]. */
 const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly [number, number, number, number]>> = {
-  shell: [0.38, 0.22, 0.0, 0.0],
-  deck: [0.64, 0.14, 0.0, 0.0],
-  trim: [0.34, 0.56, 0.0, 0.0],
-  accent: [0.40, 0.28, 0.12, 0.0],
-  glow: [0.20, 0.08, 2.25, 0.18],
+  shell: [0.54, 0.16, 0.0, 0.0],
+  deck: [0.83, 0.0, 0.0, 0.0],
+  trim: [0.57, 0.28, 0.0, 0.0],
+  accent: [0.46, 0.32, 0.06, 0.0],
+  glow: [0.36, 0.0, 1.05, 0.10],
   soil: [0.90, 0.02, 0.0, 0.0],
   foliage: [0.58, 0.04, 0.14, 0.0],
   blossom: [0.32, 0.06, 1.35, 0.22],
@@ -2080,8 +2088,8 @@ const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly
 
 /**
  * Merge all opaque architectural + botanical roles into 1 vertex-coloured `BufferGeometry`
- * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) so a whole
- * multi-structure space base draws in ONE opaque draw call.
+ * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) and the
+ * `aFinish` selector so a whole multi-structure space base draws in one opaque draw call.
  */
 export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeometry {
   let totalVerts = 0
@@ -2095,6 +2103,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   const normals = new Float32Array(totalVerts * 3)
   const colors = new Float32Array(totalVerts * 3)
   const surfaces = new Float32Array(totalVerts * 4)
+  const finishes = new Float32Array(totalVerts)
   const indices = new Uint32Array(totalIdx)
   const tmpColor = new THREE.Color()
 
@@ -2109,6 +2118,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
     normals.set(d.normals, vCursor * 3)
     tmpColor.set(pal[role])
     const [rough, metal, emis, pulse] = ROLE_SURFACE[role as Exclude<ArchMaterialRole, 'glass'>]
+    finishes.fill(ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain, vCursor, vCursor + vCount)
     for (let v = 0; v < vCount; v++) {
       const cOff = (vCursor + v) * 3
       colors[cOff] = tmpColor.r
@@ -2132,6 +2142,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geom.setAttribute('aSurface', new THREE.BufferAttribute(surfaces, 4))
+  geom.setAttribute('aFinish', new THREE.BufferAttribute(finishes, 1))
   geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.computeBoundingBox()
   geom.computeBoundingSphere()
