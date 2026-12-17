@@ -1,4 +1,4 @@
-import { WordmarkRig, placeWordmark, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
+import { WordmarkRig, placeWordmark, wordmarkGlobeWipe, poseView, raisePlacement, wordmarkRiseToViewY } from '../../src/ui/brand/wordmarkScene'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { WORDMARK_STUDY_REST } from '../../src/ui/brand/wordmarkStudy'
 import { describe, expect, it } from 'vitest'
@@ -189,7 +189,8 @@ describe('lobby portrait framing and subtle orbital traces', () => {
 
   // #747: a world's card open across a rotation. The name's height above the Sun is found at the
   // overview's rest and held while a world is selected; carried over from the other layout it stood
-  // the name off a landscape screen. The resize marks it stale and stepMark replaces it once.
+  // the name off a landscape screen. The resize marks it stale and stepMark replaces it once: in
+  // portrait from the overview's rest, into the short landscape rail against the rail's drawn globes.
   it.each([[390, 844, 844, 390], [844, 390, 390, 844]])('replaces the held name height when a card rotates from %i by %i', (w0, h0, w1, h1) => {
     const worlds = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'swamp', 'moon'].map(id => ({ id, seed: 1 }))
     const paths = orbitalPaths(worlds.map(world => bodyOf(world as Parameters<typeof bodyOf>[0])))
@@ -207,7 +208,8 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       chosen: -1, flight: false, diving: false, dive: 0, markStudyBlend: WORDMARK_STUDY_REST, detailsPanShown: 0, landscapeLens: 0, screen: [],
       drag: null, pointers: new Map(), reduced: { matches: false }, logo: { distanceField: { ok: true } }, markRig: new WordmarkRig(),
       markLift: 0, liftShown: 0, returnTo: null, returning: null, opening: false, present: { now: 0 }, markStart: null, markWipe: NaN,
-      overviewMarkRise: 0, overviewZoomScale: 1, markSamples: new Float64Array(36), selectedBiome: 'volcanic',
+      overviewMarkRise: 0, overviewZoomScale: 1, markSamples: new Float64Array(36), selectedBiome: 'volcanic', screenDetailsPan: 0,
+      selectionPose: { yaw: 0.25, pitch: 0.16, distance: 16.3 },
       yaw: 0.25, pitch: 0.16, reach: 16.3, target: [0, 0, 0],
     })
     const step = () => {
@@ -220,8 +222,14 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const held = galaxy['overviewMarkRise'] as number
     expect(Number.isFinite(held) && held !== 0).toBe(true)
     // The rotation, as the resize callback leaves it: the new size, and the height marked stale.
-    Object.assign(galaxy, layout(w1, h1), { markRiseLayoutStale: true })
-    const rotated = step()
+    // The short landscape rail draws its globes around the Sun through the lens (Galaxy.screen): these
+    // stand in for them, the highest edge 195 px down a 390 px screen.
+    const rail = [[233, 265, 14], [180, 215, 12], [280, 205, 10], [120, 250, 9], [350, 240, 11], [420, 228, 8]]
+      .map(([x, y, radius]) => ({ x, y, radius, visible: true }))
+    Object.assign(galaxy, layout(w1, h1), { markRiseLayoutStale: true, landscapeLens: short(w1, h1) ? 1 : 0, screen: short(w1, h1) ? rail : [] })
+    // Solved once the new layout has been drawn and its framing has settled: a few frames at most.
+    let rotated = step()
+    for (let frame = 0; frame < 5 && galaxy['markRiseLayoutStale']; frame++) rotated = step()
     const solved = galaxy['overviewMarkRise'] as number
     expect(galaxy['markRiseLayoutStale']).toBe(false)
     expect(Math.abs(solved - held)).toBeGreaterThan(1e-6)
@@ -231,6 +239,13 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       expect(box.y + box.height / 2).toBeLessThan(h1)
       expect(box.x + box.width / 2).toBeGreaterThan(0)
       expect(box.x + box.width / 2).toBeLessThan(w1)
+    }
+    // Into the rail: the whole name stands clear of the globes, so their wipe leaves it drawn in full.
+    if (short(w1, h1)) {
+      const box = rotated.box!
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThan(195)
+      expect(wordmarkGlobeWipe(box, rail)).toBe(1)
     }
     // Then held in the world: the formation's turn and a small tilt do not solve it again.
     for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; step() }
