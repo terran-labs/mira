@@ -18,11 +18,13 @@
  *             can square up for a landing (#513). An angular acceleration, rad/s^2, which the
  *             caller turns into torque with its own inertia; nothing on the ground.
  *   Arming    The traction computer never spins the motors up for attitude unless the driver
- *             asks in the air (#712). Throttle, reverse or brake already held at takeoff gives
- *             no pitch; each input arms once it is seen released during a confirmed flight and
- *             is then pressed again, and landing disarms them all (`stepAirArming`).
+ *             asks in the air (#712). Throttle, reverse or brake held unchanged since takeoff
+ *             gives no pitch; the first step the wheels are off the ground with the input changed
+ *             (pressed, released, reversed, or moved further than `vehicle.airArmChange` on an
+ *             analog control) arms it, and the gyro acts on that same step. Landing disarms them
+ *             all (`stepAirArming`).
  */
-import { vehicleAirArmFlight, vehicleAirArmLanding } from '../../../shared/params'
+import { vehicleAirArmChange, vehicleAirArmLanding } from '../../../shared/params'
 
 
 export interface BrushTune {
@@ -175,18 +177,27 @@ export interface AirGyroState {
   flightTime: number
   /** Arming (#712): continuous seconds with a wheel down since the last flight. */
   groundTime: number
-  /** Arming (#712): forward throttle seen released during this confirmed flight, so a press now acts. */
+  /** Arming (#712): the throttle changed from its takeoff value in this flight, so forward acts. */
   forwardArmed: boolean
-  /** Arming (#712): reverse throttle seen released during this confirmed flight. */
+  /** Arming (#712): the throttle changed from its takeoff value in this flight, so reverse acts. */
   reverseArmed: boolean
-  /** Arming (#712): brake seen released during this confirmed flight. */
+  /** Arming (#712): the brake changed from its takeoff state in this flight. */
   brakeArmed: boolean
+  /** Arming (#712): the throttle the wheels took off with (followed while on the ground). */
+  heldThrottle: number
+  /** Arming (#712): the brake state the wheels took off with (followed while on the ground). */
+  heldBrakes: boolean
+  /** Arming (#712): false until the first step seen, so a vehicle placed in the air takes its input then as held. */
+  heldKnown: boolean
   /** The gyro's pitch output this step, rad/s^2 (0 when it did not act), for tests and the lab. */
   pitch: number
 }
 
 export function createAirGyroState(): AirGyroState {
-  return { airTime: 0, spool: 0, flightTime: 0, groundTime: 0, forwardArmed: false, reverseArmed: false, brakeArmed: false, pitch: 0 }
+  return {
+    airTime: 0, spool: 0, flightTime: 0, groundTime: 0, forwardArmed: false, reverseArmed: false, brakeArmed: false,
+    heldThrottle: 0, heldBrakes: false, heldKnown: false, pitch: 0,
+  }
 }
 
 export function resetAirGyroState(state: AirGyroState): void {
@@ -195,6 +206,9 @@ export function resetAirGyroState(state: AirGyroState): void {
   state.flightTime = 0
   state.groundTime = 0
   state.forwardArmed = state.reverseArmed = state.brakeArmed = false
+  state.heldThrottle = 0
+  state.heldBrakes = false
+  state.heldKnown = false
   state.pitch = 0
 }
 
@@ -208,31 +222,43 @@ export interface AirArmInput {
 
 /**
  * Advance the air attitude arming latch one step (#712). `airborne` is the caller's own gyro
- * gate (no wheel down, not in liquid, not on the roof). A flight is confirmed once it has lasted
- * `vehicle.airArmFlight`; from then on any input seen released arms, so pressing it again turns
- * the body. A wheel down for `vehicle.airArmLanding` ends the flight and disarms everything. Input
- * held from takeoff therefore never arms, and a bump hop shorter than the confirm time never
- * arms anything.
+ * gate (no wheel down, not in liquid, not on the roof). On the ground the latch follows what the
+ * driver holds, so it knows what the wheels took off with. In the air, the first step an input
+ * differs from that (the throttle by more than `vehicle.airArmChange`, which covers press,
+ * release, reversal and a deliberate analog move but not a thumb's drift; the brake by being
+ * pressed or released) arms it for the rest of the flight, with no waiting: the caller's gyro
+ * acts on that same step. A wheel down for `vehicle.airArmLanding` ends the flight and disarms
+ * everything. Input held unchanged from takeoff therefore never arms, over a bump or a ramp.
  */
 export function stepAirArming(state: AirGyroState, airborne: boolean, dt: number, input: AirArmInput,
-  flightConfirm = vehicleAirArmFlight.value, landingHold = vehicleAirArmLanding.value): void {
+  change = vehicleAirArmChange.value, landingHold = vehicleAirArmLanding.value): void {
   state.pitch = 0
   if (!(dt > 0) || !Number.isFinite(dt)) return
+  const t = Number.isFinite(input.throttle) ? input.throttle : 0
+  const brakes = input.brakes === true
+  if (!state.heldKnown) {
+    state.heldThrottle = t
+    state.heldBrakes = brakes
+    state.heldKnown = true
+  }
   if (!airborne) {
     state.groundTime += dt
     if (state.groundTime >= landingHold) {
       state.flightTime = 0
       state.forwardArmed = state.reverseArmed = state.brakeArmed = false
     }
+    // Between flights the held input is whatever is held now. A scrape inside a flight keeps
+    // the takeoff value, so the flight's arming carries through it.
+    if (state.flightTime === 0) {
+      state.heldThrottle = t
+      state.heldBrakes = brakes
+    }
     return
   }
   state.groundTime = 0
   state.flightTime += dt
-  if (state.flightTime < flightConfirm) return
-  const t = Number.isFinite(input.throttle) ? input.throttle : 0
-  if (!(t > 0)) state.forwardArmed = true
-  if (!(t < 0)) state.reverseArmed = true
-  if (!input.brakes) state.brakeArmed = true
+  if (Math.abs(t - state.heldThrottle) > change) state.forwardArmed = state.reverseArmed = true
+  if (brakes !== state.heldBrakes) state.brakeArmed = true
 }
 
 /**
@@ -322,6 +348,13 @@ export interface AirGyroInput {
   steerAngle?: number
   /** Optional continuous airborne time, seconds (0 on ground). Gates output via airGyroWeight. */
   airTime?: number
+  /**
+   * Optional (#712): the throttle or brake in this input was armed by a deliberate change in this
+   * flight (`stepAirArming`). Its pitch then acts at full weight from the first airborne step: the
+   * airtime grace and spin-up ramp exist to keep unchanged input quiet over bumps, and arming
+   * already does that. Roll and coasting effects keep their grace.
+   */
+  armed?: boolean
   /** Optional drivetrain spin-up charge, 0 to 1, from stepAirGyroState (progressive torque envelope). */
   spool?: number
   /** Optional current body pitch and roll angular rates (rad/s) for soft rate ceiling (`maxRate`). */
@@ -375,15 +408,17 @@ export function airborneGyro(
   const pitchGain = Number.isFinite(strength) && strength > 0 ? strength : 0
   const rollGain = rollStrength !== undefined ? (Number.isFinite(rollStrength) && rollStrength > 0 ? rollStrength : 0) : 0
   const coopRoll = input.airRollStrength !== undefined && Number.isFinite(input.airRollStrength) && input.airRollStrength > 0 ? input.airRollStrength : 0
-  if (airWeight <= 0 || (pitchGain <= 0 && rollGain <= 0 && coopRoll <= 0)) return out
+  const t = Math.max(-1, Math.min(1, Number.isFinite(input.throttle) ? input.throttle : 0))
+  const armedPitch = input.armed === true && (input.brakes || Math.abs(t) > 1e-3)
+  if ((airWeight <= 0 && !armedPitch) || (pitchGain <= 0 && rollGain <= 0 && coopRoll <= 0)) return out
   const hasSpool = input.spool !== undefined
   const spoolRaw = hasSpool && Number.isFinite(input.spool) ? Math.max(0, Math.min(1, input.spool!)) : 0
   const spoolSmooth = spoolRaw * spoolRaw * (3 - 2 * spoolRaw)
   // Once ECU confirms genuine airtime (airWeight > 0), electric hub motors deliver pitch reaction
   // torque without forcing a fresh 300 ms spool-from-zero delay after coasting or reversing (#692).
-  const pitchWeight = hasSpool ? Math.max(spoolSmooth, airWeight) : airWeight
+  // An armed change acts at full weight at once (#712).
+  const pitchWeight = armedPitch ? 1 : hasSpool ? Math.max(spoolSmooth, airWeight) : airWeight
   const cap = maxRate !== undefined && Number.isFinite(maxRate) && maxRate > 0 ? maxRate : Infinity
-  const t = Math.max(-1, Math.min(1, Number.isFinite(input.throttle) ? input.throttle : 0))
   const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
   // Spinning the wheels up turns the body the other way: forward throttle lifts the nose. The
   // brake stops wheels that were spinning forward, which drops the nose; reverse does the same.

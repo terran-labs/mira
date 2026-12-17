@@ -1191,8 +1191,8 @@ export class Omega extends Vehicle {
     // Strict grounded === 0 ECU gate + smooth drivetrain spin-up envelope (AIR_GYRO_GRACE + AIR_GYRO_SPOOL)
     // resets immediately if even one wheel contacts ground, and never acts while lying in the dirt.
     const gyroAirborne = grounded === 0 && !this.creep && !inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0 && this.pitchState.charge === 0
-    // Arming (#712): input held from takeoff reads as coasting; only a release and press again in
-    // this flight reaches the gyro.
+    // Arming (#712): input held unchanged from takeoff reads as coasting; an input changed with the
+    // wheels off the ground reaches the gyro on that step.
     const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     // The pedal itself decides held or released; the smoothed throttle lingers after a release.
     ARM_IN.throttle = rawThrottle
@@ -1202,12 +1202,14 @@ export class Omega extends Vehicle {
     const armedThrottle = armed.throttle !== 0 ? heldThrottle : 0
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
-    if (gyroAirborne && (omegaAirGyro.value > 0 || omegaAirRoll.value > 0) && this.airGyro.airTime > AIR_GYRO_GRACE) {
+    // An armed command acts inside the airtime grace too (#712); the grace still keeps coasting roll quiet.
+    if (gyroAirborne && (omegaAirGyro.value > 0 || omegaAirRoll.value > 0) && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       GYRO_IN.throttle = armedThrottle
       GYRO_IN.brakes = armed.brakes
       GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
       GYRO_IN.wheelSpin = pods ? 0 : -(this.spin[0] - this.lastSpin[0]) / dt
       GYRO_IN.airTime = this.airGyro.airTime
+      GYRO_IN.armed = gyroCommand
       GYRO_IN.spool = this.airGyro.spool
       GYRO_IN.steer = this.steerInput
       GYRO_IN.rightY = r10

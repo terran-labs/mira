@@ -1652,8 +1652,8 @@ export class MiraBuggy extends Vehicle {
       ? rawThrottle
       : smoothed.y
     const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
-    // Arming (#712): the raw pedals decide what is held; only an input released and pressed again
-    // in this flight reaches the gyro. Held from takeoff, it reads as coasting.
+    // Arming (#712): the raw pedals decide what is held; an input changed with the wheels off the
+    // ground reaches the gyro on that step. Held unchanged from takeoff, it reads as coasting.
     BUGGY_ARM_IN.throttle = rawThrottle
     BUGGY_ARM_IN.brakes = this.brakes || this.handbrake
     stepAirArming(this.airGyro, gyroAirborne, dt, BUGGY_ARM_IN)
@@ -1661,7 +1661,8 @@ export class MiraBuggy extends Vehicle {
     const armedThrottle = armed.throttle !== 0 ? gyroThrottle : 0
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > THROTTLE_DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
-    if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
+    // An armed command acts inside the airtime grace too; the grace still keeps coasting roll quiet.
+    if (gyroAirborne && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       this.applyAirborneGyro(dt, smoothed, armedThrottle, armed.brakes, prevMotorSpeed, wv, getClearance)
     }
     if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed, grounded, onLiquidSurface)
@@ -1795,6 +1796,7 @@ export class MiraBuggy extends Vehicle {
     BUGGY_GYRO_IN.wheelSpin = this.motorSpeed * invRadius
     BUGGY_GYRO_IN.wheelAccel = deltaOmega / Math.max(dt, 1e-3)
     BUGGY_GYRO_IN.airTime = this.airGyro.airTime
+    BUGGY_GYRO_IN.armed = gyroBrakes || gyroThrottle !== 0
     BUGGY_GYRO_IN.spool = this.airGyro.spool
     BUGGY_GYRO_IN.pitchRate = wv.x * ub.r00 + wv.y * ub.r10 + wv.z * ub.r20
     BUGGY_GYRO_IN.rollRate = wv.x * ub.r02 + wv.y * ub.r12 + wv.z * ub.r22

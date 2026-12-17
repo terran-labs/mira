@@ -192,15 +192,16 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
     expect(maxPitch).toBeLessThan(20)
     baja.dispose()
 
-    // In open air: silent inside AIR_GYRO_GRACE, then responsive past grace + spool.
+    // In open air: throttle held from the first step stays silent across AIR_GYRO_GRACE (#712),
+    // then once armed (a release and press) it responds.
     const air = makeWorld(() => -50)
     const levi = new Cyber(air.game, air.terrain, new THREE.Vector3(0, 25, 0), 0, undefined, CYBER_CONFIG.leviathan)
-    armAirControl(levi)
     air.input.state.y = 1
     const graceSteps = Math.max(1, Math.floor(AIR_GYRO_GRACE / FIXED_DT) - 1)
     air.step(levi, graceSteps)
     expect(levi.wheelsGrounded).toBe(0)
     expect(Math.abs(levi.body.angvel().x)).toBeLessThan(1e-3)
+    armAirControl(levi)
     air.step(levi, 30)
     expect(levi.body.angvel().x).toBeGreaterThan(0.25)
     levi.dispose()
