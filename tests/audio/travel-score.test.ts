@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Travel } from '../../src/audio/score/arc'
 import type { Step } from '../../src/audio/score/Composer'
-import { Score, scoreLite, scoreTempo, type ScoreInput } from '../../src/audio/score/Score'
+import { musicMuted, muted } from '../../src/audio/params'
+import { Score, scoreLite, scoreTempo, scoreWeather, type ScoreInput } from '../../src/audio/score/Score'
 import { getSoundscapeVariation } from '../../src/audio/score/soundscapes'
 
 vi.mock('../../src/audio/score/ScoreSynth', () => ({
@@ -22,6 +23,7 @@ const stationary: ScoreInput = {
   speed: 0, throttle: 0, airborne: false, clearance: 0, altitude: 0, submerged: 0, lava: 0,
 }
 const driving: ScoreInput = { ...stationary, speed: 23, throttle: 1 }
+const flying: ScoreInput = { ...driving, airborne: true, clearance: 80, altitude: 200, air: 1 }
 
 function setup(settings: Record<string, number | boolean> = {}) {
   const stats = { underrunEvents: 0 }
@@ -117,5 +119,88 @@ describe('world travel score', () => {
     expect(score.tempo).toBeGreaterThan(slower)
     expect(scoreLite.value).toBe(initialLite)
     expect(score.synth.lite).toBe(false)
+  })
+})
+
+describe('themed space weather', () => {
+  it('stays quiet at rest, while driving and on low bumps', () => {
+    const { score, tick } = setup()
+    tick(stationary, 30)
+    tick(driving, 30)
+    tick({ ...flying, clearance: 2 }, 15)
+    expect(score.synth.whistler).not.toHaveBeenCalled()
+    expect(score.synth.chorus).not.toHaveBeenCalled()
+  })
+
+  it('plays once in a long flight, skips flights during cooldown and rearms after landing', () => {
+    const { score, tick } = setup()
+    tick(stationary)
+    tick(flying, 12)
+    expect(score.synth.whistler).toHaveBeenCalledTimes(1)
+    tick(stationary)
+    tick(flying, 100)
+    expect(score.synth.whistler).toHaveBeenCalledTimes(1)
+    tick({ ...flying, clearance: 2 })
+    tick(flying, 12)
+    expect(score.synth.whistler).toHaveBeenCalledTimes(1)
+    tick(stationary)
+    tick(flying, 100)
+    expect(score.synth.whistler).toHaveBeenCalledTimes(2)
+    expect(score.synth.chorus).not.toHaveBeenCalled()
+  })
+
+  it.each([{ air: 0 }, { submerged: 1 }])('skips an invalid flight even after it becomes audible (%j)', input => {
+    const { score, tick } = setup()
+    tick(stationary)
+    tick({ ...flying, ...input }, 12)
+    tick(flying, 12)
+    expect(score.synth.whistler).not.toHaveBeenCalled()
+    tick(stationary)
+    tick(flying, 12)
+    expect(score.synth.whistler).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([scoreWeather.def.id, musicMuted.def.id, muted.def.id])('does not catch up after toggling %s in flight', id => {
+    const enabled = id === scoreWeather.def.id
+    const settings = { [id]: !enabled }
+    const { score, tick } = setup(settings)
+    tick(stationary)
+    tick(flying, 12)
+    settings[id] = enabled
+    tick(flying, 12)
+    expect(score.synth.whistler).not.toHaveBeenCalled()
+    tick(stationary)
+    tick(flying, 12)
+    expect(score.synth.whistler).toHaveBeenCalledTimes(1)
+  })
+
+  it('requires a fresh flight after a loading reset, an inactive interval or a profile change', () => {
+    const { score, tick } = setup()
+    tick(stationary)
+    tick(flying)
+    score.resetTravel()
+    tick(flying, 12)
+    tick(stationary)
+    score.setActive(false)
+    tick(flying, 12)
+    score.setActive(true)
+    tick(flying, 12)
+    tick(stationary)
+    tick(flying)
+    const moon = { ...flying, profile: getSoundscapeVariation('moon', 0) }
+    tick(moon, 12)
+    expect(score.synth.whistler).not.toHaveBeenCalled()
+    tick({ ...stationary, profile: moon.profile })
+    tick(moon, 12)
+    expect(score.synth.whistler).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the legacy timer when unthemed and keeps telemetry Doppler in themed play', () => {
+    const { score, tick } = setup()
+    tick({ ...stationary, convoy: [{ distance: 20, pan: 0, closing: 30 }] })
+    expect(score.synth.doppler).toBeGreaterThan(1)
+    expect(score.synth.whistler).not.toHaveBeenCalled()
+    tick({ ...stationary, profile: null })
+    expect(score.synth.whistler).toHaveBeenCalledTimes(1)
   })
 })

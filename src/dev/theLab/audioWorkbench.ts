@@ -11,7 +11,7 @@
 import { params, worldSeed } from '../../../shared/params'
 import { underwaterAmbience as underwaterVolume } from '../../../shared/previewParams'
 import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
-import { PLANETS } from '../../world/planets'
+import { PLANETS, planetById, type PlanetRecipe } from '../../world/planets'
 import { AtmosphericMix } from '../../audio/AtmosphericMix'
 import { airGain, atmoDensity } from '../../audio/atmoAcoustics'
 import { BiomeAmbience } from '../../audio/BiomeAmbience'
@@ -97,7 +97,7 @@ function travelForPreset(id: GameplayStateId): number | undefined {
   if (id === 'cruise' || id === 'fast') return 1
 }
 
-function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile): ScoreInput {
+function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile, air: number): ScoreInput {
   const playing = state.target !== 'lobby'
   return {
     playing,
@@ -109,7 +109,7 @@ function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile): Scor
     submerged: playing ? state.submerged : 0,
     lava: playing ? state.lava : 0,
     wind: playing ? state.wind : 0,
-    air: playing && state.target === 'moon' ? 0.015 : playing && state.target === 'ares' ? 0.32 : 1,
+    air,
     biome: playing ? state.target as RecipeId : undefined,
     profile,
     hourOverride: state.hour,
@@ -313,9 +313,8 @@ export async function mountAudio(
     return getSoundscapeVariation(state.target, state.variation)
   }
 
-  function targetAccentHex(): string {
+  function targetAccentHex(recipe: PlanetRecipe | undefined): string {
     if (state.target === 'lobby') return '#d4a656'
-    const recipe = PLANETS.find(p => p.id === state.target)
     return recipe ? '#' + recipe.swatch[0].toString(16).padStart(6, '0') : '#5fd4ff'
   }
 
@@ -662,7 +661,7 @@ export async function mountAudio(
 
   function syncUI(): void {
     const profile = currentProfile()
-    const accent = targetAccentHex()
+    const accent = targetAccentHex(planetById(state.target))
     panel.style.setProperty('--audio-accent', accent)
     find('audio-eyebrow').textContent = state.target === 'lobby'
       ? 'Lobby Soundscape · Solar Lab'
@@ -852,13 +851,17 @@ export async function mountAudio(
   const frame = () => {
     if (signal.aborted) return
     raf = requestAnimationFrame(frame)
-    const accent = targetAccentHex()
+    const recipe = planetById(state.target)
+    const accent = targetAccentHex(recipe)
 
     if (ctx && score && submergeFilter && analyser) {
       const now = ctx.currentTime
       const elapsed = (performance.now() - startedAt) / 1000
       const playingWorld = state.target !== 'lobby'
       const profile = currentProfile()
+      const surfaceAir = recipe?.values['world.atmosphere']
+      const density = playingWorld ? atmoDensity(Math.max(0, state.altitude), typeof surfaceAir === 'number' ? surfaceAir : 1) : 1
+      const transmission = airGain(density)
 
       const scoreAudible = isPlaying && state.enableScore && !musicMuted.value && !muted.value
       setGainTarget(masterGain, muted.value ? 0 : state.masterVolume, now, 0.03)
@@ -868,7 +871,7 @@ export async function mountAudio(
       if (scoreAudible !== score.playing) score.setActive(scoreAudible, 0.25)
 
       score.setMatch(playingWorld ? { holding: state.holding, contested: state.contested, progress: state.progress } : null)
-      const scoreInput = buildScoreInput(state, profile)
+      const scoreInput = buildScoreInput(state, profile, transmission)
       score.update(scoreInput, now)
       const depth = playingWorld ? score.mood.depth : 0
       if (!(Math.abs(depth - lastDepth) <= 1e-4)) {
@@ -876,8 +879,6 @@ export async function mountAudio(
         lastDepth = depth
       }
 
-      const surfAir = state.target === 'moon' ? 0 : state.target === 'ares' ? 0.32 : state.target === 'swamp' ? 1.65 : 1
-      const density = playingWorld ? atmoDensity(Math.max(0, state.altitude), surfAir) : 1
       atmoMix?.update(playingWorld && state.submerged <= 0 ? density : undefined, now)
 
       biomeAmbience?.update(
@@ -903,7 +904,7 @@ export async function mountAudio(
       lmState.z = -state.landmarkDist
       lmState.swell = state.landmarkDist < 80 ? 0.85 : 0.2
       lmState.clock = elapsed
-      landmarkVoice?.update(lmState, lisPos, lisRot, lmState.active, now, worldVolume.value, airGain(density))
+      landmarkVoice?.update(lmState, lisPos, lisRot, lmState.active, now, worldVolume.value, transmission)
 
       if (isPlaying && playingWorld && state.autoBattle && now >= nextAutoShot) {
         fireBeam(Math.floor(elapsed * 2) % 4 === 3)

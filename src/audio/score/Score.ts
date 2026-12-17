@@ -38,7 +38,7 @@ import { Composer, levels, seeded, unit, type Mood, type Role } from './Composer
 import { ScoreSynth, type Arc, type LobbyMix } from './ScoreSynth'
 import { deviceClassSync } from '../../core/device'
 import { OPENS, Travel, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
-import { leadDaylight, leadLobby, leadVolume, scoreBuildTime } from '../params'
+import { leadDaylight, leadLobby, leadVolume, masterVolume, musicMuted, musicVolume, muted, scoreBuildTime } from '../params'
 import { AUDIO_VARIATION_STORAGE_KEY, getSoundscapeVariation, readSavedVariations, type SoundscapeProfile } from './soundscapes'
 import { worldThemeFor } from './WorldThemes'
 
@@ -149,6 +149,8 @@ const LOBBY_INTENSITY = 0.06
 const PRESENCE_TAU = 8
 /** Seconds between surges the game may trigger. A release that comes too often stops meaning anything. */
 const SURGE_COOLDOWN = 40
+const WEATHER_FLIGHT_SECONDS = 3
+const WEATHER_FLIGHT_COOLDOWN = 60
 const DOPPLER_SCALE = 3 / 340
 /** Move `value` toward `target` with a time constant in seconds. */
 const follow = (value: number, target: number, tau: number, dt: number) => {
@@ -201,6 +203,10 @@ export class Score {
   private lastTag = -Infinity
   private nextWeather = 0
   private readonly chance = seeded(8675309)
+  private readonly flightWeatherChance = seeded(26413)
+  private nextFlightWeather = 0
+  // A fresh score may start mid-flight after the player turns music back on.
+  private flightWeatherSpent = true
   private lastCue = -Infinity
   /** 0..1, how far the piece has built since play began (arc.ts). 0 in the lobby. */
   growth = 0
@@ -283,6 +289,7 @@ export class Score {
   resetTravel(): void {
     this.travel.reset()
     this.mood.travel = 0
+    this.flightWeatherSpent = true
   }
   /** Report a shot or a hit. `amount` is roughly 0.1 for a distant shot and 0.5 for being hit. */
   combat(amount: number): void {
@@ -330,12 +337,29 @@ export class Score {
     this.underruns = events
   }
 
-  /** Space weather: whistlers come more often the higher you fly; the chorus only in open air. */
-  private weather(input: ScoreInput, now: number): void {
+  /** A single encounter in sustained themed flight; the legacy timer follows altitude and wind. */
+  private weather(input: ScoreInput, now: number, themed: boolean): void {
     const on = this.setting(scoreWeather) && this.active && input.playing
     // Something closing at 30 m/s raises the telemetry beep about a semitone and a half: a real Doppler shift, exaggerated threefold.
     const closing = on ? this.convoy[0]?.closing ?? 0 : 0
     this.synth.doppler = 1 + Math.max(-0.3, Math.min(0.3, closing * DOPPLER_SCALE))
+    if (themed) {
+      if (!input.airborne) this.flightWeatherSpent = false
+      else if (!this.flightWeatherSpent) {
+        if (!on || input.submerged > 0 || (input.air ?? 1) <= 0 ||
+            this.setting(muted) || this.setting(musicMuted) || this.setting(masterVolume) <= 0 || this.setting(musicVolume) <= 0) {
+          this.flightWeatherSpent = true
+        } else if (this.airTime >= WEATHER_FLIGHT_SECONDS) {
+          // A flight that reaches the threshold during cooldown misses its encounter.
+          this.flightWeatherSpent = true
+          if (now >= this.nextFlightWeather) {
+            this.nextFlightWeather = now + WEATHER_FLIGHT_COOLDOWN
+            this.synth.whistler(now, 1650, 820, 1.45, this.flightWeatherChance() * 0.8 - 0.4, 0.28)
+          }
+        }
+      }
+      return
+    }
     if (!on || now < this.nextWeather) return
     const lift = this.mood.lift, place = this.chance() * 1.6 - 0.8
     if (lift > 0.45 && this.chance() < 0.4) this.synth.chorus(now + 0.05, 3 + Math.floor(this.chance() * 4), place)
@@ -480,7 +504,7 @@ export class Score {
     }
     this.synth.air = input.playing ? unit(input.air ?? 1) : 1
     this.synth.wind = follow(this.synth.wind, input.playing ? unit(input.wind ?? 0) : 0, 1, dt)
-    this.weather(input, now)
+    this.weather(input, now, theme !== null)
 
     const level = levels(m, this.levelScratch, this.activeProfile?.tempoRange)
     const targetBpm = theme ? theme.restBpm + (theme.cruiseBpm - theme.restBpm) * (m.travel ?? 0) : level.bpm
