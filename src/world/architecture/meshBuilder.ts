@@ -791,7 +791,7 @@ function emitAvenue(m: MeshCollector, avenue: AvenueSpec, ground?: LocalGround):
   const rows = points.map((point, i) => bands.map((t): V3 => {
     const x = left[i][0] + (right[i][0] - left[i][0]) * t
     const z = left[i][2] + (right[i][2] - left[i][2]) * t
-    return [x, (ground?.(x, z) ?? point[1]) + 0.12, z]
+    return [x, (ground?.(x, z) ?? point[1]) + 0.025, z]
   }))
   let distance = 0
   for (let i = 1; i < rows.length; i++) {
