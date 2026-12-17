@@ -126,6 +126,98 @@ export function terrain(low: boolean) {
   return g
 }
 
+export interface TerrainShelf {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+// Keep the Low perimeter and copy the High grid inside it. The four strips
+// between the grids join existing vertices, including at the strip corners.
+export function refineTerrainShelf(low: T.BufferGeometry, high: T.BufferGeometry, shelf: TerrainShelf) {
+  function grid(geometry: T.BufferGeometry) {
+    const positions = geometry.getAttribute('position')
+    let columns = 1
+    while (columns < positions.count && positions.getZ(columns) === positions.getZ(0)) columns++
+    const rows = positions.count / columns
+    return {
+      positions, columns, rows,
+      xs: Array.from({ length: columns }, (_, i) => positions.getX(i)),
+      zs: Array.from({ length: rows }, (_, i) => positions.getZ(i * columns)),
+    }
+  }
+  function surround(axis: number[], start: number, end: number) {
+    const first = axis.findIndex(value => value >= start) - 1
+    const last = axis.findIndex(value => value > end)
+    if (first < 0 || last <= first) throw new Error('The survey shelf needs a perimeter inside both terrain grids')
+    return [first, last] as const
+  }
+  const coarse = grid(low), fine = grid(high)
+  const [dx0, dx1] = surround(fine.xs, shelf.minX, shelf.maxX)
+  const [dz0, dz1] = surround(fine.zs, shelf.minZ, shelf.maxZ)
+  const [x0, x1] = surround(coarse.xs, fine.xs[dx0], fine.xs[dx1])
+  const [z0, z1] = surround(coarse.zs, fine.zs[dz0], fine.zs[dz1])
+  const positions = Array.from(coarse.positions.array)
+  const indices: number[] = []
+  const coarseIndex = low.getIndex()!
+  for (let z = 0; z < coarse.rows - 1; z++) for (let x = 0; x < coarse.columns - 1; x++) {
+    if (x >= x0 && x < x1 && z >= z0 && z < z1) continue
+    const offset = (z * (coarse.columns - 1) + x) * 6
+    for (let i = 0; i < 6; i++) indices.push(coarseIndex.getX(offset + i))
+  }
+  const firstDense = positions.length / 3
+  const denseColumns = dx1 - dx0 + 1
+  const denseId = (x: number, z: number) => firstDense + (z - dz0) * denseColumns + x - dx0
+  const coarseId = (x: number, z: number) => z * coarse.columns + x
+  for (let z = dz0; z <= dz1; z++) for (let x = dx0; x <= dx1; x++) {
+    const i = z * fine.columns + x
+    positions.push(fine.positions.getX(i), fine.positions.getY(i), fine.positions.getZ(i))
+    if (x === dx0 || z === dz0) continue
+    const a = denseId(x - 1, z - 1), b = denseId(x - 1, z)
+    indices.push(a, b, a + 1, a + 1, b, b + 1)
+  }
+  function strip(outer: number[], inner: number[], component: 0 | 2) {
+    function emit(a: number, b: number, c: number) {
+      const dx1 = positions[b * 3] - positions[a * 3]
+      const dz1 = positions[b * 3 + 2] - positions[a * 3 + 2]
+      const dx2 = positions[c * 3] - positions[a * 3]
+      const dz2 = positions[c * 3 + 2] - positions[a * 3 + 2]
+      if (dz1 * dx2 > dx1 * dz2) indices.push(a, b, c)
+      else indices.push(a, c, b)
+    }
+    let a = 0, b = 0
+    while (a < outer.length - 1 || b < inner.length - 1) {
+      const nextOuter = a + 1 < outer.length ? positions[outer[a + 1] * 3 + component] : Infinity
+      const nextInner = b + 1 < inner.length ? positions[inner[b + 1] * 3 + component] : Infinity
+      if (nextOuter <= nextInner) {
+        emit(outer[a], outer[a + 1], inner[b])
+        a++
+      } else {
+        emit(outer[a], inner[b + 1], inner[b])
+        b++
+      }
+    }
+  }
+  for (const [coarseZ, denseZ] of [[z0, dz0], [z1, dz1]]) {
+    strip(
+      Array.from({ length: x1 - x0 + 1 }, (_, i) => coarseId(x0 + i, coarseZ)),
+      Array.from({ length: dx1 - dx0 + 1 }, (_, i) => denseId(dx0 + i, denseZ)), 0,
+    )
+  }
+  for (const [coarseX, denseX] of [[x0, dx0], [x1, dx1]]) {
+    strip(
+      Array.from({ length: z1 - z0 + 1 }, (_, i) => coarseId(coarseX, z0 + i)),
+      Array.from({ length: dz1 - dz0 + 1 }, (_, i) => denseId(denseX, dz0 + i)), 2,
+    )
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
 export interface Contact {
   x: number
   z: number

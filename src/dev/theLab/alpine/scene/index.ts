@@ -1,10 +1,10 @@
 import * as T from 'three'
 import { brushTexture, distantNeedleTexture, makeForest, makeUnderstory, needleTexture } from './forest'
-import { clamp, contactMap, ground, terrain, type Contact } from './land'
+import { clamp, contactMap, ground, refineTerrainShelf, terrain, type Contact } from './land'
 import { climate, makeSky } from './light'
 import { cover } from './shore'
 import { bark, plants, stone } from './surfaces'
-import { makeTraverse, traverseView } from './traverse'
+import { makeTraverse, traverseShelf, traverseView } from './traverse'
 import { lake } from './water'
 
 type Quality = 'auto' | 'low' | 'high'
@@ -50,7 +50,8 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   const contact = contactMap(contacts)
   const landMaterial = stone(light.uniforms, contact, true)
   const landHigh = new T.Mesh(terrain(false), landMaterial)
-  const landLow = new T.Mesh(terrain(true), landMaterial)
+  const baselineLow = terrain(true)
+  const landLow = new T.Mesh(baselineLow, landMaterial)
   const water = lake(light.uniforms)
   world.add(makeSky(light.uniforms), landHigh, landLow, forest.root, understory, shore.root, water)
 
@@ -62,6 +63,11 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   let view = 0, turn = 0, tilt = 0, zoom = 1
   let travel = 0
   let traverse: ReturnType<typeof makeTraverse> | undefined
+  let sharedShelf: {
+    geometry: T.BufferGeometry
+    traverse: ReturnType<typeof makeTraverse>
+    extraTriangles: number
+  } | undefined
   let traverseStats: Stats = {}
   let frameStats: Stats = {}
   let raf = 0, disposed = false, ready = false, contextLost = false, intersecting = false
@@ -77,7 +83,14 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   }
 
   function getTraverse() {
-    return traverse ??= makeTraverse(landLow.geometry, landHigh.geometry, shore.clearance)
+    if (sharedShelf && landLow.geometry === sharedShelf.geometry) return sharedShelf.traverse
+    return traverse ??= makeTraverse(baselineLow, landHigh.geometry, shore.clearance)
+  }
+
+  function releaseSharedShelf() {
+    landLow.geometry = baselineLow
+    sharedShelf?.geometry.dispose()
+    sharedShelf = undefined
   }
 
   function updateCamera() {
@@ -85,7 +98,10 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
       const survey = getTraverse().sample(travel, low)
       camera.position.copy(survey.position)
       direction.copy(survey.target)
-      traverseStats = survey.stats
+      traverseStats = {
+        ...survey.stats,
+        traverseExtraTriangles: sharedShelf && landLow.geometry === sharedShelf.geometry ? sharedShelf.extraTriangles : 0,
+      }
     } else {
       const preset = views[view]
       const [x, y, z] = preset.eye
@@ -304,6 +320,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     },
     setView(i: number) {
       if (disposed || (i !== traverseView && !views[i])) return
+      if (view === traverseView && i !== traverseView) releaseSharedShelf()
       view = i
       turn = tilt = 0
       zoom = 1
@@ -324,6 +341,21 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     },
     getTraverseProfile(): readonly number[] {
       return disposed ? [] : getTraverse().profile
+    },
+    setSharedShelf(enabled: boolean) {
+      if (disposed || view !== traverseView || enabled === (landLow.geometry !== baselineLow)) return
+      if (enabled && !sharedShelf) {
+        const geometry = refineTerrainShelf(baselineLow, landHigh.geometry, traverseShelf)
+        sharedShelf = {
+          geometry,
+          traverse: makeTraverse(geometry, landHigh.geometry, shore.clearance),
+          extraTriangles: (geometry.getIndex()!.count - baselineLow.getIndex()!.count) / 3,
+        }
+      }
+      landLow.geometry = enabled && sharedShelf ? sharedShelf.geometry : baselineLow
+      updateCamera()
+      updateDetail()
+      if (ready && !shaderError) onStats({ ...frameStats, ...traverseStats })
     },
     setHaze(multiplier: number) {
       if (disposed || !Number.isFinite(multiplier)) return
@@ -350,6 +382,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
       observer.disconnect()
       intersection.disconnect()
       canvas.remove()
+      releaseSharedShelf()
       const materials = new Set<T.Material>()
       world.traverse(object => {
         if (!(object instanceof T.Mesh)) return
