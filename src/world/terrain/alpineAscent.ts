@@ -18,6 +18,8 @@ export interface AlpineAscentRegion {
   stations: number[]
   length: number
   branches: AlpineRidgeBranch[]
+  /** Metres from arrival where the final lookout line leaves the upper road. */
+  lookoutStation: number
 }
 
 export interface AlpineRidgeBranch {
@@ -32,10 +34,18 @@ type Point = Pick<RoadPoint, 'x' | 'z'>
 const crestRadius = 17
 const shoreClearance = ROAD_FLAT_HALF + ROAD_SHOULDER + 4
 const valleyStart = ALPINE_VALLEY_START
+export const ALPINE_LOOKOUT_RUNOUT = 5
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 type Lookout = AlpineAscentRegion['lookout']
 type Crest = AlpineAscentRegion['crest']
 type SaveCell = (index: number) => void
+type RoadJoin = { parent: readonly RoadPoint[]; origin: Point }
+
+/** Final approach from the upper-road junction, in driving order. */
+export function alpineLookoutLine(region: AlpineAscentRegion): readonly RoadPoint[] {
+  const index = region.stations.indexOf(region.lookoutStation)
+  return index < 0 ? [] : region.route.slice(index)
+}
 
 function lookoutPoint(crest: AlpineAscentRegion['crest'], destination: Point) {
   const length = Math.max(.001, distance(crest, destination))
@@ -162,7 +172,7 @@ function revealSpur(anchor: RoadPoint, prior: RoadPoint, lake: LavaPool, run: nu
   return { points, lookout, crest: { ...crest, turnRadius: crestRadius } }
 }
 
-function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lakes: readonly LavaPool[]): Reveal | undefined {
+function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lakes: readonly LavaPool[]) {
   const rim = data.roads.find(road => road.kind === 'rim')
   if (!rim || !lakes.length || !approach.length) return
   const join = nearest(rim.points, approach[approach.length - 1])
@@ -217,7 +227,8 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
     const poolCount = data.lava.pools.length
     try {
       cutLake(data, trial.lake, remember)
-      cutCrest(data, trial.road, trial.crest, trial.lookout, 'crest', undefined, remember)
+      cutCrest(data, trial.road, trial.crest, trial.lookout, 'crest', undefined, remember,
+        stockJoin(stock, trial.departure))
       const path = trial.road.points
       const headingAt = (i: number) => Math.atan2(path[i - 1].x - path[i].x, path[i - 1].z - path[i].z)
       const lip = { ...trial.lookout, y: sampler.heightAt(trial.lookout.x, trial.lookout.z), heading: headingAt(path.length - 1) }
@@ -233,8 +244,9 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
       const before = alpineLakeSightlines(data, { ...sheltered, y: sampler.heightAt(sheltered.x, sheltered.z) },
         trial.lake, headingAt(beforeIndex))
       const revealed = driver >= 2 && chase >= 2 && before.every(view => view.visible === 0)
+      const joinGrade = sampledGrade(sampler, [...stock.slice(Math.max(0, trial.departure - 2), trial.departure), ...path.slice(0, 9)])
       const score = (revealed ? 100 : 0) + 8 * Math.min(driver, chase) + driver + chase
-        - before.reduce((sum, view) => sum + view.visible, 0) * 2 - trial.score * .05
+        - before.reduce((sum, view) => sum + view.visible, 0) * 2 - trial.score * .05 - 28 * joinGrade
       if (!best || score > best.score) best = { trial, score }
     } finally {
       data.lava.pools.length = poolCount
@@ -244,7 +256,7 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
       }
     }
   }
-  return best && { ...best.trial, prefix: stock.slice(0, best.trial.departure + 1) }
+  return best && { ...best.trial, prefix: stock.slice(0, best.trial.departure + 1), join: stockJoin(stock, best.trial.departure) }
 }
 
 function planCrest(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lake: LavaPool | null) {
@@ -337,13 +349,55 @@ function roadSample(points: readonly RoadPoint[], x: number, z: number) {
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i]
     const dx = b.x - a.x, dz = b.z - a.z
-    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)))
+    const lengthSq = dx * dx + dz * dz
+    if (lengthSq < 1e-6) continue
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSq))
     const d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t)
     if (d >= nearestDistance) continue
     nearestDistance = d
     height = a.y + (b.y - a.y) * t
   }
   return { distance: nearestDistance, height }
+}
+
+function stockJoin(points: readonly RoadPoint[], index: number): RoadJoin {
+  return { origin: points[index], parent: points.slice(Math.max(0, index - 7), index + 8) }
+}
+
+function sampledGrade(sampler: HeightSampler, points: readonly Point[]): number {
+  let peak = 0
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], span = distance(a, b)
+    if (span < .01) continue
+    const count = Math.ceil(span)
+    let previous = sampler.heightAt(a.x, a.z)
+    for (let j = 1; j <= count; j++) {
+      const t = j / count
+      const y = sampler.heightAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)
+      peak = Math.max(peak, Math.abs(y - previous) * count / span)
+      previous = y
+    }
+  }
+  return peak
+}
+
+function conflictsWithRoad(data: TerrainData, p: Point, clearance: number, join: RoadJoin): boolean {
+  // The raster stores the closest shoulder of *any* graded road. Test the actual
+  // segments and exempt only the parent segment within the junction footprint.
+  if (roadDistance(data, p.x, p.z) > clearance + data.cell) return false
+  for (const road of data.roads) {
+    for (let i = road.closed ? 0 : 1; i < road.points.length; i++) {
+      const a = road.points[(i + road.points.length - 1) % road.points.length], b = road.points[i]
+      if (Math.min(a.x, b.x) - clearance > p.x || Math.max(a.x, b.x) + clearance < p.x
+          || Math.min(a.z, b.z) - clearance > p.z || Math.max(a.z, b.z) + clearance < p.z) continue
+      const sample = roadSample([a, b], p.x, p.z)
+      if (sample.distance >= clearance) continue
+      const shared = distance(p, join.origin) < 33
+        && join.parent.some(q => distance(q, a) < .6) && join.parent.some(q => distance(q, b) < .6)
+      if (!shared) return true
+    }
+  }
+  return false
 }
 
 function cutCrest(
@@ -354,23 +408,32 @@ function cutCrest(
   form: 'crest' | AlpineRidgeBranch['id'] = 'crest',
   preserve?: (point: Point) => boolean,
   remember?: SaveCell,
+  join?: RoadJoin,
 ): void {
   const first = road.points[0]
   const centre = { x: (first.x + crest.x) / 2, z: (first.z + crest.z) / 2 }
   const bankReach = form === 'spine' ? 34 : 49
   const bankGrade = form === 'shoulder' ? .60 : form === 'spine' ? 1.06 : .81
   const bounds = Math.max(...road.points.map(p => distance(p, centre))) + bankReach + crest.turnRadius
+  const last = road.points[road.points.length - 1], prev = road.points[road.points.length - 2]
+  const span = distance(last, prev)
+  const fx = span ? (last.x - prev.x) / span : 0, fz = span ? (last.z - prev.z) / span : 0
+  const brakesHere = lookout != null && distance(last, lookout) < .5
   editDisc(data, centre, bounds, (x, z, i) => {
     const p = { x, z }
     const ramp = roadSample(road.points, x, z)
     const end = distance(crest, p)
     const turning = end - (crest.turnRadius - ROAD_FLAT_HALF)
     const flat = Math.min(ramp.distance, Math.max(0, turning))
-    if (flat >= bankReach || data.roadDist[i] <= ROAD_FLAT_HALF || preserve?.(p)
+    const junction = join && distance(p, join.origin) < 33 && ramp.distance < ROAD_FLAT_HALF + ROAD_SHOULDER
+      ? roadSample(join.parent, x, z).distance : Infinity
+    const joinsParent = junction < ROAD_FLAT_HALF + data.cell && join && !conflictsWithRoad(data, p, ROAD_FLAT_HALF, join)
+    if (flat >= bankReach || (data.roadDist[i] <= ROAD_FLAT_HALF && !joinsParent) || preserve?.(p)
         || protectedSite(data, x, z, 6) || wet(data, x, z)) return
     const lakeward = lookout ? -(x - crest.x) * Math.sin(lookout.heading) - (z - crest.z) * Math.cos(lookout.heading) : 0
     const roll = .60 * smoothstep(4, crest.turnRadius - 3, lakeward)
-    const y = turning < ramp.distance ? crest.y - roll : ramp.height
+    const turnWeight = smoothstep(crest.turnRadius + data.cell, crest.turnRadius - data.cell, end)
+    const y = ramp.height + (crest.y - roll - ramp.height) * turnWeight
     const shoulder = Math.max(0, flat - ROAD_FLAT_HALF)
     const blend = smoothstep(bankReach, ROAD_FLAT_HALF + ROAD_SHOULDER, flat)
     const bench = graniteBench(0.59 + shoulder / bankReach * .16, 0, 1, x, y, z, data.size) * 45
@@ -382,22 +445,31 @@ function cutCrest(
       : data.heights[i]
     const bank = Math.max(0, cliff - data.heights[i]) * blend * smoothstep(ROAD_FLAT_HALF, ROAD_FLAT_HALF + ROAD_SHOULDER, flat)
     let height = target + bank
-    // Keep five metres of gently sloping braking room beyond the last waypoint.
-    // Clear only the local snow lip and never cut more than 2.4 m of existing rock.
-    if (lookout) {
-      const dx = x - lookout.x, dz = z - lookout.z
-      const forward = -dx * Math.sin(lookout.heading) - dz * Math.cos(lookout.heading)
-      const lateral = Math.abs(dx * Math.cos(lookout.heading) - dz * Math.sin(lookout.heading))
-      if (forward > 0 && forward < 28 && lateral < 15) {
-        const lipGrade = lookout.y - Math.min(5, forward) * .15 - Math.max(0, forward - 5) * .58
-        const weight = smoothstep(15, 5, lateral) * smoothstep(28, 16, forward)
-        height += (Math.min(height, Math.max(data.heights[i] - 2.4, lipGrade)) - height) * weight
+    if (joinsParent) {
+      // Keep the parent centre undisturbed and blend across the shared lane over
+      // several cells. An on/off road mask here left a steep step at the fork.
+      height = data.heights[i] + (height - data.heights[i]) * smoothstep(2, ROAD_FLAT_HALF + data.cell, junction)
+    }
+    if (brakesHere) {
+      const dx = x - last.x, dz = z - last.z
+      const forward = dx * fx + dz * fz, lateral = Math.abs(dx * fz - dz * fx)
+      if (forward > -data.cell && forward < 23 && lateral < 15) {
+        const grade = last.y - .09 * forward
+        const weight = smoothstep(15, ROAD_FLAT_HALF, lateral) * smoothstep(23, ALPINE_LOOKOUT_RUNOUT + 2 * data.cell, forward)
+          * smoothstep(-data.cell, 0, forward)
+        height += (grade - height) * weight
       }
     }
     remember?.(i)
     data.heights[i] = height
-    data.roadDist[i] = Math.min(data.roadDist[i], flat)
+    const runout = brakesHere ? forwardRunoutDistance(x, z, last, fx, fz) : Infinity
+    data.roadDist[i] = Math.min(data.roadDist[i], flat, runout)
   })
+}
+
+function forwardRunoutDistance(x: number, z: number, end: Point, fx: number, fz: number) {
+  const t = Math.max(0, Math.min(ALPINE_LOOKOUT_RUNOUT, (x - end.x) * fx + (z - end.z) * fz))
+  return Math.hypot(x - end.x - t * fx, z - end.z - t * fz)
 }
 
 function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion): void {
@@ -409,7 +481,7 @@ function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAsce
     const lateral = Math.abs(dx * lookZ - dz * lookX)
     return forward > -10 && lateral < 12 + forward * .12
   }
-  const departures = [9, 21, 34, 47, 61].map(back => {
+  const departures = [18, 34, 49, 63, 79, 96, 114].map(back => {
     const station = region.length - back
     const found = region.stations.findIndex(s => s >= station)
     return Math.max(0, found)
@@ -421,17 +493,19 @@ function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAsce
       const x = point.x + Math.cos(angle) * (radius + data.cell)
       const z = point.z + Math.sin(angle) * (radius + data.cell)
       if (Math.max(Math.abs(x), Math.abs(z)) > data.size / 2 - 16 || protectsReveal({ x, z })
-          || wet(data, x, z) || protectedSite(data, x, z, data.cell) || roadDistance(data, x, z) < ROAD_FLAT_HALF + data.cell) return false
+          || wet(data, x, z) || protectedSite(data, x, z, data.cell) || roadDistance(data, x, z) < ROAD_FLAT_HALF) return false
     }
     return true
   }
 
+  type RidgePlan = { id: AlpineRidgeBranch['id']; road: Road; end: AlpineRidgeBranch['turnaround']; index: number; join: RoadJoin; score: number }
+  const choices: Record<AlpineRidgeBranch['id'], RidgePlan[]> = { shoulder: [], spine: [] }
   for (const id of ['shoulder', 'spine'] as const) {
     const side = id === 'shoulder' ? -1 : 1
     const turnRadius = id === 'shoulder' ? 16 : 13
-    let best: { road: Road; end: AlpineRidgeBranch['turnaround']; junctionStation: number; score: number } | undefined
-    for (const index of departures) for (const angle of [1.20, 1.62, 2.04, 2.42, 2.82, -1.42, -2.35]) for (const run of [66, 84, 108, 132]) {
+    for (const index of departures) for (const angle of [1.16, 1.62, 2.04, 2.54, 2.88, -1.46, -2.35]) for (const run of [54, 72, 96, 120]) {
       const junction = region.route[index]
+      const join = stockJoin(region.route, index)
       const heading = towardLake + side * angle
       const dx = Math.sin(heading), dz = Math.cos(heading)
       const bendAt = (u: number) => id === 'shoulder'
@@ -455,7 +529,7 @@ function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAsce
         const clearance = i > run - 18 ? turnRadius : ROAD_FLAT_HALF
         if (Math.abs(x) + clearance + 16 >= data.size / 2 || Math.abs(z) + clearance + 16 >= data.size / 2
             || (i > 9 && protectsReveal(point)) || faceLake(data, point) || wet(data, x, z) || protectedSite(data, x, z, clearance)
-            || (i >= 36 && roadDistance(data, x, z) < clearance + ROAD_FLAT_HALF + data.cell)) {
+            || (i > 3 && conflictsWithRoad(data, point, clearance + ROAD_FLAT_HALF, join))) {
           clear = false
           break
         }
@@ -469,21 +543,36 @@ function addRidges(data: TerrainData, sampler: HeightSampler, region: AlpineAsce
       }
       if (!clear || !turnFits(points[points.length - 1], turnRadius)) continue
       score = score / points.length + (region.length - region.stations[index]) * .025 + (angle < 0 ? 8 : 0)
-      if (!best || score < best.score) {
-        best = {
-          road: { kind: 'hill', surface: 'granite', closed: false, width: ROAD_WIDTH, points, fords: [] },
-          end: { ...points[points.length - 1], turnRadius }, junctionStation: region.stations[index], score,
-        }
+      choices[id].push({ id, road: { kind: 'hill', surface: 'granite', closed: false, width: ROAD_WIDTH, points, fords: [] },
+        end: { ...points[points.length - 1], turnRadius }, index, join, score })
+    }
+    choices[id].sort((a, b) => a.score - b.score)
+  }
+
+  function separated(a: RidgePlan, b: RidgePlan) {
+    if (a.index === b.index || distance(a.end, b.end) < a.end.turnRadius + b.end.turnRadius + data.cell) return false
+    for (const [first, other] of [[a, b], [b, a]]) {
+      if (roadSample(other.road.points, first.end.x, first.end.z).distance < first.end.turnRadius + ROAD_FLAT_HALF) return false
+      for (const point of first.road.points) {
+        if (roadSample(other.road.points, point.x, point.z).distance < ROAD_FLAT_HALF * 2) return false
       }
     }
-    if (!best) continue
-    cutCrest(data, best.road, best.end, null, id, protectsReveal)
+    return true
+  }
+  let pair: [RidgePlan, RidgePlan] | undefined
+  for (const shoulder of choices.shoulder.slice(0, 12)) for (const spine of choices.spine.slice(0, 12)) {
+    if (pair && shoulder.score + spine.score >= pair[0].score + pair[1].score) continue
+    if (separated(shoulder, spine)) pair = [shoulder, spine]
+  }
+  const selected = pair ?? [choices.shoulder[0] ?? choices.spine[0]].filter(Boolean)
+  for (const best of selected) {
+    cutCrest(data, best.road, best.end, null, best.id, protectsReveal, undefined, best.join)
     data.roads.push(best.road)
     const points = best.road.points.map(p => ({ ...p, y: sampler.heightAt(p.x, p.z) }))
     let length = 0
     for (let i = 1; i < points.length; i++) length += distance(points[i], points[i - 1])
     region.branches.push({
-      id, junctionStation: best.junctionStation, points, length,
+      id: best.id, junctionStation: region.stations[best.index], points, length,
       turnaround: { ...best.end, y: sampler.heightAt(best.end.x, best.end.z) },
     })
   }
@@ -555,7 +644,7 @@ export const alpineAscentPass: TerrainPass = {
     const approach = alpineValleyApproach(data)
     if (approach.length < 2) return
     const sampler = new HeightSampler(data)
-    const lakes = planLakes(data, sampler, approach)
+    const lakes = planLakes(data, sampler, approach).slice(0, 1)
     const reveal = planReveal(data, sampler, approach, lakes)
     const lake = reveal?.lake ?? lakes[0] ?? null
     const fallback = reveal ? undefined : planCrest(data, sampler, approach, lake)
@@ -564,7 +653,7 @@ export const alpineAscentPass: TerrainPass = {
     const { road, crest } = plan
     const lookout = reveal?.lookout ?? lookoutPoint(crest, lake ?? valleyStart)
     if (lake) cutLake(data, lake)
-    cutCrest(data, road, crest, lookout)
+    cutCrest(data, road, crest, lookout, 'crest', undefined, undefined, reveal?.join)
     if (reveal || fallback?.addedRoad) data.roads.push(road)
     const arrivalHeight = sampler.heightAt(valleyStart.x, valleyStart.z)
     editDisc(data, valleyStart, 22, (_x, _z, i, r) => {
@@ -577,7 +666,8 @@ export const alpineAscentPass: TerrainPass = {
     const stations = [0]
     for (let i = 1; i < route.length; i++) stations.push(stations[i - 1] + distance(route[i - 1], route[i]))
     lookout.y = sampler.heightAt(lookout.x, lookout.z)
-    data.alpineAscent = { crest, lookout, lake, road, route, stations, length: stations[stations.length - 1], branches: [] }
+    const lookoutStation = stations[nearest(route, road.points[0])]
+    data.alpineAscent = { crest, lookout, lake, road, route, stations, length: stations[stations.length - 1], branches: [], lookoutStation }
     addRidges(data, sampler, data.alpineAscent)
   },
 }
