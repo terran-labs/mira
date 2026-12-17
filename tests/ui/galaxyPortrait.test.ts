@@ -2,11 +2,33 @@ import { WordmarkRig, placeWordmark, wordmarkGlobeWipe, poseView, raisePlacement
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { WORDMARK_STUDY_REST } from '../../src/ui/brand/wordmarkStudy'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyWordmarkCenter, orbitalPaths, orbitLayout, overviewProjection, portraitBannerFitTop, restingSceneFit, sceneBottomKeyOf, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyDrawnPositions, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyOrbitTransform, lobbyWordmarkCenter, orbitalPaths, orbitLayout, overviewProjection, portraitBannerFitTop, restingSceneFit, sceneBottomKeyOf, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
+  // #747, phone QA 17 December 2026: settled close views of alpine, archipelago and the Moon had their planets
+  // millions of pixels to the side. The portrait width squeeze was applied with the Sun behind the camera.
+  it('applies no width squeeze when the Sun is not ahead, so a world in its close view stays where it is', () => {
+    type Place = Parameters<typeof lobbyOrbitTransform>[0][number]
+    const places = [
+      { position: [5, 0, 0], radius: 1 }, { position: [-6, 0, 3], radius: 0.8 }, { position: [30, 0, 0], radius: 1 },
+    ] as unknown as Place[]
+    // A close view of the world at x = 30, from whichever side has the Sun behind the camera.
+    const close = [0, Math.PI / 2, Math.PI, Math.PI * 1.5].map(yaw => poseView({ yaw, pitch: 0, reach: 2.5, target: [30, 0, 0] }, 0.62))
+      .find(view => -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]) < 0)!
+    expect(close).toBeDefined()
+    const transform = lobbyOrbitTransform(places, close, 390, 844, [0.5, 0.5, 1], 390)
+    expect(transform.horizontal).toBe(1)
+    const drawn = lobbyDrawnPositions(places, close, transform, 1, true)
+    for (const [i, p] of drawn.entries()) expect(p).toEqual(places[i].position)
+    // Over the system (the lobby and a world's card) the squeeze still acts, and stays finite.
+    const overview = poseView({ yaw: 0.7, pitch: 0.2, reach: 16.263, target: [0, 0, 0] }, 0.62)
+    const squeezed = lobbyOrbitTransform(places, overview, 390, 844, [0.5, 0.5, 1], 390)
+    expect(squeezed.horizontal).toBeGreaterThan(0); expect(squeezed.horizontal).toBeLessThanOrEqual(1)
+    for (const p of lobbyDrawnPositions(places, overview, squeezed, 1, true)) for (const v of p) expect(Math.abs(v)).toBeLessThan(100)
+  })
+
   it('vertically centers the sun on portrait and landscape screens', () => {
     expect(lobbyFrameY(390, 844)).toBe(0.5)
     expect(lobbyFrameY(744, 1133)).toBe(0.5)
