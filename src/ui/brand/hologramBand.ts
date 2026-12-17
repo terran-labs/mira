@@ -1,0 +1,139 @@
+/**
+ * The card hologram's pure band math (#747): the original hologram's sampler, the card frontier and
+ * frame clock, and one row of a band's pixels. No DOM and no worker here, so the band worker
+ * (hologramBand.worker.ts) imports only this, never the module that starts it (hologramReveal.ts,
+ * which re-exports all of it).
+ */
+const CYAN = [0.76, 0.96, 1] as const
+const clamp = (value: number) => Math.max(0, Math.min(1, value))
+function smooth(from: number, to: number, x: number): number {
+  const t = clamp((x - from) / (to - from))
+  return t * t * (3 - 2 * t)
+}
+const line = (x: number) => Math.exp(-x * x)
+/*
+ * The original, time-driven hologram (bbc8e56, Galaxy.ts): two octaves of the lobby shader's
+ * value noise drifting in time, a rolling scan, a wide ragged frontier and sparks from the faster
+ * octave. The logo draws it live in its shader; the banner plays the same motion from a small atlas
+ * of frames generated here at idle, never shipped and never rastered while it animates (#747).
+ */
+export const ORIGINAL_HOLOGRAM = {
+  grain: [[11, 15, 0.55, 0], [30, 44, 1.35, 4.3]] as const, grainMix: 0.62,
+  scan: { lines: 140, speed: 11 }, push: 0.44, zone: 0.28, floor: -0.15, seam: 0.06, spark: { offset: 0.06, width: 0.11 },
+  front: { from: 1.30, to: -0.30 }, fade: 0.06,
+} as const
+
+const fract = (value: number) => value - Math.floor(value)
+/** hash(vec3) and noise(vec3) from the lobby shader, corner for corner. */
+function cornerHash(x: number, y: number, z: number): number {
+  const px = fract(x * 0.3183099 + 0.1) * 17, py = fract(y * 0.3183099 + 0.1) * 17, pz = fract(z * 0.3183099 + 0.1) * 17
+  return fract(px * py * pz * (px + py + pz))
+}
+export function valueNoise(x: number, y: number, z: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z)
+  let fx = x - ix, fy = y - iy, fz = z - iz
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz)
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+  const z0 = (cx: number, cy: number) => lerp(cornerHash(cx, cy, iz), cornerHash(cx, cy, iz + 1), fz)
+  return lerp(lerp(z0(ix, iy), z0(ix + 1, iy), fx), lerp(z0(ix, iy + 1), z0(ix + 1, iy + 1), fx), fy)
+}
+
+/**
+ * The original arrival wipe at one point of the logo, in its own units (height 1): `x` and `v` the
+ * point (v up), `seconds` the hologram clock, `wipe` 0 hidden to 1 shown, its frontier from 1.30 to -0.30.
+ */
+export function originalWipeSample(x: number, v: number, seconds: number, wipe: number): ReturnType<typeof originalBandSample> {
+  const o = ORIGINAL_HOLOGRAM.front
+  return originalBandSample(x, v, Math.max(0, Math.min(1, v)) - (o.from + (o.to - o.from) * clamp(wipe)), seconds, wipe)
+}
+
+/** smootherstep: the logo's arrival ease (opening.ts `smoother`, returningMark over 0.8 s). */
+export const smootherstep = (t: number) => { const c = clamp(t); return c * c * c * (c * (c * 6 - 15) + 10) }
+/** The logo's arrival wipe lasts RETURN_FADE_SECONDS (opening.ts); the card plays the same clock. */
+export const BANNER_HOLOGRAM_MS = 800
+
+/**
+ * The card's moving hologram (#747), matched to the logo rather than to the card: one band of the
+ * original wipe, a logo height tall and two logo heights wide, centred on the frontier. Grain, scan,
+ * seam and sparks keep the logo's size on screen because the band is drawn at the logo's height in
+ * CSS pixels (`unit`); it tiles across the card, the noise wrapping at the tile so the seams never show.
+ * 36 frames over the 0.8 s reveal (45 a second), each with its own clock, ease and frontier. Three logo
+ * heights per tile keeps its repeat from reading as a pattern; two did (a regular bright zig-zag).
+ * Above the band the card is shown, below it hidden (biome-banner.css composites the three).
+ */
+export const BANNER_BAND = { frames: 36, pixelsPerUnit: 96, tileUnits: 3, clockStart: 7.3 } as const
+/** What one band is made from: the card's shape (logo heights tall) and the band's frames and size. */
+export interface BandSpec { key: number; frames: number; pixelsPerUnit: number; tileUnits: number; clockStart: number }
+/**
+ * Row `row` of frame `k` of a band, written into straight RGBA matte and light pixels at `offset` (the
+ * row's first byte). Pure: the same numbers on the main thread and in the worker (hologramBand.worker.ts).
+ */
+export function fillBandRow(spec: BandSpec, k: number, row: number, matte: Uint8ClampedArray, light: Uint8ClampedArray, offset: number): void {
+  const { key, frames, pixelsPerUnit: p, tileUnits, clockStart } = spec, width = p * tileUnits
+  const { tau, wipe } = bannerBandFrame(k, frames), seconds = clockStart + tau * BANNER_HOLOGRAM_MS / 1000
+  // Pane coordinates in logo heights, v up from the card's top; the frontier at this frame's place
+  // on a card `key` logo heights tall.
+  const front = bannerBandFront(wipe, key, 1)
+  const ahead = 0.5 - (row + 0.5) / p, v = -(front - ahead)
+  for (let x = 0; x < width; x++) {
+    const { mask, light: lit } = originalBandSample((x + 0.5) / p, v, ahead, seconds, wipe, tileUnits)
+    const i = offset + x * 4
+    matte[i + 3] = mask * 255
+    light[i] = lit[0] * 255; light[i + 1] = lit[1] * 255; light[i + 2] = lit[2] * 255; light[i + 3] = lit[3] * 255
+  }
+}
+/** Where the frontier sits on a card `height` px tall with the logo `unit` px tall, `wipe` 0 to 1, px from its top. */
+export function bannerBandFront(wipe: number, height: number, unit: number): number {
+  const { from, to } = ORIGINAL_HOLOGRAM.front
+  // The logo's front runs from 0.30 above its top to 0.30 below its bottom; the card's does the same.
+  return -(from - 1) * unit + clamp(wipe) * (height + (from - 1 - to) * unit)
+}
+/** Frame k of the reveal: its share of the 0.8 s clock, eased progress and the frontier at its centre. */
+export function bannerBandFrame(k: number, frames: number = BANNER_BAND.frames): { tau: number; wipe: number } {
+  const tau = (k + 0.5) / frames
+  return { tau, wipe: smootherstep(tau) }
+}
+
+/** The shader's value noise with its lattice wrapped every `period` cells in x, so a tile repeats seamlessly. */
+function tiledNoise(x: number, y: number, z: number, period: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z)
+  let fx = x - ix, fy = y - iy, fz = z - iz
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz)
+  const x0 = ((ix % period) + period) % period, x1 = (x0 + 1) % period
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+  const z0 = (cx: number, cy: number) => lerp(cornerHash(cx, cy, iz), cornerHash(cx, cy, iz + 1), fz)
+  return lerp(lerp(z0(x0, iy), z0(x1, iy), fx), lerp(z0(x0, iy + 1), z0(x1, iy + 1), fx), fy)
+}
+
+/**
+ * One point of the logo's arrival wipe, Galaxy.ts line for line: `x` and `v` the point in logo
+ * heights (v up), `ahead` its height above the frontier, `seconds` the hologram clock, `wipe` 0 to 1.
+ * Returns the mask and the light the shader puts on the letters there, as one straight-alpha colour
+ * that a normal blend lays over the card: the zone's cyan tint (a mix) plus seam and sparks (added).
+ */
+export function originalBandSample(x: number, v: number, ahead: number, seconds: number, wipe: number, period = 0):
+  { mask: number; light: [number, number, number, number] } {
+  const o = ORIGINAL_HOLOGRAM
+  const noise3 = period ? (a: number, b: number, c: number, cells: number) => tiledNoise(a, b, c, cells) : (a: number, b: number, c: number) => valueNoise(a, b, c)
+  const n1 = noise3(x * o.grain[0][0], v * o.grain[0][1], seconds * o.grain[0][2] + o.grain[0][3], period * o.grain[0][0])
+  const n2 = noise3(x * o.grain[1][0], v * o.grain[1][1], seconds * o.grain[1][2] + o.grain[1][3], period * o.grain[1][0])
+  const grain = n1 * o.grainMix + n2 * (1 - o.grainMix)
+  const scan = 0.5 + 0.5 * Math.sin(v * o.scan.lines - seconds * o.scan.speed)
+  const noise = grain + (grain * (0.66 + 0.34 * scan) - grain) * 0.55
+  const active = Math.sin(clamp(wipe) * Math.PI)
+  const distance = ahead + (noise - 0.5) * o.push * active
+  const fade = smooth(0, o.fade, wipe)
+  const zone = (1 - smooth(0, o.zone, Math.abs(distance))) * active
+  const mask = clamp(smooth(o.floor, o.floor + o.zone, distance) * (1 + (0.58 + 0.42 * scan - 1) * zone) * fade)
+  const seam = line(distance / o.seam) * active * fade
+  const sparks = smooth(0.64, 0.90, n2) * line((distance + o.spark.offset) / o.spark.width) * active * fade
+  if (active <= 0.001) return { mask, light: [0, 0, 0, 0] }
+  // mark = mix(mark, holoCyan * (0.85 + 0.45 * scan), tint); mark += SPARK_CYAN * (seam * 2.1 + sparks * 2.8)
+  const tint = Math.min(0.85, Math.max(0, zone * 0.55 + seam * 0.5)), bright = 0.85 + 0.45 * scan, add = seam * 2.1 + sparks * 2.8
+  const lit = HOLO_CYAN.map((c, i) => Math.min(1, c * bright) * tint + CYAN[i] * add)
+  // Straight alpha over the card: exact while the light stays under the tint's alpha, else the alpha
+  // rises just enough to carry it (the card darkens by its own, already dark, colour times the rise).
+  const alpha = Math.min(1, Math.max(tint, ...lit))
+  return { mask, light: alpha > 0 ? [Math.min(1, lit[0] / alpha), Math.min(1, lit[1] / alpha), Math.min(1, lit[2] / alpha), alpha] : [0, 0, 0, 0] }
+}
+const HOLO_CYAN = [0.56 + (1 - 0.56) * 0.28, 0.90 + (0.94 - 0.90) * 0.28, 1 + (0.80 - 1) * 0.28] as const

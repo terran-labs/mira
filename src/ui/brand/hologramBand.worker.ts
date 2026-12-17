@@ -5,7 +5,7 @@
  * page terminates it when done or superseded. Any failure answers with an error, and the page makes
  * the band in idle slices instead.
  */
-import { fillBandRow, type BandSpec } from './hologramReveal'
+import { fillBandRow, type BandSpec } from './hologramBand'
 
 self.onmessage = async (event: MessageEvent<BandSpec>) => {
   try {
