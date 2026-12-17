@@ -2,7 +2,7 @@ import { WordmarkRig, placeWordmark, wordmarkGlobeWipe, poseView, raisePlacement
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { WORDMARK_STUDY_REST } from '../../src/ui/brand/wordmarkStudy'
 import { describe, expect, it } from 'vitest'
-import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyWordmarkCenter, orbitLayout, orbitalPaths, overviewProjection, portraitBannerFitTop, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyWordmarkCenter, orbitalPaths, orbitLayout, overviewProjection, portraitBannerFitTop, restingSceneFit, sceneBottomKeyOf, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
@@ -453,6 +453,23 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     // Then held in the world: the formation's turn and a small tilt do not solve it again.
     for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; creep(); step() }
     expect(galaxy['overviewMarkRise']).toBe(solved)
+  })
+
+  // #747: at rest the open card's scene edge is measured at the frame's goal fit, so the live framing
+  // easing toward that goal does not step the card; a real change of the goal still moves it.
+  it('keeps the card on its settled scene edge while the framing catches up, and follows a new goal', () => {
+    const key = (fit: { framing: readonly number[]; compression: number }) => sceneBottomKeyOf(390, 844, fit.framing as [number, number, number], fit.compression)
+    const goal = { framing: [0.5, 0.78, 1] as [number, number, number], compression: 0.8 }
+    const easing = [{ framing: [0.5, 0.77, 1] as [number, number, number], compression: 0.79 }, { framing: [0.5, 0.776, 1] as [number, number, number], compression: 0.797 }]
+    // The automatic portrait card: one key for every step of the ease, the goal's own.
+    const keys = easing.map(live => key(restingSceneFit(true, goal, live)))
+    expect(new Set(keys).size).toBe(1)
+    expect(keys[0]).toBe(key(goal))
+    // The goal itself moving (the card grew, the screen changed) is reported.
+    const moved = { framing: [0.5, 0.79, 1] as [number, number, number], compression: 0.8 }
+    expect(key(restingSceneFit(true, moved, easing[1]))).not.toBe(keys[0])
+    // Anything else (a manual view, other layouts) keeps measuring the framing drawn.
+    expect(key(restingSceneFit(false, goal, easing[0]))).not.toBe(key(restingSceneFit(false, goal, easing[1])))
   })
 
   it('restores the subtle original orbital trace opacity', () => {

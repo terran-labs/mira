@@ -182,6 +182,20 @@ export function lobbyWordmarkCenter(usableTop: number, sunY: number): number {
 }
 
 /** Leave room for a label below the last globe before reusing an open card's fit. */
+/**
+ * The framing and compression the open card's scene edge is measured and compared at, once the view
+ * rests (#747). For a measured automatic portrait card, the frame's goal fit (where it settles), as the
+ * first report uses: the live framing still easing toward it would report a passing value each 0.001
+ * and step the card. Otherwise the live framing, as before.
+ */
+export function restingSceneFit(goalFit: boolean, goal: { framing: Readonly<Vec>; compression: number },
+  live: { framing: Readonly<Vec>; compression: number }): { framing: Readonly<Vec>; compression: number } {
+  return goalFit ? goal : live
+}
+/** The key a scene edge was reported for: the screen and the fit, to 0.001. */
+export function sceneBottomKeyOf(width: number, height: number, framing: Readonly<Vec>, compression: number): string {
+  return [width, height, ...framing, compression].map(v => v.toFixed(3)).join()
+}
 export function portraitBannerFitTop(drawnTop: number, sceneBottom: number, bannerTop: number): number {
   return sceneBottom + 16 <= bannerTop ? drawnTop : bannerTop
 }
@@ -4320,11 +4334,13 @@ export class Galaxy {
     if (this.selectedBiome !== undefined) {
       // A drag re-fits the portrait frame as it goes: the card holds still until the view rests
       // again on the selected world's framing, or the screen itself changes size.
-      const key = [width, height, ...this.framing, this.orbitCompression].map(v => v.toFixed(3)).join()
+      const sceneFit = restingSceneFit(fitPortraitCard && appliedTop !== undefined && !this.selectionManual,
+        { framing: frameGoal, compression: compressionGoal }, { framing: this.framing, compression: this.orbitCompression })
+      const key = sceneBottomKeyOf(width, height, sceneFit.framing, sceneFit.compression)
       const rest = this.selectionPose ?? this.overviewHome
       const resting = !this.drag && this.pointers.size === 0 && !this.returnTo && !this.pendingEase && (!rest || Math.abs(this.pitch - rest.pitch) < 0.01)
       const resized = !this.sceneBottomKey.startsWith(`${width.toFixed(3)},${height.toFixed(3)},`)
-      if (key !== this.sceneBottomKey && (resting || resized)) this.reportSceneBottom(this.selectionPose ?? this.freshPose())
+      if (key !== this.sceneBottomKey && (resting || resized)) this.reportSceneBottom(this.selectionPose ?? this.freshPose(), sceneFit.framing, sceneFit.compression)
     } else if (this.selectedBiome === undefined && this.sceneBottom !== undefined) { this.sceneBottom = undefined; this.options.onSceneBottom?.(undefined) }
     if (twinsVisible && this.twinRenderer) {
       this.twinsVisible = true
@@ -5265,7 +5281,7 @@ export class Galaxy {
       if (disc.visible) lowest = Math.max(lowest, sun.y + (disc.y - sun.y) * compression + disc.radius + SCENE_LABEL_ROOM)
     }
     this.sceneBottom = lowest
-    this.sceneBottomKey = [width, height, ...framing, compression].map(v => v.toFixed(3)).join()
+    this.sceneBottomKey = sceneBottomKeyOf(width, height, framing, compression)
     this.options.onSceneBottom?.(this.sceneBottom)
   }
   get pinnedWorld(): string | undefined { return this.pinned }
