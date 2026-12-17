@@ -254,6 +254,10 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   background:#f1dfbd;color:#241f19;border-color:#f1dfbd;font-weight:600
 }
 .sb-stage { background:#201e1d }
+.sb-stage .scene-title {
+  max-width:min(300px,calc(100% - 26px));padding:9px 12px;border-radius:12px;
+  background:rgb(24 22 19 / .78);text-shadow:none
+}
 .sb-stage #sb-site-status { max-width:28ch;font-size:.86rem }
 .sb-view-bar button:disabled { opacity:.48;cursor:default }
 .sb-stage .flight-help { top:15px;right:15px;bottom:auto;max-width:46% }
@@ -340,9 +344,9 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   #splash-panel .bench fieldset,#space-bases-panel .bench fieldset { grid-template-columns:1fr }
   .sb-stage .flight-help { display:none }
   .sb-stage .splash-desc { display:none }
-  .sb-view-bar { flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:4px;padding:5px 7px;left:10px;right:10px;bottom:10px }
-  .sb-view-bar button { padding:5px 8px;font-size:.72rem;white-space:nowrap;flex:none }
-  .sb-touch-controls { left:10px;right:10px;bottom:56px }
+  .sb-view-bar { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px 7px;left:10px;right:10px;bottom:10px }
+  .sb-view-bar button { padding:5px 4px;font-size:.72rem;line-height:1.15;min-width:0;min-height:44px }
+  .sb-touch-controls { left:10px;right:10px;bottom:70px }
   .sb-touch-btn { min-width:40px;min-height:44px;padding:5px 8px;font-size:.74rem }
   #showroom iframe { height:calc(100svh - 112px) }
 }
