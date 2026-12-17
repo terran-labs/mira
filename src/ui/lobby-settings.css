@@ -202,7 +202,6 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 .lobby-gear-dock.is-open .lobby-quick-controls,
 .mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls,
 .mira-shell:has(.planet-card.is-pinned.is-shown) .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }
-.mira-shell.exploration-ui .lobby-gear-dock.is-beside-sheet .lobby-quick-controls { display: none; }
 
 /* Phones: one full-width card with its own close control, as the in-game panels are; the buttons
    step aside while it is open. It takes the height its rows need, up to the whole screen, and
@@ -212,7 +211,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); width: auto;
     top: auto; bottom: var(--card-foot); height: auto; max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - var(--card-foot));
   }
-  .lobby-gear-dock.is-open:not(.is-beside-sheet) { visibility: hidden; }
+  .lobby-gear-dock.is-open { visibility: hidden; }
   /* The panel covers the lobby here, so the lobby behind it dims: a full-screen backdrop with
      no edge, not a sheet round the cards. Taps pass through it to the close-on-outside rule. */
   .mira-shell.exploration-ui:not(.is-playing) .lobby-settings-host::before { content: ''; position: fixed; inset: 0; z-index: 59; background: rgb(2 8 14 / .78); pointer-events: none; }
@@ -235,15 +234,15 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 
 @media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
   (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
-  .lobby-gear-dock:not(.is-beside-sheet) {
+  .lobby-gear-dock {
     right: max(10px, env(safe-area-inset-right));
     bottom: var(--lobby-phone-footer-bottom);
     width: var(--lobby-phone-menu-width);
     grid-template-columns: minmax(0, 1fr);
   }
   /* On phones the two touch targets together are wider than Menu. */
-  .lobby-gear-dock:not(.is-beside-sheet) > .lobby-quick-controls { width: max-content; justify-self: end; }
-  .mira-shell.exploration-ui .lobby-gear-dock:not(.is-beside-sheet) .lobby-menu-button {
+  .lobby-gear-dock > .lobby-quick-controls { width: max-content; justify-self: end; }
+  .mira-shell.exploration-ui .lobby-gear-dock .lobby-menu-button {
     display: flex;
     justify-content: center;
     padding: 0;
@@ -294,34 +293,16 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     letter-spacing: .04em;
   }
   .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon { display: none; }
-  dialog.lobby-sheet .lobby-gear-dock.is-beside-sheet .lobby-menu-button { display: none; }
 }
 /* Back from an open sheet, the stack fades in where it stands; it never slides there. */
-.lobby-gear-dock:not(.is-beside-sheet) { animation: lobby-dock-in .25s ease-out both; }
+.lobby-gear-dock { animation: lobby-dock-in .25s ease-out both; }
 .mira-shell.galaxy-open .galaxy-ui > :is(.lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer) {
   animation: lobby-dock-in .25s ease-out backwards;
 }
 @keyframes lobby-dock-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .lobby-gear-dock:not(.is-beside-sheet),
+  .lobby-gear-dock,
   .mira-shell.galaxy-open .galaxy-ui > :is(.lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer) { animation: none; }
-}
-
-/* Beside an open sheet (Shell moves the dock into the sheet's dialog): the open one shows as
-   pressed (.is-current, glass.css), the others switch to theirs. A phone held upright has no room
-   beside it: a row of three under it. */
-dialog.lobby-sheet .lobby-gear-dock { z-index: 2; }
-/* Welcome, Updates and Keep Mira on a small screen (the sheets' own phone layout): the buttons step
-   out and the X is the way back (the owner, 26 and 28 November 2026). Hidden, they take no tap and no
-   focus, and the sheet takes their room (LobbySheet.frame). */
-@media (max-width: 640px), (max-height: 500px) {
-  dialog:is(.lobby-sheet-about, .lobby-sheet-updates, .lobby-sheet-keep) .lobby-gear-dock.is-beside-sheet { visibility: hidden; opacity: 0; pointer-events: none; }
-}
-@media (max-width: 600px) and (orientation: portrait) {
-  /* Centred under the sheet, each as wide as a third of the row would be (the owner, 25 November
-     2026: "centered rather than biased to the left"; there were three, Updates has since gone). */
-  dialog.lobby-sheet .lobby-gear-dock.is-beside-sheet { left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: auto; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: calc((100% - 12px) / 3); justify-content: center; gap: 6px; }
-  .mira-shell.exploration-ui dialog.lobby-sheet .lobby-gear-dock.is-beside-sheet .lobby-control { justify-content: center; gap: 6px; padding: 0 8px; letter-spacing: .12em; font-size: 10.5px; }
 }
 
 /* The Liquid style's tuning in the Glass card: one fold under Style and Tint, closed at first, there

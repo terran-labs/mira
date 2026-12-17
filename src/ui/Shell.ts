@@ -1424,8 +1424,7 @@ export class Shell implements System {
     // over the sheet and is already in place when the sheet closes (Galaxy.frameName).
     if (this.galaxy) { this.galaxy.backdrop = SHEET_BACKDROP; this.galaxy.markLift = 1; this.galaxy.worlds = 0; this.galaxy.frameName() }
     // The lobby's buttons stay in their corner, hidden and behind the modal sheet until it closes
-    // (the owner, 17 December 2026: "When one of these views is open, everything else should hide
-    // until it is closed"; lobby-sheet.css). The open one is still marked for when they return.
+    // (the owner, 17 December 2026, #758; lobby-sheet.css). The open one is still marked for when they return.
     const about = this.lobbySettings.about, isAbout = sheet === this.aboutSheet
     about.classList.toggle('is-current', isAbout); if (isAbout) about.setAttribute('aria-current', 'true'); else about.removeAttribute('aria-current')
     const keep = this.lobbySettings.keep, isKeep = sheet === this.keepSheet

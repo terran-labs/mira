@@ -12,7 +12,9 @@
 .mira-shell.exploration-ui dialog.lobby-sheet::backdrop { background: none; }
 .lobby-sheet {
   --sheet-shade: .45;
-  --sheet-close-inset: max(16px, env(safe-area-inset-right));
+  /* From the X button's right edge to its drawn stroke's (card-chrome.css, cardClose.ts): the 28 px
+     icon centred in the button, its path ending 5/24 in, the round cap reaching 1/24 back out. */
+  --sheet-close-ink: calc((var(--card-close-size) - 28px) / 2 + 28px * 4 / 24);
   --sheet-control-gap: 8px;
 }
 .lobby-sheet-panel { position: absolute; isolation: isolate; box-sizing: border-box; display: flex; flex-direction: column; overflow: visible; }
@@ -91,14 +93,15 @@
   .mira-shell.exploration-ui .lobby-sheet .about-columns { grid-template-columns: 1fr; gap: 16px; }
 }
 
-/* Welcome and Keep Mira (#758, the owner, 17 December 2026: "the close button needs to be
-   immediately above the top right of the scrollable region"). The panel's top is the scroll
-   region's top, set by LobbySheet (balance) so the wordmark has the same space under its ink as
-   above it, and the region's top fade starts there. The X stands on that edge, its right edge on
-   the column's, as Updates' X stands at its column's right. */
+/* Welcome and Keep Mira (the owner, 17 December 2026, #758): the X stands immediately above the
+   upper right of the scroll region, the right end of its stroke on the right edge of the content
+   scrolling below (the body's content box: Welcome's cards, Keep Mira's rows). The panel's top is
+   the scroll region's top, set by LobbySheet (balance) so the wordmark has the same space under its
+   ink as above it, and the region's top fade starts there. The whole button stays in the panel's
+   gutter, so all of it can be pressed. */
 .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close {
   top: calc(-1 * var(--card-close-size));
-  right: 8px;
+  right: calc(8px - var(--sheet-close-ink));
 }
 .mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body {
   --scroll-fade-start: 16px;
@@ -107,7 +110,7 @@
   scroll-padding-top: var(--scroll-fade-start);
 }
 @media (max-width: 600px), (max-height: 500px) {
-  .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close { right: max(4px, calc(env(safe-area-inset-right) - 8px)); }
+  .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close { right: calc(max(12px, calc(env(safe-area-inset-right) - 8px)) - var(--sheet-close-ink)); }
   .mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body {
     padding-inline: max(12px, calc(env(safe-area-inset-left) - 8px)) max(12px, calc(env(safe-area-inset-right) - 8px));
   }

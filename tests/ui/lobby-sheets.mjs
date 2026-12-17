@@ -32,23 +32,17 @@ try {
   await waitForState(page, 'the worlds faded out', () => window.mira.shell.galaxy.worldsShown === 0, undefined, 30)
   assert.match((await active()).dialog ?? '', /lobby-sheet-about/, 'focus inside the Welcome sheet')
   const reach = async (word) => { for (let i = 0; i < 80; i++) { await page.keyboard.press('Tab'); if ((await active()).button === word) return true } return false }
-  // Settings from beside the sheet: the sheet goes and the right-hand card takes over, with focus.
-  // On a small screen the buttons step out while Welcome is open (the owner, 26 November 2026):
-  // Tab never reaches them there, and the way on is the X (Escape), then Settings from its corner.
-  if (width <= 640 || height <= 500) {
-    assert.equal(await reach('Settings'), false, 'on a small screen Tab never reaches the hidden buttons beside Welcome')
-    await page.keyboard.press('Escape')
-    await waitForState(page, 'Welcome closed', () => !document.querySelector('dialog.lobby-sheet[open]'), undefined, 30)
-    await openMenu()
-    await page.locator('.lobby-gear-dock .lobby-gear').focus()
-  } else {
-    assert.ok(await reach('Keep Mira'), 'Tab reaches the Keep Mira button beside the sheet')
-    await page.keyboard.press('Enter')
-    await waitForState(page, 'Keep Mira morphed in place of Welcome', () => !!document.querySelector('dialog.lobby-sheet-keep[open]') && !document.querySelector('dialog.lobby-sheet-about[open]') && window.mira.shell.galaxy.liftShown === 1, undefined, 30)
-    assert.ok(await reach('Settings'), 'Tab reaches the Settings button beside Keep Mira')
-  }
+  // While a sheet is open the lobby's buttons hide at every size (#758): Tab never reaches them,
+  // the way on is the X (Escape), and Settings opens from its corner, with focus back there.
+  assert.equal(await reach('Settings'), false, 'Tab never reaches the hidden buttons while Welcome is open')
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.lobby-gear-dock')).visibility), 'hidden', 'the buttons are hidden while Welcome is open')
+  await page.keyboard.press('Escape')
+  await waitForState(page, 'Welcome closed', () => !document.querySelector('dialog.lobby-sheet[open]'), undefined, 30)
+  assert.equal((await active()).button, width <= 640 ? 'Menu' : 'Welcome', 'focus back on the Welcome entry point')
+  await openMenu()
+  await page.locator('.lobby-gear-dock .lobby-gear').focus()
   await page.keyboard.press('Enter')
-  await waitForState(page, 'the settings card in place of Welcome, the name back down', () => !!document.querySelector('#lobby-settings') && !document.querySelector('dialog.lobby-sheet[open]') && window.mira.shell.galaxy.liftShown === 0, undefined, 30)
+  await waitForState(page, 'the settings card open, the name back down', () => !!document.querySelector('#lobby-settings') && !document.querySelector('dialog.lobby-sheet[open]') && window.mira.shell.galaxy.liftShown === 0, undefined, 30)
   assert.ok(await page.evaluate(() => document.activeElement?.closest('#lobby-settings') !== null), 'focus inside the settings card')
   // A key reaches a control inside the card: Enter toggles mute.
   const sound = page.locator('#lobby-settings .wi-card[data-section=sound]')

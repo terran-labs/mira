@@ -6,7 +6,7 @@
  * and grows smaller (Galaxy.worlds, backdrop, markLift, set by Shell), and the contents appear
  * under the name on the darkened sky, their scroll edges fading out rather than ending at an edge.
  * Switching between the three swaps the contents in place (open with `morph`, after the open
- * sheet's handOff); the buttons stay beside it. Escape, a tap outside and the one X close it;
+ * sheet's handOff). While one is open the lobby's buttons hide (lobby-sheet.css). Escape, a tap outside and the one X close it;
  * focus stays inside while it is open and returns to whatever opened it.
  */
 import { cycleFocus } from './LobbySettings'
@@ -131,7 +131,6 @@ export class LobbySheet {
   get isOpen(): boolean { return this.shown }
 
   private focusable(): HTMLElement[] {
-    // The panel, and the lobby's three buttons when they stand beside it (they switch sheets).
     return [...this.element.querySelectorAll<HTMLElement>('a[href], button, input, select, summary, [tabindex]:not([tabindex="-1"])')]
       .filter(el => !(el as HTMLButtonElement).disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
   }
@@ -157,25 +156,8 @@ export class LobbySheet {
     let top = Math.min(Math.max(0, bottom - 120), logoBottom >= 0 ? logoBottom + gap : fallback)
     // The balanced sheets' X stands above the region (lobby-sheet.css): keep it on the screen.
     if (this.options.balance) top = Math.max(top, Math.min(Math.max(0, bottom - 120), 48))
-    const frame = { left: (w - width) / 2, top, width, height: bottom - top }
-    // The lobby's buttons stand beside an open sheet (Shell moves them into it): keep clear of
-    // them, above a row of them on a phone held upright, left of their column otherwise.
-    const dockEl = this.element.querySelector<HTMLElement>('.lobby-gear-dock'), dock = dockEl?.getBoundingClientRect()
-    if (dockEl && dock && dock.width && dock.left < frame.left + frame.width && dock.top < frame.top + frame.height) {
-      const dockStyle = getComputedStyle(dockEl)
-      if (dockStyle.visibility !== 'hidden') {
-        // A row (an upright phone lays the buttons side by side) by its layout, not its shape: two
-        // stacked buttons are wider than they are tall.
-        if (dockStyle.gridAutoFlow.startsWith('column')) frame.height = Math.max(120, dock.top - 8 - frame.top)
-        // A column of them at the right (a phone on its side): narrower from both sides, so the sheet
-        // stays centred under the name, which is centred on the screen.
-        else {
-          const right = dock.left - 12, half = Math.max(120, right - w / 2)
-          frame.left = Math.max(phone ? 8 : 24, w / 2 - half); frame.width = Math.max(240, right - frame.left)
-        }
-      }
-    }
-    return frame
+    // The lobby's buttons hide while a sheet is open (lobby-sheet.css), so the column has the width.
+    return { left: (w - width) / 2, top, width, height: bottom - top }
   }
 
   private layout(): void {
@@ -220,7 +202,6 @@ export class LobbySheet {
     if (!this.filled) { this.filled = true; this.options.fill(this.body, this.panel) }
     this.options.opened?.(this.body)
     if (!morph) this.options.cue?.()
-    // Shown first, so the buttons beside it have a place to keep clear of.
     if (!this.element.open) this.element.showModal()
     this.lastLeft = NaN
     this.layout()

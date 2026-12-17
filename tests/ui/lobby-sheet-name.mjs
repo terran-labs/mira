@@ -133,7 +133,15 @@ try {
         const body = page.locator('dialog.lobby-sheet[open] .lobby-sheet-body')
         const before = await body.boundingBox()
         assert.ok(close.top >= open.box.y + open.box.height - 1, `${name}, ${sheet}: close below the wordmark`)
-        assert.ok(close.bottom <= before.y + 1 && open.w - close.right <= close.width, `${name}, ${sheet}: close is above the scroller in the right gutter`)
+        // The X stands immediately above the scroll region, the right end of its drawn stroke on the
+        // right edge of the content below (the body's content box), its whole button on screen (#758).
+        const column = await body.evaluate(el => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return r.right - parseFloat(cs.paddingRight) })
+        const ink = await page.locator('dialog.lobby-sheet[open] .lobby-sheet-close svg').evaluate(svg => {
+          const r = svg.getBoundingClientRect(), path = svg.querySelector('path'), b = path.getBBox(), k = r.width / svg.viewBox.baseVal.width
+          return r.left + (b.x + b.width) * k + parseFloat(getComputedStyle(path).strokeWidth) * k / 2
+        })
+        assert.ok(close.bottom <= before.y + 1 && close.bottom >= before.y - 2 && Math.abs(ink - column) <= 1, `${name}, ${sheet}: close is immediately above the scroller, its stroke ending on the content's right edge (${ink.toFixed(1)} vs ${column})`)
+        assert.ok(close.right <= open.w && close.top >= 0, `${name}, ${sheet}: the whole close button is on screen`)
         if (sheet === 'aboutSheet') {
           // Each machine's name on one line: HOVERCRAFT broke as HOVERCRAF / T on a phone (#758).
           const lines = await page.locator('dialog.lobby-sheet-about[open] .welcome-cards li > strong').evaluateAll(els => els.map(el => {
