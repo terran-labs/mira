@@ -1709,8 +1709,11 @@ void main() {
   // Before the pop it squeezes (uReveal.w below 0): smaller and brighter, the anticipation.
   float sunGrown = clamp(uReveal.x, 0.0, 1.0), sunSize = mix(uSunPoint * (1.0 + 1.1 * uReveal.w), 1.0, sunGrown), sunFlare = max(1.0, uReveal.x) * (1.0 + 0.7 * abs(uReveal.w) * (1.0 - sunGrown));
 #ifndef MARK_ONLY
-  vec3 sunLight = vec3(1.0, 0.98, 0.94) * exp(-sunDistance * 42.0 / sunSize) * 2.4 * sunFlare;
-  sunLight += mix(WARM, vec3(1.0, 0.8, 0.55), 0.5) * exp(-sunDistance * 11.0 / sunSize) * 0.8 * sunGrown * sunFlare;
+  // The core is the sun's own disc; the bloom is its wider glow, kept apart so a world beyond
+  // the sun can take less of it than of the core (#747: Desert and Fire bleached behind it).
+  vec3 sunCore = vec3(1.0, 0.98, 0.94) * exp(-sunDistance * 42.0 / sunSize) * 2.4 * sunFlare;
+  vec3 sunBloom = mix(WARM, vec3(1.0, 0.8, 0.55), 0.5) * exp(-sunDistance * 11.0 / sunSize) * 0.8 * sunGrown * sunFlare;
+  vec3 sunLight = sunCore + sunBloom;
 #endif
   // The wide haze and the shafts are kept apart from the sun itself: a world beyond the sun
   // still has the sun in front of it, but must not have the whole glow painted over it.
@@ -1921,7 +1924,9 @@ void main() {
     // sun's depth across the sphere as a disc inside it.
     float before = smoothstep(-2.0 * uWorld[found].w, 2.0 * uWorld[found].w, sunP.z - toScreen(uWorld[found].xyz).z);
     before *= uWorlds;
-    sunLight *= mix(1.0, 0.06, before); sunHaze *= mix(1.0, mix(0.35, 0.06, before), uWorlds); sunShafts *= mix(1.0, mix(0.12, 0.0, before), uWorlds);
+    // Beyond the sun the core stays opaque in front of the world, but its wide bloom is only a
+    // veil, as the haze is: the visible part of a far disc keeps its colour and detail.
+    sunLight = (sunCore + sunBloom * mix(1.0, 0.3, (1.0 - before) * uWorlds)) * mix(1.0, 0.06, before); sunHaze *= mix(1.0, mix(0.35, 0.06, before), uWorlds); sunShafts *= mix(1.0, mix(0.12, 0.0, before), uWorlds);
   } else {
     c += sky * hermite(sunDistance, 0.08, 1.0 / 0.42) * uReveal.z + haloTint * uWorlds;
     if (trace > 0.0 && uOnly < 0) { orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * uOrbitLine * (1.0 - uDive) * uWorlds; c += orbitLines; }
