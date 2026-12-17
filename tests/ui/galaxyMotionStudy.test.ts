@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LobbyOrbitMotion, orbitalPaths, planetSolarHour } from '../../src/ui/galaxy/Galaxy'
 import {
-  getMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, motionArc, MotionStudyAngles,
+  getMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, motionArc, MotionStudyAngles,
   resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
   type MotionStudySetting,
 } from '../../src/ui/galaxy/motionStudy'
@@ -123,5 +123,26 @@ describe('development lobby motion comparison', () => {
     expect(reach(study)).toBeCloseTo(reach(ordinary))
     expect(study[1].parent).toBe(0)
     expect(study[0].path).toEqual(ordinary[0].path)
+  })
+
+  it('gives the displayed Moon a visible lap and freezes it with the lobby clock', () => {
+    const bodies = lobbyOrbitPlanets().map(planet => ({ ...planet.body!, id: planet.id }))
+    const moon = bodies.findIndex(body => body.parent !== undefined)
+    const time = 270
+    const motion = new LobbyOrbitMotion()
+    const before = motion.sample(bodies, time, 0, false, true)
+    const after = motion.sample(bodies, time + LOBBY_MOON_PERIOD / 4, 4500, false, true)
+    const frozen = motion.sample(bodies, time + LOBBY_MOON_PERIOD / 4, 5000, false, true)
+    const offset = (places: typeof before) => places[moon].position.map((value, i) => value - places[places[moon].parent!].position[i])
+    const a = offset(before), b = offset(after)
+    expect(Math.hypot(...b)).toBeCloseTo(Math.hypot(...a), 12)
+    expect(Math.hypot(...b.map((value, i) => value - a[i]))).toBeGreaterThan(Math.hypot(...a))
+    expect(frozen[moon].position).toEqual(after[moon].position)
+
+    const physical = orbitalPaths(bodies)[moon]
+    const tracked = motion.sample(bodies, time, 5001, true, true, (id, phase) =>
+      id === bodies[moon].id ? physical.phaseAt!(time) : phase)
+    expect(tracked[moon].parent).toBe(before[moon].parent)
+    expect(tracked[moon].position).not.toEqual(before[moon].position)
   })
 })

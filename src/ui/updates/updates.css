@@ -217,11 +217,3 @@ body.has-game-shell:has(.mira-shell:not(.is-playing)) #mira-build-notice { displ
   .mira-shell.exploration-ui .lobby-sheet-updates .update-release .update-notes { padding-right: 0; }
   .mira-shell.exploration-ui .lobby-sheet-updates .update-release > .update-full { right: 0; }
 }
-
-@media (orientation: landscape) and (max-height: 500px) {
-  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel {
-    top: max(6px, env(safe-area-inset-top)) !important;
-    bottom: max(4px, env(safe-area-inset-bottom));
-    height: auto !important;
-  }
-}

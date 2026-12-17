@@ -7,11 +7,18 @@
   pointer-events: none;
 }
 
-.mira-shell:is(:not(.galaxy-open), .is-playing, .is-descending, .biome-banner-open) > .mira-logo-study-area,
+.mira-shell:is(:not(.galaxy-open), .is-playing, .is-descending) > .mira-logo-study-area,
 .mira-shell:has(> .shell-overlay[inert]) > .mira-logo-study-area,
-.mira-shell:has(.lobby-gear-dock.is-open, .planet-card.is-pinned.is-shown, .lobby-menu-panel:not([hidden]), dialog[open],
+.mira-shell:has(.lobby-gear-dock.is-open, .planet-card.is-pinned.is-shown:not(.biome-pane), .lobby-menu-panel:not([hidden]), dialog[open],
   .exit-confirm:not([hidden])) > .mira-logo-study-area {
   display: none;
+}
+
+/* A world's card open (#747): the studies stay reachable for tuning the framing with the world
+   selected, kept clear of the card: above it on a portrait screen, beside its rail on short landscape. */
+.mira-shell.biome-banner-open > .mira-logo-study-area { bottom: max(100px, 52dvh); }
+@media (orientation: landscape) and (max-height: 500px) {
+  .mira-shell.biome-banner-open > .mira-logo-study-area { bottom: max(12px, env(safe-area-inset-bottom)); right: 52%; }
 }
 
 .mira-logo-study {
@@ -126,7 +133,18 @@
 }
 
 @media (max-width: 600px) {
-  .mira-logo-study-area { inset-block-start: max(28dvh, calc(env(safe-area-inset-top) + 56px)); }
+  /* Phones (#747): the launcher is a compact two-line button in the upper left corner. Lower down
+     it lay over the name in the 320 px overview and over the planet labels with a world selected;
+     at this width it ends left of the name, which a selected world raises to the top edge. A drag
+     still moves it anywhere in the area. */
+  .mira-logo-study-area { inset-block-start: max(8px, env(safe-area-inset-top)); }
+  .mira-shell .mira-logo-study button.mira-logo-study-launch {
+    inline-size: min-content;
+    padding: 6px 12px;
+    font-size: 14px;
+    line-height: 1.15;
+    text-align: start;
+  }
 }
 
 @media (orientation: landscape) and (max-height: 480px) {

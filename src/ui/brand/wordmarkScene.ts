@@ -118,6 +118,13 @@ export const logoDamping = defineParam({ id: 'lobby.logo.damping', lobbyGroup: '
 export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira name', label: 'Name follow: most it trails a turn (radians, soft)', group: 'Lobby logo', scope: 'client', default: 0.66, min: 0.05, max: 1, step: 0.01 })
 /** Camera height span (±sin of tilt around y = 0) over which the holographic dissolve wipes the name right as the letters cross the galactic plane. */
 export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: span around galactic plane', group: 'Lobby logo', scope: 'client', default: 0.025, min: 0.01, max: 0.25, step: 0.005 })
+/**
+ * The camera elevation, in degrees above the galactic plane, at which the name is fully solid
+ * again (#747, the owner, 16 December 2026: it should dissolve only "when I rotate down towards and
+ * below the galactic plane", and stay visible in a flat framed view). Below it the hologram sweeps
+ * out gradually to the planeFade edge; it was fixed at 19 degrees before.
+ */
+export const logoPlaneFadeTop = defineParam({ id: 'lobby.logo.planeFadeTop', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: fully solid above (degrees)', group: 'Lobby logo', scope: 'client', default: 4, min: 1, max: 30, step: 0.5 })
 
 /**
  * Holographic vertical dissolve progress (1 fully solid -> 0 dissolved invisible) as a direct
@@ -205,8 +212,8 @@ export function wordmarkVisibleAbovePlane(p: Placement, view: View, sunScreenY =
 export function lobbyWordmarkWipe(p: Placement, view: View, sunScreenY: number): number {
   if (!wordmarkVisibleAbovePlane(p, view, sunScreenY)) return 0
   const elevation = view.eye[1] / Math.max(1e-6, len3(view.eye))
-  // Finish above the orbital plane and leave the resting 20° overview fully legible.
-  const full = Math.sin(19 * Math.PI / 180)
+  // Solid above logoPlaneFadeTop; the sweep runs down to the planeFade edge, never past half of it.
+  const full = Math.sin(logoPlaneFadeTop.value * Math.PI / 180)
   const clear = Math.min(logoPlaneFade.value, full / 2)
   return hermiteJs(elevation, clear, 1 / (full - clear))
 }

@@ -65,7 +65,7 @@ import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour,
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSize, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -192,6 +192,51 @@ const BIOME_LOWER_CONTROLS = '.lobby-gear-dock, .lobby-version-dock, .galaxy-lin
 /** Point the licence disclosures in `root` at the captured entry version's copies. Only those links, never invite or networking links. */
 function pinLicenses(root: ParentNode): void {
   for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href^="/brand/licenses/"]')) anchor.setAttribute('href', frozenResourceURL(anchor.getAttribute('href')!))
+}
+
+/** The space in a name that splits it most evenly in two, or -1 for a name of one word. */
+function evenWordBreak(text: string): number {
+  let best = -1, longest = Infinity
+  for (let i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) {
+    const line = Math.max(i, text.length - i - 1)
+    if (line < longest) { longest = line; best = i }
+  }
+  return best
+}
+
+/**
+ * A planet's name in its caption (#747). Its most even word break is a space marked
+ * .galaxy-name-break: one line as ever, and a line break only on a chip marked is-name-wrapped,
+ * the last resort when no single line has room (labels.ts CaptionOption.wrap). A hidden twin
+ * caption after it holds the name in one line and in its two, and every rule that sets the name's
+ * type sets theirs (shell.css): all three are measured whatever the drawn name does, so a wrap,
+ * a rotation or a new name while wrapped can never leave a stale size or feed back into the layout.
+ */
+function writeCaptionName(chip: HTMLElement, text: string): void {
+  const name = chip.querySelector<HTMLElement>('.galaxy-caption-text:not(.galaxy-name-lines) > strong')
+  if (!name) return
+  let twin = chip.querySelector<HTMLElement>(':scope > .galaxy-name-lines')
+  if (!twin) {
+    twin = document.createElement('span')
+    twin.className = 'galaxy-caption-text galaxy-name-lines'
+    twin.setAttribute('aria-hidden', 'true')
+    for (let i = 0; i < 3; i++) twin.append(Object.assign(document.createElement('span'), { className: 'galaxy-name-line' }))
+    chip.append(twin)
+  }
+  const at = evenWordBreak(text)
+  const [whole, first, second] = twin.children
+  whole.textContent = text
+  if (at < 0) {
+    name.textContent = text
+    first.textContent = second.textContent = ''
+    return
+  }
+  const gap = document.createElement('span')
+  gap.className = 'galaxy-name-break'
+  gap.textContent = ' '
+  name.replaceChildren(text.slice(0, at), gap, text.slice(at + 1))
+  first.textContent = text.slice(0, at)
+  second.textContent = text.slice(at + 1)
 }
 /** Keys that mean "I want to drive": they resume a pause and capture the cursor. */
 /**
@@ -3547,7 +3592,8 @@ export class Shell implements System {
       syncSunHover()
     })
     this.abort.signal.addEventListener('abort', stopFlag, { once: true })
-    const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean }>()
+    // `line` and `lines` are the name's hidden twin (writeCaptionName): in one line, and in two.
+    const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean; line?: HTMLElement; lines?: readonly [HTMLElement, HTMLElement] }>()
     this.galaxyWorlds = worlds
     if (this.twins) {
       this.element.classList.add('lobby-twins')
@@ -3573,7 +3619,7 @@ export class Shell implements System {
       const caption = chip.firstElementChild!
       this.chipSizes.observe(caption)
       const text = this.galaxyCaptionText(world), name = chip.querySelector('strong')!, biome = chip.querySelector('small')!
-      name.textContent = text.name; biome.textContent = text.biome
+      writeCaptionName(chip, text.name); biome.textContent = text.biome
       let count: HTMLElement | null = null
       // A whisper of the planet's own colour in the near-white type.
       if (!world.forming) chip.style.setProperty('--caption-tint', plateTint(world.recipe ?? world.id.split('~')[0]))
@@ -3611,8 +3657,10 @@ export class Shell implements System {
       keys.set(world.id, key)
       this.labelCaption(chip, text)
       const moon = planetById(world.recipe ?? world.id)?.body?.parent
-      rows.set(world.id, { name, biome, count, moon: !!moon })
+      const [line, ...lines] = chip.querySelectorAll<HTMLElement>(':scope > .galaxy-name-lines > .galaxy-name-line')
+      rows.set(world.id, { name, biome, count, moon: !!moon, line, lines: lines as [HTMLElement, HTMLElement] })
       for (const row of caption.children) this.chipSizes.observe(row)
+      for (const twin of [line, ...lines]) this.chipSizes.observe(twin)
       chip.addEventListener('click', event => {
         // Galaxy handles pointer gestures, including drags that begin on a caption.
         if (event.detail === 0 || !this.galaxy?.live) {
@@ -3748,6 +3796,40 @@ export class Shell implements System {
     let bannerTop: number | undefined
     let landscapeSky: ReturnType<typeof compactLandscapeSky>
     let wordmarkAnchor: number | undefined
+    // The open card sits centred in the free band below the scene (#747). The lift is held while
+    // the card stays open: it is set when the lobby reports where its scene ends, never from the
+    // card's own size changing, so new rows grow the card in place instead of moving it.
+    let sceneBottom: number | undefined, cardLift = 0, cardFrame = 0, cardShrinkOnly = false
+    const setCardLift = (lift: number) => {
+      if (Math.abs(lift - cardLift) < 2 && !(lift === 0 && cardLift !== 0)) return
+      cardLift = lift
+      if (lift) banner.element.style.setProperty('--planet-card-lift', `${lift}px`)
+      else banner.element.style.removeProperty('--planet-card-lift')
+    }
+    const centreCard = () => {
+      cardFrame = 0
+      const shrinkOnly = cardShrinkOnly
+      cardShrinkOnly = false
+      if (!banner.open || landscapeSky || sceneBottom === undefined) { setCardLift(0); return }
+      const layer = labels.getBoundingClientRect(), rect = banner.element.getBoundingClientRect()
+      if (!layer.height || !rect.height) return
+      // Measured without the current lift: the card's resting bottom edge, as the scene fit sees it.
+      const restingBottom = rect.bottom - layer.top + cardLift
+      const lift = Math.max(0, Math.floor((restingBottom - (sceneBottom + 12) - rect.height) / 2))
+      // The card's own growth (new rows) may only lower the lift, so it never rises into the scene.
+      setCardLift(shrinkOnly ? Math.min(lift, cardLift) : lift)
+    }
+    const queueCentreCard = (shrinkOnly: boolean) => {
+      cardShrinkOnly = cardFrame ? cardShrinkOnly && shrinkOnly : shrinkOnly
+      if (!cardFrame) cardFrame = requestAnimationFrame(centreCard)
+    }
+    // The card's size changing, and the screen's (a turn to landscape onto the side rail).
+    const cardResize = new ResizeObserver(entries => {
+      if (!banner.open || sceneBottom === undefined) return
+      queueCentreCard(entries.every(entry => entry.target === banner.element))
+    })
+    cardResize.observe(banner.element); cardResize.observe(labels)
+    this.abort.signal.addEventListener('abort', () => cardResize.disconnect(), { once: true })
     const measure = (immediate = false) => {
       if (measureFrame && !immediate) return
       const read = () => {
@@ -3780,7 +3862,8 @@ export class Shell implements System {
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element && banner.open) bannerTop = top - layer.top
+          // The fit reads the card's resting edge, not its lifted one, so the two never chase.
+          if (control === banner.element && banner.open) bannerTop = top - layer.top + cardLift
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3962,13 +4045,17 @@ export class Shell implements System {
         const cssScale = captionScale(place.radius, short).toFixed(2)
         const scale = Number(cssScale)
         const row = rows.get(place.id)!
-        const name = this.chipSize.get(row.name)
+        // Measured on the hidden twin in one line, never on the drawn name, which may be wrapped.
+        const name = this.chipSize.get(row.line ?? row.name)
         const biome = row.biome.textContent ? this.chipSize.get(row.biome) : { width: 0, height: 0 }
         if (!name?.width || !name.height || !biome || (row.biome.textContent && (!biome.width || !biome.height))) return
         const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
         const baseId = this.twins && place.id.endsWith(':private') ? place.id.slice(0, -8) : undefined
         const twinOf = baseId ? byId.get(baseId) : undefined
-        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf }, activeSpace, obstacles, sun)
+        // The name's two lines (writeCaptionName): both measured, so it has a word break to wrap at.
+        const lineSizes = row.lines?.map(line => this.chipSize.get(line))
+        const wrap = lineSizes?.every(size => size?.width && size.height) ? lineSizes as [CaptionSize, CaptionSize] : undefined
+        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf, wrap }, activeSpace, obstacles, sun)
         if (!options.length) return
         const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current || baseId === current ? 1 : 0
         return { id: place.id, options, priority, moon: row.moon }
@@ -4053,6 +4140,7 @@ export class Shell implements System {
         const inline = placement.inline ?? 'center'
         if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
         chip.classList.toggle('is-caption-bottom-aligned', placement.blockEnd === true)
+        chip.classList.toggle('is-name-wrapped', placement.wrap === true)
         this.placeChip(chip, anchor.x, anchor.y)
         if (chip.classList.contains('is-reanchoring')) {
           // Apply the destination while invisible before starting the fade there.
@@ -4142,6 +4230,11 @@ export class Shell implements System {
       landscapeSky: () => landscapeSky,
       overviewBlockers: () => space?.blockers,
       overviewDock: () => overviewDock,
+      onSceneBottom: y => {
+        sceneBottom = y
+        if (y === undefined) { setCardLift(0); return }
+        queueCentreCard(false)
+      },
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
         if (next === wordmarkAnchor) return
@@ -4409,7 +4502,7 @@ export class Shell implements System {
       }
       const name = chip.querySelector('strong')!, text = world && this.galaxyCaptionText(world)
       if (text && name.textContent !== text.name) {
-        name.textContent = text.name
+        writeCaptionName(chip, text.name)
         if (!this.twins) chip.querySelector<HTMLElement>('.galaxy-biome')!.textContent = text.biome
         this.labelCaption(chip, text)
         const privateId = `${id}:private`

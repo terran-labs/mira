@@ -186,7 +186,10 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
     if (!heading) return
     credits.open = true
     requestAnimationFrame(() => {
-      if (options.where === 'lobby') body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top
+      if (options.where === 'lobby') {
+        const inset = parseFloat(getComputedStyle(body).scrollPaddingTop) || 0
+        body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top - inset
+      }
       else heading.scrollIntoView({ block: 'start' })
     })
   }

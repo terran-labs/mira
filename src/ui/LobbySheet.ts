@@ -62,7 +62,7 @@ export class LobbySheet {
   private lastLeft = NaN
   private lastTop = NaN
   private lastWidth = NaN
-  private lastHeight = NaN
+  private lastBottom = NaN
   private cachedMatchMedia: typeof matchMedia | null = null
   private reducedMotionQuery: MediaQueryList | null = null
 
@@ -132,23 +132,18 @@ export class LobbySheet {
 
   /** Where the contents go: most of the screen, under the wordmark where there is room. */
   private frame(): Box {
-    const w = innerWidth, h = innerHeight, phone = w < 600 || h < 500
+    const w = innerWidth, h = innerHeight, phone = w <= 600 || h <= 500
     // One reading column, centred: the contents stand where the panel's body stood.
     const width = phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48)
-    // Under the name, which rises to stand over the panel (Galaxy.markLift), so the two read as
-    // one object; on a phone as well, while that leaves the panel at least half the screen.
+    // Leave room between the live wordmark and the scroll fade, even in short landscape.
     const edges = this.options.edges?.()
-    let under = 0
+    let logoBottom = -Infinity
     if (edges && edges.bottom.length) {
-      let maxY = -Infinity
-      for (let i = 0; i < edges.bottom.length; i++) {
-        const y = edges.bottom[i][1]
-        if (y > maxY) maxY = y
-      }
-      under = maxY + (phone ? 4 : 8)
+      for (const [, y] of edges.bottom) if (Number.isFinite(y)) logoBottom = Math.max(logoBottom, y)
     }
+    const gap = phone ? 10 : Math.min(28, Math.max(16, h * 0.025))
     const bottom = h - (phone ? 4 : 12), fallback = phone ? (h < 500 ? 8 : Math.round(h * 0.14)) : Math.round(h * 0.1)
-    const top = under > 0 && bottom - under >= h * (phone ? 0.5 : 0.6) ? under : fallback
+    const top = Math.min(Math.max(0, bottom - 120), logoBottom >= 0 ? logoBottom + gap : fallback)
     const frame = { left: (w - width) / 2, top, width, height: bottom - top }
     // The lobby's buttons stand beside an open sheet (Shell moves them into it): keep clear of
     // them, above a row of them on a phone held upright, left of their column otherwise.
@@ -172,10 +167,14 @@ export class LobbySheet {
 
   private layout(): void {
     const frame = this.frame()
-    if (frame.left === this.lastLeft && frame.top === this.lastTop && frame.width === this.lastWidth && frame.height === this.lastHeight) return
-    this.lastLeft = frame.left; this.lastTop = frame.top; this.lastWidth = frame.width; this.lastHeight = frame.height
+    const bottom = innerHeight - frame.top - frame.height
+    if (frame.left === this.lastLeft && frame.top === this.lastTop && frame.width === this.lastWidth && bottom === this.lastBottom) return
+    this.lastLeft = frame.left; this.lastTop = frame.top; this.lastWidth = frame.width; this.lastBottom = bottom
     const ps = this.panel.style
-    ps.left = `${frame.left}px`; ps.top = `${frame.top}px`; ps.width = `${frame.width}px`; ps.height = `${frame.height}px`
+    ps.left = `${frame.left}px`
+    ps.width = `${frame.width}px`
+    ps.top = `max(${frame.top}px, env(safe-area-inset-top))`
+    ps.bottom = `max(${bottom}px, env(safe-area-inset-bottom))`
     if (this.options.bleed) this.reach(frame)
   }
 

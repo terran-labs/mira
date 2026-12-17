@@ -215,6 +215,8 @@ export interface CaptionOption {
   inline?: 'start' | 'end'
   blockEnd?: true
   fallback?: true
+  /** The name in two lines at a word break, at the same size: the last resort (CaptionMetrics.wrap). */
+  wrap?: true
 }
 
 interface CaptionMetrics {
@@ -225,6 +227,13 @@ interface CaptionMetrics {
   moon?: boolean
   /** Paired public globe for a private twin companion, used to try parent-clearing outward anchors. */
   twinOf?: ScreenDisc
+  /**
+   * The name's two lines at its most even word break, each measured as drawn, before the scale.
+   * Given, a name that has no single-line place may wrap there as a last resort (#747: a planet
+   * beside its moon, a neighbour's name below and another globe above can leave no line long
+   * enough). Absent for a name of one word.
+   */
+  wrap?: readonly [CaptionSize, CaptionSize]
 }
 
 export interface CaptionSpace extends CaptionSize {
@@ -296,7 +305,7 @@ export function captionRows(box: ScreenBox, rows: readonly CaptionSize[], inline
 /** Candidate hit boxes. Keep the richer text if it fits near the disc. */
 export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space: CaptionSpace, places: readonly LabelPlace[], sun?: ScreenDisc): CaptionOption[] {
   const { width, height, blockers } = space
-  const { scale, name, biome, count, moon, twinOf } = metrics
+  const { scale, name, biome, count, moon, twinOf, wrap } = metrics
   if (screenDiscClearance(width, height, place) >= 0) return []
   const otherBodies: LabelPlace[] = []
   for (let i = 0; i < places.length; i++) {
@@ -322,12 +331,15 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
   const clear: CaptionOption[] = [], bright: CaptionOption[] = []
   const fallback: CaptionOption[] = []
   const bodyGap = moon ? MOON_CLEARANCE : 1
-  const alternatives: { content: CaptionContent; rows: CaptionSize[] }[] = [
+  const wrapped: CaptionOption[] = []
+  const alternatives: { content: CaptionContent; rows: readonly CaptionSize[]; wraps?: true }[] = [
     { content: 'full', rows: count ? [name, biome, count] : [name, biome] },
     ...(count ? [{ content: 'with-count' as const, rows: [name, count] }] : []),
     { content: 'name', rows: [name] },
+    // Last: the name alone in two lines, offered only behind every single-line place.
+    ...(wrap && !moon && !twinOf ? [{ content: 'name' as const, rows: wrap, wraps: true as const }] : []),
   ]
-  for (const { content, rows } of alternatives) {
+  for (const { content, rows, wraps } of alternatives) {
     const inkSizes = new Array<CaptionSize>(rows.length)
     let maxRowWidth = MIN_CAPTION_WIDTH * scale
     let totalRowHeight = 0
@@ -456,6 +468,31 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
         [place.x + side, middleY + slide, 'right-shift-down'],
       ]))
     }
+    if (wraps) {
+      // Lowered and raised by a third and two thirds of a line, within the rule that keeps the
+      // name by its disc: a wrap beside a neighbour's name can then start off that name's row, so
+      // the two do not read as one (captionLayout prefers a staggered wrap where one is free).
+      const step = nameHeight / 3, corner = (place.radius + gap) / Math.SQRT2, slide = nameHeight, aboveY = anchors[1][1]
+      const lowY = place.y + corner, highY = place.y - corner - size.height
+      const left = place.x - corner - size.width / 2, right = place.x + corner + size.width / 2
+      for (const k of [1, 2]) {
+        const d = k * step
+        choices.push(...build([
+          [place.x, belowY + d, `below-drop${k}`], [left, lowY + d, `lower-left-drop${k}`], [right, lowY + d, `lower-right-drop${k}`],
+          [place.x - slide, belowY + d, `below-shift-left-drop${k}`], [place.x + slide, belowY + d, `below-shift-right-drop${k}`],
+          [place.x, aboveY - d, `above-rise${k}`], [left, highY - d, `upper-left-rise${k}`], [right, highY - d, `upper-right-rise${k}`],
+        ]))
+      }
+      // A wrapped name is a fallback, clear of the glare: captionLayout takes it only for a name
+      // that has no other place, so every ordinary placement is kept and returns once it is free.
+      for (const { solarGap, ...choice } of choices) {
+        const { box } = choice
+        if (solarGap <= 0 || wrapped.some(option => option.box.left === box.left && option.box.top === box.top &&
+          option.box.right === box.right && option.box.bottom === box.bottom)) continue
+        wrapped.push({ ...choice, anchor: `wrap-${choice.anchor}`, fallback: true, wrap: true })
+      }
+      continue
+    }
     for (const { solarGap, ...choice } of choices) {
       const { box } = choice
       if (moon && solarGap <= 0) continue
@@ -495,12 +532,29 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     clear.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
     bright.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
   }
-  return [...clear, ...bright, ...fallback]
+  return [...clear, ...bright, ...fallback, ...wrapped]
 }
 
 function captionAnchorRank(option: CaptionOption): number {
   return option.anchor === 'below' ? 0 : option.anchor === 'above' ? 1
     : /^(above|below)-shift/.test(option.anchor ?? '') ? 2 : 3
+}
+
+/**
+ * Whether a wrapped name's lines start off the row of every name close beside it (#747: CORECYNE
+ * level with MORIRION PRIME, a word space apart, read as one name). Close is within two of its
+ * lines across; off the row is half a line or more, by the tops of top-aligned names and the
+ * bottoms of names set to the foot of their box.
+ */
+function offTheirRows(option: CaptionOption, placed: Iterable<CaptionOption>): boolean {
+  const { box } = option, line = (box.bottom - box.top) / 2
+  for (const other of placed) {
+    const o = other.box
+    if (o.bottom < box.top || o.top > box.bottom || Math.max(o.left - box.right, box.left - o.right) > 2 * line) continue
+    const offset = option.blockEnd && other.blockEnd ? Math.abs(o.bottom - box.bottom) : Math.abs(o.top - box.top)
+    if (offset < line / 2) return false
+  }
+  return true
 }
 
 export interface CaptionCandidate {
@@ -652,8 +706,10 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
     if (out.has(caption.id)) continue
     const options = caption.options.filter(option => option.fallback)
     if (!options.length) continue
-    const free = options.find(option => !hitsReserved(caption.id, option.box, CAPTION_SEPARATION)
+    const frees = options.filter(option => !hitsReserved(caption.id, option.box, CAPTION_SEPARATION)
       && ![...out.values()].some(other => overlaps(option, other)))
+    // A wrapped name off its neighbours' rows where one is free; otherwise the first free place.
+    const free = frees.find(option => !option.wrap || offTheirRows(option, out.values())) ?? frees[0]
     if (free) { out.set(caption.id, free); continue }
     for (const option of options) {
       const conflicts = [...out].filter(([, other]) => overlaps(option, other))

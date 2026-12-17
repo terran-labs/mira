@@ -461,7 +461,13 @@ async function verifyLandscapeBiomeRail() {
         await page.emulateMedia({ reducedMotion: 'reduce' })
       }
       await notice.waitFor({ state: 'visible' })
-      await totals.waitFor({ state: 'visible' })
+      // The open world card owns the foreground in both orientations: once the turn settles the
+      // totals stay hidden and inert under it, with their counts kept current. (They are never
+      // interactive: pointer-events none in shell.css.)
+      assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner.open), true, 'the world card stays open across the turn')
+      await totals.waitFor({ state: 'hidden' })
+      assert.deepEqual(await totals.evaluate(el => ({ visibility: getComputedStyle(el).visibility, inert: el.inert })),
+        { visibility: 'hidden', inert: true }, 'the totals are hidden and inert under the open card after the turn')
       assert.match(await totals.textContent(), /3 players online/)
       assert.match(await totals.textContent(), /4 players today/)
       if (viewport.width === 625) {
@@ -533,6 +539,14 @@ async function verifyLandscapeBiomeRail() {
       await panel.waitFor({ state: 'hidden' })
       await notice.waitFor({ state: 'visible' })
       await dock.waitFor({ state: 'visible' })
+      // Closed in the ordinary lobby, the totals show again with the fixture's counts.
+      await totals.waitFor({ state: 'visible' })
+      assert.match(await totals.textContent(), /3 players online/)
+      assert.match(await totals.textContent(), /4 players today/)
+      // A Welcome sheet hides them as well, and they come back when it closes.
+      await page.evaluate(() => window.mira.shell.showLobbyAbout())
+      await totals.waitFor({ state: 'hidden' })
+      await page.keyboard.press('Escape')
       await totals.waitFor({ state: 'visible' })
     } finally {
       await context.close()
@@ -710,20 +724,33 @@ try {
           offsets.some(([dx, dy]) => document.elementFromPoint(x + dx * place.radius, y + dy * place.radius) === canvas)
       }).map(place => ({ id: place.id, x: host.left + place.x, y: host.top + place.y, radius: place.radius }))
       const seats = discs.map(place => ({ id: place.id, x: host.left + place.x, y: host.top + place.y, radius: place.radius }))
-      return { open: document.querySelector('.mira-shell').classList.contains('galaxy-open'), live: galaxy.live, view, labels, suppressed, required, seats, ids: chips.map(chip => chip.dataset.world) }
+      // Whether the view has settled, read from the page: where the globes stand (to half a pixel),
+      // and how many names are still being placed or faded (a finite caption transition or
+      // animation running, or a placement class still on).
+      const geometry = discs.map(place => `${place.id}:${Math.round(place.x * 2)},${Math.round(place.y * 2)},${Math.round(place.radius * 2)}`).join(' ')
+      const moving = chips.filter(chip => /\bis-(reflowing|reanchoring|caption-arriving)\b/.test(chip.className) ||
+        chip.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity)).map(chip => chip.dataset.world)
+      // For a failure message: the heading, the clock, the frame, and every name's state.
+      const detail = { yaw: galaxy.swingYaw.view, pitch: galaxy.swingPitch.view, clock: galaxy.clock, clockHold: galaxy.clockHold, frames: galaxy.frames,
+        captions: chips.map(chip => ({ id: chip.dataset.world, class: chip.className, opacity: getComputedStyle(chip).opacity, visibility: getComputedStyle(chip).visibility })) }
+      return { open: document.querySelector('.mira-shell').classList.contains('galaxy-open'), live: galaxy.live, view, labels, suppressed, required, seats, ids: chips.map(chip => chip.dataset.world), geometry, moving, detail }
     })
-    let first
-    const settleDeadline = Date.now() + 30000
-    for (let settledAt = 0; ; ) {
+    let first, previous, settledAt = 0
+    const started = Date.now(), settleDeadline = started + 30000
+    for (;;) {
       first = await state()
       const opened = await page.evaluate(() => !window.mira.shell.galaxy.opening && !document.documentElement.dataset.opening)
-      if (opened && first.labels.length > 0) {
-        settledAt ||= Date.now()
-        // Wait past Shell's CAPTION_SHOW_HOLD_MS reveal hold for captions unblocked when opening skips.
+      // The view has settled once the opening is over, names are up, the globes stand where they
+      // stood one sample before (after the clock jump and the first frame), and no name is still
+      // being placed or faded. Whether every name is present does not decide it.
+      if (!settledAt && opened && first.labels.length > 0 && previous?.geometry === first.geometry && first.moving.length === 0) settledAt = Date.now()
+      previous = first
+      if (settledAt) {
+        // Then wait past Shell's CAPTION_SHOW_HOLD_MS reveal hold for captions unblocked when opening skips.
         const missingNow = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
         if (first.required.length > 0 && (missingNow.length === 0 || Date.now() - settledAt >= 1000)) break
       }
-      assert.ok(Date.now() < settleDeadline, `${view.name}: gave up after 30 s waiting for captions after opening`)
+      assert.ok(Date.now() < settleDeadline, `${view.name}: gave up after 30 s waiting for a settled view with captions after opening: ${JSON.stringify({ moving: first.moving, ...first.detail })}`)
       await page.waitForTimeout(50)
     }
     assert.equal(first.open, true); assert.equal(first.live, true)
@@ -731,7 +758,7 @@ try {
     assert.deepEqual(planets.filter(id => !first.ids.includes(id)), [], `${view.name}: a caption for each recipe`)
     assert.ok(first.required.length, `${view.name}: the default arrival has reachable, unoccluded discs`)
     const missing = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
-    assert.deepEqual(missing, [], `${view.name}: every reachable, unoccluded planet disc has a visible name (unless discs overlap)`)
+    assert.deepEqual(missing, [], `${view.name}: every reachable, unoccluded planet disc has a visible name (unless discs overlap): ${JSON.stringify({ settledAfterMs: settledAt - started, ...first.detail })}`)
     for (const { id, rows } of first.labels) {
       assert.ok(rows.length > 0 && rows.every(row => row.width > 0 && row.height > 0 &&
         row.left >= first.view.left && row.right <= first.view.right && row.top >= first.view.top && row.bottom <= first.view.bottom),
@@ -866,6 +893,40 @@ try {
     await page.mouse.move(195, 140); await page.mouse.down(); await page.mouse.move(330, 170, { steps: 8 }); await page.mouse.up()
     await page.waitForFunction(frames => window.mira.shell.galaxy.frames > frames, idleWindow.frames)
     await page.screenshot({ path: `${out}/still-swung.png` })
+    // A name is chosen only in the settled view: the drag's coast and the names' moves are over,
+    // Minimal idles again (no frame for 1.5 s, longer than any caption fade), and every reachable,
+    // unoccluded globe has its name. Not a name still fading from the frame after the release.
+    const settled = await page.evaluate(() => new Promise(resolve => {
+      const { galaxy } = window.mira.shell
+      let frames = galaxy.frames, idle = galaxy.idle, since = performance.now()
+      const deadline = since + 30_000
+      const report = settledView => {
+        const canvas = document.querySelector('.galaxy-canvas'), host = canvas.getBoundingClientRect()
+        const moons = new Set(window.mira.planets.PLANETS.filter(p => p.body?.parent).map(p => p.id))
+        const discs = galaxy.screen.filter(place => place.visible && place.radius > 0)
+        const chip = id => document.querySelector(`.galaxy-label[data-world="${id}"]`)
+        const named = id => {
+          const c = chip(id), style = c && getComputedStyle(c)
+          return !!c && !c.hidden && !c.classList.contains('is-suppressed') && style.visibility === 'visible' && Number(style.opacity) > 0
+        }
+        const required = discs.filter(place => !moons.has(place.id) &&
+          ![...discs, galaxy.sunScreen].some(other => other !== place && other.radius > 0 && Math.hypot(place.x - other.x, place.y - other.y) < place.radius + other.radius) &&
+          [[0, 0], ...Array.from({ length: 8 }, (_, i) => [0.8 * Math.cos(i * Math.PI / 4), 0.8 * Math.sin(i * Math.PI / 4)])]
+            .some(([dx, dy]) => document.elementFromPoint(host.left + place.x + dx * place.radius, host.top + place.y + dy * place.radius) === canvas))
+        return { settled: settledView, frames: galaxy.frames, yaw: galaxy.swingYaw.view, pitch: galaxy.swingPitch.view,
+          missing: required.filter(place => !named(place.id)).map(place => place.id),
+          captions: discs.map(place => ({ id: place.id, x: Math.round(host.left + place.x), y: Math.round(host.top + place.y), class: chip(place.id)?.className ?? null })) }
+      }
+      const sample = now => {
+        if (galaxy.frames !== frames) { frames = galaxy.frames; idle = galaxy.idle; since = now }
+        if (galaxy.live && galaxy.idle - idle >= 5 && now - since >= 1500) resolve(report(true))
+        else if (now >= deadline) resolve(report(false))
+        else requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    }))
+    assert.ok(settled.settled, `the live Minimal lobby idles again after a drag: ${JSON.stringify(settled)}`)
+    assert.deepEqual(settled.missing, [], `still: every reachable, unoccluded globe is named in the settled view: ${JSON.stringify(settled)}`)
     // Minimal keeps the world card and the explicit drop control.
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()

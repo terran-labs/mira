@@ -184,6 +184,52 @@ export function placePlanetCard(place: CardPlace, host: { width: number; height:
   return { x: above.x, y: clampY(up ? above.y : below.y), side: up ? 'above' : 'below' }
 }
 
+/**
+ * The least height a held card is fitted to, px: its name, a little of its body and Enter World.
+ * Below this it goes where placePlanetCard puts it, as before.
+ */
+export const PINNED_MIN_HEIGHT = 168
+/** How far a fitted card's body fades at an edge with more to scroll beyond it, px. */
+export const PINNED_BODY_FADE = 20
+/** Room kept at the right of a held card's heading for its bare X in the upper right corner, px. */
+export const PINNED_HEAD_CLEAR = 40
+/**
+ * The mask over a fitted card's body: `top` and `end` px of fade at the top and the bottom, each 0
+ * where nothing lies beyond that edge. Undefined when neither edge fades: no mask at all.
+ */
+export function pinnedBodyMask(top: number, end: number): string | undefined {
+  const t = top > 0.5 ? Math.round(top) : 0, e = end > 0.5 ? Math.round(end) : 0
+  if (!t && !e) return undefined
+  return `linear-gradient(to bottom, ${t ? 'transparent' : '#000'} 0, #000 ${t}px, #000 calc(100% - ${e}px), ${e ? 'transparent' : '#000'} 100%)`
+}
+/**
+ * Where a held card (one a tap pinned open) stands, and how tall it may be. Where placePlanetCard
+ * finds a spot whole that leaves the planet's disc and the name under it uncovered, that spot, at
+ * full height. Otherwise (a phone upright: too narrow beside the planet, too short above or below
+ * it) placePlanetCard would lay the card over the planet, and the finger that pinned it, still
+ * there, would land on the card, on Enter World itself (#747). The card goes instead into the
+ * larger of the spaces above and below the planet and its name, fitted to it (its body scrolls),
+ * so a second tap on the planet still reaches the planet. `height` is below box.height only then.
+ */
+export function placePinnedCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, avoid?: Rect): { x: number; y: number; side: CardSide; height: number } {
+  const at = placePlanetCard(place, host, box, false, avoid)
+  const over = place.radius + CARD_GAP, under = over + (place.caption ? CAPTION_DROP : 0)
+  // The planet's disc with its gap, and its name below it, across the disc's width.
+  const planet: Rect = { x: place.x - place.radius, y: place.y - over, width: place.radius * 2, height: over + under }
+  if (!cardCovers(at, box, planet)) return { ...at, height: box.height }
+  const x = Math.max(CARD_MARGIN, Math.min(host.width - box.width - CARD_MARGIN, place.x - box.width / 2))
+  // Stop short of the lobby's own buttons below when they stand in the card's columns.
+  const blocks = avoid && avoid.width > 0 && avoid.height > 0 && avoid.x < x + box.width && avoid.x + avoid.width > x && avoid.y >= place.y + under
+  const floor = blocks ? Math.min(host.height, avoid.y) - CARD_MARGIN : host.height - CARD_MARGIN
+  const roomAbove = place.y - over - CARD_MARGIN, roomBelow = floor - (place.y + under)
+  const room = Math.max(roomAbove, roomBelow)
+  if (room < PINNED_MIN_HEIGHT) return { ...at, height: box.height }
+  const height = Math.min(box.height, room)
+  return roomAbove >= roomBelow
+    ? { x, y: place.y - over - height, side: 'above', height }
+    : { x, y: place.y + under, side: 'below', height }
+}
+
 /** One 16 px line icon per fact, as an SVG path. Drawn, not loaded. */
 export const FACT_ICONS: Readonly<Record<PlanetFactKey, string>> = {
   day: 'M8 2.5a5.5 5.5 0 1 0 0 11zM8 2.5a5.5 5.5 0 0 1 0 11M8 .8v.9M8 14.3v.9',
@@ -236,12 +282,14 @@ interface CardSlot {
   readonly type: HTMLElement
   readonly history: HTMLElement
   readonly facts: HTMLElement
+  /** The history and facts: what scrolls in a fitted held card. */
+  readonly body: HTMLElement
   readonly enter: HTMLButtonElement
   readonly newWorld: HTMLButtonElement
   readonly close: HTMLButtonElement
 }
 
-const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
+const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
 
 export class PlanetTooltip {
   readonly element: HTMLElement
@@ -305,6 +353,8 @@ export class PlanetTooltip {
     el.setAttribute('role', 'tooltip')
     el.setAttribute('aria-hidden', 'true')
     el.innerHTML = CARD_MARKUP
+    const body = el.querySelector<HTMLElement>('.pc-body')!
+    body.addEventListener('scroll', () => this.fadeBody(body), { passive: true })
     return {
       el,
       header: el.querySelector('.pc-head')!,
@@ -312,6 +362,7 @@ export class PlanetTooltip {
       type: el.querySelector('.pc-type')!,
       history: el.querySelector('.pc-history')!,
       facts: el.querySelector('.pc-facts')!,
+      body,
       enter: el.querySelector('.pc-enter')!,
       newWorld: el.querySelector('.pc-new-world')!,
       close: el.querySelector('.card-close')!,
@@ -365,6 +416,7 @@ export class PlanetTooltip {
   /** Snapshot the currently visible active card into the retiring slot so it fades out anchored in place. */
   private retireActive(): void {
     if (!this.renderedCard || this.wipe <= 0) return
+    const scrolled = this.active.body.scrollTop
     this.writeSlot(this.retiring, this.renderedCard, this.renderedTitle)
     this.retiring.el.style.transform = this.element.style.transform
     this.retiring.el.dataset.side = this.renderedSide ?? ''
@@ -373,12 +425,47 @@ export class PlanetTooltip {
     if (this.renderedTailBorder) this.retiring.el.style.setProperty('--pc-tail-border', this.renderedTailBorder)
     this.retiring.el.classList.toggle('is-pinned', this.renderedHeld)
     this.retiring.el.classList.toggle('is-strip', this.renderedStrip)
+    this.fit(this.retiring.el, this.renderedFit, false)
+    // The outgoing card fades out as it was, scrolled where the player left it.
+    this.retiring.body.scrollTop = scrolled
+    this.fadeBody(this.retiring.body)
     this.retiring.el.classList.toggle('is-cut', false)
     this.retiringWipe = this.wipe
     this.applyFade(this.retiring.el, this.retiringWipe)
     this.wipe = 0
     this.applyFade(this.element, 0)
   }
+
+  /** The height a held card is fitted to (placePinnedCard), or undefined for its whole height. */
+  private renderedFit: number | undefined
+  private fit(el: HTMLElement, height: number | undefined, fade = true): void {
+    if (el === this.element) this.renderedFit = height
+    const max = height === undefined ? '' : `${height}px`
+    if (el.style.maxHeight === max && el.classList.contains('is-fitted') === (height !== undefined)) return
+    el.style.maxHeight = max
+    el.classList.toggle('is-fitted', height !== undefined)
+    if (fade) this.fadeBody(el === this.element ? this.active.body : this.retiring.body)
+  }
+  private resetBody(): void {
+    if (this.active.body.scrollTop !== 0) this.active.body.scrollTop = 0
+    this.fadeBody(this.active.body)
+  }
+  /**
+   * A fitted card's body fades only at an edge with more beyond it: none at the top until it is
+   * scrolled, none at the bottom once the last fact is in view. Read on scroll and when the fit or
+   * the card changes, never each frame.
+   */
+  private fadeBody(body: HTMLElement): void {
+    const range = body.scrollHeight - body.clientHeight
+    const fitted = body.parentElement?.classList.contains('is-fitted') === true && range > 0.5
+    const top = fitted ? Math.min(PINNED_BODY_FADE, body.scrollTop) : 0
+    const end = fitted ? Math.min(PINNED_BODY_FADE, range - body.scrollTop) : 0
+    const mask = pinnedBodyMask(top, end) ?? 'none'
+    if (this.bodyMasks.get(body) === mask) return
+    this.bodyMasks.set(body, mask)
+    body.style.setProperty('--pc-body-mask', mask)
+  }
+  private readonly bodyMasks = new Map<HTMLElement, string>()
 
   private applyFade(el: HTMLElement, w: number): void {
     const scan = cardScan(w)
@@ -402,16 +489,20 @@ export class PlanetTooltip {
 
     const coarse = this.options.coarse() && !held
     const switchingWorld = this.renderedWorld !== undefined && this.pointed !== this.renderedWorld
-    if (held && (!this.shown || !this.held || switchingWorld)) this.focusPending = true
+    const opening = held && (!this.shown || !this.held || switchingWorld)
+    if (opening) this.focusPending = true
     if (!held) this.focusPending = false
     let crossfaded = false
     if (this.wipe > 0 && !this.reduced() && switchingWorld) {
       this.retireActive()
       crossfaded = true
     }
+    // A card opened or switched starts at the top of its body, never where another left off.
+    if (opening || switchingWorld) this.resetBody()
 
     if (this.pendingCard !== this.renderedCard || this.pendingTitle !== this.renderedTitle) {
       this.writeSlot(this.active, this.pendingCard, this.pendingTitle)
+      this.resetBody()
       this.renderedCard = this.pendingCard
       this.renderedTitle = this.pendingTitle
       this.measured = false
@@ -422,20 +513,31 @@ export class PlanetTooltip {
       this.active.enter.tabIndex = held ? 0 : -1
       this.active.close.hidden = !held
       this.element.style.pointerEvents = held ? 'auto' : ''
-      this.active.header.style.paddingRight = held ? '32px' : ''
+      // Clear of the bare X in the upper right corner (planet-tooltip.css).
+      this.active.header.style.paddingRight = held ? `${PINNED_HEAD_CLEAR}px` : ''
       this.element.setAttribute('role', held ? 'dialog' : 'tooltip')
       this.measured = false
     }
     if (held) this.element.setAttribute('aria-label', this.active.name.textContent ?? '')
     if (coarse !== this.strip) { this.strip = coarse; this.measured = false }
     this.element.classList.toggle('is-strip', coarse)
-    if (!this.measured) { this.box.width = this.element.offsetWidth; this.box.height = this.element.offsetHeight; this.measured = true }
+    if (!this.measured) {
+      // The card's whole height, before any fitting (placePinnedCard).
+      const kept = this.renderedFit
+      this.fit(this.element, undefined, false)
+      this.box.width = this.element.offsetWidth; this.box.height = this.element.offsetHeight; this.measured = true
+      this.fit(this.element, kept, false)
+    }
 
     this.at.x = place.x; this.at.y = place.y; this.at.radius = place.radius; this.at.caption = this.caption
     const avoid = held ? this.options.avoid?.() : undefined
-    const at = anchored
-      ? placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse, avoid)
-      : { x: Math.max(CARD_MARGIN, place.x - this.box.width / 2), y: Math.max(CARD_MARGIN, place.y - this.box.height / 2), side: 'below' as const }
+    const hostSize = { width: this.host.clientWidth, height: this.host.clientHeight }
+    const at = !anchored
+      ? { x: Math.max(CARD_MARGIN, place.x - this.box.width / 2), y: Math.max(CARD_MARGIN, place.y - this.box.height / 2), side: 'below' as const, height: this.box.height }
+      : held ? placePinnedCard(this.at, hostSize, this.box, avoid)
+        : { ...placePlanetCard(this.at, hostSize, this.box, coarse, avoid), height: this.box.height }
+    const fitted = at.height < this.box.height ? Math.floor(at.height) : undefined
+    const box = fitted === undefined ? this.box : { width: this.box.width, height: fitted }
     const nextX = Math.round(at.x), nextY = Math.round(at.y)
 
     if (!crossfaded && this.wipe > 0 && !this.reduced()) {
@@ -448,15 +550,16 @@ export class PlanetTooltip {
       }
     }
 
-    this.cover(held && cardCovers(at, this.box, avoid))
-    this.reportCardRect({ x: nextX, y: nextY, width: this.box.width, height: this.box.height })
+    this.fit(this.element, fitted)
+    this.cover(held && cardCovers(at, box, avoid))
+    this.reportCardRect({ x: nextX, y: nextY, width: box.width, height: box.height })
     this.element.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`
     this.element.dataset.side = at.side
-    const tail = planetCardTail(this.at, at, this.box)
+    const tail = planetCardTail(this.at, at, box)
     const tailEdge: TailEdge | 'none' = coarse || !anchored ? 'none' : tail.edge
     this.element.dataset.tail = tailEdge
     this.element.style.setProperty('--pc-tail', `${Math.round(tail.offset)}px`)
-    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, this.box, this.pendingCard.swatch[0], this.pendingCard.swatch[1])
+    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, box, this.pendingCard.swatch[0], this.pendingCard.swatch[1])
     if (tailBorder) this.element.style.setProperty('--pc-tail-border', tailBorder)
 
     this.renderedWorld = this.pointed

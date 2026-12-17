@@ -300,7 +300,8 @@
 .keep-other-devices .keep-guide-inner, .keep-manual-fold .keep-guide-inner { margin-top: 12px; }
 
 .mira-shell .keep-body .keep-newsletter-card p { margin: 0 0 16px; font-size: 15px; line-height: 1.55; }
-.keep-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.keep-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 12px; }
+.keep-newsletter-card .policy-links { justify-content: center; }
 .mira-shell .keep-body :is(a, button).keep-pill-btn, .keep-body :is(a, button).keep-pill-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; box-sizing: border-box; padding: 0 18px;

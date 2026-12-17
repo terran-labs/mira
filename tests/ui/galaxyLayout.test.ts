@@ -3,7 +3,8 @@ import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight,
 import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -215,7 +216,7 @@ describe('galaxy layout', () => {
     const pose = portraitLobbyArrival(bodies, width, height)
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    const disks = orbitLayout(bodies, pose.time, false, 'lobby').map(place => {
+    const disks = orbitLayout(bodies, pose.time, false, 'lobby-display').map(place => {
       const delta = place.position.map((value, i) => value - view.eye[i])
       const scale = width / 2 / (dot(delta, view.forward) * view.tan)
       return { x: width / 2 + dot(delta, view.right) * scale, y: height / 2 - dot(delta, view.up) * scale,
@@ -230,6 +231,88 @@ describe('galaxy layout', () => {
         expect(Math.hypot(disk.x - other.x, disk.y - other.y)).toBeGreaterThan(disk.radius + other.radius)
       }
     }
+  })
+
+  it.each([0, 1])('keeps both sides populated and fixed display guides physically clear in orbit mode %i', mode => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const original = params.get('lobby.resonantOrbits')!.value
+    params.set('lobby.resonantOrbits', mode)
+    try {
+      const epoch = 1_797_444_000
+      const initial = orbitLayout(bodies, epoch, false, 'lobby-display')
+      const motion = new LobbyOrbitMotion()
+      const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, value, axis) => sum + value * b[axis], 0)
+      const views = [0, Math.PI / 4, Math.PI / 2].map(yaw => poseView({ yaw, pitch: 0.42, reach: fitDistance(bodies), target: [0, 0, 0] }, 0.62))
+      const primaries = initial.flatMap((place, i) => place.path ? [i] : [])
+      for (let step = 0; step <= 120; step++) {
+        const time = epoch + LOBBY_ORBIT_PERIOD * step / 120
+        const frame = motion.sample(bodies, time, step * 1000, false, true)
+        for (const [i, place] of frame.entries()) {
+          expect(place.orbit).toBeCloseTo(initial[i].orbit, 12)
+          if (place.path) {
+            const { normal, nearest, eccentricity } = place.path
+            const r = Math.hypot(...place.position)
+            expect(dot(place.position, normal)).toBeCloseTo(0, 10)
+            expect(r).toBeCloseTo(place.orbit * (1 - eccentricity ** 2) /
+              (1 + eccentricity * dot(place.position, nearest) / r), 10)
+          }
+          for (const other of frame.slice(0, i)) {
+            expect(Math.hypot(...place.position.map((value, axis) => value - other.position[axis])))
+              .toBeGreaterThan(place.radius + other.radius)
+          }
+        }
+        for (const view of views) {
+          for (const axis of [view.right, view.forward]) {
+            const signed = primaries.map(i => dot(frame[i].position, axis))
+            expect(signed.filter(distance => distance < -frame[primaries[0]].radius).length).toBeGreaterThan(1)
+            expect(signed.filter(distance => distance > frame[primaries[0]].radius).length).toBeGreaterThan(1)
+          }
+        }
+        if (step === 120) for (const i of primaries) {
+          expect(Math.hypot(...frame[i].position.map((value, axis) => value - initial[i].position[axis]))).toBeLessThan(1e-9)
+        }
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', original)
+    }
+  })
+
+  it('turns a selected world only when a nearer globe covers it, including a moon behind its planet', () => {
+    // Bug caught: the selected world hidden behind another globe (or the Moon behind Alpine) with
+    // the view left as it was, or a clear selection turned for no reason.
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const base = orbitLayout(bodies, 0, false, 'lobby-display')
+    const pose = { yaw: 0.4, pitch: 0.16, distance: 16 }
+    const viewport = { width: 1440, height: 900, frame: [0.5, 0.5, 1] as const }
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const index = (id: string) => bodies.findIndex(body => body.id === id)
+    const towardEye = (p: readonly number[], share: number) => p.map((v, a) => v + (view.eye[a] - v) * share) as [number, number, number]
+    const covered = (places: OrbitPlace[], i: number, yaw: number) => {
+      const v = poseView({ ...pose, yaw, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+      const { project } = overviewProjection(v, viewport)
+      const discs = places.map(place => project(place.position, place.radius))
+      return discs.some((d, k) => k !== i && d.visible && d.depth < discs[i].depth && Math.hypot(d.x - discs[i].x, d.y - discs[i].y) < d.radius + discs[i].radius)
+    }
+    const yawMax = 0.6
+    // Clear: every globe where the orbits put it, Desert selected, nothing in front of it here.
+    const desert = index('desert')
+    if (!covered(base, desert, pose.yaw)) expect(selectedWorldPose(base, desert, pose, yawMax, viewport).yaw).toBe(pose.yaw)
+    // Blocked: Glacial moved onto Tropic's line of sight, nearer the eye.
+    const tropic = index('archipelago'), glacial = index('ice')
+    const blocked = base.map((place, k) => k === glacial ? { ...place, position: towardEye(base[tropic].position, 0.25) } : place)
+    expect(covered(blocked, tropic, pose.yaw)).toBe(true)
+    const turned = selectedWorldPose(blocked, tropic, pose, yawMax, viewport)
+    expect(turned.yaw).not.toBe(pose.yaw)
+    expect(Math.abs(turned.yaw - pose.yaw)).toBeLessThanOrEqual(yawMax + 1e-9)
+    expect(covered(blocked, tropic, turned.yaw)).toBe(false)
+    expect(turned.pitch).toBe(pose.pitch)
+    // The Moon behind Alpine is blocked; in front of it, it is not.
+    const moon = index('moon'), alpine = index('alpine')
+    const behind = base.map((place, k) => k === alpine ? { ...place, position: towardEye(base[moon].position, 0.2) } : place)
+    expect(covered(behind, moon, pose.yaw)).toBe(true)
+    expect(selectedWorldPose(behind, moon, pose, yawMax, viewport).yaw).not.toBe(pose.yaw)
+    const inFront = base.map((place, k) => k === moon ? { ...place, position: towardEye(base[alpine].position, 0.2) } : place)
+    if (!covered(inFront, moon, pose.yaw)) expect(selectedWorldPose(inFront, moon, pose, yawMax, viewport).yaw).toBe(pose.yaw)
   })
 
   it('preserves projected hits on the first retuned frame and keeps globe centers on the drawn ellipses', () => {

@@ -10,6 +10,11 @@ const WHIMSY_SPIN_SECONDS = new Map<string, number>([
 ])
 const DEFAULT_WHIMSY_SPIN: MotionStudySetting = Object.freeze({ mode: 'whimsy', rate: 1 })
 
+// The lobby formation makes a full circuit together. A local moon takes a
+// shorter lap so its motion is visible during a visit to the lobby.
+export const LOBBY_ORBIT_PERIOD = 150
+export const LOBBY_MOON_PERIOD = 18
+
 /** Seconds per displayed solar turn at 1×. Moons keep their clock by default. */
 export function lobbyWhimsySpinPeriod(recipe: string): number | undefined {
   return WHIMSY_SPIN_SECONDS.get(recipe)
