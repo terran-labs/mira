@@ -383,6 +383,9 @@ export function hasChamber(c: CavernPlacement): boolean {
 
 /** Depth of the cavity's bottom under the driven floor at `s`: hidden outside open portals, a seen floor inside. */
 function bottomAt(c: CavernPlacement, s: number): number {
+  // A real-hole trial cavern (realHoles.ts) has no lowered ground to hide a sunk bottom under: its
+  // floor is its own rock, at the floor, from the outer end of each apron in.
+  if (c.realHole) return -FLOOR_LIFT
   const entryOpen = smoothstep(c.portal + 2, c.portal - 4, s)
   const exitOpen = c.through && c.exitPortal !== undefined
     ? smoothstep(c.exitPortal - 2, c.exitPortal + 4, s)

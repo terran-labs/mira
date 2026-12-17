@@ -14,6 +14,7 @@
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { TerrainData } from './generate'
+import { realHoleState } from './caves/realHoles'
 
 /** Cells of wrapped ground past each edge of the tile: 32 cells, 128 m at 4 m cells. */
 export const COLLIDER_MARGIN = 32
@@ -113,6 +114,97 @@ export function createTerrainCollider(
     )
     collider.clearShapeCache()
     return collider
+  } finally {
+    longFrames.end('terrain.collider.create', spanStart)
+  }
+}
+
+/** Cells per side of one collider chunk in the real-hole trial (caves/realHoles.ts). */
+export const HOLE_CHUNK = 32
+
+/**
+ * The terrain's colliders. Without the real-hole trial: the one heightfield, exactly as
+ * `createTerrainCollider` builds it. With it: the same span cut into HOLE_CHUNK-cell chunks, each a
+ * heightfield unless it holds a cell a trial cave owns; such a chunk is one triangle mesh of the
+ * terrain's triangles for its other cells and the cave's skin for its owned cells, sharing the loop's
+ * vertices, so contacts are smoothed across the loop as across any other edge (#705).
+ */
+export function createTerrainColliders(world: RAPIER.World, data: TerrainData, centreX = 0, centreZ = 0): RAPIER.Collider[] {
+  const state = realHoleState(data)
+  if (!state) return [createTerrainCollider(world, data, centreX, centreZ)]
+  const spanStart = longFrames.start()
+  try {
+    longFrames.event('terrain.collider.create')
+    const n = data.resolution, period = n - 1, cell = data.cell, half = data.size / 2
+    const m = Math.min(COLLIDER_MARGIN, period)
+    const sx = Math.round(centreX / cell), sz = Math.round(centreZ / cell)
+    const span = period + 2 * m
+    const wrap = (g: number) => ((g % period) + period) % period
+    const heightAt = (gx: number, gz: number) => data.heights[(gz >= 0 && gz <= period ? gz : wrap(gz)) * n + (gx >= 0 && gx <= period ? gx : wrap(gx))]
+    // Skin triangles by the canonical cell holding their centroid.
+    const skinByCell = new Map<number, Array<[number, number, number, number, number, number, number, number, number]>>()
+    for (const skin of state.skins.values()) {
+      const P = skin.positions, I = skin.indices
+      for (let k = 0; k < I.length; k += 3) {
+        const a = I[k] * 3, b = I[k + 1] * 3, d = I[k + 2] * 3
+        const cxw = (P[a] + P[b] + P[d]) / 3, czw = (P[a + 2] + P[b + 2] + P[d + 2]) / 3
+        const key = wrap(Math.floor((czw + half) / cell)) * period + wrap(Math.floor((cxw + half) / cell))
+        let list = skinByCell.get(key)
+        if (!list) skinByCell.set(key, list = [])
+        list.push([P[a], P[a + 1], P[a + 2], P[b], P[b + 1], P[b + 2], P[d], P[d + 1], P[d + 2]])
+      }
+    }
+    const out: RAPIER.Collider[] = []
+    for (let bz = 0; bz < span; bz += HOLE_CHUNK) {
+      for (let bx = 0; bx < span; bx += HOLE_CHUNK) {
+        const cx = Math.min(HOLE_CHUNK, span - bx), cz = Math.min(HOLE_CHUNK, span - bz)
+        // Grid index of the chunk's first sample, and the world x of grid index 0 in this image.
+        const gx0 = bx - m + sx, gz0 = bz - m + sz
+        let anyOwned = false
+        for (let j = 0; j < cz && !anyOwned; j++) for (let i = 0; i < cx; i++) {
+          if (state.owned[wrap(gz0 + j) * period + wrap(gx0 + i)]) { anyOwned = true; break }
+        }
+        if (!anyOwned) {
+          const cols = new Float32Array((cx + 1) * (cz + 1))
+          for (let i = 0; i <= cx; i++) for (let j = 0; j <= cz; j++) cols[i * (cz + 1) + j] = heightAt(gx0 + i, gz0 + j)
+          const desc = RAPIER.ColliderDesc.heightfield(cz, cx, cols, { x: cx * cell, y: 1, z: cz * cell }, RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES)
+            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(1)
+            .setTranslation(-half + (gx0 + cx / 2) * cell, 0, -half + (gz0 + cz / 2) * cell)
+          out.push(world.createCollider(desc))
+          continue
+        }
+        const verts: number[] = [], idx: number[] = []
+        const keyed = new Map<string, number>()
+        const vertex = (x: number, y: number, z: number) => {
+          const key = `${Math.round(x * 256)},${Math.round(z * 256)}`
+          const known = keyed.get(key)
+          if (known !== undefined) return known
+          keyed.set(key, verts.length / 3)
+          verts.push(x, y, z)
+          return verts.length / 3 - 1
+        }
+        for (let j = 0; j < cz; j++) for (let i = 0; i < cx; i++) {
+          const gx = gx0 + i, gz = gz0 + j
+          const x0 = -half + gx * cell, z0 = -half + gz * cell
+          const ownedKey = wrap(gz) * period + wrap(gx)
+          if (state.owned[ownedKey]) {
+            // The cave's skin for this cell, moved to this image of the tile.
+            const list = skinByCell.get(ownedKey)
+            if (!list) continue
+            const ox = x0 - (-half + wrap(gx) * cell), oz = z0 - (-half + wrap(gz) * cell)
+            for (const t of list) idx.push(vertex(t[0] + ox, t[1], t[2] + oz), vertex(t[3] + ox, t[4], t[5] + oz), vertex(t[6] + ox, t[7], t[8] + oz))
+            continue
+          }
+          const a = vertex(x0, heightAt(gx, gz), z0), b = vertex(x0 + cell, heightAt(gx + 1, gz), z0)
+          const d = vertex(x0, heightAt(gx, gz + 1), z0 + cell), e = vertex(x0 + cell, heightAt(gx + 1, gz + 1), z0 + cell)
+          idx.push(a, d, b, b, d, e)
+        }
+        const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(idx), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(1)
+        out.push(world.createCollider(desc))
+      }
+    }
+    return out
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }

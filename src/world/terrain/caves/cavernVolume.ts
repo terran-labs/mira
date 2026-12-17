@@ -238,7 +238,10 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     return 2.5 * (1 - smoothstep(0, 3, edge))
   }
   /** The hill's surface at (s, t) as the field takes it: sunk at the box's sides and on open ground. */
-  const fieldGround = (s: number, t: number, before: number) => before - Math.max(
+  // A real-hole trial cavern (realHoles.ts) keeps the hill: its rock meets the terrain's own surface,
+  // sunk only at the meshed box's sides where nothing is drawn.
+  const real = c.realHole === true
+  const fieldGround = (s: number, t: number, before: number) => real ? before - boxSink(s, t) : before - Math.max(
     boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, planDistance(c, s, t)))
 
   // --- Grid cells of the hill's surface: which exist, and which the meshed skin replaces -----
@@ -326,8 +329,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
       toWorld(c, s, t, world)
       const before = heightBefore(world.x, world.z)
       const pd = planDistance(c, s, t)
-      const ground = before - Math.max(
-        boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
+      const ground = fieldGround(s, t, before)
       // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
       if (pd > fastSkipPlan) {
         for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
@@ -564,6 +566,13 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]; rock.glow[i] = vGlow[v]
   }
 
+  if (real) {
+    // The trial: the terrain's chunk holds the hill and the skin, so the cave collides with its rock
+    // only, floor included (there is no lowered heightfield under it).
+    assertFiniteArrays(rock.positions, rock.normals, rock.glow)
+    return { ground: { positions: new Float32Array(0), normals: new Float32Array(0), volcanic: new Float32Array(0), road: new Float32Array(0), ao: new Float32Array(0), indices: new Uint32Array(0) },
+      rock, collider: { vertices: rock.positions.slice(), indices: rock.indices.slice() }, ms: performance.now() - start }
+  }
   // One triangle list for physics: the ground first, then the rock without its floor.
   const vertices = new Float32Array((groundCount + rockCount) * 3)
   vertices.set(ground.positions); vertices.set(rock.positions, groundCount * 3)
@@ -578,6 +587,10 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   assertFinite(ground.positions); assertFinite(ground.normals)
   assertFinite(rock.positions); assertFinite(rock.normals); assertFinite(rock.glow)
   return { ground, rock, collider: { vertices, indices }, ms: performance.now() - start }
+}
+
+function assertFiniteArrays(...arrays: Float32Array[]): void {
+  for (const a of arrays) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error('cavern volume: non-finite vertex')
 }
 
 /** Height of the hill's surface over a cavern at a world position, as it was before the carve. */

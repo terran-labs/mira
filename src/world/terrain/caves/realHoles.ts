@@ -16,7 +16,7 @@
  * same vertices, heights and normals, with no T-junction and no overlap.
  */
 import type { TerrainData } from '../generate'
-import { type CavernPlacement, type RockSample, planDistance, rockField, toLocal, toWorld } from './cavernShape'
+import { FLOOR_LIFT, type CavernPlacement, type RockSample, floorAt, planDistance, rockField, toLocal, toWorld } from './cavernShape'
 
 /** Which caverns the trial opens, by index in `data.caverns`, and whether it adds the stacked crossing. */
 export interface RealHoleTrial { caverns: readonly number[]; crossing: boolean; crossingFloor?: number }
@@ -79,7 +79,12 @@ export function terrainNormalAt(data: TerrainData, x: number, z: number, out: nu
 export function surfaceField(data: TerrainData, c: CavernPlacement, x: number, z: number, dy = 0, sample: RockSample = { value: 0, skin: 0 }): number {
   const local = toLocal(c, x, z, { s: 0, t: 0 })
   const h = terrainSurfaceAt(data, x, z)
-  return rockField(c, local.s, local.t, h + dy, h, sample).value
+  const v = rockField(c, local.s, local.t, h + dy, h, sample).value
+  // Ground at or below the tunnel's floor is ground, not an opening: in front of a mouth the hill falls
+  // away under the floor's height, the tunnel's profile is air over it, and cutting it would leave
+  // nothing under a wheel (measured: Mire 944053 cavern 2, 2 to 6 m before its east mouth).
+  if (dy <= 0 && h + dy <= floorAt(c, local.s) + FLOOR_LIFT) return v > 0.01 ? v : 0.01
+  return v
 }
 
 const LATTICE = 4

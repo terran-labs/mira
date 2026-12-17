@@ -21,7 +21,8 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
-import { createTerrainCollider } from './collider'
+import { createTerrainColliders } from './collider'
+import { applyRealHoleTrial } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -187,7 +188,8 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
   }
-  private collider: RAPIER.Collider
+  /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
+  private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
   private readonly unsubscribe: () => void
   private pending = false
@@ -255,6 +257,7 @@ export class ProceduralTerrain implements Terrain {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
     this.data = this.generate()
+    applyRealHoleTrial(this.data)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
@@ -263,7 +266,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
-    this.collider = createTerrainCollider(game.world, this.data)
+    this.colliders = createTerrainColliders(game.world, this.data)
     this.syncIce()
     // Level of detail follows the camera once per frame, after the camera has moved.
     // Warm the actual pool objects so a later rung can reuse their GPU bindings.
@@ -615,8 +618,8 @@ export class ProceduralTerrain implements Terrain {
       const cell = this.data.cell
       this.colliderX = Math.round(x / cell) * cell
       this.colliderZ = Math.round(z / cell) * cell
-      this.game.world.removeCollider(this.collider, true)
-      this.collider = createTerrainCollider(this.game.world, this.data, this.colliderX, this.colliderZ)
+      for (const c of this.colliders) this.game.world.removeCollider(c, true)
+      this.colliders = createTerrainColliders(this.game.world, this.data, this.colliderX, this.colliderZ)
     } finally {
       longFrames.end('terrain.collider.move', spanStart)
     }
@@ -896,6 +899,7 @@ export class ProceduralTerrain implements Terrain {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
     } else this.data = this.generate()
+    applyRealHoleTrial(this.data)
     this.sampler.data = this.data
     this.look.setSummit(this.summitHeight())
     this.lightLake()
@@ -903,10 +907,10 @@ export class ProceduralTerrain implements Terrain {
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
-      this.game.world.removeCollider(this.collider, true)
+      for (const c of this.colliders) this.game.world.removeCollider(c, true)
       this.colliderX = 0
       this.colliderZ = 0
-      this.collider = createTerrainCollider(this.game.world, this.data)
+      this.colliders = createTerrainColliders(this.game.world, this.data)
       this.iceDirty = true; this.syncIce()
     } finally {
       longFrames.end('terrain.collider.replace', colliderStart)
@@ -1919,7 +1923,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip?.look.dispose()
     this.caveRock.dispose()
     this.look.dispose()
-    this.game.world.removeCollider(this.collider, false)
+    for (const c of this.colliders) this.game.world.removeCollider(c, false)
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
