@@ -271,3 +271,16 @@ main:has(> #ufo-panel) {
   .ufs-stage { height:min(56svh,440px) }
 }
 @media (prefers-reduced-motion: reduce) { .ufs-stage > canvas:first-child { transition:none } }
+
+/* #630: a finish choice and the "See on a world" visit on each study card. */
+.ufo-finishes { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px }
+.ufo-finishes button {
+  font: inherit; font-size: 0.82em; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent); background: transparent; color: inherit;
+}
+.ufo-finishes button[aria-checked=true] { background: color-mix(in srgb, currentColor 14%, transparent); border-color: currentColor }
+.ufo-visit {
+  display: inline-block; margin: 6px 0 2px; padding: 6px 14px; border-radius: 999px; font-weight: 600;
+  text-decoration: none; color: inherit; border: 1px solid currentColor;
+}
+.ufo-visit:hover, .ufo-visit:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent) }

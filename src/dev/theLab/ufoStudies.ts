@@ -11,13 +11,15 @@ import './ufoStudies.css'
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
 import {
-  CRAFT_FORMS, CRAFT_SCALE_RANGE, CRAFT_STYLE_IDS, CRAFT_TRIANGLE_BUDGET, STYLE_INFO, UFO_PARAM_IDS,
+  CRAFT_FORMS, CRAFT_SCALE_RANGE, CRAFT_TRIANGLE_BUDGET, STYLE_INFO, UFO_PARAM_IDS,
   HullMist, craftChoices, disposeCraftMaterials, generateCraft,
   type Craft, type CraftLod, type CraftStyleId,
 } from '../../world/ufo/craft'
 import { disposeMistMaterial } from '../../world/ufo/craft/mist'
 import { waitForLabRelease } from './lifetime'
 import { SPECIMENS, type Specimen, type StudyClassId } from './ufoStudiesBoard'
+import { OPAL_FINISHES, OPAL_SHAPES, type OpalShape } from '../../world/ufo/motion/opalVisitSwitch'
+import { wireUfoVisitLink } from './ufoStudiesVisit'
 import { UFO_LAB_SLOTS, type UfoLabContext, type UfoLabStudy } from './ufoStudiesMounts'
 import { hullAngle, observatoryScenery } from './ufoStudiesObservatory'
 import { UfoViews, formatMetres, heightBar, leviathanSilhouette, type View } from './ufoStudiesViews'
@@ -26,8 +28,17 @@ const CLASS_LABEL: Record<StudyClassId, string> = {
   orb: 'Orbs and lights', saucer: 'Saucer', lens: 'Lens', pyramid: 'Pyramid', monolith: 'Monolith shell', capsule: 'Capsule',
   triangle: 'Triangle', cigar: 'Cigar', jellyfish: 'Jellyfish', cloudship: 'Cloud ship', corona: 'Corona',
 }
-const STUDY_CLASSES = Object.keys(CLASS_LABEL) as StudyClassId[]
-const INITIAL_CLASS: StudyClassId = 'monolith'
+/**
+ * The studies offer three shapes now (#630). The owner, 16 December 2026: "The black triangle, the
+ * pyramid and the boomerang are all super fun shapes. Throw out the rest for now." The other
+ * classes, forms and finishes stay in the generator and the board's records, so earlier links still
+ * build; a link naming one opens on the triangle instead.
+ */
+const STUDY_CLASSES: StudyClassId[] = ['triangle', 'pyramid']
+const STUDY_FORMS: Partial<Record<StudyClassId, readonly string[]>> = { triangle: ['black-triangle', 'boomerang'], pyramid: ['square'] }
+const INITIAL_CLASS: StudyClassId = 'triangle'
+/** The board's record for each of the three shapes, kept for its sources. */
+const SPECIMEN_OF: Record<OpalShape['id'], string> = { triangle: 'black-triangle', pyramid: 'pyramid', boomerang: 'boomerang' }
 const FORM_LABEL = (f: string) => f === 'stepped' ? 'Split pyramid' : f.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())
 
 /** Optional studies from the motion and sound branches. Missing files resolve to nothing. */
@@ -222,7 +233,12 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   // --------------------------------------------------------------------------------------
   // Inspiration board.
   const board = $<HTMLElement>('.ufo-board')
-  for (const s of SPECIMENS) {
+  const boardCraft = new Map<string, Craft>()
+  const studySpecimens: (Specimen & { shape: OpalShape })[] = OPAL_SHAPES.map(shape => {
+    const record = SPECIMENS.find(x => x.id === SPECIMEN_OF[shape.id])!
+    return { ...record, id: shape.id, name: shape.label, classId: shape.classId as StudyClassId, form: shape.form, seed: shape.seed, style: shape.finish, shape }
+  })
+  for (const s of studySpecimens) {
     const card = document.createElement('article')
     card.className = 'ufo-card'
     card.dataset.basis = s.basis
@@ -230,10 +246,22 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     card.innerHTML = `<div class="ufo-tile"><canvas aria-label="${esc(s.name)}, drawn by the generator"></canvas></div>
       <div class="ufo-card-body"><div class="ufo-card-meta"><span class="ufo-basis">${s.basis}</span><button type="button" class="ufo-open" title="Open in the workbench">Workbench</button></div>
       <h4>${esc(s.name)}</h4><p>${esc(s.line)}</p>
+      <div class="ufo-finishes" role="radiogroup" aria-label="${esc(s.name)} finish">${OPAL_FINISHES.map(f => `<button type="button" role="radio" data-finish="${f}" aria-checked="${f === s.style}">${esc(STYLE_INFO[f].label)}</button>`).join('')}</div>
+      <a class="ufo-visit" href="#">See on a world</a>
       <p class="ufo-sources">${s.sources.length ? s.sources.map(x => `<a href="${esc(x.href)}" target="_blank" rel="noopener noreferrer">${esc(x.label)}</a>`).join(' · ') : ''}</p></div>`
     board.append(card)
+    let finish: CraftStyleId = s.style
+    for (const b of card.querySelectorAll<HTMLButtonElement>('.ufo-finishes button')) {
+      b.addEventListener('click', () => {
+        finish = b.dataset.finish as CraftStyleId
+        for (const o of card.querySelectorAll<HTMLButtonElement>('.ufo-finishes button')) o.setAttribute('aria-checked', String(o === b))
+        // A finish swaps the material pair only; the geometry stays.
+        boardCraft.get(s.id)?.setStyle(finish)
+      }, { signal })
+    }
+    wireUfoVisitLink(card.querySelector<HTMLAnchorElement>('.ufo-visit')!, () => ({ shape: s.shape.id, finish }), portal, signal)
     card.querySelector('.ufo-open')!.addEventListener('click', () => {
-      bench.classId = s.classId; bench.form = s.form; bench.seed = s.seed; bench.style = s.style; bench.scale = 0
+      bench.classId = s.classId; bench.form = s.form; bench.seed = s.seed; bench.style = finish; bench.scale = 0
       syncBench()
       void rebuild()
       $('#ufo-workbench').scrollIntoView({ block: 'start' })
@@ -244,6 +272,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     const { scene, floor, fit } = scenery.makeScene(views)
     const camera = new THREE.PerspectiveCamera(30, 1.6, 0.1, 1000)
     const craft = make({ classId: s.classId, form: s.form, seed: s.seed, style: s.style, lod: 0 })
+    boardCraft.set(s.id, craft)
     const R = craft.anchors.hullEnvelope.boundingRadius
     fit(R)
     seat(craft, R * 0.55)
@@ -265,7 +294,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     // `u.wseed`: the arrivals study owns `u.seed`.
     seed: Number.isFinite(Number(query.get('u.wseed'))) && query.get('u.wseed') ? Math.trunc(Number(query.get('u.wseed'))) : 17,
     scale: Math.max(0, Number(query.get('u.scale')) || 0),
-    style: (CRAFT_STYLE_IDS as readonly string[]).includes(query.get('u.style') ?? '') ? query.get('u.style') as CraftStyleId : 'pearl-liquid-metal' as CraftStyleId,
+    style: (OPAL_FINISHES as readonly string[]).includes(query.get('u.style') ?? '') ? query.get('u.style') as CraftStyleId : 'opal-pearl-shell' as CraftStyleId,
     lod: (['0', '1', '2'].includes(query.get('u.lod') ?? '') ? Number(query.get('u.lod')) : 0) as CraftLod,
   }
   const classBox = $<HTMLElement>('.ufo-classes')
@@ -284,13 +313,14 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   const naturalInput = $<HTMLInputElement>('#ufo-natural')
   const styleSelect = $<HTMLSelectElement>('#ufo-style')
   const lodSelect = $<HTMLSelectElement>('#ufo-lod')
-  for (const id of CRAFT_STYLE_IDS) styleSelect.add(new Option(STYLE_INFO[id].label, id))
+  for (const id of OPAL_FINISHES) styleSelect.add(new Option(STYLE_INFO[id].label, id))
   for (const [v, l] of [['0', 'Close (level 0)'], ['1', 'Middle (level 1)'], ['2', 'Far (level 2)']]) lodSelect.add(new Option(l, v))
 
   function syncBench() {
     for (const b of classBox.querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.class === bench.classId))
-    formSelect.replaceChildren(new Option('From the seed', ''), ...CRAFT_FORMS[bench.classId].map(f => new Option(FORM_LABEL(f), f)))
-    if (!CRAFT_FORMS[bench.classId].includes(bench.form)) bench.form = ''
+    const forms = STUDY_FORMS[bench.classId] ?? CRAFT_FORMS[bench.classId]
+    formSelect.replaceChildren(...forms.map(f => new Option(f === 'black-triangle' ? 'Triangle' : FORM_LABEL(f), f)))
+    if (!forms.includes(bench.form)) bench.form = forms[0]
     formSelect.value = bench.form
     seedInput.value = String(bench.seed)
     const [lo, hi] = [Math.min(CRAFT_SCALE_RANGE[bench.classId][0], 1), Math.max(CRAFT_SCALE_RANGE[bench.classId][1], 1200)]
@@ -393,7 +423,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   // --------------------------------------------------------------------------------------
   // Art style studies: the workbench craft in every style.
   const styleGrid = $<HTMLElement>('.ufo-styles')
-  const styleSlots = CRAFT_STYLE_IDS.map(id => {
+  const styleSlots = OPAL_FINISHES.map(id => {
     const fig = document.createElement('figure')
     fig.className = 'ufo-style'
     fig.innerHTML = `<div class="ufo-tile"><canvas aria-label="${esc(STYLE_INFO[id].label)}"></canvas></div><figcaption><strong>${esc(STYLE_INFO[id].label)}</strong><span>${esc(STYLE_INFO[id].summary)}</span></figcaption>`
@@ -436,21 +466,12 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   // --------------------------------------------------------------------------------------
   // Hull mist study.
   const MIST_CHOICES: { id: string; label: string; classId: StudyClassId; form: string; seed: number; style: CraftStyleId; scale?: number }[] = [
-    { id: 'lantern', label: 'Lantern', classId: 'monolith', form: 'lantern', seed: 17, style: 'pearl-liquid-metal' },
-    { id: 'pair', label: 'Pair', classId: 'monolith', form: 'pair', seed: 17, style: 'weathered-stone' },
-    { id: 'tide', label: 'Tide column', classId: 'monolith', form: 'tide-column', seed: 31, style: 'obsidian-mirror' },
-    { id: 'leaf', label: 'Folded leaf', classId: 'monolith', form: 'folded-leaf', seed: 5, style: 'weathered-stone' },
-    { id: 'saucer', label: 'Domed saucer', classId: 'saucer', form: 'domed', seed: 21, style: 'pearl-liquid-metal', scale: 160 },
-    { id: 'pyramid', label: 'Great pyramid', classId: 'pyramid', form: 'square', seed: 6, style: 'obsidian-mirror', scale: 600 },
-    { id: 'stepped', label: 'Split pyramid', classId: 'pyramid', form: 'stepped', seed: 6, style: 'obsidian-mirror', scale: 600 },
-    { id: 'capsule', label: 'Capsule', classId: 'capsule', form: 'tic-tac', seed: 3, style: 'porcelain', scale: 12 },
-    { id: 'cigar', label: 'Cigar', classId: 'cigar', form: 'cigar', seed: 9, style: 'pearl-liquid-metal', scale: 80 },
-    { id: 'triangle', label: 'Black triangle', classId: 'triangle', form: 'black-triangle', seed: 2, style: 'obsidian-mirror', scale: 60 },
-    { id: 'bench', label: 'The workbench craft', classId: 'monolith', form: '', seed: 0, style: 'weathered-stone' },
+    ...OPAL_SHAPES.map(shape => ({ id: shape.id, label: shape.label, classId: shape.classId as StudyClassId, form: shape.form, seed: shape.seed, style: shape.finish, scale: 60 })),
+    { id: 'bench', label: 'The workbench craft', classId: 'triangle', form: 'black-triangle', seed: 0, style: 'opal-pearl-shell' },
   ]
   const mistSelect = $<HTMLSelectElement>('#ufo-mist-craft')
   for (const c of MIST_CHOICES) mistSelect.add(new Option(c.label, c.id))
-  mistSelect.value = MIST_CHOICES.some(c => c.id === query.get('u.mist')) ? query.get('u.mist')! : 'lantern'
+  mistSelect.value = MIST_CHOICES.some(c => c.id === query.get('u.mist')) ? query.get('u.mist')! : 'triangle'
   const mistCanvas = $<HTMLCanvasElement>('#ufo-mist-canvas')
   const mistScene = scenery.makeScene(views)
   const mistCamera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 1000)
@@ -586,8 +607,9 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     if (signal.aborted) return
     state.textContent = 'Preparing the fleet…'
     const canvases = [...board.querySelectorAll<HTMLCanvasElement>('canvas')]
-    for (let i = 0; i < SPECIMENS.length; i++) {
-      await mountSpecimen(SPECIMENS[i], canvases[i])
+    // The three studies, each into its own card's canvas (#630).
+    for (let i = 0; i < studySpecimens.length; i++) {
+      await mountSpecimen(studySpecimens[i], canvases[i])
       if (signal.aborted) return
     }
     clearTimeout(styleTimer)
@@ -643,7 +665,7 @@ const PAGE = `
     <div class="ufo-hero-head">
       <h2>UFO Studies</h2>
       <nav class="ufo-toc" aria-label="Jump to a study">
-        <a href="#ufo-board-title">Fleet</a><a href="#ufo-workbench-title">Workbench</a>
+        <a href="#ufo-board-title">Studies</a><a href="#ufo-workbench-title">Workbench</a>
         <a href="#ufo-motion-title">Motion &amp; sound</a><a href="#ufo-mist-title">Mist</a>
       </nav>
     </div>
@@ -667,8 +689,8 @@ const PAGE = `
   <div class="ufo-gallery">
     <section class="ufo-section" aria-labelledby="ufo-board-title">
       <div class="ufo-section-head">
-        <h3 id="ufo-board-title">The fleet</h3>
-        <p class="ufo-intro">Live, seeded craft drawn from official reports, witness accounts, fiction and Mira originals.</p>
+        <h3 id="ufo-board-title">Three studies</h3>
+        <p class="ufo-intro">The triangle, the pyramid and the boomerang in friendly opalescent whites, under the same lights. Choose a finish, then see one fly past you on a real world.</p>
       </div>
       <div class="ufo-board"></div>
       <details class="ufo-research">
@@ -707,7 +729,7 @@ const PAGE = `
     </section>
 
     <section class="ufo-section" aria-labelledby="ufo-styles-title">
-      <div class="ufo-section-head"><h3 id="ufo-styles-title">Material studies</h3><p class="ufo-intro">The workbench hull under the same lights in every finish.</p></div>
+      <div class="ufo-section-head"><h3 id="ufo-styles-title">Material studies</h3><p class="ufo-intro">The workbench hull under the same lights in each opalescent finish.</p></div>
       <div class="ufo-styles"></div>
     </section>
 
