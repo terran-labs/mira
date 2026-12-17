@@ -16,6 +16,8 @@ export interface ReyMotionInput {
   readonly reset?: boolean
   /** The lower body is buoyant and cannot hold a terrain plant. */
   readonly swimming?: boolean
+  /** World-space direction from the rider toward the grapple anchor. */
+  readonly towDirection?: Readonly<Vector3>
 }
 
 interface Leg {
@@ -87,6 +89,10 @@ export class ReyMotion {
   private readonly lower = new Quaternion()
   private readonly ankle = new Quaternion()
   private readonly basis = new Matrix4()
+  private readonly aim = new Vector3()
+  private readonly aimRotation = new Quaternion()
+  private readonly parentFrame = new Quaternion()
+  private readonly riderToParent = new Quaternion()
 
   update(p: ReyPoseInput & ReyMotionInput, rig: ReyMotionRig): Readonly<ReyMotionPose> {
     const dt = Number.isFinite(p.dt) ? Math.max(0, Math.min(p.dt, 0.1)) : 0
@@ -124,7 +130,9 @@ export class ReyMotion {
       - this.strideWeight * (1 - blend) * (0.117 - 0.016 * Math.abs(Math.sin(phase)))
     rig.pelvis.position.x = -carve * 0.16
     rig.pelvis.position.z = blend * 0.04 * Math.max(-1, Math.min(1, -p.verticalSpeed / 5))
-    rig.pelvis.rotation.set(glide * 1.05 + (1 - blend) * Math.min(0.18, Math.max(-0.14, p.forwardSpeed * 0.016)),
+    // The torso extends along +Y, so negative pitch brings the chest toward -Z.
+    const walkLean = Math.min(0.18, Math.max(-0.14, p.forwardSpeed * 0.016))
+    rig.pelvis.rotation.set(-glide * 1.05 - (1 - blend) * (1 - glide) * walkLean,
       stanceYaw, -carve * 0.23 + twist * 0.036)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
@@ -137,20 +145,40 @@ export class ReyMotion {
     this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot)
     this.solveLeg(rig, rig.rightLeg, this.gait.right, this.rightFoot, blend, glide, onFoot)
 
-    const tow = p.towed ? 1 : 0
-    const balance = blend * (1 - tow * 0.6)
-    const strafe = p.lateralSpeed / Math.max(1, p.speed)
-    const longitudinal = p.forwardSpeed / Math.max(1, p.speed)
-    const armSwing = swing * longitudinal * (0.38 + this.strideWeight * 0.25)
-    const armX = -tow * 1.15 - glide * 0.35
-    const armZ = 0.14 + balance * 0.76 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
-    const elbow = -0.22 - this.strideWeight * 0.38 - tow * 0.35 - blend * 0.28
-    rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
-    rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
-    rig.leftArm.elbow.rotation.set(elbow, 0, 0)
-    rig.rightArm.elbow.rotation.set(elbow, 0, 0)
+    if (p.towed) {
+      this.aim.set(0, 0, -1)
+      if (p.towDirection) this.aim.copy(p.towDirection).applyQuaternion(this.inverseRoot)
+      // Keep the hands in front of the rider while reaching across toward a side anchor.
+      this.aim.z = Math.min(-0.22, this.aim.z)
+      this.aim.normalize()
+      this.reach(rig.leftArm, -1)
+      this.reach(rig.rightArm, 1)
+    } else {
+      const strafe = p.lateralSpeed / Math.max(1, p.speed)
+      const longitudinal = p.forwardSpeed / Math.max(1, p.speed)
+      const armSwing = swing * longitudinal * (0.38 + this.strideWeight * 0.25)
+      const armX = (1 - blend) * 0.07 + glide * 0.35
+      const armZ = 0.14 + blend * 0.76 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
+      // Arms extend along -Y. Positive pitch swings the hands toward -Z.
+      const elbow = 0.22 + this.strideWeight * 0.38 + blend * 0.28
+      rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
+      rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
+      rig.leftArm.elbow.rotation.set(elbow, 0, 0)
+      rig.rightArm.elbow.rotation.set(elbow, 0, 0)
+    }
+
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
-    rig.head.rotation.set(-glide * 0.78, this.headYaw, carve * 0.3)
+    rig.head.rotation.set(0, this.headYaw, carve * 0.3)
+    if (p.towed || glide > 0) {
+      if (!p.towed) {
+        this.aim.set(p.lateralSpeed, p.verticalSpeed, -Math.max(0.1, p.forwardSpeed)).normalize()
+      }
+      this.right.crossVectors(this.aim, UP).normalize()
+      this.up.crossVectors(this.right, this.aim)
+      this.aimRotation.setFromRotationMatrix(this.basis.makeBasis(this.right, this.up, this.forward.copy(this.aim).negate()))
+      this.aimRotation.premultiply(this.jointParentFrame(rig.head))
+      rig.head.quaternion.slerp(this.aimRotation, p.towed ? 1 : glide)
+    }
 
     this.pose.gaitPhase = phase
     this.pose.boardBlend = blend
@@ -158,6 +186,25 @@ export class ReyMotion {
     this.pose.crouch = p.crouch
     this.pose.grounded = grounded
     return this.pose
+  }
+
+  /** Convert rider-frame directions into the posed torso frame. */
+  private jointParentFrame(joint: Object3D): Quaternion {
+    this.riderToParent.copy(this.rootRotation)
+    if (joint.parent) {
+      joint.parent.getWorldQuaternion(this.parentFrame)
+      this.riderToParent.premultiply(this.parentFrame.invert())
+    }
+    return this.riderToParent
+  }
+
+  private reach(arm: Arm, side: -1 | 1): void {
+    this.forward.copy(this.aim)
+    this.forward.x -= side * 0.24
+    this.forward.y -= 0.12
+    this.forward.applyQuaternion(this.jointParentFrame(arm.shoulder)).normalize()
+    arm.shoulder.quaternion.setFromUnitVectors(DOWN, this.forward)
+    arm.elbow.rotation.set(0.16, 0, 0)
   }
 
   private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot): void {

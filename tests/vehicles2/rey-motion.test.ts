@@ -141,6 +141,70 @@ describe('Rey’s planted gait', () => {
   })
 })
 
+describe('Rey’s upper body', () => {
+  function handReach(arm: ReyRig['leftArm']): T.Vector3 {
+    const wrist = arm.elbow.localToWorld(new T.Vector3(0, -0.25, 0))
+    return wrist.sub(arm.shoulder.getWorldPosition(new T.Vector3()))
+  }
+
+  it('leans the head ahead of the hips in a glide and looks along travel', () => {
+    const { rig, motion } = rigFixture()
+    rig.object.rotation.y = 0.7
+    const travel = new T.Vector3(3, -4, -15)
+    motion.update({
+      ...basePose, grounded: false, glideBlend: 1, speed: Math.hypot(travel.x, travel.z),
+      forwardSpeed: -travel.z, lateralSpeed: travel.x, verticalSpeed: travel.y,
+    }, rig)
+    const pelvis = rig.pelvis.getWorldPosition(new T.Vector3())
+    const head = rig.head.getWorldPosition(new T.Vector3())
+    const riderForward = new T.Vector3(0, 0, -1).applyQuaternion(rig.object.quaternion)
+    expect(head.sub(pelvis).dot(riderForward)).toBeGreaterThan(0)
+    const look = new T.Vector3(0, 0, -1).applyQuaternion(rig.head.getWorldQuaternion(new T.Quaternion()))
+    expect(look.dot(travel.applyQuaternion(rig.object.quaternion).normalize())).toBeGreaterThan(0.98)
+  })
+
+  it('reaches both hands toward a tow ahead of a sideways board stance', () => {
+    const { rig, motion } = rigFixture()
+    rig.object.rotation.set(0.08, 0.7, 0.2)
+    const towDirection = new T.Vector3(0.4, 0.1, -1).normalize().applyQuaternion(rig.object.quaternion)
+    motion.update({
+      ...basePose, boardBlend: 1, boardActive: true, physicalBank: true, bankRad: 0.2, towed: true, towDirection,
+    }, rig)
+    const riderForward = new T.Vector3(0, 0, -1).applyQuaternion(rig.object.quaternion)
+    for (const arm of [rig.leftArm, rig.rightArm]) {
+      const reach = handReach(arm)
+      expect(reach.dot(riderForward)).toBeGreaterThan(0)
+      expect(reach.normalize().dot(towDirection)).toBeGreaterThan(0.85)
+    }
+  })
+
+  it('hangs both hands in front at rest and counter-swings them during a forward walk', () => {
+    const { rig, motion } = rigFixture()
+    rig.object.position.y = REY_REST_HEIGHT
+    motion.update({ ...basePose, reset: true }, rig)
+    for (const arm of [rig.leftArm, rig.rightArm]) {
+      const reach = handReach(arm)
+      expect(reach.y).toBeLessThan(0)
+      expect(reach.z).toBeLessThan(0)
+    }
+
+    const speed = 3
+    let leftArmLed = false
+    let rightArmLed = false
+    for (let frame = 1; frame < 90; frame++) {
+      rig.object.position.z = -frame * speed * basePose.dt
+      motion.update({ ...basePose, speed, forwardSpeed: speed }, rig)
+      const head = rig.head.getWorldPosition(new T.Vector3())
+      expect(head.z).toBeLessThan(rig.pelvis.getWorldPosition(new T.Vector3()).z)
+      const footDifference = sole(rig.leftLeg.ankle).z - sole(rig.rightLeg.ankle).z
+      const armDifference = handReach(rig.leftArm).z - handReach(rig.rightArm).z
+      leftArmLed ||= armDifference < -0.08 && footDifference > 0.08
+      rightArmLed ||= armDifference > 0.08 && footDifference < -0.08
+    }
+    expect(leftArmLed && rightArmLed).toBe(true)
+  })
+})
+
 describe('Rey’s board support', () => {
   it('hovers without thrust over a ledge whose centre projection has no supporting collider', () => {
     const h = harness(9.81, false)
