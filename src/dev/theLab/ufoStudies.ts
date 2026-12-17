@@ -607,8 +607,9 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     if (signal.aborted) return
     state.textContent = 'Preparing the fleet…'
     const canvases = [...board.querySelectorAll<HTMLCanvasElement>('canvas')]
-    for (let i = 0; i < SPECIMENS.length; i++) {
-      await mountSpecimen(SPECIMENS[i], canvases[i])
+    // The three studies, each into its own card's canvas (#630).
+    for (let i = 0; i < studySpecimens.length; i++) {
+      await mountSpecimen(studySpecimens[i], canvases[i])
       if (signal.aborted) return
     }
     clearTimeout(styleTimer)
