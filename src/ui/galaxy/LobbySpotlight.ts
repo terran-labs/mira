@@ -233,10 +233,12 @@ export class LobbySpotlight {
           const wrap = document.createElement('div')
           wrap.className = 'wi-cards spotlight-setting'
           if (control.matches('select, input')) {
+            // Laid out as the inspector's own rows (the sliders beside it): its label, and the
+            // control where their slider and number stand, at the same height (#747).
             const label = document.createElement('label')
-            label.className = 'spotlight-field'
-            label.textContent = item.label
-            label.append(control)
+            label.className = 'spotlight-field wi-row'
+            const text = document.createElement('span'); text.className = 'wi-label'; text.textContent = item.label
+            label.append(text, control)
             wrap.append(label)
           } else wrap.append(control)
           cell.append(wrap)

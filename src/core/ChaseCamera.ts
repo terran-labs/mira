@@ -929,7 +929,8 @@ export class ChaseCamera implements System {
     }
     const editable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(target.tagName))
     listen(window, 'keydown', ((event: KeyboardEvent) => {
-      if (editable(event.target) || this.game.input.suspended) return
+      // Ctrl or Command with a key is a shortcut (browser zoom, Search), never the camera (#747).
+      if (editable(event.target) || this.game.input.suspended || event.ctrlKey || event.metaKey) return
       this.keys.add(event.code)
       if (event.code === 'KeyC' && !event.repeat) {
         // Release old driving keys before entering roam, then capture its controls below.

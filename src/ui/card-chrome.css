@@ -41,11 +41,18 @@ html .mira-shell.exploration-ui button.card-close {
   transition: outline-color .12s ease;
 }
 html .mira-shell.exploration-ui button.card-close::before, html .mira-shell.exploration-ui button.card-close::after { content: none; }
-html .mira-shell.exploration-ui button.card-close svg { width: 28px; height: 28px; flex: none; overflow: visible; color: rgb(255 255 255 / .86); filter: drop-shadow(0 0 3px rgb(0 0 0 / .45)); transition: color .12s ease, scale .12s ease; }
-html .mira-shell.exploration-ui button.card-close path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transition: stroke-width .12s ease; }
+/* A card's X is drawn at the size it had before 16 December (#747): a 22 px icon whose X spanned 12
+   of its 24 units (28 px on touch screens), stroke 2 units. The shared path now spans 14 units
+   (cardClose.ts, for the lobby sheets' larger X), so the icon is 12/14 of that size and its stroke
+   7/6 as many units, which draws the same X at the same weight. The 48 px target stays. The lobby
+   sheets (Welcome, Keep Mira, Updates) keep their larger X (lobby-sheet.css). */
+html .mira-shell.exploration-ui button.card-close svg { width: calc(22px * 12 / 14); height: calc(22px * 12 / 14); flex: none; overflow: visible; color: rgb(255 255 255 / .86); filter: drop-shadow(0 0 3px rgb(0 0 0 / .45)); transition: color .12s ease, scale .12s ease; }
+html .mira-shell.exploration-ui button.card-close path { fill: none; stroke: currentColor; stroke-width: 2.333; stroke-linecap: round; transition: stroke-width .12s ease; }
+html .mira-shell.exploration-ui.has-touch button.card-close svg { width: calc(28px * 12 / 14); height: calc(28px * 12 / 14); }
+@media (pointer: coarse) { html .mira-shell.exploration-ui button.card-close svg { width: calc(28px * 12 / 14); height: calc(28px * 12 / 14); } }
 html .mira-shell.exploration-ui button.card-close:is(:hover, :active) { background: transparent; box-shadow: none; border-color: transparent; }
 html .mira-shell.exploration-ui button.card-close:is(:hover, :active) svg { color: #fff; scale: 1.08; }
-html .mira-shell.exploration-ui button.card-close:is(:hover, :active) path { stroke-width: 2.9; }
+html .mira-shell.exploration-ui button.card-close:is(:hover, :active) path { stroke-width: 3.383; }
 @media (prefers-reduced-motion: reduce) {
   html .mira-shell.exploration-ui button.card-close :is(svg, path) { transition: none; }
 }

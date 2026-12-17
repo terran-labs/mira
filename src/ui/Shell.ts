@@ -72,6 +72,7 @@ import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { LobbySpotlight } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
+import { inEditable, isSearchShortcut } from './searchShortcut'
 import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
 import { ColorPaletteModal } from './ColorPaletteModal'
@@ -448,6 +449,8 @@ export class Shell implements System {
   readonly touch: TouchControls
   private readonly lobbySettings: LobbySettings
   private readonly lobbySpotlight: LobbySpotlight
+  /** Search is open over a world: driving is held until it closes (openSearch). */
+  private searchInPlay = false
   private logoStudyEscape?: (event: KeyboardEvent) => boolean
   /** The presentation-mode switch field; its input is the switch. */
   private readonly presentationToggle: HTMLLabelElement
@@ -855,10 +858,21 @@ export class Shell implements System {
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
-      closed: () => { if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1 },
+      closed: () => {
+        if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
+        if (this.searchInPlay) {
+          // Back to the world as after the guide: driving resumes on the next press, nothing held over.
+          this.searchInPlay = false
+          this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking
+          this.touch.enabled = !this.game.input.suspended
+          this.syncPanels()
+        }
+      },
       settings: () => this.lobbySettings.spotlightSettings(),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
+        // In a world, Search finds settings only: a saved or public world is the lobby's to open.
+        if (this.playing) return []
         try {
           return this.savedWorlds.read().entries.map(entry => ({
             kind: 'saved', id: entry.id, label: savedName(entry),
@@ -870,6 +884,7 @@ export class Shell implements System {
         }
       },
       publicResults: async (query, request) => {
+        if (this.playing) return []
         if (!this.galaxy || !this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
         const { searchPublicRooms } = await import('./galaxy/publicSearch')
         request.throwIfAborted()
@@ -894,15 +909,7 @@ export class Shell implements System {
         })
       },
     })
-    this.lobbySettings.search.addEventListener('click', () => {
-      if (!this.menuVisible || this.transitioning || this.overlay.inert || this.creationOpen ||
-          this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen ||
-          this.element.querySelector('dialog[open]')) return
-      this.lobbySettings.closeMenu()
-      this.audio.cue('click')
-      this.lobbySpotlight.show(this.lobbySettings.search)
-      if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
-    }, { signal })
+    this.lobbySettings.search.addEventListener('click', () => { if (this.menuVisible) this.openSearch(this.lobbySettings.search) }, { signal })
     window.addEventListener(PORTAL_OPENED, () => this.setPlayerName('Aubrey'), { signal })
     // The version beside the lobby's settings gear opens What's new.
     this.lobbySettings.version.addEventListener('click', () => { this.audio.cue('click'); this.showUpdates() }, { signal })
@@ -2851,12 +2858,48 @@ export class Shell implements System {
   private shotReadyKind: ShotKind = "shot"
   private shotReady: { file: File; copied: boolean } | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
+  /**
+   * Open Search (#747): in the lobby from its button or the shortcut, in a world from the shortcut.
+   * Not over another dialog, a transition or a card being entered. In a world it holds driving as
+   * the guide does: every held key and the throttle are let go first (Input.releaseHeld), the cursor
+   * is freed and touch controls rest; closing gives them back (the spotlight's closed()).
+   */
+  private openSearch(opener: HTMLElement): boolean {
+    if (this.lobbySpotlight.open || this.transitioning || this.overlay.inert || this.creationOpen || this.element.querySelector('dialog[open]')) return false
+    if (this.menuVisible) {
+      if (this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen) return false
+      this.lobbySettings.closeMenu()
+      this.audio.cue('click')
+      this.lobbySpotlight.show(opener)
+      if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
+      return true
+    }
+    if (!this.playing || this.dropping || this.aboutOpen || this.inviteOpen || this.exitAsking || this.qualityVeil) return false
+    this.searchInPlay = true
+    this.cancelActions?.()
+    this.skyTooltip?.hide()
+    this.releaseCursor()
+    this.game.input.releaseHeld()
+    this.game.input.suspended = true
+    this.game.input.poll()
+    this.touch.enabled = false
+    this.audio.cue('click')
+    this.lobbySpotlight.show(opener)
+    return true
+  }
   private keydown(event: KeyboardEvent): void {
     if (this.lobbySpotlight?.open) return
     if (this.creationOpen) return
     if (event.target instanceof Element && event.target.closest('.creator-portal')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
+    // Search's shortcut (searchShortcut.ts), in the lobby and in a world; never from a text field,
+    // where Ctrl or Command K keeps its own meaning, and never over another dialog (openSearch).
+    if (isSearchShortcut(event) && !inEditable(event.target) && !this.lobbySheets.some(sheet => sheet?.isOpen)) {
+      const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : this.lobbySettings.search
+      if (this.openSearch(opener)) { event.preventDefault(); event.stopImmediatePropagation() }
+      return
+    }
     if (this.biomeBanner?.open && event.key === 'Escape') {
       event.preventDefault(); event.stopImmediatePropagation(); this.biomeBanner.close(); return
     }
@@ -2913,12 +2956,14 @@ export class Shell implements System {
       this.openVehicleSwitcher()
       return
     }
-    if (!editing && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
+    // Ctrl or Command with a letter is a shortcut (the browser's, or Search's), never one of these (#747).
+    const plainKey = !event.ctrlKey && !event.metaKey
+    if (!editing && plainKey && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
     // (Copy keeps focus after a click). Space and Enter still press the focused button, and J
     // typed into a text field elsewhere is never taken.
     if (this.inviteOpen && !inField && !event.repeat && event.code === 'KeyJ' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopImmediatePropagation(); this.closeJoin(); return }
-    if (!editing && !event.repeat && event.code === 'KeyJ') { event.preventDefault(); event.stopImmediatePropagation(); this.inviteOpen ? this.closeJoin() : this.openJoin(); return }
+    if (!editing && plainKey && !event.repeat && event.code === 'KeyJ') { event.preventDefault(); event.stopImmediatePropagation(); this.inviteOpen ? this.closeJoin() : this.openJoin(); return }
     if (this.exitAsking) {
       // The question owns the keyboard: Escape means stay, Tab moves between its two buttons,
       // Enter or Space presses the focused one, and nothing reaches driving, pause or shortcuts.
@@ -2973,8 +3018,8 @@ export class Shell implements System {
       this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!.focus()
       return
     }
-    if (!editing && this.started && !this.menuVisible && !event.repeat && (event.code === 'KeyH' || event.key === '?')) { event.preventDefault(); this.toggleHelp(); return }
-    if (!editing && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && (event.code === 'KeyH' || event.key === '?')) { event.preventDefault(); this.toggleHelp(); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
     // A drive key outside any field means the player wants to drive: resume if paused, and
     // capture the cursor (a key press is a gesture). This is also the keyboard-only way back.
     // While paused, focus rests on the pause message, which is a button, so a drive key

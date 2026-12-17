@@ -190,11 +190,24 @@ export class Input {
     }
     return count > (source === undefined ? 1 : 0)
   }
+  /**
+   * Let go of every held key, the throttle hold and mouse fire, as if each were released (#747):
+   * opening Search in a world does this, so a key held as it opened, or one whose release a shortcut
+   * swallowed, never drives on after it closes. A key still physically down drives again only on its
+   * next press. Toggles (wings, Zorb) stay as they are, unlike releaseAll.
+   */
+  releaseHeld(): void {
+    this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle(); this.mouseFire = false
+  }
   takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
       if (this.typing || e.repeat) return
+      // A key pressed with Ctrl or Command held is a shortcut (Search's Ctrl or Command K, the
+      // browser's own), never driving (#747). Its release still clears below. On a Mac a letter's
+      // release while Command is held may never arrive, so it must not be recorded as held.
+      if (e.ctrlKey || e.metaKey) return
       const isField =
         (HAS_HTML_INPUT && e.target instanceof HTMLInputElement) ||
         (HAS_HTML_TEXTAREA && e.target instanceof HTMLTextAreaElement)

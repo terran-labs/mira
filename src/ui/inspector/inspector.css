@@ -266,3 +266,16 @@ html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .
 
 html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .join-card:not([hidden]), .join-view:not([hidden]))
 .sky-planet-tooltip { visibility: hidden; opacity: 0; transition: none; }
+
+/* Master volume's mute (#747): the shared speaker button just left of the slider, in its own
+   column so the slider stands where every other row's slider stands. */
+.mira-shell .wi-row.has-mute { grid-template-columns: minmax(0, 1fr) 32px 100px var(--wi-num, 50px); }
+.mira-shell .wi-row.has-mute > .wi-row-mute {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; margin: 0; padding: 0;
+  color: var(--s3-ink); background: none; border: 0; border-radius: 50%; box-shadow: none; cursor: pointer; opacity: .82;
+}
+.mira-shell .wi-row.has-mute > .wi-row-mute:is(:hover, :focus-visible) { opacity: 1; }
+.mira-shell .wi-row.has-mute > .wi-row-mute[aria-pressed="true"] { color: var(--s3-accent, #ffd9a0); opacity: 1; }
+.mira-shell .wi-row-mute-icon { width: 18px; height: 18px; overflow: visible; }
+.mira-shell .wi-row-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (pointer: coarse) { .mira-shell .wi-row.has-mute > .wi-row-mute { width: 40px; height: 40px; } .mira-shell .wi-row.has-mute { grid-template-columns: minmax(0, 1fr) 40px 100px var(--wi-num, 50px); } }
