@@ -12,7 +12,7 @@ type Stats = Record<string, number | string>
 const views = [
   { eye: [0, 2.85, 35], target: [-5, 15, -157] },
   { eye: [-29, 0, 20], target: [-25, 8.4, -19] },
-  { eye: [44, 0, 2], target: [51, 12, -22] },
+  { eye: [36, 0, 11], target: [51, 11, -18] },
 ] as const
 
 export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
@@ -51,11 +51,11 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   const coarsePointer = window.matchMedia('(pointer: coarse)')
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   const direction = new T.Vector3()
-  const forestEye = new T.Vector3(Infinity, 0, 0)
+  const detailEye = new T.Vector3(Infinity, 0, 0)
   let width = 0, height = 0, quality: Quality = 'auto', low = false
   let view = 0, turn = 0, tilt = 0, zoom = 1
   let raf = 0, disposed = false, ready = false, contextLost = false, intersecting = false
-  let previous = 0, reportAt = 0, firstFrameMs = 0, sceneTime = 0
+  let previous = 0, reportAt = 0, firstSubmitMs = 0, sceneTime = 0
   let autoScale = 1
   const timings: number[] = []
   let pointer: { id: number; x: number; y: number; touch: boolean; dragged: boolean } | undefined
@@ -84,10 +84,11 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     water.forceUpdate = true
   }
 
-  function updateForest() {
-    if (forestEye.distanceToSquared(eye) < 1) return
-    forestEye.copy(eye)
+  function updateDetail() {
+    if (detailEye.distanceToSquared(eye) < 1) return
+    detailEye.copy(eye)
     forest.update(eye, low)
+    shore.update(eye, low)
   }
 
   function resize() {
@@ -98,7 +99,6 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     low = quality === 'low' || (quality === 'auto' && (coarsePointer.matches || width < 720))
     landHigh.visible = !low
     landLow.visible = low
-    shore.setLow(low)
     light.uniforms.detail.value = low ? 0 : 1
     const pixelCap = low ? 480_000 : 1_600_000
     const ratio = Math.min(devicePixelRatio || 1, low ? 1 : 1.35, Math.sqrt(pixelCap / (width * height))) * autoScale
@@ -108,8 +108,8 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     const scale = Math.min(low ? .36 : .53, (low ? 330 : 720) / Math.max(width,height))
     water.getRenderTarget().setSize(Math.max(2, Math.round(width * scale)), Math.max(2, Math.round(height * scale)))
     updateCamera()
-    forestEye.set(Infinity, 0, 0)
-    updateForest()
+    detailEye.set(Infinity, 0, 0)
+    updateDetail()
     resetSamples()
   }
 
@@ -124,13 +124,14 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
       fps: Math.round(1000 / mean),
       frameP50Ms: Number(quantile(.5).toFixed(1)),
       frameP90Ms: Number(quantile(.9).toFixed(1)),
+      frameP95Ms: Number(quantile(.95).toFixed(1)),
       frameP99Ms: Number(quantile(.99).toFixed(1)),
       drawCalls: render.calls,
       triangles: render.triangles,
       pixelRatio: Number(renderer.getPixelRatio().toFixed(2)),
       quality: low ? 'low' : 'high',
       frameSamples: timings.length,
-      firstFrameMs: Math.round(firstFrameMs),
+      firstSubmitMs: Math.round(firstSubmitMs),
       bufferWidth: canvas.width,
       bufferHeight: canvas.height,
     }
@@ -161,7 +162,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
         onStats({ status: 'Alpine shader failed', error: shaderError })
         return
       }
-      if (!firstFrameMs) firstFrameMs = performance.now() - startedAt
+      if (!firstSubmitMs) firstSubmitMs = performance.now() - startedAt
       report(now)
     }
     if (!disposed) raf = requestAnimationFrame(frame)
@@ -216,7 +217,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     changeZoom(-clamp(e.deltaY, -90, 90) * .003)
   }, { signal, passive: false })
   canvas.addEventListener('keydown', (e) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (e.altKey || e.ctrlKey || e.metaKey || (e.shiftKey && e.key !== '+')) return
     switch (e.key) {
       case 'ArrowLeft': orbit(-.085, 0); break
       case 'ArrowRight': orbit(.085, 0); break
@@ -255,7 +256,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
   })
   intersection.observe(host)
   updateCamera()
-  updateForest()
+  updateDetail()
   resize()
   // Warm every instanced material and the lake before showing the first rendered frame.
   void renderer.compileAsync(world, camera).then(() => {
@@ -283,7 +284,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
       turn = tilt = 0
       zoom = 1
       updateCamera()
-      updateForest()
+      updateDetail()
       resetSamples()
     },
     setQuality(q: Quality) {

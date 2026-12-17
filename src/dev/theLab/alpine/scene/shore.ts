@@ -1,9 +1,11 @@
 import * as T from 'three'
 import { ground, lakeDistance, mix, noise, random, seed, type Contact } from './land'
 
-function boulder(form: number) {
+function boulder(form: number, lod: number) {
   const rand = random(seed + form * 64)
-  const geometry = new T.SphereGeometry(1, 18, 12)
+  const columns = [20, 12, 7][lod]
+  const rows = [14, 8, 5][lod]
+  const geometry = new T.SphereGeometry(1, columns, rows)
   const positions = geometry.attributes.position
   const squaring = mix(.56, .81, rand())
   for (let i = 0; i < positions.count; i++) {
@@ -16,17 +18,17 @@ function boulder(form: number) {
   // The sphere's UV seam has duplicate vertices. Average the normals across it.
   const normals = geometry.attributes.normal
   const a = new T.Vector3(), b = new T.Vector3()
-  for (let row = 0; row <= 12; row++) {
-    const start = row * 19
-    if (row === 0 || row === 12) {
+  for (let row = 0; row <= rows; row++) {
+    const start = row * (columns + 1)
+    if (row === 0 || row === rows) {
       a.set(0, 0, 0)
-      for (let col = 0; col <= 18; col++) a.add(b.fromBufferAttribute(normals, start + col))
+      for (let col = 0; col <= columns; col++) a.add(b.fromBufferAttribute(normals, start + col))
       a.normalize()
-      for (let col = 0; col <= 18; col++) normals.setXYZ(start + col, a.x, a.y, a.z)
+      for (let col = 0; col <= columns; col++) normals.setXYZ(start + col, a.x, a.y, a.z)
     } else {
-      a.fromBufferAttribute(normals, start).add(b.fromBufferAttribute(normals, start + 18)).normalize()
+      a.fromBufferAttribute(normals, start).add(b.fromBufferAttribute(normals, start + columns)).normalize()
       normals.setXYZ(start, a.x, a.y, a.z)
-      normals.setXYZ(start + 18, a.x, a.y, a.z)
+      normals.setXYZ(start + columns, a.x, a.y, a.z)
     }
   }
   return geometry
@@ -64,10 +66,16 @@ export function cover(rock: T.Material, grass: T.Material, contacts: Contact[]) 
   const rand = random(seed + 415)
   const frame = new T.Object3D()
   const grassTiers: { mesh: T.InstancedMesh; economy: number; full: number }[] = []
+  const rockTiers: {
+    meshes: T.InstancedMesh[]
+    sites: { matrix: T.Matrix4; color: T.Color; x: number; z: number; size: number }[]
+  }[] = []
   for (let form = 0; form < 3; form++) {
-    const rocks = new T.InstancedMesh(boulder(form), rock, 112)
+    const capacity = 112
+    const meshes = [0, 1, 2].map(lod => new T.InstancedMesh(boulder(form, lod), rock, capacity))
+    const sites: (typeof rockTiers)[number]['sites'] = []
     const tufts = new T.InstancedMesh(blades(form), grass, 330)
-    let stones = 0, plants = 0
+    let plants = 0
     const moss = new T.Color('#64713a'), straw = new T.Color('#a49553')
     function addRock(x: number, z: number, size: number) {
       const y = ground(x,z)
@@ -75,18 +83,20 @@ export function cover(rock: T.Material, grass: T.Material, contacts: Contact[]) 
       frame.rotation.set((rand() - .5) * .54, rand() * 6.28, (rand() - .5) * .51)
       frame.scale.set(size * mix(1, 1.65,rand()), size * mix(.48, .92,rand()), size * mix(.75, 1.36,rand()))
       frame.updateMatrix()
-      rocks.setMatrixAt(stones, frame.matrix)
-      rocks.setColorAt(stones++, new T.Color().setRGB(mix(.69,1.05,rand()),mix(.74,1.04,rand()),mix(.68,1.05,rand())))
+      const color = new T.Color().setRGB(mix(.69,1.05,rand()),mix(.74,1.04,rand()),mix(.68,1.05,rand()))
+      sites.push({ matrix: frame.matrix.clone(), color, x, z, size })
       contacts.push({ x, z, radius: size * 1.95, shade: .82 })
     }
     if (form === 0) {
-      addRock(13, 21, 2.1)
-      addRock(-10, 26, 1.3)
+      addRock(12, 11, 2.1)
+      addRock(-10, 15, 1.3)
+      addRock(-11.5, 8, .83)
+      addRock(13.3, 7, .91)
       addRock(45, -1, 3.5)
       addRock(48, -5, 2.4)
       addRock(41, -5, 1.6)
     }
-    for (let i = 0; i < 1250 && stones < rocks.count; i++) {
+    for (let i = 0; i < 1250 && sites.length < capacity; i++) {
       const x = mix(-94, 94, rand()), z = mix(-200, 48, rand())
       const shore = lakeDistance(x,z)
       if (shore > -1.05 && (shore < 4.8 || noise(x*.089,z*.099) > .71)) {
@@ -107,17 +117,38 @@ export function cover(rock: T.Material, grass: T.Material, contacts: Contact[]) 
       tufts.setMatrixAt(plants,frame.matrix)
       tufts.setColorAt(plants++,moss.clone().lerp(straw,rand() ** 2))
     }
-    rocks.count = stones
     tufts.count = plants
-    rocks.computeBoundingSphere()
     tufts.computeBoundingSphere()
-    root.add(rocks, tufts)
+    for (const mesh of meshes) mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    root.add(...meshes, tufts)
+    rockTiers.push({ meshes, sites })
     grassTiers.push({ mesh: tufts, full: plants, economy: Math.round(plants * .59) })
   }
   return {
     root,
-    setLow(low: boolean) {
+    update(eye: T.Vector3, low: boolean) {
       for (const { mesh, economy, full } of grassTiers) mesh.count = low ? economy : full
+      for (const { meshes, sites } of rockTiers) {
+        const counts = [0, 0, 0]
+        for (const site of sites) {
+          const distance = Math.hypot(site.x - eye.x, site.z - eye.z)
+          if (distance > (low ? 168 : 238) && site.size < 1.6) continue
+          const screenSize = site.size / Math.max(1, distance)
+          const lod = screenSize > (low ? .055 : .036) ? 0 : screenSize > (low ? .015 : .009) ? 1 : 2
+          const mesh = meshes[lod]
+          const index = counts[lod]++
+          mesh.setMatrixAt(index, site.matrix)
+          mesh.setColorAt(index, site.color)
+        }
+        meshes.forEach((mesh, lod) => {
+          mesh.count = counts[lod]
+          mesh.visible = mesh.count > 0
+          if (!mesh.visible) return
+          mesh.instanceMatrix.needsUpdate = true
+          if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+          mesh.computeBoundingSphere()
+        })
+      }
     },
   }
 }
