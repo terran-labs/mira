@@ -29,6 +29,17 @@ export function lake(climate: Climate) {
         varying vec4 mirror;
 
         ${inletGLSL}
+        vec3 gravelColor(vec2 p) {
+          vec2 cell = floor(p);
+          vec2 shift = vec2(hash21(cell),hash21(cell+24.7)) * .32 + .34;
+          vec2 q = fract(p) - shift;
+          float phase = hash21(cell + vec2(18.5,3.2));
+          q.x += q.y * (phase - .5) * .8;
+          float dome = 1.0 - smoothstep(.28, .46, length(q * vec2(1.0,1.18)));
+          float mineral = noise2(p * 1.37 + 2.7);
+          vec3 rock = mix(vec3(.082,.079,.051),vec3(.32,.28,.18), mineral * .57 + phase * .43);
+          return mix(vec3(.079,.079,.050), rock * (.78 + dome*.26 + q.x*.29), dome);
+        }
         void main() {
           vec2 p = world.xz;
           float shore = shelf(p);
@@ -52,6 +63,10 @@ export function lake(climate: Climate) {
           vec2 bedUv = p * 6.4 + toEye.xz * depth * 2.2 + wave * .23;
           float gravel = noise2(bedUv) * .59 + noise2(bedUv * .34 + 7.6) * .41;
           vec3 bed = mix(vec3(.063,.066,.037),vec3(.30,.27,.18),smoothstep(.22,.76,gravel));
+          if (depth < 3.25 && distanceToEye < 25.0) {
+            float clarity = (1.0-smoothstep(1.25,3.25,depth)) * (1.0-smoothstep(9.0,25.0,distanceToEye));
+            bed = mix(bed, gravelColor(bedUv * .57), clarity * .76);
+          }
           float absorption = 1.0 - exp(-depth * (.58 + .34 / max(.20,toEye.y)));
           vec3 transmitted = mix(bed * vec3(.81,.94,.73), lakeBody, absorption);
           float glint = pow(max(0.0,dot(reflect(-sunDir,normal),toEye)), 165.0);

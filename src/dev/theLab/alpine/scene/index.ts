@@ -10,7 +10,7 @@ type Quality = 'auto' | 'low' | 'high'
 type Stats = Record<string, number | string>
 
 const views = [
-  { eye: [0, 2.85, 35], target: [-5, 15, -157] },
+  { eye: [0, 2.85, 35], target: [-5, 22, -157] },
   { eye: [-29, 0, 20], target: [-25, 8.4, -19] },
   { eye: [38, 0, 13], target: [51, 10, -17] },
 ] as const
@@ -81,7 +81,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     eye.copy(camera.position)
     // Phone framing preserves the shore on both sides of the inlet.
     const vertical = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(30)) / camera.aspect))
-    camera.fov = clamp(Math.max(51, vertical) / zoom, 31, 89)
+    camera.fov = clamp(Math.max(54, vertical) / zoom, 31, 89)
     camera.updateProjectionMatrix()
     water.forceUpdate = true
   }

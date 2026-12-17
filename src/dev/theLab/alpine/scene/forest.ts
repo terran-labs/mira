@@ -129,11 +129,47 @@ export function needleTexture() {
     }
   }
   const texture = new T.DataTexture(bytes, size, size, T.RGBAFormat)
-  texture.generateMipmaps = true
+  texture.mipmaps = needleMips(bytes, size)
   texture.magFilter = T.LinearFilter
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.needsUpdate = true
   return texture
+}
+
+function needleMips(base: Uint8Array, size: number) {
+  const cutoff = 100
+  let covered = 0
+  for (let i = 3; i < base.length; i += 4) if (base[i] >= cutoff) covered++
+  const targetCoverage = covered / (size * size)
+  const mips = [{ data: base, width: size, height: size }]
+  let previous = base
+  for (let width = size / 2; width >= 1; width /= 2) {
+    const data = new Uint8Array(width * width * 4)
+    const histogram = new Uint32Array(256)
+    for (let y = 0; y < width; y++) for (let x = 0; x < width; x++) {
+      const dst = (y * width + x) * 4
+      const top = (y * width * 4 + x * 2) * 4
+      const bottom = top + width * 8
+      for (let channel = 0; channel < 4; channel++) {
+        data[dst + channel] = Math.round((previous[top + channel] + previous[top + channel + 4] +
+          previous[bottom + channel] + previous[bottom + channel + 4]) * .25)
+      }
+      histogram[data[dst + 3]]++
+    }
+    let count = 0
+    let threshold = 255
+    while (threshold > 1) {
+      count += histogram[threshold]
+      if (count >= targetCoverage * width * width) break
+      threshold--
+    }
+    const scale = Math.max(1, Math.min(1.85, cutoff / threshold))
+    const adjusted = data.slice()
+    for (let i = 3; i < adjusted.length; i += 4) adjusted[i] = Math.min(255, Math.round(data[i] * scale))
+    mips.push({ data: adjusted, width, height: width })
+    previous = data
+  }
+  return mips
 }
 
 function crown(form: number, lod: number) {
@@ -162,7 +198,7 @@ function crown(form: number, lod: number) {
     elbow.y += sweep * reach * .39
     const tip = base.clone().addScaledVector(dir, reach)
     tip.y += reach * (sweep + .2)
-    if (lod < 2) stem(wood, [base, elbow, tip], reach * .041, reach * .003, 4)
+    if (lod < 2) stem(wood, lod === 0 ? [base, elbow, tip] : [base, tip], reach * .041, reach * .003, 4)
     spray(needles, base.clone().lerp(elbow, .31), tip, reach * .40, roll, lod === 2 ? 1 : 2)
     const forks = lod === 0 ? 5 : lod === 1 ? 3 : 1
     for (let fork = 0; fork < forks; fork++) {
@@ -172,7 +208,7 @@ function crown(form: number, lod: number) {
       const twig = dir.clone().applyAxisAngle(up, (fork % 2 ? 1 : -1) * mix(.48, 1.0, forkRandom()))
       const end = split.clone().addScaledVector(twig, reach * mix(.39, .66, forkRandom()))
       end.y += reach * mix(-.27, .36, forkRandom())
-      spray(needles, split, end, reach * mix(.17, .27, forkRandom()), roll + (fork % 2 ? -.81 : .81), lod === 2 ? 1 : 2)
+      spray(needles, split, end, reach * mix(.17, .27, forkRandom()), roll + (fork % 2 ? -.81 : .81), lod === 0 ? 2 : 1)
       if (lod === 0 && fork < 2) stem(wood, [split, end], reach * .013, reach * .002, 4)
     }
   }
@@ -191,9 +227,9 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
   const groups: Tree[][] = Array.from({ length: 4 }, () => [])
   const frame = new T.Object3D()
   const pale = new T.Color('#769054'), dark = new T.Color('#425e39')
-  function add(x: number, z: number, h: number, rotation: number) {
+  function add(x: number, z: number, h: number, rotation: number, treeline = 28) {
     const y = ground(x, z)
-    if (y < .22 || y > 28) return
+    if (y < .22 || y > treeline) return
     frame.position.set(x, y - .16, z)
     frame.scale.set(h * mix(.73, 1.12, rand()), h, h * mix(.73, 1.1, rand()))
     frame.rotation.set((rand() - .5) * .12, rotation, (rand() - .5) * .12)
@@ -206,10 +242,33 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
   for (const [x, z, h, turn] of [
     [-10, 14, 17, 2.6], [-13, 7, 12, .7], [-17, 14, 15, 1.9],
     [-9, 22, 13, .2], [-16, 5, 10, 1.4], [-13, 24, 16, 2.2],
-    [13, 11, 15, .5], [17, 1, 17, 3.3], [17, 14, 14, 1.0],
+    [13, 11, 15, .5], [15.6, 6, 22.8, 2.8], [17, 1, 17, 3.3], [17, 14, 14, 1.0],
     [15, 21, 12, 2.3], [12, 32, 18, .8], [21, -7, 15, 1.6],
     [-35, 1, 20, 2.1], [-29, -9, 16, 3.5], [-42, 1, 22, .2],
   ]) add(x, z, h, turn)
+  // The lake looks toward the valley mouth. Keep the downhill faces and water open,
+  // with dense stands planted in pockets along both shores and at the foot of the talus.
+  function grove(x: number, z: number, h: number, treeline: number) {
+    const shore = lakeDistance(x,z)
+    const y = ground(x,z)
+    const dx = ground(x+1.6,z)-y, dz = ground(x,z+1.6)-y
+    if (shore < 1.6 || shore > 25 || Math.hypot(dx,dz) > 2.4) return
+    if (groups.some(group => group.some(tree => (tree.x-x) ** 2 + (tree.z-z) ** 2 < 4.5))) return
+    add(x,z,h,rand()*6.28,treeline)
+  }
+  for (let z = -205; z <= -132; z += 3.3) for (let x = -65; x <= 73; x += 3.25) {
+    const px = x + (rand()-.5)*2.3, pz = z + (rand()-.5)*2.2
+    const shelter = noise(px*.16,pz*.10)
+    if (shelter < .35 || rand() > .71) continue
+    grove(px,pz,mix(6.5,17.8,rand() ** 1.37),46)
+  }
+  for (let z = -130; z <= -35; z += 3.9) for (const side of [-1,1]) {
+    for (let x = 26; x < 62; x += 3.7) {
+      const px = (x + (rand()-.5)*2.8)*side, pz = z + (rand()-.5)*2.7
+      if (noise(px*.12,pz*.078) < .39 || rand() > .48) continue
+      grove(px,pz,mix(5.8,14.7,rand() ** 1.75),25)
+    }
+  }
   for (let i = 0; i < 1420; i++) {
     const x = mix(-118, 118, rand()), z = mix(-240, 39, rand())
     const shore = lakeDistance(x,z)
@@ -236,7 +295,7 @@ export function makeForest(bark: T.Material, needles: T.Material, contacts: Cont
       const counts = [0, 0, 0]
       for (const tree of trees) {
         const d = Math.hypot(tree.x - eye.x, tree.z - eye.z)
-        if (d > (low ? 205 : 280)) continue
+        if (d > (low ? 256 : 315)) continue
         const lod = d < (low ? 16 : 36) ? 0 : d < (low ? 44 : 92) ? 1 : 2
         const { stems, foliage } = bins[form][lod]
         const i = counts[lod]++
@@ -325,8 +384,8 @@ export function makeUnderstory(material: T.Material, contacts: Contact[]) {
     }
     if (form === 0) {
       for (const [x,z,size] of [
-        [-11.4,14.8,1.20], [-10.2,11.8,1.12], [-13.9,9,1.45], [-12.3,19.6,1.35],
-        [13.7,10.2,1.28], [14.5,8.8,1.41], [14.7,15.2,1.18], [15.1,7.5,.96],
+        [-11.4,14.8,1.20], [-9.2,15.4,1.18], [-10.2,11.8,1.12], [-13.9,9,1.45], [-12.3,19.6,1.35],
+        [13.7,10.2,1.28], [14.5,8.8,1.41], [14.7,15.2,1.18], [15.1,7.5,.96], [12.8,9.2,1.15],
         [-27.5,14.3,1.30], [-26.9,13.5,.87], [-29.1,14.7,1.30], [-28.7,8.9,1.52],
       ]) plant(x,z,size)
     }
