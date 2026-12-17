@@ -127,6 +127,22 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="world.gravity"] > button.reset-control {
   top: 0; bottom: auto; height: var(--wi-row, 44px); min-height: var(--wi-row, 44px);
 }
+/* A narrow World card (a 320 px phone): the slider rows' three-column grid left the name a track a
+   couple of pixels wide, so "Gravity (m/s²)" stacked one character per line (#757). There the name
+   takes its own line across the row and the slider and its number share the line below; the empty
+   leading reset slot gives most of its width back. The reset stays beside the name, the presets
+   stay centred on the row, and wider cards keep the usual layout. */
+@media (max-width: 360px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) {
+    grid-template-columns: minmax(0, 1fr) var(--wi-num, 50px); column-gap: 6px; row-gap: 0; padding-inline-start: 12px;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-label {
+    grid-column: 1 / -1; padding-block: 8px 0;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-gravity-presets {
+    margin-inline: -18px calc(-1 * var(--reset-slot, 24px) - 6px);
+  }
+}
 /* A locked room disables the presets; the chosen one keeps its outline, dimmed with the rest. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button[aria-pressed="true"]:disabled {
   outline: var(--control-hover-outline); outline-offset: -1px;

@@ -83,6 +83,31 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       await page.setViewportSize({ width: 320, height: 640 }); await page.waitForTimeout(400)
       await gravity.scrollIntoViewIfNeeded()
       oneLine(await line(), 'phone at 320 px')
+      // Bug caught (#757): at 320 px the World slider rows left their name a 2 px track, so
+      // "Gravity (m/s²)" stacked one character per line. The name, its slider and number, and the
+      // reset all keep room, here and in the rows above and below it.
+      for (const id of ['sun.timeOfDay', 'world.gravity', 'world.lavaAltitude']) {
+        const row = page.locator(`aside.world-inspector .wi-row[data-id="${id}"]`)
+        await row.scrollIntoViewIfNeeded()
+        const r = await row.evaluate(row => {
+          const box = el => el?.getBoundingClientRect()
+          const label = row.querySelector('.wi-label'), range = document.createRange(); range.selectNodeContents(label)
+          const text = [...range.getClientRects()].filter(b => b.width > 0)
+          const card = box(row.closest('.wi-card')), slider = box(row.querySelector('input[type=range]')), number = box(row.querySelector('.wi-num'))
+          const reset = box(row.querySelector('.reset-control')), presets = box(row.querySelector('.wi-gravity-presets'))
+          const apart = (a, b) => !a || !b || a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5
+          return {
+            labelWidth: Math.round(box(label).width), lines: new Set(text.map(b => Math.round(b.top))).size,
+            slider: Math.round(slider.width), inside: [slider, number].every(b => b.left >= card.left - 0.5 && b.right <= card.right + 0.5),
+            resetClear: text.every(b => apart(b, reset)) && apart(presets, reset),
+          }
+        })
+        assert.ok(r.labelWidth >= 96 && r.lines <= 2, `phone at 320 px: ${id} has room for its name ${JSON.stringify(r)}`)
+        assert.ok(r.slider >= 100 && r.inside, `phone at 320 px: ${id} keeps its slider and number in the card ${JSON.stringify(r)}`)
+        assert.ok(r.resetClear, `phone at 320 px: ${id} reset clear of its name and the presets ${JSON.stringify(r)}`)
+      }
+      const spill = await page.evaluate(() => { const c = document.querySelector('aside.world-inspector .wi-cards'); return c.scrollWidth - c.clientWidth })
+      assert.ok(spill <= 1, `phone at 320 px: no horizontal overflow (${spill})`)
       await page.setViewportSize(size); await page.waitForTimeout(400)
       await gravity.scrollIntoViewIfNeeded()
     }
