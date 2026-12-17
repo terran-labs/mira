@@ -55,8 +55,33 @@ function makePalette(): Record<Surface, T.MeshStandardMaterial> {
 }
 
 /** Uses showroom surfaceId colors so skin and ceramic retain independent finishes in one draw. */
-function pack(parts: T.BufferGeometry[]): T.BufferGeometry {
+function pack(parts: T.BufferGeometry[], shadow?: number[]): T.BufferGeometry {
   const geometry = mergeGeometries(parts)
+  if (shadow) {
+    let offset = 0
+    for (const part of parts) {
+      const sides: number | undefined = part.userData.reyRingSize
+      const count = part.attributes.position.count
+      if (sides) {
+        // Keep the ends and every other ring. Omit small decorations like piping,
+        // fasteners and pupils that are entirely inside the silhouette.
+        const step = Math.max(1, Math.ceil(sides / 8))
+        const last = count / sides - 1
+        for (let row = 0; row < last; row += 2) {
+          const lower = offset + row * sides
+          const upper = offset + Math.min(row + 2, last) * sides
+          for (let j = 0; j < sides; j += step) {
+            const k = j + step < sides ? j + step : 0
+            shadow.push(lower + j, upper + j, lower + k, upper + j, upper + k, lower + k)
+          }
+        }
+      } else if (part instanceof T.SphereGeometry && part.hasAttribute('skinIndex')) {
+        // Pelvis and palms. Facial details belong to the separately packed head.
+        for (const i of part.index!.array) shadow.push(offset + i)
+      }
+      offset += count
+    }
+  }
   for (const part of parts) part.dispose()
   if (!geometry) throw new Error('Incompatible Rey sculpt geometry')
   geometry.computeBoundingBox()
@@ -64,12 +89,29 @@ function pack(parts: T.BufferGeometry[]): T.BufferGeometry {
   return geometry
 }
 
+/** One vertex buffer and skeleton for both passes. A second index range lets
+ * each cascade draw the posed outline without redrawing all the armor. */
+function useShadowRange(mesh: T.Mesh, shadow: number[]): void {
+  const g = mesh.geometry
+  const main = g.index!.array
+  const visible = main.length
+  const indices = new Uint16Array(visible + shadow.length)
+  indices.set(main)
+  indices.set(shadow, visible)
+  const count = shadow.length
+  g.setIndex(new T.BufferAttribute(indices, 1))
+  g.setDrawRange(0, visible)
+  mesh.onBeforeShadow = () => g.setDrawRange(visible, count)
+  mesh.onAfterShadow = () => g.setDrawRange(0, visible)
+}
+
 type Proportion = 'face' | 'fingers' | 'boots'
 
 interface FormSpan {
   offset: number
-  position: Float32Array
-  normal: Float32Array
+  count: number
+  position?: Float32Array
+  normal?: Float32Array
   frame: T.Matrix4
   inverse: T.Matrix4
 }
@@ -82,6 +124,11 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
   const normalTransform = new T.Matrix3()
   const vector = new T.Vector3()
   for (const span of spans) {
+    // Most of a crowd never needs a second copy of the neutral geometry.
+    // The spans are disjoint, so each can capture its original on first use.
+    const start = span.offset * 3, end = start + span.count * 3
+    span.position ??= new Float32Array(position.array.subarray(start, end))
+    span.normal ??= new Float32Array(normal.array.subarray(start, end))
     if (scale.x === 1 && scale.y === 1 && scale.z === 1) {
       position.array.set(span.position, span.offset * 3)
       normal.array.set(span.normal, span.offset * 3)
@@ -170,8 +217,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
         const frame = bone ? new T.Matrix4().multiplyMatrices(bone.matrixWorld, localFrame) : localFrame
         tunable[proportion].push({
           offset: bone ? bodyVertices : headVertices,
-          position: new Float32Array(geometry.attributes.position.array),
-          normal: new Float32Array(geometry.attributes.normal.array),
+          count,
           frame,
           inverse: frame.clone().invert(),
         })
@@ -207,9 +253,11 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
   headForms(at(head, 'face', new T.Matrix4()), level)
-  const bodyGeometry = pack(bodyParts)
+  const shadow: number[] | undefined = attachedHead ? [] : undefined
+  const bodyGeometry = pack(bodyParts, shadow)
   const fullIndices = bodyGeometry.index!.count
   const body = new T.SkinnedMesh(bodyGeometry, material)
+  if (shadow) useShadowRange(body, shadow)
   const skeleton = new T.Skeleton(bones)
   body.bind(skeleton, new T.Matrix4())
   // Cover the full joint reach without recomputing skinned bounds each frame.
@@ -219,8 +267,10 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   body.name = 'rey-sculpt-body'
   object.add(body)
 
-  const headMesh = attachedHead ? new T.Mesh(pack(headParts), material) : undefined
+  const headShadow: number[] = []
+  const headMesh = attachedHead ? new T.Mesh(pack(headParts, headShadow), material) : undefined
   if (headMesh) {
+    useShadowRange(headMesh, headShadow)
     headMesh.name = 'rey-sculpt-head'
     headMesh.castShadow = true
     headMesh.receiveShadow = true

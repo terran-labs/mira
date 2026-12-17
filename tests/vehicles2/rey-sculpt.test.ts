@@ -116,13 +116,25 @@ describe('Rey sculpt', () => {
       try {
         const draws: T.Mesh[] = []
         root.traverseVisible(o => { if (o instanceof T.Mesh) draws.push(o) })
-        const triangles = draws.reduce((sum, mesh) => sum + mesh.geometry.index!.count / 3, 0)
+        const triangles = draws.reduce((sum, { geometry: g }) => sum + Math.min(g.index!.count, g.drawRange.count) / 3, 0)
         expect(draws.length).toBeLessThanOrEqual(drawLimit)
         expect(triangles).toBeLessThanOrEqual(triangleLimit)
         const body = draws.find((mesh): mesh is T.SkinnedMesh => mesh instanceof T.SkinnedMesh)!
         const soleY = -.81 + REY_SCULPT_SOLE_Y
         for (const mesh of draws) {
           const g = mesh.geometry
+          if (level === 0) {
+            const main = { ...g.drawRange }
+            // A cascade must not leave the coarse silhouette in the next camera pass.
+            Reflect.apply(mesh.onBeforeShadow, mesh, [])
+            expect(g.drawRange.start).toBe(main.count)
+            expect(g.drawRange.count).toBeGreaterThan(0)
+            expect(g.drawRange.count).toBeLessThan(main.count)
+            expect(g.drawRange.start + g.drawRange.count).toBe(g.index!.count)
+            expect(g.index!.array.every(i => i < g.attributes.position.count)).toBe(true)
+            Reflect.apply(mesh.onAfterShadow, mesh, [])
+            expect(g.drawRange).toEqual(main)
+          }
           expect(g.attributes.position.array.every(Number.isFinite)).toBe(true)
           expect(g.attributes.normal.array.every(Number.isFinite)).toBe(true)
         }

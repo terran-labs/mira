@@ -153,7 +153,7 @@ describe('local Rey / Omega transfer', () => {
       landingFrame(.93, .04, 4)
       landingFrame(.95, .65, 4)
       expect(rey.rig.object.position).toEqual(start)
-      for (let i = 0; i < 12; i++) landingFrame(1, 0, 4)
+      for (let i = 0; i < Math.ceil(.3 / FIXED_DT); i++) landingFrame(1, 0, 4)
 
       frame(.49)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)

@@ -24,6 +24,8 @@ export function loft(sections: readonly Section[], sides: number,
     }
   }
   const g = new T.BufferGeometry()
+  // The shadow silhouette can reuse a subset of these rings after packing.
+  g.userData.reyRingSize = sides
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2))
   g.setIndex(indices)
