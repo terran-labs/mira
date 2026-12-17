@@ -6,7 +6,7 @@ import { OmegaVoice, type OmegaMotion } from './omegaVoice'
 
 export function repulsorHumGain(load = 0): number { return load * .27 * engineVolume.value }
 
-export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
+export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const INV_55 = 1 / 55
 const INV_600 = 1 / 600
@@ -21,13 +21,19 @@ function throttleLoad(m: MotionAudio): number {
   if (m.airborne && m.airSpool !== undefined) return airMotorLoad(m.airSpool)
   return m.kind === 'jet' ? unit(m.throttle) : unit(Math.abs(m.throttle))
 }
+function buggyAirDrive(m: MotionAudio): number {
+  return m.airborne && !m.wings && !m.zorbed && (m.kind === 'buggy' || m.kind === 'buggy-syn3h') ? unit(m.airDrive ?? 0) : 0
+}
 export interface MotionMixOut { pitch: number; engine: number; dirt: number; wind: number }
 export function motionMix(motion: MotionAudio, out: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }): MotionMixOut {
   const speed = unit(Math.abs(motion.speed) * INV_55), load = throttleLoad(motion)
   out.pitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
+  // Power is audible as soon as the gyro accepts the pedal. The pitch still
+  // follows the slower wheel spin, including its decay after release.
+  const power = Math.max(load, buggyAirDrive(motion))
   out.engine = motion.kind === 'jet'
     ? engineVolume.value * (0.05 + load * 0.67 + speed * 0.28 * load)
-    : engineVolume.value * (.22 + load * .5 + speed * .28)
+    : engineVolume.value * (.22 + power * .5 + speed * .28)
   out.dirt = motion.airborne ? 0 : dirtVolume.value * Math.sqrt(speed)
   out.wind = windVolume.value * unit(speed * speed + (motion.airborne ? .25 : 0) + unit((motion.altitude ?? 0) * INV_600) * .3)
   return out
@@ -211,17 +217,19 @@ export function voiceProfile(
       out.pitch = 140 + speed * 90; out.tone = .38; out.toneCutoff = 480; out.roar = .04 + speed * .08
       out.cutoff = 420 + speed * 900; out.pulse = 6; out.depth = .03; out.airPulseDepth = 0
       return out
-    default:
+    default: {
       // Buggy airborne (wings folded): warm lower fundamental (~80..210 Hz), gentle flywheel wobble + air rush (#670).
+      const drive = buggyAirDrive(m)
       out.pitch = mix(95 + load * 110 + speed * 210, 80 + load * 85 + spin * 45)
-      out.tone = mix(.75, .34)
+      out.tone = mix(.75, .34 + .14 * drive)
       out.toneCutoff = mix(820 + speed * 260, 420 + load * 100)
-      out.roar = mix(.14 + speed * .15, .18 + load * .14 + speed * .12)
+      out.roar = mix(.14 + speed * .15, .18 + Math.max(load, drive) * .14 + speed * .12)
       out.cutoff = mix(600 + speed * 1700, 450 + load * 220 + speed * 180)
       out.pulse = mix(9, 14 + load * 8)
       out.depth = .06
       out.airPulseDepth = air * .055 * (.25 + .75 * load)
       return out
+    }
   }
 }
 /**
@@ -449,9 +457,11 @@ export class Engine {
     const thruster = unit(motion.thrusterLoad ?? 0)
     const engagement = (burst > 0 ? burst * engineVolume.value : 0) + (thruster > 0 ? thruster * 0.35 * engineVolume.value : 0)
     const cutoff = thruster > 0 ? Math.max(p.cutoff, 850 + thruster * 750) : p.cutoff
+    const motorAttack = buggyAirDrive(motion) > 0 ? .035 : .12
     const toneGain = m.engine * p.tone * motor
-    this.setTarget(2,this.filter.frequency,hullRoarCutoff(transmission,cutoff),now,.12,5e-4);this.setTarget(3,this.tone.gain,toneGain,now)
-    this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor*hullRoarShare(transmission),now,engagement > 0 ? .025 : .12)
+    this.setTarget(2,this.filter.frequency,hullRoarCutoff(transmission,cutoff),now,.12,5e-4)
+    this.setTarget(3,this.tone.gain,toneGain,now,motorAttack)
+    this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor*hullRoarShare(transmission),now,engagement > 0 ? .025 : motorAttack)
     const thrusterLevel = thruster * engineVolume.value * 0.24 * transmission
     this.setTarget(16, this.thrusterGain.gain, thrusterLevel, now, thruster > 0 ? .03 : .09)
     if (thruster > 0) this.setTarget(17, this.thrusterBand.frequency, 900 + thruster * 800, now, .05, 5e-4)

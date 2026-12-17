@@ -10,7 +10,7 @@
  * 4. Cyber cold-gas Q/E thrusters reverting to a piercing 1.8 to 3.3 kHz hiss.
  * 5. Single-frame audio snaps when transitioning between ground and air.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio } from '../../src/audio'
 import { Engine, motionMix, motorLevel, voiceProfile, type MotionAudio } from '../../src/audio/Engine'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -109,6 +109,84 @@ function fakeEngineContext() {
 }
 
 describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
+  it('reads only the local Buggy pedal direction accepted by its air gyro, even at zero spool', () => {
+    const audio = Object.create(GameAudio.prototype) as GameAudio
+    const buggy = {
+      kind: 'buggy', wheelsGrounded: 0, wingsOpen: false, zorbed: false,
+      body: { linvel: () => ({ x: 55, y: 0, z: 0 }) }, object: { position: { x: 0, y: 10, z: 0 } },
+      input: { y: 1, brakes: false }, zorb: { followsRemotePose: false }, unloadedWheelSpeed: 25,
+      airAttitude: { airTime: .3, spool: 0, forwardArmed: false, reverseArmed: false },
+    }
+    const sample: MotionAudio = { speed: 0, throttle: 0, airborne: false }
+    const read = (local = true) => audio['readVehicle'](buggy as unknown as Vehicle, sample, local)
+    expect(read().airDrive).toBeUndefined()
+    expect(sample.throttle).toBe(1)
+
+    buggy.airAttitude.forwardArmed = true
+    expect(read().airDrive).toBe(1)
+    expect(sample.airSpool).toBe(0)
+    buggy.input.y = 0
+    expect(read().airDrive).toBeUndefined()
+    buggy.input.y = -.5
+    expect(read().airDrive).toBeUndefined()
+    buggy.airAttitude.reverseArmed = true
+    buggy.kind = 'buggy-syn3h'
+    expect(read().airDrive).toBe(.5)
+    expect(sample.throttle).toBe(-.5)
+
+    buggy.input.brakes = true
+    expect(read().airDrive).toBeUndefined()
+    expect(sample.throttle).toBe(-.5)
+    buggy.input.brakes = false
+    buggy.wingsOpen = true
+    expect(read().airDrive).toBeUndefined()
+    buggy.wingsOpen = false
+    buggy.wheelsGrounded = 1
+    expect(read().airDrive).toBeUndefined()
+    buggy.wheelsGrounded = 0
+    expect(read(false).airDrive).toBeUndefined()
+    buggy.zorb.followsRemotePose = true
+    expect(read().airDrive).toBeUndefined()
+    buggy.zorb.followsRemotePose = false
+    expect(read().airDrive).toBe(.5)
+    buggy.airAttitude.airTime = NaN
+    expect(read().airDrive).toBeUndefined()
+    buggy.airAttitude.airTime = 0
+    expect(read().airDrive).toBeUndefined()
+  })
+
+  it('brings up both Buggy motor layers on an armed press while pitch follows the wheels', () => {
+    const { context, output } = fakeEngineContext()
+    const engine = new Engine(context, output)
+    const tone = engine['tone'].gain, roar = engine['roar'].gain
+    const attack = vi.spyOn(tone, 'setTargetAtTime')
+    const held: MotionAudio = { kind: 'buggy', speed: 55, throttle: 1, airborne: true, airSpool: 0, wheelSpeed: 25 }
+    try {
+      engine.update(held, true, 0)
+      const coastTone = tone.value, coastRoar = roar.value
+      const normalAttack = attack.mock.lastCall![2]
+      const driven = { ...held, airDrive: 1 }
+      engine.update(driven, true, .02)
+      expect(tone.value).toBeGreaterThan(coastTone)
+      expect(roar.value).toBeGreaterThan(coastRoar)
+      expect(attack.mock.lastCall![2]).toBeLessThan(normalAttack)
+      expect(voiceProfile(driven).pitch).toBe(voiceProfile(held).pitch)
+
+      const spooled = { ...driven, airSpool: 1 }
+      engine.update(spooled, true, .4)
+      const steadyTone = tone.value
+      const ground = { ...spooled, airborne: false }
+      expect(steadyTone).toBeLessThan(motionMix(ground).engine * voiceProfile(ground).tone)
+      expect(steadyTone).toBeGreaterThan(motionMix(spooled).engine * voiceProfile({ ...spooled, airDrive: 0 }).tone)
+      expect(voiceProfile(spooled).pitch).toBeGreaterThan(voiceProfile({ ...spooled, wheelSpeed: 0 }).pitch)
+      engine.update({ ...held, throttle: 0 }, true, .42)
+      expect(tone.value).toBe(coastTone)
+      expect(attack.mock.lastCall![2]).toBe(normalAttack)
+      engine.update({ ...spooled, wings: true }, true, .44)
+      expect(tone.value).toBe(0)
+    } finally { engine.dispose() }
+  })
+
   it('reads Cyber pedal load with fuelled thrusters, and wheel spool only in wheel attitude mode', () => {
     const audio = Object.create(GameAudio.prototype) as GameAudio
     const cyber = {

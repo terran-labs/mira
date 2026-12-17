@@ -52,6 +52,7 @@ import { synthHoverJump } from './VehicleCues'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Cyber } from '../vehicles/cyber/Cyber'
+import { airThrottleArmed } from '../vehicles/chassis/BrushDrivetrain'
 import { Score, biomeSoundscapes, lobbyStyle, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
 import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes'
 import { applySubmerge } from './score/ScoreSynth'
@@ -1051,6 +1052,13 @@ export class GameAudio implements System {
     out.throttle=v.thrustMuted?0:v.kind==='jet'?(v.wingsOpen&&v.input.brakes?0:Math.max(0,v.input.z)):v.input.y
     out.airborne=v.wheelsGrounded===0
     out.wings=v.wingsOpen
+    out.airDrive = undefined
+    if (saveLocalVel && out.airborne && !v.input.brakes && !v.zorbed && !v.zorb?.followsRemotePose &&
+        (v.kind === 'buggy' || v.kind === 'buggy-syn3h') && airAttitude && Number.isFinite(airAttitude.airTime) && airAttitude.airTime > 0) {
+      // Match the gyro's pedal deadzone and direction latch, including a deliberate reverse.
+      const pedal = unit(Math.abs(out.throttle))
+      if (pedal > .05 && airThrottleArmed(airAttitude, out.throttle)) out.airDrive = pedal
+    }
     out.slip=slip
     out.slide=slide
     out.surface=surface
