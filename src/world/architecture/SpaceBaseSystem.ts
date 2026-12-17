@@ -351,7 +351,7 @@ export class SpaceBaseSystem implements System {
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
       const isArrival = p === arrival
-      const plan = isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed)
+      const plan = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
@@ -484,7 +484,7 @@ export class SpaceBaseSystem implements System {
       root.updateMatrix()
       this.group.add(root)
 
-      const shD = 1040 + p.footprintRadius + 24
+      const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
       const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
 
       this.entries.push({
@@ -620,7 +620,7 @@ export class SpaceBaseSystem implements System {
 
       const pdx = wx - px, pdz = wz - pz
       const pd2 = pdx * pdx + pdz * pdz
-      const r = p.footprintRadius
+      const r = (p.plan?.footprintRadius ?? p.footprintRadius)
 
       if (entry.collider) {
         let keep = false
@@ -747,7 +747,7 @@ export class SpaceBaseSystem implements System {
         entry.root.updateMatrix()
       }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
-      const maxD = drawDist + p.footprintRadius + 24
+      const maxD = drawDist + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
       let visible = distSq <= maxD * maxD
       if (visible && hsInvR > 0) {
         const top = p.y + entry.height + 6
@@ -756,17 +756,17 @@ export class SpaceBaseSystem implements System {
           if (entry.topAngleInvR !== hsInvR) {
             entry.topAngleInvR = hsInvR
             entry.topAngle = Math.acos(hsR / (hsR + top + 2))
-            entry.horizBase = entry.topAngle * hsR + p.footprintRadius + 10
+            entry.horizBase = entry.topAngle * hsR + (p.plan?.footprintRadius ?? p.footprintRadius) + 10
           }
           maxDist = eyeDist + entry.horizBase
         } else {
-          maxDist = seaDist + p.footprintRadius + 10
+          maxDist = seaDist + (p.plan?.footprintRadius ?? p.footprintRadius) + 10
         }
         const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       entry.root.visible = visible
-      const edgeDist = Math.max(0, Math.sqrt(distSq) - p.footprintRadius * 0.5)
+      const edgeDist = Math.max(0, Math.sqrt(distSq) - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5)
       const nextLod = selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale)
       const castShadow = distSq <= entry.shDSq
       this.applyEntryLod(entry, nextLod, castShadow)

@@ -1,0 +1,92 @@
+import { wrapDelta } from '../../../shared/wrap'
+import type { HeightSampler } from '../terrain/sampler'
+import type { ArchPrimitive, SpaceBasePlan } from './grammar'
+import { gradeAt, gradeFitsFeatures, planSiteGrade, type SiteGrade } from './siteGrading'
+
+export type ExpandSpaceBase = (core: SpaceBasePlan, ground: (x: number, z: number) => number) => SpaceBasePlan | null
+
+type Point = readonly [number, number, number]
+
+/** Sample the occupied surfaces, in plan coordinates, without reserving the empty land between them. */
+export function districtFootprintClear(
+  plan: SpaceBasePlan, first: number,
+  clear: (x: number, z: number, deckY?: number) => boolean,
+): boolean {
+  const disk = (x: number, z: number, radius: number, y?: number): boolean => {
+    if (!clear(x, z, y)) return false
+    for (let r = Math.min(4, radius); r <= radius && r > 0; r = Math.min(radius, r + 4)) {
+      const steps = Math.max(8, Math.ceil(Math.PI * 2 * r / 4))
+      for (let i = 0; i < steps; i++) {
+        const angle = i * 2 * Math.PI / steps
+        if (!clear(x + r * Math.cos(angle), z + r * Math.sin(angle), y)) return false
+      }
+      if (r === radius) break
+    }
+    return true
+  }
+  const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, checkY: boolean): boolean => {
+    for (let i = 0; i < points.length - (closed ? 0 : 1); i++) {
+      const a = points[i], b = points[(i + 1) % points.length]
+      const dx = b[0] - a[0], dz = b[2] - a[2]
+      const length = Math.hypot(dx, dz)
+      if (length < 1e-4) continue
+      const steps = Math.ceil(length / 2)
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps
+        const x = a[0] + dx * t, z = a[2] + dz * t
+        const y = checkY ? a[1] + (b[1] - a[1]) * t : undefined
+        for (const side of [-1, 0, 1]) {
+          const w = side * (halfWidth + 0.3) / length
+          if (!clear(x - dz * w, z + dx * w, y)) return false
+        }
+      }
+    }
+    return true
+  }
+  const primitiveClear = (p: ArchPrimitive): boolean => {
+    switch (p.kind) {
+      case 'ramp': return ribbon(p.points, p.halfWidth, false, !p.groundEntry)
+      case 'overpass': return ribbon(p.points, p.halfWidth, p.closed ?? false, true)
+      case 'skybridge': return ribbon([p.from, p.to], p.halfWidth, false, true)
+      case 'deck': return disk(p.x, p.z, p.radius, p.y)
+      case 'dome':
+      case 'onion-dome':
+      case 'girih-rosette':
+      case 'oasis-pool': return disk(p.x, p.z, p.radius)
+      case 'minaret':
+      case 'spire': return disk(p.x, p.z, p.baseRadius * 1.5)
+      case 'plinth': return disk(p.x, p.z, p.topRadius)
+      case 'room': return disk(p.x, p.z, Math.hypot(p.length * 0.5, p.halfWidth + p.wallThickness))
+      case 'arch': return disk(p.x, p.z, p.halfSpan + p.thickness + Math.abs(p.sweep))
+      case 'ogee-arch': return disk(p.x, p.z, p.halfSpan + p.frameWidth + p.depth * 0.5)
+    }
+  }
+  // District plans append primitives to the core, whose ground has already been assessed.
+  return plan.primitives.slice(first).every(primitiveClear)
+}
+
+/** Fit one candidate on its actual terrain. The caller may try another pose without mutating the heightfield. */
+export function planDistrictSite(
+  sampler: HeightSampler, core: SpaceBasePlan, expand: ExpandSpaceBase,
+  cx: number, cz: number, targetY: number, yaw: number, plinthRadius: number,
+  groundFree: (x: number, z: number) => boolean = () => true,
+): { plan: SpaceBasePlan; grade: SiteGrade } | null {
+  const c = Math.cos(yaw), sn = Math.sin(yaw)
+  const toWorld = (x: number, z: number): [number, number] => [cx + x * c + z * sn, cz - x * sn + z * c]
+  const plan = expand(core, (x, z) => sampler.heightAt(...toWorld(x, z)) - targetY)
+  if (!plan) return null
+  if (!districtFootprintClear(plan, core.primitives.length, (x, z) => groundFree(...toWorld(x, z)))) return null
+  const grade = planSiteGrade(sampler, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
+  if (!grade || !gradeFitsFeatures(grade, groundFree)) return null
+  const size = sampler.data.size
+  const roadClear = districtFootprintClear(plan, core.primitives.length, (x, z, y) => {
+    if (y === undefined) return true
+    const [wx, wz] = toWorld(x, z)
+    const px = cx + wrapDelta(cx, wx, size), pz = cz + wrapDelta(cz, wz, size)
+    const g = gradeAt(grade, px, pz)
+    const ground = sampler.heightAt(wx, wz)
+    const height = ground + (g.target - ground) * g.w
+    return height <= y + targetY + 0.05
+  })
+  return roadClear ? { plan, grade } : null
+}

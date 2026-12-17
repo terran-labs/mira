@@ -69,16 +69,16 @@ interface Entry { label: string; base: SpaceBasePlacement; points: P[] }
 
 /** Every ground entry of a base: open ground out beyond the toe, the toe, then up the ramp. */
 function entries(w: World, b: SpaceBasePlacement): Entry[] {
-  const plan = generateWorldSpaceBase(b.archetype, b.look, b.seed)
+  const plan = b.plan ?? generateWorldSpaceBase(b.archetype, b.look, b.seed)
   const c = Math.cos(b.yaw), s = Math.sin(b.yaw)
   const toW = (lx: number, ly: number, lz: number): P => [b.x + lx * c + lz * s, b.y + ly, b.z - lx * s + lz * c]
   const localGround = (lx: number, lz: number) => { const [x, , z] = toW(lx, 0, lz); return w.ground.heightAt(x, z) - b.y }
   const out: Entry[] = []
   plan.primitives.forEach((p, i) => {
-    if (p.kind !== 'ramp' || p.openTip || p.points[0][1] > 1.5) return
+    if (p.kind !== 'ramp' || p.openTip || (!p.groundEntry && p.points[0][1] > 1.5)) return
     // Measured from the planned toe, as the site grading measures its lanes; the game's toe apron
     // (anchorRampPointsToTerrain) may reach a few metres beyond it, and the lane stops short of it.
-    const pts = anchorRampPointsToTerrain(p.points, p.halfWidth, localGround)
+    const pts = p.terrainSeated ? p.points : anchorRampPointsToTerrain(p.points, p.halfWidth, localGround, p.groundEntry)
     const a = p.points[0], n = p.points[1], l = Math.hypot(a[0] - n[0], a[2] - n[2]) || 1
     const dx = (a[0] - n[0]) / l, dz = (a[2] - n[2]) / l
     const apron = Math.hypot(pts[0][0] - a[0], pts[0][2] - a[2])
@@ -100,7 +100,7 @@ describe('every vehicle reaches every space base entry from open ground on real 
       for (const b of bases) {
         const c = Math.cos(b.yaw), s = Math.sin(b.yaw)
         const localGroundY = (lx: number, lz: number) => w.ground.heightAt(b.x + lx * c + lz * s, b.z - lx * s + lz * c) - b.y
-        const built = buildSpaceBaseGeometry(generateWorldSpaceBase(b.archetype, b.look, b.seed), 1, true, localGroundY)
+        const built = buildSpaceBaseGeometry(b.plan ?? generateWorldSpaceBase(b.archetype, b.look, b.seed), 1, true, localGroundY)
         for (const e of entries(w, b)) {
           for (const [kind, config, name] of VEHICLES) {
             const h = harness(w.gravity, false)

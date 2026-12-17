@@ -249,6 +249,10 @@ export interface RampSpec {
   readonly thickness: number
   readonly curbHeight?: number
   readonly supportEvery?: number
+  /** Explicit entry on uneven terrain, where the toe may sit above the base origin. */
+  readonly groundEntry?: boolean
+  /** This approach already follows the sampled terrain and needs no extra apron or grading. */
+  readonly terrainSeated?: boolean
   readonly glowRails?: boolean
   /** Sleek futuristic stanchion + handrail guard rails along both ramp sides. */
   readonly guardRails?: boolean
