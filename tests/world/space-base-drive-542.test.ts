@@ -108,8 +108,10 @@ describe('every vehicle drives every route of every space base (#542)', () => {
 
       it('has routes to drive', () => { expect(rs.length).toBeGreaterThan(0) })
 
-      it('every ramp is within the drivable grade, sampled every 2 m', () => {
-        const faults = rs.filter(r => r.label.startsWith('ramp') && !r.label.endsWith('(back)')).flatMap(gradeFaults)
+      it('every ramp and overpass is within the drivable grade, sampled every 2 m', () => {
+        const faults = rs
+          .filter(r => (r.label.startsWith('ramp') || r.label.startsWith('overpass')) && !r.label.endsWith('(back)'))
+          .flatMap(gradeFaults)
         expect(faults, faults.join('\n')).toEqual([])
       })
 
