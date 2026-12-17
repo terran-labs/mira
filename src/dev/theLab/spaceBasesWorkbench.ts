@@ -264,7 +264,8 @@ export async function mountSpaceBases(
   renderer.toneMapping = T.ACESFilmicToneMapping
 
   const scene = new T.Scene()
-  const camera = new T.PerspectiveCamera(48, 1, 0.3, 14000)
+  const closeNear = 0.3
+  const camera = new T.PerspectiveCamera(48, 1, closeNear, 14000)
   const orbit = new OrbitControls(camera, canvas)
   orbit.enableDamping = true
   orbit.dampingFactor = 0.08
@@ -489,6 +490,17 @@ export async function mountSpaceBases(
   }
 
   let coreDetail = false
+
+  function updateOrbitNearPlane(): void {
+    // Distant orbit shots need more depth precision to resolve the thin paving above terrain.
+    // Quantizing the near distance avoids rebuilding the projection matrix during every zoom step.
+    const scaled = orbit.getDistance() / 64
+    const near = T.MathUtils.clamp(2 ** Math.floor(Math.log2(scaled)), closeNear, 12)
+    if (camera.near === near) return
+    camera.near = near
+    camera.updateProjectionMatrix()
+  }
+
   function frameOrbitCamera(): void {
     if (!currentBase) return
     const points = currentBase.framePoints
@@ -501,6 +513,7 @@ export async function mountSpaceBases(
     camera.position.copy(frame.eye)
     orbit.maxDistance = Math.max(350, frame.distance * 1.8)
     orbit.update()
+    updateOrbitNearPlane()
   }
 
   const chasePos = new T.Vector3()
@@ -738,6 +751,7 @@ export async function mountSpaceBases(
     state.mode = mode
     const driving = mode === 'drive'
     camera.fov = driving ? 57 : 48
+    camera.near = closeNear
     camera.updateProjectionMatrix()
     input.suspended = !driving
     if (!driving) {
@@ -959,6 +973,7 @@ export async function mountSpaceBases(
       }
     } else {
       orbit.update()
+      updateOrbitNearPlane()
     }
 
     if (currentBase) void renderer.render(scene, camera)
@@ -1007,6 +1022,7 @@ export async function mountSpaceBases(
       camera.position.set(...p).applyMatrix4(model)
       orbit.target.set(...t).applyMatrix4(model)
       orbit.update()
+      if (state.mode === 'preview') updateOrbitNearPlane()
     },
     place(x: number, y: number, z: number, yaw: number): void {
       if (!activeVehicle || !currentBase) return
