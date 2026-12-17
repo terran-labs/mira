@@ -21,6 +21,7 @@ import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import {
   attachSpaceBaseCollider,
+  removeSpaceBaseCollider,
   auditStructureClearance,
   buildSpaceBaseGeometry,
   generateBaseArchetype,
@@ -165,7 +166,7 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
       expect(reachedOverpass, 'Omega Leviathan crosses Geodesic Overpass ramp junction cleanly').toBe(true)
     } finally {
       v.dispose()
-      h.world.removeCollider(col, false)
+      removeSpaceBaseCollider(h.world, col)
     }
 
     // 2. Drive from the overpass center straight onto the flanking satellite skybridge without hitting an unbroken overpass rail!
@@ -199,7 +200,7 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
       expect(crossedBridgeMid, 'Omega Leviathan exits Geodesic Overpass onto satellite skybridge cleanly').toBe(true)
     } finally {
       run2.v.dispose()
-      run2.h.world.removeCollider(run2.col, false)
+      removeSpaceBaseCollider(run2.h.world, run2.col)
     }
   })
 
@@ -249,7 +250,7 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
       expect(exitedPool, 'Buggy exits oasis pool cleanly without trapping on a vertical inner wall').toBe(true)
     } finally {
       v.dispose()
-      h.world.removeCollider(col, false)
+      removeSpaceBaseCollider(h.world, col)
     }
   })
 
@@ -258,6 +259,7 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
     const hull = new RAPIER.Cuboid(1.4, 0.85, 2.8)
     try {
       for (const design of SPACE_BASE_DESIGNS) {
+        expect(world.colliders.len(), `${design.id} starts with a clean world`).toBe(0)
         const plan = buildPlanForDesign(design.id, 42)
         const labGroundY = design.id === 'arrival-court' ? undefined : () => 0
         const built = buildSpaceBaseGeometry(plan, 1, true, labGroundY)
@@ -268,7 +270,8 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
         const rot = { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) }
         const blocked = Boolean(world.intersectionWithShape({ x: spawn.x, y: spawn.y + 1.35, z: spawn.z }, rot, hull))
         expect(blocked, `${design.id} Solar Lab spawn pose must not intersect base colliders`).toBe(false)
-        world.removeCollider(col, true)
+        removeSpaceBaseCollider(world, col)
+        expect(world.colliders.len(), `${design.id} removes the surface and guard`).toBe(0)
       }
     } finally {
       world.free()
