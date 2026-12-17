@@ -2,6 +2,33 @@ import { range, type ArchPrimitive, type SpaceBasePlan } from './grammar'
 
 export type DistrictStyle = SpaceBasePlan['archetype'] | 'arrival-court'
 
+/** Frame a long avenue with a freestanding gate whose piers stand well beyond the paving. */
+export function addAvenueGateway(
+  out: ArchPrimitive[],
+  style: DistrictStyle,
+  from: readonly [number, number, number],
+  to: readonly [number, number, number],
+  halfWidth: number,
+  ground?: (x: number, z: number) => number,
+): void {
+  const dx = to[0] - from[0], dz = to[2] - from[2]
+  const run = Math.hypot(dx, dz)
+  if (run < 38) return
+  const x = from[0] + dx * 0.54, z = from[2] + dz * 0.54
+  const halfSpan = halfWidth + 4.2
+  const sideX = -dz * halfSpan / run, sideZ = dx * halfSpan / run
+  const y = Math.max(ground?.(x, z) ?? 0, ground?.(x + sideX, z + sideZ) ?? 0,
+    ground?.(x - sideX, z - sideZ) ?? 0)
+  const mire = style === 'mire-spire-atrium'
+  const alpine = style === 'spiral-skydeck' || style === 'arrival-court'
+  out.push({
+    kind: 'arch', x, y, z, yaw: Math.atan2(-dx, -dz), halfSpan,
+    height: mire ? 24 : alpine ? 21 : 18,
+    sweep: mire ? 8.7 : alpine ? 5.8 : 3.4,
+    thickness: mire ? 1.25 : 1.05, terrainFooting: true, glowSpine: true,
+  })
+}
+
 /** Build landmarks out of the turning lane; each satellite still has a full circuit around its centre. */
 export function addDistrictLandmark(
   out: ArchPrimitive[],
@@ -33,7 +60,7 @@ export function addDistrictLandmark(
     case 'mire-spire-atrium': {
       // The three ribs fan out from the wetland conservatory, then lean toward the same light.
       const forward = yaw + range(next, -0.24, 0.24)
-      for (const [turn, height, sweep, width] of [[-0.73, 23, 6.5, 9.3], [0.08, 38, 8.2, 8.8], [1.12, 30, 7.8, 9.5]]) {
+      for (const [turn, height, sweep, width] of [[-0.73, 30, 6.5, 9.3], [0.08, 50, 8.2, 8.8], [1.12, 39, 7.8, 9.5]]) {
         out.push({
           kind: 'arch', x, y, z, yaw: forward + turn, halfSpan: width,
           height: height * range(next, 0.94, 1.06), thickness: 1.05, sweep, glowSpine: true,
@@ -52,7 +79,7 @@ export function addDistrictLandmark(
       // Slim leaning masts make a silhouette legible against the alpine skyline.
       const bearing = yaw + 0.58
       const dx = Math.cos(bearing), dz = Math.sin(bearing)
-      for (const [step, height, lean, rings] of [[-5.4, 23, -2.1, 2], [0, 37, 2.5, 4], [5.1, 29, 4.3, 3]]) {
+      for (const [step, height, lean, rings] of [[-5.4, 30, -2.1, 2], [0, 53, 2.5, 4], [5.1, 39, 4.3, 3]]) {
         out.push({
           kind: 'spire', x: x + dx * step, y, z: z + dz * step,
           baseRadius: 1.45, height: height * range(next, 0.94, 1.06),
@@ -64,8 +91,8 @@ export function addDistrictLandmark(
     case 'celestial-onion-citadel':
       out.push({
         kind: 'onion-dome', x, y, z, yaw,
-        radius: 9.8, drumHeight: 5.8, domeHeight: range(next, 14, 18),
-        ribs: 28, swell: 1.20, finialHeight: 4.4,
+        radius: 9.8, drumHeight: 5.8, domeHeight: range(next, 19, 23),
+        ribs: 28, swell: 1.20, finialHeight: 5.8,
         domeRole: 'shell', ribRole: 'accent', glowClerestory: true,
       })
       break

@@ -1,4 +1,4 @@
-import { addDistrictLandmark, type DistrictStyle } from './districtOrnament'
+import { addAvenueGateway, addDistrictLandmark, type DistrictStyle } from './districtOrnament'
 import {
   archRng, isClearOfDrivables, range,
   type ArchPrimitive, type DeckSpec, type OverpassSpec, type RampSpec, type SpaceBasePlan,
@@ -95,23 +95,46 @@ function findDock(plan: SpaceBasePlan, phase: number, reach: number, arrival: bo
   return undefined
 }
 
-/** Follow an existing ground approach out of the core when no raised rim has a clear span. */
-function groundExit(plan: SpaceBasePlan, reach: number): { point: Point; yaw: number } | undefined {
+interface GroundExit { readonly point: Point; readonly yaw: number; readonly lead: readonly Point[] }
+
+/** Leave an existing ramp along its approach, then bend smoothly into a clear district bearing. */
+function groundExit(plan: SpaceBasePlan, reach: number): GroundExit | undefined {
   for (const entry of plan.primitives) {
-    if (entry.kind !== 'ramp' || entry.openTip || entry.points[0][1] > 1.5) continue
+    if (entry.kind !== 'ramp' || entry.openTip || entry.points.length < 2 ||
+      (!entry.groundEntry && !entry.terrainSeated && entry.points[0][1] > 1.5)) continue
     const [toe, uphill] = entry.points
-    const yaw = Math.atan2(toe[2] - uphill[2], toe[0] - uphill[0])
-    const dx = Math.cos(yaw), dz = Math.sin(yaw)
-    const rest = plan.primitives.filter(p => p !== entry && p.kind !== 'girih-rosette')
+    const heading = Math.atan2(toe[2] - uphill[2], toe[0] - uphill[0])
+    const rest = plan.primitives.filter(p => p !== entry &&
+      !(p.kind === 'ramp' && p.terrainSeated && !p.guardRails))
     const solids = rest.flatMap(p => p.kind === 'deck' && p.y < 0.65 ? [] : solidFootprint(p) ?? [])
-    let clear = true
-    const exitLength = reach - (toe[0] * dx + toe[2] * dz) + 12
-    for (let d = 3; d <= exitLength && clear; d += 2) {
-      const x = toe[0] + d * dx, z = toe[2] + d * dz
-      clear = isClearOfDrivables(x, z, HALF_WIDTH, rest)
-        && solids.every(s => Math.hypot(s.x - x, s.z - z) > s.r + HALF_WIDTH)
+    // Ground approaches may merge at grade. Test the raised ribbons, rather than their
+    // extended approach reservations, and leave room for solid structures on both verges.
+    const ribbons = rest.map(p => p.kind === 'ramp' ? { ...p, openTip: true } : p)
+    const clear = ([x, , z]: Point) => isClearOfDrivables(x, z, HALF_WIDTH, ribbons)
+      && solids.every(s => Math.hypot(s.x - x, s.z - z) > s.r + HALF_WIDTH)
+    for (const turn of [0, 0.32, -0.32, 0.58, -0.58, 0.92, -0.92, 1.28, -1.28]) {
+      const yaw = heading + turn
+      const dx = Math.cos(yaw), dz = Math.sin(yaw)
+      const lead = straight(toe, [toe[0] + 10 * Math.cos(heading), toe[1], toe[2] + 10 * Math.sin(heading)], 0, 0)
+      const base = lead[lead.length - 1]
+      if (turn) {
+        const radius = Math.sign(turn) * 25
+        const steps = Math.ceil(Math.abs(turn * radius) / 2)
+        for (let i = 1; i <= steps; i++) {
+          const a = heading + turn * i / steps
+          lead.push([base[0] + radius * (Math.sin(a) - Math.sin(heading)), toe[1],
+            base[2] + radius * (Math.cos(heading) - Math.cos(a))])
+        }
+      }
+      if (!lead.slice(3).every(clear)) continue
+      const point = lead[lead.length - 1]
+      const exitLength = reach - (point[0] * dx + point[2] * dz) + 15
+      let open = true
+      for (let d = 2; d <= exitLength && open; d += 2) {
+        open = clear([point[0] + dx * d, point[1], point[2] + dz * d])
+      }
+      if (open) return { point, yaw, lead }
     }
-    if (clear) return { point: toe, yaw }
   }
   return undefined
 }
@@ -286,6 +309,7 @@ export function withSpaceBaseDistrict(
       }
     }
     addLink(toe, destination, true)
+    return toe
   }
   const road: OverpassSpec = {
     kind: 'overpass', points, closed: !open, halfWidth: HALF_WIDTH, thickness: SLAB,
@@ -301,8 +325,15 @@ export function withSpaceBaseDistrict(
   if (dock) addLink(dock.start, inner)
   else {
     const innerLocal = local(startAngle)
-    // Keep the toe and its full terrain approach outside the inherited core.
-    addEntry(innerLocal.u, innerLocal.v, inner, -1)
+    const toe = addEntry(innerLocal.u, innerLocal.v, inner, -1)
+    // The visible road shares the exact entry toes and final ramp bearing. Its surface is terrain.
+    if (exit && (toe[0] - exit.point[0]) * axisX + (toe[2] - exit.point[2]) * axisZ > 8) {
+      const paved = [...exit.lead, ...straight(exit.point, toe, 0, 0).slice(1)].map(([x, , z]): Point =>
+        [x, terrainY?.(x, z) ?? 0, z])
+      district.push({ kind: 'avenue', points: paved, halfWidth: HALF_WIDTH })
+      paved.forEach(q => include(q, HALF_WIDTH))
+      addAvenueGateway(district, style, exit.point, toe, HALF_WIDTH, terrainY)
+    }
   }
   const outerLocal = local(Math.PI)
   addEntry(outerLocal.u, outerLocal.v, outer, 1)
@@ -337,6 +368,8 @@ export function fitSpaceBaseDistrict(
 ): SpaceBasePlan | null {
   const nominal = withSpaceBaseDistrict(core, style)
   const fitted = withSpaceBaseDistrict(core, style, terrainY)
+  const approach = fitted.primitives.slice(core.primitives.length).find(p => p.kind === 'ramp')
+  if (!approach || approach.groundEntry && !fitted.primitives.some(p => p.kind === 'avenue')) return null
   if (fitted.footprintRadius > nominal.footprintRadius + 55) return null
   const groundRuns = (plan: SpaceBasePlan) => plan.primitives.slice(core.primitives.length).flatMap(p => {
     if (p.kind !== 'ramp' || !('groundEntry' in p) || !p.groundEntry) return []

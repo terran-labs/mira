@@ -379,6 +379,8 @@ export interface SweepingArchSpec {
   /** Forward/upward sweeping prow overhang (m). */
   readonly sweep: number
   readonly glowSpine?: boolean
+  /** Seat freestanding terrain gateways even when the local terrain is high above the base. */
+  readonly terrainFooting?: boolean
 }
 
 /** Ribbed / faceted Arabian Nights bulbous onion dome with fenestrated drum & lotus finial (#546). */
@@ -472,10 +474,18 @@ export interface OasisPoolSpec {
   readonly fountain?: boolean
 }
 
+/** Paving and inlaid lights over a drivable heightfield. The terrain remains the wheel surface. */
+export interface AvenueSpec {
+  readonly kind: 'avenue'
+  readonly points: readonly (readonly [number, number, number])[]
+  readonly halfWidth: number
+}
+
 export type ArchPrimitive =
   | PlinthSkirtSpec
   | DeckSpec
   | RampSpec
+  | AvenueSpec
   | OverpassSpec
   | SkybridgeSpec
   | RoomSpec
@@ -726,7 +736,7 @@ export function isClearOfDrivables(
 ): boolean {
   for (let i = 0; i < primitives.length; i++) {
     const p = primitives[i]
-    if (p.kind === 'ramp' || p.kind === 'overpass') {
+    if (p.kind === 'ramp' || p.kind === 'overpass' || p.kind === 'avenue') {
       const pts = p.points
       const count = p.kind === 'overpass' && p.closed ? pts.length : pts.length - 1
       const minD = p.halfWidth + clearance

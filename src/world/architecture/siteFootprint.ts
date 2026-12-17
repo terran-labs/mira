@@ -1,5 +1,5 @@
 import type { HeightSampler } from '../terrain/sampler'
-import type { ArchPrimitive, SpaceBasePlan } from './grammar'
+import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
 import { gradeFitsFeatures, planSiteGrade, sampleSiteGrade, type SiteGrade } from './siteGrading'
 
 import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
@@ -54,6 +54,7 @@ export function districtFootprintClear(
     if (roadsOnly && p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'skybridge') return true
     switch (p.kind) {
       case 'ramp': return ribbon(p.points, p.halfWidth, false, p.groundEntry || p.terrainSeated || (!p.openTip && (p.points[0]?.[1] ?? Infinity) <= 1.5))
+      case 'avenue': return ribbon(p.points, p.halfWidth, false)
       case 'overpass': return ribbon(p.points, p.halfWidth, p.closed ?? false)
       case 'skybridge': return ribbon(skybridgeCenterline(p.from, p.to), p.halfWidth, false)
       case 'deck': return disk(p.x, p.z, p.radius, p.y)
@@ -73,6 +74,27 @@ export function districtFootprintClear(
   return plan.primitives.slice(first).every(primitiveClear)
 }
 
+/** Check the terrain beneath the paving at wheel tracks, including across each section. */
+function avenueFitsTerrain(avenue: AvenueSpec, height: (x: number, z: number) => number): boolean {
+  const { left, right } = ribbonEdges(avenue.points, avenue.halfWidth, false)
+  let previous: Point[] = []
+  for (let i = 0; i < avenue.points.length; i++) {
+    const a = left[i], b = right[i]
+    const row = [0, 0.25, 0.5, 0.75, 1].map((t): Point => {
+      const x = a[0] + (b[0] - a[0]) * t, z = a[2] + (b[2] - a[2]) * t
+      return [x, height(x, z), z]
+    })
+    const slopeFits = (p: Point, q: Point) =>
+      Math.abs(p[1] - q[1]) <= MAX_DRIVABLE_RAMP_TAN * Math.hypot(p[0] - q[0], p[2] - q[2]) + 0.08
+    for (let j = 0; j < row.length; j++) {
+      if (j && !slopeFits(row[j - 1], row[j])) return false
+      if (i && !slopeFits(previous[j], row[j])) return false
+    }
+    previous = row
+  }
+  return true
+}
+
 /** Fit one candidate on its actual terrain. The caller may try another pose without mutating the heightfield. */
 export function planDistrictSite(
   sampler: HeightSampler, core: SpaceBasePlan, expand: ExpandSpaceBase,
@@ -88,6 +110,7 @@ export function planDistrictSite(
   if (!grade || !gradeFitsFeatures(grade, groundFree)) return null
   const gradeHeight = sampleSiteGrade(sampler, grade)
   const localGrade = (x: number, z: number): number => gradeHeight(...toWorld(x, z)) - targetY
+  if (plan.primitives.some(p => p.kind === 'avenue' && !avenueFitsTerrain(p, localGrade))) return null
   const anchored = {
     ...plan,
     primitives: plan.primitives.map(p => {
