@@ -885,6 +885,15 @@ describe('galaxy layout', () => {
       const chosen = chooseFollowHeading({ ...base, turned })
       expect(Math.abs(turned + chosen.turn), String(turned)).toBeLessThanOrEqual(0.35 + 1e-9)
     }
+    // A jump past the budget (a clock discontinuity): no further turn, and no long enumeration.
+    for (const turned of [0.5, -2, 1e6]) {
+      let steps = 0
+      const search = followHeadingSearch({ ...base, turned })
+      let step = search.next()
+      while (!step.done) { steps++; step = search.next() }
+      expect(step.value.turn, String(turned)).toBe(0)
+      expect(steps, String(turned)).toBeLessThanOrEqual(5)
+    }
   })
 
   it('tilts up from the default flat view only as far as needed, and never past a chosen tilt', () => {
