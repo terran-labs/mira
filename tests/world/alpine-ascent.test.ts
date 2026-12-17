@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
-import { alpineLakeSightlines, type AlpineAscentRegion } from '../../src/world/terrain/alpineAscent'
+import { ALPINE_LOOKOUT_RUNOUT, alpineLakeSightlines, alpineLookoutLine, type AlpineAscentRegion } from '../../src/world/terrain/alpineAscent'
 import {
   ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive, alpineAscentBranchRoute, alpineAscentRoute,
   alpineValleyActive, sampleAlpineAscentRoute,
@@ -17,6 +17,9 @@ const alpine = PLANETS.find(planet => planet.id === 'alpine')!
 const settings = { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: .7 }
 
 describe('Alpine ascent playtest', () => {
+  let data: ReturnType<typeof generateTerrain>
+  beforeAll(() => { data = generateTerrain(ALPINE_VALLEY_SEED, settings) })
+
   it('activates only on the opted-in Alpine seed and also activates the valley contract', () => {
     const enabled = { seed: ALPINE_VALLEY_SEED, settings }
     expect(alpineAscentActive(enabled)).toBe(true)
@@ -27,7 +30,6 @@ describe('Alpine ascent playtest', () => {
   })
 
   it('seats the player on a dry pad, and connects the stock roads to a reversible snowy turnaround', () => {
-    const data = generateTerrain(ALPINE_VALLEY_SEED, settings)
     const region = data.alpineAscent
     expect(region).toBeDefined()
     if (!region) return
@@ -61,6 +63,29 @@ describe('Alpine ascent playtest', () => {
 
     expectDryTurnaround(region.crest)
 
+    const lookoutLine = alpineLookoutLine(region)
+    expect(lookoutLine[0]).toMatchObject({ x: region.road.points[0].x, z: region.road.points[0].z })
+    expect(lookoutLine[lookoutLine.length - 1]).toMatchObject({ x: finish.x, z: finish.z })
+    let joint = sampleAlpineAscentRoute(data, region.lookoutStation - 4)!
+    for (let d = -3; d <= 24; d++) {
+      const next = sampleAlpineAscentRoute(data, region.lookoutStation + d)!
+      // The collider may resolve the verge differently from the road's design
+      // grade. Avoid a sudden step where the Buggy leaves the existing road.
+      expect(Math.abs(next.y - joint.y)).toBeLessThanOrEqual(MAX_GRADE * 1.5)
+      joint = next
+    }
+    for (const lateral of [-2, 0, 2]) {
+      let previous = sampler.heightAt(finish.x + lateral * Math.cos(finish.heading), finish.z - lateral * Math.sin(finish.heading))
+      for (let d = 1; d <= ALPINE_LOOKOUT_RUNOUT; d++) {
+        const x = finish.x - d * Math.sin(finish.heading) + lateral * Math.cos(finish.heading)
+        const z = finish.z - d * Math.cos(finish.heading) - lateral * Math.sin(finish.heading)
+        const y = sampler.heightAt(x, z)
+        expect(y).toBeGreaterThan(lavaSurfaceAt(data.lava, x, z, -Infinity))
+        expect(Math.abs(y - previous)).toBeLessThanOrEqual(MAX_GRADE)
+        previous = y
+      }
+    }
+
     for (let i = 1; i < region.road.points.length; i++) {
       const a = region.road.points[i - 1], b = region.road.points[i]
       const dist = Math.hypot(b.x - a.x, b.z - a.z)
@@ -81,18 +106,10 @@ describe('Alpine ascent playtest', () => {
       expect(lavaSurfaceAt(data.lava, lake.x, lake.z, -Infinity)).toBe(lake.surface)
       expect(lake.surface).toBeGreaterThan(sampler.heightAt(lake.x, lake.z))
       expect(lake.surface).toBeLessThan(alpineIceLine(data))
-
-      const towardLake = Math.atan2(finish.x - lake.x, finish.z - lake.z)
-      expect(Math.cos(finish.heading - towardLake)).toBeGreaterThan(Math.cos(Math.PI / 4))
-      const sheltered = sampleAlpineAscentRoute(data, region.length - 32)!
-      expect(alpineLakeSightlines(data, sheltered, lake, sheltered.heading).map(view => view.visible)).toEqual([0, 0, 0])
-      const views = alpineLakeSightlines(data, finish, lake, finish.heading)
-      for (const camera of ['driver', 'chase']) {
-        expect(views.find(view => view.camera === camera)!.visible, camera).toBeGreaterThanOrEqual(2)
-      }
     }
 
     expect(region.branches.map(branch => branch.id)).toEqual(['shoulder', 'spine'])
+    expect(new Set(region.branches.map(branch => branch.junctionStation)).size).toBe(2)
     for (const branch of region.branches) {
       const onward = alpineAscentBranchRoute(data, branch.id)
       const wayBack = alpineAscentBranchRoute(data, branch.id, true)
@@ -110,6 +127,21 @@ describe('Alpine ascent playtest', () => {
         expect(Number.isFinite(b.y)).toBe(true)
         expect(sampler.heightAt(b.x, b.z)).toBeGreaterThan(lavaSurfaceAt(data.lava, b.x, b.z, -Infinity))
       }
+    }
+  })
+
+  it('hides the lake on the approach and reveals water from the natural stopping heading', () => {
+    const region = data.alpineAscent!
+    const lake = region.lake!
+    expect(lake).toBeTruthy()
+    const finish = sampleAlpineAscentRoute(data, region.length)!
+    const towardLake = Math.atan2(finish.x - lake.x, finish.z - lake.z)
+    expect(Math.cos(finish.heading - towardLake)).toBeGreaterThan(Math.cos(Math.PI / 4))
+    const sheltered = sampleAlpineAscentRoute(data, region.length - 32)!
+    expect(alpineLakeSightlines(data, sheltered, lake, sheltered.heading).map(view => view.visible)).toEqual([0, 0, 0])
+    const views = alpineLakeSightlines(data, finish, lake, finish.heading)
+    for (const camera of ['driver', 'chase']) {
+      expect(views.find(view => view.camera === camera)!.visible, camera).toBeGreaterThanOrEqual(2)
     }
   })
 })
