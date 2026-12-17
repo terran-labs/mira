@@ -2166,7 +2166,10 @@ void main() {
       float self = exp(-max(thSun - m.z * 0.5, 0.0) * 2.4);
       float rim = (1.0 - clamp(dens * 1.6, 0.0, 1.0)) * dayT;
       vec3 albedo = mix(uCloud[i], vec3(1.0), 0.3);
-      tuftColour = albedo * (0.08 + 1.1 * dayT * self * (0.85 + 0.3 * fine) + 0.3 * rim) + albedo * uNight * 0.06 * (1.0 - dayT);
+      // At night a tuft takes the same fill as the cloud deck (its lift is 1: cloud is bright).
+      float tuftFacing = 0.3 + 0.7 * clamp(dot(dt, -ray), 0.0, 1.0);
+      tuftColour = albedo * (0.08 + 1.1 * dayT * self * (0.85 + 0.3 * fine) + 0.3 * rim)
+        + albedo * vec3(0.72, 0.82, 1.0) * uNight * 0.175 * tuftFacing * (1.0 - dayT);
       tuftAlpha = (1.0 - exp(-dens * 3.2)) * 0.95 * cs;
       tuftT = m.y;
     }
