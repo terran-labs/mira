@@ -72,6 +72,23 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
 
   const half = glassX(0.88) + 0.014
   for (const side of [-1, 1]) {
+    const postCap = (stations: readonly Point[]) => {
+      parts.rings('gloss', stations.map(([y, low, high]) => {
+        const post = glassX(low), cap = glassX(high)
+        return [
+          [post - 0.017, low], [post + 0.010, low], [cap + 0.016, high - 0.011],
+          [cap + 0.008, high], [cap - 0.015, high], [cap - 0.017, high - 0.009],
+        ].map(([x, z]): Point => [side * x, y, z])
+      }), 38)
+    }
+    // The common pillars end below the fixed roof. Join only their tops to
+    // the B-pillar bow and the cargo deck, outboard of the sliding panes.
+    const bowSeat = roofZ(0.77, -0.267) - 0.006
+    postCap([-0.220, -0.245, -0.273].map((y): Point => [y, stockCrown(y) - 0.099, bowSeat]))
+    postCap([-1.138, -1.161, -1.196].map((y): Point => {
+      const postTop = mix(stockCrown(-0.96), stockCrown(-1.335), (-0.96 - y) / 0.375) - 0.09
+      return [y, postTop - 0.010, roofZ(0.77, y) - 0.019]
+    }))
     // The fixed side rail begins behind the rear doors, at the cargo deck.
     const rails = [-1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
       const hw = mix(half, 0.74, smooth(quarter + 0.08 - y, 0, quarter + 0.08 - spoiler))
@@ -232,6 +249,14 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
       35,
       side,
     )
+    // Sink the lower marker into a straight bumper facet. Its position follows
+    // the local rear station for every wheelbase, and only the lens face clears
+    // the cladding.
+    const [ax, ay] = corner[2], [bx, by] = corner[3]
+    const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy)
+    const nx = side * dy / length, ny = -Math.abs(dx) / length
+    parts.box('tail', [0.035, 0.009, 0.12], [(ax + bx) / 2 - 0.003 * nx, (ay + by) / 2 - 0.003 * ny, -0.1],
+      0.002, [0, 0, Math.atan2(dy, dx)])
 
     for (const [i, arch] of arches.entries()) {
       const curve = arch.filter(([y]) => y < 2.09)

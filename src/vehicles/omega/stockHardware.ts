@@ -428,7 +428,6 @@ function buildStockRear() {
     )
     tailLens(p, side * 0.805, gate)
     p.box('tail', [0.016, 0.028, 0.3], [side * (xs + 0.006), end - 0.015, 0.252])
-    p.box('tail', [0.035, 0.022, 0.12], [side * 0.89, rear - 0.006, -0.1], 0.006)
     p.rings(
       'gloss',
       steps(7).map((t) => {
