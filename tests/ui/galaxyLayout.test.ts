@@ -872,6 +872,21 @@ describe('galaxy layout', () => {
     expect(chosen.pitch).toBe(0.16)
   })
 
+  it('spends one turn budget from the tap, counting what the view has turned already', () => {
+    const bodies = followBodies()
+    const base = {
+      bodies, index: bodies.findIndex(body => body.id === tropic390.id), clock: tropic390.clock, pose: { yaw: tropic390.yaw, pitch: 0.16, distance: 16.263 },
+      yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: tropic390.w, height: tropic390.h, framing: tropic390.framing,
+      compression: tropic390.compression, squeezeWidth: tropic390.w, landscape: false, cardTop: tropic390.cardTop,
+    }
+    // Already turned most of the way (the first framing and the orbits' drift since the tap):
+    // whatever is chosen, the total from the tap stays within the registry's limit.
+    for (const turned of [0.3, -0.3, 0.35]) {
+      const chosen = chooseFollowHeading({ ...base, turned })
+      expect(Math.abs(turned + chosen.turn), String(turned)).toBeLessThanOrEqual(0.35 + 1e-9)
+    }
+  })
+
   it('tilts up from the default flat view only as far as needed, and never past a chosen tilt', () => {
     const withFallback = followCase(fire320, 0.35, LOBBY_FOLLOW_MAX_PITCH)
     // The flat view cannot keep this lap clear within the limit; a slightly steeper one can.

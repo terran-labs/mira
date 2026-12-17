@@ -147,6 +147,8 @@ export interface GalaxyOptions {
   safeTop?(): number
   /** Top of the visible biome banner, in host CSS pixels. */
   bannerTop?(): number | undefined
+  /** The open card's top as drawn (its resting top less its lift), for the selected view's heading choice. */
+  bannerDrawnTop?(): number | undefined
   /** Measure the new card layout synchronously. True when an open card needs the new fit immediately. */
   measureOpenBannerOnResize?(): boolean
   landscapeSky?(): ReturnType<typeof compactLandscapeSky>
@@ -1455,8 +1457,10 @@ export interface FollowHeadingInput {
   clock: number
   /** The view now: yaw, the requested tilt and distance. */
   pose: OverviewPose
-  /** The registry's largest turn for a selection (lobby.select.yawMax), rad. */
+  /** The registry's largest turn for a selection (lobby.select.yawMax), rad: the whole budget from the tap. */
   yawMax: number
+  /** The turn already taken since the tap, relative to the formation (the view's ease and the orbits' drift), rad. */
+  turned?: number
   /** The steepest tilt allowed: the requested one, or up to LOBBY_FOLLOW_MAX_PITCH from the default. */
   pitchMax: number
   width: number
@@ -1466,7 +1470,7 @@ export interface FollowHeadingInput {
   compression: number
   squeezeWidth: number | undefined
   landscape: boolean
-  /** The open card's top, px, when it sits below the scene (not beside it on the landscape rail). */
+  /** The open card's drawn top, px, when it sits below the scene (not beside it on the landscape rail). */
   cardTop?: number
 }
 
@@ -1476,7 +1480,7 @@ export interface FollowScore {
   hard: number
   /** The other planets to the Sun (a moon passing its own planet is not counted). */
   otherSun: number
-  /** The selected world stays drawn on screen through the lap. */
+  /** The selected world stays drawn on screen through the lap, and is pickable when its card opens. */
   selectedShown: boolean
 }
 
@@ -1543,7 +1547,7 @@ export function* followHeadingSearch(input: FollowHeadingInput): Generator<undef
             // A moon may pass its own planet, but the selected one stays pickable as its card opens:
             // its centre not under the nearer of the two.
             const centre = Math.hypot(A.x - B.x, A.y - B.y)
-            if (opening && ((a === index && B.depth < A.depth && centre < B.limb) || (b === index && A.depth < B.depth && centre < A.limb))) hard = -Infinity
+            if (opening && ((a === index && B.depth < A.depth && centre < B.limb) || (b === index && A.depth < B.depth && centre < A.limb))) { hard = -Infinity; selectedShown = false }
             continue
           }
           hard = Math.min(hard, gap)
@@ -1555,16 +1559,21 @@ export function* followHeadingSearch(input: FollowHeadingInput): Generator<undef
   }
   const pitches = [pose.pitch]
   for (let p = Math.round(pose.pitch * 100) + 1; p <= Math.round(input.pitchMax * 100); p++) pitches.push(p / 100)
-  const steps = Math.floor(input.yawMax / (Math.PI / 180) + 1e-9)
+  const turned = input.turned ?? 0
+  const steps = Math.floor((input.yawMax + Math.abs(turned)) / (Math.PI / 180) + 1e-9)
   let allClear: FollowChoice | null = null, clear: FollowChoice | null = null, best: FollowChoice | null = null
   search: for (const pitch of pitches) for (let i = 0; i <= steps; i++) for (const sign of i ? [1, -1] : [1]) {
     const turn = sign * i * Math.PI / 180
-    const s = score(pose.yaw + turn, pitch, clear ? 0 : Math.min(0, best?.hard ?? -Infinity))
+    // One turn budget from the tap: what the view has turned already counts against it.
+    if (Math.abs(turned + turn) > input.yawMax + 1e-9) continue
+    // A pose may stop early only when it can neither pass nor beat the best shown one so far.
+    const s = score(pose.yaw + turn, pitch, clear ? 0 : best?.selectedShown ? Math.min(0, best.hard) : -Infinity)
     const choice = { ...s, turn, pitch, rule: 'least-bad' as FollowChoice['rule'] }
     // The nearest pose with every planet clear of the Sun wins outright.
     if (s.hard >= 0 && s.otherSun >= 0) { allClear = { ...choice, rule: 'all-clear' }; break search }
     else if (s.hard >= 0 && !clear) clear = { ...choice, rule: 'clear' }
-    else if (!best || s.hard > best.hard) best = choice
+    // Shown and pickable first, then the true worst gap: an all-invalid tie never favours a covered world.
+    else if (!best || (s.selectedShown !== best.selectedShown ? s.selectedShown : s.hard > best.hard)) best = choice
     yield
   }
   return allClear ?? clear ?? best ?? { hard: -Infinity, otherSun: -Infinity, selectedShown: false, turn: 0, pitch: pose.pitch, rule: 'least-bad' }
@@ -2735,6 +2744,8 @@ export class Galaxy {
   private followSelected = false
   /** The selected view's heading choice: waiting for the card to settle, in progress, and its result. */
   private followPending = false
+  /** The heading relative to the formation at the tap (yaw + rate x clock), for the one turn budget. */
+  private followAnchor: number | null = null
   private followSearch: Generator<undefined, FollowChoice> | null = null
   private followChoice: FollowChoice | null = null
   private swingPitch: SwingAxis = { aim: REST.pitch, aimSpeed: 0, view: REST.pitch, viewSpeed: 0 }
@@ -2808,6 +2819,7 @@ export class Galaxy {
       const rotated = this.hostWidth > 1 && this.hostHeight > 1 &&
         (this.hostWidth > this.hostHeight) !== (w > h)
       if (changed) this.portraitBannerFit = undefined
+      if (changed && this.followSearch) { this.followSearch = null; this.followPending = true }
       this.hostWidth = w
       this.hostHeight = h
       const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
@@ -3257,7 +3269,7 @@ export class Galaxy {
       this.host.addEventListener('focusin', event => this.focusCaption(label(event.target) ?? null), options)
       this.host.addEventListener('focusout', () => this.focusCaption(null), options)
       for (const type of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(type, event => this.up(event, type === 'pointerup'), options)
-      canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; if (this.chosen < 0) { this.overviewInput = this.handled; this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) } }, { signal, passive: false })
+      canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; this.cancelFollowSearch(); if (this.chosen < 0) { this.overviewInput = this.handled; this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) } }, { signal, passive: false })
       // The first view is the arrival view for this screen (arrivalPose).
       if (!this.framed) {
         this.framed = true
@@ -3752,7 +3764,7 @@ export class Galaxy {
     this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
     this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
     this.detailsPanShown = mix(this.detailsPanShown, detailsPanGoal, frameEase)
-    this.stepFollowSearch(framingMoves, bannerTop)
+    this.stepFollowSearch(framingMoves)
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
     // The short landscape sky column, or a portrait screen's width (lobby.portraitSqueeze).
     const squeezeWidth = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
@@ -4576,7 +4588,7 @@ export class Galaxy {
     // drift would run (no drag, held clock, opening or reduced motion), and never across a clock jump.
     const clockStep = this.orbitClock - (this.followClock ?? this.orbitClock)
     this.followClock = this.orbitClock
-    if (drift && this.followSelected && this.selectionPose && this.selectedBiome !== undefined) {
+    if (drift && this.followSelected && this.selectionPose && this.selectedBiome !== undefined && this.displayFormation()) {
       if (Math.abs(clockStep) < 1) { const turn = -LOBBY_FOLLOW_RATE * clockStep; this.swingYaw.aim += turn; this.swingYaw.view += turn }
     } else if (drift) { const turn = 0.018 * Math.min(0.1, elapsed) * this.motionScale; this.swingYaw.aim += turn; this.swingYaw.view += turn }
     const dt = Math.min(0.25, elapsed), held = this.drag !== null
@@ -4678,8 +4690,9 @@ export class Galaxy {
     this.wake = 2
     // Frame the selected world once, at selection (no per-frame correction), and go back on close.
     this.followSearch = null; this.followChoice = null
-    this.followPending = id !== undefined && !this.reduced.matches
+    this.followAnchor = id !== undefined ? this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock : null
     this.followSelected = id !== undefined
+    if (id === undefined) this.followPending = false
     if (id !== undefined) this.frameSelection()
     else if (previous !== undefined && (this.selectionPose || this.pendingEase)) {
       this.pendingEase = undefined
@@ -4687,6 +4700,13 @@ export class Galaxy {
       this.easeTo({ ...this.freshPose(), yaw: this.yaw })
     } else this.selectionPose = undefined
   }
+  /** The worlds move as the plain display formation: no orbit study (World Clock or another) is shaping them. */
+  private displayFormation(): boolean {
+    if (this.lobbyMotionStudy?.orbit.active) return false
+    return !this.options.worlds.some(world => { const id = bodyOf(world).id; return id !== undefined && getMotionStudy(id, 'orbit') !== null })
+  }
+  /** Manual camera input while a card is open: no heading choice for this selection after it. */
+  private cancelFollowSearch(): void { this.followSearch = null; this.followPending = false }
   /**
    * The selected view's heading (#747): once its card has settled (framing still, the selection's ease
    * done, no drag, a running clock, motion allowed), followHeadingSearch runs a few candidates a frame
@@ -4694,9 +4714,11 @@ export class Galaxy {
    * the chosen turn and tilt, allowing for the formation's turn during the ease. A choice that would
    * hide the selected world stops the view from following.
    */
-  private stepFollowSearch(framingMoves: boolean, bannerTop: number | undefined): void {
+  private stepFollowSearch(framingMoves: boolean): void {
     if (!this.followPending || !this.selectionPose || this.selectedBiome === undefined) return
-    if (this.reduced.matches || this.clockHold || this.drag || this.pointers.size > 0) return
+    if (this.reduced.matches || this.clockHold || this.drag || this.pointers.size > 0 || !this.displayFormation()) return
+    // The framing moving again (the card or the screen changed) makes a search in progress stale.
+    if (this.followSearch && framingMoves) this.followSearch = null
     if (!this.followSearch) {
       if (framingMoves || this.returnTo || this.pendingEase) return
       const index = this.options.worlds.findIndex(world => world.id === this.selectedBiome)
@@ -4707,9 +4729,10 @@ export class Galaxy {
       this.followSearch = followHeadingSearch({
         bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
         pose: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
+        turned: this.followAnchor === null ? 0 : this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock - this.followAnchor,
         pitchMax: atDefault ? LOBBY_FOLLOW_MAX_PITCH : this.pitch, width: this.hostWidth, height: this.hostHeight,
         framing: this.framing, compression: this.orbitCompression, squeezeWidth: this.drawnSqueezeWidth, landscape,
-        cardTop: landscape ? undefined : bannerTop,
+        cardTop: landscape ? undefined : this.options.bannerDrawnTop?.(),
       })
     }
     const started = performance.now()
@@ -4746,7 +4769,12 @@ export class Galaxy {
     const distance = home.distance * this.overviewZoomScale * selectZoom.value
     const places = orbitLayout(this.options.worlds.map(bodyOf), this.orbitClock, false, 'lobby-display')
     const landscape = this.options.landscapeSky?.() !== undefined
-    this.selectionPose = selectedWorldPose(places, index, { yaw: this.yaw, pitch: selectPitch.value, distance }, selectYawMax.value,
+    // With motion on the plain formation, the heading is chosen once the card settles
+    // (stepFollowSearch) and spends the whole turn budget there; this pose keeps the heading.
+    const search = !this.reduced.matches && this.displayFormation()
+    this.followSearch = null
+    this.followPending = search
+    this.selectionPose = selectedWorldPose(places, index, { yaw: this.yaw, pitch: selectPitch.value, distance }, search ? 0 : selectYawMax.value,
       { width, height, frame: this.framing, landscape, squeeze: !landscape && width < height && portraitSqueeze.value > 0 })
     // Tell the host where the scene will end in the view being eased to, so the card is placed
     // once, before it shows, rather than moving when the ease lands.
@@ -4844,7 +4872,7 @@ export class Galaxy {
     }
     if (!this.drag || this.drag.id !== event.pointerId) return
     const ddx = event.clientX - this.drag.x, ddy = event.clientY - this.drag.y
-    if (ddx * ddx + ddy * ddy > 49) this.drag.moved = true
+    if (ddx * ddx + ddy * ddy > 49) { if (!this.drag.moved) this.cancelFollowSearch(); this.drag.moved = true }
     if (!this.drag.moved) return
     this.overviewInput = this.handled
     this.adopt()
