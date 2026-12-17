@@ -71,6 +71,16 @@ describe('In This Build', () => {
     for (const id of ['buggy-headlights', 'hover-sub-morph', 'jet-headlights', 'breached-caldera']) expect(studies).toContain(id)
   })
 
+  it('opens the expanded Arrival Court in the Lab when the review card offers to drive it', () => {
+    const card = buildManifest.find(feature => feature.id === 'space-bases-lab')
+    const action = card?.actions.find(candidate => candidate.label === 'Drive the Arrival Court')
+    expect(action).toMatchObject({
+      kind: 'study',
+      section: 'Space Bases',
+      query: { archetype: 'arrival-court', mode: 'drive' },
+    })
+  })
+
   it('keeps every section of the Void reachable', () => {
     expect([...sections]).toEqual(['In This Build', 'Planets', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects'])
     for (const category of ['Vegetation', 'Creatures', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
