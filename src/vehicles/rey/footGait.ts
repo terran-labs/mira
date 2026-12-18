@@ -62,6 +62,7 @@ export class ReyFootGait {
   private cycle = 0
   private ready = false
   private moving = false
+  private hadTerrainProbe = false
   private sideways = 0
   private readonly previous = new Vector3()
   private readonly previousForward = new Vector3()
@@ -74,6 +75,7 @@ export class ReyFootGait {
     this.ready = false
     this.rootStep.set(0, 0, 0)
     this.moving = false
+    this.hadTerrainProbe = false
     this.cycle = 0
     this.sideways = 0
     this.left.planted = this.right.planted = false
@@ -94,6 +96,13 @@ export class ReyFootGait {
     this.terrain.point.set(x, root.y - REY_REST_HEIGHT, z)
     this.terrain.normal.set(0, 1, 0)
     return !probe
+  }
+
+  private revalidatePlant(foot: ReyGaitFoot, referenceY: number, probe: ReyTerrainProbe): void {
+    const { point, normal } = foot.sole
+    if (!foot.planted || !probe(point.x, point.z, referenceY, this.terrain)) return
+    point.y = this.terrain.point.y
+    normal.copy(this.terrain.normal)
   }
 
   private stepFoot(foot: ReyGaitFoot, phase: number, duty: number, span: number, travel: number, liftHeight: number,
@@ -189,6 +198,13 @@ export class ReyFootGait {
       this.direction.copy(this.rootStep).setY(0).multiplyScalar(1 / translation)
     }
     this.ready = true
+
+    // A fallback plant can survive the return to near detail without taking another step.
+    if (probe && !this.hadTerrainProbe && !reseat) {
+      this.revalidatePlant(this.left, root.y, probe)
+      this.revalidatePlant(this.right, root.y, probe)
+    }
+    this.hadTerrainProbe = probe !== undefined
 
     if (speed < 0.22 && travel <= dt * 0.22) {
       this.moving = false
