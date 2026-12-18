@@ -130,18 +130,19 @@ function feather(mesh: SierraMesh, from: Vector3, tip: Vector3, width: number, r
   const side = vector(-axis.z, 0, axis.x).normalize().applyAxisAngle(axis, roll)
   const up = side.clone().cross(axis).normalize()
   const middle = from.clone().lerp(tip, 0.46).addScaledVector(up, bend)
-  const leftNormal = up.clone().addScaledVector(side, -0.34).normalize()
-  const rightNormal = up.clone().addScaledVector(side, 0.28).normalize()
+  const leftNormal = up.clone().addScaledVector(side, near ? -0.72 : -0.34).normalize()
+  const rightNormal = up.clone().addScaledVector(side, near ? 0.64 : 0.28).normalize()
   const start = mesh.vertex(from, shade, sierraShootU(0), 0.5, up)
   const end = mesh.vertex(tip, tint, sierraShootU(1), 0.5, up)
-  const left = mesh.vertex(middle.clone().addScaledVector(side, -width), tint, sierraShootU(0.46), 0.04, leftNormal)
-  const right = mesh.vertex(middle.clone().addScaledVector(side, width * 0.86), shade, sierraShootU(0.47), 0.96, rightNormal)
+  const shift = near ? from.distanceTo(tip) * 0.10 : 0
+  const left = mesh.vertex(middle.clone().addScaledVector(side, -width).addScaledVector(axis, -shift), tint, sierraShootU(0.46), 0.04, leftNormal)
+  const right = mesh.vertex(middle.clone().addScaledVector(side, width * 0.86).addScaledVector(axis, shift), shade, sierraShootU(0.47), 0.96, rightNormal)
   if (!near) {
     mesh.triangle(start, right, left)
     mesh.triangle(left, right, end)
     return
   }
-  const ridge = mesh.vertex(middle.addScaledVector(up, width * 0.18), shade.clone().lerp(tint, 0.54), sierraShootU(0.46), 0.5, up)
+  const ridge = mesh.vertex(middle.addScaledVector(up, width * 0.31), shade, sierraShootU(0.46), 0.5, up)
   mesh.triangle(start, ridge, left)
   mesh.triangle(start, right, ridge)
   mesh.triangle(left, ridge, end)
@@ -163,6 +164,7 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
   const spread = windswept ? 3.10 : fir ? 4.52 : 4.12
   const bend = windswept ? 1.64 : fir ? 0.42 : 0.85
   const bark = new Color(fir ? 0xd4c9bd : 0xcdc8bb), roots = new Color(0xa49c87)
+  const twigBark = glacial && near ? bark.clone().multiplyScalar(0.71) : bark
   const foliage = new Color(glacial ? (fir ? 0xb8c49e : 0xaab99f) : fir ? 0xc3d0a4 : 0xaec4aa)
   const inner = new Color(glacial ? 0x72836e : 0x80947d)
   const mesh = new SierraMesh()
@@ -238,14 +240,15 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
       const plan = (i % 2 === 0 ? -1 : 1) * lerp(0.84, 1.18, roll(i, 38))
       // These skirts overlap along the wood. Their small rise and droop put
       // each one in a different plane while leaving the outer ends irregular.
-      const body = Math.min(near ? 0.97 : 1.07, reach * lerp(0.35, 0.43, roll(i, 39)))
+      const body = near ? Math.min(0.67, reach * lerp(0.23, 0.34, roll(i, 39))) : Math.min(1.07, reach * lerp(0.35, 0.43, roll(i, 39)))
       const carry = (from: Vector3, station: number, across: number, up: number, rollAngle: number, width: number) => {
         const tip = onBough(station).addScaledVector(acrossBough, reach * across * plan)
         tip.y += reach * up
-        feather(mesh, from, tip, width, rollAngle * Math.sign(plan), reach * 0.052, inner, tone, near)
+        const tilt = near ? rollAngle + (roll(i, 45) - 0.5) * 0.48 : rollAngle
+        feather(mesh, from, tip, width, tilt * Math.sign(plan), reach * 0.052, inner, tone, near)
       }
-      carry(branchStart, lerp(0.67, 0.77, roll(i, 41)), -0.16, 0.045, -0.52, body)
-      carry(shoulder, lerp(0.81, 0.91, roll(i, 42)), 0.26, -0.13, 0.78, body * 0.89)
+      carry(branchStart, near ? lerp(0.42, 0.59, roll(i, 41)) : lerp(0.67, 0.77, roll(i, 41)), -0.16, 0.045, -0.52, body)
+      carry(shoulder, near ? lerp(0.67, 0.80, roll(i, 42)) : lerp(0.81, 0.91, roll(i, 42)), 0.26, -0.13, 0.78, body * 0.89)
       if (!(near && windswept && secondary)) {
         carry(outer, lerp(0.95, 1, roll(i, 43)), -0.22, 0.08, -1.08, body * 0.73)
       }
@@ -256,11 +259,11 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
         const heading = angle + sweep * (j === 0 ? 0.27 : 0.66) + side * lerp(0.62, 1.18, roll(i, 52 + j))
         const reach = length * lerp(0.73, 1.05, roll(i, 56 + j))
         const to = from.clone().add(vector(Math.cos(heading) * reach, reach * (j === 0 ? 0.23 : -0.43), Math.sin(heading) * reach))
-        const [socket, twig] = branchlet(mesh, from, to, width * 0.28, bark)
-        feather(mesh, socket, twig, reach * 0.51, side * 0.66, reach * 0.06, inner, tone, true)
+        const [socket, twig] = branchlet(mesh, from, to, width * 0.28, twigBark)
+        feather(mesh, socket, twig, reach * lerp(0.33, 0.43, roll(i, 63 + j)), side * 0.66, reach * 0.06, inner, tone, true)
         const a = heading + side * 0.63
-        const tip = socket.clone().lerp(twig, 0.74).add(vector(Math.cos(a) * reach * 0.40, -reach * 0.19, Math.sin(a) * reach * 0.40))
-        feather(mesh, socket, tip, reach * 0.36, -side * 0.80, reach * 0.03, inner, foliage, true)
+        const tip = socket.clone().lerp(twig, 0.60).add(vector(Math.cos(a) * reach * 0.35, -reach * 0.19, Math.sin(a) * reach * 0.35))
+        feather(mesh, socket, tip, reach * 0.27, -side * 0.80, reach * 0.03, inner, foliage, true)
       }
       continue
     }
@@ -310,6 +313,8 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
       spray(mesh, leader, leader.clone().lerp(tip, 0.42), tip, 0.21, 0.18, a, inner, foliage, 3)
     }
   }
+  // Bound wood and foliage together after assembly so their shared anchors
+  // and coincident seam vertices survive the maximum instance girth of 1.15.
   const limit = ALPINE_CROWN_RADIUS / 1.15
   for (let i = 0; i < mesh.positions.length; i += 3) {
     const d = Math.hypot(mesh.positions[i], mesh.positions[i + 2])

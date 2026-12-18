@@ -246,10 +246,10 @@ describe('Alpine canopy cutout', () => {
     }
   })
 
-  it('keeps the Sierra bole seam smooth and both crown tiers inside their clearance', () => {
+  it.each([false, true])('keeps the Sierra bole seam smooth and both crown tiers inside their clearance with glacial=%s', (glacial) => {
     for (const species of [SPECIES.alpineFir, SPECIES.alpineHemlock, SPECIES.alpineKrum]) {
       for (const tier of ['near', 'far'] as const) {
-        const geometry = treeShape(species, tier, true)
+        const geometry = treeShape(species, tier, true, glacial)
         try {
           const p = geometry.getAttribute('position'), n = geometry.getAttribute('normal'), uv = geometry.getAttribute('uv')
           expect(p.array.every(Number.isFinite) && n.array.every(Number.isFinite) && uv.array.every(Number.isFinite)).toBe(true)

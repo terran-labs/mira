@@ -92,6 +92,7 @@ export function alpineNeedleAtlas() {
 /** Fine shoots at ground level, connected branchlet clusters in the small mips. */
 export function sierraNeedleAtlas(glacial = false) {
   const fine = new Uint8Array(SIZE * SIZE), body = new Uint8Array(SIZE * SIZE)
+  const close = glacial ? new Uint8Array(SIZE * SIZE) : undefined
   function stroke(target: Uint8Array, ax: number, ay: number, bx: number, by: number, width: number): void {
     const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy
     for (let y = Math.max(1, Math.floor(Math.min(ay, by) - width - 1)); y < Math.min(SIZE - 1, Math.ceil(Math.max(ay, by) + width + 1)); y++) {
@@ -165,6 +166,13 @@ export function sierraNeedleAtlas(glacial = false) {
       const t = (x - 3) / (SPRAY_WIDTH - 6)
       const margin = 51 * Math.min(t / 0.46, (1 - t) / 0.54)
       const fade = smoothstep(margin + 1, margin - 2, Math.abs(y + 0.5 - SIZE * 0.5))
+      // Leave lanes between the actual branchlet strokes at close range.
+      // Only a slim twig and short staggered needle bases bridge those lanes.
+      if (close) {
+        const offset = Math.abs(y + 0.5 - rachis(x))
+        const tuft = 4.5 + 2.5 * Math.sin(x * 0.51 + (y < rachis(x) ? 1.8 : 0))
+        close[i] = Math.round(Math.max(fine[i], 172 * (1 - smoothstep(1.3, tuft, offset))) * fade)
+      }
       // The older needles form overlapping layers around the twig. The drawn
       // branchlet strokes still supply the ragged outer fringe.
       const collar = glacialCollar(x + 0.5, y + 0.5)
@@ -193,9 +201,10 @@ export function sierraNeedleAtlas(glacial = false) {
     const collar = glacial ? glacialCollar(x + 0.5, y + 0.5) : 0
     return Math.round(56 + tip * 117 + 51 * mottling + (hash2(x, y, 915) & 31) - collar * 19)
   })
-  let [barkR, barkG, barkB] = sierraBarkTiles()
+  let [barkR, barkG, barkB] = sierraBarkTiles(glacial)
   const mips = []
   let fineLevel: Uint8Array = fine, bodyLevel: Uint8Array = body
+  let closeLevel: Uint8Array | undefined = close
   for (let width = SIZE; width >= 1; width /= 2) {
     const blend = width <= 8 ? 1 : width === 16 ? 0.72 : width === 32 ? 0.30 : 0
     const values = fineLevel.map((a, i) => Math.round(a + (bodyLevel[i] - a) * blend))
@@ -205,6 +214,7 @@ export function sierraNeedleAtlas(glacial = false) {
     let threshold = 255, count = 0
     while (threshold > 1 && (count += histogram[threshold]) < target) threshold--
     const scale = width === SIZE ? 1 : Math.max(0.80, Math.min(4, (cutoff + 3) / threshold))
+    const closeMix = width === SIZE ? 1 : width === 64 ? 0.83 : width === 32 ? 0.36 : 0
     const rgba = new Uint8Array(values.length * 8)
     for (let i = 0; i < values.length; i++) {
       const x = i % width, y = Math.floor(i / width)
@@ -216,16 +226,20 @@ export function sierraNeedleAtlas(glacial = false) {
       const collar = glacial && width <= 16 && width > 2
         ? glacialCollar((x + 0.5) * stamp, (y + 0.5) * stamp) : 0
       const minAlpha = Math.max(spine ? cutoff + 32 : width <= 2 ? cutoff + 6 : 0, (cutoff + 55) * collar)
-      const alpha = Math.max(minAlpha, Math.min(255, Math.round(values[i] * scale)))
+      const detail = closeLevel ? (closeLevel[i] - fineLevel[i]) * closeMix : 0
+      const alpha = Math.max(minAlpha, Math.min(255, Math.round((values[i] + detail) * scale)))
       const l = light[i] / 255
+      const twig = glacial ? closeMix * (1 - smoothstep(0.9, 3.8, Math.abs((y + 0.5) * stamp - 64))) : 0
       const at = (y * width * 2 + x) * 4
-      rgba.set(glacial ? [47 + 104 * l, 61 + 99 * l, 48 + 80 * l, alpha] : [50 + 108 * l, 62 + 106 * l, 49 + 84 * l, alpha], at)
+      rgba.set(glacial ? [47 + 104 * l - 15 * twig, 61 + 99 * l - 25 * twig, 48 + 80 * l - 17 * twig, alpha]
+        : [50 + 108 * l, 62 + 106 * l, 49 + 84 * l, alpha], at)
       rgba.set([barkR[i], barkG[i], barkB[i], 255], at + width * 4)
     }
     mips.push({ data: rgba, width: width * 2, height: width })
     if (width > 1) {
       fineLevel = downsample(fineLevel, width)
       bodyLevel = downsample(bodyLevel, width)
+      closeLevel = closeLevel && width > 32 ? downsample(closeLevel, width) : undefined
       light = downsample(light, width)
       barkR = downsample(barkR, width)
       barkG = downsample(barkG, width)
@@ -245,20 +259,24 @@ export function sierraNeedleAtlas(glacial = false) {
   return Object.assign(atlas, { mipmaps: mips })
 }
 
-function sierraBarkTiles(): [Uint8Array, Uint8Array, Uint8Array] {
+function sierraBarkTiles(glacial: boolean): [Uint8Array, Uint8Array, Uint8Array] {
   const r = new Uint8Array(SIZE * SIZE), g = new Uint8Array(r.length), b = new Uint8Array(r.length)
   const fract = (x: number) => x - Math.floor(x)
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
     const u = fract((x - BARK_GUTTER) / BARK_WIDTH), v = y / SIZE
     const plates = pperlin(u * 12, v * 9, 156, 12, 9)
     const twist = plates * 0.82 + pperlin(u * 7, v * 6, 361, 7, 6) * 0.89
-    const turn = fract(u * 18 + twist + pperlin(u * 22, v * 14, 617, 22, 14) * 0.44)
+    const turn = fract(u * (glacial ? 12 : 18) + twist + pperlin(u * 22, v * 14, 617, 22, 14) * (glacial ? 0.24 : 0.44))
     const chips = pperlin(u * 36, v * 35, 337, 36, 35)
     const breaks = pperlin(u * 17, v * 23, 972, 17, 23)
     const rift = (1 - smoothstep(0.028, 0.19, Math.abs(turn - 0.53))) * smoothstep(-0.40, 0.46, breaks + 0.16)
     const cross = 1 - smoothstep(0.025, 0.17, Math.abs(fract(v * 24 + plates * 1.4 + chips * 0.38) - 0.47))
     const flake = smoothstep(0.33, 0.64, turn) * (1 - smoothstep(0.64, 0.95, turn)) * (1 - 0.68 * cross)
-    const colour = 0.91 + 0.25 * plates + 0.24 * chips + 0.19 * flake - 0.35 * rift - 0.14 * cross
+    // Broader plates hold a lit shoulder after minification. Cross cracks
+    // break on plate faces instead of joining into continuous rings.
+    const colour = glacial
+      ? 0.90 + 0.25 * plates + 0.16 * chips + 0.33 * flake - 0.51 * rift - 0.24 * cross * smoothstep(0.35, 0.70, turn)
+      : 0.91 + 0.25 * plates + 0.24 * chips + 0.19 * flake - 0.35 * rift - 0.14 * cross
     const patina = smoothstep(0.17, 0.62, pperlin(u * 8, v * 13, 429, 8, 13) + 0.33 * chips)
     const at = y * SIZE + x
     r[at] = 128 * colour + (112 - 128 * colour) * patina * 0.70
