@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Scene } from 'three/webgpu'
+import { Matrix4, Quaternion, Scene, Vector3 } from 'three/webgpu'
 import { worldArrivalCourt } from '../../shared/previewParams'
 import { wrapDistance } from '../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../src/core/physics'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { ARRIVAL_COURT_RADIUS } from '../../src/world/architecture/arrivalCourt'
+import { MAX_DRIVABLE_RAMP_SLOPE_DEG } from '../../src/world/architecture/grammar'
+import { BUGGY_CHASSIS } from '../../src/vehicles/MiraBuggy'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
@@ -125,8 +127,11 @@ describe('connected arrival court', () => {
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const bases = new SpaceBaseSystem(new Scene(), world, sampler)
     const hull = new RAPIER.Cuboid(1.4, 0.85, 2.8)
-    const halfYaw = (pad.heading + Math.atan2(7.8, 15.1)) / 2
-    const rotation = { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) }
+    const yaw = pad.heading + Math.atan2(7.8, 15.1)
+    const forwardX = Math.sin(yaw), forwardZ = Math.cos(yaw)
+    const track = BUGGY_CHASSIS.wheel
+    const ground = groups(GROUP_ALL, GROUP_TERRAIN)
+    const minNormal = Math.cos(MAX_DRIVABLE_RAMP_SLOPE_DEG * Math.PI / 180)
     try {
       world.step()
       for (let i = -2; i <= 10; i++) {
@@ -135,14 +140,36 @@ describe('connected arrival court', () => {
         const z = pad.z - localX * sin + localZ * cos
         const origin = { x, y: floor + 7, z }
         const ray = new RAPIER.Ray(origin, { x: 0, y: -1, z: 0 })
-        const support = world.castRay(ray, 4, true)
+        const support = world.castRay(ray, 4, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, ground)
         expect(Boolean(support), `deck support at step ${i}`).toBe(true)
-        const y = origin.y - support!.timeOfImpact + 1.2
-        const position = { x, y, z }
+        const surface = origin.y - support!.timeOfImpact
+        const wheelHeight = (right: number, forward: number) => {
+          const rayStart = {
+            x: x + right * forwardZ + forward * forwardX,
+            y: surface + hull.halfExtents.y,
+            z: z - right * forwardX + forward * forwardZ,
+          }
+          const ray = new RAPIER.Ray(rayStart, { x: 0, y: -1, z: 0 })
+          const hit = world.castRayAndGetNormal(ray, 2 * hull.halfExtents.y, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, ground)
+          expect(hit && hit.normal.y >= minNormal, `wheel-track support at step ${i}, ${right}, ${forward}`).toBe(true)
+          return rayStart.y - hit!.timeOfImpact
+        }
+        const leftRear = wheelHeight(-track.x, -track.z), rightRear = wheelHeight(track.x, -track.z)
+        const leftFront = wheelHeight(-track.x, track.z), rightFront = wheelHeight(track.x, track.z)
+        const pitch = (leftFront + rightFront - leftRear - rightRear) / (4 * track.z)
+        const camber = (rightFront + rightRear - leftFront - leftRear) / (4 * track.x)
+        const forward = new Vector3(forwardX, pitch, forwardZ).normalize()
+        const up = forward.clone().cross(new Vector3(forwardZ, camber, -forwardX)).normalize()
+        const rotation = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(up.clone().cross(forward), up, forward))
+        const base = Math.max(surface,
+          leftRear + track.x * camber + track.z * pitch, rightRear - track.x * camber + track.z * pitch,
+          leftFront + track.x * camber - track.z * pitch, rightFront - track.x * camber - track.z * pitch,
+        )
+        const position = { x: x + up.x * 1.2, y: base + up.y * 1.2, z: z + up.z * 1.2 }
         const hit = world.intersectionWithShape(position, rotation, hull)
         const contact = hit?.contactShape(hull, position, rotation, 0)
         const detail = hit ? JSON.stringify({
-          groups: hit.collisionGroups().toString(16), supportY: y - floor - 1.2,
+          groups: hit.collisionGroups().toString(16), supportY: surface - floor, pitch, camber,
           contact: contact && { point: contact.point1, normal: contact.normal1, distance: contact.distance },
         }) : ''
         expect(Boolean(hit), `deck clearance at step ${i} ${detail}`).toBe(false)

@@ -14,6 +14,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics, RAPIER, GROUP_ALL, GROUP_TERRAIN, groups } from '../../src/core/physics'
 import type { VehicleKind } from '../../src/vehicles'
+import { LEVIATHAN_CHASSIS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, LEVIATHAN_ENVELOPE, MAX_DRIVABLE_RAMP_SLOPE_DEG, type DeckSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
@@ -36,6 +37,9 @@ const SHOULDER = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.belt[1])) + LEV
 const CABIN_HALF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[0])) + 0.35
 const ROOF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[1])) + LEVIATHAN_DRAWING_GROUND + 0.3
 const UNDER = 0.45
+const MIN_DRIVE_NORMAL = Math.cos(MAX_DRIVABLE_RAMP_SLOPE_DEG * Math.PI / 180)
+const TRACK_X = LEVIATHAN_CHASSIS.wheel.x
+const AXLES = [...new Set(LEVIATHAN_WHEELS.map(wheel => wheel.axle * LEVIATHAN_CHASSIS.wheel.z))].sort((a, b) => a - b)
 
 /** Seeds to build each design from; the blocking run uses one, wider sweeps set BASE_SEEDS. */
 const SEEDS = (process.env.BASE_SEEDS ?? '42').split(',').map(Number)
@@ -202,9 +206,32 @@ describe('every vehicle drives every route of every space base (#542)', () => {
             }
             const rear = endHeight(-1), front = endHeight(1)
             const slope = (front - rear) / (2 * HALF_L)
-            const base = Math.max(...support.map(([distance, y]) => y - distance * slope))
-            const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.atan(slope), yaw, 0, 'YXZ'))
-            const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+            const centerline = Math.max(...support.map(([distance, y]) => y - distance * slope))
+            const trackHeight = (x: number, z: number) => {
+              const expected = centerline + z * slope
+              const ray = new RAPIER.Ray({
+                x: a[0] + x * forwardZ + z * forwardX,
+                y: expected + UNDER,
+                z: a[2] - x * forwardX + z * forwardZ,
+              }, { x: 0, y: -1, z: 0 })
+              const hit = h.world.castRayAndGetNormal(ray, UNDER * 2, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+              // Open ends may put a wheel beyond the generated deck. Keep the original
+              // route support there, and never use a wall as a driving surface.
+              return hit && hit.normal.y >= MIN_DRIVE_NORMAL ? ray.origin.y - hit.timeOfImpact : expected
+            }
+            const tracks = AXLES.map(z => ({ z, left: trackHeight(-TRACK_X, z), right: trackHeight(TRACK_X, z) }))
+            const firstAxle = tracks[0], lastAxle = tracks[tracks.length - 1]
+            const pitch = (lastAxle.left + lastAxle.right - firstAxle.left - firstAxle.right) /
+              (2 * (lastAxle.z - firstAxle.z))
+            const camber = tracks.reduce((sum, axle) => sum + axle.right - axle.left, 0) / (tracks.length * 2 * TRACK_X)
+            const forward = new THREE.Vector3(forwardX, pitch, forwardZ).normalize()
+            const up = forward.clone().cross(new THREE.Vector3(forwardZ, camber, -forwardX)).normalize()
+            const right = up.clone().cross(forward)
+            const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, forward))
+            const base = Math.max(
+              ...support.map(([distance, y]) => y - distance * pitch),
+              ...tracks.flatMap(({ z, left, right }) => [left + TRACK_X * camber - z * pitch, right - TRACK_X * camber - z * pitch]),
+            )
             const rot = { x: q.x, y: q.y, z: q.z, w: q.w }
             const at = (h0: number) => ({ x: a[0] + up.x * h0, y: base + up.y * h0, z: a[2] + up.z * h0 })
             const bodyAt = at((SHOULDER + UNDER) / 2)
@@ -222,7 +249,7 @@ describe('every vehicle drives every route of every space base (#542)', () => {
                 return primary ? label + '\n' + intersectingFaces(built.collider, center, q, half) : label
               }
               faults.push([
-                `${r.label}: sample ${i} of ${pts.length} at (${a.map(v => v.toFixed(3)).join(', ')}), seat Y ${base.toFixed(3)}, yaw ${yaw.toFixed(3)}, pitch ${(-Math.atan(slope)).toFixed(3)} rad`,
+                `${r.label}: sample ${i} of ${pts.length} at (${a.map(v => v.toFixed(3)).join(', ')}), seat Y ${base.toFixed(3)}, yaw ${yaw.toFixed(3)}, pitch ${(-Math.atan(pitch)).toFixed(3)}, camber ${Math.atan(camber).toFixed(3)} rad`,
                 detail('body', bodyHit, bodyAt, { x: LANE_HALF, y: (SHOULDER - UNDER) / 2, z: HALF_L }),
                 detail('cabin', bodyHit ? hitAt(cabinAt, cabin) : cabinHit, cabinAt, { x: CABIN_HALF, y: (ROOF - SHOULDER) / 2, z: HALF_L }),
               ].join('\n'))
