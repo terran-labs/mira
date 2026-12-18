@@ -3,7 +3,6 @@ import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
-import { alpineRelief } from '../../../../shared/previewParams'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -155,14 +154,13 @@ interface Actor {
 }
 
 /** Local scenery only. No bodies, interaction targets, or separate animation loop. */
-export function createSierraFauna(game: Game, ground: Ground, water?: Ground): {
+export function createSierraFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false): {
   update(seconds: number): void
   dispose(): void
 } {
   const { scene, camera } = game
   const land = ground
   const mobile = resolvedQualityProfile() === 'mobile'
-  const glacialContacts = alpineRelief.value === 4
   const seed = worldSeed.value
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)

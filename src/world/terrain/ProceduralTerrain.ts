@@ -221,7 +221,12 @@ export class ProceduralTerrain implements Terrain {
   private refreshFauna(): void {
     this.fauna?.dispose()
     this.fauna = isSierra(this.data)
-      ? createSierraFauna(this.game, (x, z) => this.sampler.heightAt(x, z), (x, z) => this.liquidHeightAt(x, z))
+      ? createSierraFauna(
+        this.game,
+        (x, z) => this.sampler.heightAt(x, z),
+        (x, z) => this.liquidHeightAt(x, z),
+        isGlacialBasin(this.data),
+      )
       : undefined
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
