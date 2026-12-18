@@ -53,13 +53,14 @@ interface Ring {
   v: number
   tint: Color
   flare?: number
+  tangent?: Vector3
 }
 
 function wood(mesh: SierraMesh, rings: readonly Ring[], sides: number, phase: number, upright = false): void {
   const first = mesh.positions.length / 3, stride = sides + 1
   for (let i = 0; i < rings.length; i++) {
     const { center, radius, v, tint, flare = 0 } = rings[i]
-    const tangent = rings[Math.min(i + 1, rings.length - 1)].center.clone().sub(rings[Math.max(i - 1, 0)].center).normalize()
+    const tangent = rings[i].tangent ?? rings[Math.min(i + 1, rings.length - 1)].center.clone().sub(rings[Math.max(i - 1, 0)].center).normalize()
     const across = upright ? vector(1, 0, 0) : tangent.clone().cross(Math.abs(tangent.y) > 0.91 ? vector(1, 0, 0) : vector(0, 1, 0)).normalize()
     const cross = upright ? vector(0, 0, 1) : across.clone().cross(tangent)
     const start = first + i * stride
@@ -146,26 +147,32 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
     const bias = windswept ? 0.83 + 0.35 * dx : 0.96 + 0.14 * dx
     const gap = 0.72 + 0.28 * Math.sin(t * 29 + identity) ** 2
     const reach = spread * (1 - t) ** 0.61 * bias * gap * lerp(0.79, 1.22, roll(i, 4))
-    const droop = reach * lerp(0.21, 0.38, roll(i, 5)) * (1 - t * 0.65)
+    const droop = reach * lerp(0.24, 0.42, roll(i, 5)) * (1 - t * 0.62)
     const sweep = (roll(i, 6) - 0.5) * 0.9 + (windswept ? -0.24 : 0)
     const root = axis(t)
-    const elbow = root.clone().add(vector(dx * reach * 0.38, droop * 0.13, dz * reach * 0.38))
-    const end = elbow.clone().add(vector(Math.cos(angle + sweep) * reach * 0.62, -droop, Math.sin(angle + sweep) * reach * 0.62))
-    const onBough = (s: number) => s < 0.38 ? root.clone().lerp(elbow, s / 0.38) : elbow.clone().lerp(end, (s - 0.38) / 0.62)
+    const shoulder = vector(dx * reach * 0.27, droop * 0.22, dz * reach * 0.27)
+    const curve = vector(Math.cos(angle + sweep * 0.36) * reach * 0.71, -droop * 0.21, Math.sin(angle + sweep * 0.36) * reach * 0.71)
+    const tipOffset = vector(Math.cos(angle + sweep) * reach, -droop, Math.sin(angle + sweep) * reach)
+    const onBough = (s: number) => {
+      const u = 1 - s
+      return root.clone().addScaledVector(shoulder, 3 * u * u * s)
+        .addScaledVector(curve, 3 * u * s * s).addScaledVector(tipOffset, s ** 3)
+    }
 
-    if (near ? i % 4 !== 2 : i % 7 === 0) {
-      const w = Math.max(0.009, reach * 0.024)
+    if (near ? i % 4 !== 2 : i === 0) {
+      const w = Math.max(0.006, reach * 0.018)
       const boleRadius = stem.tip * (1 - t) ** 0.88
-      const along = (d: number, y: number) => root.clone().add(vector(dx * d, y, dz * d))
-      const collar = { center: along(boleRadius * 0.66, -0.014), radius: w * 1.15, v: 0.20, tint: bark }
-      const branchTip = { center: onBough(0.87), radius: w * 0.09, v: 0.75, tint: bark }
-      const limb = [collar]
-      if (near) {
-        if (i % 3 === 0 && t < 0.55) limb.push({ center: along(boleRadius + w * 0.5, 0.012), radius: w * 0.83, v: 0.31, tint: bark })
-        limb.push({ center: elbow, radius: w * 0.43, v: 0.52, tint: bark })
-      }
-      limb.push(branchTip)
-      wood(mesh, limb, near ? 4 : 3, angle)
+      const start = Math.min(0.18, 0.66 * boleRadius / reach)
+      const primary = near && i % 4 === 0 && t < 0.47
+      const knots = primary ? [0, 0.19, 0.43, 0.68, 1] : (near || !windswept) ? [0, 0.27, 0.60, 1] : [0, 0.44, 1]
+      const limb = knots.map(s => {
+        const at = lerp(start, 0.95, s), u = 1 - at
+        const tangent = shoulder.clone().multiplyScalar(u * u)
+          .addScaledVector(curve.clone().sub(shoulder), 2 * u * at)
+          .addScaledVector(tipOffset.clone().sub(curve), at * at).normalize()
+        return { center: onBough(at), tangent, radius: w * (0.05 + 1.08 * (1 - s) ** 1.55), v: 0.20 + 0.55 * s, tint: bark }
+      })
+      wood(mesh, limb, primary ? 4 : 3, angle)
     }
 
     const clusters = near ? 3 : 2
@@ -175,21 +182,17 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
       const twig = angle + sweep * along
       const length = Math.min(near ? 1.08 : 1.61, reach * (near ? 0.43 : 0.61) * lerp(0.86, 1.17, roll(i, 31 + j)))
       for (const side of [-1, 1]) {
-        const a = twig + side * lerp(0.51, 1.43, roll(i, 41 + j * 2 + side))
+        const a = twig + side * lerp(0.43, 1.48, roll(i, 41 + j * 2 + side))
         const tilt = (i + j) % 2 ? side : -side
         const tip = attach.clone().add(vector(Math.cos(a) * length, length * (tilt > 0 ? 0.32 : -0.53), Math.sin(a) * length))
         const tint = inner.clone().lerp(foliage, 0.15 + 0.16 * j + 0.30 * roll(i, 61 + j + side))
-        if (near && j === 1 && side === 1 && i % 4 === 0) {
-          const joint = attach.clone().lerp(tip, 0.46)
-          wood(mesh, [{ center: attach, radius: length * 0.023, v: 0.30, tint: bark },
-            { center: joint, radius: length * 0.008, v: 0.54, tint: bark }], 3, a)
-        }
-        needles(mesh, attach, tip, length * lerp(0.35, near ? 0.49 : 0.59, roll(i, 75 + j)), tilt * lerp(0.48, 1.24, roll(i, 83 + j)), tint, near)
+        const spread = j === 0 ? 0.40 : 0.32
+        needles(mesh, attach, tip, length * lerp(spread, near ? 0.49 : 0.59, roll(i, 75 + j + side)), tilt * lerp(0.48, 1.24, roll(i, 83 + j)), tint, near)
       }
     }
-    if (near) {
-      const start = onBough(0.69), tip = end.clone().add(vector(0, reach * 0.093, 0))
-      needles(mesh, start, tip, reach * 0.092, (roll(i, 93) - 0.5) * 1.8, foliage, true)
+    if (near && i % 4 !== 2) {
+      const start = onBough(0.73), tip = onBough(1).add(vector(0, -reach * 0.04, 0))
+      needles(mesh, start, tip, reach * 0.083, (roll(i, 93) - 0.5) * 1.8, foliage, true)
     }
   }
   for (let i = 0; i < 6; i++) {

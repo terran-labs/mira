@@ -104,29 +104,36 @@ export function sierraNeedleAtlas() {
       }
     }
   }
-  stroke(fine, 4, 64, 99, 64, 1.25)
-  stroke(body, 4, 64, 99, 64, 3.1)
-  // Keep daylight between the fans. Even the coarser source should have
-  // indentations between the tips when individual needles fall below a pixel.
-  for (const side of [-1, 1]) for (let i = 0; i < 10; i++) {
+  const rachis = (x: number) => 64 + 3.7 * Math.sin((x - 4) * Math.PI / 95) - 0.026 * (x - 4)
+  for (let x = 4; x < 99; x += 9.5) {
+    stroke(fine, x, rachis(x), x + 9.5, rachis(x + 9.5), 1.05)
+    stroke(body, x, rachis(x), x + 9.5, rachis(x + 9.5), 2.45)
+  }
+  // Stagger the branchlets so adjacent needles leave uneven lanes of daylight.
+  // The far source reinforces the inner fans and keeps the outer gaps.
+  for (const side of [-1, 1]) for (let i = 0; i < 9; i++) {
     const bits = hash2(i, side, 13241)
-    const at = 4 + i * 9.05 + (bits & 7) * 0.67
-    const span = (10 + 45 * Math.sin(Math.PI * at / 104) ** 0.8) * (0.52 + 0.48 * ((bits >>> 3) & 15) / 15)
-    const tip = Math.min(100, at + span * (0.25 + ((bits >>> 9) & 7) * 0.055))
-    const knee = at + (tip - at) * 0.28
-    const kneeY = 64 + side * span * 0.55
-    stroke(body, at, 64, knee, kneeY, 5.5 + span * 0.032)
-    stroke(body, knee, kneeY, tip, 64 + side * span, 4.8)
-    stroke(fine, at, 64, knee, kneeY, 1.38)
-    stroke(fine, knee, kneeY, tip, 64 + side * span, 1.0)
-    for (let j = 1; j <= 10; j++) {
+    const at = 5 + i * 10.0 + (side > 0 ? 3.2 : 0) + (bits & 7) * 0.47
+    const y0 = rachis(at)
+    const span = (10 + 45 * Math.sin(Math.PI * at / 104) ** 0.82) * (0.52 + 0.48 * ((bits >>> 3) & 15) / 15)
+    const tip = Math.min(100, at + span * (0.21 + ((bits >>> 9) & 7) * 0.057))
+    const knee = at + (tip - at) * 0.37
+    const kneeY = y0 + side * span * 0.58
+    stroke(body, at, y0, knee, kneeY, 5.5 + span * 0.032)
+    stroke(body, knee, kneeY, tip, y0 + side * span * 0.94, 4.35)
+    stroke(fine, at, y0, knee, kneeY, 0.95)
+    stroke(fine, knee, kneeY, tip, y0 + side * span, 0.76)
+    const count = 4 + Math.floor(span * 0.095)
+    for (let j = 1; j <= count; j++) {
       const pick = hash2(j, bits, 9916)
-      const t = (j + ((pick >>> 7) & 7) * 0.064) / 10.6
-      const x = t < 0.55 ? at + (knee - at) * t / 0.55 : knee + (tip - knee) * (t - 0.55) / 0.45
-      const y = 64 + side * span * t
-      const extension = (3.4 + (pick & 15) * 0.39) * (1 - 0.46 * t)
-      stroke(fine, x, y, x + extension, y + side * extension * 0.48, 0.79)
-      stroke(fine, x, y, x - extension * 0.68, y + side * extension * 0.81, 0.71)
+      const t = (j + ((pick >>> 7) & 7) * 0.067) / (count + 0.62)
+      const x = t < 0.58 ? at + (knee - at) * t / 0.58 : knee + (tip - knee) * (t - 0.58) / 0.42
+      const y = y0 + side * span * t
+      const extension = (5.3 + (pick & 15) * 0.47) * (1 - 0.62 * t)
+      stroke(fine, x, y, x + extension, y + side * extension * (0.31 + 0.048 * (pick & 7)), 0.70)
+      if ((pick & 48) !== 0 || t < 0.38) {
+        stroke(fine, x, y, x - extension * 0.58, y + side * extension * 0.70, 0.66)
+      }
     }
   }
   for (let i = 0; i < body.length; i++) body[i] = Math.max(body[i], fine[i])
@@ -154,7 +161,7 @@ export function sierraNeedleAtlas() {
   const mips = []
   let fineLevel: Uint8Array = fine, bodyLevel: Uint8Array = body
   for (let width = SIZE; width >= 1; width /= 2) {
-    const blend = width <= 8 ? 1 : width === 16 ? 0.76 : width === 32 ? 0.32 : 0
+    const blend = width <= 8 ? 1 : width === 16 ? 0.65 : width === 32 ? 0.24 : 0
     const values = fineLevel.map((a, i) => Math.round(a + (bodyLevel[i] - a) * blend))
     const histogram = new Uint32Array(256)
     for (const value of values) histogram[value]++
