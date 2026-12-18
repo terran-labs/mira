@@ -133,7 +133,6 @@ function shutlines() {
     ])
       cuts.push(box(v(0.04, 0.0055, top - 0.56), v(side * 1.01, y, (top + 0.56) / 2), liner))
     cuts.push(box(v(0.04, 2.1, 0.0055), v(side * 0.974, 0.01, 0.565), liner))
-    cuts.push(box(v(0.0055, 0.055, 0.54), v(side * 0.895, -2.825, 1.01), liner))
     const dy = 1.88 - 2.58,
       dz = frontZ(1.88) - frontZ(2.58),
       pitch = Math.atan2(dz, dy),
@@ -261,6 +260,81 @@ function dressApertures(outer: Solid, windows: Solid[]): Solid {
   return panels
 }
 
+function cleanLoop(points: T.Vector3[], minArea: number) {
+  const distinct = points.filter((p, i) => p.distanceToSquared(points[(i + points.length - 1) % points.length]) > 1e-14)
+  const loop = distinct.filter((p, i) => {
+    const a = p.clone().sub(distinct[(i + distinct.length - 1) % distinct.length])
+    const b = distinct[(i + 1) % distinct.length].clone().sub(p)
+    return a.cross(b).lengthSq() > 1e-18
+  })
+  const area = v(0, 0, 0)
+  for (let i = 1; i + 1 < loop.length; i++)
+    area.add(loop[i].clone().sub(loop[0]).cross(loop[i + 1].clone().sub(loop[0])))
+  return loop.length >= 3 && area.lengthSq() > (2 * minArea) ** 2 ? loop : []
+}
+
+function tailgateGrooves(panels: Solid, hull: Solid): Solid {
+  const rearPlanes = new Set(hull.filter(face => face.plane.normal.y < -1e-6).map(face => face.plane))
+  const heel = 0.729, socket = 1.278, runout = 0.016, half = 0.00275
+  const breaks = [heel, heel + runout, socket - runout, socket]
+  const depth = (z: number) => 0.005 * Math.max(0, Math.min(1, (z - heel) / runout, (socket - z) / runout))
+  const clipBox = (x: number, a: number, b: number) => box(v(2 * half, 6, b - a), v(x, 0, (a + b) / 2), liner)
+  const slots = [-0.895, 0.895].map(x => ({
+    x,
+    outline: clipBox(x, heel, socket),
+    sections: breaks.slice(1).map((b, i) => clipBox(x, breaks[i], b)),
+  }))
+  // Recess the surface fragments themselves, keeping the existing folds.
+  // Sidewalls belong only on the two long slot edges.
+  return slots.reduce((faces, { x, outline, sections }) => faces.flatMap(face => {
+    if (face.mat !== steel || !rearPlanes.has(face.plane)) return [face]
+    const strip = cleanLoop(inside(face.pts, outline), 1e-9)
+    if (!strip.length) return [face]
+    const formed = sections.flatMap(section => {
+      const lip = cleanLoop(inside(strip, section), 1e-9)
+      if (!lip.length) return []
+      const floor = lip.map(p => v(p.x, p.y + depth(p.z), p.z))
+      const parts = [facet(floor, liner)]
+      for (let i = 0; i < lip.length; i++) {
+        const j = (i + 1) % lip.length
+        if (Math.abs(lip[i].x - lip[j].x) > 1e-7 || Math.abs(Math.abs(lip[i].x - x) - half) > 1e-7) continue
+        const wall = cleanLoop([lip[i], lip[j], floor[j], floor[i]], 1e-9)
+        if (wall.length) parts.push(facet(wall, liner))
+      }
+      return parts
+    })
+    return formed.length ? [...outside(face, outline), ...formed] : [face]
+  }), panels)
+}
+
+/** Form the back of the Standard wheel tub from the actual cut wall. The
+ * shared perimeter stays put, and every new face recedes from the opening. */
+function formedWellCeilings(panels: Solid, hull: Solid, wells: Solid[], guards: Solid[], otherCuts: Solid[]): Solid {
+  const roofPlanes = wells.flatMap(well => well
+    .filter(face => face.plane.normal.z > 0.28)
+    .map(face => face.plane.clone().negate()))
+  return panels.flatMap(face => {
+    const { plane, mat } = face
+    if (mat !== liner || !roofPlanes.some(roof =>
+      roof.normal.dot(plane.normal) > 1 - 1e-7 && Math.abs(roof.constant - plane.constant) < 1e-6)) return [face]
+    const pts = cleanLoop(face.pts, 0.004)
+    if (!pts.length) return [face]
+    const width = Math.max(...pts.map(p => p.x)) - Math.min(...pts.map(p => p.x))
+    const length = Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y))
+    if (width < 0.15 || length < 0.06) return [face]
+    const centre = pts.reduce((sum, p) => sum.add(p), v(0, 0, 0)).divideScalar(pts.length)
+    const back = pts.map(p => p.clone().lerp(centre, 0.22).add(v(0, 0, 0.020)))
+    if (back.some(p => hull.some(wall => wall.plane.distanceToPoint(p) >= -1e-5))) return [face]
+    if (!guards.some(guard => back.every(p => guard.every(wall => wall.plane.distanceToPoint(p) <= 1e-7)))) return [face]
+    const recess = convex([...pts, ...back], mat)
+    if (otherCuts.some(cut => intersect(recess, cut).length)) return [face]
+    return [...pts.map((p, i) => {
+      const next = (i + 1) % pts.length
+      return facet([p, pts[next], back[next], back[i]], mat)
+    }), facet(back, mat)]
+  })
+}
+
 export function steelShell(
   hull: Solid,
   cabin: Solid,
@@ -305,7 +379,10 @@ export function steelShell(
     for (const cut of cuts) fs = fs.flatMap((q) => outside(q, cut))
     return fs
   })
-  const exterior = rear ? [...sideSeamBands(dressApertures(outer, windows)), ...rear.bezel] : outer
+  const tub = rear && wells === wellCutters(0)
+    ? formedWellCeilings(outer, hull, wells, tubGuards, [...cuts.filter(cut => !wells.includes(cut)), rear.opening])
+    : outer
+  const exterior = rear ? [...sideSeamBands(dressApertures(tailgateGrooves(tub, hull), windows)), ...rear.bezel] : tub
   return tonneau([...exterior, ...inner], detail)
 }
 
@@ -413,8 +490,14 @@ function archBand(hull: Solid, profile: Pair[], side: number, axle: number, leve
     if (!level) {
       const lipY = y + (oy - y) * 0.38, lipZ = z + (oz - z) * 0.38
       const lipX = surface(hull, 'x', v(0, lipY, lipZ), true)
+      // Standard uses the same opening profile as the steel die. Start
+      // its wheel-facing strip at the exact cut edge instead of overlapping
+      // the cavity wall. The other builds use their own carried or chamfered dies.
+      const seat = shape === stockCladding
+        ? v(side * xs, y, z)
+        : v(side * 0.542 * shape.width, y + (oy - y) * 0.24, z + (oz - z) * 0.24)
       return [
-        v(side * 0.542 * shape.width, y + (oy - y) * 0.24, z + (oz - z) * 0.24),
+        seat,
         v(side * (xs + flare * 0.79), y, z),
         v(side * (lipX + flare), lipY, lipZ),
         v(side * (xo + flare * 0.73), oy, oz),
