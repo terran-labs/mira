@@ -97,6 +97,45 @@ it.each([0, 1] as const)('wraps both sides of the yoke and leaves the chest ligh
   }
 })
 
+it('keeps the moving hem and tail continuous through both live detail switches', () => {
+  const rig = new ReyRig()
+  onTestFinished(() => rig.dispose())
+  const drapes = rig.object.children.filter((object): object is T.Mesh =>
+    object instanceof T.Mesh && object.name === 'rey-drape')
+  expect(drapes).toHaveLength(2)
+
+  const sample = (level: 0 | 1) => {
+    const geometry = drapes[level].geometry
+    const positions = geometry.getAttribute('position')
+    const index = geometry.getIndex()!
+    const tailStart = index.getX(index.count - 3)
+    // Both meshes sample the same center of the binding and the same tip.
+    const halfWidth = level === 0 ? 13 : 6
+    return [tailStart - 1 - halfWidth, positions.count - 1].map(i =>
+      new T.Vector3().fromBufferAttribute(positions, i))
+  }
+  const switchTo = (from: 0 | 1, to: 0 | 1) => {
+    const before = sample(from)
+    rig.setDetail(to)
+    expect(drapes.filter(mesh => mesh.visible)).toEqual([drapes[to]])
+    for (const [i, point] of sample(to).entries()) {
+      expect(point.distanceTo(before[i])).toBeLessThan(1e-6)
+    }
+  }
+
+  const rest = sample(0)
+  const tow = { ...idle, speed: 23, forwardSpeed: 19, lateralSpeed: -8, boardBlend: 1,
+    steer: -.8, bankRad: -.4, towed: true, crouch: .8 }
+  for (let i = 0; i < 6; i++) rig.update(tow)
+  const moving = sample(0)
+  expect(moving[0].distanceTo(rest[0])).toBeGreaterThan(.01)
+  switchTo(0, 1)
+  for (let i = 0; i < 8; i++) rig.update({ ...tow, lateralSpeed: 6, steer: .7, towed: false })
+  expect(sample(0)).toEqual(moving)
+  expect(sample(1)[0].distanceTo(moving[0])).toBeGreaterThan(.01)
+  switchTo(1, 0)
+})
+
 it('applies the cloth and skin palettes independently', () => {
   const { drape, geometry } = fixture(1)
   const color = geometry.getAttribute('color')
