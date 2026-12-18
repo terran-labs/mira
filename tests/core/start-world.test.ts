@@ -4,6 +4,7 @@ import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -19,13 +20,37 @@ describe('ordinary Alpine world version', () => {
   const defaults = params.snapshot('world')
   afterEach(() => params.applySnapshot(defaults, 'preset'))
 
+  it('opens bare Alpine on the canonical seed with registered curvature and a normal day', () => {
+    applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
+    params.set('sun.dayLength', 0, 'preset')
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    expect(worldSeed.value).toBe(canonicalSeed('alpine'))
+    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    expect(params.get('world.curve')?.value).toBe(ALPINE_SIERRA_SETTINGS['world.curve'])
+    expect(params.get('sun.dayLength')?.value).toBe(params.get('sun.dayLength')?.def.default)
+    expect(params.get('sun.dayLength')?.value).not.toBe(0)
+  })
+
+  it('keeps sparse legacy host defaults when bare Alpine reopens the same room', () => {
+    const seed = canonicalSeed('alpine')
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    const saved = session(seed, { room: 'public-alpine', world: { 'world.seed': seed, 'terrain.kind': 2 } })
+    expect(applyStartWorld(new URLSearchParams('planet=alpine'), saved).source).toBe('resume')
+    expect(params.get('terrain.alpineRelief')?.value).toBe(0)
+    expect(params.get('terrain.treeCover')?.value).toBe(0)
+    expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
+    expect(params.get('sun.timeOfDay')?.value).toBe(10)
+  })
+
   it.each([1, 373048, 82341])('selects Sierra for fresh seeded Alpine %i and writes an explicit share', seed => {
     applyStartWorld(new URLSearchParams({ planet: 'alpine', seed: String(seed) }), none)
     for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)
     expect(worldSeed.value).toBe(seed)
     const world = encodeWorld()
     expect(world).toContain('terrain.alpineRelief=4')
+    params.set('sun.dayLength', 0, 'preset')
     applyPlanet('desert', 81, { source: 'preset' })
+    expect(params.get('sun.dayLength')?.value).toBe(params.get('sun.dayLength')?.def.default)
     const desert = planetById('desert')!
     for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
       const p = params.get(id)!

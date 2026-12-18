@@ -56,9 +56,12 @@ describe('player-created public worlds', () => {
     const room = new Room(created.room, { now: () => now, createdWorld: created })
     const creator = peer()
     room.connect(creator)
-    room.receive(creator, JSON.stringify({ ...JSON.parse(hello('Creator')), claim: proposal.attempt }))
+    const stale = JSON.parse(hello('Creator'))
+    room.receive(creator, JSON.stringify({ ...stale, claim: proposal.attempt,
+      params: { ...stale.params, 'terrain.alpineRelief': 4, 'sun.dayLength': 0, 'terrain.treeCover': .02 } }))
     expect(room.snapshot().params).toMatchObject({ ...ALPINE_SIERRA_SETTINGS,
       'world.seed': proposal.seed, 'world.nameSeed': proposal.nameSeed, 'terrain.look': 2 })
+    expect(room.snapshot().params['sun.dayLength']).not.toBe(0)
     const restored = new Room(created.room, { now: () => now, createdWorld: created })
     restored.restore(room.snapshot())
     const guest = peer()
@@ -66,20 +69,28 @@ describe('player-created public worlds', () => {
     expect(restored.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
   })
 
-  it('distinguishes an unused canonical Alpine address from a legacy sparse room', () => {
+  it.each([{}, { 'terrain.alpineRelief': 4 }])('selects the authoritative recipe for a new canonical Alpine room with %j', options => {
     const address = 'public-alpine', creator = peer()
     const first = new Room(address)
-    first.connect(creator); first.receive(creator, hello('Creator'))
-    expect(first.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
+    const stale = JSON.parse(hello('Creator'))
+    first.connect(creator)
+    first.receive(creator, JSON.stringify({ ...stale, params: { ...stale.params, ...options, 'sun.dayLength': 0, 'terrain.treeCover': .02 } }))
+    expect(first.snapshot().params).toMatchObject({ ...ALPINE_SIERRA_SETTINGS, 'terrain.look': 2 })
+    expect(first.snapshot().params['sun.dayLength']).not.toBe(0)
+  })
 
+  it('keeps a previously established sparse Alpine room when a Sierra client arrives', () => {
+    const address = 'public-alpine'
     const legacy = new Room(address), snapshot = legacy.snapshot()
     delete snapshot.params['terrain.alpineRelief']
+    snapshot.params['sun.dayLength'] = 900
     legacy.restore(snapshot)
     const guest = peer()
     legacy.connect(guest)
     legacy.receive(guest, JSON.stringify({ ...JSON.parse(hello('Guest')), params: ALPINE_SIERRA_SETTINGS }))
     expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
     expect(legacy.snapshot().params['terrain.treeCover']).toBe(0)
+    expect(legacy.snapshot().params['sun.dayLength']).toBe(900)
   })
 
   it('arbitrates competing creators, replays the same attempt and admits one bootstrap', async () => {

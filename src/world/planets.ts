@@ -18,6 +18,7 @@ import { ISLAND_SIZES, PLANETS, planetById, recipeKeys, type IslandSize, type Pl
 export * from './planetRecipes'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
+import './curve'
 import './terrain/settings'
 import './weather/fog'
 import './weather/fogMap'
@@ -64,14 +65,14 @@ export function applyPlanet(
   // A selection leaving Sierra resets only Sierra-owned options alongside the normal recipe keys.
   // Keep the old recipe as the baseline for sparse links and old worlds.
   if (params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) {
-    for (const k of Object.keys(ALPINE_SIERRA_SETTINGS)) {
+    for (const k of [...Object.keys(ALPINE_SIERRA_SETTINGS), 'sun.dayLength']) {
       const def = params.get(k)?.def
       if (def?.scope === 'world') values[k] = def.default as ParamValue
     }
   }
   Object.assign(values, recipe.values)
   const sierra = options.fresh && recipe.id === 'alpine'
-  if (sierra) Object.assign(values, ALPINE_SIERRA_SETTINGS)
+  if (sierra) Object.assign(values, freshAlpineSettings())
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)
       && options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
     values['sun.timeOfDay'] = wrapHour(options.timeOfDay)
@@ -81,6 +82,11 @@ export function applyPlanet(
   params.set(worldSeed.def.id, seed, source)
   params.set(worldNameSeed.def.id, nameSeed, source)
   return seed
+}
+
+/** A new ordinary world runs its orbital day, including when entered from a frozen study. */
+export function freshAlpineSettings(): Record<string, ParamValue> {
+  return { ...ALPINE_SIERRA_SETTINGS, 'sun.dayLength': params.get('sun.dayLength')!.def.default }
 }
 
 let cachedPlanetLook: unknown = Symbol('uninit')

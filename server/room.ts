@@ -1362,7 +1362,7 @@ export class Room {
     const establishedAlpine = alpinePublic && this.establishedWorld
     const requestedRelief = incoming?.['terrain.alpineRelief']
     const freshSierra = alpinePublic && !this.establishedWorld
-      && (requestedRelief === undefined || (this.createdWorld && requestedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']))
+      && (requestedRelief === undefined || requestedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
       && (!this.createdWorld || typeof msg.claim === 'string')
     if (bringsWorld && (incoming || freshChannel || this.createdWorld)) {
       this.worldChannel = peerChannel
@@ -1381,7 +1381,7 @@ export class Room {
         || (incoming['world.nameSeed'] !== undefined && incoming['world.nameSeed'] !== canonicalNameSeed(planet.id))
       )
       for (const id in incoming ?? {}) {
-        if (this.createdWorld && (id === 'world.seed' || id === 'world.nameSeed' || id === 'terrain.look' || recipeKeys.has(id))) continue
+        if ((this.createdWorld || freshSierra) && (id === 'world.seed' || id === 'world.nameSeed' || id === 'terrain.look' || recipeKeys.has(id))) continue
         if (alpine && Object.hasOwn(alpine, id)) continue
         if (wrongPlanet && (recipeKeys.has(id) || id === 'world.seed' || id === 'world.nameSeed')) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
@@ -1391,7 +1391,10 @@ export class Room {
         if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
         this.storeParam(id, value)
       }
-      if (alpine || freshSierra) for (const [id, value] of Object.entries(alpine ?? ALPINE_SIERRA_SETTINGS)) this.storeParam(id, value)
+      if (alpine || freshSierra) {
+        const values = alpine ?? { ...ALPINE_SIERRA_SETTINGS, [sunDayLength.def.id]: this.paramDefault(sunDayLength.def.id) }
+        for (const [id, value] of Object.entries(values)) this.storeParam(id, value)
+      }
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
         this.mode = mode
@@ -2792,7 +2795,7 @@ export class Room {
   }
 
   private alpinePublicSettings(): Record<string, unknown> {
-    return Object.fromEntries(Object.keys(ALPINE_SIERRA_SETTINGS).map(id => [id, this.values.get(id)]))
+    return Object.fromEntries([...Object.keys(ALPINE_SIERRA_SETTINGS), sunDayLength.def.id].map(id => [id, this.values.get(id)]))
   }
 
   private resetParamValues(): void {
