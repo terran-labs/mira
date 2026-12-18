@@ -17,7 +17,6 @@ type Beat = {
   duck: number
   leftBoot: Point
   rightBoot: Point
-  rightToeDown?: number
   leftHand: Point
   rightHand: Point
 }
@@ -43,6 +42,27 @@ const LEDGE_REAR: Point = [-.93, .52, .025]
 const FLOOR_LEFT: Point = [-.59, -.49, -.49]
 const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
 
+const LEFT_INBOARD: Point = [-.58, .12, -.32]
+const RIGHT_LIFT: Point = [-1.06, .06, -.13]
+const RIGHT_INBOARD: Point = [-.54, .15, -.09]
+
+type BootBeat = { time: number; sole: Point; toeDown?: number }
+// Lift outside the sill, carry the whole boot over the moulding, then lower
+// it inboard and below the cape. The same track is sampled in reverse on exit.
+const LEFT_SILL: readonly BootBeat[] = [
+  { time: .49, sole: ROCKER },
+  { time: .64, sole: [-1.10, .54, -.38] },
+  { time: .78, sole: [-.76, .54, -.36] },
+  { time: .98, sole: LEFT_INBOARD },
+]
+const RIGHT_SILL: readonly BootBeat[] = [
+  { time: .72, sole: RIGHT_LIFT },
+  { time: .84, sole: [-1.12, .55, -.13], toeDown: .24 },
+  { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
+  { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
+  { time: 1.19, sole: RIGHT_INBOARD },
+]
+
 function transferBeats(groundLeft: number, groundRight: number): readonly Beat[] {
   const leftGround: Point = [-1.36, groundLeft, -.39]
   const rightGround: Point = [-1.58, groundRight, -.12]
@@ -56,13 +76,12 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
     // Stay square to the side opening until the cape follows the shoulders through.
     // The fixed windshield header and B-pillar bow remain across the opened roof.
     { time: .72, hips: [-.96, .61, -.25], yaw: -Math.PI / 2, duck: 1.04,
-      leftBoot: [-.92, .48, -.38], rightBoot: [-1.06, .06, -.13], rightToeDown: .30, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
-    // Tip the trailing boot into the opening so its cuff follows the leg inside the cape.
+      leftBoot: [-.92, .48, -.38], rightBoot: RIGHT_LIFT, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
     { time: .98, hips: [-.49, .46, -.25], yaw: -Math.PI / 2, duck: .87,
-      leftBoot: [-.58, .12, -.32], rightBoot: [-.86, .506, -.09], rightToeDown: 1.0, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
+      leftBoot: LEFT_INBOARD, rightBoot: RIGHT_INBOARD, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
     // Lower inboard before turning. Keep the knees and palms aft of the dash as they come down.
     { time: 1.19, hips: [-.17, .25, -.23], yaw: -Math.PI / 2, duck: .58,
-      leftBoot: [-.37, -.26, -.34], rightBoot: [-.54, .15, -.09], rightToeDown: .42, leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
+      leftBoot: [-.37, -.26, -.34], rightBoot: RIGHT_INBOARD, leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
     { time: 1.44, hips: [-.27, .09, .04], yaw: -.58, duck: .21,
       leftBoot: FLOOR_LEFT, rightBoot: [-.35, -.31, -.29], leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
@@ -362,9 +381,8 @@ export class OmegaTransfer {
     rig.head.rotation.set(.18 * duck, 0, 0)
     this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, T.MathUtils.smoothstep(time, 0, .3)))
 
-    this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
-    const toeDown = T.MathUtils.lerp(from.rightToeDown ?? 0, to.rightToeDown ?? 0, t)
-    this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t, toeDown)
+    if (!this.sillFoot(rig.leftLeg, LEFT_SILL, time)) this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
+    if (!this.sillFoot(rig.rightLeg, RIGHT_SILL, time)) this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
     this.target(from.leftHand, to.leftHand, t)
     this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, ELBOW_TO_PALM)
     this.target(from.rightHand, to.rightHand, t)
@@ -378,8 +396,18 @@ export class OmegaTransfer {
     this.omega.object.localToWorld(this.point)
   }
 
-  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0): void {
-    const swing = from === to ? 0 : .11 * Math.sin(Math.PI * t)
+  private sillFoot(leg: Leg, beats: readonly BootBeat[], time: number): boolean {
+    if (time < beats[0].time || time > beats[beats.length - 1].time) return false
+    let end = 1
+    while (end < beats.length - 1 && time > beats[end].time) end++
+    const from = beats[end - 1], to = beats[end]
+    const t = T.MathUtils.smoothstep(time, from.time, to.time)
+    this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0)
+    return true
+  }
+
+  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11): void {
+    const swing = from === to ? 0 : swingHeight * Math.sin(Math.PI * t)
     this.target(from, to, t, swing)
     // Pitch about the sole target so the tuck does not move established contacts.
     this.bootRotation.copy(this.rig.object.quaternion).multiply(this.bootPitch.setFromAxisAngle(RIGHT, -toeDown))

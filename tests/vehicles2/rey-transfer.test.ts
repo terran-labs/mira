@@ -115,6 +115,8 @@ describe('local Rey / Omega transfer', () => {
       const header = box([-.70, .903, -.714], [.70, .924, -.658])
       const bow = box([-.70, .939, .236], [.70, .952, .294])
       const dash = box([-.64, .350, -.97], [.64, .402, -.598])
+      // Solid core of the stock belt moulding on the left front window.
+      const sill = box([-.943, .459, -.60], [-.907, .472, .14])
       // Straighten the slanted left B-pillar with the same glass profile used to build it.
       const pillar = box([-.008, .477, .176], [.019, .851, .263])
       const head = rey.rig.object.getObjectByName('rey-sculpt-head')
@@ -127,17 +129,20 @@ describe('local Rey / Omega transfer', () => {
       const ankles = body.skeleton.bones.filter(bone =>
         bone.matrix.elements[13] === rey.rig.rightLeg.ankle.position.y)
       expect(ankles).toHaveLength(2)
-      const rightAnkle = body.skeleton.bones.indexOf(ankles[1])
       const skin = body.geometry.getAttribute('skinIndex')
       const bodyIndex = body.geometry.getIndex()!
-      const rightBoot: [number, number, number][] = []
-      for (let i = 0; i < bodyIndex.count; i += 3) {
-        const a = bodyIndex.getX(i), b = bodyIndex.getX(i + 1), c = bodyIndex.getX(i + 2)
-        if (skin.getX(a) === rightAnkle && skin.getX(b) === rightAnkle && skin.getX(c) === rightAnkle) {
-          rightBoot.push([a, b, c])
+      const boots = ankles.map((bone, side) => {
+        const ankleIndex = body.skeleton.bones.indexOf(bone)
+        const indices: [number, number, number][] = []
+        for (let i = 0; i < bodyIndex.count; i += 3) {
+          const a = bodyIndex.getX(i), b = bodyIndex.getX(i + 1), c = bodyIndex.getX(i + 2)
+          if (skin.getX(a) === ankleIndex && skin.getX(b) === ankleIndex && skin.getX(c) === ankleIndex) {
+            indices.push([a, b, c])
+          }
         }
-      }
-      expect(rightBoot.length).toBeGreaterThan(0)
+        expect(indices.length).toBeGreaterThan(0)
+        return { name: side === 0 ? 'left' : 'right', indices, faces: indices.map(() => new T.Triangle()) }
+      })
 
       const ray = new T.Ray()
       const hit = new T.Vector3()
@@ -151,43 +156,76 @@ describe('local Rey / Omega transfer', () => {
         pierces(a.a, a.b, b) || pierces(a.b, a.c, b) || pierces(a.c, a.a, b)
       const bootBounds = new T.Box3()
       const capeTriangle = new T.Triangle()
-      const bootTriangles = rightBoot.map(() => new T.Triangle())
-      const cuffCrossesCape = () => {
-        rey.rig.object.updateMatrixWorld(true)
-        bootBounds.makeEmpty()
-        for (const [i, [a, b, c]] of rightBoot.entries()) {
-          const face = bootTriangles[i]
+      const poseBoot = (boot: (typeof boots)[number]) => {
+        for (const [i, [a, b, c]] of boot.indices.entries()) {
+          const face = boot.faces[i]
           body.getVertexPosition(a, face.a).applyMatrix4(body.matrixWorld)
           body.getVertexPosition(b, face.b).applyMatrix4(body.matrixWorld)
           body.getVertexPosition(c, face.c).applyMatrix4(body.matrixWorld)
-          bootBounds.expandByPoint(face.a).expandByPoint(face.b).expandByPoint(face.c)
         }
+      }
+      const capeContact = (boot: (typeof boots)[number]) => {
+        bootBounds.makeEmpty()
+        for (const face of boot.faces) bootBounds.expandByPoint(face.a).expandByPoint(face.b).expandByPoint(face.c)
         const position = cape.geometry.getAttribute('position')
         const index = cape.geometry.getIndex()!
         for (let i = 0; i < index.count; i += 3) {
           capeTriangle.a.fromBufferAttribute(position, index.getX(i)).applyMatrix4(cape.matrixWorld)
           capeTriangle.b.fromBufferAttribute(position, index.getX(i + 1)).applyMatrix4(cape.matrixWorld)
           capeTriangle.c.fromBufferAttribute(position, index.getX(i + 2)).applyMatrix4(cape.matrixWorld)
-          if (bootBounds.intersectsTriangle(capeTriangle)
-            && bootTriangles.some(face => edgesPierce(face, capeTriangle) || edgesPierce(capeTriangle, face))) return true
+          if (!bootBounds.intersectsTriangle(capeTriangle)) continue
+          const bootFace = boot.faces.findIndex(face =>
+            edgesPierce(face, capeTriangle) || edgesPierce(capeTriangle, face))
+          if (bootFace >= 0) {
+            const cloth = [index.getX(i), index.getX(i + 1), index.getX(i + 2)]
+            // The last triangle caps the tail root. Every earlier vertex belongs to the cape.
+            const tailStart = index.getX(index.count - 3)
+            return { part: cloth[0] < tailStart ? 'cape' : 'tail', cloth, bootFace: boot.indices[bootFace] }
+          }
         }
-        return false
+        return undefined
       }
       const transform = new T.Matrix4()
       const truckInverse = new T.Matrix4()
       const triangle = new T.Triangle()
       const palm = new T.Vector3()
+      const failures: string[] = []
+      const coordinates = (point: T.Vector3) => point.toArray().map(value => Number(value.toFixed(4)))
       const sweep = (direction: 'entry' | 'exit') => {
         for (let i = 0; i < 90; i++) {
           frame(FIXED_DT)
-          expect(rey.rig.object.parent).toBe(game.scene)
           const elapsed = (i + 1) * FIXED_DT
           const climbTime = direction === 'entry' ? elapsed : 1.85 - elapsed
-          if (climbTime >= .96 && climbTime <= 1.10) {
-            expect(cuffCrossesCape(), `${direction} step ${i + 1}: right boot crosses cape`).toBe(false)
+          const sample = `${direction} step ${i + 1} (clip ${climbTime.toFixed(3)}s)`
+          if (rey.rig.object.parent !== game.scene) {
+            failures.push(`${sample}: transfer ended early`)
+            break
           }
           omega.object.updateWorldMatrix(true, false)
           truckInverse.copy(omega.object.matrixWorld).invert()
+
+          rey.rig.object.updateMatrixWorld(true)
+          for (const boot of boots) {
+            poseBoot(boot)
+            if (boot.name === 'right') {
+              const contact = capeContact(boot)
+              if (contact) {
+                const anklePoint = rey.rig.rightLeg.ankle.worldToLocal(hit.clone())
+                const truckPoint = hit.clone().applyMatrix4(truckInverse)
+                failures.push(`${sample}: right boot face ${contact.bootFace} crosses ${contact.part} face ${contact.cloth}; ankle-local ${coordinates(anklePoint)}, truck-local ${coordinates(truckPoint)}`)
+              }
+            }
+            for (const [j, face] of boot.faces.entries()) {
+              triangle.a.copy(face.a).applyMatrix4(truckInverse)
+              triangle.b.copy(face.b).applyMatrix4(truckInverse)
+              triangle.c.copy(face.c).applyMatrix4(truckInverse)
+              if (sill.intersectsTriangle(triangle)) {
+                const center = triangle.getMidpoint(new T.Vector3())
+                failures.push(`${sample}: ${boot.name} boot face ${boot.indices[j]} crosses sill; triangle center in truck frame ${coordinates(center)}`)
+                break
+              }
+            }
+          }
           for (const mesh of [head, cape]) {
             mesh.updateWorldMatrix(true, false)
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
@@ -206,11 +244,11 @@ describe('local Rey / Omega transfer', () => {
               triangle.c.x += glassX(triangle.c.y)
               if (pillar.intersectsTriangle(triangle)) structure = 'left B-pillar'
             }
-            expect(structure, `${direction} step ${i + 1}: ${mesh.name}`).toBeUndefined()
+            if (structure) failures.push(`${sample}: ${mesh.name} crosses ${structure}`)
           }
           for (const { elbow } of [rey.rig.leftArm, rey.rig.rightArm]) {
             elbow.localToWorld(palm.set(0, -.263, -.003)).applyMatrix4(truckInverse)
-            expect(dash.distanceToPoint(palm), `${direction} step ${i + 1}: palm near dash`).toBeGreaterThan(.025)
+            if (!(dash.distanceToPoint(palm) > .025)) failures.push(`${sample}: palm near dash at ${coordinates(palm)}`)
           }
         }
       }
@@ -220,10 +258,11 @@ describe('local Rey / Omega transfer', () => {
       for (let i = 0; i < 4; i++) frame(.05)
       sweep('entry')
       frame(.1)
-      expect(omega.craft.driver.object.visible).toBe(true)
+      if (!omega.craft.driver.object.visible) failures.push('entry did not hand off to the seated driver')
 
       swapper.swap('rey', 0, capturePlayerSwap(omega, world), presentation)
       sweep('exit')
+      expect(failures, failures.join('\n')).toEqual([])
     } finally { dispose() }
   })
 
