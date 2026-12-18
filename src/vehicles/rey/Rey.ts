@@ -25,7 +25,7 @@ import { worldGravity } from '../../../shared/params'
 import type { Game } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
-import { Vehicle, activeVehicles, createWaterWheels, type WaterWheel } from '../Vehicle'
+import { Vehicle, activeVehicles, createWaterWheels, vehicleDetail, type WaterWheel } from '../Vehicle'
 import { BodyWriter } from '../bodyWrite'
 import { RayCaster } from '../rayCast'
 import { castWheelGround } from '../chassis/WheelContact'
@@ -41,6 +41,7 @@ import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } from './boardContact'
 import type { ReyGroundContact } from './motion'
+import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
 import {
   REY_REST_HEIGHT,
@@ -134,7 +135,8 @@ export class Rey extends Vehicle {
     return w && w.body === this.body ? w : (this.bodyWriter = new BodyWriter(this.body, this.game.world, this.state))
   }
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
-  private detachBoardDetail?: () => void
+  private readonly detachDetail: () => void
+  private liveDetail = false
   private resetMotion = true
   private readonly remoteContact = { point: new THREE.Vector3(), normal: new THREE.Vector3() }
   private readonly supportOffset = new THREE.Vector3()
@@ -268,18 +270,21 @@ export class Rey extends Vehicle {
     this.body.setLinearDamping(0.08)
     this.body.setAngularDamping(2.0)
 
-    this.rig = new ReyRig(this.object)
+    this.rig = new ReyRig()
     this.object.add(this.rig.object)
-    // Apply shared showroom on the vehicle root (`this.object`) so `heatOwner(this.object)` matches
-    // and Rey shares the existing heated showroom & plain-palette shaders instead of compiling a copy.
-    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
     this.hoverboard = new EnergyHoverboard(this.energyHex)
     this.shieldVisual = new PersonalShieldVisual(this.energyHex)
-
-    this.rig.boardAnchor.add(this.hoverboard.object)
-    this.detachBoardDetail = registerVehicleDetail(this.object, (distance, remote) => {
-      this.hoverboard.setDetail(detailLevel(distance, remote, this.hoverboard.detail))
+    this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => {
+      // Compile-ahead calls this callback with synthetic distances to warm each tier.
+      const next = this.liveDetail
+        ? this.liveDetailLevel(distance, remote)
+        : detailLevel(distance, remote, this.rig.detail)
+      this.rig.setDetail(next)
+      this.hoverboard.setDetail(next)
     })
+    // Attach the rider to shared showroom before adding the separate board and shield.
+    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
+    this.rig.boardAnchor.add(this.hoverboard.object)
     this.object.add(this.shieldVisual.mesh)
 
     this.ridePosition.position.set(0, 0.835, -0.14)
@@ -292,6 +297,12 @@ export class Rey extends Vehicle {
     // Apply current shared vehicle colours immediately.
     this.applyColors()
     this.updateWaterWheelContract(0)
+  }
+
+  private liveDetailLevel(distance: number, remote: boolean) {
+    if (!remote || vehicleDetail.holdNear) return 0
+    return reyDetailLevel(distance, remote, this.rig.detail, this.object.position,
+      this.game.camera, this.game.renderer?.domElement?.height ?? 0)
   }
 
   protected override applyColors(): void {
@@ -1015,7 +1026,12 @@ export class Rey extends Vehicle {
   }
 
   override update(dt: number, alpha: number): void {
-    super.update(dt, alpha)
+    this.liveDetail = true
+    try {
+      super.update(dt, alpha)
+    } finally {
+      this.liveDetail = false
+    }
     const v = this.body.linvel()
     const r = this.body.rotation()
     this.tmpQuat.set(r.x, r.y, r.z, r.w)
@@ -1101,7 +1117,7 @@ export class Rey extends Vehicle {
     this.detachShowroom?.()
     this.detachShowroom = undefined
     this.ray.dispose()
-    this.detachBoardDetail?.()
+    this.detachDetail()
     this.hoverboard.dispose()
     this.shieldVisual.dispose()
     this.rig.dispose()

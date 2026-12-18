@@ -93,6 +93,32 @@ export function frontPatch(center: readonly [number, number], rings: readonly (r
   return geometry
 }
 
+/** Low relief inlay with tapered ends, projected onto the armor. */
+export function inlay(path: readonly (readonly [number, number])[], width: number,
+  surface: (x: number, y: number) => number): T.BufferGeometry {
+  const positions: number[] = [], indices: number[] = []
+  for (const [i, [x, y]] of path.entries()) {
+    const before = path[Math.max(i - 1, 0)]
+    const after = path[Math.min(i + 1, path.length - 1)]
+    const dx = after[0] - before[0], dy = after[1] - before[1]
+    const half = width * (i === 0 || i === path.length - 1 ? .24 : .5) / Math.hypot(dx, dy)
+    for (const side of [-1, 1]) {
+      const px = x - dy * half * side, py = y + dx * half * side
+      positions.push(px, py, surface(px, py))
+    }
+    if (i > 0) {
+      const a = 2 * (i - 1)
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+    }
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
 /** Z of the front of an elliptical loft, used to seat raised armor and the smile. */
 export function frontOf(sections: readonly Section[], x: number, y: number): number {
   const upper = sections.findIndex(section => section[0] >= y)

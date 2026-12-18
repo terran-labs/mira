@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
-import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
+import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 
 function rig() {
@@ -32,6 +32,40 @@ function rig() {
 }
 
 describe('Rey sculpt', () => {
+  it('keeps the chest armor finish when crossing between near and middle', () => {
+    const near = buildSculpt(rig().joints, 0)
+    const middle = buildSculpt(rig().joints, 1)
+    const chestFinish = (sculpt: ReySculpt) => {
+      const body = sculpt.object.getObjectByName('rey-sculpt-body')
+      if (!(body instanceof T.SkinnedMesh) || Array.isArray(body.material)) throw new Error('Expected the packed Rey body')
+      const bones = body.skeleton.bones
+      // The torso branches to both arms. Sample the back of its breastplate,
+      // where near-only front inlays cannot cover the base shell.
+      const torso = bones.findIndex(bone => bone.parent === bones[0] && bone.children.length > 1)
+      const { position, skinIndex, surfaceId } = body.geometry.attributes
+      let chest = -1
+      for (let i = 0; i < position.count; i++) {
+        if (skinIndex.getX(i) === torso && (chest === -1 || position.getZ(i) > position.getZ(chest))) chest = i
+      }
+      if (chest === -1) throw new Error('Expected torso vertices in the packed Rey body')
+      const slot = surfaceId.getX(chest)
+      const material = mergedSurfaces.get(body.material)?.[slot]
+      if (!material) throw new Error('Expected a chest material in the merged palette')
+      return { slot, color: material.color.getHex(), roughness: material.roughness, metalness: material.metalness }
+    }
+    try {
+      const original = chestFinish(near)
+      expect(chestFinish(middle)).toEqual(original)
+      for (const sculpt of [near, middle]) sculpt.setColors('#c6d3e2', '#39a860', '#b0a5ca')
+      const tinted = chestFinish(near)
+      expect(tinted.color).not.toBe(original.color)
+      expect(chestFinish(middle)).toEqual(tinted)
+    } finally {
+      near.dispose()
+      middle.dispose()
+    }
+  })
+
   it.each([0, 1, 2] as const)('keeps the sole planted when changing LOD %i proportions', level => {
     const { root, joints } = rig()
     const controls = [reyFaceDepth, reyFingerLength, reyBootSize]
