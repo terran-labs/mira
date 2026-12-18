@@ -81,7 +81,7 @@ import { MIN_CLOSING, SHOVE_SHARE, cleanShove } from '../src/net/shove'
 import { wrapDistance } from '../shared/wrap'
 import { logError, logEvent, roomTag, sha256Hex } from './log'
 import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parseReservedNames, stripBadgeLookalikes } from './creator'
-import { TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
+import { KIND_ALPINE, TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
 import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/weapons/params'
 import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/weapons/bungee/params'
@@ -1287,11 +1287,37 @@ export class Room {
     const alpinePublic = this.publicPlanet?.id === 'alpine'
     const establishedAlpine = alpinePublic && this.establishedWorld
     const reliefId = 'terrain.alpineRelief', sierraRelief = ALPINE_SIERRA_SETTINGS[reliefId]
-    const currentSierra = this.values.get(reliefId) === sierraRelief
-    const requestedRelief = incoming?.[reliefId]
+    const currentVersion = this.alpineVersion(id => this.values.get(id))
+    const currentSierra = currentVersion === sierraRelief
+    const keepTerrain = this.establishedWorld && currentVersion > 0
+    const supplied = (id: string) => incoming && Object.hasOwn(incoming, id) ? this.validateParam(id, incoming[id]) : undefined
+    const requestedRelief = supplied(reliefId)
     const freshSierra = alpinePublic && !this.establishedWorld
       && (requestedRelief === undefined || requestedRelief === sierraRelief)
       && (!this.createdWorld || typeof msg.claim === 'string')
+    const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
+    const freshChannel = bringsWorld && peerChannel !== this.worldChannel
+    const sparse = freshChannel || msg.sparseWorld === true
+    const alpine = establishedAlpine ? this.alpinePublicSettings() : null
+    const planet = this.publicPlanet
+    const wrongPlanet = planet && ([
+      ['terrain.look', planet.values['terrain.look']], ['world.seed', canonicalSeed(planet.id)],
+      ['world.nameSeed', canonicalNameSeed(planet.id)],
+    ] as const).some(([id, expected]) => {
+      const value = supplied(id)
+      return value !== undefined && value !== expected
+    })
+    const acceptsIncoming = (id: string) => {
+      const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
+      return !((this.createdWorld || freshSierra) && (identity || id === 'terrain.look'))
+        && !(alpine && Object.hasOwn(alpine, id)) && !(wrongPlanet && identity)
+    }
+    const proposedVersion = this.alpineVersion(id => {
+      if (freshSierra && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id)) return ALPINE_SIERRA_SETTINGS[id]
+      if (alpine && Object.hasOwn(alpine, id)) return this.validateParam(id, alpine[id])
+      const value = acceptsIncoming(id) ? supplied(id) : undefined
+      return value ?? (sparse ? planet?.values[id] ?? this.paramDefault(id) : this.values.get(id))
+    })
     // A dropped player coming back for its held place: the same player carries on. So does
     // one whose hello beats the server's notice of its old connection closing (common on the
     // public address): that place is still "connected" but has gone quiet, and is taken over.
@@ -1311,7 +1337,7 @@ export class Room {
       peer.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
       return
     }
-    const wouldBringSierra = !held && bringsWorld && (freshSierra || (!establishedAlpine && requestedRelief === sierraRelief))
+    const wouldBringSierra = !held && bringsWorld && !keepTerrain && proposedVersion === sierraRelief
     if (msg.alpineRelief4 !== true && (currentSierra || wouldBringSierra)) {
       this.sendTo(peer, { type: 'error', message: 'protocol update required for Alpine relief 4' })
       this.pending.delete(peer)
@@ -1373,28 +1399,17 @@ export class Room {
 
     // The first player into an empty room brings the world, as the host did in the original.
     // So does the first into a room reset for idleness; parked players there are told.
-    const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
-    const freshChannel = bringsWorld && peerChannel !== this.worldChannel
-    if (bringsWorld && !currentSierra && (incoming || freshChannel || this.createdWorld || freshSierra)) {
+    if (bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra)) {
       this.worldChannel = peerChannel
-      const alpine = establishedAlpine ? this.alpinePublicSettings() : null
-      if (freshChannel || msg.sparseWorld === true) {
+      if (sparse) {
         // A created address retains the room's gravity when a first socket joins after restore.
         const gravity = this.createdWorld ? this.values.get(worldGravity.def.id) : undefined
         this.resetParamValues()
         this.applyPublicPlanet()
         if (gravity !== undefined) this.storeParam(worldGravity.def.id, gravity)
       }
-      const planet = this.publicPlanet
-      const wrongPlanet = planet && incoming && (
-        (incoming['terrain.look'] !== undefined && incoming['terrain.look'] !== planet.values['terrain.look'])
-        || (incoming['world.seed'] !== undefined && incoming['world.seed'] !== canonicalSeed(planet.id))
-        || (incoming['world.nameSeed'] !== undefined && incoming['world.nameSeed'] !== canonicalNameSeed(planet.id))
-      )
       for (const id in incoming ?? {}) {
-        if ((this.createdWorld || freshSierra) && (id === 'world.seed' || id === 'world.nameSeed' || id === 'terrain.look' || recipeKeys.has(id))) continue
-        if (alpine && Object.hasOwn(alpine, id)) continue
-        if (wrongPlanet && (recipeKeys.has(id) || id === 'world.seed' || id === 'world.nameSeed')) continue
+        if (!acceptsIncoming(id)) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
         // They can still choose Tag later through the existing param message.
@@ -1415,7 +1430,7 @@ export class Room {
       this.vacant = false
       if (this.players.size > 0) this.broadcast({ type: 'reset', reason: 'join', from: 0, params: Object.fromEntries(this.values), game: this.gameState() })
     }
-    if (currentSierra) this.vacant = false
+    if (keepTerrain) this.vacant = false
     this.establishedWorld = true
 
     const used = new Set([...this.players.values()].map((p) => p.info.slot))
@@ -1786,8 +1801,10 @@ export class Room {
     const hostOnly = id === voiceOn.def.id || HOST_ONLY_PARAMS.has(id) || Boolean(this.createdWorld && id === 'world.nameSeed')
     const pinned = this.createdWorld && (id === 'world.seed' || id === 'terrain.look'
       || (id === 'world.nameSeed' && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 999999999)))
-    const sierra = id === 'terrain.alpineRelief' && this.validateParam(id, raw) === ALPINE_SIERRA_SETTINGS[id]
-    const incompatible = sierra && [...this.players.values()].some(peer => peer.alpineRelief4 !== true)
+    const changesVersion = id === 'terrain.kind' || id === 'terrain.alpineAscent' || id === 'terrain.alpineRelief'
+    const prospective = changesVersion ? this.alpineVersion(key => key === id ? this.validateParam(key, raw) : this.values.get(key)) : 0
+    const incompatible = prospective === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+      && [...this.players.values()].some(peer => peer.alpineRelief4 !== true)
     if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
       const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
@@ -2814,6 +2831,13 @@ export class Room {
     return Object.fromEntries([...Object.keys(ALPINE_SIERRA_SETTINGS), sunDayLength.def.id].map(id => [id, this.values.get(id)]))
   }
 
+  private alpineVersion(value: (id: string) => unknown): number {
+    if (value('terrain.kind') !== KIND_ALPINE || value('terrain.alpineAscent') !== 1) return 0
+    const relief = value('terrain.alpineRelief')
+    return typeof relief === 'number' && (relief === 1 || relief === 2 || relief === 3
+      || relief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) ? relief : 0
+  }
+
   private resetParamValues(): void {
     // World resets are available to guests in unlocked rooms. Voice stays the host's choice.
     const roomVoice = this.players.size > 0 ? this.paramBool(voiceOn.def) : defaultForChannel(voiceOn.def, this.worldChannel)
@@ -2837,19 +2861,20 @@ export class Room {
           return value === undefined ? [] : [[id, value] as const]
         })
       : []
-    const sierra = recipeIdForLook(this.values.get('terrain.look')) === 'alpine'
-      && this.values.get('terrain.alpineRelief') === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    const terrain = sierra ? [...TERRAIN_PARAM_IDS, 'world.nameSeed'].flatMap(id => {
+    const version = this.alpineVersion(id => this.values.get(id))
+    const terrain = version > 0 ? [...TERRAIN_PARAM_IDS, 'world.nameSeed'].flatMap(id => {
       const value = this.values.get(id)
       return value === undefined ? [] : [[id, value] as const]
     }) : null
     this.setDefaults()
     if (terrain) {
-      // Reset controls to the Sierra preset. Preserve generator inputs, seed and name so
+      // Reset controls to the version's preset. Preserve generator inputs, seed and name so
       // an idle or host reset cannot exchange the ground under a parked vehicle.
       const alpine = planetById('alpine')!
       for (const [id, value] of Object.entries(alpine.values)) this.storeParam(id, value)
-      for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) this.storeParam(id, value)
+      if (version === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) {
+        for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) this.storeParam(id, value)
+      }
       for (const [id, value] of terrain) this.storeParam(id, value)
     }
     for (const [id, value] of keepHostParams) this.storeParam(id, value)

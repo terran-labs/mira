@@ -56,6 +56,7 @@ import { createVehicle, type VehicleKind } from '../vehicles'
 import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
+import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../weapons/BotGear'
 import { Lasers } from '../weapons/Lasers'
@@ -772,7 +773,8 @@ export class NetClient implements System {
       if (world['terrain.alpineRelief'] === undefined && resumesLegacyAlpineHost(room, worldSeed.value)) {
         world['terrain.alpineRelief'] = 0
       }
-      this.offeredSierra = world['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+      this.offeredSierra = world['terrain.kind'] === KIND_ALPINE && world['terrain.alpineAscent'] === 1
+        && world['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
       if (world['sun.dayLength'] === undefined) world['sun.dayLength'] = planetDayLength(currentPlanet().id)
       const dev = safe(() => deviceFacts(this.ctx.game), undefined)
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
@@ -2651,8 +2653,9 @@ export class NetClient implements System {
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
-        if (this.offeredSierra && msg.alpineRelief4 !== true
-            && msg.params['terrain.alpineRelief'] !== ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) {
+        const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
+          && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+        if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
           this.stopExactJoin('This server needs an update to open this Alpine world.')
           reloadForNewProtocol()
           break
