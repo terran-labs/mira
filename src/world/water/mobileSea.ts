@@ -551,7 +551,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       If(hasChop, () => {
         const cAlong = float(0).toVar(), cAcross = float(0).toVar()
         // Each harmonic may resolve up to 36% of the original fine-wave variance.
-        const rippleAmplitude = lakeRipple ? fineVariance.mul(0.72).sqrt().toConst() : null
+        const rippleAmplitude = lakeRipple ? float(fineVariance).mul(0.72).sqrt().toConst() : null
         const chopKeep = mix(float(1), float(0.25), smoothstep(70, 320, dist)).toConst()
         const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toConst()
         Loop(longEnd, ({ i }) => {
@@ -569,14 +569,16 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
             // two crossed, wind-driven ripples with no extra wave or noise evaluation.
             If(frontFacing.and(i.greaterThanEqual(longEnd - 2)), () => {
-              const resolvedSlope = slope.mul(keep).toConst()
-              const shortKeep = sierra.rippleFootprint(cg.x.mul(0.5), invFootprint).mul(keep)
+              const resolvedSlope = float(slope.mul(keep)).toConst()
+              const shortKeep = float(sierra.rippleFootprint(cg.x.mul(0.5), invFootprint)).mul(float(keep))
                 .mul(sharedNoise.mul(0.22).add(0.76).clamp(0.5, 1)).toConst()
               If(resolvedSlope.greaterThan(0.001).and(shortKeep.greaterThan(0.001)), () => {
-                const phaseCos = dot(r.xy, cg.zw).div(resolvedSlope).clamp(-1, 1).toConst()
+                const direction = vec2(float(cg.z), float(cg.w)).toConst()
+                const resolvedChop = vec2(float(r.x), float(r.y))
+                const phaseCos = dot(resolvedChop, direction).div(resolvedSlope).clamp(-1, 1).toConst()
                 const amplitude = rippleAmplitude.mul(shortKeep).toConst()
                 const harmonic = phaseCos.mul(phaseCos).mul(2).sub(1)
-                lakeRipple.addAssign(vec3(cg.zw.mul(harmonic.mul(amplitude)), amplitude.mul(amplitude).mul(0.5)))
+                lakeRipple.addAssign(vec3(direction.mul(harmonic.mul(amplitude)), amplitude.mul(amplitude).mul(0.5)))
               })
             })
           }
