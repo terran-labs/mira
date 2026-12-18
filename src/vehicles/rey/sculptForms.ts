@@ -1,8 +1,8 @@
 import * as T from 'three/webgpu'
-import { frontOf, frontPatch, loft, oval, piping, plate, type Point, type Section } from './sculptGeometry'
+import { frontOf, frontPatch, inlay, loft, oval, piping, plate, type Point, type Section } from './sculptGeometry'
 
 export type SculptLevel = 0 | 1 | 2
-export type Surface = 'ceramic' | 'suit' | 'linen' | 'metal' | 'tread' | 'gold' | 'amber'
+export type Surface = 'ceramic' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
   | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil'
 export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4) => void
 
@@ -39,15 +39,16 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   const profile = level === 0 ? chest
     : level === 1 ? chest.filter((_, i) => i !== 1 && i !== 4 && i !== 8)
       : [chest[0], chest[2], chest[5], chest[7], chest[9]]
-  add('suit', loft(profile, level === 0 ? 20 : level === 1 ? 10 : 4))
+  add(level === 0 ? 'shell' : 'suit', loft(profile, level === 0 ? 20 : level === 1 ? 10 : 4))
   if (level === 2) return
 
   const start = level === 0 ? 24 : 12
   // Ring includes the inward return at the top, where the gecko neck enters.
-  add('ceramic', loft([
+  const collar: readonly Section[] = [
     [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
     [.501, .112, .105, .005], [.504, .103, .095, .005],
-  ], start))
+  ]
+  add(level === 0 ? 'shell' : 'ceramic', loft(collar, start))
   add('cyan', loft([[.497, .112, .105, .005], [.505, .114, .108, .005],
     [.511, .109, .103, .005], [.508, .101, .095, .005]], start))
 
@@ -60,31 +61,32 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   add('core', hex([[.039, .039, .0035], [0, 0, .003]]))
   if (level !== 0) return
 
-  const surface = (x: number, y: number) => frontOf(chest, x, y) + .002
+  const seat = (x: number, y: number) => chestFront(x, y) + .002
+  const corslet = (x: number, y: number) => chestFront(x, y) - .0035
+  const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
   for (const side of [-1, 1]) {
     const wing: [number, number][] = [[.055, .443], [.087, .452], [.123, .445], [.158, .429],
       [.180, .409], [.191, .392], [.175, .378], [.146, .377], [.101, .387], [.064, .401]]
-    const ribs: [number, number][][] = [
-      [[.066, .371], [.142, .366], [.19, .336], [.164, .278], [.109, .255], [.037, .285]],
-      [[.035, .275], [.107, .244], [.164, .268], [.146, .209], [.084, .184], [.026, .205]],
-      [[.028, .198], [.085, .171], [.143, .193], [.122, .129], [.07, .096], [.025, .107]],
-    ]
     const mirrored = (points: [number, number][]) => side === 1 ? points
       : points.map(([x, y]): [number, number] => [-x, y]).reverse()
-    // Tuck the inner edge beneath the collar. The arm bone carries the rounded outer cap.
-    add('ceramic', plate(mirrored(wing), surface, .009))
-    for (const outline of ribs) add('ceramic', plate(mirrored(outline), surface, .012))
-    for (const [color, points] of [
-      ['amber', [[.088, .404], [.123, .398], [.160, .391]]],
-      ['cyan', [[.095, .293], [.11, .302], [.119, .314]]],
-      ['amber', [[.059, .219], [.087, .207], [.111, .218]]],
-      ['cyan', [[.109, .161], [.122, .174]]],
-    ] as const) {
-      add(color, piping(points.map(([x, y]): Point => [side * x, y, surface(x, y) - .015]), .0034))
-    }
+    add('shell', plate(mirrored(wing), seat, .006))
+    const line = (color: Surface, points: readonly (readonly [number, number])[], width: number,
+      surface = corslet) => add(color, inlay(points.map(([x, y]) => [side * x, y]), width,
+      color === 'gold' ? surface : (x, y) => surface(x, y) - .0008))
+
+    // The chest stays continuous between narrow panel joints. Light occupies only short stretches.
+    line('gold', [[.017, .296], [.030, .260], [.066, .246], [.108, .221], [.157, .244], [.173, .271]], .0032)
+    line('gold', [[.042, .332], [.071, .327], [.092, .305], [.123, .294], [.153, .314], [.180, .317]], .003)
+    line('gold', [[.017, .294], [.014, .260], [.026, .227], [.049, .202], [.085, .193], [.116, .164], [.123, .13]], .0028)
+    line('gold', [[.016, .260], [.037, .253], [.068, .243], [.1, .251]], .0026)
+    line('amber', [[.052, .36], [.068, .359], [.091, .348], [.111, .349]], .0028)
+    line('amber', [[.085, .31], [.095, .300], [.123, .290], [.136, .298]], .0030)
+    line('amber', [[.139, .238], [.151, .244], [.160, .252]], .0026)
+    line('cyan', [[.116, .344], [.122, .341], [.125, .331]], .0026)
+    line('cyan', [[.068, .232], [.076, .229], [.085, .229]], .0024)
+    line('gold', [[0, .473], [.035, .474], [.046, .484], [.080, .486], [.100, .491]], .0026, collarFront)
+    line('amber', [[.047, .452], [.056, .464], [.081, .470], [.097, .475]], .0028, collarFront)
   }
-  add('ceramic', plate([[-.045, .272], [.045, .272], [.056, .212], [.035, .159],
-    [-.035, .159], [-.056, .212]], surface, .011))
 }
 
 function interpolateHead(a: Section, b: Section, t: number): Section {
@@ -167,20 +169,30 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
   const near = level === 0
   const middle = source[Math.floor(source.length / 2)]
   const sections = near ? source : [source[0], source[1], middle, source[source.length - 1]]
-  add('suit', loft(sections, near ? 12 : level === 1 ? 6 : 4))
+  const armored = near && limb !== 'shin'
+  add(armored ? 'shell' : 'suit', loft(sections, near ? 12 : level === 1 ? 6 : 4))
   if (!near) return
 
   if (limb === 'upperArm') {
-    add('ceramic', loft([[-.080, .054, .055], [-.060, .064, .065], [-.025, .071, .072],
+    add('shell', loft([[-.080, .054, .055], [-.060, .064, .065], [-.025, .071, .072],
       [.022, .064, .061], [.052, .035, .033], [.062, 0, 0]], 12))
   }
 
-  const [width, top, bottom] = {
-    thigh: [.064, -.051, -.334],
-    shin: [.054, .034, -.216],
-    upperArm: [.047, -.073, -.211],
-    forearm: [.041, -.048, -.215],
-  }[limb]
+  if (armored) {
+    const [top, bottom, width] = limb === 'thigh' ? [-.081, -.323, .047]
+      : limb === 'upperArm' ? [-.079, -.221, .032] : [-.038, -.206, .029]
+    const span = top - bottom
+    const surface = (x: number, y: number) => frontOf(source, x, y) - .0028
+    add('gold', inlay([[-width, top], [-width * .77, top - span * .29],
+      [-width * .14, top - span * .41], [width * .49, top - span * .53],
+      [width * .7, bottom]], .0027, surface))
+    add('gold', inlay([[width, top], [width * .78, top - span * .28],
+      [width * .10, top - span * .445], [-width * .58, top - span * .61],
+      [-width * .72, bottom]], .0027, surface))
+    return
+  }
+
+  const [width, top, bottom] = [.054, .034, -.216]
   const mid = (top + bottom) / 2
   const surface = (x: number, y: number) => frontOf(source, x, y) + .003
   add('ceramic', plate([[-width * .6, top - .014], [width * .61, top], [width, mid + .024],
@@ -212,7 +224,7 @@ export function bootForms(add: AddForm, level: SculptLevel, side: number): void 
 
 /** Solid, shallow silhouettes so the far draw reads from either side with normal culling. */
 export function farCape(add: AddForm): void {
-  add('linen', loft([[-.34, 0, 0, .33], [-.285, .282, .014, .303],
+  add('shell', loft([[-.34, 0, 0, .33], [-.285, .282, .014, .303],
     [.035, .286, .018, .205], [.328, .265, .024, .13], [.449, .225, .031, .095],
     [.477, 0, 0, .09]], 4, undefined, .62))
 }

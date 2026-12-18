@@ -33,15 +33,18 @@ export interface ReySculpt {
   dispose(): void
 }
 
-function makePalette(): Record<Surface, T.MeshStandardMaterial> {
+function makePalette(level: SculptLevel): Record<Surface, T.MeshStandardMaterial> {
   const lamp = (hex: number, intensity: number) => craftMaterial('lamp', hex, { glow: hex, glowStrength: intensity })
   return {
     ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
     suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
-    linen: craftMaterial('trim', 0xe6d6bc, { roughness: .82 }),
+    // The far cape slot is available to the near ceramic shell.
+    shell: level === 0 ? craftMaterial('trim', 0xe4ceaf, { roughness: .48, metalness: .12 })
+      : craftMaterial('trim', 0xe6d6bc, { roughness: .82 }),
     metal: craftMaterial('trim', 0xb1a89a, { roughness: .39, metalness: .48 }),
     tread: craftMaterial('trim', 0x53493f, { roughness: .83 }),
-    gold: craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
+    gold: level === 0 ? craftMaterial('trim', 0xad9170, { roughness: .49, metalness: .36 })
+      : craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
     amber: lamp(0xffac31, 1.85),
     core: lamp(0xe98412, 1.08),
     cyan: lamp(0x68dfff, 1.75),
@@ -153,7 +156,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const { pelvis, torso, head, boardAnchor, leftLeg, rightLeg, leftArm, rightArm } = joints
   const object = new T.Group()
   object.name = `rey-sculpt-${level}`
-  const palette = makePalette()
+  const palette = makePalette(level)
   const surfaces = Object.keys(palette) as Surface[]
   const material = mergedMaterial(surfaces.map(surface => palette[surface]))
   const attachedHead = level === 0
@@ -277,11 +280,12 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     head.add(headMesh)
   }
 
-  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf)
+  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xf0e5d9)
   const setColors = (bodyHex: string, accent: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
     palette.suit.color.copy(colour).multiplyScalar(.62)
-    palette.linen.color.copy(colour).lerp(ivory, .2)
+    if (level === 0) palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
+    else palette.shell.color.copy(colour).lerp(ivory, .2)
     palette.skin.color.set(accent)
     palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
