@@ -21,13 +21,13 @@ describe('Alpine launch landforms', () => {
         pass.run(data)
       },
     } : pass)
-    const settings = { ...settingsForRecipe(alpine), alpineAscent: 1, alpineRelief: 1 }
+    const legacy = { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 }
+    delete legacy.alpineRelief
+    const settings = { ...legacy, alpineRelief: 1 }
     const data = generateTerrain(seed, settings, { passes })
     const native = snapshot.heights
     expect(native).toBeDefined()
     if (!native) return
-    const legacy = { ...settings }
-    Reflect.deleteProperty(legacy, 'alpineRelief')
     for (const oldSettings of [legacy, { ...settings, alpineRelief: 0 }]) {
       const heights = native.slice()
       alpineLandformPass.run({ ...data, settings: oldSettings, heights })

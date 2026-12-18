@@ -163,7 +163,7 @@ function gradeErosion(data: Pick<TerrainData, 'cell' | 'resolution' | 'heights'>
 export const alpineLandformPass: TerrainPass = {
   name: 'alpineLandform',
   run(data) {
-    if (!alpineLandscapeEnabled(data) || !('alpineRelief' in data.settings) || data.settings.alpineRelief !== 1) return
+    if (!alpineLandscapeEnabled(data) || data.settings.alpineRelief !== 1) return
     const launch = data.alpineAscent?.route[0] ?? data.layout.spawns[0]
     if (!launch) return
     const { size, cell, resolution: n, heights, roadDist } = data

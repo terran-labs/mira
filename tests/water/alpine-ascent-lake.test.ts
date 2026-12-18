@@ -16,7 +16,7 @@ import { Volcanics } from '../../src/world/terrain/volcanics'
 
 it('keeps the Alpine valley lake open and supports the dry road around the frozen shore after terrain transfer', async () => {
   const recipe = PLANETS.find(planet => planet.id === 'alpine')!
-  const settings = { ...settingsForRecipe(recipe), alpineAscent: 1, treeCover: 0.7 }
+  const settings = { ...settingsForRecipe(recipe), alpineAscent: 1, alpineRelief: 1, treeCover: 0.7 }
   type Request = { key: string; seed: number; settings: typeof settings }
   type Reply = { data?: TerrainData; error?: string }
   const inbox: { reply?: Reply } = {}

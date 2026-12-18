@@ -15,7 +15,7 @@ describe('Alpine ascent forest', () => {
   it('plants solid trunks beyond drivable shoulders and keeps the arrival and crest clear', () => {
     const alpine = PLANETS.find(({ id }) => id === 'alpine')!
     const data = generateTerrain(ALPINE_VALLEY_SEED, {
-      ...settingsForRecipe(alpine), alpineGranite: 1, alpineValleyPilot: 1, alpineAscent: 1, treeCover: 0.7,
+      ...settingsForRecipe(alpine), alpineGranite: 1, alpineValleyPilot: 1, alpineAscent: 1, alpineRelief: 1, treeCover: 0.7,
     })
     expect(data.trees.length).toBeGreaterThan(0)
     expect(data.alpineAscent?.crest).toBeDefined()
@@ -43,7 +43,7 @@ describe('Alpine ascent forest', () => {
 describe('Detailed canopy on other Alpine seeds', () => {
   it('keeps seed 1 placements and collision species while opting into detailed tree meshes', () => {
     const alpine = PLANETS.find(({ id }) => id === 'alpine')!
-    const data = generateTerrain(1, { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 })
+    const data = generateTerrain(1, { ...settingsForRecipe(alpine), alpineAscent: 1, alpineRelief: 1, treeCover: 0.7 })
     const off = { ...data, settings: { ...data.settings, alpineAscent: 0 } }
     const desert = { settings: { ...data.settings, kind: KIND_DESERT } }
     forestPass.run(off)
