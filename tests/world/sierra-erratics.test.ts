@@ -103,6 +103,9 @@ describe('Sierra glacial erratics', () => {
       expect(face!.z).toBeGreaterThan(lead.z)
       expect(face!.footMinY).toBeGreaterThan(0)
       expect(face!.y - 0.55 * face!.sy).toBeLessThan(face!.footMinY)
+      const flank = face!.sz * SIERRA_ERRATIC_REACH + 0.65
+      const ground = sampler.heightAt(face!.x + Math.sin(face!.yaw) * flank, face!.z + Math.cos(face!.yaw) * flank)
+      expect(ground).toBeLessThan(face!.y + 0.5 * face!.sy)
     }
 
     // Flood the candidate face without moving the rest of the inlet.

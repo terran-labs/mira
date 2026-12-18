@@ -31,9 +31,9 @@ const D = Math.SQRT1_2
 const COMPASS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 const unit = (hash: number, shift: number) => ((hash >>> shift) & 1023) / 1023
 const INLET_SHELVES = [
-  { yaw: -0.94, lead: [[-22, -25], [-21, -29], [-22, -33], [-24, -36]],
+  { yaw: -0.94, fractureYaw: 0.72, lead: [[-22, -25], [-21, -29], [-22, -33], [-24, -36]],
     front: [[-23, -13], [-25, -11], [-21, -15], [-27, -15], [-23, -17]], backup: [-22, -20, -30, -31] },
-  { yaw: 1.04, lead: [[20.5, -19], [21.5, -23], [22.5, -27], [24, -29]],
+  { yaw: 1.04, fractureYaw: -0.78, lead: [[20.5, -19], [21.5, -23], [22.5, -27], [24, -29]],
     front: [[23, -10], [25, -11], [21, -11], [26, -14], [24, -7]], backup: [23, -18, 33, -30] },
 ] as const
 const INLET_STEPS = [[0, 0], ...COMPASS] as const
@@ -57,18 +57,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   const forest = forestOccupancy(data), occupied = new SceneryOccupancy(size)
   const pools = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools
   const normal = { x: 0, y: 1, z: 0 }
-  const eyeZ = PAD.z - 14
-  const eyeY = sampler.heightAt(PAD.x, eyeZ) + 3.2
   let solids = 0
-
-  function faceVisible(x: number, y: number, z: number): boolean {
-    const steps = Math.ceil(Math.hypot(x - PAD.x, z - eyeZ))
-    for (let i = 1; i < steps; i++) {
-      const t = i / steps
-      if (!(sampler.heightAt(lerp(PAD.x, x, t), lerp(eyeZ, z, t)) < lerp(eyeY, y, t) - 0.10)) return false
-    }
-    return true
-  }
 
   function tryRock(x: number, z: number, sx: number, sy: number, sz: number, bits: number, shore: boolean, seat?: InletSeat): MarsRock | undefined {
     if (out.length === SIERRA_ERRATIC_CAP) return
@@ -129,14 +118,15 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     const exposed = y + sy * 0.72 - footMaxY
     if (exposed < sy * 0.24 || (!shore && footMinY < 0.30)) return
     if (dryFace) {
-      // See the front flank and at least one shoulder at mid-height. A
-      // visible crown alone leaves the impression that the bank is empty.
-      const frontX = x + sine * sz * 0.59, frontZ = z + cosine * sz * 0.59
-      const faceY = y + sy * 0.43
-      const wingX = cosine * sx * 0.38, wingZ = -sine * sx * 0.38
-      if (!faceVisible(frontX, faceY, frontZ) ||
-          !(faceVisible(frontX - wingX, faceY, frontZ - wingZ) ||
-            faceVisible(frontX + wingX, faceY, frontZ + wingZ))) return
+      // Require terrain below the mid-face just beyond the downhill flank
+      // and at least one end of the slab, so more than its crown reads.
+      const front = sz * SIERRA_ERRATIC_REACH + 0.65
+      const end = sx * SIERRA_ERRATIC_REACH + 0.65
+      const faceY = y + sy * 0.43 - 0.08
+      if (!(sampler.heightAt(x + sine * front, z + cosine * front) < faceY)) return
+      const endX = cosine * end, endZ = -sine * end
+      const lowerEnd = Math.min(sampler.heightAt(x + endX, z + endZ), sampler.heightAt(x - endX, z - endZ))
+      if (!(lowerEnd < faceY)) return
     }
     const needsContact = radius >= 1.55 && exposed > 0.40
     if (needsContact && solids >= SIERRA_SOLID_ERRATIC_CAP) return
@@ -181,13 +171,13 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   // A one-metre search step fits the lip better than another broad spiral.
   for (const [side, shelf] of INLET_SHELVES.entries()) {
     const bits = hash2(side, 61, seed)
+    const wetSeat: InletSeat = { yaw: shelf.yaw + (unit(bits, 7) - 0.5) * 0.24, kind: 'wet-lead' }
+    const drySeat: InletSeat = { yaw: shelf.fractureYaw + (unit(bits, 17) - 0.5) * 0.36, kind: 'dry-face' }
     let lead: MarsRock | undefined
     for (const [x, z] of shelf.lead) {
       for (const [dx, dz] of INLET_STEPS) {
-        const yaw = shelf.yaw + (unit(bits, 7) - 0.5) * 0.24
-        const seat: InletSeat = { yaw, kind: 'wet-lead' }
-        lead = tryRock(x + dx, z + dz, 3.0, 2.55, 1.84, bits, true, seat)
-          ?? tryRock(x + dx, z + dz, 2.58, 2.10, 1.66, bits, true, seat)
+        lead = tryRock(x + dx, z + dz, 3.0, 2.55, 1.84, bits, true, wetSeat)
+          ?? tryRock(x + dx, z + dz, 2.58, 2.10, 1.66, bits, true, wetSeat)
         if (lead) break
       }
       if (lead) break
@@ -198,9 +188,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     for (const [sx, sy, sz] of [[3.25, 2.52, 1.52], [2.65, 2.10, 1.31]]) {
       for (const [x, z] of shelf.front) {
         for (const [dx, dz] of INLET_STEPS) {
-          const px = x + dx, pz = z + dz
-          const yaw = Math.atan2(PAD.x - px, eyeZ - pz) + (unit(bits, 17) - 0.5) * 0.44
-          face = tryRock(px, pz, sx, sy, sz, bits | 2, true, { yaw, kind: 'dry-face' })
+          face = tryRock(x + dx, z + dz, sx, sy, sz, bits | 2, true, drySeat)
           if (face) break
         }
         if (face) break
@@ -218,7 +206,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
         const gap = anchor.radius + sx * SIERRA_ERRATIC_REACH + 0.70
         const x = anchor.x + dx * gap, z = anchor.z + dz * gap
         const seat: InletSeat | undefined = face ? {
-          yaw: Math.atan2(PAD.x - x, eyeZ - z) + (unit(fragment, 15) - 0.5) * 0.85, kind: 'dry-face',
+          yaw: face.yaw + (unit(fragment, 15) - 0.5) * 0.62, kind: 'dry-face',
         } : undefined
         if (tryRock(x, z, sx, sx * 0.68, sx * 0.79, fragment, true, seat)) companions++
       }
