@@ -28,7 +28,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
-import { sierraLandColour, sierraStone } from './sierraStone'
+import { sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -2291,6 +2291,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const ascentStone = curAscentGranite
     const sierra = biomeSierra
     const granitic = biomeGranitic
+    const shelfSnow = granitic ? base.snow : undefined
     const shadeCover = coverShade
     let col = base.col
     const curZone = withAlpine ? base.zone : float(0)
@@ -2604,7 +2605,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
-            worldFoot, withSnow ? snowLine : null, granitic)
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {
@@ -2763,7 +2764,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })()
       em = em.add(color(KALRAITH_OBSIDIAN_COLORS.seamGlow).mul(kalraithVein).mul(0.52))
     }
-    if (withSnow) em = em.add(vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45).mul(curSnowShadowAmt))
+    if (withSnow) {
+      const snowSky = biomeGranitic ? vec3(0.027, 0.031, 0.036) : vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45)
+      em = em.add(snowSky.mul(curSnowShadowAmt))
+    }
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
@@ -3212,8 +3216,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       curCloseGrain = makeCloseGrain(!leanMobile)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
-      const bareGround = smoothstep(0, 1, aboveSea)
-        .mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1))
+      const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+      const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
+      if (biomeGranitic && biomeSnow) {
+        const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
+        base = { ...base, snow: mix(base.snow, shelves, bareGround).toVar() }
+      }
       const richGranite = rich && geoTier2 && !leanMobile
       curAscentGranite = biomeSierra
         ? sierraStone(p, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite, biomeGranitic)
