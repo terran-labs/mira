@@ -702,6 +702,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         )
       })
 
+      // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
+      if (glacialGravel) {
+        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1)) })
+      }
+
       // Water body lagoon-to-deep palette.
       let aboveCol: N
       if (f16) {

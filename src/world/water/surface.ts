@@ -1635,6 +1635,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
       })
       outRiverFade.assign(mix(hermite(sightPath(depth, grazingHere), 0.02, 1 / 0.33), float(1), settle).mul(mix(hermite(edge, 0, 1 / RIVER_SKIRT), float(1), settle.mul(whole))).mul(thin))
     })
+    // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
+    if (glacialGravel) {
+      If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1)) })
+    }
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
   const shoreClear = shoreFoamState.x
