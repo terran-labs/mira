@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planets'
 import { alpineLakesideApproach } from '../../src/world/terrain/alpineLakeside'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START } from '../../src/world/terrain/alpineValley'
 import { computeLayout, type TerrainData } from '../../src/world/terrain/generate'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import type { Road } from '../../src/world/terrain/roads'
 import { defaultTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
+import { sharedTerrain } from './sharedTerrain'
 
 function valley() {
   const size = 512, cell = 2, resolution = size / cell + 1
@@ -52,6 +56,22 @@ describe('Alpine lakeside approach', () => {
     const touchedProtectedGround = data.heights.some((height, i) =>
       (originalDist[i] <= ROAD_FLAT_HALF || before[i] < lake.surface) && height !== before[i])
     expect(touchedProtectedGround).toBe(false)
+  })
+
+  it('leaves the real Alpine pad facing the lake on a dry driving line', () => {
+    const alpine = PLANETS.find(planet => planet.id === 'alpine')!
+    const data = sharedTerrain(ALPINE_VALLEY_SEED, { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 })
+    const ascent = data.alpineAscent!
+    expect(ascent?.lake).toBeTruthy()
+    const lake = ascent.lake!
+    const [start, next] = ascent.route
+    expect(start).toMatchObject(ALPINE_VALLEY_START)
+    const forward = (next.x - start.x) * (lake.x - start.x) + (next.z - start.z) * (lake.z - start.z)
+    expect(forward).toBeGreaterThan(0)
+    for (const [index, point] of ascent.route.entries()) {
+      if (ascent.stations[index] > 40) break
+      expect(lavaSurfaceAt(data.lava, point.x, point.z, -Infinity)).toBeLessThan(point.y)
+    }
   })
 
   it('leaves the original pilot alone when the ascent is off', () => {

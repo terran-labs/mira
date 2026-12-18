@@ -15,7 +15,7 @@ const VERGE = ROAD_FLAT_HALF + ROAD_SHOULDER
 const LAKE_APRON = 14
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 
-function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction: number): RoadPoint[] {
+function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction: number, taper: number): RoadPoint[] {
   const run = distance(start, end)
   const tangent = distance(end, next)
   const a = { x: start.x + Math.sin(direction) * run * 0.36, z: start.z - Math.cos(direction) * run * 0.36 }
@@ -35,7 +35,6 @@ function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction:
   }
 
   // Keep the staging apron level. Ease into the descent and back onto the foot road.
-  const taper = 8
   const length = stations[n] - PAD_SURFACE_RADIUS
   const slope = (end.y - start.y) / (length - taper)
   if (length <= taper * 2 || Math.abs(slope) > MAX_GRADE) return []
@@ -96,9 +95,14 @@ function grade(data: TerrainData, points: RoadPoint[], lake: LavaPool): Edit[] |
       if (d < ROAD_FLAT_HALF) return undefined
       continue
     }
-    // Preserve the old strip even where the new road leaves or joins it.
-    const original = smoothstep(ROAD_FLAT_HALF, VERGE, roadDist[index])
-    const weight = smoothstep(VERGE, ROAD_FLAT_HALF, d) * original
+    // Keep every stock tyre-bed sample fixed. Inside the new flat strip, let the
+    // connector take over across one collider-cell diagonal. Blending the full
+    // old shoulder here would carry its crossfall through the new driving line.
+    const stripWeight = smoothstep(VERGE, ROAD_FLAT_HALF, d)
+    const shoulderBlend = Math.min(ROAD_SHOULDER, Math.SQRT2 * cell)
+    const oldBlendEnd = VERGE - (ROAD_SHOULDER - shoulderBlend) * stripWeight
+    const oldWeight = smoothstep(ROAD_FLAT_HALF, oldBlendEnd, roadDist[index])
+    const weight = stripWeight * oldWeight
     const height = before + weight * (target - before)
     if (Math.abs(height - before) > 8) return undefined
     edits.push({ index, before, height, distance: Math.min(d, roadDist[index]) })
@@ -168,8 +172,10 @@ export function alpineLakesideApproach(data: TerrainData, stock: readonly RoadPo
     if (station > 155) break
     if (station < 100 || distance(stock[index], stock[index + 1]) < 1) continue
     const end = { ...stock[index], y: sampler.heightAt(stock[index].x, stock[index].z) }
-    for (const offset of [-0.30, -0.44, -0.16, 0]) {
-      const points = connector(start, end, stock[index + 1], heading + offset)
+    // Try a shorter entry/exit easing where the longer profile needs too much
+    // fill. Both profiles start beyond the level pad and use the same grade cap.
+    for (const offset of [-0.30, -0.44, -0.16, 0]) for (const taper of [8, 4]) {
+      const points = connector(start, end, stock[index + 1], heading + offset, taper)
       if (!points.length || distanceToPolylineCapped(points, false, lake.x, lake.z, lake.radius + LAKE_APRON + VERGE) < Infinity) continue
       const edits = grade(data, points, lake)
       if (!edits) continue
