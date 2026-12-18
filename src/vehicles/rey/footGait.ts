@@ -12,14 +12,25 @@ const contact = (): ReyGroundContact => ({ point: new Vector3(), normal: new Vec
 const smooth = (u: number) => u * u * (3 - 2 * u)
 /** Horizontal distance that a planted boot can travel relative to the hip before toe-off. */
 const SUPPORT_TRAVEL = 0.56
+const TOE_OFF_BLEND_TRAVEL = 0.20
 const TAU = Math.PI * 2
 
 export class ReyGaitFoot {
   readonly sole = contact()
   readonly facing = new Vector3(0, 0, -1)
+  readonly takeoff = new Vector3()
+  phase = 0
+  takeoffPhase: number | undefined
   planted = false
   stance = false
   constructor(readonly side: -1 | 1) {}
+
+  release(): void {
+    this.planted = false
+    if (!this.stance) return
+    this.takeoffPhase = this.phase
+    this.takeoff.copy(this.sole.point)
+  }
 }
 
 /** The cycle follows displacement. Faster travel lengthens each step by adding flight time. */
@@ -46,6 +57,7 @@ export class ReyFootGait {
     this.sideways = 0
     this.left.planted = this.right.planted = false
     this.left.stance = this.right.stance = false
+    this.left.takeoffPhase = this.right.takeoffPhase = undefined
   }
 
   private sample(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, along: number, probe?: ReyTerrainProbe): boolean {
@@ -61,22 +73,41 @@ export class ReyFootGait {
   private stepFoot(foot: ReyGaitFoot, phase: number, duty: number, span: number, liftHeight: number,
     root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
     const stance = phase < duty
+    const wrapped = phase < foot.phase
+    foot.phase = phase
+    if (wrapped || (stance && !foot.stance)) foot.takeoffPhase = undefined
     if (stance && foot.planted) return
-    const u = stance ? 0 : (phase - duty) / (1 - duty)
-    const along = stance ? span * (0.5 - phase / duty) : span * (smooth(u) - 0.5)
+    const takeoff = foot.takeoffPhase
+    const start = takeoff ?? duty
+    const supporting = stance && takeoff === undefined
+    const u = supporting ? 0 : (phase - start) / (1 - start)
+    const rear = span * (0.5 - Math.min(1, start / duty))
+    const along = supporting ? span * (0.5 - phase / duty) : rear + (span * 0.5 - rear) * smooth(u)
     const hasSurface = this.sample(foot, root, rotation, along, probe)
     foot.sole.point.copy(this.terrain.point)
-    foot.sole.normal.copy(this.terrain.normal)
-    foot.facing.copy(this.forward)
-    foot.planted = stance && !foot.stance && hasSurface
+    if (takeoff === undefined) {
+      foot.sole.normal.copy(this.terrain.normal)
+      foot.facing.copy(this.forward)
+    }
+    foot.planted = supporting && !foot.stance && hasSurface
     foot.stance = stance
     if (!foot.planted) {
-      const lift = stance ? 0.035 : liftHeight * Math.sin(Math.PI * u)
+      const lift = supporting ? 0.035 : liftHeight * Math.sin(Math.PI * u)
       foot.sole.point.y += lift
+    }
+    if (takeoff !== undefined) {
+      // Start a shortened stance's swing from the actual world-space plant.
+      const travel = (phase - takeoff) * span / duty
+      const blend = smooth(Math.min(1, travel / TOE_OFF_BLEND_TRAVEL))
+      foot.sole.point.lerp(foot.takeoff, 1 - blend)
+      foot.sole.normal.lerp(this.terrain.normal, blend).normalize()
+      foot.facing.lerp(this.forward, blend).normalize()
     }
   }
 
   private settle(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, dt: number, snap: boolean, probe?: ReyTerrainProbe): void {
+    foot.stance = false
+    foot.takeoffPhase = undefined
     if (foot.planted) return
     const hasSurface = this.sample(foot, root, rotation, 0, probe)
     const alpha = snap ? 1 : 1 - Math.exp(-18 * dt)

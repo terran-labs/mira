@@ -52,6 +52,8 @@ export interface ReyMotionPose {
 
 const SOLE_Y = -0.109
 const SOLE_Z = -0.039
+const MIN_PELVIS_Y = -0.27
+const TOE_OFF_REACH_MARGIN = 0.055
 const DOWN = new Vector3(0, -1, 0)
 const UP = new Vector3(0, 1, 0)
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -212,7 +214,7 @@ export class ReyMotion {
   }
 
   private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot): void {
-    if (!foot.planted) return
+    if (!foot.planted && foot.takeoffPhase === undefined) return
     this.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
     this.forward.copy(foot.facing).applyQuaternion(this.inverseRoot)
     this.forward.addScaledVector(this.up, -this.forward.dot(this.up)).normalize()
@@ -223,7 +225,10 @@ export class ReyMotion {
     const length = leg.knee.position.length() + leg.ankle.position.length() - 0.003
     const reachY = Math.sqrt(Math.max(0, length * length - dx * dx - dz * dz))
     const limit = this.target.y + reachY - hip.y
-    rig.pelvis.position.y = Math.min(rig.pelvis.position.y, Math.max(-0.27, limit))
+    rig.pelvis.position.y = Math.min(rig.pelvis.position.y, Math.max(MIN_PELVIS_Y, limit))
+    // Leave room for the root's next uphill step while this frame's sole is still planted.
+    // Keep following the released foot while recovery lifts it back within normal reach.
+    if (foot.planted && foot.stance && limit < MIN_PELVIS_Y + TOE_OFF_REACH_MARGIN) foot.release()
   }
 
   private solveLeg(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, localPose: FootPose,
@@ -257,13 +262,9 @@ export class ReyMotion {
     // Cosine rule for the knee, with a bend pole pointing forward in the pelvis frame.
     const thigh = leg.knee.position.length()
     const shin = leg.ankle.position.length()
-    // A steep drop or pivot can exhaust reach early. Release the plant rather than drag it through the stride.
-    let length = this.target.length()
-    if (foot.planted && length >= thigh + shin - 0.001) {
-      foot.planted = false
-      this.target.y += 0.06 * (1 - board)
-      length = this.target.length()
-    }
+    // An abrupt ledge or pivot can still exhaust reach before a step can clear it.
+    const length = this.target.length()
+    if (foot.planted && length >= thigh + shin - 0.001) foot.release()
     if (length > 1e-5) this.target.multiplyScalar(1 / length)
     else this.target.copy(DOWN)
     const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))

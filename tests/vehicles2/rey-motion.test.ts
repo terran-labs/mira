@@ -67,6 +67,49 @@ describe('Rey’s planted gait', () => {
     }
   })
 
+  it('releases both planted soles smoothly on a sustained uphill walk', () => {
+    const { rig, motion } = rigFixture()
+    const grade = 0.8
+    const speed = 3
+    const height = (z: number) => -grade * z
+    const pose: ReyPoseInput & ReyMotionInput = {
+      ...basePose, speed, forwardSpeed: speed, verticalSpeed: grade * speed,
+      terrain(x, z, _y, out) {
+        out.point.set(x, height(z), z)
+        out.normal.set(0, 1, grade).normalize()
+        return true
+      },
+    }
+    const previous = [new T.Vector3(), new T.Vector3()]
+    const stableFrames = [0, 0]
+    const releases = [0, 0]
+    const ankles = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+    for (let frame = 0; frame < 180; frame++) {
+      const z = -frame * speed * pose.dt
+      rig.object.position.set(0, height(z) + REY_REST_HEIGHT, z)
+      motion.update({ ...pose, reset: frame === 0 }, rig)
+      for (const [i, ankle] of ankles.entries()) {
+        const point = sole(ankle)
+        const moved = point.distanceTo(previous[i])
+        const gap = point.y - height(point.z)
+        expect(gap).toBeGreaterThan(-0.015)
+        if (frame > 0 && moved < 0.003 && Math.abs(gap) < 0.01) {
+          stableFrames[i]++
+        } else {
+          if (stableFrames[i] >= 2) {
+            // A genuine plant must ease into swing, without the old 60 mm reach correction.
+            expect(moved).toBeLessThan(0.045)
+            releases[i]++
+          }
+          stableFrames[i] = 0
+        }
+        previous[i].copy(point)
+      }
+    }
+    expect(releases[0]).toBeGreaterThan(2)
+    expect(releases[1]).toBeGreaterThan(2)
+  })
+
   it('keeps a human-scale cadence with measurable world plants and flight at default travel speeds', () => {
     const cases = [
       { forward: reyWalkSpeed.def.default, lateral: 0 },
