@@ -15,6 +15,32 @@ export interface ShoreCover {
   open: boolean
 }
 
+export interface SierraFloorCover {
+  grass: number
+  scrub: number
+  sprigs: number
+}
+
+/** Shape the existing cover grids around turf runs, shingle openings and real canopy edges. */
+export function sierraFloorCover(shore: ShoreCover, shelter: number, root: number, out: SierraFloorCover): void {
+  const turf = smoothstep(0.29, 0.78, shore.turf)
+  const canopy = smoothstep(0.12, 0.65, shelter)
+  const plantedBank = shore.bank * (1 - shore.gravel)
+  if (shore.open) {
+    out.grass = 0.09 + 0.14 * turf
+    out.scrub = 0
+    out.sprigs = 0
+    return
+  }
+  const pocket = Math.max(plantedBank, canopy)
+  const shingle = 1 - 0.78 * shore.gravel
+  out.grass = (0.035 + 0.23 * turf + (0.12 + 0.24 * turf) * pocket) * shingle
+  // Start the scrub outside the roots and let the bank and canopy share the
+  // turf's broken edge. In open gravel there are only occasional strays.
+  out.scrub = (0.025 + 0.7 * turf * Math.max(plantedBank, canopy * (1 - 0.60 * root))) * shingle
+  out.sprigs = (0.015 + 0.19 * plantedBank * turf + 0.05 * canopy * (1 - turf)) * shingle
+}
+
 export function makeSierraShoreField(size: number, seed: number) {
   const patchPeriod = Math.max(1, Math.round(size / 14))
   const regionPeriod = Math.max(1, Math.round(size / 43))

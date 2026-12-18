@@ -100,8 +100,8 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
-  /** Existing Alpine floor forms that can persist under a canopy or on scree. */
-  forestFloor?: 'low' | 'stone'
+  /** Alpine floor forms with their own placement under a canopy or along a bank. */
+  forestFloor?: 'low' | 'stone' | 'sprig'
   /**
    * Several kinds of plant on one grid: `grow` picks one per cell by setting `Plant.shape`.
    * One pass over the ground plants them all, where a layer each would walk it once per kind.
@@ -1274,32 +1274,68 @@ const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
 const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
 const CYAN = 0x26e8ff
 
-/** Five arcing leaves over a skirt of six shorter blades. Keep the same 21
- * triangles as the standard grass tuft, with the finer tips nearest the eye. */
-function alpineSedge(): THREE.BufferGeometry {
-  const b = new Builder(0.2)
-  const root = C(0x233318), blade = C(0x62762c), straw = C(0xb4b365)
-  for (let i = 0; i < 11; i++) {
-    const angle = i * 2.399963
-    const x = Math.cos(angle), z = Math.sin(angle)
-    const low = i >= 5
-    const spread = (low ? 0.13 : 0.04) + 0.09 * r01(i, 27)
-    const h = (low ? 0.23 : 0.46) * (0.65 + 0.35 * r01(i, 32))
-    const lean = 0.12 + 0.15 * r01(i, 66)
-    const w = 0.022 + 0.018 * r01(i, 57)
-    const point = (radius: number, y: number, side: number) => [x * radius - z * side, y, z * radius + x * side]
-    const a = point(spread, -0.025, -w), c = point(spread, -0.025, w)
-    const tip = point(spread + lean, h, w * (r01(i, 81) - 0.5))
-    const tint = blade.clone().lerp(straw, r01(i, 56))
-    if (low) {
-      b.tri(a, c, tip, [root, root, tint], [0, 0, 0.6], 1)
-    } else {
-      const l = point(spread + lean * 0.26, h * 0.65, -w * 0.63)
-      const r = point(spread + lean * 0.26, h * 0.65, w * 0.63)
-      b.tri(a, c, r, [root, root, blade], [0, 0, 0.42], 1)
-      b.tri(a, r, l, [root, blade, blade], [0, 0.42, 0.42], 1)
-      b.tri(l, r, tip, [blade, blade, tint], [0.42, 0.42, 1], 1)
+/** Two offset fans with a low skirt. The far mesh keeps their lean and span. */
+export function sierraTurf(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.13)
+  const root = C(0x293e20), blade = C(0x677c41), straw = C(0xb3a567)
+  const fans = [[-0.14, 0.03, -0.8], [0.13, -0.045, 1.2]]
+  for (let fan = 0; fan < fans.length; fan++) {
+    const [cx, cz, heading] = fans[fan]
+    for (let k = 0; k < (far ? 2 : 5); k++) {
+      const i = fan * 5 + k
+      const a = heading + (far ? k * 2 - 0.2 : (k - 2) * 0.55)
+      const x = Math.cos(a), z = Math.sin(a)
+      const h = k < 3 ? 0.33 + 0.15 * r01(i + 7, 37) : 0.12 + 0.1 * r01(i, 29)
+      const lean = 0.13 + 0.11 * r01(i + 1, 43)
+      const w = (far ? 0.059 : 0.031) + 0.015 * r01(i, 67)
+      const point = (d: number, y: number, side: number) => [cx + x * d - z * side, y, cz + z * d + x * side]
+      const left = point(0.01, -0.04, -w), right = point(0.01, -0.04, w)
+      const tip = point(lean * 1.3, h * 0.85, 0.02 * (fan ? -1 : 1))
+      const top = blade.clone().lerp(straw, 0.18 + 0.63 * r01(i + 1, 37))
+      if (far || k >= 2) b.tri(left, right, tip, [root, root, top], [0, 0, 0.8], 1)
+      else {
+        const l = point(lean * 0.33, h * 0.62, -w * 0.72)
+        const r = point(lean * 0.33, h * 0.62, w * 0.72)
+        b.tri(left, right, r, [root, root, blade], [0, 0, 0.42], 1)
+        b.tri(left, r, l, [root, blade, blade], [0, 0.42, 0.42], 1)
+        b.tri(l, r, tip, [blade, blade, top], [0.42, 0.42, 1], 1)
+      }
     }
+  }
+  return b.build()
+}
+
+/** Layered folded leaves on a few low shoots, with a dry fringe at the soil. */
+export function sierraBankScrub(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.11)
+  const base = C(0x314829), leaf = C(0x657d49), sun = C(0x87935e), litter = C(0x82704a)
+  for (let shoot = 0; shoot < 3; shoot++) {
+    const heading = 0.4 + shoot * 2.24
+    const cx = Math.cos(heading) * 0.15, cz = Math.sin(heading) * 0.15
+    const h = 0.21 + 0.19 * r01(shoot + 1, 29)
+    const ox = Math.cos(heading), oz = Math.sin(heading)
+    b.tri([cx * 0.48 - oz * 0.015, -0.05, cz * 0.48 + ox * 0.015],
+      [cx * 0.48 + oz * 0.015, -0.05, cz * 0.48 - ox * 0.015],
+      [cx, h, cz], [litter, litter, base], [0, 0, 0.2])
+    for (let leafIndex = far ? 1 : 0; leafIndex < 4; leafIndex += far ? 2 : 1) {
+      const a = heading + 1.95 * leafIndex
+      const x = Math.cos(a), z = Math.sin(a)
+      const y = h * (0.39 + 0.18 * leafIndex)
+      const length = 0.16 + 0.11 * r01(shoot * 4 + leafIndex + 1, 31)
+      const width = (far ? 0.092 : 0.064) + 0.025 * r01(leafIndex + shoot, 47)
+      const p = (d: number, up: number, side: number) => [cx + x * d - z * side, y + up, cz + z * d + x * side]
+      const tip = p(length, 0.02 + 0.022 * leafIndex, 0)
+      const left = p(length * 0.56, 0.015, -width), right = p(length * 0.63, 0.018, width)
+      const tint = leaf.clone().lerp(sun, r01(shoot + leafIndex + 1, 39))
+      if (far) b.tri(left, right, tip, [base, leaf, tint], [0.1, 0.2, 0.3], 1)
+      else {
+        const ridge = p(0.015, 0.025, 0)
+        b.tri(ridge, left, tip, [base, leaf, tint], [0.1, 0.2, 0.3], 1)
+        b.tri(ridge, tip, right, [leaf, tint, base], [0.1, 0.3, 0.2], 1)
+      }
+    }
+    b.tri([cx, -0.03, cz], [cx + ox * 0.25 - oz * 0.045, 0.045, cz + oz * 0.25 + ox * 0.045],
+      [cx + ox * 0.18 + oz * 0.065, 0.065, cz + oz * 0.18 - ox * 0.065], [base, litter, sun], [0, 0, 0])
   }
   return b.build()
 }
@@ -1322,7 +1358,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
       // sun-dried gold patches and bare earth showing between clumps.
       n: 176, spacing: 0.8, shade: true, maxHeight: treeLine,
-      ...(shore ? { geometry: alpineSedge(), far: farTuft(7, 0.46, 0x233318, 0x9da850, { width: 0.037, curl: 0.12 }) }
+      ...(shore ? { geometry: sierraTurf(), far: sierraTurf(true), clumps: false, patch: false, region: false }
         : grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 })),
       grow(c, h, out) {
         if (c.y > treeLine) return
@@ -1342,7 +1378,9 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     },
     {
       // Seed-head grasses standing above the turf where the grass is tall.
-      n: 80, spacing: 1.6, clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85, ...seedGrasses(4, 0.62, 0x8a8a4a, 0xd8d0a0),
+      n: 80, spacing: 1.6, clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85,
+      ...seedGrasses(shore ? 3 : 4, 0.62, 0x8a8a4a, 0xd8d0a0),
+      ...(shore ? { forestFloor: 'sprig' as const, patch: false, region: false, maxRoll22: 0.30 } : {}),
       grow(c, h, out) {
         if (c.y > treeLine85) return
         const roll = unit(h, 22)
@@ -1369,7 +1407,9 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     },
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
-      n: 56, spacing: 1.6, geometry: cushion(), forestFloor: 'low', pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
+      n: 56, spacing: 1.6, forestFloor: 'low', pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
+      ...(shore ? { geometry: sierraBankScrub(), far: sierraBankScrub(true), pockets: false, patch: false, region: false, maxRoll22: 0.48 }
+        : { geometry: cushion() }),
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)

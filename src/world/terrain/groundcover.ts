@@ -59,7 +59,7 @@ import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { prepareSierraRootContacts, shadeSierraContacts } from './sierraFootprints'
-import { makeSierraShoreField } from './sierraShore'
+import { makeSierraShoreField, sierraFloorCover } from './sierraShore'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -2969,6 +2969,7 @@ export class GroundCover implements System {
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const shoreField = glacial ? makeSierraShoreField(data.size, seed) : null
     const shore = { bank: 0, gravel: 0, turf: 0, open: false }
+    const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
@@ -2996,26 +2997,32 @@ export class GroundCover implements System {
               setTint(plant, unit(hash, 6) < 0.42 ? 0xaeb3ad : 0xc5bdab, 0.14, hash)
               return 0
             }
-            if (!shading) {
-              if (!shore.open && pick < 0.15 + 0.44 * shore.turf + 0.23 * shore.bank) {
-                spec.grow(ground, hash, plant)
-                plant.scale *= 0.63 + 0.26 * shore.turf
-              }
+            if (!shading && !spec.forestFloor) {
+              if (shore.open || pick >= 0.15 + 0.44 * shore.turf + 0.23 * shore.bank) return 0
+              spec.grow(ground, hash, plant)
+              plant.scale *= 0.63 + 0.26 * shore.turf
+              return 0
+            }
+            sierraFloorCover(shore, floor.shelter, floor.root, sierraCover)
+            if (spec.forestFloor === 'low') {
+              // This is the same roll as the cheap rejection at the head of planting.
+              if (unit(hash, 22) >= sierraCover.scrub) return 0
+              plant.scale = 0.60 + 0.62 * unit(hash, 2) + 0.13 * shore.turf
+              setTint(plant, floor.dry > 0.42 ? 0xd8caa2 : 0xc5d6ad, 0.16, hash)
+              return 0
+            }
+            if (spec.forestFloor === 'sprig') {
+              if (unit(hash, 22) >= sierraCover.sprigs) return 0
+              plant.scale = 0.56 + 0.38 * unit(hash, 2)
+              setTint(plant, 0xe4d1a4, 0.18, hash)
               return 0
             }
             const shade = 90 * floor.root * floor.soil * (1 - ground.flow) + 23 * shore.gravel
-            const cover = 0.22 + 0.66 * shore.turf + 0.15 * shore.bank - 0.26 * shore.gravel
-            if (pick >= cover) return shade
-            spec.grow(ground, hash, plant)
-            // The meadow grower also thins by its own clump field. At the
-            // inlet let wet turf win that second roll, leaving shingle open.
-            const sedge = shore.bank * (1 - shore.gravel)
-            if (plant.scale <= 0 && unit(hash, 17) < Math.max(sedge, shore.turf > 0.48 ? 0.38 : 0)) {
-              plant.scale = 0.34 + 0.50 * unit(hash, 2) + 0.38 * sedge
-              setTint(plant, sedge > 0.35 ? 0xd1e4bc : 0xf7e7bb, 0.22, hash)
-            }
-            plant.scale *= 0.76 + 0.33 * shore.turf + 0.30 * sedge
-            if (shore.open) plant.scale = Math.min(plant.scale, 0.30)
+            if (pick >= sierraCover.grass) return shade
+            const heightRand = unit(hash, 2)
+            plant.scale = shore.open ? 0.24 + 0.12 * heightRand
+              : 0.61 + 0.53 * heightRand + 0.27 * shore.turf + 0.18 * shore.bank
+            setTint(plant, shore.bank > 0.4 || floor.dry < 0.32 ? 0xd4e2b7 : 0xe5d0a2, 0.18, hash)
             return shade
           }
         : forestFloor && !spec.motes
