@@ -76,26 +76,47 @@ describe('Sierra glacial erratics', () => {
     }
   })
 
-  it('seats a contact-sized lead on both dry lips when their footprints enter water', () => {
-    const data = inlet(1)
+  it.each([1, 373048])('keeps wet leads and seats dry front faces where both fit on seed %i', seed => {
+    const data = inlet(seed)
     const { resolution, cell, size, heights } = data
     for (let row = 0; row < resolution; row++) {
       const z = row * cell - size / 2
-      if (z < -48 || z > -12) continue
+      if (z < -48 || z > -8) continue
       for (let col = 0; col < resolution; col++) {
         const x = Math.abs(col * cell - size / 2)
         heights[row * resolution + col] = Math.max(-0.38, Math.min(1.45, (x - 20) * 0.305 - 0.38))
       }
     }
     const sampler = new HeightSampler(data)
-    const near = plantSierraErratics(data, sampler).filter(rock =>
+    const rocks = plantSierraErratics(data, sampler)
+    const near = rocks.filter(rock =>
       rock.solid && rock.sx >= 2.58 && Math.abs(rock.x) < 30 && rock.z >= -40 && rock.z <= -14)
     for (const side of [-1, 1]) {
       const lead = near.find(rock => Math.sign(rock.x) === side)!
       expect(lead).toBeDefined()
       expect(sampler.heightAt(lead.x, lead.z)).toBeGreaterThanOrEqual(0.18)
       expect(lead.y - lead.sy * 0.55).toBeLessThan(0)
+
+      const face = rocks.find(rock => rock.solid && rock.variant === 1 && rock.sx >= 2.65 &&
+        Math.sign(rock.x) === side && Math.abs(rock.x) < 30 && rock.z > -18 && rock.z < -5)
+      expect(face).toBeDefined()
+      expect(face!.z).toBeGreaterThan(lead.z)
+      expect(face!.footMinY).toBeGreaterThan(0)
+      expect(face!.y - 0.55 * face!.sy).toBeLessThan(face!.footMinY)
     }
+
+    // Flood the candidate face without moving the rest of the inlet.
+    for (let row = 0; row < resolution; row++) {
+      const z = row * cell - size / 2
+      if (z < -20 || z > -4) continue
+      for (let col = 0; col < resolution; col++) {
+        const x = Math.abs(col * cell - size / 2)
+        if (x >= 16 && x <= 32) heights[row * resolution + col] = -0.4
+      }
+    }
+    const flooded = plantSierraErratics(data, new HeightSampler(data))
+    expect(flooded.some(rock => rock.sx >= 2.65 && Math.abs(rock.x) <= 28 &&
+      rock.z >= -16 && rock.z <= -6)).toBe(false)
   })
 
   it('builds the instanced wet granite shader on both rendering backends', () => {
