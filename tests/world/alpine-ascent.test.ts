@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { ALPINE_LOOKOUT_RUNOUT, alpineLakeSightlines, alpineLookoutLine, type AlpineAscentRegion } from '../../src/world/terrain/alpineAscent'
+import { defaultAlpineLakeSightlines } from '../../src/world/terrain/alpineSightline'
 import {
   ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive, alpineAscentBranchRoute, alpineAscentRoute,
   alpineValleyActive, sampleAlpineAscentRoute,
@@ -15,6 +16,16 @@ import { ROAD_FLAT_HALF, MAX_GRADE } from '../../src/world/terrain/roadConstants
 
 const alpine = PLANETS.find(planet => planet.id === 'alpine')!
 const settings = { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: .7 }
+
+it('can see nearby wet water but rejects the far water face on the curved world', () => {
+  const terrain = { size: 2048, cell: 4, relief: 0, heightAt: () => -2 }
+  const origin = { x: 0, z: 0, y: 12 }
+  const lake = { x: 0, z: -50, radius: 18, surface: 1 }
+  expect(defaultAlpineLakeSightlines(terrain, origin, lake, 0).map(view => view.visible)).toEqual([5, 5, 5])
+  const ridge = { ...terrain, relief: 24, heightAt: (_x: number, z: number) => z >= -28 && z <= -20 ? 24 : -2 }
+  expect(defaultAlpineLakeSightlines(ridge, origin, lake, 0).map(view => view.visible)).toEqual([0, 0, 0])
+  expect(defaultAlpineLakeSightlines(terrain, origin, { ...lake, z: -190 }, 0).map(view => view.visible)).toEqual([0, 0, 0])
+})
 
 describe('Alpine ascent playtest', () => {
   let data: ReturnType<typeof generateTerrain>

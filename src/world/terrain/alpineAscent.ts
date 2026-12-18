@@ -1,5 +1,6 @@
 import { graniteBench } from './alpineGranite'
 import { alpineLakesideApproach } from './alpineLakeside'
+import { defaultAlpineLakeSightlines } from './alpineSightline'
 import { alpineTurnout } from './alpineTurnout'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyApproach } from './alpineValley'
 import type { TerrainData, TerrainPass } from './generate'
@@ -61,9 +62,16 @@ function lookoutPoint(crest: AlpineAscentRegion['crest'], destination: Point) {
   return { x: crest.x + dx * reach, y: crest.y - .60, z: crest.z + dz * reach, heading: Math.atan2(-dx, -dz) }
 }
 
-/** Visibility against the physical terrain at body, driver and chase-camera heights.
- * The five endpoints sit within the lake so a single glint cannot pass the reveal check. */
 export function alpineLakeSightlines(data: TerrainData, origin: RoadPoint, lake: LavaPool, heading: number) {
+  const sampler = new HeightSampler(data)
+  const relief = data.heights.reduce((top, height) => Math.max(top, height), 0)
+  return defaultAlpineLakeSightlines({ size: data.size, cell: data.cell, relief,
+    heightAt: (x, z) => sampler.heightAt(x, z) }, origin, lake, heading)
+}
+
+// Keep the authored road choice identical until a curved survey identifies a
+// safe replacement. This is a legacy layout score, not the reveal check.
+function scoreFlatLakeSightlines(data: TerrainData, origin: RoadPoint, lake: LavaPool, heading: number) {
   const sampler = new HeightSampler(data)
   const positions = [
     { camera: 'bumper' as const, x: origin.x, y: origin.y + 1.05, z: origin.z },
@@ -239,7 +247,7 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
       const path = trial.road.points
       const headingAt = (i: number) => Math.atan2(path[i - 1].x - path[i].x, path[i - 1].z - path[i].z)
       const lip = { ...trial.lookout, y: sampler.heightAt(trial.lookout.x, trial.lookout.z), heading: headingAt(path.length - 1) }
-      const visible = alpineLakeSightlines(data, lip, trial.lake, lip.heading)
+      const visible = scoreFlatLakeSightlines(data, lip, trial.lake, lip.heading)
       const driver = visible.find(view => view.camera === 'driver')!.visible
       const chase = visible.find(view => view.camera === 'chase')!.visible
       let beforeIndex = path.length - 1, setback = 0
@@ -248,7 +256,7 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
         beforeIndex--
       }
       const sheltered = path[beforeIndex]
-      const before = alpineLakeSightlines(data, { ...sheltered, y: sampler.heightAt(sheltered.x, sheltered.z) },
+      const before = scoreFlatLakeSightlines(data, { ...sheltered, y: sampler.heightAt(sheltered.x, sheltered.z) },
         trial.lake, headingAt(beforeIndex))
       const revealed = driver >= 2 && chase >= 2 && before.every(view => view.visible === 0)
       const joinGrade = sampledGrade(sampler, [...stock.slice(Math.max(0, trial.departure - 2), trial.departure), ...path.slice(0, 9)])
@@ -326,9 +334,9 @@ function planCrest(data: TerrainData, sampler: HeightSampler, approach: RoadPoin
         const crest = { ...endpoint, turnRadius: crestRadius }
         if (lake) {
           const lookout = lookoutPoint(crest, lake)
-          for (const view of alpineLakeSightlines(data, lookout, lake, lookout.heading)) score -= view.visible * 20
+          for (const view of scoreFlatLakeSightlines(data, lookout, lake, lookout.heading)) score -= view.visible * 20
           const sheltered = points[Math.max(0, points.length - 12)]
-          for (const view of alpineLakeSightlines(data, sheltered, lake, lookout.heading)) score += view.visible * 4
+          for (const view of scoreFlatLakeSightlines(data, sheltered, lake, lookout.heading)) score += view.visible * 4
         }
         if (!best || score < best.score) {
           best = { rim: leg.slice(0, index + 1), road: { kind: 'rim', surface: 'granite', closed: false,
