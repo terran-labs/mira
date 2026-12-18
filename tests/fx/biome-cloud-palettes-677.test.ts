@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import type { Game } from '../../src/core/Game'
-import { CLOUD_STRATA, NO_CLOUDS, cloudPalette, strataFor } from '../../src/fx/post/cloudLook'
+import { CLOUD_STRATA, NO_CLOUDS, cloudPalette, sierraCloudSheets, strataFor } from '../../src/fx/post/cloudLook'
 import { BIOME_LOOKS } from '../../src/fx/post/looks'
 import { createEnvironment } from '../../src/world/Environment'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
@@ -89,6 +89,14 @@ describe('Obsidian lava-aligned sky variation (#677)', () => {
 })
 
 describe('biome-accented cloud palettes across all 9 atmospheric worlds (#677)', () => {
+  it('keeps the dense deck and its shadows when night or a storm ends fair Sierra daylight', () => {
+    expect(sierraCloudSheets(1, 0.1, 0.1, 0)).toBeGreaterThan(0)
+    expect(sierraCloudSheets(0, 0.1, 0.1, 0)).toBe(0)
+    expect(sierraCloudSheets(1, 1, 0.1, 0)).toBe(0)
+    expect(sierraCloudSheets(1, 0.1, 1, 0)).toBe(0)
+    expect(sierraCloudSheets(1, 0.1, 0.1, 1)).toBe(0)
+  })
+
   it('lifts glacial cloud bases in daylight while keeping the original night palette', () => {
     const alpine = strataFor(RECIPE_IDS.indexOf('alpine'), 1)
     const day = cloudPalette(alpine)
