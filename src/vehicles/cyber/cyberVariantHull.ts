@@ -176,6 +176,9 @@ export function buildCyberVariantHull(config: number, hardware: readonly T.Group
   // The authored cabin already clears the stock wells before it is carried.
   // On the long chassis those original wheel tubs extend beyond the new cuts.
   if (six) guards.push(...stockTubGuards())
+  // Finish the near apertures, hood and vault in the same local frame as the
+  // shared hardware. Carry the finished faces and the corresponding hardware
+  // by the same affine map on Leviathan.
   const body = (surface: Solid, detail: boolean) => carry(steelShell(surface, cabin, wells, detail, guards, bells))
   const carryHardware = six ? LEVIATHAN_CARRY : undefined
   const trim = cladding(carry(hull), 0, shape)
