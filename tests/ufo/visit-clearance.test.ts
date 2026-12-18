@@ -83,6 +83,16 @@ describe('UFO swept clearance', () => {
     expect(continueVisitFlight(terrain, hover, 20, 1, { x: 0, z: 0 }, [], 0, join)).toBeNull()
   })
 
+  it('finds a ridge across both seams on wrapped terrain with only a height sampler', () => {
+    const terrain = {
+      wrapSize: size,
+      renderCellSize: cell,
+      heightAt: (x: number, z: number) => x === -size / 2 && z === size / 2 - cell ? 73 : 0,
+    }
+    const bounds = { minX: 506, maxX: 516, minZ: -516, maxZ: -506 }
+    expect(terrainCeiling(terrain, bounds, 0, 0, 195)).toBe(73)
+  })
+
   it('accounts for localized rock or ice meshes even when the native grid is flat', () => {
     const { terrain } = fixture()
     const bounds = { minX: 506, maxX: 512, minZ: 20, maxZ: 26 }
