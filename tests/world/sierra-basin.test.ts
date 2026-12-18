@@ -6,7 +6,7 @@ import { applyWorldLink } from '../../src/world/planets'
 import { isParallelRoom } from '../../src/net/parallel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { SIERRA_CROWN_HEIGHT } from '../../src/world/terrain/sierraForest'
+import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../../src/world/terrain/sierraForest'
 import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
 import { buildBedTexture } from '../../src/world/water/bed'
 import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
@@ -78,6 +78,27 @@ it('keeps a small reflected crown at a cell centre and leaves the gaps between p
     expect(g(1, 6)).toBe(0)
     canopy.setCanopy({ size, trees, settings: { ...settings, alpineRelief: 3 } })
     expect(g(7, 6)).toBe(0)
+  } finally {
+    canopy.dispose()
+    bed.texture.dispose()
+  }
+})
+
+it('reflects taller bank willows at their drawn height without widening the crown', () => {
+  const size = 64
+  const bed = buildBedTexture({ size, resolution: 17, heights: new Float32Array(17 ** 2) }, 0)
+  let bound = bed.texture
+  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 }
+  const x = -28, z = -16, scale = 1.25
+  try {
+    canopy.setBed(bed)
+    canopy.setCanopy({ size, settings, trees: new Float32Array([x, 1, z, scale, SPECIES.bush]) })
+    const packed = bound.image.data as Uint16Array
+    const height = (column: number) => THREE.DataUtils.fromHalfFloat(packed[2 * (4 * 16 + column) + 1])
+    expect(height(1)).toBeCloseTo(SIERRA_CROWN_HEIGHT.willow * sierraHeadlandWillowHeight(x, z, scale), 2)
+    expect(height(0)).toBe(0)
+    expect(height(2)).toBe(0)
   } finally {
     canopy.dispose()
     bed.texture.dispose()
