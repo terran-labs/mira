@@ -5,7 +5,7 @@ import { generateCraft, type Craft } from '../craft'
 import { headingOf, noseForward } from './forward'
 import { terrainCeiling, visitImage, visitObstacles, type VisitTerrain } from './visitClearance'
 import {
-  planVisitFlight, sampleVisitFlight, visitEase, visitFollowTarget, visitPresence,
+  continueVisitFlight, planVisitFlight, sampleVisitFlight, visitEase, visitFollowTarget, visitPresence,
   type OpalVisitPlan,
 } from './visitFlight'
 import type { OpalVisitChoice } from './opalVisitSwitch'
@@ -24,6 +24,10 @@ const INTERCEPT_SLACK = 72
 // Bound plans even if a saved pose, zorb or network correction changes position.
 const MAX_LEAD_SPEED = 360
 const MAX_YAW_RATE = 1.55
+const COAST_SPEED = 8
+const REFRAME_WINDOW_S = 2.8
+const REFRAME_DISTANCES = [112, 144] as const
+const NO_REACTION = { x: 0, z: 0, speed: 0 }
 
 export interface OpalVisitOptions {
   game: Pick<Game, 'scene' | 'camera'>
@@ -42,11 +46,11 @@ export interface OpalVisitOptions {
 type OpalVisitStage = 'waiting' | 'preparing' | 'flying' | 'done'
 export type { OpalVisitStage }
 
-export function visitHover(player: THREE.Vector3, view: THREE.Vector3, terrainHeight: (x: number, z: number) => number, radius: number) {
+export function visitHover(player: THREE.Vector3, view: THREE.Vector3, terrainHeight: (x: number, z: number) => number, radius: number, distance = VISIT_HOVER_DISTANCE) {
   const len = Math.hypot(view.x, view.z)
   const fx = len < 1e-4 ? 0 : view.x / len, fz = len < 1e-4 ? -1 : view.z / len
-  const x = player.x + fx * VISIT_HOVER_DISTANCE
-  const z = player.z + fz * VISIT_HOVER_DISTANCE
+  const x = player.x + fx * distance
+  const z = player.z + fz * distance
   const ground = terrainHeight(x, z)
   const y = Math.max(Number.isFinite(ground) ? ground : player.y, player.y) + radius + 14
   return { x, y, z, yaw: headingOf(-fx, -fz) }
@@ -68,7 +72,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   let craft: Craft | null = null
   let plan: OpalVisitPlan | null = null
   let held = false
-  let reacquired = false, fadeRemaining = 0
+  let reacquired = false, reframed = false, fadeRemaining = 0
   let radius = o.choice.shape.visitScale / 2
   let yaw: number | undefined
   let yawDirection = 1
@@ -76,6 +80,8 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   const previousPlayer = new THREE.Vector3()
   const eye = new THREE.Vector3()
   const view = new THREE.Vector3()
+  const aim = new THREE.Vector3()
+  const playerImage = new THREE.Vector3()
   const velocity = new THREE.Vector2(), frameVelocity = new THREE.Vector2()
   const drift = new THREE.Vector2()
   const displacement = new THREE.Vector2()
@@ -139,6 +145,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     try {
       drift.copy(velocity).clampLength(0, MAX_LEAD_SPEED)
       o.game.camera.getWorldDirection(view)
+      aim.copy(view).setY(0).normalize()
       const hover = visitHover(previousPlayer, view, (x, z) => o.terrain.heightAt(x, z), radius)
       const ground = o.terrain.heightAt(previousPlayer.x, previousPlayer.z)
       const flightHeight = Number.isFinite(ground) ? Math.max(0, previousPlayer.y - ground - 4) : 0
@@ -153,6 +160,56 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     } catch {
       remove()
     }
+  }
+
+  function reframe(flight: OpalVisitPlan, dt: number) {
+    o.game.camera.getWorldDirection(view).setY(0).normalize()
+    aim.lerp(view, -Math.expm1(-3 * dt))
+    const untilMeeting = flight.approach - t
+    if (reacquired || reframed || fadeRemaining > 0 || untilMeeting > REFRAME_WINDOW_S
+      || untilMeeting < 0.65 || velocity.length() > COAST_SPEED || drift.length() > COAST_SPEED
+      || aim.lengthSq() < 0.8 || aim.dot(view) < 0.88) return
+
+    const current = sampleVisitFlight(flight, t, NO_REACTION)
+    const nearby = o.terrain.wrapSize
+    playerImage.set(visitImage(previousPlayer.x, current.x, nearby), previousPlayer.y,
+      visitImage(previousPlayer.z, current.z, nearby))
+    const meeting = sampleVisitFlight(flight, flight.approach + flight.pause / 2, NO_REACTION)
+    const dx = meeting.x - playerImage.x, dz = meeting.z - playerImage.z
+    const forward = dx * view.x + dz * view.z
+    const lateral = Math.abs(dx * view.z - dz * view.x)
+    if (forward > 0 && lateral < 0.13 * forward && meeting.y - playerImage.y < 0.5 * forward) return
+
+    reframed = true
+    // Inspect two points on the live centerline. A more distant point is useful
+    // when the near footprint is backed by a cliff, even with identical heading.
+    const ground = o.terrain.heightAt(playerImage.x, playerImage.z)
+    const altitude = Number.isFinite(ground) ? Math.max(0, playerImage.y - ground - 4) : 0
+    const obstacles = visitObstacles(o.game.scene)
+    const heightAt = (x: number, z: number) => o.terrain.heightAt(x, z)
+    const targets = REFRAME_DISTANCES.map(distance => {
+      const hover = visitHover(playerImage, view, heightAt, radius, distance)
+      const top = terrainCeiling(o.terrain, {
+        minX: hover.x - 18, maxX: hover.x + 18, minZ: hover.z - 18, maxZ: hover.z + 18,
+      }, radius, hover.y - radius, 195, obstacles)
+      return { hover, grade: (top + radius + altitude - playerImage.y) / distance }
+    })
+    const chosen = targets[1].grade + 0.04 < targets[0].grade ? targets[1] : targets[0]
+    const before = sampleVisitFlight(flight, t - 0.01, NO_REACTION)
+    const after = sampleVisitFlight(flight, t + 0.01, NO_REACTION)
+    const lead = { x: velocity.x * 0.25, z: velocity.y * 0.25 }
+    const next = continueVisitFlight(o.terrain, chosen.hover, radius, o.choice.shape.seed % 2 ? -1 : 1,
+      lead, obstacles, altitude, {
+        ...current, vx: (after.x - before.x) / 0.02, vy: (after.y - before.y) / 0.02,
+        vz: (after.z - before.z) / 0.02,
+      })
+    if (!next) return
+    drift.set(lead.x, lead.z)
+    displacement.set(0, 0)
+    followX.at = followX.velocity = followZ.at = followZ.velocity = 0
+    plan = next
+    t = 0
+    return next
   }
 
   return {
@@ -194,10 +251,11 @@ export function createOpalVisit(o: OpalVisitOptions): System {
           return
         }
       }
+      const flight = reframe(plan, dt) ?? plan
       track(followX, visitFollowTarget(displacement.x), dt)
       track(followZ, visitFollowTarget(displacement.y), dt)
       track(movement, Math.min(travel?.speed ?? 0, 48), dt)
-      const sample = sampleVisitFlight(plan, t, {
+      const sample = sampleVisitFlight(flight, t, {
         x: followX.at, z: followZ.at, speed: movement.at,
       })
       // The terrain renderer bends both the mesh and the craft from flat world space.
@@ -219,7 +277,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       craft.object.rotation.set(sample.pitch, yaw, sample.roll, 'YXZ')
       craft.setPresence(presence, 1 - presence, sample.glow * presence)
       craft.update(dt)
-      if (t >= plan.total) remove()
+      if (t >= flight.total) remove()
     },
     dispose: remove,
   }

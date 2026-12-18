@@ -199,6 +199,32 @@ describe('the flyby', () => {
     expect(fake.disposed).toBe(true)
   })
 
+  it('settles into the chase view of a slow coasting caller after the view turns', () => {
+    const w = world(), fake = fakeCraft()
+    const dt = 0.1
+    let closestLitBearing = -1
+    const view = new THREE.Vector3(), bearing = new THREE.Vector3()
+    const visit = createOpalVisit({
+      game: w, terrain: { heightAt: () => 0 }, player: () => w.player, ready: () => true,
+      choice, signal: new AbortController().signal, build: () => fake.craft,
+    })
+    for (let elapsed = dt; elapsed < 40 && !fake.disposed; elapsed += dt) {
+      w.player.position.x = 22 * (1 - Math.exp(-elapsed / 7))
+      const turn = Math.min(0.8, Math.max(0, (elapsed - 6) / 6))
+      view.set(-Math.sin(turn), 0, -Math.cos(turn))
+      w.camera.position.copy(w.player.position).addScaledVector(view, -8).setY(5)
+      w.camera.lookAt(w.player.position.clone().addScaledVector(view, 100).setY(5))
+      const before = w.camera.quaternion.clone()
+      visit.update!(dt, 0)
+      expect(w.camera.quaternion.angleTo(before)).toBeLessThan(0.001)
+      if (fake.glow > 0.1 && fake.presence > 0.8) {
+        bearing.copy(fake.object.position).sub(w.camera.position).setY(0).normalize()
+        closestLitBearing = Math.max(closestLitBearing, bearing.dot(view))
+      }
+    }
+    expect(closestLitBearing).toBeGreaterThan(0.96)
+  })
+
   it('plans an approach, a pause and a departure, pausing in front of the player above the ground', () => {
     const hover = visitHover(new THREE.Vector3(10, 3, 20), new THREE.Vector3(0, 0, -1), () => 7, 21)
     expect(Math.hypot(hover.x - 10, hover.z - 20)).toBeCloseTo(VISIT_HOVER_DISTANCE, 5)

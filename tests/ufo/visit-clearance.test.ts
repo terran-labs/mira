@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { wrapCoord } from '../../shared/wrap'
 import { terrainCeiling } from '../../src/world/ufo/motion/visitClearance'
-import { planVisitFlight, sampleVisitFlight } from '../../src/world/ufo/motion/visitFlight'
+import { continueVisitFlight, planVisitFlight, sampleVisitFlight } from '../../src/world/ufo/motion/visitFlight'
 
 const size = 1024, cell = 4, resolution = size / cell + 1
 const none = { x: 0, z: 0, speed: 0 }
@@ -63,6 +63,24 @@ describe('UFO swept clearance', () => {
       const alignment = (-Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz) / Math.hypot(dx, dz)
       expect(alignment).toBeGreaterThan(0.99)
     }
+  })
+
+  it('joins a reframed approach at the visible pose and rejects an unsafe descent', () => {
+    const { terrain, peak } = fixture()
+    const hover = { x: 0, z: -120, y: 30, yaw: Math.PI }
+    const join = { x: 35, y: 67, z: -119, vx: -6, vy: -4, vz: 2, reach: 210 }
+    const plan = continueVisitFlight(terrain, hover, 20, 1, { x: 0, z: 0 }, [], 0, join)
+    expect(plan).not.toBeNull()
+    if (!plan) throw new Error('Expected the approach to clear the fixture')
+    const start = sampleVisitFlight(plan, 0, none)
+    expect(start).toMatchObject({ x: join.x, y: join.y, z: join.z, presence: 1 })
+    const dt = 0.0001
+    const a = sampleVisitFlight(plan, dt, none)
+    expect((a.x - start.x) / dt).toBeCloseTo(join.vx, 1)
+    expect((a.y - start.y) / dt).toBeCloseTo(join.vy, 1)
+    expect((a.z - start.z) / dt).toBeCloseTo(join.vz, 1)
+    peak(join.x, join.z, 90)
+    expect(continueVisitFlight(terrain, hover, 20, 1, { x: 0, z: 0 }, [], 0, join)).toBeNull()
   })
 
   it('accounts for localized rock or ice meshes even when the native grid is flat', () => {

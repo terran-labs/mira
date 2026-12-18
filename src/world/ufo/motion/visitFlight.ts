@@ -24,44 +24,67 @@ const quadratic = (a: number, b: number, c: number, t: number) => mix(mix(a, b, 
 interface Leg {
   start: FlightPoint
   control: FlightPoint
+  exitControl?: FlightPoint
+  entrySlope?: number
+  entryFloor?: number
   end: FlightPoint
   drift: FlightPoint
   duration: number
+  follow?: number
   heights: number[]
   reachFrom: number
   reachTo: number
 }
 
-const legPoint = (leg: Leg, u: number): FlightPoint => ({
-  x: quadratic(leg.start.x, leg.control.x, leg.end.x, u),
-  z: quadratic(leg.start.z, leg.control.z, leg.end.z, u),
-})
-const derivative = (leg: Leg, u: number): FlightPoint => ({
-  x: 2 * mix(leg.control.x - leg.start.x, leg.end.x - leg.control.x, u),
-  z: 2 * mix(leg.control.z - leg.start.z, leg.end.z - leg.control.z, u),
-})
+const pathTime = (leg: Leg, t: number) => leg.exitControl ? t : visitEase(t)
+
+function legPoint(leg: Leg, u: number): FlightPoint {
+  if (leg.exitControl) return {
+    x: mix(quadratic(leg.start.x, leg.control.x, leg.exitControl.x, u), quadratic(leg.control.x, leg.exitControl.x, leg.end.x, u), u),
+    z: mix(quadratic(leg.start.z, leg.control.z, leg.exitControl.z, u), quadratic(leg.control.z, leg.exitControl.z, leg.end.z, u), u),
+  }
+  return {
+    x: quadratic(leg.start.x, leg.control.x, leg.end.x, u),
+    z: quadratic(leg.start.z, leg.control.z, leg.end.z, u),
+  }
+}
+
+function derivative(leg: Leg, u: number): FlightPoint {
+  if (leg.exitControl) return {
+    x: 3 * quadratic(leg.control.x - leg.start.x, leg.exitControl.x - leg.control.x, leg.end.x - leg.exitControl.x, u),
+    z: 3 * quadratic(leg.control.z - leg.start.z, leg.exitControl.z - leg.control.z, leg.end.z - leg.exitControl.z, u),
+  }
+  return {
+    x: 2 * mix(leg.control.x - leg.start.x, leg.end.x - leg.control.x, u),
+    z: 2 * mix(leg.control.z - leg.start.z, leg.end.z - leg.control.z, u),
+  }
+}
 
 function buildLeg(leg: Leg, terrain: VisitTerrain, hoverY: number, radius: number, obstacles: readonly VisitObstacle[], altitudeOffset: number, greeting = false): void {
+  const exit = leg.exitControl ?? leg.control
   const length = Math.hypot(leg.control.x - leg.start.x, leg.control.z - leg.start.z)
-    + Math.hypot(leg.end.x - leg.control.x, leg.end.z - leg.control.z)
+    + Math.hypot(exit.x - leg.control.x, exit.z - leg.control.z)
+    + Math.hypot(leg.end.x - exit.x, leg.end.z - exit.z)
   const spans = Math.max(1, Math.ceil((length * 1.875 + Math.hypot(leg.drift.x, leg.drift.z)) / 32))
   leg.heights = Array.from({ length: spans + 1 }, () => -Infinity)
   for (let i = 0; i < spans; i++) {
     const a = i / spans, b = (i + 1) / spans
-    const ua = visitEase(a), ub = visitEase(b)
+    const ua = pathTime(leg, a), ub = pathTime(leg, b)
     const start = legPoint(leg, ua), end = legPoint(leg, ub)
-    const tangent = derivative(leg, ua)
-    // Control point of the restricted quadratic. All intermediate positions are
-    // in the convex hull of these three points, independent of frame times.
-    const cx = start.x + tangent.x * (ub - ua) / 2, cz = start.z + tangent.z * (ub - ua) / 2
-    const follow = greeting ? FOLLOW_METRES : 0
+    const tangent = derivative(leg, ua), endTangent = derivative(leg, ub)
+    // The restricted Bézier's control points bound the entire span.
+    const width = (ub - ua) / (leg.exitControl ? 3 : 2)
+    const cx = start.x + tangent.x * width, cz = start.z + tangent.z * width
+    const ex = end.x - endTangent.x * width, ez = end.z - endTangent.z * width
+    const follow = leg.follow ?? 0
     const top = terrainCeiling(terrain, {
-      minX: Math.min(start.x, cx, end.x) + Math.min(a * leg.drift.x, b * leg.drift.x) - follow,
-      maxX: Math.max(start.x, cx, end.x) + Math.max(a * leg.drift.x, b * leg.drift.x) + follow,
-      minZ: Math.min(start.z, cz, end.z) + Math.min(a * leg.drift.z, b * leg.drift.z) - follow,
-      maxZ: Math.max(start.z, cz, end.z) + Math.max(a * leg.drift.z, b * leg.drift.z) + follow,
+      minX: Math.min(start.x, cx, ex, end.x) + Math.min(a * leg.drift.x, b * leg.drift.x) - follow,
+      maxX: Math.max(start.x, cx, ex, end.x) + Math.max(a * leg.drift.x, b * leg.drift.x) + follow,
+      minZ: Math.min(start.z, cz, ez, end.z) + Math.min(a * leg.drift.z, b * leg.drift.z) - follow,
+      maxZ: Math.max(start.z, cz, ez, end.z) + Math.max(a * leg.drift.z, b * leg.drift.z) + follow,
     }, radius, hoverY - radius, Math.max(mix(leg.reachFrom, leg.reachTo, a), mix(leg.reachFrom, leg.reachTo, b)), obstacles)
     const height = top + radius + SAFE_GAP + altitudeOffset + (greeting ? BOB_METRES : 0)
+    if (i === 0) leg.entryFloor = height
     leg.heights[i] = Math.max(leg.heights[i], height)
     leg.heights[i + 1] = Math.max(leg.heights[i + 1], height)
   }
@@ -77,12 +100,21 @@ export interface OpalVisitPlan {
   readonly pause: number
   readonly depart: number
   readonly total: number
+  readonly continued?: true
+}
+
+export interface FlightJoin extends FlightPoint {
+  y: number
+  vx: number
+  vy: number
+  vz: number
+  reach: number
 }
 
 export function planVisitFlight(
   terrain: VisitTerrain, hover: OpalVisitPlan['hover'], radius: number, side: number,
   playerVelocity: FlightPoint = { x: 0, z: 0 }, obstacles: readonly VisitObstacle[] = [],
-  approach = VISIT_APPROACH_S, altitudeOffset = 0,
+  approach = VISIT_APPROACH_S, altitudeOffset = 0, join?: FlightJoin,
 ): OpalVisitPlan {
   const pause = VISIT_PAUSE_S, depart = VISIT_APPROACH_S * VISIT_DEPART_SLOWER
   const fx = Math.sin(hover.yaw), fz = Math.cos(hover.yaw)
@@ -99,9 +131,18 @@ export function planVisitFlight(
     control: offset(135 * approachScale, 74 * approachScale), end: hover,
     drift: drift(approach), duration: approach, heights: [], reachFrom: FAR_REACH, reachTo: NEAR_REACH,
   }
+  if (join) {
+    inbound.start = join
+    inbound.control = {
+      x: join.x + (join.vx - playerVelocity.x) * approach / 3,
+      z: join.z + (join.vz - playerVelocity.z) * approach / 3,
+    }
+    inbound.exitControl = inbound.end
+    inbound.reachFrom = join.reach
+  }
   const greeting: Leg = {
     start: meet, control: meet, end: meet, drift: drift(pause), duration: pause, heights: [],
-    reachFrom: NEAR_REACH, reachTo: NEAR_REACH,
+    reachFrom: NEAR_REACH, reachTo: NEAR_REACH, follow: FOLLOW_METRES,
   }
   const outbound: Leg = {
     start: leave, control: offset(-12, -135, approach + pause), end: offset(255, -220, approach + pause),
@@ -127,30 +168,49 @@ export function planVisitFlight(
   return { inbound, greeting, outbound, hover, approach, pause, depart, total: approach + pause + depart }
 }
 
+/** A single visible continuation with the same incoming position and velocity. */
+export function continueVisitFlight(
+  terrain: VisitTerrain, hover: OpalVisitPlan['hover'], radius: number, side: number,
+  velocity: FlightPoint, obstacles: readonly VisitObstacle[], altitudeOffset: number, join: FlightJoin,
+): OpalVisitPlan | null {
+  const plan = planVisitFlight(terrain, hover, radius, side, velocity, obstacles, 4.5, altitudeOffset, join)
+  const leg = plan.inbound
+  // The first Hermite handle must clear the certified first span even when the
+  // old leg was descending. Reject the join rather than moving the shown craft.
+  const slope = join.vy * leg.duration / (leg.heights.length - 1)
+  const floor = leg.entryFloor ?? Infinity
+  if (Math.min(join.y, join.y + slope / 3) < floor) return null
+  leg.heights[0] = join.y
+  leg.entrySlope = slope
+  return { ...plan, continued: true }
+}
+
 function profileSlope(heights: number[], i: number): number {
   if (i === 0 || i === heights.length - 1) return 0
   const inSlope = heights[i] - heights[i - 1], outSlope = heights[i + 1] - heights[i]
   return inSlope * outSlope > 0 ? 2 * inSlope * outSlope / (inSlope + outSlope) : 0
 }
 
-function sampleHeight(heights: number[], t: number): number {
+function sampleHeight(leg: Leg, t: number): number {
+  const heights = leg.heights
   const span = t * (heights.length - 1)
   const i = Math.min(heights.length - 2, Math.floor(span))
   const u = span - i
-  // Monotone Hermite interpolation stays between the two certified endpoints.
+  // Interior spans are monotone. The continuation certifies its first Hermite handle separately.
   const a = heights[i], b = heights[i + 1]
-  const m0 = profileSlope(heights, i), m1 = profileSlope(heights, i + 1)
+  const m0 = i === 0 && leg.entrySlope !== undefined ? leg.entrySlope : profileSlope(heights, i)
+  const m1 = profileSlope(heights, i + 1)
   return mix(a, b, u * u * (3 - 2 * u)) + u * (1 - u) * ((1 - u) * m0 - u * m1)
 }
 
 function legOrientation(leg: Leg, t: number) {
-  const facing = derivative(leg, visitEase(t))
+  const facing = derivative(leg, pathTime(leg, t))
   // Derivative of the easing times the Bézier tangent, plus the linear lead.
-  const rate = 30 * t * t * (1 - t) * (1 - t)
+  const rate = leg.exitControl ? 1 : 30 * t * t * (1 - t) * (1 - t)
   const vx = (facing.x * rate + leg.drift.x) / leg.duration
   const vz = (facing.z * rate + leg.drift.z) / leg.duration
   const speed = Math.hypot(vx, vz)
-  if (Math.hypot(leg.drift.x, leg.drift.z) < 0.1) {
+  if (!leg.exitControl && Math.hypot(leg.drift.x, leg.drift.z) < 0.1) {
     return { yaw: headingOf(facing.x, facing.z), turn: 1 }
   }
   // If closing motion cancels the lead, hold the previous heading until the path
@@ -160,18 +220,18 @@ function legOrientation(leg: Leg, t: number) {
 
 function sampleLeg(leg: Leg, time: number) {
   const t = clamp01(time)
-  const u = visitEase(t)
+  const u = pathTime(leg, t)
   const position = legPoint(leg, u)
   return {
     x: position.x + leg.drift.x * t, z: position.z + leg.drift.z * t,
-    y: sampleHeight(leg.heights, t),
+    y: sampleHeight(leg, t),
     ...legOrientation(leg, t), pitch: 0, roll: 0, glow: 0, reach: mix(leg.reachFrom, leg.reachTo, t),
   }
 }
 
 export function sampleVisitFlight(plan: OpalVisitPlan, t: number, reaction: VisitReaction) {
   if (t <= plan.approach) {
-    return { ...sampleLeg(plan.inbound, t / plan.approach), presence: visitEase(t / 4) }
+    return { ...sampleLeg(plan.inbound, t / plan.approach), presence: plan.continued ? 1 : visitEase(t / 4) }
   }
   const elapsed = t - plan.approach
   if (elapsed >= plan.pause) {
