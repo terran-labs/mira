@@ -17,6 +17,7 @@ type Beat = {
   duck: number
   leftBoot: Point
   rightBoot: Point
+  rightToeDown?: number
   leftHand: Point
   rightHand: Point
 }
@@ -31,6 +32,7 @@ const UP = new T.Vector3(0, 1, 0)
 const DOWN = new T.Vector3(0, -1, 0)
 const FORWARD = new T.Vector3(0, 0, -1)
 const BACK = new T.Vector3(0, 0, 1)
+const RIGHT = new T.Vector3(1, 0, 0)
 
 // The driver's front window has a lowered pane, a fixed roof rail and a black belt moulding.
 // Rocker pad at z = -.346 and y = -.502 (stockTrim.ts). Contacts describe soles and palm centres.
@@ -54,12 +56,13 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
     // Stay square to the side opening until the cape follows the shoulders through.
     // The fixed windshield header and B-pillar bow remain across the opened roof.
     { time: .72, hips: [-.96, .61, -.25], yaw: -Math.PI / 2, duck: 1.04,
-      leftBoot: [-.92, .48, -.38], rightBoot: [-1.06, .06, -.13], leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
+      leftBoot: [-.92, .48, -.38], rightBoot: [-1.06, .06, -.13], rightToeDown: .30, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
+    // Tip the trailing boot into the opening so its cuff follows the leg inside the cape.
     { time: .98, hips: [-.49, .46, -.25], yaw: -Math.PI / 2, duck: .87,
-      leftBoot: [-.58, .12, -.32], rightBoot: [-.91, .48, -.09], leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
+      leftBoot: [-.58, .12, -.32], rightBoot: [-.86, .506, -.09], rightToeDown: 1.0, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
     // Lower inboard before turning. Keep the knees and palms aft of the dash as they come down.
     { time: 1.19, hips: [-.17, .25, -.23], yaw: -Math.PI / 2, duck: .58,
-      leftBoot: [-.37, -.26, -.34], rightBoot: [-.54, .15, -.09], leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
+      leftBoot: [-.37, -.26, -.34], rightBoot: [-.54, .15, -.09], rightToeDown: .42, leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
     { time: 1.44, hips: [-.27, .09, .04], yaw: -.58, duck: .21,
       leftBoot: FLOOR_LEFT, rightBoot: [-.35, -.31, -.29], leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
@@ -134,6 +137,8 @@ export class OmegaTransfer {
   private readonly livePosition = new T.Vector3()
   private readonly liveFacing = new T.Quaternion()
   private readonly soleOffset = new T.Vector3()
+  private readonly bootRotation = new T.Quaternion()
+  private readonly bootPitch = new T.Quaternion()
   private exitRootHeight = 0
   private walkTime = 0
   private settleTime = 0
@@ -358,7 +363,8 @@ export class OmegaTransfer {
     this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, T.MathUtils.smoothstep(time, 0, .3)))
 
     this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
-    this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
+    const toeDown = T.MathUtils.lerp(from.rightToeDown ?? 0, to.rightToeDown ?? 0, t)
+    this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t, toeDown)
     this.target(from.leftHand, to.leftHand, t)
     this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, ELBOW_TO_PALM)
     this.target(from.rightHand, to.rightHand, t)
@@ -372,13 +378,14 @@ export class OmegaTransfer {
     this.omega.object.localToWorld(this.point)
   }
 
-  private foot(leg: Leg, from: Point, to: Point, t: number): void {
+  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0): void {
     const swing = from === to ? 0 : .11 * Math.sin(Math.PI * t)
     this.target(from, to, t, swing)
-    this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.rig.object.quaternion))
+    // Pitch about the sole target so the tuck does not move established contacts.
+    this.bootRotation.copy(this.rig.object.quaternion).multiply(this.bootPitch.setFromAxisAngle(RIGHT, -toeDown))
+    this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
     this.ik.solve(leg.hip, leg.knee, this.point, FORWARD, leg.ankle.position.length())
-    // Keep the boot's sole parallel to the contact surface while the knee bends.
     leg.knee.getWorldQuaternion(this.inverse).invert()
-    leg.ankle.quaternion.copy(this.inverse).multiply(this.rig.object.quaternion)
+    leg.ankle.quaternion.copy(this.inverse).multiply(this.bootRotation)
   }
 }
