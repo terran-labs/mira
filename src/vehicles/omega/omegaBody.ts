@@ -481,6 +481,7 @@ export class OmegaBody {
     const cabinMaterials = new Set<T.Material>([palette.cabin, palette.seat, palette.trimlight, palette.bronze, palette.screen])
     const cabinBatchName = 'omega-cabin-details'
     const body = stockDraws(baseScene, nodes.body, `body:${rearShiftZ}`, palette, () => {
+      const tub = baseScene.getObjectByName('omega-cabin-tub')
       const parts = bakeGlbNode(nodes.body, bodyMap, 'omega-body')
       if (nodes.sharedFront) parts.add(bakeGlbNode(nodes.sharedFront, bodyMap, 'omega-shared-front'))
       if (nodes.sharedRear) parts.add(bakeGlbNode(nodes.sharedRear, bodyMap, 'omega-shared-rear', rearShiftZ))
@@ -488,6 +489,9 @@ export class OmegaBody {
       // Keep each in its own packed draw so the fade can classify the meshes.
       const cabin = new T.Group(), details: T.Mesh[] = []
       parts.traverse(o => {
+        // The generated body node contains the structural shell and trim.
+        // Its cabin tint is also used on the floor and inner shell walls.
+        if (tub && o.parent === parts && o instanceof T.Mesh && o.material === palette.cabin) return
         if (o instanceof T.Mesh && !Array.isArray(o.material) && cabinMaterials.has(o.material)) details.push(o)
       })
       for (const detail of details) cabin.add(detail)
@@ -495,6 +499,7 @@ export class OmegaBody {
       // on cabin details that Ride hides, so mount it after the material split.
       const fascia = baseScene.getObjectByName('omega-dashboard-fascia')
       if (fascia) parts.add(bakeGlbNode(fascia, bodyMap, fascia.name))
+      if (tub) parts.add(bakeGlbNode(tub, bodyMap, tub.name))
       shade(parts, true)
       shade(cabin, false)
       mergeStatic(parts, true)
