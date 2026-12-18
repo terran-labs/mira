@@ -452,7 +452,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const dist = distSq.mul(invDist).toVar()
     const viewDir = toCam.mul(invDist).toVar()
 
-    const pDx = dFdx(p.xz), pDy = dFdy(p.xz)
+    const pDx = dFdx(p.xz).toVar(), pDy = dFdy(p.xz).toVar()
     const footprintSq = max(pDx.dot(pDx), pDy.dot(pDy)).max(1e-8).toVar()
     const invFootprint = inverseSqrt(footprintSq).toVar()
     const footprint = footprintSq.mul(invFootprint).toVar()
@@ -469,6 +469,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const sz = float(0).toVar()
     const crest = float(0).toVar()
     const lost = float(0).toVar()
+    const calm = churn.lessThan(-0.5).toVar()
 
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
     If(anySwell.greaterThan(0.0001), () => {
@@ -509,7 +510,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
         }
       })
-      const calmSwell = select(churn.lessThan(-0.5), float(0.08), float(1))
+      const calmSwell = select(calm, float(0.08), float(1)).toVar()
       sx.mulAssign(shoalHere.mul(calmSwell))
       sz.mulAssign(shoalHere.mul(calmSwell))
       crest.mulAssign(calmSwell)
@@ -537,7 +538,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(seaNoiseTime.mul(0.18))))
         .mul(0.25).add(0.5)
       const patch = mix(float(0.5), gust, patchiness).toVar()
-      const calmChop = select(churn.lessThan(-0.5), float(0.14), float(1))
+      const calmChop = select(calm, float(0.14), float(1)).toVar()
       const chopShare = chop.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toVar()
       const rippleShare = chop.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
       lost.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare))
@@ -566,7 +567,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     // Flowing river ripples (skipped on sea/still pixels).
     If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toVar()
-      const active = float(1).sub(settle).mul(nearR).toVar()
+      const openFlow = float(1).sub(settle).toVar()
+      const active = openFlow.mul(nearR).toVar()
       const rxR = float(0).toVar(), rzR = float(0).toVar()
       If(active.greaterThan(0.001), () => {
         const along = riverUv.y.sub(time.mul(flowSpeed)).toVar()
@@ -574,7 +576,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         rxR.assign(waterNoise3DFn(q))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
       })
-      const rippleGain = float(0.18).add(steep.mul(0.6)).mul(float(1).sub(settle)).toVar()
+      const rippleGain = float(0.18).add(steep.mul(0.6)).mul(openFlow).toVar()
       const sMag = rippleGain.mul(nearR).toVar()
       const wKeep = resolved(2.5).toVar()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
@@ -602,14 +604,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const lap = sin(seaFoamPhase.x.add(breakup.mul(8))).toVar()
       // The shore fade on metres of water along the sight line, as on desktop (surface.ts, #731).
       const shoreDepth = depth.add(lap.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
-      const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
+      const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade).toVar()
       const shoreClear = mix(rawShoreClear, mix(float(1), rawShoreClear, settle), waterModeU.y).toVar()
 
       const foam = float(0).toVar()
       If(needStill.and(depth.greaterThan(0)).and(depth.lessThan(3.5)), () => {
         const bandWidth = max(shoreWidth.mul(0.28), float(0.18))
         const bandPos = depth.add(lap.mul(0.12)).sub(bandWidth.mul(0.45)).abs()
-        const shoreBand = float(1).sub(smoothstep(0, bandWidth, bandPos))
+        const shoreBand = float(1).sub(smoothstep(0, bandWidth, bandPos)).toVar()
         const broken = smoothstep(0.32, 0.78, breakup)
         foam.assign(shoreBand.mul(shoreBand).mul(broken).mul(shoreFoam).mul(mix(float(0.8), float(1), waterModeU.x)))
         If(uIsSea.and(depth.lessThan(2.6)).and(breakup.greaterThan(0.35)), () => {
@@ -677,7 +679,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
       const NdotV = max(upNormal.dot(viewDir), float(0.002)).toVar()
-      const rawReflect = reflect(viewDir.negate(), upNormal)
+      const rawReflect = reflect(viewDir.negate(), upNormal).toVar()
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toVar()
       const mip = envMaxLodU.mul(rough).mul(float(2).sub(rough)).toVar()
       const envSpec = vec3(0).toVar()
@@ -722,9 +724,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const NdotH = max(upNormal.dot(H), float(0)).toVar()
           const foamMask = float(1).sub(foam.mul(0.85)).max(0)
           If(NdotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
-            const a = rough.clamp(0.05, 1).mul(rough.clamp(0.05, 1))
+            const glossyRoughness = rough.clamp(0.05, 1).toVar()
+            const a = glossyRoughness.mul(glossyRoughness).toVar()
             const a2 = a.mul(a).toVar()
-            const dTerm = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
+            const dTerm = NdotH.mul(NdotH).mul(a2.sub(1)).add(1).toVar()
             const D = a2.div(max(dTerm.mul(dTerm).mul(Math.PI), float(1e-7)))
             const v1 = NdotL.mul(NdotV.mul(NdotV).mul(float(1).sub(a2)).add(a2).sqrt())
             const v2 = NdotV.mul(NdotL.mul(NdotL).mul(float(1).sub(a2)).add(a2).sqrt())
@@ -741,9 +744,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const glint = lakeLook ? sunSpec.mul(lakeLook.glint) : sunSpec
         const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint)
         const foamOp = foam.mul(0.9).toVar()
-        const bedDist = sightPath(depth, grazingHere)
         const opticalGrazing = lakeLook ? lakeLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
-        const waterOp = callWaterOpacity(float(0), foamOp, bedDist, extinction, opticalGrazing)
+        const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface)
         out.assign(vec4(rgb, alpha))
       })
@@ -756,9 +758,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const underNormal = vec3(upNormal).toVar()
       If(underFade.greaterThan(0.001), () => {
         const t1 = seaNoiseTime.mul(2.15), t2 = seaNoiseTime.mul(3.05)
-        const c1 = cos(p.x.mul(4.9).add(p.z.mul(1.3)).sub(t1)).mul(0.095)
-        const c2 = cos(p.x.mul(-2.4).add(p.z.mul(7.6)).add(t2)).mul(0.08)
-        const c3 = cos(p.x.mul(6.8).sub(p.z.mul(9.4)).sub(t2.mul(1.25))).mul(0.055)
+        const c1 = cos(p.x.mul(4.9).add(p.z.mul(1.3)).sub(t1)).mul(0.095).toVar()
+        const c2 = cos(p.x.mul(-2.4).add(p.z.mul(7.6)).add(t2)).mul(0.08).toVar()
+        const c3 = cos(p.x.mul(6.8).sub(p.z.mul(9.4)).sub(t2.mul(1.25))).mul(0.055).toVar()
         const usx = sx.add(c1.mul(0.96).sub(c2.mul(0.30)).add(c3.mul(0.58)).mul(underFade)).toVar()
         const usz = sz.add(c1.mul(0.26).add(c2.mul(0.95)).sub(c3.mul(0.81)).mul(underFade)).toVar()
         underNormal.assign(vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1))))
