@@ -5,6 +5,7 @@ import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
+import { glassX } from '../../src/vehicles/omega/stockTrim'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { canTransfer } from '../../src/vehicles/rey/omegaTransfer'
@@ -59,9 +60,9 @@ describe('local Rey / Omega transfer', () => {
       frame(.49)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       const sole = omega.object.worldToLocal(rey.rig.leftLeg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
-      const palm = omega.object.worldToLocal(rey.rig.leftArm.elbow.localToWorld(new T.Vector3(0, -.25, 0)))
+      const palm = omega.object.worldToLocal(rey.rig.leftArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
       expect(sole.distanceTo(new T.Vector3(-1.06, -.502, -.346))).toBeLessThan(.025)
-      expect(palm.distanceTo(new T.Vector3(-.93, .495, -.48))).toBeLessThan(.035)
+      expect(palm.distanceTo(new T.Vector3(-.93, .52, -.48))).toBeLessThan(.035)
       frame(1.5)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
@@ -101,6 +102,232 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(authoredPosition)
       expect(rey.rig.object.quaternion.equals(authoredFacing)).toBe(true)
       expect(rey.rig.object.children).toEqual(bones)
+    } finally { dispose() }
+  })
+
+  it('clears the fixed cabin structure throughout entry and exit', async () => {
+    const { game, world, rey, omega, swapper, presentation, frame, dispose } = await setup()
+    try {
+      // Interior cores of the stock header and B-pillar bow in stockTrim.ts and the
+      // dash pad in stockHardware.ts. Test solid cores to leave bevels out of the assertion.
+      const box = (a: [number, number, number], b: [number, number, number]) =>
+        new T.Box3(new T.Vector3(...a), new T.Vector3(...b))
+      const header = box([-.70, .903, -.714], [.70, .924, -.658])
+      const bow = box([-.70, .939, .236], [.70, .952, .294])
+      const dash = box([-.64, .350, -.97], [.64, .402, -.598])
+      // Solid core of the stock belt moulding on the left front window.
+      const sill = box([-.943, .459, -.60], [-.907, .472, .14])
+      // Straighten the slanted left B-pillar with the same glass profile used to build it.
+      const pillar = box([-.008, .477, .176], [.019, .851, .263])
+      const head = rey.rig.object.getObjectByName('rey-sculpt-head')
+      const cape = rey.rig.object.getObjectByName('rey-drape')
+      if (!(head instanceof T.Mesh) || !(cape instanceof T.Mesh)) throw Error('Expected visible head and cape meshes')
+      const body = rey.rig.object.getObjectByName('rey-sculpt-body')
+      if (!(body instanceof T.SkinnedMesh)) throw Error('Expected the near skinned body')
+      // The sculpt mirrors the two ankle joints in left/right order. The boot
+      // surfaces, including the visible cuff rings, have a single ankle weight.
+      const ankles = body.skeleton.bones.filter(bone =>
+        bone.matrix.elements[13] === rey.rig.rightLeg.ankle.position.y)
+      expect(ankles).toHaveLength(2)
+      const skin = body.geometry.getAttribute('skinIndex')
+      const bodyIndex = body.geometry.getIndex()!
+      const boots = ankles.map((bone, side) => {
+        const ankleIndex = body.skeleton.bones.indexOf(bone)
+        const indices: [number, number, number][] = []
+        for (let i = 0; i < bodyIndex.count; i += 3) {
+          const a = bodyIndex.getX(i), b = bodyIndex.getX(i + 1), c = bodyIndex.getX(i + 2)
+          if (skin.getX(a) === ankleIndex && skin.getX(b) === ankleIndex && skin.getX(c) === ankleIndex) {
+            indices.push([a, b, c])
+          }
+        }
+        expect(indices.length).toBeGreaterThan(0)
+        return { name: side === 0 ? 'left' : 'right', indices, faces: indices.map(() => new T.Triangle()) }
+      })
+
+      const ray = new T.Ray()
+      const hit = new T.Vector3()
+      const pierces = (a: T.Vector3, b: T.Vector3, face: T.Triangle) => {
+        ray.origin.copy(a)
+        ray.direction.subVectors(b, a).normalize()
+        return ray.intersectTriangle(face.a, face.b, face.c, false, hit) !== null
+          && a.distanceToSquared(hit) <= a.distanceToSquared(b)
+      }
+      const edgesPierce = (a: T.Triangle, b: T.Triangle) =>
+        pierces(a.a, a.b, b) || pierces(a.b, a.c, b) || pierces(a.c, a.a, b)
+      const bootBounds = new T.Box3()
+      const capeTriangle = new T.Triangle()
+      const poseBoot = (boot: (typeof boots)[number]) => {
+        for (const [i, [a, b, c]] of boot.indices.entries()) {
+          const face = boot.faces[i]
+          body.getVertexPosition(a, face.a).applyMatrix4(body.matrixWorld)
+          body.getVertexPosition(b, face.b).applyMatrix4(body.matrixWorld)
+          body.getVertexPosition(c, face.c).applyMatrix4(body.matrixWorld)
+        }
+      }
+      const clothContacts = (boot: (typeof boots)[number],
+        onContact: (part: 'cape' | 'tail', bootFace: number[], clothFace: number[]) => void) => {
+        bootBounds.makeEmpty()
+        for (const face of boot.faces) bootBounds.expandByPoint(face.a).expandByPoint(face.b).expandByPoint(face.c)
+        const position = cape.geometry.getAttribute('position')
+        const index = cape.geometry.getIndex()!
+        // The last triangle caps the tail root. Vertices before that index belong to the cape.
+        const tailStart = index.getX(index.count - 3)
+        const found = { cape: false, tail: false }
+        for (let i = 0; i < index.count; i += 3) {
+          const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2)
+          const part = a < tailStart ? 'cape' : 'tail'
+          if (found[part]) continue
+          capeTriangle.a.fromBufferAttribute(position, a).applyMatrix4(cape.matrixWorld)
+          capeTriangle.b.fromBufferAttribute(position, b).applyMatrix4(cape.matrixWorld)
+          capeTriangle.c.fromBufferAttribute(position, c).applyMatrix4(cape.matrixWorld)
+          if (!bootBounds.intersectsTriangle(capeTriangle)) continue
+          const bootFace = boot.faces.findIndex(face =>
+            edgesPierce(face, capeTriangle) || edgesPierce(capeTriangle, face))
+          if (bootFace < 0) continue
+          found[part] = true
+          onContact(part, boot.indices[bootFace], [a, b, c])
+          if (found.cape && found.tail) break
+        }
+      }
+      const transform = new T.Matrix4()
+      const truckInverse = new T.Matrix4()
+      const triangle = new T.Triangle()
+      const palm = new T.Vector3()
+      const groups = [
+        'right boot vs cape', 'right boot vs tail', 'left boot vs sill', 'right boot vs sill',
+        'windshield header', 'B-pillar bow', 'dash', 'left B-pillar',
+        'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
+      ] as const
+      type Group = typeof groups[number]
+      type Direction = 'entry' | 'exit'
+      type Finding = { count: number; lastStep: number; minClip?: number; maxClip?: number; witness: string }
+      const findings = { entry: new Map<Group, Finding>(), exit: new Map<Group, Finding>() }
+      const checked = { entry: 0, exit: 0 }
+      const cabinCores = [
+        ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
+      ] as const
+      const record = (direction: Direction, group: Group, step: number, clip: number | undefined, detail: () => string) => {
+        const finding = findings[direction].get(group)
+        if (finding) {
+          if (finding.lastStep !== step) finding.count++
+          finding.lastStep = step
+          if (clip !== undefined) {
+            finding.minClip = Math.min(finding.minClip ?? clip, clip)
+            finding.maxClip = Math.max(finding.maxClip ?? clip, clip)
+          }
+          return
+        }
+        const sample = clip === undefined ? 'post-sweep' : `step ${step} (clip ${clip.toFixed(3)}s)`
+        findings[direction].set(group, { count: 1, lastStep: step, minClip: clip, maxClip: clip, witness: `${sample}: ${detail()}` })
+      }
+      const coordinates = (point: T.Vector3) => point.toArray().map(value => Number(value.toFixed(4)))
+      const sweep = (direction: Direction) => {
+        for (let i = 0; i < 90; i++) {
+          frame(FIXED_DT)
+          const elapsed = (i + 1) * FIXED_DT
+          const climbTime = direction === 'entry' ? elapsed : 1.85 - elapsed
+          const fail = (group: Group, detail: () => string) => record(direction, group, i + 1, climbTime, detail)
+          if (rey.rig.object.parent !== game.scene) {
+            fail('transfer ended early', () => 'rider detached before the sweep finished')
+            break
+          }
+          checked[direction]++
+          omega.object.updateWorldMatrix(true, false)
+          truckInverse.copy(omega.object.matrixWorld).invert()
+
+          rey.rig.object.updateMatrixWorld(true)
+          for (const boot of boots) {
+            poseBoot(boot)
+            if (boot.name === 'right') {
+              clothContacts(boot, (part, bootFace, clothFace) => {
+                fail(part === 'cape' ? 'right boot vs cape' : 'right boot vs tail', () => {
+                  const anklePoint = rey.rig.rightLeg.ankle.worldToLocal(hit.clone())
+                  const truckPoint = hit.clone().applyMatrix4(truckInverse)
+                  return `boot face ${bootFace}, ${part} face ${clothFace}, ankle-local ${coordinates(anklePoint)}, truck-local ${coordinates(truckPoint)}`
+                })
+              })
+            }
+            for (const [j, face] of boot.faces.entries()) {
+              triangle.a.copy(face.a).applyMatrix4(truckInverse)
+              triangle.b.copy(face.b).applyMatrix4(truckInverse)
+              triangle.c.copy(face.c).applyMatrix4(truckInverse)
+              if (sill.intersectsTriangle(triangle)) {
+                fail(boot.name === 'left' ? 'left boot vs sill' : 'right boot vs sill', () =>
+                  `boot face ${boot.indices[j]}, truck-local triangle center ${coordinates(triangle.getMidpoint(new T.Vector3()))}`)
+                break
+              }
+            }
+          }
+          const foundAtStep = (group: Group) => findings[direction].get(group)?.lastStep === i + 1
+          let remainingCores = cabinCores.length + 1
+          for (const mesh of [head, cape]) {
+            mesh.updateWorldMatrix(true, false)
+            transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
+            const vertices = mesh.geometry.getAttribute('position')
+            const index = mesh.geometry.getIndex()!
+            const recordCore = (group: Group, a: number, b: number, c: number, straightened: boolean) => {
+              remainingCores--
+              fail(group, () => {
+                const center = triangle.getMidpoint(new T.Vector3())
+                if (straightened) center.x -= (glassX(triangle.a.y) + glassX(triangle.b.y) + glassX(triangle.c.y)) / 3
+                return `${mesh.name} face ${a},${b},${c}, truck-local triangle center ${coordinates(center)}`
+              })
+            }
+            for (let j = 0; j < index.count && remainingCores > 0; j += 3) {
+              const a = index.getX(j), b = index.getX(j + 1), c = index.getX(j + 2)
+              triangle.a.fromBufferAttribute(vertices, a).applyMatrix4(transform)
+              triangle.b.fromBufferAttribute(vertices, b).applyMatrix4(transform)
+              triangle.c.fromBufferAttribute(vertices, c).applyMatrix4(transform)
+              for (const [core, bounds] of cabinCores) {
+                if (!foundAtStep(core) && bounds.intersectsTriangle(triangle)) recordCore(core, a, b, c, false)
+              }
+              if (!foundAtStep('left B-pillar')) {
+                triangle.a.x += glassX(triangle.a.y)
+                triangle.b.x += glassX(triangle.b.y)
+                triangle.c.x += glassX(triangle.c.y)
+                if (pillar.intersectsTriangle(triangle)) recordCore('left B-pillar', a, b, c, true)
+              }
+            }
+          }
+          for (const [side, { elbow }] of [rey.rig.leftArm, rey.rig.rightArm].entries()) {
+            elbow.localToWorld(palm.set(0, -.263, -.003)).applyMatrix4(truckInverse)
+            if (!(dash.distanceToPoint(palm) > .025)) fail(side === 0 ? 'left palm near dash' : 'right palm near dash', () =>
+              `truck-local palm ${coordinates(palm)}`)
+          }
+        }
+      }
+
+      swapper.swap('omega', 0, capturePlayerSwap(rey, world, true), presentation)
+      omega.wheelsGrounded = 4
+      for (let i = 0; i < 4; i++) frame(.05)
+      sweep('entry')
+      frame(.1)
+      if (!omega.craft.driver.object.visible) record('entry', 'seated driver handoff', 0, undefined, () => 'seated driver remained hidden')
+
+      swapper.swap('rey', 0, capturePlayerSwap(omega, world), presentation)
+      sweep('exit')
+      const affectedGroups = findings.entry.size + findings.exit.size
+      if (affectedGroups > 0) {
+        const stats = (finding: Finding | undefined) => {
+          if (!finding) return '0'
+          const { count, minClip, maxClip } = finding
+          if (minClip === undefined || maxClip === undefined) return `${count} (post-sweep)`
+          return `${count} (${minClip.toFixed(3)} to ${maxClip.toFixed(3)}s)`
+        }
+        const lines = [
+          'Affected poses and clip ranges per guard. Each contact class is counted independently.',
+          `Contact | Entry (${checked.entry}/90 poses) | Exit (${checked.exit}/90 poses)`,
+          ...groups.map(group => `${group} | ${stats(findings.entry.get(group))} | ${group === 'seated driver handoff' ? 'n/a' : stats(findings.exit.get(group))}`),
+          'First witness per affected group',
+        ]
+        for (const direction of ['entry', 'exit'] as const) {
+          for (const group of groups) {
+            const finding = findings[direction].get(group)
+            if (finding) lines.push(`${direction}, ${group}, ${finding.witness}`)
+          }
+        }
+        throw new Error(lines.join('\n'))
+      }
     } finally { dispose() }
   })
 

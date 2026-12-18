@@ -5,39 +5,43 @@ const LINEN = '#eee0c8'
 const SKIN = '#f2982c'
 const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
 const DETAIL = [
-  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10, folds: 1 },
-  { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6, folds: 0.55 },
+  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10 },
+  { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6 },
 ] as const
 
 const { clamp, lerp, smoothstep } = T.MathUtils
 const dropProgress = (row: number, drop: number) => row === drop ? 1 : .974 * row / (drop - 1)
-const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop, folds }) => {
+const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
   const columns = width + 1
   const depth = new Float32Array(columns * (shoulder + drop + 1))
   const shade = new Float32Array(depth.length)
-  const drapeNormal = new Float32Array(shoulder + drop + 1)
+  const hemRise = new Float32Array(depth.length)
+  const waveSin = new Float32Array(depth.length)
+  const waveCos = new Float32Array(depth.length)
   for (let row = 0; row <= shoulder + drop; row++) {
     const down = dropProgress(Math.max(0, row - shoulder), drop)
-    const colorDown = Math.max(0, (row - shoulder) / drop)
-    const gather = Math.max(0, 1 - row / (shoulder + 1))
-    // Keep the existing collar and both rows of the hem binding.
-    const relief = row <= shoulder ? smoothstep(row / shoulder, 0, .8) : 1 - smoothstep(down, .76, .974)
-    drapeNormal[row] = smoothstep(down, 0, .25) * relief
-    const opening = 1 / (1 + .46 * down)
+    const yoke = Math.min(1, row / shoulder)
+    // Shade the pinched folds as they cross the yoke, then let them open into the drop.
+    const gather = smoothstep(yoke, 0, .72) * (1 - smoothstep(down, 0, .34))
+    const opening = 1 / (1 + .56 * down)
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
-      const old = Math.sin(u * (7.1 - 1.65 * down) + 1.3 * down + .55)
-      const ridge = Math.sin(u * (7.5 + 1.7 * u) * opening + .4 + .96 * down)
-      const fold = ridge * (.82 + .18 * ridge)
       const i = row * columns + col
-      depth[i] = folds * lerp(old * (.027 + .017 * down), fold * (.039 - .01 * down), relief)
-      // Shade the same valleys that shape the cloth, without per-frame color writes.
-      const oldColor = relief > 0 ? old : Math.sin(u * (7.1 - 1.65 * colorDown) + 1.3 * colorDown + .55)
-      const valley = .5 - .5 * lerp(oldColor, fold, relief)
-      shade[i] = 1 - .12 * gather - folds * (.14 + .09 * gather - .035 * colorDown + .045 * relief) * valley * valley
+      // Uneven channels open farther apart as the cloth falls. Both LODs sample this profile.
+      const ridge = Math.sin(u * (9.2 + 2.1 * u) * opening + .48 + 1.18 * down)
+      const fold = ridge * (.68 + .32 * Math.abs(ridge))
+      depth[i] = fold * (.034 + .031 * smoothstep(down, 0, .7))
+      const valley = .5 - .5 * fold
+      const trough = valley * valley
+      shade[i] = 1 - .10 * (1 - yoke) - trough * (.10 + .24 * gather * (.55 + .45 * valley))
+      // Shorten the outer corners and lift the binding where the folds draw it up.
+      hemRise[i] = down * down * down * (.014 + .052 * u * u + .038 * valley * valley + .012 * u)
+      const wavePhase = -5.6 * down + u * (3.1 + u * u)
+      waveSin[i] = Math.sin(wavePhase)
+      waveCos[i] = Math.cos(wavePhase)
     }
   }
-  return { depth, shade, drapeNormal }
+  return { depth, shade, hemRise, waveSin, waveCos }
 })
 const bounded = (value: number, lo: number, hi: number) => clamp(Number.isFinite(value) ? value : 0, lo, hi)
 const cubic = (a: number, b: number, c: number, d: number, t: number) => {
@@ -58,6 +62,7 @@ export class ReyDrape {
   private readonly tailStart: number
   private readonly material: T.MeshStandardMaterial
   private readonly pelvisMatrix = new T.Matrix4()
+  private readonly tailMatrix = new T.Matrix4()
   private readonly torsoMatrix = new T.Matrix4()
   private readonly gravity = new T.Vector3()
   private readonly orientation = new T.Quaternion()
@@ -153,7 +158,17 @@ export class ReyDrape {
     this.material.dispose()
   }
 
-  update(p: ReyPoseInput): void {
+  /** Carry the current flutter and spring state to another sampling density. */
+  copyMotionFrom(source: ReyDrape): void {
+    this.phase = source.phase
+    this.lift = source.lift
+    this.drift = source.drift
+    this.clearance = source.clearance
+    this.tow = source.tow
+    this.tailTurn = source.tailTurn
+  }
+
+  update(p: ReyPoseInput, gather = 0, tailDeflection = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -183,16 +198,16 @@ export class ReyDrape {
     this.torsoMatrix.multiplyMatrices(this.pelvisMatrix, this.rig.torso.matrix)
     this.rig.torso.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
-    this.writeCape(speed)
-    this.writeTail(speed, board, glide)
+    this.writeCape(speed, gather)
+    this.writeTail(speed, board, glide, tailDeflection)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }
 
-  private writeCape(speed: number): void {
-    const { width, shoulder, drop, folds } = this.detail
+  private writeCape(speed: number, gather: number): void {
+    const { width, shoulder, drop } = this.detail
     const columns = width + 1
-    const { depth: foldDepth, drapeNormal } = this.capeFolds
+    const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
     // Keep a rearward minimum against the moving limbs, including reverse motion.
     const reach = 0.18 * this.tow + this.clearance
     const pitch = clamp(0.27 + this.lift + 0.38 * this.gravity.z + reach, 0.23 + reach, 1.24)
@@ -200,10 +215,12 @@ export class ReyDrape {
     const trail = Math.sin(pitch)
     const drift = clamp(this.drift + this.gravity.x * 0.16, -0.25, 0.25)
     const airflow = Math.min(1, speed / 22)
-    const flutter = folds * (0.008 + airflow * 0.049)
+    const flutter = 0.008 + airflow * 0.049
+    const phaseSin = Math.sin(this.phase), phaseCos = Math.cos(this.phase)
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
       const edge = u * u
+      const edgeTuck = u * edge * (.049 + .012 * u)
       const angle = u * COLLAR.halfArc
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
@@ -230,34 +247,47 @@ export class ReyDrape {
         const index = (shoulder + row) * columns + col
         const t = dropProgress(row, drop)
         const slack = 1 - t
-        const length = (0.91 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u) * t
+        let length = (0.91 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u) * t
+        // Gather the free drop below the pinned yoke. Ease the compression in
+        // without reversing the order of the rows along the hanging length.
+        if (gather > 0) length *= 1 - .72 * gather * t / (t + .11)
         const fullness = 4 * t * slack
         const widthChange = (0.016 + airflow * 0.030) * fullness + (0.034 + airflow * 0.03) * t
         const fold = foldDepth[index]
-        const followDrape = drapeNormal[shoulder + row]
-        const wave = flutter * t * (1 - 0.30 * t) * (1 - 0.30 * edge)
-          * Math.sin(this.phase - 5.6 * t + u * 3.1 + u * edge)
+        const waveWeight = flutter * t * (1 - 0.30 * t) * (1 - 0.30 * edge)
+        const wave = waveWeight * (phaseSin * waveCos[index] + phaseCos * waveSin[index])
         const belly = (0.049 + 0.047 * airflow) * (1 - 0.40 * edge) * fullness
+        // The hem curls upward and trails behind the boots; the center gets more tail clearance.
+        const hemCurl = hemRise[index] + .28 * (waveWeight + wave) * t * t
+        const rearClearance = t * t * (.065 - .023 * edge)
         this.write(index, this.torsoMatrix,
-          shoulderX + (drift + 0.028) * t * t + u * widthChange,
-          shoulderY - length * fall + fold * lerp(.55 * slack, trail, followDrape) + (belly + wave) * trail - 0.060 * t * t * trail,
-          shoulderZ + length * trail + fold * lerp(1, fall, followDrape) + (belly + wave) * fall)
+          shoulderX + (drift + .028 - edgeTuck + .36 * wave * edge) * t * t + u * widthChange,
+          shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl,
+          shoulderZ + length * trail + fold * (slack + fall * t) + (belly + wave) * fall + rearClearance)
       }
     }
   }
 
-  private writeTail(speed: number, board: number, glide: number): void {
+  private writeTail(speed: number, board: number, glide: number, deflection: number): void {
     const { rings, sides } = this.detail
     const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
     const tipY = -0.565 + 0.14 * glide
     const tipZ = 0.455 + 0.09 * board + 0.10 * glide
+    const rootY = -0.043
+    let frame = this.pelvisMatrix
+    if (deflection !== 0) {
+      // Rotate the entire sweep about its first ring. This keeps the root pinned
+      // and preserves the length, radius and perpendicular frame of every ring.
+      frame = this.tailMatrix.makeRotationZ(deflection)
+      frame.setPosition(rootY * frame.elements[1], rootY * (1 - frame.elements[0]), 0).premultiply(this.pelvisMatrix)
+    }
     // Per-ring perpendicular frame keeps a round cross-section through turns.
     for (let ring = 0; ring < rings; ring++) {
       const t = ring / rings
       const s = 1 - t
       const x = cubic(0, 0, midX, tipX, t)
-      const y = cubic(-0.043, -0.27, tipY - 0.047, tipY, t)
+      const y = cubic(rootY, -0.27, tipY - 0.047, tipY, t)
       const z = cubic(0.115, 0.174, tipZ - 0.17, tipZ, t)
       this.tangent.set(
         2 * s * t * midX + t * t * (tipX - midX),
@@ -271,13 +301,13 @@ export class ReyDrape {
         const a = side * Math.PI * 2 / sides
         const across = radius * Math.cos(a)
         const above = 0.89 * radius * Math.sin(a)
-        this.write(this.tailStart + ring * sides + side, this.pelvisMatrix,
+        this.write(this.tailStart + ring * sides + side, frame,
           x + this.cross.x * across + this.up.x * above,
           y + this.cross.y * across + this.up.y * above,
           z + this.cross.z * across + this.up.z * above)
       }
     }
-    this.write(this.position.count - 1, this.pelvisMatrix, tipX, tipY, tipZ)
+    this.write(this.position.count - 1, frame, tipX, tipY, tipZ)
   }
 
   private write(index: number, matrix: T.Matrix4, x: number, y: number, z: number): void {

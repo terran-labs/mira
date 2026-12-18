@@ -52,6 +52,9 @@ export interface ReyMotionPose {
 
 const SOLE_Y = -0.109
 const SOLE_Z = -0.039
+const MIN_PELVIS_Y = -0.27
+const TOE_OFF_REACH_MARGIN = 0.055
+const TOE_OFF_LOOKAHEAD = 0.10
 const DOWN = new Vector3(0, -1, 0)
 const UP = new Vector3(0, 1, 0)
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -75,6 +78,7 @@ export class ReyMotion {
   private readonly rootScale = new Vector3()
   private readonly rootRotation = new Quaternion()
   private readonly inverseRoot = new Quaternion()
+  private readonly uphillAdvance = new Vector3()
   private readonly sole = new Vector3()
   private readonly deck = new Vector3()
   private readonly up = new Vector3()
@@ -140,10 +144,14 @@ export class ReyMotion {
       stanceYaw, -carve * 0.23 + twist * 0.036)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
-      // Descending a slope can put the lower boot beyond the leg's reach.
-      // Let the pelvis follow the lower contact before solving either knee.
-      this.lowerToContact(rig, rig.leftLeg, this.gait.left)
-      this.lowerToContact(rig, rig.rightLeg, this.gait.right)
+      // Forecast a short segment of the measured climb while the planted foot eases into swing.
+      const step = this.gait.rootStep
+      const travel = Math.hypot(step.x, step.z)
+      const advance = step.y > 0 && travel > 0.001 ? Math.min(2, TOE_OFF_LOOKAHEAD / travel) : 0
+      this.uphillAdvance.copy(step).multiplyScalar(advance).applyQuaternion(this.inverseRoot)
+      const shortStep = 2 * travel < TOE_OFF_LOOKAHEAD
+      this.lowerToContact(rig, rig.leftLeg, this.gait.left, shortStep && this.gait.right.blendingFromIdle)
+      this.lowerToContact(rig, rig.rightLeg, this.gait.right, shortStep && this.gait.left.blendingFromIdle)
     }
 
     this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot)
@@ -211,8 +219,8 @@ export class ReyMotion {
     arm.elbow.rotation.set(0.16, 0, 0)
   }
 
-  private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot): void {
-    if (!foot.planted) return
+  private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, openingSupport: boolean): void {
+    if (!foot.planted && foot.takeoffPhase === undefined) return
     this.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
     this.forward.copy(foot.facing).applyQuaternion(this.inverseRoot)
     this.forward.addScaledVector(this.up, -this.forward.dot(this.up)).normalize()
@@ -221,9 +229,26 @@ export class ReyMotion {
     const hip = this.jointDirection.copy(leg.hip.position).applyQuaternion(rig.pelvis.quaternion)
     const dx = this.target.x - hip.x, dz = this.target.z - hip.z
     const length = leg.knee.position.length() + leg.ankle.position.length() - 0.003
-    const reachY = Math.sqrt(Math.max(0, length * length - dx * dx - dz * dz))
+    const lengthSq = length * length
+    const reachY = Math.sqrt(Math.max(0, lengthSq - dx * dx - dz * dz))
     const limit = this.target.y + reachY - hip.y
-    rig.pelvis.position.y = Math.min(rig.pelvis.position.y, Math.max(-0.27, limit))
+    rig.pelvis.position.y = Math.min(rig.pelvis.position.y, Math.max(MIN_PELVIS_Y, limit))
+    // During the uphill handoff the incoming sole has a nearer touchdown. Keep the outgoing
+    // plant while it fits. solveLeg still releases it if the actual ankle reaches full extension.
+    if (!foot.planted || !foot.stance || this.gait.handingOffUphill) return
+    // Keep the ankle reachable during the first steps of the blend, when it is still near the plant.
+    const releaseY = MIN_PELVIS_Y + TOE_OFF_REACH_MARGIN
+    if (limit < releaseY) {
+      foot.release()
+      return
+    }
+    if (this.uphillAdvance.lengthSq() === 0) return
+    const nextX = dx - this.uphillAdvance.x, nextZ = dz - this.uphillAdvance.z
+    // At a gentle start, keep the idle support while the other sole is still easing away.
+    // The current reach reserve still applies, and the forecast still checks the pelvis floor.
+    const nextPelvisY = openingSupport ? MIN_PELVIS_Y : releaseY
+    const nextY = Math.min(0, this.target.y - hip.y - nextPelvisY - this.uphillAdvance.y)
+    if (nextX * nextX + nextY * nextY + nextZ * nextZ > lengthSq) foot.release()
   }
 
   private solveLeg(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, localPose: FootPose,
@@ -257,13 +282,9 @@ export class ReyMotion {
     // Cosine rule for the knee, with a bend pole pointing forward in the pelvis frame.
     const thigh = leg.knee.position.length()
     const shin = leg.ankle.position.length()
-    // A steep drop or pivot can exhaust reach early. Release the plant rather than drag it through the stride.
-    let length = this.target.length()
-    if (foot.planted && length >= thigh + shin - 0.001) {
-      foot.planted = false
-      this.target.y += 0.06 * (1 - board)
-      length = this.target.length()
-    }
+    // An abrupt ledge or pivot can still exhaust reach before a step can clear it.
+    const length = this.target.length()
+    if (foot.planted && length >= thigh + shin - 0.001) foot.release()
     if (length > 1e-5) this.target.multiplyScalar(1 / length)
     else this.target.copy(DOWN)
     const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))

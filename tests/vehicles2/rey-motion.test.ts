@@ -27,7 +27,187 @@ function rigFixture() {
   return { rig, motion: new ReyMotion() }
 }
 
+function uphillFixture(grade = 0.8) {
+  const h = harness()
+  const rey = new Rey(h.game, h.terrain, new T.Vector3())
+  onTestFinished(() => { rey.dispose(); h.world.free() })
+  const rig = rey.rig
+  const motion = new ReyMotion()
+  const normal = new T.Vector3(0, 1, grade).normalize()
+  const height = (z: number) => -grade * z
+  const capsule = rey.body.collider(0)
+  // The lower sphere of an upright capsule touches along the plane normal.
+  const restingY = capsule.halfHeight() + capsule.radius() / normal.y
+  const walk = reyWalkSpeed.def.default * 0.4
+  const ankles = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+  const gait = motion['gait']
+  const contacts = [gait.left, gait.right]
+  const terrain: ReyMotionInput['terrain'] = (x, z, _y, out) => {
+    out.point.set(x, height(z), z)
+    out.normal.copy(normal)
+    return true
+  }
+  function step(speed: number, override: Partial<ReyPoseInput> = {}, lift = 0, distance = speed * basePose.dt) {
+    const z = rey.object.position.z - distance
+    rey.object.position.set(0, height(z) + restingY + lift, z)
+    motion.update({ ...basePose, terrain, speed: Math.abs(speed), forwardSpeed: speed, verticalSpeed: grade * speed, ...override }, rig)
+  }
+  return { rey, rig, walk, ankles, contacts, height, step }
+}
+
 describe('Rey’s planted gait', () => {
+  it('seats idle fallback soles on the ramp when terrain detail returns', () => {
+    const { rig, motion } = rigFixture()
+    const ankles = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+    const grade = 0.5
+    const normal = new T.Vector3(-grade, 1, 0).normalize()
+    const height = (x: number) => grade * x
+    rig.object.position.y = REY_REST_HEIGHT + 0.04
+    motion.update(basePose, rig)
+    const fallback = ankles.map(sole)
+    for (const point of fallback) expect(Math.abs(point.y - height(point.x))).toBeGreaterThan(0.02)
+
+    let queries = 0
+    const terrain: NonNullable<ReyMotionInput['terrain']> = (x, z, _y, out) => {
+      queries++
+      out.point.set(x, height(x), z)
+      out.normal.copy(normal)
+      return true
+    }
+    motion.update({ ...basePose, terrain }, rig)
+    for (const [i, ankle] of ankles.entries()) {
+      const point = sole(ankle)
+      expect(point.x).toBeCloseTo(fallback[i].x, 5)
+      expect(point.z).toBeCloseTo(fallback[i].z, 5)
+      expect(point.y).toBeCloseTo(height(point.x), 5)
+      const up = new T.Vector3(0, 1, 0).applyQuaternion(ankle.getWorldQuaternion(new T.Quaternion()))
+      expect(up.distanceTo(normal)).toBeLessThan(0.001)
+    }
+    expect(queries).toBe(2)
+    motion.update({ ...basePose, terrain }, rig)
+    expect(queries).toBe(2)
+  })
+
+  it.each([1, -1])('keeps the first uphill step continuous from idle with facing %i', facing => {
+    const { rey, walk, ankles, contacts, height, step } = uphillFixture()
+    if (facing < 0) rey.object.rotation.y = Math.PI
+    step(0, { reset: true })
+    const idle = ankles.map(sole)
+    let previous = idle
+    const held = [true, true]
+    let lifted = false
+    for (let frame = 1; frame <= 24; frame++) {
+      const speed = walk * Math.min(1, frame / 10)
+      step(speed, { forwardSpeed: facing * speed })
+      const feet = ankles.map(sole)
+      for (const [i, foot] of feet.entries()) {
+        const gap = foot.y - height(foot.z)
+        expect(gap).toBeGreaterThan(-0.015)
+        if (frame <= 4) {
+          expect(foot.distanceTo(previous[i])).toBeLessThan(0.045)
+          held[i] = held[i] && contacts[i].planted && foot.distanceTo(idle[i]) < 0.003
+        }
+        lifted ||= gap > 0.02 && foot.z < idle[i].z - 0.02
+      }
+      previous = feet
+    }
+    expect(held.some(Boolean)).toBe(true)
+    expect(lifted).toBe(true)
+  })
+
+  it('seeds fresh soles when a moving reset follows an idle plant', () => {
+    const { rey, walk, ankles, height, step } = uphillFixture()
+    step(0, { reset: true })
+    const idle = ankles.map(sole)
+    rey.object.position.z -= 0.6
+    step(walk, { reset: true })
+    for (const [i, foot] of ankles.map(sole).entries()) {
+      expect(foot.z).toBeLessThan(idle[i].z - 0.2)
+      expect(foot.y - height(foot.z)).toBeGreaterThan(-0.015)
+    }
+  })
+
+  it('hands off grounded uphill support without a swing surge as travel varies', () => {
+    const { rey, walk, ankles, contacts, height, step } = uphillFixture(0.6)
+    step(0, { reset: true })
+    let previous = ankles.map(sole)
+    let planted = contacts.map(foot => foot.planted)
+    const touchdowns = [0, 0]
+    const travelPattern = [0.35, 0.56, 0.88, 0.61, 0.43, 0.74]
+    for (let frame = 0; frame < 100; frame++) {
+      const previousZ = rey.object.position.z
+      step(walk * travelPattern[frame % travelPattern.length])
+      const travel = previousZ - rey.object.position.z
+      const feet = ankles.map(sole)
+      const nextPlanted = contacts.map(foot => foot.planted)
+      expect(feet.some((foot, i) => nextPlanted[i] && Math.abs(foot.y - height(foot.z)) < 0.01)).toBe(true)
+      for (const [i, foot] of feet.entries()) {
+        expect(foot.y - height(foot.z)).toBeGreaterThan(-0.015)
+        const moved = foot.distanceTo(previous[i])
+        if (planted[i] && nextPlanted[i]) expect(moved).toBeLessThan(0.003)
+        const horizontal = Math.hypot(foot.x - previous[i].x, foot.z - previous[i].z)
+        expect(horizontal).toBeLessThan(2.95 * travel + 0.004)
+        if (!planted[i] && nextPlanted[i]) touchdowns[i]++
+      }
+      previous = feet
+      planted = nextPlanted
+    }
+    expect(touchdowns[0]).toBeGreaterThan(2)
+    expect(touchdowns[1]).toBeGreaterThan(2)
+  })
+
+  it('carries uneven uphill travel across touchdowns and recovers continuously from a missed plant', () => {
+    const { walk, ankles, contacts, height, step } = uphillFixture(0.547)
+    const speed = walk * 0.53
+    // Horizontal travel from the gentle uphill capture, rounded to millimetres.
+    const travel = [0.013, 0.073, 0.014, 0.057, 0.111, 0.024, 0.124, 0.076, 0.025, 0.104,
+      0.140, 0.163, 0.136, 0.136, 0.153, 0.027, 0.027, 0.082, 0.137, 0.055, 0.109,
+      0.136, 0.027, 0.153, 0.164, 0.027, 0.027, 0.142, 0.054, 0.027, 0.147, 0.164, 0.164, 0.164, 0.055]
+    step(0, { reset: true })
+    let previous = ankles.map(sole)
+    let held = contacts.map(foot => foot.planted)
+    let anchors = contacts.map(foot => foot.sole.point.clone())
+    const supports = [0, 0]
+    const advance = (distance: number, miss = false) => {
+      const dt = Math.min(0.1, distance / speed)
+      step(speed, miss ? { dt, terrain: () => false } : { dt }, 0, distance)
+      const feet = ankles.map(sole)
+      const planted = contacts.map((contact, side) => contact.planted && Math.abs(feet[side].y - height(feet[side].z)) < 0.01)
+      for (const [side, point] of feet.entries()) {
+        expect(point.y - height(point.z)).toBeGreaterThan(-0.015)
+        const moved = point.distanceTo(previous[side])
+        expect(moved).toBeLessThan(3.6 * distance + 0.02)
+        if (held[side] && planted[side] && anchors[side].equals(contacts[side].sole.point)) expect(moved).toBeLessThan(0.003)
+        if (!held[side] && planted[side]) supports[side]++
+      }
+      previous = feet
+      held = planted
+      anchors = contacts.map(foot => foot.sole.point.clone())
+      return planted.some(Boolean)
+    }
+    for (const distance of travel) expect(advance(distance)).toBe(true)
+    expect(supports[0]).toBeGreaterThan(1)
+    expect(supports[1]).toBeGreaterThan(1)
+
+    // Remove the incoming contact long enough to put the old support outside reach.
+    expect(advance(0.50, true)).toBe(false)
+    let stable = 0
+    for (let i = 0; i < 25; i++) stable = advance(travel[i % travel.length]) ? stable + 1 : 0
+    expect(stable).toBeGreaterThan(4)
+  })
+
+  it('keeps the rendered soles continuous when reversing out of an uphill swing', () => {
+    const { walk, ankles, height, step } = uphillFixture(0.6)
+    step(0, { reset: true })
+    for (let frame = 0; frame < 5; frame++) step(walk * 0.45)
+    const before = ankles.map(sole)
+    step(-walk * 0.45)
+    for (const [i, foot] of ankles.map(sole).entries()) {
+      expect(foot.distanceTo(before[i])).toBeLessThan(0.045)
+      expect(foot.y - height(foot.z)).toBeGreaterThan(-0.015)
+    }
+  })
+
   it('keeps a world-space support foot during forward, backward and sideways steps on a slope', () => {
     for (const [dx, dz] of [[0, -1], [0, 1], [1, 0]]) {
       const { rig, motion } = rigFixture()
@@ -64,6 +244,87 @@ describe('Rey’s planted gait', () => {
         expect(plants[side]).toBeGreaterThan(1)
         expect(lifts[side]).toBeGreaterThan(0)
       }
+    }
+  })
+
+  it('releases both planted soles smoothly on a sustained uphill walk', () => {
+    const { walk, ankles, contacts, height, step } = uphillFixture()
+    const previous = [new T.Vector3(), new T.Vector3()]
+    const stableFrames = [0, 0]
+    const releases = [0, 0]
+    for (let frame = 0; frame < 180; frame++) {
+      step(walk, { reset: frame === 0 })
+      for (const [i, ankle] of ankles.entries()) {
+        const point = sole(ankle)
+        const moved = point.distanceTo(previous[i])
+        const gap = point.y - height(point.z)
+        expect(gap).toBeGreaterThan(-0.015)
+        if (contacts[i].takeoffPhase !== undefined && contacts[i].takeoffDistance === 0) {
+          expect(point.distanceTo(contacts[i].takeoff)).toBeLessThan(0.003)
+        }
+        if (frame > 0 && moved < 0.003 && Math.abs(gap) < 0.01) {
+          stableFrames[i]++
+        } else {
+          if (stableFrames[i] >= 2 && contacts[i].takeoffPhase !== undefined) {
+            // A genuine plant must ease into swing, without the old 60 mm reach correction.
+            expect(moved).toBeLessThan(0.045)
+            releases[i]++
+          }
+          stableFrames[i] = 0
+        }
+        previous[i].copy(point)
+      }
+    }
+    expect(releases[0]).toBeGreaterThan(2)
+    expect(releases[1]).toBeGreaterThan(2)
+  })
+
+  it.each(['idle', 'air', 'board'] as const)('keeps an early release continuous through slowdown and into %s', mode => {
+    const { rey, rig, walk, ankles, contacts, height, step } = uphillFixture()
+    let released = -1
+    for (let frame = 0; frame < 120 && released < 0; frame++) {
+      step(walk, { reset: frame === 0 })
+      released = contacts.findIndex(foot => foot.takeoffPhase !== undefined && foot.stance)
+    }
+    expect(released).toBeGreaterThanOrEqual(0)
+    const contact = contacts[released]
+    const ankle = ankles[released]
+    const plant = sole(ankle)
+    expect(plant.y - height(plant.z)).toBeCloseTo(0, 2)
+    const phase = contact.takeoffPhase
+    const slow = walk * 0.4
+    for (const speed of [walk, walk, slow, slow, slow]) {
+      const previous = sole(ankle)
+      const previousZ = rey.object.position.z
+      const before = contact.takeoffDistance
+      step(speed)
+      const recovered = sole(ankle)
+      expect(contact.takeoffPhase).toBe(phase)
+      expect(contact.planted).toBe(false)
+      expect(contact.takeoffDistance).toBeCloseTo(before + previousZ - rey.object.position.z, 6)
+      expect(recovered.z).toBeLessThanOrEqual(previous.z + 0.003)
+      expect(recovered.y - height(recovered.z)).toBeGreaterThan(-0.015)
+    }
+    expect(sole(ankle).distanceTo(plant)).toBeGreaterThan(0.02)
+
+    const transition = mode === 'air' ? { grounded: false, verticalSpeed: 4 }
+      : mode === 'board' ? { boardActive: true, boardBlend: 1 } : {}
+    step(0, transition, mode === 'board' ? reyHoverHeight.def.default : 0)
+    for (const foot of contacts) {
+      expect(foot.takeoffPhase).toBeUndefined()
+      expect(foot.takeoffDistance).toBe(0)
+    }
+    if (mode === 'idle') {
+      for (let frame = 0; frame < 40; frame++) step(0)
+      for (const foot of ankles.map(sole)) expect(foot.y - height(foot.z)).toBeCloseTo(0, 2)
+    } else if (mode === 'air') {
+      for (let frame = 1; frame <= 10; frame++) step(walk, transition, 4 * frame * basePose.dt)
+      for (const foot of ankles.map(sole)) {
+        expect(Math.abs(foot.z - rey.object.position.z)).toBeLessThan(0.4)
+        expect(foot.y - height(foot.z)).toBeGreaterThan(0.08)
+      }
+    } else {
+      for (const foot of ankles.map(sole)) expect(rig.boardAnchor.worldToLocal(foot).y).toBeCloseTo(REY_BOARD_CAMBER, 3)
     }
   })
 

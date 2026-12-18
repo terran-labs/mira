@@ -25,19 +25,47 @@ const DURATION = 1.85
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
 const EXIT_JOIN_SECONDS = .32
+const ELBOW_TO_PALM = .263
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
 const DOWN = new T.Vector3(0, -1, 0)
 const FORWARD = new T.Vector3(0, 0, -1)
 const BACK = new T.Vector3(0, 0, 1)
+const RIGHT = new T.Vector3(1, 0, 0)
 
 // The driver's front window has a lowered pane, a fixed roof rail and a black belt moulding.
 // Rocker pad at z = -.346 and y = -.502 (stockTrim.ts). Contacts describe soles and palm centres.
 const ROCKER: Point = [-1.06, -.502, -.346]
-const LEDGE_FRONT: Point = [-.93, .495, -.48]
-const LEDGE_REAR: Point = [-.93, .495, .025]
+// The black belt cap tops out at .479; leave room for the palm below its center.
+const LEDGE_FRONT: Point = [-.93, .52, -.48]
+const LEDGE_REAR: Point = [-.93, .52, .025]
 const FLOOR_LEFT: Point = [-.59, -.49, -.49]
 const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
+
+const LEFT_INBOARD: Point = [-.58, .12, -.32]
+const RIGHT_LIFT: Point = [-1.06, .06, -.13]
+const RIGHT_INBOARD: Point = [-.54, .15, -.09]
+const RIGHT_LOWERED: Point = [-.35, -.31, -.29]
+
+type BootBeat = { time: number; sole: Point; toeDown?: number }
+// Lift outside the sill, carry the whole boot over the moulding, then lower
+// it inboard and below the cape. The same track is sampled in reverse on exit.
+const LEFT_SILL: readonly BootBeat[] = [
+  { time: .49, sole: ROCKER },
+  { time: .64, sole: [-1.10, .54, -.38] },
+  { time: .78, sole: [-.76, .54, -.36] },
+  { time: .98, sole: LEFT_INBOARD },
+]
+const RIGHT_SILL: readonly BootBeat[] = [
+  { time: .72, sole: RIGHT_LIFT },
+  { time: .84, sole: [-1.12, .55, -.13], toeDown: .24 },
+  { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
+  { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
+  { time: 1.19, sole: RIGHT_INBOARD },
+  // Once inside, keep lowering into the footwell as the body turns.
+  { time: 1.44, sole: RIGHT_LOWERED },
+  { time: DURATION, sole: FLOOR_RIGHT },
+]
 
 function transferBeats(groundLeft: number, groundRight: number): readonly Beat[] {
   const leftGround: Point = [-1.36, groundLeft, -.39]
@@ -49,12 +77,17 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
       leftBoot: ROCKER, rightBoot: rightGround, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
     { time: .49, hips: [-1.18, .29, -.21], yaw: -1.56, duck: .72,
       leftBoot: ROCKER, rightBoot: [-1.06, -.502, -.105], leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
-    { time: .72, hips: [-.96, .61, -.17], yaw: -1.25, duck: 1.18,
-      leftBoot: [-.92, .48, -.38], rightBoot: [-1.06, .06, -.13], leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
-    { time: 1.03, hips: [-.62, .56, -.16], yaw: -.82, duck: 1.13,
-      leftBoot: [-.58, .32, -.31], rightBoot: [-.94, .48, -.08], leftHand: [-.66, .39, -.52], rightHand: LEDGE_REAR },
-    { time: 1.32, hips: [-.48, .32, .05], yaw: -.25, duck: .54,
-      leftBoot: FLOOR_LEFT, rightBoot: [-.46, .05, -.44], leftHand: [-.59, .38, -.19], rightHand: [-.33, .34, -.16] },
+    // Stay square to the side opening until the cape follows the shoulders through.
+    // The fixed windshield header and B-pillar bow remain across the opened roof.
+    { time: .72, hips: [-.96, .61, -.25], yaw: -Math.PI / 2, duck: 1.04,
+      leftBoot: [-.92, .48, -.38], rightBoot: RIGHT_LIFT, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
+    { time: .98, hips: [-.49, .46, -.25], yaw: -Math.PI / 2, duck: .87,
+      leftBoot: LEFT_INBOARD, rightBoot: RIGHT_INBOARD, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
+    // Lower inboard before turning. Keep the knees and palms aft of the dash as they come down.
+    { time: 1.19, hips: [-.17, .25, -.23], yaw: -Math.PI / 2, duck: .58,
+      leftBoot: [-.37, -.26, -.34], rightBoot: RIGHT_INBOARD, leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
+    { time: 1.44, hips: [-.27, .09, .04], yaw: -.58, duck: .21,
+      leftBoot: FLOOR_LEFT, rightBoot: RIGHT_LOWERED, leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.59, .37, -.16], rightHand: [-.32, .37, -.16] },
   ]
@@ -127,6 +160,10 @@ export class OmegaTransfer {
   private readonly livePosition = new T.Vector3()
   private readonly liveFacing = new T.Quaternion()
   private readonly soleOffset = new T.Vector3()
+  private readonly bootRotation = new T.Quaternion()
+  private readonly bootPitch = new T.Quaternion()
+  private capeGather = 0
+  private tailDeflection = 0
   private exitRootHeight = 0
   private walkTime = 0
   private settleTime = 0
@@ -306,7 +343,7 @@ export class OmegaTransfer {
     this.rig.boardAnchor.visible = this.boardVisible
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
-    this.rig.syncPose(0)
+    this.rig.syncPose(0, this.entering ? 0 : this.capeGather, this.entering ? 0 : this.tailDeflection)
   }
 
   private groundAt(x: number, z: number): number {
@@ -350,13 +387,20 @@ export class OmegaTransfer {
     rig.head.rotation.set(.18 * duck, 0, 0)
     this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, T.MathUtils.smoothstep(time, 0, .3)))
 
-    this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
-    this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
+    if (!this.sillFoot(rig.leftLeg, LEFT_SILL, time)) this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
+    if (!this.sillFoot(rig.rightLeg, RIGHT_SILL, time)) this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
     this.target(from.leftHand, to.leftHand, t)
-    this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, .25)
+    this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, ELBOW_TO_PALM)
     this.target(from.rightHand, to.rightHand, t)
-    this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, BACK, .25)
-    rig.syncPose(dt)
+    this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, BACK, ELBOW_TO_PALM)
+    // Gather before the sill swing and leave room while the legs turn into the seat.
+    // The free drop settles again at either end of the reversible clip.
+    this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
+    // With the rider still sideways, a positive pelvis-local roll carries the
+    // hanging tail rearward in the cab as the trailing toe turns inboard.
+    this.tailDeflection = .38 * T.MathUtils.smoothstep(time, 1.14, 1.23)
+      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44))
+    rig.syncPose(dt, this.capeGather, this.tailDeflection)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {
@@ -365,13 +409,24 @@ export class OmegaTransfer {
     this.omega.object.localToWorld(this.point)
   }
 
-  private foot(leg: Leg, from: Point, to: Point, t: number): void {
-    const swing = from === to ? 0 : .11 * Math.sin(Math.PI * t)
+  private sillFoot(leg: Leg, beats: readonly BootBeat[], time: number): boolean {
+    if (time < beats[0].time || time > beats[beats.length - 1].time) return false
+    let end = 1
+    while (end < beats.length - 1 && time > beats[end].time) end++
+    const from = beats[end - 1], to = beats[end]
+    const t = T.MathUtils.smoothstep(time, from.time, to.time)
+    this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0)
+    return true
+  }
+
+  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11): void {
+    const swing = from === to ? 0 : swingHeight * Math.sin(Math.PI * t)
     this.target(from, to, t, swing)
-    this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.rig.object.quaternion))
+    // Pitch about the sole target so the tuck does not move established contacts.
+    this.bootRotation.copy(this.rig.object.quaternion).multiply(this.bootPitch.setFromAxisAngle(RIGHT, -toeDown))
+    this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
     this.ik.solve(leg.hip, leg.knee, this.point, FORWARD, leg.ankle.position.length())
-    // Keep the boot's sole parallel to the contact surface while the knee bends.
     leg.knee.getWorldQuaternion(this.inverse).invert()
-    leg.ankle.quaternion.copy(this.inverse).multiply(this.rig.object.quaternion)
+    leg.ankle.quaternion.copy(this.inverse).multiply(this.bootRotation)
   }
 }
