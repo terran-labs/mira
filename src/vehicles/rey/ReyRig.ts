@@ -69,6 +69,12 @@ export class ReyRig {
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
+  private transferGather = 0
+  private readonly transferPose = {
+    dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
+    steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
+    towed: false, crouch: 0, reset: true,
+  }
 
   constructor() {
     this.object.name = 'rey-rig'
@@ -103,7 +109,7 @@ export class ReyRig {
     sculpt.update(this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape })
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather)
     }
   }
 
@@ -144,18 +150,22 @@ export class ReyRig {
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     sculpt.update(p.boardBlend)
-    drape?.update(p)
+    if (this.transferGather > 0) {
+      // An interrupted exit returns to the live rig. Ease the cloth out of the gather there.
+      this.transferGather *= Math.exp(-10 * Math.max(0, p.dt))
+      if (this.transferGather < .005) this.transferGather = 0
+    }
+    drape?.update(p, this.transferGather)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number): void {
+  syncPose(dt: number, gather = 0): void {
     const { sculpt, drape } = this.views[this.level]
     sculpt.update(0)
-    drape?.update({
-      dt, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
-      steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
-      towed: false, crouch: 0, reset: dt === 0,
-    })
+    this.transferGather = gather
+    this.transferPose.dt = dt
+    this.transferPose.reset = dt === 0
+    drape?.update(this.transferPose, gather)
   }
 
   get triangles(): number {

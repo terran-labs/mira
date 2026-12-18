@@ -45,6 +45,7 @@ const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
 const LEFT_INBOARD: Point = [-.58, .12, -.32]
 const RIGHT_LIFT: Point = [-1.06, .06, -.13]
 const RIGHT_INBOARD: Point = [-.54, .15, -.09]
+const RIGHT_LOWERED: Point = [-.35, -.31, -.29]
 
 type BootBeat = { time: number; sole: Point; toeDown?: number }
 // Lift outside the sill, carry the whole boot over the moulding, then lower
@@ -61,6 +62,9 @@ const RIGHT_SILL: readonly BootBeat[] = [
   { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
   { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
   { time: 1.19, sole: RIGHT_INBOARD },
+  // Once inside, keep lowering into the footwell as the body turns.
+  { time: 1.44, sole: RIGHT_LOWERED },
+  { time: DURATION, sole: FLOOR_RIGHT },
 ]
 
 function transferBeats(groundLeft: number, groundRight: number): readonly Beat[] {
@@ -83,7 +87,7 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
     { time: 1.19, hips: [-.17, .25, -.23], yaw: -Math.PI / 2, duck: .58,
       leftBoot: [-.37, -.26, -.34], rightBoot: RIGHT_INBOARD, leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
     { time: 1.44, hips: [-.27, .09, .04], yaw: -.58, duck: .21,
-      leftBoot: FLOOR_LEFT, rightBoot: [-.35, -.31, -.29], leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
+      leftBoot: FLOOR_LEFT, rightBoot: RIGHT_LOWERED, leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.59, .37, -.16], rightHand: [-.32, .37, -.16] },
   ]
@@ -158,6 +162,7 @@ export class OmegaTransfer {
   private readonly soleOffset = new T.Vector3()
   private readonly bootRotation = new T.Quaternion()
   private readonly bootPitch = new T.Quaternion()
+  private capeGather = 0
   private exitRootHeight = 0
   private walkTime = 0
   private settleTime = 0
@@ -337,7 +342,7 @@ export class OmegaTransfer {
     this.rig.boardAnchor.visible = this.boardVisible
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
-    this.rig.syncPose(0)
+    this.rig.syncPose(0, this.entering ? 0 : this.capeGather)
   }
 
   private groundAt(x: number, z: number): number {
@@ -387,7 +392,10 @@ export class OmegaTransfer {
     this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, ELBOW_TO_PALM)
     this.target(from.rightHand, to.rightHand, t)
     this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, BACK, ELBOW_TO_PALM)
-    rig.syncPose(dt)
+    // Gather before the sill swing and leave room while the legs turn into the seat.
+    // The free drop settles again at either end of the reversible clip.
+    this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
+    rig.syncPose(dt, this.capeGather)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {
