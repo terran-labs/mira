@@ -1,11 +1,15 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { vehicleShading } from '../../src/core/quality'
+import { createLiquidState } from '../../src/vehicles/lava'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
 import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { wetDarkening } from '../../src/vehicles/skins/wetSurface'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 function rig() {
   const root = new T.Group()
@@ -34,6 +38,43 @@ function rig() {
 }
 
 describe('Rey sculpt', () => {
+  it('uses a shared vertex color lookup only for the near head and middle showroom meshes', () => {
+    const sceneRoot = new T.Group()
+    sceneRoot.userData.vehicleHeat = createLiquidState()
+    const fixtures = ([0, 1, 2] as const).map(level => {
+      const { root, joints } = rig()
+      const sculpt = buildSculpt(joints, level)
+      sceneRoot.add(root)
+      root.add(sculpt.object)
+      return {
+        sculpt,
+        body: sculpt.object.getObjectByName('rey-sculpt-body') as T.Mesh,
+        head: joints.head.getObjectByName('rey-sculpt-head') as T.Mesh | undefined,
+      }
+    })
+    const prior = vehicleShading.value
+    let removeShowroom: (() => void) | undefined
+    try {
+      params.set(vehicleShading.def.id, 2)
+      removeShowroom = applySharedPlainShowroom(sceneRoot)
+      const [near, middle, far] = fixtures
+      const head = near.head!
+      expect(head.material).toBe(middle.body.material)
+      expect(near.body.material).toBe(far.body.material)
+      expect(head.material).not.toBe(near.body.material)
+      for (const [language, Builder] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
+        const { vertex, fragment } = buildStages(head, Builder)
+        expect(vertex).toMatch(/vShowPackedBaseColor\s*=/)
+        expect(fragment).toContain('vShowPackedBaseColor')
+        expect(shaderScopeErrors(vertex, fragment, language)).toEqual([])
+      }
+    } finally {
+      removeShowroom?.()
+      params.set(vehicleShading.def.id, prior)
+      for (const { sculpt } of fixtures) sculpt.dispose()
+    }
+  })
+
   it('preserves a dark custom jaw across detail levels and only blends wet-compatible neighbors', () => {
     const accent = '#172639'
     const nearRig = rig()
@@ -46,27 +87,37 @@ describe('Rey sculpt', () => {
       const { surfaceId } = mesh.geometry.attributes
       const index = mesh.geometry.index!
       const { start, count } = mesh.geometry.drawRange
-      const mixed = new Set<number>()
+      const skin = palette.findIndex(material => material.color.getHexString() === skinHex.slice(1))
+      expect(skin).toBeGreaterThanOrEqual(0)
+      const skinSlots = new Set<number>()
+      const otherBlends = new Set<number>()
       for (let i = start; i < Math.min(start + count, index.count); i += 3) {
         const ids = [surfaceId.getX(index.getX(i)), surfaceId.getX(index.getX(i + 1)),
           surfaceId.getX(index.getX(i + 2))]
         const first = Math.min(...ids), last = Math.max(...ids)
         if (first === last) continue
-        // Fragment rounding can only select one of the two authored finishes.
-        expect(last).toBe(first + 1)
-        if (mixed.has(first)) continue
-        const a = palette[first], b = palette[last]
-        expect(wetDarkening(roleOf(a, mesh.name), a.roughness))
-          .toBe(wetDarkening(roleOf(b, mesh.name), b.roughness))
-        mixed.add(first)
+        if (first >= skin && last <= skin + 2) {
+          for (const id of ids) skinSlots.add(id)
+        } else {
+          // The iris still interpolates only its two adjacent slots.
+          expect(first).toBeGreaterThan(skin + 2)
+          expect(last).toBe(first + 1)
+          otherBlends.add(first)
+        }
+        const a = palette[first]
+        // Wet film can round to the middle slot even if a triangle skips it.
+        for (let slot = first + 1; slot <= last; slot++) {
+          const b = palette[slot]
+          expect(wetDarkening(roleOf(a, mesh.name), a.roughness))
+            .toBe(wetDarkening(roleOf(b, mesh.name), b.roughness))
+        }
       }
-      const skin = palette.findIndex(material => material.color.getHexString() === skinHex.slice(1))
-      expect(skin).toBeGreaterThanOrEqual(0)
-      expect(mixed.has(skin)).toBe(true)
-      expect(mixed.size).toBe(2)
-      const jaw = palette[skin + 1].color
-      expect(jaw.r).toBeGreaterThan(palette[skin].color.r)
-      return { skin, jaw: jaw.clone() }
+      expect(skinSlots).toEqual(new Set([skin, skin + 1, skin + 2]))
+      expect(otherBlends.size).toBe(1)
+      const base = palette[skin].color, blend = palette[skin + 1].color, jaw = palette[skin + 2].color
+      expect(blend.r).toBeGreaterThan(base.r)
+      expect(blend.r).toBeLessThan(jaw.r)
+      return { blend: blend.clone(), jaw: jaw.clone() }
     }
     try {
       const nearHead = nearRig.joints.head.getObjectByName('rey-sculpt-head')
