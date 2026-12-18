@@ -203,3 +203,24 @@ it.each([false, true])('draws a non-temporal cloud backdrop with native MSAA %s'
     filtered.dispose()
   }
 })
+
+it.each([false, true])('keeps depth-aware compositing with clouds disabled and froxels %s', froxels => {
+  const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  const scene = new T.Scene()
+  const chain = new PostChain({ quality: { postTier: 'full' } }, { sunDirection: new T.Vector3(0, 1, 0) })
+  const values: Record<string, number | boolean> = {
+    'post.on': true, 'post.clouds': 0, 'post.cloudBeforeTaau': true, 'post.debug': 0,
+    'post.aaMode': 2, 'post.temporal': false, 'post.taauPreset': false,
+    'post.volumetricFog': froxels ? 0 : 1, 'post.volumetricFogSteps': 12, 'post.volumetricFogScale': 0.3,
+    'post.froxelFog': froxels ? 1 : 0, 'post.froxelSlices': 48,
+  }
+  const preset: PostGraphPreset = { level: 4, tier: 'full', value: id => values[id] }
+  const describe = () => chain['describeGraph'](renderer, scene, 'full', preset)
+  try {
+    expect(describe()).toMatchObject({ cloudBeforeTaau: true, cloudsOn: false, temporalOn: false, aaMode: 2 })
+    values['post.volumetricFog'] = values['post.froxelFog'] = 0
+    expect(describe().cloudBeforeTaau).toBe(false)
+  } finally {
+    chain.dispose()
+  }
+})

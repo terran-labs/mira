@@ -1368,7 +1368,7 @@ export class PostChain {
     const aaMode = aa.aaMode, taauScale = aa.taauScale
     const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
     const temporalOn = aa.temporalOn
-    const cloudBeforeTaau = cloudsOn && debug === 0 && postValue(P.postCloudBeforeTaau, preset)
+    const cloudBeforeTaau = (cloudsOn || fog.steps > 0 || froxelSlices > 0) && debug === 0 && postValue(P.postCloudBeforeTaau, preset)
       && renderer.getOutputBufferType?.() === THREE.HalfFloatType
     const rawVelocityMrt = temporalOn && aaMode !== 3
     if (!preset && rawVelocityMrt) this.velocityMrtEverOn = true
@@ -1443,9 +1443,9 @@ export class PostChain {
     if (raw.aoOn && (!latched.aoOn || raw.aoScale > latched.aoScale + 1e-4)) return false
     if (raw.light && latched.light !== raw.light) return false
     if (raw.focusOn && (!latched.focusOn || raw.focusScale > latched.focusScale + 1e-4)) return false
+    // A drop that parks every atmospheric effect can reuse either order.
+    if ((raw.cloudsOn || raw.fogSteps > 0 || raw.froxelSlices > 0) && raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
     if (raw.cloudsOn) {
-      // A drop that parks clouds can reuse either order without compiling in play.
-      if (raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
       if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
@@ -2204,7 +2204,7 @@ export class PostChain {
     const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
     const cloudPasses: Built['cloudPasses'] = []
     let cloudHistory: CloudTemporal | undefined
-    let inlineCloud: { volume: N } | null = null
+    let cloudPrefixAt: ((view: N) => N) | undefined
     let backdrop: CloudBackdrop | undefined
     let atmosphereAtSurface: ((at: N, view: N) => N) | undefined
     let mistAtSurface: ((at: N, view: N) => N) | undefined
@@ -2235,43 +2235,47 @@ export class PostChain {
       cloudCover = volume
       disposables.push(volume)
       if (cloudBeforeTaau) {
-        // Inline in the caller's shader. The march reads fragment coordinates and uses
-        // bindings from that shader's render and object groups.
-        atmosphereAtSurface = Fn(([at, view]: [N, N]) => {
-          const prefix = cloudVolume(null, u, source, { ...march, skipHighLayers: false, temporalJitter: false }, view)
-          const cloud = vec4(0).toVar()
-          const pw = evalPostWaterSurface(at, u.projInv, u.camWorld).toVar()
-          const dry = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
-          If(dry.greaterThan(0.0005), () => {
-            If(u.cloudActive.greaterThan(0), () => {
-              cloud.assign(prefix.mul(dry))
-              const banks = source.fogLayers
-              if (banks?.openBank) {
-                const weights = banks.openBank.input.weights
-                If(cloud.a.greaterThan(0.003).and(unifiedFogOn.greaterThan(0.5)).and(weights.x.add(weights.y).greaterThan(0)), () => {
-                  const ray = u.camWorld.mul(vec4(view, 0)).xyz.normalize()
-                  const share = skyBankFactor(banks, u.camPos, ray)!
-                  cloud.assign(vec4(mix(cloud.rgb, banks.bankColor.mul(cloud.a), share), cloud.a))
-                })
-              }
-            })
-            if (mistAtSurface) {
-              const mist = mistAtSurface(at, view).mul(dry).toVar()
-              const transmit = mist.a.oneMinus().toVar()
-              cloud.assign(vec4(cloud.rgb.mul(transmit).add(mist.rgb), cloud.a.mul(transmit).add(mist.a)))
+        const prefix = { ...march, skipHighLayers: false, temporalJitter: false }
+        cloudPrefixAt = view => cloudVolume(null, u, source, prefix, view)
+      }
+    }
+    if (cloudBeforeTaau) {
+      // Inline in the caller's shader. The march reads fragment coordinates and uses
+      // bindings from that shader's render and object groups.
+      atmosphereAtSurface = Fn(([at, view]: [N, N]) => {
+        const layer = vec4(0).toVar()
+        const pw = evalPostWaterSurface(at, u.projInv, u.camWorld).toVar()
+        const dry = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
+        If(dry.greaterThan(0.0005), () => {
+          if (cloudPrefixAt) If(u.cloudActive.greaterThan(0), () => {
+            layer.assign(cloudPrefixAt!(view).mul(dry))
+            const banks = this.sun.fogLayers
+            if (banks?.openBank) {
+              const weights = banks.openBank.input.weights
+              If(layer.a.greaterThan(0.003).and(unifiedFogOn.greaterThan(0.5)).and(weights.x.add(weights.y).greaterThan(0)), () => {
+                const ray = u.camWorld.mul(vec4(view, 0)).xyz.normalize()
+                const share = skyBankFactor(banks, u.camPos, ray)!
+                layer.assign(vec4(mix(layer.rgb, banks.bankColor.mul(layer.a), share), layer.a))
+              })
             }
           })
-          return cloud
+          if (mistAtSurface) {
+            const mist = mistAtSurface(at, view).mul(dry).toVar()
+            const mistOpacity = float(mist.a).toVar()
+            const transmit = mistOpacity.oneMinus().toVar()
+            layer.assign(vec4(layer.rgb.mul(transmit).add(mist.rgb), layer.a.mul(transmit).add(mistOpacity)))
+          }
         })
-        backdrop = new CloudBackdrop(scenePass, volume, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
-        if (temporalNode) temporalNode.cloudBackdrop = backdrop
-        else {
-          color = backdrop.outputTexture
-          disposables.push(backdrop)
-        }
+        return layer
+      })
+      backdrop = new CloudBackdrop(scenePass, cloudCover, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
+      if (temporalNode) temporalNode.cloudBackdrop = backdrop
+      else {
+        color = backdrop.outputTexture
+        disposables.push(backdrop)
       }
-      inlineCloud = { volume: backdrop?.volume ?? volume }
     }
+    const inlineCloud = cloudCover && { volume: backdrop?.volume ?? cloudCover }
 
     // The scene colour as the eye sees it this frame: heat shimmer bends where it reads from,
     // camera motion blur smears it. A vehicle touching or going into a liquid never blurs or
@@ -2423,12 +2427,12 @@ export class PostChain {
       return mix(cloud.rgb, bankColor, bankShare)
     }
     const cloudDepth = backdrop ? texture(scenePass.getTexture('depth')) : depth
-    if (inlineCloud && skyBanks?.openBank) {
+    if ((inlineCloud || backdrop) && skyBanks?.openBank) {
       const compositeCloudAndSkyBanks = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const vis = ctx.vis
         const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
-        If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
+        if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
           const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           cloud.assign(layers.mul(vis))
@@ -3410,7 +3414,7 @@ export class PostChain {
       backdrop.material.fragmentNode = Fn((_: unknown[], builder: N) => {
         const ctx = pixelContext(builder, at => cloudDepth.sample(at).level(0).r)
         const sceneColor = opaque.sample(ctx.p).level(float(0)).toVar()
-        let cur: N = sceneColor.rgb
+        let cur: N = cloudMsaa && !inlineCloud && !skyBanks?.openBank ? vec3(0) : sceneColor.rgb
         const opacity = cloudMsaa ? float(0).toVar() : undefined
         for (const stage of cloudStages) cur = stage(cur, ctx, opacity)
         return vec4(cur, opacity ?? sceneColor.a)

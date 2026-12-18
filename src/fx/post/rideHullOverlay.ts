@@ -136,7 +136,7 @@ export function buildRideOverlayCompositeNode(
   opts: RideCompositeOptions,
 ): N {
   const projInv = opts.projInv ?? u.projInv
-  const invExposure = opts.invExposure ?? float(1)
+  const invExposure = float(opts.invExposure ?? 1)
   // Both ride-hull-color and ride-hull-depth use ClampToEdgeWrapping (and WebGPU depth textureLoad
   // already clamps via tsl_coord_clampS_clampT_2d), so explicit clamp(at, 0, 1) is redundant (#151).
   // Typed Fn wrappers keep textureLoad + textureDimensions emitted once instead of 14x inline.
@@ -300,10 +300,10 @@ export function buildRideOverlayCompositeNode(
 
           If(unoccluded.greaterThan(0.001), () => {
             const { cloud, water } = atHull(hullD)
-            const air = cloud.a.oneMinus().toVar()
+            const air = float(cloud.a).oneMinus().toVar()
             out.assign(mix(out, rideC.rgb.mul(air).add(cloud.rgb), hullAlpha.mul(water)))
 
-            const outlineVisibility = unoccluded.mul(water).mul(air)
+            const outlineVisibility = unoccluded.mul(float(water)).mul(air)
             const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(outlineVisibility)
             out.assign(mix(out, out.mul(0.18), haloAmt))
 

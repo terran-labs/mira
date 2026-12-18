@@ -242,7 +242,7 @@ When the governor sheds every post effect on a level that draws the cloud volume
 On desktop the reduced pass smooths clouds over open sky (`post.cloudUpsample`, #709). The cubic filter adds four bilinear cloud reads and twelve outer depth checks where the inner footprint contains cloud over sky. It uses the existing composite and targets. The march also fades fine detail as a cloud pixel grows with distance (`post.cloudDetailFootprint`). The phone presets leave both controls at zero. Frame cost has not been measured.
 
 Depth-aware cloud compositing (#737, `post.cloudBeforeTaau`) defaults on in cloud
-graphs with an RGBA16F scene. Opaque geometry and the sorted list through water,
+and volumetric mist graphs with an RGBA16F scene. Opaque geometry and the sorted list through water,
 including rivers and waterfalls, draw first. The post chain composites the
 background's clouds, sky banks and volumetric mist before the later transparent
 draws. Glass and force fields in that later list integrate clouds and mist only
