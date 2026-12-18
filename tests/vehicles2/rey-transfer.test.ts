@@ -5,6 +5,7 @@ import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
+import { glassX } from '../../src/vehicles/omega/stockTrim'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { canTransfer } from '../../src/vehicles/rey/omegaTransfer'
@@ -59,9 +60,9 @@ describe('local Rey / Omega transfer', () => {
       frame(.49)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       const sole = omega.object.worldToLocal(rey.rig.leftLeg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
-      const palm = omega.object.worldToLocal(rey.rig.leftArm.elbow.localToWorld(new T.Vector3(0, -.25, 0)))
+      const palm = omega.object.worldToLocal(rey.rig.leftArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
       expect(sole.distanceTo(new T.Vector3(-1.06, -.502, -.346))).toBeLessThan(.025)
-      expect(palm.distanceTo(new T.Vector3(-.93, .495, -.48))).toBeLessThan(.035)
+      expect(palm.distanceTo(new T.Vector3(-.93, .52, -.48))).toBeLessThan(.035)
       frame(1.5)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
@@ -101,6 +102,70 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(authoredPosition)
       expect(rey.rig.object.quaternion.equals(authoredFacing)).toBe(true)
       expect(rey.rig.object.children).toEqual(bones)
+    } finally { dispose() }
+  })
+
+  it('clears the fixed cabin structure throughout entry and exit', async () => {
+    const { game, world, rey, omega, swapper, presentation, frame, dispose } = await setup()
+    try {
+      // Interior cores of the stock header and B-pillar bow in stockTrim.ts and the
+      // dash pad in stockHardware.ts. Test solid cores to leave bevels out of the assertion.
+      const box = (a: [number, number, number], b: [number, number, number]) =>
+        new T.Box3(new T.Vector3(...a), new T.Vector3(...b))
+      const header = box([-.70, .903, -.714], [.70, .924, -.658])
+      const bow = box([-.70, .939, .236], [.70, .952, .294])
+      const dash = box([-.64, .350, -.97], [.64, .402, -.598])
+      // Straighten the slanted left B-pillar with the same glass profile used to build it.
+      const pillar = box([-.008, .477, .176], [.019, .851, .263])
+      const head = rey.rig.object.getObjectByName('rey-sculpt-head')
+      const cape = rey.rig.object.getObjectByName('rey-drape')
+      if (!(head instanceof T.Mesh) || !(cape instanceof T.Mesh)) throw Error('Expected visible head and cape meshes')
+      const transform = new T.Matrix4()
+      const truckInverse = new T.Matrix4()
+      const triangle = new T.Triangle()
+      const palm = new T.Vector3()
+      const sweep = (direction: string) => {
+        for (let i = 0; i < 90; i++) {
+          frame(FIXED_DT)
+          expect(rey.rig.object.parent).toBe(game.scene)
+          omega.object.updateWorldMatrix(true, false)
+          truckInverse.copy(omega.object.matrixWorld).invert()
+          for (const mesh of [head, cape]) {
+            mesh.updateWorldMatrix(true, false)
+            transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
+            const vertices = mesh.geometry.getAttribute('position')
+            const index = mesh.geometry.getIndex()!
+            let structure: string | undefined
+            for (let j = 0; j < index.count && !structure; j += 3) {
+              triangle.a.fromBufferAttribute(vertices, index.getX(j)).applyMatrix4(transform)
+              triangle.b.fromBufferAttribute(vertices, index.getX(j + 1)).applyMatrix4(transform)
+              triangle.c.fromBufferAttribute(vertices, index.getX(j + 2)).applyMatrix4(transform)
+              if (header.intersectsTriangle(triangle)) structure = 'windshield header'
+              else if (bow.intersectsTriangle(triangle)) structure = 'B-pillar bow'
+              else if (dash.intersectsTriangle(triangle)) structure = 'dash'
+              triangle.a.x += glassX(triangle.a.y)
+              triangle.b.x += glassX(triangle.b.y)
+              triangle.c.x += glassX(triangle.c.y)
+              if (pillar.intersectsTriangle(triangle)) structure = 'left B-pillar'
+            }
+            expect(structure, `${direction} step ${i + 1}: ${mesh.name}`).toBeUndefined()
+          }
+          for (const { elbow } of [rey.rig.leftArm, rey.rig.rightArm]) {
+            elbow.localToWorld(palm.set(0, -.263, -.003)).applyMatrix4(truckInverse)
+            expect(dash.distanceToPoint(palm), `${direction} step ${i + 1}: palm near dash`).toBeGreaterThan(.025)
+          }
+        }
+      }
+
+      swapper.swap('omega', 0, capturePlayerSwap(rey, world, true), presentation)
+      omega.wheelsGrounded = 4
+      for (let i = 0; i < 4; i++) frame(.05)
+      sweep('entry')
+      frame(.1)
+      expect(omega.craft.driver.object.visible).toBe(true)
+
+      swapper.swap('rey', 0, capturePlayerSwap(omega, world), presentation)
+      sweep('exit')
     } finally { dispose() }
   })
 
