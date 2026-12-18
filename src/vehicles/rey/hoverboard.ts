@@ -93,11 +93,14 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const sideDistance = float(1).sub(edgeX).mul(tipTaper).mul(REY_BOARD_WIDTH * 0.43)
   const endDistance = float(1).sub(edgeY).mul(REY_BOARD_LENGTH * 0.5)
   const rimDistance = sideDistance.min(endDistance)
-  // Soften a subpixel rim and lower its peak as it spreads over the pixel footprint.
+  // Keep a colored outline at grazing angles and filter the bright inner line separately.
   const rimFootprint = rimDistance.fwidth().mul(0.65)
-  const rimWidth = float(0.014).add(rimFootprint)
-  const rim = float(1).sub(smoothstep(float(0.004), rimWidth, rimDistance))
-    .mul(float(0.014).div(rimWidth).max(0.18))
+  const rimWidth = float(0.034).add(rimFootprint)
+  const rim = float(1).sub(smoothstep(float(0.005), rimWidth, rimDistance))
+  const rimCoverage = float(0.034).div(rimWidth).max(0.45)
+  const lineWidth = float(0.009).add(rimFootprint)
+  const line = float(1).sub(smoothstep(float(0.002), lineWidth, abs(rimDistance.sub(0.016))))
+    .mul(float(0.009).div(lineWidth))
   const carveSide = across.mul(carve).max(0)
   const charge = speed.mul(0.035).min(1)
 
@@ -106,21 +109,23 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const fieldAA = float(1).sub(smoothstep(float(0.9), float(2.8), fieldPhase.fwidth()))
   const fieldFlow = sin(fieldPhase).mul(fieldAA).mul(0.5).add(0.5)
   const membrane = float(0.028).add(fieldFlow.mul(float(0.035).add(charge.mul(0.025))))
-  const edgeGlow = rim.mul(float(0.63).add(carveSide.mul(0.23)).add(cushion.mul(0.16)))
-  const deckColor = mix(tint, vec3(0.72, 0.96, 1), rim.mul(0.25).add(cushion.mul(0.08)))
-    .mul(float(1.08).add(rim.mul(0.68)).add(cushion.mul(0.58)))
+  const edgeCover = rim.mul(rimCoverage).mul(float(0.82).add(carveSide.mul(0.10)).add(cushion.mul(0.10)))
+  const fieldColor = tint.mul(float(0.62).sub(rim.mul(0.28)))
+  const lineColor = tint.mul(float(1.65).add(carveSide.mul(0.35)).add(cushion.mul(0.55)))
+  const deckColor = mix(fieldColor, lineColor, line)
 
   const deckMaterial = new T.MeshBasicNodeMaterial()
   deckMaterial.name = 'rey-hoverboard-deck'
   deckMaterial.colorNode = deckColor
-  deckMaterial.opacityNode = membrane.add(edgeGlow).mul(deploy).clamp(0, 0.94)
+  deckMaterial.opacityNode = membrane.add(edgeCover).mul(deploy).clamp(0, 0.94)
   deckMaterial.transparent = true
   deckMaterial.depthWrite = false
   deckMaterial.fog = false
-  deckMaterial.blending = T.AdditiveBlending
+  // Straight alpha lets the rim replace bright reflections. Water halves weight coverage once.
+  deckMaterial.blending = T.NormalBlending
   deckMaterial.side = T.DoubleSide
   deckMaterial.forceSinglePass = true
-  fadeGlowWithWater(deckMaterial, 'additive')
+  fadeGlowWithWater(deckMaterial, 'alpha')
 
   // One soft underside ribbon. A positive floor keeps the wave joined between crests.
   const wave = sin(coord.y.mul(8.5).add(edgeX.mul(0.9)).sub(time.mul(7.5))).mul(0.5).add(0.5)
