@@ -91,16 +91,18 @@ class Builder {
   }
 
   /** One triangle with a single colour and its face normal. */
-  tri(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, col: THREE.Color, colTip = col): this {
+  tri(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, col: THREE.Color, colTip = col, alignWinding = false): this {
     const nn = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
-    if (nn.y < 0) nn.negate()
+    const flip = nn.y < 0
+    if (flip) nn.negate()
     const base = this.pos.length / 3
     for (const [p, cc] of [[a, col], [b, colTip], [c, col]] as const) {
       this.pos.push(p.x, p.y, p.z)
       this.nor.push(nn.x, nn.y, nn.z)
       this.col.push(cc.r, cc.g, cc.b)
     }
-    this.idx.push(base, base + 1, base + 2)
+    if (alignWinding && flip) this.idx.push(base, base + 2, base + 1)
+    else this.idx.push(base, base + 1, base + 2)
     return this
   }
 
@@ -215,14 +217,14 @@ function conifer(): THREE.BufferGeometry {
     .build()
 }
 
-/** Open, irregular whorls of layered needle sprays. Both detail levels share the same leaders,
- * trunk bases and outer branch tips. The near mesh resolves the sprays between those tips. */
+/** Asymmetric whorls of overlapping boughs. The silhouette comes from the same folded
+ * fans at both distances, with smaller sprays and inner wood resolved up close. */
 function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   const fir = species === SPECIES.alpineFir || species === SPECIES.conifer
   const stunted = species === SPECIES.alpineKrum
   const legacyCrown = species === SPECIES.conifer ? 2.9 : species === SPECIES.broadleaf ? 3.3 : 0
   const height = legacyCrown ? (fir ? 11.2 : 8.2) : stunted ? 7.6 : fir ? 15.8 : 13.8
-  const spread = legacyCrown ? legacyCrown * 0.75 : stunted ? 3.45 : fir ? 3.85 : 4.25
+  const spread = legacyCrown || (stunted ? 3.8 : fir ? 4.45 : 4.65)
   const bend = stunted ? 1.9 : fir ? 0.48 : 0.98
   const stem = stems[species]
   const bark = C(fir ? 0x594938 : 0x55453b)
@@ -242,57 +244,73 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
     const d = end.clone().sub(start)
     const cross = V(-d.z, pitch * Math.hypot(d.x, d.z), d.x).normalize().multiplyScalar(width)
     const shoulder = start.clone().lerp(end, 0.42)
-    const top = shoulder.clone().add(V(0, width * 0.32, 0))
+    const top = shoulder.clone().add(V(0, width * 0.25, 0))
     const left = shoulder.clone().add(cross), right = shoulder.clone().sub(cross)
     sprayStarts?.push(tree.pos.length / 3)
-    tree.tri(start, top, left, shade, tint)
-    tree.tri(start, right, top, shade, tint)
-    tree.tri(left, top, end, tint)
-    tree.tri(top, right, end, tint)
+    tree.tri(start, top, left, shade, tint, true)
+    tree.tri(start, right, top, shade, tint, true)
+    tree.tri(left, top, end, tint, tint, true)
+    tree.tri(top, right, end, tint, tint, true)
   }
 
-  const branches = stunted ? 15 : 23
-  for (let i = 0; i < branches; i++) {
-    if (!near && i % 3 === 1) continue
-    const t = (i + 0.22 + roll(i, 1) * 0.46) / branches
-    const angle = i * 2.39996 + 0.85 * roll(i, 2)
-    const dx = Math.cos(angle), dz = Math.sin(angle)
-    const bias = stunted ? 0.83 + 0.37 * dx : 0.92 + 0.12 * dx
-    const reach = spread * (1 - t) ** 0.68 * bias * (0.66 + 0.41 * roll(i, 3)) + 0.19
-    const base = axis(t)
-    const elbow = base.clone().add(V(dx * reach * 0.52, reach * 0.14, dz * reach * 0.52))
-    const tip = base.clone().add(V(dx * reach, reach * (fir ? 0.04 : -0.11), dz * reach))
-    if (near) {
-      const rootWidth = 0.105 * (1 - 0.75 * t)
-      tree.tube(base, elbow, rootWidth, rootWidth * 0.58, 4, bark, bark)
-      tree.tube(elbow, tip, rootWidth * 0.58, 0, 3, bark, bark)
-    }
-    const tint = shade.clone().lerp(needles, 0.44 + 0.56 * roll(i, 4))
-    spray(base.clone().lerp(elbow, 0.19), tip, reach * (near ? 0.18 : 0.27), (roll(i, 5) - 0.5) * 1.4, tint)
-    const forks = near ? 5 : 1
-    for (let fork = 0; fork < forks; fork++) {
-      const salt = 10 + fork * 4
-      const start = base.clone().lerp(tip, 0.21 + fork * (near ? 0.13 : 0.31))
-      const side = fork % 2 ? 1 : -1
-      const direction = angle + side * (0.48 + 0.66 * roll(i, salt))
-      const length = reach * (0.24 + 0.19 * roll(i, salt + 1))
-      const end = start.clone().add(V(Math.cos(direction) * length, -length * (0.22 + 0.7 * roll(i, salt + 2)), Math.sin(direction) * length))
-      spray(start, end, length * (near ? 0.23 : 0.41), side * (0.3 + 0.65 * roll(i, salt + 3)), tint)
+  const whorls = stunted ? 4 : 5
+  for (let layer = 0; layer < whorls; layer++) {
+    const along = layer / (whorls - 1)
+    const around = stunted && layer >= 2 ? 2 : 3
+    for (let limb = 0; limb < around; limb++) {
+      const i = layer * 3 + limb
+      const t = 0.045 + 0.80 * along + (roll(i, 1) - 0.5) * 0.078
+      const angle = layer * 2.39996 + limb * Math.PI * 2 / around + (roll(i, 2) - 0.5) * 0.70
+      const dx = Math.cos(angle), dz = Math.sin(angle)
+      const bias = stunted ? 0.83 + 0.30 * dx : 0.93 + 0.11 * dx
+      const reach = spread * (1 - t) ** 0.72 * bias * (0.82 + 0.22 * roll(i, 3))
+      const depth = reach * (0.23 + 0.19 * roll(i, 4))
+      const base = axis(t)
+      const elbow = base.clone().add(V(dx * reach * 0.54, depth * 0.13, dz * reach * 0.54))
+      const tip = base.clone().add(V(dx * reach, depth * 0.22, dz * reach))
+      const side = limb % 2 ? 1 : -1
+      const pitch = (roll(i, 5) - 0.5) * 0.60
+      if (near) {
+        const rootWidth = 0.11 * (1 - 0.75 * t)
+        tree.tube(base, elbow, rootWidth, rootWidth * 0.45, 4, bark, bark)
+      }
+
+      const tint = shade.clone().lerp(needles, 0.56 + 0.44 * roll(i, 6))
+      spray(base, tip, reach * 0.41, pitch + side * 0.54, tint)
+      // A pendant fan crosses the first and descends into the gap above the next whorl.
+      const hanging = base.clone().lerp(elbow, 0.19)
+      const skirt = base.clone().lerp(tip, 0.87).add(V(-dz * side * reach * 0.19, -depth, dx * side * reach * 0.19))
+      spray(hanging, skirt, reach * 0.42, pitch - side * 1.42, shade.clone().lerp(tint, 0.68))
+
+      if (near) for (let fork = 0; fork < 3; fork++) {
+        const sign = fork % 2 ? -side : side
+        const split = base.clone().lerp(tip, 0.23 + fork * 0.20)
+        const angleOff = angle + sign * (0.52 + 0.43 * roll(i, 9 + fork))
+        const extension = reach * (0.40 - fork * 0.064)
+        const end = split.clone().add(V(Math.cos(angleOff) * extension, -depth * (0.56 + 0.23 * fork), Math.sin(angleOff) * extension))
+        spray(split, end, extension * 0.42, sign * 1.08, tint)
+      }
     }
   }
-  // A crooked leader and one off-centre competing shoot interrupt the cone at the crown.
-  const leader = axis(1)
-  spray(axis(0.82), leader, spread * 0.12, 0.2, needles)
-  const fork = axis(fir ? 0.79 : 0.72)
-  spray(fork, fork.clone().add(V(-spread * 0.32, height * 0.14, spread * 0.16)), spread * 0.13, -0.6, needles)
-  if (legacyCrown) {
-    // Preserve the old slot's crown radius and leave the trunk geometry in place.
-    for (let at = crownStart; at < tree.pos.length; at += 3) {
-      const radius = Math.hypot(tree.pos[at], tree.pos[at + 2])
-      if (radius <= legacyCrown) continue
-      tree.pos[at] *= legacyCrown / radius
-      tree.pos[at + 2] *= legacyCrown / radius
-    }
+
+  // The tip grows out of the upper whorl. Short overlapping sprays fill in the leader.
+  const tip = axis(1)
+  const leaderSprays = near ? 3 : 2
+  for (let i = 0; i < leaderSprays; i++) {
+    const a = i * Math.PI * 2 / 3 + 0.4
+    const base = axis(0.81 + i * 0.025)
+    const end = tip.clone().add(V(Math.cos(a) * spread * 0.10, -0.045 * height, Math.sin(a) * spread * 0.10))
+    spray(base, end, spread * 0.13, i === 0 ? 0.46 : -0.96, needles)
+  }
+
+  // Legacy slots retain their original crown radius. The purpose-built trees stay
+  // inside their placement clearance even after the renderer's widest girth.
+  const crownRadius = legacyCrown || ALPINE_CROWN_RADIUS / 1.15
+  for (let at = crownStart; at < tree.pos.length; at += 3) {
+    const radius = Math.hypot(tree.pos[at], tree.pos[at + 2])
+    if (radius <= crownRadius) continue
+    tree.pos[at] *= crownRadius / radius
+    tree.pos[at + 2] *= crownRadius / radius
   }
   const geometry = tree.build()
   if (sprayStarts) {

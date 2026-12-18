@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
+import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from '../../src/world/terrain/alpineNeedleAtlas'
 import { ALPINE_CROWN_RADIUS } from '../../src/world/terrain/alpineCanopy'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
 import { alpineForestFloorSampler, forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
@@ -87,5 +88,25 @@ describe('Detailed canopy on other Alpine seeds', () => {
     }
     expect(treeUsesCanopy(data, SPECIES.bush)).toBe(false)
     expect(treeContact(SPECIES.bush, 1, true)).toBe('spring')
+  })
+})
+
+describe('Alpine canopy cutout', () => {
+  it('keeps bark opaque through mips and fills both sides of the near fan', () => {
+    const texture = alpineNeedleAtlas()
+    const coverage = (mip: { data: ArrayLike<number>; width: number; height: number }, u: number, v: number) =>
+      mip.data[(Math.floor(v * mip.height) * mip.width + Math.floor(u * mip.width)) * 4 + 1]
+    try {
+      for (const mip of texture.mipmaps) {
+        expect(coverage(mip, NEEDLE_BARK_U, 0.5)).toBe(255)
+      }
+      const base = texture.mipmaps[0]
+      const shoulder = needleSprayU(0.42)
+      expect(coverage(base, shoulder, 0.34)).toBeGreaterThan(255 * 0.42)
+      expect(coverage(base, shoulder, 0.66)).toBeGreaterThan(255 * 0.42)
+      expect(coverage(base, needleSprayU(0), 0.05)).toBe(0)
+    } finally {
+      texture.dispose()
+    }
   })
 })
