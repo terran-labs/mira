@@ -52,6 +52,8 @@ export interface CloudSky {
    * Absent on production default (0) and at high sun, leaving cloud colours unchanged.
    */
   sunPathTint?: RGB
+  /** Daylight palette weight from the adopted Sierra V4 terrain and actual sun height. */
+  glacialDaylight?: number
 }
 
 /** Overhead light incident on a cloud top, including the diffuse auroral tint. */
@@ -181,15 +183,21 @@ export function cloudPalette(
   strata: Readonly<CloudStrata>,
   night = 0,
   out: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] },
+  glacialDaylight = 0,
 ): CloudPalette {
   const n = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 0
   const lift = 0.45 * n
   const lt = strata.tint
   const st = strata.shadowTint
+  const day = Math.max(0, Math.min(1, glacialDaylight)) * (1 - n)
   for (let i = 0; i < 3; i++) {
-    const l = Number.isFinite(lt[i]) ? Math.max(0, Math.min(1.5, lt[i])) : 1
+    let l = Number.isFinite(lt[i]) ? Math.max(0, Math.min(1.5, lt[i])) : 1
     const sRaw = Number.isFinite(st[i]) ? Math.max(0, Math.min(1.5, st[i])) : l
-    const s = sRaw + (l - sRaw) * lift
+    let s = sRaw + (l - sRaw) * lift
+    if (day > 0) {
+      l += (GLACIAL_CLOUD_LIT[i] - l) * day
+      s += (GLACIAL_CLOUD_SHADE[i] - s) * day
+    }
     out.lit[i] = l
     out.shade[i] = s
     const ratio = s / Math.max(l, 0.05)
@@ -197,6 +205,9 @@ export function cloudPalette(
   }
   return out
 }
+
+const GLACIAL_CLOUD_LIT = [0.98, 0.94, 0.88] as const
+const GLACIAL_CLOUD_SHADE = [0.48, 0.57, 0.68] as const
 
 /** A planet's strata. An airless world has none, whatever its look. */
 export function strataFor(look: unknown, atmosphere: number): Readonly<CloudStrata> {

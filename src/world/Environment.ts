@@ -24,6 +24,8 @@ import { flashSwitches } from '../core/flashSwitches'
 import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
+import type { TerrainData } from './terrain/generate'
+import { isGlacialBasin } from './terrain/sierraBasin'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
@@ -1077,7 +1079,7 @@ export function createEnvironment(
     // The world's lowest ground (issue 489), for the sky's ground and the horizon culling while
     // the camera is below height 0 (curve.viewFloor). Read from the world's own height grid,
     // once per grid; the curve takes it from the next frame's horizon on.
-    const worldData = (_terrain as Partial<{ data: { heights?: Float32Array; settings?: { dry?: number } } }>).data
+    const worldData = (_terrain as Terrain & { data?: Pick<TerrainData, 'heights' | 'settings'> }).data
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
     setWorldLowest(worldLowest)
     atmoLive.groundRadius = atmoLive.radius
@@ -1698,7 +1700,9 @@ export function createEnvironment(
       fillNight[2] * flatShare + cachedStarFlat[2] * FLAT_CLOUD_FILL,
     )
     // Sync biome-accented cloud palette onto the dome's flat cloud layer and Martian wisps (#677).
-    cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette)
+    cloudSky.glacialDaylight = air > 0 && worldData?.settings && isGlacialBasin(worldData)
+      ? smoothstep(0.06, 0.40, sun[1]) : 0
+    cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette, cloudSky.glacialDaylight)
     ;(sky.cloudLitTint.value as THREE.Vector3).set(cachedCloudPalette.lit[0], cachedCloudPalette.lit[1], cachedCloudPalette.lit[2])
     ;(sky.cloudShadeTint.value as THREE.Vector3).set(cachedCloudPalette.shade[0], cachedCloudPalette.shade[1], cachedCloudPalette.shade[2])
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight

@@ -551,7 +551,7 @@ export function cloudVolumeStrata(
     // via `albedo`, while ambient sky/underside fill takes `palette.shade` via `shadeRatio * albedo`.
     // `s.horizon` stays un-tinted so distant horizon-haze fallback matches true sky radiance, while
     // `s.horizonShade` carries the biome shadow tint into cloud ambient lighting.
-    cloudPalette(s.strata, s.night, palette)
+    cloudPalette(s.strata, s.night, palette, atmoCap > 0 ? sky?.glacialDaylight : 0)
     s.albedo.set(palette.lit[0], palette.lit[1], palette.lit[2])
     const sr0 = palette.shadeRatio[0], sr1 = palette.shadeRatio[1], sr2 = palette.shadeRatio[2]
     s.zenith.set(s.zenith.x * sr0, s.zenith.y * sr1, s.zenith.z * sr2)
