@@ -1,7 +1,7 @@
 import { RECIPE_IDS } from '../../../shared/recipes'
 import { GAMEPLAY_STATES } from '../../audio/score/soundscapes'
 import { ATMOSPHERE_CAMERA_IDS, DEFAULT_ATMOSPHERE_PLANET, normalizeAtmospherePlanet } from './atmospherePresets'
-import { sections } from './routes'
+import { npcStudyFromQuery, sections } from './routes'
 import {
   parseSpaceBasesState,
   SPACE_BASE_DESIGN_IDS,
@@ -106,6 +106,8 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         choice('env', ['surface', 'underwater']); number('morph', 0, 100)
         break
     }
+  } else if (section === 'npcs') {
+    result.set('item', npcStudyFromQuery(query).id)
   } else if (section === 'ufo studies') {
     // The studies' own selectors, so a link can open a particular shape or finish. Only the keys
     // the studies read are forwarded; their page validates each value against its own lists.

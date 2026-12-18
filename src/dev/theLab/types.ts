@@ -12,7 +12,7 @@ export interface Model {
 export interface Exhibit {
   id: string
   label: string
-  category: Category
+  category: Category | 'NPCs'
   build(look: number, ctx: {renderer: THREE.WebGPURenderer; camera: THREE.PerspectiveCamera}): Model | Promise<Model>
   parameters?: string[]
 }
