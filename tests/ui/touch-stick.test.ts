@@ -35,7 +35,7 @@ it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignor
   const latch = new ThrottleLatch()
   const reset = bindThrottleButton(button, input, direction, () => true, down => {
     input.external.z = down ? direction : 0
-  }, new AbortController().signal)
+  }, new AbortController().signal, () => true)
   const send = (type: string, pointerId: number) => button.dispatchEvent(Object.assign(new Event(type), { pointerId }))
   const sample = () => latch.apply(input, { ...input.poll() }, true, 1 / 60)
   send('pointerdown', 1); send('pointerdown', 2); send('pointerup', 1); send('lostpointercapture', 1)
@@ -57,6 +57,68 @@ it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignor
     expect(latch.value).toBeNull()
     expect(input.external.z).toBe(0)
   }
+})
+
+it.each([
+  [1, false, false], [-1, false, true], [1, true, true], [-1, true, false],
+] as const)('latches the observed Jet touch pair (%s, flight %s, queued %s)', (direction, flight, queued) => {
+  const input = new Input(new EventTarget() as Window), latch = new ThrottleLatch()
+  const button = Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLButtonElement
+  const reset = bindThrottleButton(button, input, direction, () => true, down => {
+    input.external.z = down ? direction : 0
+  }, new AbortController().signal, () => true)
+  input.state.special = flight
+  input.sampleTouchDrive(.8, 1)
+  const latchedThrottle = direction === 1 ? 1 : flight ? 0 : -1
+  // Preserve the proportions of the observed 187 ms press and 165 ms gap if the window is tuned.
+  const relative = (ms: number) => 1000 + ms * (jetDoubleTap.value / .3)
+  const send = (type: string, timeStamp: number) => {
+    const event = Object.assign(new Event(type), { pointerId: 1 })
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    button.dispatchEvent(event)
+  }
+  const frame = () => {
+    const command = { ...input.poll() }
+    latch.apply(input, command, true, 1 / 60)
+    return command
+  }
+
+  send('pointerdown', relative(0))
+  if (!queued) {
+    expect(frame()).toMatchObject({ y: .8, z: direction })
+    expect(latch.value).toBeNull()
+  }
+  send('pointerup', relative(187))
+  if (!queued) expect(frame().z).toBe(0)
+  send('pointerdown', relative(352))
+  if (!queued) {
+    expect(frame().z).toBe(latchedThrottle)
+    expect(latch.value).toBe(Number(direction > 0))
+  }
+  send('pointerup', relative(516))
+  expect(frame()).toMatchObject({ y: .8, z: latchedThrottle })
+  expect(latch.value).toBe(Number(direction > 0))
+  send('pointerdown', relative(537)); send('pointerup', relative(577))
+  expect(frame().z).toBe(0)
+  expect(latch.value).toBeNull()
+
+  const overWindow = Math.ceil(jetDoubleTap.value * 1000) + 1
+  const start = relative(577) + overWindow
+  // A long hold cannot prime a latch even when the next touch lands immediately after lift.
+  send('pointerdown', start)
+  send('pointerup', start + overWindow)
+  send('pointerdown', start + overWindow + 1)
+  expect(frame().z).toBe(direction)
+  expect(latch.value).toBeNull()
+  reset()
+  // A short tap cannot prime a latch past the full gap, either.
+  const later = start + 2 * overWindow
+  send('pointerdown', later)
+  send('pointerup', later + 1)
+  send('pointerdown', later + 1 + overWindow)
+  expect(frame().z).toBe(direction)
+  expect(latch.value).toBeNull()
+  reset()
 })
 
 it('recognizes two full drive strokes between polls and discards interrupted or late strokes', () => {

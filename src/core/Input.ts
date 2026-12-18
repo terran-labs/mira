@@ -42,7 +42,7 @@ const HELD_DRIVE_KEYS = new Set([
   'ShiftLeft', 'ShiftRight',
 ])
 
-type ThrottleEdge = { source: string; direction: number; at: number; kind: 'press' | 'move' | 'cancel' }
+type ThrottleEdge = { source: string; direction: number; at: number; kind: 'press' | 'release' | 'move' | 'cancel' }
 const NEUTRAL = .12
 const FULL_STROKE = .75
 // A channel must return near centre before another full stroke counts.
@@ -176,8 +176,11 @@ export class Input {
   pressThrottle(direction: number, timeMs = performance.now()): void {
     this.throttleDown(direction > 0 ? 'touchUp' : 'touchDown', direction, timeMs)
   }
-  releaseThrottle(direction: number): void {
-    this.throttleButtons.delete(direction > 0 ? 'touchUp' : 'touchDown')
+  releaseThrottle(direction: number, timeMs?: number): void {
+    const source = direction > 0 ? 'touchUp' : 'touchDown'
+    if (this.throttleButtons.delete(source) && timeMs !== undefined) {
+      this.throttleEdge(source, direction, 'release', timeMs)
+    }
   }
   private get touchThrottleHeld(): boolean { return this.throttleButtons.has('touchUp') || this.throttleButtons.has('touchDown') }
   conflictingThrottle(jet: boolean, source?: string): boolean {

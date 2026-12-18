@@ -27,7 +27,7 @@ export { STICK_REGION } from './TouchPreferences'
 /** One press per physical button, even when two fingers overlap on it. */
 export function bindThrottleButton(
   button: HTMLButtonElement, input: Input, direction: 1 | -1, enabled: () => boolean,
-  held: (down: boolean) => void, signal: AbortSignal,
+  held: (down: boolean) => void, signal: AbortSignal, jetTapTiming?: () => boolean,
 ): () => void {
   const pointers = new Set<number>()
   button.addEventListener('pointerdown', event => {
@@ -45,7 +45,7 @@ export function bindThrottleButton(
       if (!pointers.delete(event.pointerId)) return
       if (name !== 'pointerup') input.cancelThrottle()
       if (!pointers.size) {
-        input.releaseThrottle(direction)
+        input.releaseThrottle(direction, name === 'pointerup' && jetTapTiming?.() ? event.timeStamp : undefined)
         held(false)
       }
     }, { signal })
@@ -223,7 +223,7 @@ export class TouchControls {
           else this.thrust.delete(action)
           this.syncThrust()
           button.classList.toggle('held', down)
-        }, signal)
+        }, signal, () => this.kind === 'jet')
         this.resetters.push(reset)
         this.trimResetters.push(reset)
         continue
