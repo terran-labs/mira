@@ -1988,6 +1988,10 @@ function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): v
 
 type LocalGround = (x: number, z: number) => number
 
+/** Optional detailing stays in the caller's bundle and uses the same material batches. */
+export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder'>,
+  plan: SpaceBasePlan, lod: SpaceBaseLod) => void
+
 const baseSupports = new WeakMap<SpaceBasePlan, { ground?: LocalGround; choices: readonly number[] }>()
 
 /**
@@ -1999,6 +2003,7 @@ export function buildSpaceBaseGeometry(
   lod: SpaceBaseLod = 1,
   buildCollider = true,
   localGroundY?: (lx: number, lz: number) => number,
+  detail?: BaseDetail,
 ): BuiltSpaceBase {
   const hasSupports = plan.primitives.some(p =>
     p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||
@@ -2021,6 +2026,7 @@ export function buildSpaceBaseGeometry(
     baseSupports.set(plan, { ground: localGroundY, choices: supportChoices })
   }
   m.emitGuards(lod)
+  detail?.(m, plan, lod)
   return m.finish(plan, lod)
 }
 

@@ -39,6 +39,18 @@ export type SpaceBaseSiteResponse =
   | { readonly id: number; readonly site: Omit<SpaceBaseSite, 'sampler'> | null }
   | { readonly id: number; readonly error: string }
 
+// Where a rigid apron cannot follow a hillside across its entire width, let the
+// district grader form the approach lanes and the ramp builder seat their toes.
+function gradedCourt(core: SpaceBasePlan): SpaceBasePlan {
+  const primitives = core.primitives.filter(p => p.kind !== 'ramp' || !p.terrainSeated || p.guardRails)
+  return {
+    ...core,
+    primitives: primitives.map(p => p.kind === 'ramp' && p.terrainSeated
+      ? { ...p, terrainSeated: false, groundEntry: true }
+      : p),
+  }
+}
+
 export function spaceBaseSite(source: TerrainData, design: SpaceBaseDesignId, sea: number) {
   const data = { ...source, heights: source.heights.slice() }
   const sampler = new HeightSampler(data)
@@ -58,16 +70,17 @@ export function spaceBaseSite(source: TerrainData, design: SpaceBaseDesignId, se
   // A terrain-seated apron can straddle a heightfield edge. Refine the coarse search
   // by one cell around each Arrival Court candidate while retaining the same clearance checks.
   const positions = function* () {
-    yield* candidates
+    for (const p of candidates) yield { ...p, grade: false }
     if (!arrival) return
     const cell = data.cell
     for (const [dx, dz] of [[cell, 0], [-cell, 0], [0, cell], [0, -cell]]) {
-      for (const { x, z } of candidates) yield { x: x + dx, z: z + dz }
+      for (const { x, z } of candidates) yield { x: x + dx, z: z + dz, grade: false }
     }
+    for (const p of candidates) yield { ...p, grade: true }
   }
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY)
-  for (const { x, z } of positions()) {
+  for (const { x, z, grade } of positions()) {
     const interior = (wx: number, wz: number) => Math.abs(wx) < half && Math.abs(wz) < half
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !dry(x, z)) continue
     const y = sampler.heightAt(x, z)
@@ -75,7 +88,8 @@ export function spaceBaseSite(source: TerrainData, design: SpaceBaseDesignId, se
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       const localGroundY = (lx: number, lz: number) =>
         sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y
-      const core = regularCore ?? buildArrivalCourtPlan(look, data.seed, localGroundY)
+      const original = regularCore ?? buildArrivalCourtPlan(look, data.seed, localGroundY)
+      const core = grade ? gradedCourt(original) : original
       const plinth = arrival ? 0 : Math.min(36, Math.max(24, core.footprintRadius * 0.56))
       const placed = planDistrictSite(
         sampler, core, expand, x, z, y, yaw, plinth, (wx, wz) => interior(wx, wz) && dry(wx, wz),

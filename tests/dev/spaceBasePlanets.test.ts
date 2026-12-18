@@ -7,6 +7,8 @@ import { spaceBaseBiome, spaceBaseSite } from '../../src/dev/theLab/spaceBasesTe
 import { standaloneForgeURL } from '../../src/dev/theLab/standaloneRoute'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { BUGGY_CHASSIS, BUGGY_WHEELS } from '../../src/vehicles/MiraBuggy'
+import { gardenDesign, gardenView } from '../../src/dev/theLab/spaceBaseGardens'
+import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 
 describe('Space Bases planet visits', () => {
   it('cycles through the lobby once and keeps the other terrain links selectable', () => {
@@ -51,6 +53,13 @@ describe('Space Bases planet visits', () => {
     expect(world).toContain('world.arrivalCourt=1')
   })
 
+  it('keeps Arrival Court available on Fire when its rigid aprons cannot fit', () => {
+    const terrain = spaceBaseBiome('volcanic', 42)
+    const site = spaceBaseSite(terrain.data, 'arrival-court', terrain.sea)
+    expect(site).toBeTruthy()
+    expect(site!.sampler.heightAt(site!.x, site!.z)).toBeGreaterThan(terrain.sea)
+  }, 15_000)
+
   it.each(basePlanets)('finds a district with dry ground beneath the Buggy on $label', ({ biome }) => {
     const { seed, archetype } = featuredBase(biome)
     const terrain = spaceBaseBiome(biome, seed)
@@ -58,6 +67,19 @@ describe('Space Bases planet visits', () => {
     expect(site, archetype).not.toBeNull()
     if (!site) return
     expect(site.plan.primitives.length).toBeGreaterThan(site.core.primitives.length)
+    const { plan, detail } = gardenDesign(biome, site.plan)
+    const view = gardenView(plan, biome, 0.8)
+    expect(view && [...view.eye, ...view.target].every(Number.isFinite)).toBe(true)
+    const plain = buildSpaceBaseGeometry(plan, 1)
+    const dressed = buildSpaceBaseGeometry(plan, 1, true, undefined, detail)
+    // Roof colliders may cover the closed conservatories, never the lane around them.
+    const extra = dressed.collider.vertices.subarray(plain.collider.vertices.length)
+    expect(extra.length).toBeGreaterThan(0)
+    for (let i = 0; i < extra.length; i += 3) {
+      const onRing = dressed.biosphereDomes.some(d =>
+        Math.hypot(extra[i] - d.x, extra[i + 2] - d.z) <= d.radius + Math.max(0.24, d.radius * 0.028))
+      if (!onRing) throw Error(`Roof overhangs the driving lane on ${biome}`)
+    }
     const pose = spaceBaseSpawnPose(site.core, archetype)
     const x = site.x + pose.x * Math.cos(site.yaw) + pose.z * Math.sin(site.yaw)
     const z = site.z - pose.x * Math.sin(site.yaw) + pose.z * Math.cos(site.yaw)

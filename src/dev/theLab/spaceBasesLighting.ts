@@ -147,8 +147,11 @@ export function createSpaceBasesLighting(
     sky.sunE.value = sunE(sun.y)
     sky.twilightColor.value.fromArray(twilightTint(atmosphere)).multiplyScalar(twilightAmount(sun.y) * TWILIGHT_LEVEL)
     sky.nightColor.value.set(night ? 0.025 : 0, night ? 0.04 : 0, night ? 0.085 : 0)
-    sky.starBrightness.value = night ? 1 : 0
-    sky.starFieldGain.value = night ? 1 : 0
+    // The sky object survives a planet swap. A vacuum has no weather layer.
+    const airless = atmosphere.atmosphere === 0
+    sky.cloudCoverage.value = airless ? 0 : Number(recipe['weather.cloudCoverage'] ?? 0.4)
+    sky.starBrightness.value = night ? 1 : airless ? 0.6 : 0
+    sky.starFieldGain.value = night || airless ? 1 : 0
 
     keyAxis.copy(sun)
     if (night) keyAxis.negate()
