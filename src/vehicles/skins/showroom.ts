@@ -1190,7 +1190,7 @@ function canUseTyrePalette(sources: readonly Standard[], roles: readonly Surface
  * emission node the mesh's material already had, if any: a skin may add its own glow to it after
  * merging (the Mira stator tips do), and every tier must keep that.
  */
-function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, meshName: string, authoredEmission: N | null, accent: T.Color | null, instancedScroll = false, stator?: StatorEmission): T.Material {
+function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, meshName: string, authoredEmission: N | null, accent: T.Color | null, instancedScroll = false, stator?: StatorEmission, interpolatePackedColor = false): T.Material {
   const roles = sources.map(s => roleOf(s, meshName))
   // The cockpit canopy is its own draw (see `separate` in mergeStatic), so it can blend.
   if (!merged && (roles[0] === 'canopy' || (roles[0] === 'glass' && paintCanopy.value))) return buildCanopy(sources[0], tier, accent)
@@ -1310,7 +1310,12 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     const emU = emMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const w = paletteWeights(id!)
     const cr = paletteSum(crU, w), em = paletteSum(emU, w)
-    color = cr.xyz
+    // Resolve colors at each vertex for meshes with mixed slots on a triangle.
+    // Other palette channels still use the fragment selector.
+    color = interpolatePackedColor
+      ? paletteSum(crU, paletteWeights(attribute<'float'>('surfaceId', 'float').round().toVar())).xyz
+        .toVarying('vShowPackedBaseColor')
+      : cr.xyz
     hasEmission = true
     emission = em.xyz
     metalness = em.w
@@ -2124,7 +2129,7 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
  * nothing that is read per object (colours, accent). Null when the surface carries emission of
  * its vehicle's own (see standardEmission): that one is built for its vehicle alone.
  */
-function signature(sources: readonly Standard[], merged: boolean, tier: number, meshName: string, authored: N | null, accent: T.Color | null, instanced: boolean, decorate: Decorate, heated: boolean, stator?: StatorEmission): string | null {
+function signature(sources: readonly Standard[], merged: boolean, tier: number, meshName: string, authored: N | null, accent: T.Color | null, instanced: boolean, decorate: Decorate, heated: boolean, stator?: StatorEmission, interpolatePackedColor = false): string | null {
   if (authored && !stator && !standardEmission.has(authored)) return null
   if (tier === 0 && merged && sources.length <= PLAIN_PALETTE_SLOTS) {
     const m = sources[0]
@@ -2148,7 +2153,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
-    ].join('|')
+    ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
     for (let i = 0; i < sources.length; i++) { void sources[i].roughness; void sources[i].metalness }
@@ -2338,13 +2343,14 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
           const useMerged = Boolean(packed) || singlePalette
           const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
-          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator)
+          const interpolatePackedColor = Boolean(packed) && e.source.userData.interpolatePackedColor === true
+          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
-              : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
+              : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator, interpolatePackedColor)
             // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
             if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
