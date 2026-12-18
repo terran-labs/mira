@@ -1,8 +1,10 @@
 import type { TerrainData, TerrainPass } from './generate'
 import { KIND_ALPINE } from './settings'
+import { makeGraniticRelief } from './sierraRelief'
 
 export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
-  return settings.kind === KIND_ALPINE && settings.alpineAscent === 1 && settings.alpineRelief === 3
+  return settings.kind === KIND_ALPINE && settings.alpineAscent === 1
+    && (settings.alpineRelief === 3 || settings.alpineRelief === 4)
 }
 
 const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
@@ -185,6 +187,7 @@ export const sierraBasinPass: TerrainPass = {
     const { size, resolution: n, cell, layout, heights } = data
     const shape = makeShape(data.seed)
     const half = size / 2
+    const relief = data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
     const start = Math.min(346, half * 0.52)
     const scale = Math.max(1, 2650 / half)
     const pad = {x:0, z:24, dirX:0, dirZ:1}
@@ -209,11 +212,20 @@ export const sierraBasinPass: TerrainPass = {
         const x = i*cell - half
         const wx = .5*smooth(.87,1,Math.abs(x)/half)
         const otherX = x - Math.sign(x)*size
-        let y = sample(x,z)
-        if (wx) y = lerp(y,sample(otherX,z),wx)
-        if (wz) {
-          const across = sample(x,otherZ)
-          y = lerp(y, wx ? lerp(across,sample(otherX,otherZ),wx) : across,wz)
+        // Preserve the original inlet, lake bed, launch and wildlife shelf
+        // before blending out into the new glacial structure.
+        const useRelief = relief ? smooth(0, 85, Math.max(Math.abs(x) - 170, -z - 380, z - 85)) : 0
+        let y: number
+        if (relief && useRelief === 1) {
+          y = relief(x, z)
+        } else {
+          y = sample(x,z)
+          if (wx) y = lerp(y,sample(otherX,z),wx)
+          if (wz) {
+            const across = sample(x,otherZ)
+            y = lerp(y, wx ? lerp(across,sample(otherX,otherZ),wx) : across,wz)
+          }
+          if (relief && useRelief > 0) y = lerp(y, relief(x, z), useRelief)
         }
         // A low shelf behind the inlet with a smooth transition to the strand.
         const distance = norm(x,z-pad.z)

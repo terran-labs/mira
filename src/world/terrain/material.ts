@@ -2135,6 +2135,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeAlpine = false
   let biomeAscent = false
   let biomeSierra = false
+  let biomeGranitic = false
   let curAscentGranite: GroundNode | null = null
   let biomeRouteLook = false
   let biomeSparkle = false
@@ -2288,6 +2289,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
     const glacial = curGlacial
     const ascentStone = curAscentGranite
+    const sierra = biomeSierra
+    const granitic = biomeGranitic
     const shadeCover = coverShade
     let col = base.col
     const curZone = withAlpine ? base.zone : float(0)
@@ -2597,10 +2600,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
         })
       }
-      if (biomeSierra && ascentStone) {
+      if (sierra && ascentStone) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
-          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine, worldFoot, withSnow ? snowLine : null)
+          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
+            worldFoot, withSnow ? snowLine : null, granitic)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {
@@ -3150,7 +3154,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
-    | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0)
+    | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -3212,7 +3216,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1))
       const richGranite = rich && geoTier2 && !leanMobile
       curAscentGranite = biomeSierra
-        ? sierraStone(p, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
+        ? sierraStone(p, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite, biomeGranitic)
         : biomeAscent
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
@@ -3419,7 +3423,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextSnow = snowLine.value < 10000
       const nextAlpine = look === LOOK_ALPINE
       const nextAscent = nextAlpine && ascent
-      const nextSierra = ascent && relief === 3
+      const nextGranitic = ascent && relief === 4
+      const nextSierra = nextGranitic || (ascent && relief === 3)
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS
@@ -3433,7 +3438,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextWetShore = wantWetShore(nextLava)
       if (
         nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
-        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra
+        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra || nextGranitic !== biomeGranitic
         || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
         || nextMars !== biomeMars || nextLeanMobile !== leanMobile || includeDecking !== prevDecking
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
@@ -3448,6 +3453,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeAlpine = nextAlpine
         biomeAscent = nextAscent
         biomeSierra = nextSierra
+        biomeGranitic = nextGranitic
         biomeRouteLook = nextRouteLook
         biomeSparkle = nextSparkle
         biomeMars = nextMars
