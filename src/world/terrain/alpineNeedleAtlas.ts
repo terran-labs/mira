@@ -105,6 +105,17 @@ export function sierraNeedleAtlas(glacial = false) {
     }
   }
   const rachis = (x: number) => 64 + 3.7 * Math.sin((x - 4) * Math.PI / 95) - 0.026 * (x - 4)
+  function glacialCollar(x: number, y: number): number {
+    const t = (x - 3) / (SPRAY_WIDTH - 6)
+    if (t <= 0 || t >= 1) return 0
+    const envelope = Math.min(t / 0.43, (1 - t) / 0.57)
+    const center = rachis(x)
+    const side = y < center ? -1 : 1
+    const lobes = 0.85 + 0.13 * Math.sin(x * 0.34 + side * 1.55) + 0.08 * Math.sin(x * 0.83 - side)
+    const width = Math.min(40 * envelope, 26 * envelope ** 0.69 * lobes)
+    const offset = Math.abs(y - center)
+    return smoothstep(width + 1.8, Math.max(0, width - 2.2), offset)
+  }
   for (let x = 4; x < 99; x += 9.5) {
     stroke(fine, x, rachis(x), x + 9.5, rachis(x + 9.5), 1.05)
     stroke(body, x, rachis(x), x + 9.5, rachis(x + 9.5), 3.1)
@@ -154,8 +165,11 @@ export function sierraNeedleAtlas(glacial = false) {
       const t = (x - 3) / (SPRAY_WIDTH - 6)
       const margin = 51 * Math.min(t / 0.46, (1 - t) / 0.54)
       const fade = smoothstep(margin + 1, margin - 2, Math.abs(y + 0.5 - SIZE * 0.5))
-      fine[i] = Math.round(fine[i] * fade)
-      body[i] = Math.round(body[i] * fade)
+      // The older needles form overlapping layers around the twig. The drawn
+      // branchlet strokes still supply the ragged outer fringe.
+      const collar = glacialCollar(x + 0.5, y + 0.5)
+      fine[i] = Math.round(Math.max(fine[i], 195 * collar) * fade)
+      body[i] = Math.round(Math.max(body[i], 228 * collar) * fade)
     }
   }
 
@@ -176,7 +190,8 @@ export function sierraNeedleAtlas(glacial = false) {
     const x = i % SIZE, y = Math.floor(i / SIZE)
     const tip = Math.min(1, Math.hypot((x - 9) / SPRAY_WIDTH, (y - 64) / 55))
     const mottling = pperlin(x / 16, y / 16, 211, 8, 8)
-    return Math.round(56 + tip * 117 + 51 * mottling + (hash2(x, y, 915) & 31))
+    const collar = glacial ? glacialCollar(x + 0.5, y + 0.5) : 0
+    return Math.round(56 + tip * 117 + 51 * mottling + (hash2(x, y, 915) & 31) - collar * 19)
   })
   let [barkR, barkG, barkB] = sierraBarkTiles()
   const mips = []
@@ -197,11 +212,14 @@ export function sierraNeedleAtlas(glacial = false) {
       // above cutoff through every mip so the twig never drops out at a tier change.
       const spine = Math.abs(y + 0.5 - width * 0.5) <= Math.max(0.5, width / 90)
         && x * SIZE / width <= SPRAY_WIDTH && (x + 1) * SIZE / width >= 2
-      const minAlpha = spine ? cutoff + 32 : width <= 2 ? cutoff + 6 : 0
+      const stamp = SIZE / width
+      const collar = glacial && width <= 16 && width > 2
+        ? glacialCollar((x + 0.5) * stamp, (y + 0.5) * stamp) : 0
+      const minAlpha = Math.max(spine ? cutoff + 32 : width <= 2 ? cutoff + 6 : 0, (cutoff + 55) * collar)
       const alpha = Math.max(minAlpha, Math.min(255, Math.round(values[i] * scale)))
       const l = light[i] / 255
       const at = (y * width * 2 + x) * 4
-      rgba.set([50 + 108 * l, 62 + 106 * l, 49 + 84 * l, alpha], at)
+      rgba.set(glacial ? [47 + 104 * l, 61 + 99 * l, 48 + 80 * l, alpha] : [50 + 108 * l, 62 + 106 * l, 49 + 84 * l, alpha], at)
       rgba.set([barkR[i], barkG[i], barkB[i], 255], at + width * 4)
     }
     mips.push({ data: rgba, width: width * 2, height: width })
