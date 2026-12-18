@@ -24,7 +24,7 @@ const glacialStone = Fn(([cell, point, patch]: [Node<'vec2'>, Node<'vec2'>, Node
   return vec2(weight, tone.mul(weight))
 }, { cell: 'vec2', point: 'vec2', patch: 'float', return: 'vec2' })
 
-function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: Node<'float'>): N {
+function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: Node<'float'>): Node<'vec3'> {
   // Shift and bend the lattice in world space. Its finer grit fades before it can shimmer.
   const bend = vec2(sin(bed.y.mul(2.8).add(bed.x.mul(0.58))), sin(bed.x.mul(2.1).sub(bed.y.mul(0.72)))).toVar()
   const warped = bed.add(bend.mul(0.16)).toVar()
@@ -38,10 +38,10 @@ function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: N
     .add(glacialStone(base.add(vec2(0, 1)), point, patch))
     .add(glacialStone(base.add(vec2(1, 1)), point, patch)).toVar()
   const matrix = mix(color(0x343a33), color(0x4a463a), patch)
-  const slate = vec3(color(0x3e413b))
-  const granite = vec3(color(0x777062))
+  const slate = color(0x3e413b)
+  const granite = color(0x777062)
   const cover = stones.x.min(1).toVar()
-  const mineral = mix(matrix, slate, cover).add(granite.sub(slate).mul(stones.y.div(stones.x.max(1))))
+  const mineral = mix(matrix, slate, cover).add(granite.rgb.sub(slate.rgb).mul(stones.y.div(stones.x.max(1))))
   const grit = sin(dot(warped, vec2(97, 61))).mul(sin(dot(warped, vec2(-72, 113)).add(bend.x.mul(3))))
   const gritShare = float(1).sub(smoothstep(2.5, 8, distance)).mul(0.10)
   const detail = float(1).sub(smoothstep(5, 15, distance))
@@ -135,14 +135,23 @@ export const sierraLakeLook = {
       return vec4(radiance.mul(mask), float(1).sub(mask))
     })().toVar()
   },
-  gravel(body: N, xz: N, depth: N, path: N, toEye: N, distance: N, foam: N, glacial: Node<'float'>): N {
+  gravel(
+    body: Node<'vec3'>,
+    xz: Node<'vec2'>,
+    depth: Node<'float'>,
+    path: Node<'float'>,
+    toEye: Node<'vec3'>,
+    distance: Node<'float'>,
+    foam: Node<'float'>,
+    glacial: Node<'float'>,
+  ): Node<'vec3'> {
     return Fn(() => {
       const out = vec3(body).toVar()
       If(depth.greaterThan(0.035).and(depth.lessThan(2.8)).and(path.lessThan(5.5)).and(distance.lessThan(25)), () => {
         const eye = vec3(toEye)
         // A water/air IOR of 1.333 bends the bedwards ray even when the view grazes the surface.
         const slope = eye.xz.mul(0.75).div(eye.y.mul(eye.y).mul(0.5625).add(0.4375).sqrt())
-        const bed = vec2(xz).sub(slope.mul(depth)).toVar()
+        const bed: Node<'vec2'> = vec2(xz).sub(slope.mul(depth)).toVar()
         const share = smoothstep(0.035, 0.18, depth).mul(float(1).sub(smoothstep(1.0, 2.8, depth)))
           .mul(float(1).sub(smoothstep(1.7, 5.5, path))).mul(float(1).sub(smoothstep(8, 25, distance)))
           .mul(float(1).sub(foam))
