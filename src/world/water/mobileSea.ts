@@ -21,7 +21,7 @@ import {
 } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopWeight0, currentSeaDetailSnapshot, detailHeight, detailOn,
-  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  gustBandsAt, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 import {
   waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
@@ -39,7 +39,8 @@ import { cutCockpit } from './vehicleCutout'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
-import { alpineLakeLook } from './alpineLakeLook'
+import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
+import { createSierraCanopyBed } from './sierraCanopyBed'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -236,6 +237,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
   const p = positionWorld
   const bedMap = texture(NO_BED)
+  const sierraBed = alpineAscentLake && mode === 'sea' ? createSierraCanopyBed(texture => { bedMap.value = texture }) : null
+  if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
   const bedTexels = bedFrame.w
@@ -429,7 +432,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
   const lakeLook = alpineAscentLake ? alpineLakeLook : null
-  const extinction = lakeLook ? negInvClarity1.mul(lakeLook.extinction) : negInvClarity1
+  const sierra = sierraBed ? sierraLakeLook : null
+  const extinction = lakeLook ? negInvClarity1.mul((sierra ?? lakeLook).extinction) : negInvClarity1
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
@@ -677,7 +681,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
       const NdotV = max(upNormal.dot(viewDir), float(0.002)).toVar()
-      const rawReflect = reflect(viewDir.negate(), upNormal)
+      const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
+      const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust) : upNormal
+      const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toVar()
       const mip = envMaxLodU.mul(rough).mul(float(2).sub(rough)).toVar()
       const envSpec = vec3(0).toVar()
@@ -691,19 +697,24 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         ambientSky.assign(vec3(0.28, 0.34, 0.42).mul(day))
       })
 
-      if (lakeLook && mode === 'sea') {
-        const land = lakeLook.landscape(p, reflectDir, bedAt, sunDir, sunLightCol, true)
+      if (sierra) {
+        const land = sierra.landscape(p, reflectDir, xz => {
+          const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
+          return packed.add(vec2(bedFrame.z, 0))
+        }, sunDir, sunLightCol, true)
         envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU).mul(liquidDaylightNode)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toVar()
       const f2 = f1.mul(f1).toVar()
       const f90 = max(float(1).sub(rough), float(0.04))
-      const fresnel = float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1))).toVar()
+      const fresnel = (sierra
+        ? sierra.fresnel(lakeNormal.dot(viewDir), depth, f90)
+        : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toVar()
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
-      const bodyWithGravel = lakeLook ? lakeLook.gravel(aboveCol, p.xz, depth, path, viewDir, dist, foam) : aboveCol
+      const bodyWithGravel = lakeLook ? (sierra ?? lakeLook).gravel(aboveCol, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
       let sunSpec: N
@@ -738,7 +749,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         sunSpec = sp
       }
 
-        const glint = lakeLook ? sunSpec.mul(lakeLook.glint) : sunSpec
+        const glint = sierra ? sunSpec.mul(sierra.glint(depth, lakeGust)) : lakeLook ? sunSpec.mul(lakeLook.glint) : sunSpec
         const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint)
         const foamOp = foam.mul(0.9).toVar()
         const bedDist = sightPath(depth, grazingHere)
@@ -810,12 +821,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
   return {
     material,
+    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      bedMap.value = bed.texture
+      if (sierraBed) sierraBed.setBed(bed)
+      else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },

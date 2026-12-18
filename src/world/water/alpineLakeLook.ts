@@ -1,54 +1,95 @@
-import { Fn, If, color, dot, float, fract, mix, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, dot, float, fract, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL nodes
+
+export const sierraLakeLook = {
+  extinction: 0.55,
+  reflectionNormal(normal: N, depth: N, gust: N): N {
+    const strength = smoothstep(0.12, 2.1, depth).mul(mix(float(0.43), float(1.05), gust)).add(0.16)
+    return vec3(normal.x.mul(strength), normal.y, normal.z.mul(strength)).normalize().toVar()
+  },
+  glint(depth: N, gust: N): N {
+    return mix(float(0.82), float(1.35), gust).mul(smoothstep(0.025, 0.49, depth))
+  },
+  fresnel(cosine: N, depth: N, grazingGain: N): N {
+    const edge = smoothstep(0.025, 0.56, depth)
+    return float(0.0204).add(float(1).sub(cosine.clamp(0, 1)).pow(5).mul(grazingGain.sub(0.0204)).mul(edge))
+  },
+  /** R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step. */
+  landscape(p: N, ray: N, sample: (xz: N) => N, sun: N, light: N, mobile: boolean): N {
+    return Fn(() => {
+      const depths = mobile ? [12, 43, 88, 170, 355, 765] : [8, 24, 49, 86, 133, 205, 320, 435, 560, 760]
+      const tilt = float(ray.y).max(0.005).toVar()
+      const through = float(1).toVar()
+      const range = float(0).toVar()
+      const woods = float(0).toVar()
+      for (const d of depths) {
+        const point = p.xz.add(ray.xz.mul(d))
+        const pair = vec2(sample(point)).toVar()
+        const h = pair.x.sub(p.y).toVar()
+        const dry = smoothstep(-0.38, 0.74, h)
+        const clearance = h.sub(tilt.mul(d)).toVar()
+        const feather = 0.9 + d * 0.018
+        const land = smoothstep(-feather, feather, clearance).mul(dry).toVar()
+        const crown = smoothstep(0.28, 3.3, pair.y)
+          .mul(smoothstep(-feather, feather, clearance.add(pair.y)))
+          .mul(dry).mul(0.90).toVar()
+        const hit = crown.add(land.mul(float(1).sub(crown))).toVar()
+        woods.addAssign(through.mul(crown))
+        range.addAssign(through.mul(hit).mul(d))
+        through.mulAssign(float(1).sub(hit))
+      }
+      const cover = float(1).sub(through).toVar()
+      const distance = range.div(cover.max(0.015)).toVar()
+      const altitude = distance.mul(tilt).toVar()
+      const bank = p.xz.add(ray.xz.mul(distance)).toVar()
+      const mottling = sin(bank.x.mul(0.083).add(bank.y.mul(0.041))).mul(sin(bank.y.mul(0.119))).mul(0.12).add(0.83)
+      const stone = mix(color(0x57614f), color(0x8b8c87), smoothstep(15, 150, altitude))
+      const foliage = mix(color(0x263928), color(0x566449), mottling)
+      const albedo = mix(stone, foliage, woods.div(cover.max(0.015)).clamp(0, 1))
+      const slopeNormal = vec3(ray.x.negate(), 0.49, ray.z.negate()).normalize()
+      const direct = light.mul(slopeNormal.dot(sun).max(0).mul(0.25))
+      const sky = vec3(0.51, 0.63, 0.69)
+      const haze = smoothstep(60, 720, distance).mul(0.48)
+      const radiance = mix(albedo.mul(direct.add(sky)).mul(mottling), color(0x72919f), haze)
+      return vec4(radiance.mul(cover), through)
+    })().toVar()
+  },
+  gravel(body: N, xz: N, depth: N, path: N, toEye: N, distance: N, foam: N): N {
+    return Fn(() => {
+      const out = vec3(body).toVar()
+      If(depth.greaterThan(0.035).and(depth.lessThan(2.8)).and(path.lessThan(5.5)).and(distance.lessThan(25)), () => {
+        const eye = vec3(toEye)
+        // A water/air IOR of 1.333 bends the bedwards ray even when the view grazes the surface.
+        const slope = eye.xz.mul(0.75).div(eye.y.mul(eye.y).mul(0.5625).add(0.4375).sqrt())
+        const bed = vec2(xz).sub(slope.mul(depth)).toVar()
+        const warp = vec2(sin(bed.y.mul(1.9)), sin(bed.x.mul(1.47))).mul(0.18)
+        const lattice = bed.add(warp).mul(vec2(4.3, 3.4)).toVar()
+        const cell = lattice.floor().toVar()
+        const hash = fract(cell.mul(vec2(0.1031, 0.11369))).toVar()
+        const stone = fract(dot(hash, hash.yx.add(19.19)).mul(7.31)).toVar()
+        const size = mix(float(0.22), float(0.64), fract(stone.mul(17.6))).toVar()
+        const centre = vec2(stone, fract(stone.mul(23.1))).sub(0.5).mul(0.52)
+        const delta = fract(lattice).sub(0.5).sub(centre).toVar()
+        const shape = vec2(delta.x.add(delta.y.mul(stone.sub(0.5))), delta.y.mul(1.32)).div(size).toVar()
+        const edge = float(1).sub(smoothstep(0.35, 0.91, dot(shape, shape)))
+        const mineral = mix(color(0x3b4640), color(0xa49a79), stone.mul(stone)).mul(edge.mul(0.22).add(0.78))
+        const share = smoothstep(0.035, 0.18, depth).mul(float(1).sub(smoothstep(1.0, 2.8, depth)))
+          .mul(float(1).sub(smoothstep(1.7, 5.5, path))).mul(float(1).sub(smoothstep(8, 25, distance)))
+          .mul(float(1).sub(foam))
+        out.assign(mix(body, mineral, edge.mul(share).mul(0.44)))
+      })
+      return out
+    })()
+  },
+}
 
 /** Optical terms used by the authored lake's material. */
 export const alpineLakeLook = {
   // Clearer water retains more of the existing bed along the same optical path.
   extinction: 0.67,
   glint: 1.18,
-  // The sky cube omits the shore. Trace the reflected direction through the existing
-  // wrapping height field. Return the incident land radiance and remaining sky fraction.
-  landscape(p: N, ray: N, bedAt: (xz: N) => N, sun: N, light: N, mobile: boolean): N {
-    return Fn(() => {
-      const distances = mobile ? [95, 295, 520, 712] : [36, 105, 205, 320, 435, 536, 645, 765]
-      const tilt = float(ray.y).max(0).toVar()
-      const transmittance = float(1).toVar()
-      const range = float(0).toVar()
-      // Blend adjacent hits over a small angular interval. A ripple crossing a
-      // moraine should reveal the face behind it without jumping between samples.
-      for (const d of distances) {
-        const height = bedAt(p.xz.add(ray.xz.mul(d))).sub(p.y)
-        const cover = smoothstep(-0.019, 0.047, height.div(d).sub(tilt)).toVar()
-        range.addAssign(transmittance.mul(cover).mul(d))
-        transmittance.mulAssign(float(1).sub(cover))
-      }
-      const coverage = float(1).sub(transmittance).toVar()
-      const depth = range.div(coverage.max(0.01)).toVar()
-      const altitude = depth.mul(tilt).toVar()
-      const rock = smoothstep(14, 115, altitude)
-      const ice = smoothstep(205, 352, altitude)
-      const base = mix(vec3(0.055, 0.118, 0.094), vec3(0.29, 0.30, 0.305), rock)
-      const albedo = mix(base, vec3(0.74, 0.82, 0.87), ice)
-      const inward = ray.xz.negate().toVar()
-      const normal = vec3(inward.x, 0.54, inward.y).normalize().toVar()
-      if (!mobile) {
-        // Two lateral taps resolve sun-facing ribs across the broad reflection.
-        const hit = p.xz.add(ray.xz.mul(depth))
-        const across = vec2(ray.z, ray.x.negate())
-        const offset = across.mul(9)
-        const grade = bedAt(hit.add(offset)).sub(bedAt(hit.sub(offset))).div(18).clamp(-2, 2)
-        const n = inward.sub(across.mul(grade))
-        normal.assign(vec3(n.x, 0.54, n.y).normalize())
-      }
-      const diffuse = light.mul(normal.dot(sun).max(0).mul(1 / Math.PI))
-      const skylight = vec3(0.54, 0.73, 0.94)
-      const haze = smoothstep(90, 760, depth).mul(0.29)
-      const radiance = mix(albedo.mul(diffuse.add(skylight)), skylight, haze)
-      return vec4(radiance.mul(coverage), transmittance)
-    })().toVar()
-  },
   grazing(flatGrazing: N, normal: N, toEye: N): N {
     // Keep the planet curvature term and let wave facets modulate its grazing angle.
     return flatGrazing.add(normal.dot(toEye).sub(toEye.y)).clamp(-1, 1)
