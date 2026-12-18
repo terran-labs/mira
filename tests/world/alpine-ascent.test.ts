@@ -124,6 +124,7 @@ describe('Alpine ascent playtest', () => {
       expect(branch.turnaround.turnRadius).toBeGreaterThan(ROAD_FLAT_HALF)
       expect(branch.turnaround.y).toBeGreaterThan(terrainSnowHeight(data))
       expectDryTurnaround(branch.turnaround)
+      let station = 0
       for (let i = 1; i < onward.length; i++) {
         const a = onward[i - 1], b = onward[i]
         const length = Math.hypot(b.x - a.x, b.z - a.z)
@@ -136,8 +137,16 @@ describe('Alpine ascent playtest', () => {
           const height = sampler.heightAt(x, z)
           expect(height).toBeGreaterThan(lavaSurfaceAt(data.lava, x, z, -Infinity))
           expect(Math.abs(height - previous) * steps / length).toBeLessThanOrEqual(MAX_GRADE * 1.5)
+          if (branch.id === 'shoulder' && station + j * length / steps <= 33) {
+            // The departure crosses the old graded verge. A safe centreline
+            // alone can miss a steep step from one Buggy tyre to the other.
+            const dx = 1.1 * (b.z - a.z) / length, dz = 1.1 * (a.x - b.x) / length
+            const left = sampler.heightAt(x + dx, z + dz), right = sampler.heightAt(x - dx, z - dz)
+            expect(Math.abs(left - right) / 2.2).toBeLessThanOrEqual(.15)
+          }
           previous = height
         }
+        station += length
       }
     }
   })
