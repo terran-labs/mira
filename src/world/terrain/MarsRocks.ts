@@ -35,6 +35,8 @@ import {
 import { MARS_ROCK_SKIRT_DEPTH, type MarsRock, plantMarsRocks } from './marsRockLayout'
 import type { HeightSampler } from './sampler'
 import type { TerrainStaticObstacle } from '../Terrain'
+import { isGlacialBasin } from './sierraBasin'
+import { buildSierraErraticGeometry, createSierraErraticMaterial, plantSierraErratics } from './sierraErratics'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -176,6 +178,7 @@ interface RockBlock {
   coarse: THREE.InstancedMesh[]
   x: number
   z: number
+  footprint?: { minX: number; maxX: number; minZ: number; maxZ: number }
 }
 
 interface PlacedRockCollider {
@@ -198,6 +201,7 @@ interface SolidRockSpec {
   qy: number
   qz: number
   qw: number
+  hull?: Float32Array
   collider: RAPIER.Collider | null
   wx: number
   wz: number
@@ -208,6 +212,11 @@ export class MarsRocks implements System {
   private readonly fineGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
   private readonly coarseGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
   private readonly material: THREE.MeshStandardNodeMaterial
+  private erratics?: {
+    fine: [THREE.BufferGeometry, THREE.BufferGeometry]
+    coarse: [THREE.BufferGeometry, THREE.BufferGeometry]
+    material: THREE.MeshStandardNodeMaterial
+  }
   private blocks: RockBlock[] = []
   private colliders: PlacedRockCollider[] = []
   private solidSpecs: SolidRockSpec[] = []
@@ -248,7 +257,7 @@ export class MarsRocks implements System {
 
     this.rebuild()
     this.unsubscribe = params.onChange((id) => {
-      if (id === terrainMarsRealism.def.id) this.rebuild()
+      if (id === terrainMarsRealism.def.id && !isGlacialBasin(this.sampler.data)) this.rebuild()
     })
   }
 
@@ -331,12 +340,12 @@ export class MarsRocks implements System {
     return mat
   }
 
-  /** Large solid Martian boulders for bot navigation and obstacle avoidance. */
+  /** Large solid rocks for bot navigation and obstacle avoidance. */
   obstacles(): readonly TerrainStaticObstacle[] {
     return this.solidObstaclesList
   }
 
-  /** Whether Mars rock scatter was active at the last rebuild. */
+  /** Whether the current world uses the rock scatter. */
   get active(): boolean {
     return this.lastActive
   }
@@ -354,13 +363,25 @@ export class MarsRocks implements System {
     this.lastCamX = NaN
     this.lastCamZ = NaN
 
-    const active = marsRealismActive(data.settings.look, terrainMarsRealism.value)
+    const sierra = isGlacialBasin(data)
+    const active = sierra || marsRealismActive(data.settings.look, terrainMarsRealism.value)
     this.lastActive = active
-    if (!active || Math.round(data.settings.look) !== LOOK_MARS) return
+    this.group.name = sierra ? 'sierra-glacial-erratics' : 'mars-basalt-rocks'
+    if (!active || (!sierra && Math.round(data.settings.look) !== LOOK_MARS)) return
 
-    const rocks = plantMarsRocks(data, this.sampler)
+    const rocks = sierra ? plantSierraErratics(data, this.sampler) : plantMarsRocks(data, this.sampler)
     this.planted = rocks.length
     if (!rocks.length) return
+    if (sierra) {
+      this.erratics = {
+        fine: [buildSierraErraticGeometry(0, 3), buildSierraErraticGeometry(1, 3)],
+        coarse: [buildSierraErraticGeometry(0, 1), buildSierraErraticGeometry(1, 1)],
+        material: createSierraErraticMaterial(),
+      }
+    }
+    const fineGeos = this.erratics?.fine ?? this.fineGeos
+    const coarseGeos = this.erratics?.coarse ?? this.coarseGeos
+    const material = this.erratics?.material ?? this.material
 
     const byBlock = new Map<number, { bx: number; bz: number; v0: MarsRock[]; v1: MarsRock[] }>()
     for (let i = 0; i < rocks.length; i++) {
@@ -374,7 +395,7 @@ export class MarsRocks implements System {
       else bucket.v1.push(r)
 
       if (r.solid) {
-        this.addSolidCollider(r)
+        this.addSolidCollider(r, sierra ? coarseGeos[r.variant] : undefined)
         this.solidObstaclesList.push({ x: r.x, z: r.z, radius: r.radius + 0.45, topY: r.y + r.sy * 1.1 })
         this.solidPlanted++
       }
@@ -393,11 +414,12 @@ export class MarsRocks implements System {
       group.position.set(cx, 0, cz)
       const fineList: THREE.InstancedMesh[] = []
       const coarseList: THREE.InstancedMesh[] = []
+      const footprint = sierra ? { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity } : undefined
 
       const variants: readonly [0 | 1, MarsRock[]][] = [[0, v0], [1, v1]]
       for (const [vi, list] of variants) {
         if (!list.length) continue
-        const fine = new THREE.InstancedMesh(this.fineGeos[vi], this.material, list.length)
+        const fine = new THREE.InstancedMesh(fineGeos[vi], material, list.length)
         let low = Infinity
         let high = -Infinity
         for (let i = 0; i < list.length; i++) {
@@ -406,18 +428,25 @@ export class MarsRocks implements System {
           q.setFromEuler(e)
           m.compose(v.set(r.x - cx, r.y, r.z - cz), q, sc.set(r.sx, r.sy, r.sz))
           fine.setMatrixAt(i, m)
+          if (footprint) {
+            footprint.minX = Math.min(footprint.minX, r.x - cx - r.radius)
+            footprint.maxX = Math.max(footprint.maxX, r.x - cx + r.radius)
+            footprint.minZ = Math.min(footprint.minZ, r.z - cz - r.radius)
+            footprint.maxZ = Math.max(footprint.maxZ, r.z - cz + r.radius)
+          }
           if (r.y < low) low = r.y
           if (r.y + r.sy > high) high = r.y + r.sy
         }
         fine.instanceMatrix.needsUpdate = true
-        const coarse = new THREE.InstancedMesh(this.coarseGeos[vi], this.material, list.length)
+        const coarse = new THREE.InstancedMesh(coarseGeos[vi], material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
 
         const halfR = ROCK_BLOCK * 0.78
         const halfH = (high - low) * 0.5 + 3
         const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), Math.hypot(halfR, halfH))
         for (const mesh of [fine, coarse]) {
-          mesh.boundingSphere = sphere
+          if (sierra) mesh.computeBoundingSphere()
+          else mesh.boundingSphere = sphere
           mesh.castShadow = mesh === fine
           mesh.receiveShadow = true
           mesh.visible = false
@@ -430,16 +459,26 @@ export class MarsRocks implements System {
 
       freezeMatrix(group)
       this.group.add(group)
-      this.blocks.push({ group, fine: fineList, coarse: coarseList, x: cx, z: cz })
+      this.blocks.push({ group, fine: fineList, coarse: coarseList, x: cx, z: cz, footprint })
     }
     markStaticCurveTree(this.group)
   }
 
-  private addSolidCollider(r: MarsRock): void {
+  private addSolidCollider(r: MarsRock, shape?: THREE.BufferGeometry): void {
     const hx = Math.max(0.35, r.sx * 0.68)
     const hy = Math.max(0.32, r.sy * 0.62)
     const hz = Math.max(0.35, r.sz * 0.68)
-    const cy = r.y + hy * 0.72
+    const cy = shape ? r.y : r.y + hy * 0.72
+    let hull: Float32Array | undefined
+    if (shape) {
+      const points = shape.getAttribute('position')
+      hull = new Float32Array(points.count * 3)
+      for (let i = 0; i < points.count; i++) {
+        hull[i * 3] = points.getX(i) * r.sx
+        hull[i * 3 + 1] = points.getY(i) * r.sy
+        hull[i * 3 + 2] = points.getZ(i) * r.sz
+      }
+    }
     this.rotEuler.set(r.pitch, r.yaw, r.roll, 'YXZ')
     const q = this.rotQuat.setFromEuler(this.rotEuler)
     if (this.streamColliders) {
@@ -447,11 +486,12 @@ export class MarsRocks implements System {
         x: r.x, y: cy, z: r.z,
         hx, hy, hz,
         qx: q.x, qy: q.y, qz: q.z, qw: q.w,
+        hull,
         collider: null, wx: NaN, wz: NaN,
       })
       return
     }
-    const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+    const desc = ((hull && RAPIER.ColliderDesc.convexHull(hull)) ?? RAPIER.ColliderDesc.cuboid(hx, hy, hz))
       .setTranslation(r.x, cy, r.z)
       .setFriction(0.85)
       .setRestitution(0.15)
@@ -461,7 +501,7 @@ export class MarsRocks implements System {
   }
 
   private createSpecCollider(s: SolidRockSpec, wx: number, wz: number): RAPIER.Collider {
-    const desc = RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz)
+    const desc = ((s.hull && RAPIER.ColliderDesc.convexHull(s.hull)) ?? RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz))
       .setTranslation(wx, s.y, wz)
       .setFriction(0.85)
       .setRestitution(0.15)
@@ -662,6 +702,12 @@ export class MarsRocks implements System {
         dz -= Math.round(dz * invSize) * size
         z = camZ + dz
       }
+      if (b.footprint) {
+        // A shoreline rock at the near edge of its block should still cast a close shadow.
+        const bounds = b.footprint
+        dx = Math.max(dx + bounds.minX, -dx - bounds.maxX, 0)
+        dz = Math.max(dz + bounds.minZ, -dz - bounds.maxZ, 0)
+      }
       const d2 = dx * dx + dz * dz
       const showFine = d2 < ROCK_NEAR_SQ
       const showCoarse = !showFine && d2 < farSq
@@ -700,6 +746,12 @@ export class MarsRocks implements System {
       for (const m of b.coarse) m.dispose()
     }
     this.blocks = []
+    if (this.erratics) {
+      for (const geometry of this.erratics.fine) geometry.dispose()
+      for (const geometry of this.erratics.coarse) geometry.dispose()
+      this.erratics.material.dispose()
+      this.erratics = undefined
+    }
     this.planted = 0
     this.solidPlanted = 0
   }

@@ -1,0 +1,222 @@
+import * as THREE from 'three/webgpu'
+import { Fn, If, cameraPosition, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec3 } from 'three/tsl'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { wrapDelta } from '../../../shared/wrap'
+import { resolvedQualityProfile } from '../../core/quality'
+import { fastNoise3 } from '../../core/shaderF16'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { applyCurve } from '../curve'
+import { nearCavern } from './caves/cavernLayout'
+import { forestOccupancy } from './forest'
+import type { TerrainData } from './generate'
+import type { MarsRock } from './marsRockLayout'
+import { hash2, lerp, perlin, smoothstep, subSeed } from './noise'
+import { distanceToPolylineCapped } from './raster'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
+import type { HeightSampler } from './sampler'
+import { isGlacialBasin } from './sierraBasin'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
+
+export const SIERRA_ERRATIC_CAP = 74
+export const SIERRA_SOLID_ERRATIC_CAP = 32
+export const SIERRA_ERRATIC_REACH = 1.07
+const PAD = { x: 0, z: 24, radius: 26 }
+const CLEARANCE = 2.5
+const LAUNCH_AXIS = [{ x: 0, z: 24 }, { x: 0, z: -126 }]
+const TAU = Math.PI * 2
+const GOLDEN_ANGLE = 2.39996323
+const D = Math.SQRT1_2
+const COMPASS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
+const RESIDENT_PADS = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2.8], [-13, 0, 2]] as const
+const unit = (hash: number, shift: number) => ((hash >>> shift) & 1023) / 1023
+
+/** Includes all fallback swim lanes, stroke travel and the area used by the wake. */
+export function sierraErraticClearsArrival(x: number, z: number, radius: number): boolean {
+  if (Math.hypot(x - PAD.x, z - PAD.z) < PAD.radius + CLEARANCE + radius) return false
+  for (const [ax, az, r] of RESIDENT_PADS) {
+    if (Math.hypot(x - ax, z - az) < r + radius + 1) return false
+  }
+  const dx = Math.max(-15.6 - x, x - 14.6, 0), dz = Math.max(-65 - z, z + 12, 0)
+  if (dx * dx + dz * dz < (radius + 1) ** 2) return false
+  // Keep the forward view and the dry route into the water open.
+  return distanceToPolylineCapped(LAUNCH_AXIS, false, x, z, radius + 7) >= radius + 7
+}
+
+/** Works from visible ground, after forest and structural placement. */
+export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): MarsRock[] {
+  if (!isGlacialBasin(data)) return []
+  const seed = subSeed(data.seed, 762), out: MarsRock[] = []
+  const size = data.size, half = size / 2
+  const spawns = data.layout.spawns.filter(p => Math.hypot(p.x - PAD.x, p.z - PAD.z) > 1)
+  const structures = structuralOccupancy({ ...data, layout: { ...data.layout, spawns } })
+  const forest = forestOccupancy(data), occupied = new SceneryOccupancy(size)
+  const pools = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools
+  const normal = { x: 0, y: 1, z: 0 }
+  let solids = 0
+
+  function tryRock(x: number, z: number, sx: number, sy: number, sz: number, bits: number, shore: boolean): MarsRock | undefined {
+    if (out.length === SIERRA_ERRATIC_CAP) return
+    const radius = SIERRA_ERRATIC_REACH * Math.max(sx, sz)
+    if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return
+    if (!sierraErraticClearsArrival(x, z, radius) || forest.overlaps(x, z, radius, 1.55)
+      || occupied.overlaps(x, z, radius, 0.68) || structures.overlaps(x, z, radius, 2)) return
+    if (nearCavern(data, x, z, radius + 16)) return
+    for (const cave of data.caves ?? []) {
+      if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 2) return
+    }
+    for (const base of data.spaceBases ?? []) {
+      if (Math.hypot(wrapDelta(x, base.x, size), wrapDelta(z, base.z, size)) < Math.max(base.footprintRadius, base.gradeRadius ?? 0) + radius + 5) return
+    }
+    for (const road of data.roads) {
+      const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 3.2
+      if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return
+    }
+    if (pools.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) < p.radius + radius + 2)) return
+    for (const river of data.lava.rivers) {
+      const clear = river.width * 0.5 + radius + 2
+      if (distanceToPolylineCapped(river.points, false, x, z, clear) < clear) return
+    }
+
+    const ground = sampler.heightAndNormalAt(x, z, normal)
+    if (!Number.isFinite(ground) || ground < (shore ? 0.18 : 1.2) || normal.y < (shore ? 0.76 : 0.72)) return
+    if (shore && ground > 4.7) return
+    let footMinY = ground, footMaxY = ground, wetBank = false
+    for (const [dx, dz] of COMPASS) {
+      const foot = sampler.heightAt(x + dx * radius * 0.68, z + dz * radius * 0.68)
+      const outer = sampler.heightAt(x + dx * (radius + 5), z + dz * (radius + 5))
+      if (!Number.isFinite(foot) || !Number.isFinite(outer)) return
+      footMinY = Math.min(footMinY, foot)
+      footMaxY = Math.max(footMaxY, foot)
+      if (outer < -0.16) wetBank = true
+    }
+    if (shore && !wetBank) return
+    const y = Math.min(ground - sy * 0.15, footMinY + sy * 0.40 - 0.055)
+    // Reject sites whose uphill half would bury the boulder or whose dry slope overhangs water.
+    const exposed = y + sy * 0.72 - footMaxY
+    if (exposed < sy * 0.24 || (!shore && footMinY < 0.30)) return
+    const needsContact = radius >= 1.55 && exposed > 0.40
+    if (needsContact && solids >= SIERRA_SOLID_ERRATIC_CAP) return
+    const rock: MarsRock = { x, y, z, sx, sy, sz, yaw: unit(bits, 0) * TAU, pitch: 0, roll: 0,
+      radius, variant: (bits & 2) === 0 ? 0 : 1, solid: needsContact, footMinY }
+    occupied.register({ x, z, radius, clearance: 0, category: 'erratic' })
+    out.push(rock)
+    if (needsContact) solids++
+    return rock
+  }
+
+  function cluster(x: number, z: number, key: number, shore: boolean): void {
+    const form = hash2(key, 61, seed)
+    const sx = lerp(2.70, 4.45, unit(form, 4)), sy = lerp(1.72, 3.10, unit(form, 14))
+    const sz = sx * lerp(0.68, 0.98, unit(form, 21))
+    const phase = TAU * unit(form, 0)
+    let primary: MarsRock | undefined
+    for (let i = 0; i < 31 && !primary; i++) {
+      const distance = Math.sqrt(i) * (shore ? 2.25 : 3.4), a = phase + i * GOLDEN_ANGLE
+      primary = tryRock(x + Math.cos(a) * distance, z + Math.sin(a) * distance, sx, sy, sz, form, shore)
+    }
+    if (!primary) return
+    const companions = shore ? 2 : 3
+    let planted = 0
+    for (let i = 0; i < 16 && planted < companions; i++) {
+      const bits = hash2(key, i, seed + 42)
+      const size = lerp(0.68, 1.68, unit(bits, 7))
+      const a = phase + GOLDEN_ANGLE * i
+      const distance = primary.radius + size * SIERRA_ERRATIC_REACH + lerp(0.75, 2.6, unit(bits, 16))
+      if (tryRock(primary.x + Math.cos(a) * distance, primary.z + Math.sin(a) * distance,
+        size, size * lerp(0.56, 0.76, unit(bits, 19)), size * 0.83, bits, shore)) planted++
+    }
+  }
+
+  // The nearest two planting windows straddle the inlet; the searches never force a position.
+  cluster(-22, -18, 0, true)
+  cluster(23, -16, 1, true)
+  for (const side of [-1, 1]) {
+    for (const [i, station] of [-47, -94, -151, -218, -275, -326].entries()) {
+      const key = 10 + i * 2 + (side > 0 ? 1 : 0)
+      const z = station + lerp(-9, 9, unit(hash2(key, 7, seed), 5))
+      // Walk in from the outer dry bank. Small offshore islands do not replace the main shore.
+      for (let x = 172; x > 20; x -= 3) {
+        if (sampler.heightAt(side * x, z) < 0.38) {
+          cluster(side * (x + 3.5), z, key, true)
+          break
+        }
+      }
+    }
+  }
+  const moraine = [[-47, -18], [54, -28], [-64, 66], [62, 58], [-157, -112], [164, -103],
+    [-198, -265], [192, -250], [-78, -382], [84, -388], [-210, 88], [210, 104]] as const
+  for (const [i, [x, z]] of moraine.entries()) cluster(x, z, 50 + i, false)
+  return out
+}
+
+/** Two rounded, glacially abraded forms with a buried body and smooth welded normals. */
+export function buildSierraErraticGeometry(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(1, detail)
+  raw.deleteAttribute('uv')
+  raw.deleteAttribute('normal')
+  const geometry = mergeVertices(raw, 1e-4)
+  raw.dispose()
+  const p = geometry.getAttribute('position')
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
+    const radius = 1 + 0.14 * Math.sin(3.1 * x + 2.9 * z + 2 * variant) + 0.065 * Math.sin(5.45 * z - 4.1 * y + 3.7 * x)
+      + 0.053 * perlin(x * 2.8 + y, z * 3.4 - y, 897 + variant)
+    const upper = y * radius + 0.13 * x - 0.07 * z
+    const shoulder = variant === 0 ? 0.77 : 0.63
+    const cap = upper - Math.max(0, upper - shoulder) ** 2 * 0.74
+    const ledge = y < 0 ? y * 0.79 + 0.13 * x - 0.07 * z - 0.12 : cap - 0.12 * (1 - smoothstep(0, 0.56, y))
+    const broad = y < 0 ? 1 + 0.07 * (1 + y) : 1
+    let px = x * radius * broad + y * (variant === 0 ? 0.13 : -0.18)
+    let pz = z * radius * broad + y * 0.082
+    const reach = Math.hypot(px, pz)
+    if (reach > 1.03) { px *= 1.03 / reach; pz *= 1.03 / reach }
+    p.setXYZ(i, px, ledge, pz)
+  }
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+export function createSierraErraticMaterial(): THREE.MeshStandardNodeMaterial {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
+  material.name = 'Sierra glacial granite'
+  if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+  useAdaptiveRoughEnvironment(material, 0.89)
+  const p = positionWorld, ny = normalWorld.y
+  const patches = fastNoise3(p.mul(1.35)).mul(0.5).add(0.5)
+  const distance = cameraPosition.distance(p).toVarying('vSierraErraticDistance')
+  const near = float(1).sub(nodeSmoothstep(12, 55, distance))
+  const grain = Fn(() => {
+    const detail = float(0.5).toVar()
+    If(distance.lessThan(55), () => {
+      detail.assign(fastNoise3(p.mul(24)).mul(0.5).add(0.5))
+    })
+    return detail
+  })().toVar()
+  const quartz = nodeSmoothstep(0.57, 0.79, grain).mul(near)
+  const cleavage = nodeSmoothstep(0.71, 0.91, fastNoise3(p.mul(vec3(2.0, 6.3, 2.05))).mul(0.5).add(0.5))
+  const dry = mix(color(0x67645e), color(0xa4a49b), patches).mul(float(1).sub(cleavage.mul(0.35)))
+  const feldspar = mix(dry, color(0xd3cbb6), quartz.mul(0.21))
+  const lichen = nodeSmoothstep(0.57, 0.76, patches.add(grain.sub(0.5).mul(0.16))).mul(nodeSmoothstep(-0.2, 0.64, ny)).mul(0.56)
+  const wet = float(1).sub(nodeSmoothstep(0.11, 0.61, p.y.add(patches.sub(0.5).mul(0.24))))
+  const surface = mix(feldspar, color(0x797c60), lichen).mul(float(1).sub(wet.mul(0.28)))
+  material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))
+  material.roughnessNode = skipInNormalsPrePass(max(0.56, float(0.91).sub(wet.mul(0.22)).sub(quartz.mul(0.05))), float(1))
+  const relief = grain.sub(0.5).mul(0.014).sub(cleavage.mul(0.032)).mul(near).toVar()
+  const hx = relief.dFdx().toVar(), hy = relief.dFdy().toVar()
+  const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
+  const n = normalView.toVar()
+  material.normalNode = Fn(() => {
+    const normal = vec3(n).toVar()
+    const t = sy.cross(n).toVar(), b = n.cross(sx)
+    const det = sx.dot(t).toVar()
+    If(hx.abs().add(hy.abs()).greaterThan(1e-6).and(det.abs().greaterThan(1e-8)), () => {
+      const slope = t.mul(hx).add(b.mul(hy)).mul(det.sign())
+      normal.assign(n.mul(det.abs()).sub(slope).normalize())
+    })
+    return normal
+  })()
+  applyCurve(material)
+  return material
+}
