@@ -43,6 +43,7 @@ import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
+import { isSierra } from './sierraBasin'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
@@ -896,6 +897,7 @@ export class Volcanics implements System {
     this.bed = this.groundFor(data, qualityOnly)
     this.builtSea = this.bed.reference
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
+    if (isSierra(data)) this.newSea.setColours(0x338c84, 0x083949)
     setWaterSplitBed(this.bed)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is

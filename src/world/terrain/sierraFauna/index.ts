@@ -10,8 +10,7 @@ import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { muleDeer } from './deer'
 import { beaver, chipmunk, cottontail } from './small'
 
-// Pocket locations are in Sierra terrain metres. Keep the visitors' pad at
-// (0, 22) open. Each resting animal faces local +X, feet on the sampled ground.
+// Local Sierra coordinates. Each resting animal faces local +X with feet on the sampled ground.
 const residents = [
   { name:'Mule deer buck', kind:'buck', x:9, z:3, yaw:-.28, scale:1.01,  length:.66, width:.24, search:.62 },
   { name:'Mule deer doe', kind:'doe', x:6.56, z:2.18, yaw:-2.57, scale:.91,  length:.62, width:.24, search:.56 },
@@ -155,7 +154,7 @@ interface Actor {
 }
 
 /** Local scenery only. No bodies, interaction targets, or separate animation loop. */
-export function createSierraFauna(game: Game, ground: Ground): {
+export function createSierraFauna(game: Game, ground: Ground, water?: Ground): {
   update(seconds: number): void
   dispose(): void
 } {
@@ -213,6 +212,13 @@ export function createSierraFauna(game: Game, ground: Ground): {
       const a = t*.186
       root.position.x = lane.x + 2.32*Math.sin(a)
       root.position.z = lane.z + .79*(1-Math.cos(a))
+      // Move the wake with the same waves that the lake draws.
+      const surface = water?.(root.position.x, root.position.z) ?? 0
+      if (!Number.isFinite(surface) || surface <= land(root.position.x, root.position.z)) {
+        root.visible = false
+        return
+      }
+      root.position.y = surface
       root.rotation.y = -Math.atan2(.79*Math.sin(a),2.32*Math.cos(a))
       swimmer.position.y = -.293 + .007*Math.sin(3.17*t) + curiosity*.018 - .27*depth
       swimmer.rotation.z = .19 - .18*Math.sin(depth*Math.PI)

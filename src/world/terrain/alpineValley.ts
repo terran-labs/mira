@@ -14,10 +14,11 @@ export function alpineLandscapeEnabled(data: Pick<TerrainData, 'settings'>): boo
 
 /** Only the surveyed valley has the matching roads and arrival coordinates. */
 export function alpineAscentActive(data: Pick<TerrainData, 'seed' | 'settings'>): boolean {
-  return data.seed === ALPINE_VALLEY_SEED && alpineLandscapeEnabled(data)
+  return data.settings.alpineRelief !== 3 && data.seed === ALPINE_VALLEY_SEED && alpineLandscapeEnabled(data)
 }
 
 export function alpineValleyActive(data: Pick<TerrainData, 'seed' | 'settings'>): boolean {
+  if (data.settings.alpineRelief === 3) return false
   return alpineAscentActive(data)
     || (data.seed === ALPINE_VALLEY_SEED && data.settings.kind === KIND_ALPINE && data.settings.alpineValleyPilot === 1)
 }
