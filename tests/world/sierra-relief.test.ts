@@ -87,10 +87,17 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
         const vertex = `${x < 0 ? 'west' : 'east'} inlet vertex at (${x}, ${z})`
         // The interpolated shoreline can move inside a cell even when the
         // stored heights keep their sign.
-        if (before < 0) expect(after, vertex).toBeLessThan(0)
-        else expect(after, vertex).toBeGreaterThanOrEqual(Math.min(before, 0.5))
-        expect(Math.abs(after - before), vertex).toBeLessThanOrEqual(1.1 + 1e-6)
-        if (after !== before) {
+        if (before < 0) {
+          expect(after, vertex).toBeLessThan(0)
+          expect(after, vertex).toBeLessThanOrEqual(Math.max(before, -0.14) + 1e-6)
+        } else {
+          expect(after, vertex).toBeGreaterThanOrEqual(Math.min(before, 0.5))
+        }
+        const displacement = Math.abs(after - before)
+        expect(displacement, vertex).toBeLessThanOrEqual(1.1 + 1e-6)
+        const innerFlankSample = (Math.abs(x) === 24 || Math.abs(x) === 28)
+          && [-16, -20, -24, -28, -32].includes(z)
+        if (innerFlankSample && displacement > 1e-4) {
           if (x < 0) westBankChanged = true
           else eastBankChanged = true
         }
@@ -107,8 +114,8 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
     northVaries ||= heights[row] !== heights[0]
   }
   expect(heights.every(Number.isFinite)).toBe(true)
-  expect(westBankChanged, 'west inlet bank must change').toBe(true)
-  expect(eastBankChanged, 'east inlet bank must change').toBe(true)
+  expect(westBankChanged, 'west inner inlet flank must change by more than 1e-4 m').toBe(true)
+  expect(eastBankChanged, 'east inner inlet flank must change by more than 1e-4 m').toBe(true)
   expect(changedInterior).toBe(true)
   expect(westVaries).toBe(true)
   expect(northVaries).toBe(true)
