@@ -563,6 +563,25 @@ function foldedRocker(hull: Solid, side: number, shape: CladdingShape): Solid {
   }))
 }
 
+/** Arch caps and diffuser cuts can leave several points on the same edge.
+ * Keep the original liner fan and plane, dropping only its collapsed triangles. */
+function nearCladdingLiner(solids: Solid[]): Solid[] {
+  const a = v(0, 0, 0), b = v(0, 0, 0)
+  return solids.map(solid => solid.flatMap(face => {
+    if (face.mat !== liner || face.pts.length < 3) return [face]
+    // solidGroup stores Float32 points and fans from the first vertex.
+    const points = face.pts.map(p => v(Math.fround(p.x), Math.fround(p.y), Math.fround(p.z)))
+    const triangles: Solid = []
+    for (let i = 2; i < points.length; i++) {
+      a.subVectors(points[i - 1], points[0])
+      b.subVectors(points[i], points[0])
+      if (a.cross(b).lengthSq() === 0) continue
+      triangles.push({ ...face, pts: [face.pts[0], face.pts[i - 1], face.pts[i]] })
+    }
+    return triangles.length === points.length - 2 ? [face] : triangles
+  }))
+}
+
 export function cladding(hull: Solid, level: number, shape = stockCladding) {
   const { arches, width, height, length, shift, bells, chamfer } = shape
   const solids = arches.flatMap(({ axle, points }) => [-1, 1].map((s) => archBand(hull, points, s, axle, level, shape)))
@@ -695,7 +714,7 @@ export function cladding(hull: Solid, level: number, shape = stockCladding) {
   const plateCuts = !level && bells ? bellyCuts(16) : []
   if (chamfer) plateCuts.push(...clears)
   solids.push(plateCuts.length ? carve(plate, plateCuts) : plate)
-  return solids
+  return level === 0 ? nearCladdingLiner(solids) : solids
 }
 /** The belly plate is viewed from below. Four square mouths represent the
  * same thruster clearances that use sixteen sides in the near build. */
