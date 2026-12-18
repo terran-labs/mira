@@ -29,12 +29,15 @@ describe('world composition', () => {
       for (const profile of profiles) {
         expect(worldThemeFor(profile)).toBe(theme)
         const opening = render(still(profile), calm, STEPS_PER_CHORD)
-        expect(opening[0].pluck).toBeDefined()
-        expect(opening[0].arp).toBeDefined()
-        const notes = opening.flatMap(step => step.pluck ? [[step.index, step.pluck.midi]] : [])
+        const notes = opening.flatMap(step =>
+          ([['pluck', step.pluck], ['arp', step.arp], ['lead', step.lead],
+            ['bell', step.bell], ['brass', step.brass]] as const)
+            .flatMap(([voice, note]) => note ? [{ time: step.index, voice, pitch: note.midi }] : []))
         expect(notes.length, profile.name).toBeGreaterThan(1)
+        expect(notes[0].time, profile.name).toBeLessThan(STEPS_PER_BAR / 2)
+        expect(opening.some(step => step.kick || step.bass || step.hat || step.openHat || step.snare)).toBe(false)
         if (profile.index === 0) {
-          openings.add(JSON.stringify(notes.map(([step, pitch]) => [step, pitch - notes[0][1]])))
+          openings.add(JSON.stringify(notes.map(({ time, voice, pitch }) => [time, voice, pitch - notes[0].pitch])))
         }
       }
     }
@@ -87,7 +90,9 @@ describe('world composition', () => {
     const otherTonics = new Set([41, 114, 249, 714].map(seed => render(still(profile, seed), cruise, 1)[0].chord?.tonic))
     expect(otherTonics.size).toBeGreaterThan(1)
     const sectionAt = (n: number) => steps.slice(n * STEPS_PER_SECTION, (n + 1) * STEPS_PER_SECTION)
-    expect(sectionAt(0)[0].pluck?.midi).toBe(sectionAt(1)[0].pluck?.midi)
+    const firstPickup = (section: typeof steps) => section.find(step => step.pluck)?.pluck
+    expect(firstPickup(sectionAt(0))).toBeDefined()
+    expect(firstPickup(sectionAt(0))).toEqual(firstPickup(sectionAt(1)))
     expect(sectionAt(0).flatMap(step => step.chord?.degree ?? [])).not.toEqual(
       sectionAt(1).flatMap(step => step.chord?.degree ?? []),
     )
@@ -112,8 +117,22 @@ describe('world composition', () => {
       expect(bars.flat().some(step => step.hat || step.openHat || step.riser), recipe).toBe(false)
       expect(score.role).toBe('still')
       forms.add(JSON.stringify(bars.map(texture)))
+      const reprise = bars.map(() => render(score, cruise, STEPS_PER_BAR))
+      expect(reprise.map(texture), recipe).not.toEqual(bars.map(texture))
     }
     expect(forms.size).toBe(RECIPE_IDS.length)
+  })
+
+  it('gives the parked Moon changing held voicing and Glass Cavern a delayed spatial answer', () => {
+    const moon = render(still(SOUNDSCAPE_CATALOG.moon[0]), calm, STEPS_PER_CHORD)
+    const openingChord = moon.find(step => step.chord)?.chord?.pad
+    expect(openingChord).toBeDefined()
+    expect(moon.some(step => step.resolve && step.resolve.some((note, i) => note !== openingChord?.[i]))).toBe(true)
+    expect(moon.some(step => step.lead)).toBe(true)
+    const cavern = render(still(SOUNDSCAPE_CATALOG.obsidian[0]), calm, STEPS_PER_CHORD)
+    expect(cavern.some(step => step.bell && (step.bell.pan ?? 0) < 0)).toBe(true)
+    expect(cavern.some(step => step.pluck?.articulation === 'echo' &&
+      (step.pluck.pan ?? 0) > 0 && (step.pluck.offset ?? 0) > 0)).toBe(true)
   })
 
   it('continues through the musical arc at rest without bringing in regular percussion', () => {

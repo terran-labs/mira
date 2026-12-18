@@ -18,7 +18,7 @@
 
 import type { SoundscapeProfile } from './soundscapes'
 import { worldThemeFor, type WorldTheme } from './WorldThemes'
-import type { TravelVoice } from './WorldArrangements'
+import type { TravelBar, TravelVoice } from './WorldArrangements'
 
 export interface Mood {
   /** 0 is ambient drift, 1 is full drive. Fed by speed and combat. */
@@ -395,30 +395,25 @@ export class Composer {
     return 'still'
   }
 
-  private playTravelBar(out: Step, theme: WorldTheme, s: number, degree: number, travel: number): void {
-    const bar = theme.arrangement[this.travelBar % theme.arrangement.length]
+  private playWorldBar(out: Step, theme: WorldTheme, bar: TravelBar, s: number, degree: number, travel?: number): void {
     const pitch = this.pitch(degree)
-    const level = smooth(.23, .8, travel)
-    const shifted = Math.floor(this.travelBar / theme.arrangement.length) & 1
+    const moving = travel !== undefined
+    const level = moving ? smooth(.23, .8, travel) : .79
     for (const voice of TRAVEL_VOICES) {
       const hit = bar[voice]?.find(([at]) => at === s)
       if (!hit) continue
-      const [, interval, steps, pan] = hit
+      const [, interval, steps, pan, offset] = hit
       const register = voice === 'bass' ? 31 : voice === 'brass' ? 43 :
         voice === 'arp' ? theme.register - 12 : voice === 'bell' ? 60 : theme.register
-      // Alternate the inner answers across subsequent journeys. The foreground phrase keeps its
-      // intervals while the soundscape's mode and chord progression reharmonize it.
-      const answer = shifted && voice === 'arp' ? -7 : 0
-      const midi = fold(pitch, register) + this.pitch(degree + interval + answer) - pitch
+      const midi = fold(pitch, register) + this.pitch(degree + interval) - pitch
       const velocity = voice === 'bass' ? (.46 + .26 * theme.weight) * level :
         (voice === 'arp' ? .34 : voice === 'bell' ? .53 : voice === 'pluck' ? .55 : .7) * (.48 + .52 * level)
-      const articulation = voice === 'lead' ? 'swell' : voice === 'brass' || voice === 'bass' ? 'accent' :
+      const articulation = voice === 'lead' ? 'swell' : moving && (voice === 'brass' || voice === 'bass') ? 'accent' :
         pan !== undefined && voice === 'pluck' ? 'echo' : 'soft'
       const note: Note = { midi, steps, velocity, articulation }
-      if (pan !== undefined) {
-        note.pan = pan
-        if (voice === 'pluck') note.offset = .28
-      }
+      if (pan !== undefined) note.pan = pan
+      if (offset !== undefined) note.offset = offset
+      else if (pan !== undefined && voice === 'pluck') note.offset = .18
       out[voice] = note
     }
     if (s === 0 && bar.strings) {
@@ -451,7 +446,14 @@ export class Composer {
     if (role !== 'still' || travel < .23) this.travelBar = -1
     if (role === 'still' && s === 0 && (this.travelBar >= 0 || travel >= .43)) this.travelBar++
     if (this.travelBar >= 0) {
-      this.playTravelBar(out, theme, s, degree, travel)
+      const index = this.travelBar % theme.arrangement.length
+      const secondPass = Math.floor(this.travelBar / theme.arrangement.length) % 2 === 1
+      const bar = (secondPass ? theme.reprise[index] : undefined) ?? theme.arrangement[index]
+      this.playWorldBar(out, theme, bar, s, degree, travel)
+      return
+    }
+    if (role === 'still' && (bar === 0 || bar === 1) && travel < .23) {
+      this.playWorldBar(out, theme, theme.opening[bar], s, degree)
       return
     }
     // One unadorned call opens each section, then an answer and a cadence. The third
@@ -472,10 +474,6 @@ export class Composer {
       const midi = this.pitch(offset) + base + octave
       const velocity = (inChord === 0 ? .73 : .56) * (afterglow ? .72 : 1)
       out.pluck = { midi, velocity, steps: gate }
-      // A quiet octave shadow leaves the tine itself carrying the hook.
-      if (!orbit || inChord === 0) {
-        out.arp = { midi: midi - (theme.register >= 64 ? 12 : 0), velocity: velocity * .35, steps: gate }
-      }
       if (release || (role === 'theme' && this.allow('theme') && (chord & 1) === 0) || (role === 'climb' && chord === 2)) {
         out.lead = { midi: midi + (release && octave === 0 ? 12 : 0), velocity: release ? .78 : .52, steps: gate }
         if (release && inChord < 16) out.brass = { midi: out.lead.midi - 12, velocity: .66, steps: gate }

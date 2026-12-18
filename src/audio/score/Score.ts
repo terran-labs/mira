@@ -212,6 +212,7 @@ export class Score {
   growth = 0
   /** 0..1, how far forward the theremin lead may come now, smoothed. */
   presence = 0
+  private travelPresence = 0
   private lobby = true
   private activeProfile: SoundscapeProfile | null = null
   private readonly travel = new Travel()
@@ -428,7 +429,10 @@ export class Score {
       : (input.playing && this.active ? Math.min(1, this.growth + dt / Math.max(1, this.setting(scoreBuildTime))) : 0)
     this.lobby = !input.playing
     const hour = input.hourOverride !== undefined && Number.isFinite(input.hourOverride) ? input.hourOverride : worldHour()
-    this.presence = follow(this.presence, leadPresence(input.playing, hour, this.setting(leadVolume), this.setting(leadDaylight), this.setting(leadLobby)), PRESENCE_TAU, dt)
+    const lead = leadPresence(input.playing, hour, this.setting(leadVolume), this.setting(leadDaylight), this.setting(leadLobby))
+    this.presence = follow(this.presence, lead, PRESENCE_TAU, dt)
+    // Foreground phrases should reach their daylight level before their first bar.
+    this.travelPresence = theme ? follow(this.travelPresence, lead, 1.2, dt) : 0
     m.intensity = follow(m.intensity, input.playing ? Math.min(intensityCeiling(this.growth), unit((0.12 + 0.5 * m.energy + 0.8 * m.heat + 0.25 * this.tension) * scale)) : LOBBY_INTENSITY, 1, dt)
     m.darkness = follow(m.darkness, input.playing ? unit(0.34 + 0.6 * m.heat + 0.55 * unit(input.lava) + 0.2 * depth - 0.3 * m.lift - 0.25 * m.triumph) : 0.1, 2, dt)
 
@@ -515,6 +519,8 @@ export class Score {
     arc.tension = this.composer.tension; arc.release = this.release; arc.lead = this.presence
     arc.profile = activeProfile
     arc.travel = theme ? m.travel : undefined
+    arc.travelLead = this.travelPresence
+    arc.still = this.composer.role === 'still'
     arc.warmth = input.warmthOverride
     arc.shimmer = input.shimmerOverride
     if (this.lobby) {
