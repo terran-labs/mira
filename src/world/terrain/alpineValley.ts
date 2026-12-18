@@ -7,8 +7,14 @@ import { KIND_ALPINE } from './settings'
 export const ALPINE_VALLEY_SEED = 373048
 export const ALPINE_VALLEY_START = { x: 186, z: 92.8 }
 
+/** Any opted-in Alpine landscape can use the rock, snow and forest treatment. */
+export function alpineLandscapeEnabled(data: Pick<TerrainData, 'settings'>): boolean {
+  return data.settings.kind === KIND_ALPINE && data.settings.alpineAscent === 1
+}
+
+/** Only the surveyed valley has the matching roads and arrival coordinates. */
 export function alpineAscentActive(data: Pick<TerrainData, 'seed' | 'settings'>): boolean {
-  return data.seed === ALPINE_VALLEY_SEED && data.settings.kind === KIND_ALPINE && data.settings.alpineAscent === 1
+  return data.seed === ALPINE_VALLEY_SEED && alpineLandscapeEnabled(data)
 }
 
 export function alpineValleyActive(data: Pick<TerrainData, 'seed' | 'settings'>): boolean {
