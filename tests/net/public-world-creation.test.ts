@@ -213,6 +213,31 @@ describe('player-created public worlds', () => {
     expect(legacy.snapshot().params['sun.dayLength']).toBe(900)
   })
 
+  it('adopts the Alpine proposal in a new named room', () => {
+    const room = new Room('snowline-friends'), creator = peer()
+    const offer = { ...ALPINE_SIERRA_SETTINGS, 'terrain.kind': 2, 'terrain.look': 2, 'world.seed': 82341 }
+    room.connect(creator)
+    room.receive(creator, JSON.stringify({ ...JSON.parse(hello('Creator')), params: undefined, alpineCreation: offer }))
+    expect(creator.sent.find(message => message.type === 'welcome')).toMatchObject({
+      alpineRelief4: true, params: { 'terrain.alpineRelief': 4, 'terrain.alpineAscent': 1, 'world.seed': 82341 },
+    })
+    expect(room.snapshot().params).toMatchObject(offer)
+  })
+
+  it.each([0, 2])('keeps an established named room of terrain kind %i when an Alpine preview joins', kind => {
+    const address = 'snowline-friends', room = new Room(address), guest = peer()
+    const saved = room.snapshot()
+    saved.params = { 'terrain.kind': kind, 'terrain.look': kind, 'world.seed': 44752, 'sun.dayLength': 900 }
+    room.restore(saved)
+    const offer = { ...ALPINE_SIERRA_SETTINGS, 'terrain.kind': 2, 'terrain.look': 2, 'world.seed': 82341 }
+    room.connect(guest)
+    room.receive(guest, JSON.stringify({ ...JSON.parse(hello('Visitor')), params: undefined, alpineCreation: offer }))
+    const welcome = guest.sent.find(message => message.type === 'welcome')
+    expect(welcome).toMatchObject({ alpineRelief4: true, params: { 'world.seed': 44752, 'sun.dayLength': 900 } })
+    expect(welcome?.params).not.toHaveProperty(['terrain.alpineRelief'])
+    expect(room.snapshot().params).toMatchObject({ ...saved.params, 'terrain.alpineRelief': 0, 'terrain.alpineAscent': 0 })
+  })
+
   it('arbitrates competing creators, replays the same attempt and admits one bootstrap', async () => {
     const { registry, wake } = fixture()
     const now = 100_000

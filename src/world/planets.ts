@@ -19,7 +19,7 @@ export * from './planetRecipes'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
 import './curve'
-import './terrain/settings'
+import { KIND_ALPINE } from './terrain/settings'
 import './weather/fog'
 import './weather/fogMap'
 import './weather/params'
@@ -29,6 +29,11 @@ import '../fx/params'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
 const RECIPE_KEYS: readonly string[] = [...recipeKeys]
+/** Use the previous biome when selecting a recipe, including after relief slider edits. */
+export function hasAlpineWorldSettings(): boolean {
+  return params.get('terrain.kind')?.value === KIND_ALPINE
+    && (currentPlanet().id === 'alpine' || params.get('terrain.alpineAscent')?.value === 1)
+}
 
 /** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
 export function freshAlpineWorldCode(code: string): string {
@@ -62,9 +67,9 @@ export function applyPlanet(
     const def = params.get(k)?.def
     if (def) values[k] = def.default as ParamValue
   }
-  // A selection leaving Sierra resets only Sierra-owned options alongside the normal recipe keys.
+  // A selection from Alpine resets its world options alongside the normal recipe keys.
   // Keep the old recipe as the baseline for sparse links and old worlds.
-  if (params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) {
+  if (hasAlpineWorldSettings()) {
     for (const k of [...Object.keys(ALPINE_SIERRA_SETTINGS), 'sun.dayLength']) {
       const def = params.get(k)?.def
       if (def?.scope === 'world') values[k] = def.default as ParamValue

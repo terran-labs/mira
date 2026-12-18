@@ -24,7 +24,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -64,7 +64,7 @@ import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
 import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
-import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
+import { canonicalRoom, DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } from './ui/VehicleChoice'
@@ -145,7 +145,7 @@ async function main(): Promise<void> {
       return
     }
   }
-  const { saved } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
+  const { saved, namedAlpineCreation } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
@@ -204,6 +204,7 @@ async function main(): Promise<void> {
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
+  shell.hasWorldToResume = Boolean(saved)
   const pause = new PauseState()
   let forgeCovered = false
   shell.onForgeCover = covered => {
@@ -642,6 +643,9 @@ async function main(): Promise<void> {
       && worldSeed.value !== canonicalSeed('alpine')
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     if (rolledAlpine) asked = parallelRoomName()
+    const alpineCreationRoom = shell.alpineCreationRoom ?? (namedAlpineCreation ? roomFromQuery(query) : undefined)
+    const proposeAlpineCreation = !joined && !saved && !shell.enteringSavedWorld && currentPlanet().id === 'alpine'
+      && isNamedWorldRoom(asked) && alpineCreationRoom !== undefined && canonicalRoom(asked) === canonicalRoom(alpineCreationRoom)
     const playRoom = joinedRoom ?? asked
     const created = createdPublicRoom(playRoom)
     const claiming = created && !joined && Boolean(publicWorldClaim(playRoom))
@@ -654,6 +658,10 @@ async function main(): Promise<void> {
     if (!query.has('vehicle') && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
       // The entry intent, not the cleaned bar: it may hold the world the player was invited to.
       const url = lobbyAddress.vehicleReloadURL(asked, currentPlanet().id)
+      if (proposeAlpineCreation) {
+        url.searchParams.set('planet', 'alpine')
+        url.searchParams.set('seed', String(worldSeed.value))
+      }
       // An explicit lobby vehicle change starts a new session.
       try { sessionStorage.removeItem(RESUME_KEY) } catch {}
       // ResumeSession saves on both unload signals. Clear after its older listeners,
@@ -725,6 +733,7 @@ async function main(): Promise<void> {
       colors: { body: shell.bodyColor, accent: shell.accentColor, trim: shell.trimColor },
       name,
       room: target.room,
+      proposeAlpineCreation,
       // Only automatic requests can fall through to a parallel universe.
       onJoinStatus: message => {
         if (exactPublicRoom(joinedRoom ?? target.room)) {
@@ -733,7 +742,7 @@ async function main(): Promise<void> {
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
       onWelcome: () => {
-        if (joinedRoom && createdPublicRoom(joinedRoom)?.recipeId === 'alpine') {
+        if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
         }

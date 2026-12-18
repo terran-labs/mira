@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyStartWorld, resumesLegacyAlpineHost } from '../../src/core/startWorld'
-import { params, worldNameSeed, worldSeed } from '../../shared/params'
+import { params, voiceVolume, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
@@ -64,6 +64,58 @@ describe('ordinary Alpine world version', () => {
     applyStartWorld(new URLSearchParams({ world }), none)
     expect(params.get('terrain.alpineRelief')?.value).toBe(4)
     expect(worldSeed.value).toBe(seed)
+  })
+
+  it('proposes Sierra for an unversioned named entry and keeps explicit world links historical', () => {
+    const room = 'snowline-friends'
+    const query = new URLSearchParams({ room, planet: 'alpine' })
+    expect(applyStartWorld(query, none, () => 82341).namedAlpineCreation).toBe(true)
+    expect(worldSeed.value).toBe(82341)
+    expect(params.snapshot('world')).toMatchObject(ALPINE_SIERRA_SETTINGS)
+
+    query.set('world', 'alpine.82341')
+    expect(applyStartWorld(query, none).namedAlpineCreation).toBe(false)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(0)
+    expect(worldSeed.value).toBe(82341)
+  })
+
+  it('resumes a named room before considering its Alpine proposal and restores sparse values', () => {
+    const room = 'snowline-friends', seed = 82341
+    applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), none, () => seed)
+    const legacy = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.look': 2 } })
+    expect(applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), legacy)).toMatchObject({
+      source: 'resume', namedAlpineCreation: false,
+    })
+    expect(params.snapshot('world')).toMatchObject({ 'terrain.kind': 2, 'terrain.alpineRelief': 0, 'world.seed': seed })
+    expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
+    const otherBiome = session(seed, { room, world: { 'world.seed': seed } })
+    expect(applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), otherBiome).namedAlpineCreation).toBe(false)
+    expect(currentPlanet().id).not.toBe('alpine')
+  })
+
+  it('clears Alpine world controls after a relief edit and preserves client preferences', () => {
+    const priorVolume = voiceVolume.value
+    try {
+      applyPlanet('alpine', 82341, { fresh: true, source: 'preset' })
+      params.set('terrain.alpineRelief', 3)
+      params.set(voiceVolume.def.id, .4)
+      const volume = voiceVolume.value
+      applyPlanet('desert', 81, { source: 'preset' })
+      const desert = planetById('desert')!
+      for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
+        const p = params.get(id)!
+        expect(p.value).toBe(desert.values[id] ?? p.def.default)
+      }
+      expect(voiceVolume.value).toBe(volume)
+    } finally { params.set(voiceVolume.def.id, priorVolume) }
+  })
+
+  it('preserves a manual non-recipe control when leaving a different mountain biome', () => {
+    applyPlanet('ice', 82341, { source: 'preset' })
+    params.set('world.curve', .5)
+    const curve = params.get('world.curve')?.value
+    applyPlanet('desert', 81, { source: 'preset' })
+    expect(params.get('world.curve')?.value).toBe(curve)
   })
 
   it('keeps matching sparse legacy saves and every explicit Ascent version', () => {

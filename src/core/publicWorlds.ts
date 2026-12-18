@@ -47,6 +47,11 @@ export function namesItsOwnWorld(query: URLSearchParams, currentSeed: number): b
   return seed !== null && seed === currentSeed
 }
 
+/** A room name entered by the player can address an existing world or a new one. */
+export function isNamedWorldRoom(room: string): boolean {
+  return !isDefaultRoom(room) && !exactPublicBase(canonicalRoom(room))
+}
+
 export function joinRoom(asked: string, currentRecipe: string): { room: string; recipe: string | null } {
   const address = canonicalRoom(asked)
   const exactBase = exactPublicBase(address)

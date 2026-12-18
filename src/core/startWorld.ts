@@ -15,7 +15,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
 import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
-import { canonicalNameSeed, canonicalSeed, joinRoom, publicRecipeOf } from './publicWorlds'
+import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, joinRoom, publicRecipeOf } from './publicWorlds'
 import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
 import { canonicalRoom, roomFromQuery } from './roomAddress'
 
@@ -37,7 +37,7 @@ export function applyStartWorld(
   query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore(), random: () => number = randomSeed,
   publicWorld?: PublicWorldPreset,
   claimingPublicWorld = false,
-): { saved: ResumeSnapshot | null; source: StartSource } {
+): { saved: ResumeSnapshot | null; source: StartSource; namedAlpineCreation: boolean } {
   legacyAlpineHost = undefined
   let source: StartSource = 'link'
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
@@ -45,12 +45,15 @@ export function applyStartWorld(
   const shared = query.get('world')
   const roomRecipe = publicRecipeOf(query.get('room'))
   const created = createdPublicRoom(query.get('room'))
-  const ordinaryAlpine = !shared && !query.has('room') && query.get('planet')?.toLowerCase() === 'alpine'
+  const asked = roomFromQuery(query)
+  const selectedAlpine = !query.has('world') && query.get('planet')?.trim().toLowerCase() === 'alpine'
+  const ordinaryAlpine = selectedAlpine && !query.has('room')
+  const namedAlpine = selectedAlpine && isNamedWorldRoom(asked)
   const linkedPreviewValues = shared ? applyWorldLink(shared) : null
   const linkedGravity = linkedPreviewValues && {
     value: worldGravity.value, recipe: currentPlanet().id, seed: worldSeed.value,
   }
-  if (linkedPreviewValues) { /* applied */ }
+  if (linkedPreviewValues || namedAlpine) { /* The world link is applied above. A named selection waits for resume. */ }
   else if (created && publicWorld) {
     applyPlanet(created.recipeId, publicWorld.seed, { nameSeed: publicWorld.nameSeed, source: 'preset' })
   }
@@ -70,11 +73,24 @@ export function applyStartWorld(
     if (params.get('world.nameSeed')) params.set('world.nameSeed', random(), 'preset')
   }
   // A reload keeps the world it was on: the session in this tab outranks the fresh draw.
-  const saved = prepareResume(query, storage)
+  // In a named room the planet is a proposal. The same room can already hold a different planet.
+  const resumeQuery = namedAlpine ? new URLSearchParams(query) : query
+  if (namedAlpine) resumeQuery.delete('planet')
+  const saved = prepareResume(resumeQuery, storage)
   if (saved) source = 'resume'
+  if (namedAlpine) {
+    if (saved?.wasHost) {
+      // A named room can hold any biome. Resolve its sparse host save against the registry
+      // before looking at the Alpine proposal, which has no authority over that world.
+      const world = Object.fromEntries(params.all().filter(p => p.def.scope === 'world')
+        .map(({ def }) => [def.id, saved.world[def.id] ?? def.default]))
+      params.applySnapshot({ ...world, 'world.seed': saved.seed, 'sun.timeOfDay': saved.timeOfDay }, 'preset')
+    } else if (!saved) {
+      applyPlanet('alpine', query.has('seed') ? Number(query.get('seed')) : random(), { source: 'preset' })
+    }
+  }
   // A reload in a planet's public room: the clean address names no planet, the saved room does
   // (core/publicWorlds.ts). Its canonical world; the room's own world still comes with welcome.
-  const asked = query.get('room') ?? ''
   const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null
   const recipe = publicRecipeOf(saved?.room ?? exact)
   if (recipe && !createdPublicRoom(saved?.room ?? exact)) {
@@ -107,7 +123,8 @@ export function applyStartWorld(
   const linkedRelief = linkedPreviewValues?.['terrain.alpineRelief']
   const newClaim = claimingPublicWorld && created?.recipeId === 'alpine'
     && (linkedRelief === undefined || linkedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
-  if (!saved && (ordinaryAlpine || newClaim)) params.applySnapshot(freshAlpineSettings(), 'preset')
+  const namedAlpineCreation = namedAlpine && !saved
+  if (!saved && (ordinaryAlpine || namedAlpineCreation || newClaim)) params.applySnapshot(freshAlpineSettings(), 'preset')
   // Public recipe selection happens after prepareResume. Restore gravity only when this
   // is still the host's saved world. A room welcome remains authoritative over the preview.
   const gravityId = worldGravity.def.id
@@ -125,5 +142,5 @@ export function applyStartWorld(
       && params.get('terrain.alpineRelief')?.value === 0) {
     legacyAlpineHost = { room: exactPublicRoom(saved.room) ?? canonicalRoom(saved.room), seed: saved.seed }
   }
-  return { saved, source }
+  return { saved, source, namedAlpineCreation }
 }

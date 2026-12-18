@@ -1283,13 +1283,16 @@ export class Room {
       return
     }
     const bringsWorld = this.players.size === 0 || this.vacant
-    const incoming = msg.params && typeof msg.params === 'object' ? msg.params : null
     const alpinePublic = this.publicPlanet?.id === 'alpine'
     const establishedAlpine = alpinePublic && this.establishedWorld
     const reliefId = 'terrain.alpineRelief', sierraRelief = ALPINE_SIERRA_SETTINGS[reliefId]
     const currentVersion = this.alpineVersion(id => this.values.get(id))
     const currentSierra = currentVersion === sierraRelief
-    const keepTerrain = this.establishedWorld && currentVersion > 0
+    const proposal = msg.alpineCreation
+    const namedProposal = !this.publicPlanet && this.kind() !== 'public' && proposal && typeof proposal === 'object' ? proposal : null
+    const namedSierra = namedProposal && this.alpineVersion(id => this.validateParam(id, namedProposal[id])) === sierraRelief ? namedProposal : null
+    const incoming = namedSierra ?? (msg.params && typeof msg.params === 'object' ? msg.params : null)
+    const keepTerrain = this.establishedWorld && (currentVersion > 0 || namedProposal !== null)
     const supplied = (id: string) => incoming && Object.hasOwn(incoming, id) ? this.validateParam(id, incoming[id]) : undefined
     const requestedRelief = supplied(reliefId)
     const freshSierra = alpinePublic && !this.establishedWorld
