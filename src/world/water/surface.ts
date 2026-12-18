@@ -53,7 +53,7 @@ import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
-import { useWaterLighting } from './headlightGlint'
+import { useWaterLighting, WaterLightingModel } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 export { buildBedTexture, type WaterBed } from './bed'
@@ -1642,7 +1642,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     }
     return mix(lifted, color(FOAM), foam.mul(0.9))
   })() as N
-  const above = lakeLook ? (sierra ?? lakeLook).gravel(aboveBody, p.xz, depth, path, toEye, dist, foam) : aboveBody
+  const lakeBody = sierra ? sierra.body(aboveBody, depth, foam) : aboveBody
+  const above = lakeLook ? (sierra ?? lakeLook).gravel(lakeBody, p.xz, depth, path, toEye, dist, foam) : aboveBody
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
@@ -1817,8 +1818,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // The sun's (or the night key's) glint and crest light are drawn as emission but are reflected
   // light: deep in a cave the water cannot see the sky they come from (#715). 1 outside a cave.
   const glint = sierra ? sunPathGlow.mul(sierra.glint(depth, lakeGust)) : lakeLook ? sunPathGlow.mul(lakeLook.glint) : sunPathGlow
-  let aboveLight = glint.add(crestLight)
-  let ambientAccess = float(1)
+  const aboveLight = glint.add(crestLight)
   if (sierra) {
     const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()
     const ray = lakeNormal.mul(cosine.mul(2)).sub(toEye).toVar()
@@ -1831,8 +1831,18 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
     const fresnel = sierra.fresnel(cosine, depth, float(1))
     const gain = strength.mul(fresnel).mul(float(1).sub(foamOpacity)).mul(daylightAt(p, float(1)))
-    aboveLight = aboveLight.add(land.rgb.mul(gain).mul(liquidDaylightNode))
-    ambientAccess = land.w.mul(0.85).add(0.15)
+    const landReflection = land.rgb.mul(gain).mul(caveSkyAccess(positionWorld))
+    // Mask the reflected sky in the lighting model. Using material AO here also
+    // darkens indirect diffuse across the lake wherever the terrain trace hits.
+    material.setupLightingModel = () => new class extends WaterLightingModel {
+      override indirect(builder: THREE.NodeBuilder): void {
+        super.indirect(builder)
+        const { indirectSpecular } = (builder.context as { reflectedLight: { indirectSpecular: N } }).reflectedLight
+        If(faceDirection.greaterThan(0), () => {
+          indirectSpecular.assign(indirectSpecular.mul(land.w).add(landReflection))
+        })
+      }
+    }()
   }
   material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
   // The captured hull and sky already took the water column's extinction. Only the
@@ -1886,7 +1896,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // Roughness alone still lets the capture light the underside as a blurred blue sky. Under
   // water the surface outside Snell's window reflects the dark water below, so occlude nearly
   // all ambient and reflected light there and leave the top exactly as it is.
-  material.aoNode = select(faceDirection.greaterThan(0), ambientAccess, float(0.1))
+  material.aoNode = select(faceDirection.greaterThan(0), float(1), float(0.1))
 
   configureWaterFog(material)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).

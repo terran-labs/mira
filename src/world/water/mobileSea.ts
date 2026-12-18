@@ -702,7 +702,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
         }, sunDir, sunLightCol, true)
-        envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU).mul(liquidDaylightNode)))
+        envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toVar()
@@ -714,7 +714,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
-      const bodyWithGravel = lakeLook ? (sierra ?? lakeLook).gravel(aboveCol, p.xz, depth, path, viewDir, dist, foam) : aboveCol
+      const lakeBody = sierra ? sierra.body(aboveCol, depth, foam) : aboveCol
+      const bodyWithGravel = lakeLook ? (sierra ?? lakeLook).gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
       let sunSpec: N

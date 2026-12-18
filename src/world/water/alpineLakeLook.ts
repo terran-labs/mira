@@ -1,59 +1,90 @@
 import { Fn, If, color, dot, float, fract, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import type { NodeBuilder } from 'three/webgpu'
+import { fogLayersOf } from '../weather/fog'
+import { airFogOf } from './underwater'
+import { liquidDaylightNode } from './daylight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL nodes
 
 export const sierraLakeLook = {
-  extinction: 0.55,
+  extinction: 0.49,
   reflectionNormal(normal: N, depth: N, gust: N): N {
-    const strength = smoothstep(0.12, 2.1, depth).mul(mix(float(0.43), float(1.05), gust)).add(0.16)
+    const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
+      .mul(mix(float(0.74), float(1.24), gust))
     return vec3(normal.x.mul(strength), normal.y, normal.z.mul(strength)).normalize().toVar()
   },
   glint(depth: N, gust: N): N {
-    return mix(float(0.82), float(1.35), gust).mul(smoothstep(0.025, 0.49, depth))
+    return mix(float(0.88), float(1.48), gust).mul(smoothstep(0.02, 0.38, depth))
   },
   fresnel(cosine: N, depth: N, grazingGain: N): N {
     const edge = smoothstep(0.025, 0.56, depth)
-    return float(0.0204).add(float(1).sub(cosine.clamp(0, 1)).pow(5).mul(grazingGain.sub(0.0204)).mul(edge))
+    return float(0.0204).add(float(1).sub(cosine.clamp(0, 1)).pow(4.4).mul(grazingGain.sub(0.0204)).mul(edge))
+  },
+  body(body: N, depth: N, foam: N): N {
+    // The recipe's low body scatter keeps the bed clear. Lift green in the water that
+    // does scatter, with a little less lift in the deeper basin and none on white foam.
+    const shallows = smoothstep(0.04, 0.34, depth).mul(float(1).sub(smoothstep(1.4, 5, depth)))
+    const gain = mix(vec3(1.17, 1.76, 1.28), vec3(1.28, 2.20, 1.47), shallows)
+    return vec3(body).mul(mix(gain, vec3(1), foam))
   },
   /** R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step. */
   landscape(p: N, ray: N, sample: (xz: N) => N, sun: N, light: N, mobile: boolean): N {
-    return Fn(() => {
-      const depths = mobile ? [12, 43, 88, 170, 355, 765] : [8, 24, 49, 86, 133, 205, 320, 435, 560, 760]
+    return Fn((_: unknown[], builder: NodeBuilder) => {
+      const depths = mobile ? [6, 24, 62, 136, 300, 760] : [4, 13, 30, 61, 104, 168, 258, 379, 550, 760]
       const tilt = float(ray.y).max(0.005).toVar()
       const through = float(1).toVar()
       const range = float(0).toVar()
       const woods = float(0).toVar()
+      const height = float(0).toVar()
       for (const d of depths) {
         const point = p.xz.add(ray.xz.mul(d))
         const pair = vec2(sample(point)).toVar()
         const h = pair.x.sub(p.y).toVar()
         const dry = smoothstep(-0.38, 0.74, h)
         const clearance = h.sub(tilt.mul(d)).toVar()
-        const feather = 0.9 + d * 0.018
+        const feather = 1.2 + d * 0.022
         const land = smoothstep(-feather, feather, clearance).mul(dry).toVar()
         const crown = smoothstep(0.28, 3.3, pair.y)
           .mul(smoothstep(-feather, feather, clearance.add(pair.y)))
           .mul(dry).mul(0.90).toVar()
         const hit = crown.add(land.mul(float(1).sub(crown))).toVar()
+        const seen = through.mul(hit).toVar()
         woods.addAssign(through.mul(crown))
-        range.addAssign(through.mul(hit).mul(d))
+        range.addAssign(seen.mul(d))
+        height.addAssign(seen.mul(h.max(0)))
         through.mulAssign(float(1).sub(hit))
       }
       const cover = float(1).sub(through).toVar()
-      const distance = range.div(cover.max(0.015)).toVar()
-      const altitude = distance.mul(tilt).toVar()
+      const invCover = float(1).div(cover.max(0.015)).toVar()
+      const distance = range.mul(invCover).toVar()
+      const altitude = height.mul(invCover).toVar()
       const bank = p.xz.add(ray.xz.mul(distance)).toVar()
-      const mottling = sin(bank.x.mul(0.083).add(bank.y.mul(0.041))).mul(sin(bank.y.mul(0.119))).mul(0.12).add(0.83)
-      const stone = mix(color(0x57614f), color(0x8b8c87), smoothstep(15, 150, altitude))
-      const foliage = mix(color(0x263928), color(0x566449), mottling)
-      const albedo = mix(stone, foliage, woods.div(cover.max(0.015)).clamp(0, 1))
-      const slopeNormal = vec3(ray.x.negate(), 0.49, ray.z.negate()).normalize()
-      const direct = light.mul(slopeNormal.dot(sun).max(0).mul(0.25))
-      const sky = vec3(0.51, 0.63, 0.69)
-      const haze = smoothstep(60, 720, distance).mul(0.48)
-      const radiance = mix(albedo.mul(direct.add(sky)).mul(mottling), color(0x72919f), haze)
-      return vec4(radiance.mul(cover), through)
+      const mottle = sin(bank.x.mul(0.073).add(bank.y.mul(0.039)))
+        .mul(sin(bank.y.mul(0.109).sub(bank.x.mul(0.021)))).mul(0.5).add(0.5).toVar()
+      const bankTone = mix(color(0x596345), color(0x998a6a), mottle)
+      const granite = mix(color(0x7a7b74), color(0xb8b4a8), mottle)
+      const rock = smoothstep(6, 95, altitude).toVar()
+      const stone = mix(bankTone, granite, rock)
+      const foliage = mix(color(0x3c5439), color(0x708058), mottle)
+      const albedo = mix(stone, foliage, woods.mul(invCover).clamp(0, 1))
+      const slopeNormal = vec3(ray.x.negate().mul(rock), mix(float(0.95), float(0.49), rock), ray.z.negate().mul(rock)).normalize()
+      const direct = light.mul(slopeNormal.dot(sun).max(0).mul(1 / Math.PI))
+
+      // Use the scene's live fog colour and density for the bank-to-water leg.
+      // The common water fog still handles the water-to-camera leg after shading.
+      const fog = fogLayersOf(airFogOf((builder as { fogNode?: unknown }).fogNode))?.fxFog
+      const fill = vec3(0.56, 0.63, 0.65).mul(liquidDaylightNode)
+      const bankLight = albedo.mul(direct.add(fill))
+      const fogColor = fog?.tintedColor ?? vec3(0)
+      const haze = fog
+        ? float(1).sub(distance.mul(fog.uniformDensity.add(fog.density.div(altitude.mul(fog.invHeight).mul(0.55).add(1)))).negate().exp())
+        : float(0)
+      const radiance = mix(bankLight, fogColor, haze)
+      // A finite set of height-field taps estimates the silhouette. Keep a little sky
+      // through it to soften the transition at unresolved crowns and distant banks.
+      const mask = cover.mul(mix(float(0.88), float(0.76), smoothstep(25, 420, distance))).toVar()
+      return vec4(radiance.mul(mask), float(1).sub(mask))
     })().toVar()
   },
   gravel(body: N, xz: N, depth: N, path: N, toEye: N, distance: N, foam: N): N {
