@@ -100,34 +100,40 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     return rock
   }
 
-  function cluster(x: number, z: number, key: number, shore: boolean): boolean {
+  function cluster(x: number, z: number, key: number, shore: boolean, inlet = false): boolean {
     if (out.length >= SIERRA_ERRATIC_CAP || solids >= SIERRA_SOLID_ERRATIC_CAP) return false
     const form = hash2(key, 61, seed)
-    const sx = lerp(2.70, 4.45, unit(form, 4)), sy = lerp(1.72, 3.10, unit(form, 14))
-    const sz = sx * lerp(0.68, 0.98, unit(form, 21))
+    // Smaller slabs fit the narrow dry lip between the willows and the
+    // beaver's swim lane. The larger moraine and outer-shore forms stay.
+    const sx = inlet ? lerp(1.60, 2.50, unit(form, 4)) : lerp(2.70, 4.45, unit(form, 4))
+    const sy = inlet ? lerp(1.05, 1.75, unit(form, 14)) : lerp(1.72, 3.10, unit(form, 14))
+    const sz = sx * lerp(inlet ? 0.56 : 0.68, inlet ? 0.79 : 0.98, unit(form, 21))
     const phase = TAU * unit(form, 0)
     let primary: MarsRock | undefined
     for (let i = 0; i < 31 && !primary; i++) {
-      const distance = Math.sqrt(i) * (shore ? 2.25 : 3.4), a = phase + i * GOLDEN_ANGLE
+      const distance = Math.sqrt(i) * (inlet ? 1.58 : shore ? 2.25 : 3.4), a = phase + i * GOLDEN_ANGLE
       primary = tryRock(x + Math.cos(a) * distance, z + Math.sin(a) * distance, sx, sy, sz, form, shore)
     }
     if (!primary) return false
-    const companions = shore ? 2 : 3
+    const companions = shore && !inlet ? 2 : 3
     let planted = 0
     for (let i = 0; i < 16 && planted < companions; i++) {
       const bits = hash2(key, i, seed + 42)
-      const size = lerp(0.68, 1.68, unit(bits, 7))
+      const size = lerp(inlet ? 0.86 : 0.68, inlet ? 1.46 : 1.68, unit(bits, 7))
       const a = phase + GOLDEN_ANGLE * i
-      const distance = primary.radius + size * SIERRA_ERRATIC_REACH + lerp(0.75, 2.6, unit(bits, 16))
+      const distance = primary.radius + size * SIERRA_ERRATIC_REACH
+        + lerp(inlet ? 0.62 : 0.75, inlet ? 1.55 : 2.6, unit(bits, 16))
       if (tryRock(primary.x + Math.cos(a) * distance, primary.z + Math.sin(a) * distance,
         size, size * lerp(0.56, 0.76, unit(bits, 19)), size * 0.83, bits, shore)) planted++
     }
     return true
   }
 
-  // The nearest two planting windows straddle the inlet; the searches never force a position.
-  cluster(-22, -18, 0, true)
-  cluster(23, -16, 1, true)
+  // Try each shoulder before any farther groups spend the cap. If its first
+  // lip is occupied or wet, try farther up the same bank before giving up.
+  for (const [x, z, fallbackX, fallbackZ, key] of [[-22, -20, -30, -31, 0], [23, -18, 33, -30, 1]]) {
+    if (!cluster(x, z, key, true, true)) cluster(fallbackX, fallbackZ, key + 3, true, true)
+  }
   // Seat stone along the lakeward edge of the islet, clear of its two tree sites.
   cluster(-41, -293, 2, true)
   for (const side of [-1, 1]) {
@@ -152,7 +158,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   return out
 }
 
-/** Two rounded, glacially abraded forms with a buried body and smooth welded normals. */
+/** Two jointed forms with glacially eased edges and a buried body. */
 export function buildSierraErraticGeometry(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
   raw.deleteAttribute('uv')
@@ -162,15 +168,19 @@ export function buildSierraErraticGeometry(variant: 0 | 1, detail: 1 | 3): THREE
   const p = geometry.getAttribute('position')
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
-    const radius = 1 + 0.14 * Math.sin(3.1 * x + 2.9 * z + 2 * variant) + 0.065 * Math.sin(5.45 * z - 4.1 * y + 3.7 * x)
-      + 0.053 * perlin(x * 2.8 + y, z * 3.4 - y, 897 + variant)
-    const upper = y * radius + 0.13 * x - 0.07 * z
-    const shoulder = variant === 0 ? 0.77 : 0.63
-    const cap = upper - Math.max(0, upper - shoulder) ** 2 * 0.74
-    const ledge = y < 0 ? y * 0.79 + 0.13 * x - 0.07 * z - 0.12 : cap - 0.12 * (1 - smoothstep(0, 0.56, y))
-    const broad = y < 0 ? 1 + 0.07 * (1 + y) : 1
-    let px = x * radius * broad + y * (variant === 0 ? 0.13 : -0.18)
-    let pz = z * radius * broad + y * 0.082
+    const prow = variant === 0 ? 0.15 : -0.23
+    const block = lerp(1, 1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z)), 0.56)
+    const chip = perlin(x * 3.2 + y, z * 3.8 - y, 897 + variant) * 0.065
+    const upper = y * block + x * prow - 0.12 * z
+    const capHeight = variant === 0 ? 0.80 + 0.12 * x : 0.82 - 0.22 * z
+    const cap = upper - 0.76 * smoothstep(0.41, 1.03, upper) * Math.max(0, upper - capHeight)
+    const ledge = y < 0 ? y * 0.80 + x * prow - 0.12 * z - 0.10 : cap - 0.10 * (1 - smoothstep(0, 0.48, y))
+    let px = x * (block + chip) + y * prow
+    let pz = z * (block + chip) - y * 0.10
+    // Unequal oblique breaks make a wedge and a broader split slab.
+    const bevel = Math.max(0, (px * (variant === 0 ? 0.82 : -0.72) + pz * 0.62) - 0.73)
+    px -= (variant === 0 ? 0.68 : -0.62) * bevel
+    pz -= 0.52 * bevel
     const reach = Math.hypot(px, pz)
     if (reach > 1.03) { px *= 1.03 / reach; pz *= 1.03 / reach }
     p.setXYZ(i, px, ledge, pz)
@@ -198,11 +208,11 @@ export function createSierraErraticMaterial(): THREE.MeshStandardNodeMaterial {
   })().toVar()
   const quartz = nodeSmoothstep(0.57, 0.79, grain).mul(near)
   const cleavage = nodeSmoothstep(0.71, 0.91, fastNoise3(p.mul(vec3(2.0, 6.3, 2.05))).mul(0.5).add(0.5))
-  const dry = mix(color(0x67645e), color(0xa4a49b), patches).mul(float(1).sub(cleavage.mul(0.35)))
+  const dry = mix(color(0x55544d), color(0x9b9a8e), patches).mul(float(1).sub(cleavage.mul(0.39)))
   const feldspar = mix(dry, color(0xd3cbb6), quartz.mul(0.21))
   const lichen = nodeSmoothstep(0.57, 0.76, patches.add(grain.sub(0.5).mul(0.16))).mul(nodeSmoothstep(-0.2, 0.64, ny)).mul(0.56)
   const wet = float(1).sub(nodeSmoothstep(0.11, 0.61, p.y.add(patches.sub(0.5).mul(0.24))))
-  const surface = mix(feldspar, color(0x797c60), lichen).mul(float(1).sub(wet.mul(0.28)))
+  const surface = mix(feldspar, color(0x77795d), lichen).mul(float(1).sub(wet.mul(0.36)))
   material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))
   material.roughnessNode = skipInNormalsPrePass(max(0.56, float(0.91).sub(wet.mul(0.22)).sub(quartz.mul(0.05))), float(1))
   const relief = grain.sub(0.5).mul(0.014).sub(cleavage.mul(0.032)).mul(near).toVar()

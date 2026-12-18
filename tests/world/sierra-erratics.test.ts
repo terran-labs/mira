@@ -37,6 +37,9 @@ describe('Sierra glacial erratics', () => {
     const solid = rocks.filter(rock => rock.solid)
     expect(solid.length).toBeGreaterThan(0)
     expect(solid.length).toBeLessThanOrEqual(SIERRA_SOLID_ERRATIC_CAP)
+    const inletBlocks = rocks.filter(rock => rock.z >= -46 && rock.z <= -9 && Math.abs(rock.x) < 46)
+    expect(inletBlocks.some(rock => rock.x < 0)).toBe(true)
+    expect(inletBlocks.some(rock => rock.x > 0)).toBe(true)
     for (const rock of rocks) {
       expect(Object.values(rock).filter(value => typeof value === 'number').every(Number.isFinite)).toBe(true)
       expect(rock.y - 0.55 * rock.sy).toBeLessThan(rock.footMinY)
