@@ -48,6 +48,18 @@ describe('ordinary Alpine world version', () => {
     expect(resumesLegacyAlpineHost('public-alpine', seed)).toBe(false)
   })
 
+  it.each([undefined, 0, 1])('restores saved Alpine neighbour visibility (%s) after a fresh Sierra preview', visibility => {
+    const seed = canonicalSeed('alpine')
+    const key = 'sky.neighbourWorlds'
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    expect(params.get(key)?.value).toBe(0)
+    const world: ResumeSnapshot['world'] = { 'world.seed': seed, 'terrain.kind': 2 }
+    if (visibility !== undefined) world[key] = visibility
+    const saved = session(seed, { room: 'public-alpine', world })
+    expect(applyStartWorld(new URLSearchParams('planet=alpine'), saved).source).toBe('resume')
+    expect(params.get(key)?.value).toBe(visibility ?? 1)
+  })
+
   it.each([1, 373048, 82341])('selects Sierra for fresh seeded Alpine %i and writes an explicit share', seed => {
     applyStartWorld(new URLSearchParams({ planet: 'alpine', seed: String(seed) }), none)
     for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)

@@ -7,6 +7,25 @@ import { hourAt } from '../../src/world/sky/dayCycle'
 
 const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
 const system = celestialSystem(bodies)
+it('hiding neighbouring planets preserves Alpine’s Moon, including its position and phase', () => {
+  const key = 'sky.neighbourWorlds'
+  const previous = params.get(key)!.value
+  const sky = () => projectCelestials(system, 'alpine', 12, 0, 0, 0)
+  try {
+    params.set(key, 1)
+    const full = sky()
+    expect(full.some(body => body.kind === 'neighbour')).toBe(true)
+    const moon = full.find(body => body.id === 'moon')
+    expect(moon).toBeDefined()
+    params.set(key, 0)
+    const quiet = sky()
+    expect(quiet.some(body => body.kind === 'neighbour')).toBe(false)
+    expect(quiet.find(body => body.id === 'moon')).toEqual(moon)
+  } finally {
+    params.set(key, previous)
+  }
+})
+
 it.each(['archipelago', 'desert'])('%s has no lunar disk', id => {
   expect(projectCelestials(system, id, 12, 0, 0, 0).filter(b => b.kind === 'moon' || b.kind === 'parent')).toEqual([])
   const prev = params.get('sky.neighbourWorlds')!.value
