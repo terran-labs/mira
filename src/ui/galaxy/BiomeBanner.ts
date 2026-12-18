@@ -20,6 +20,7 @@ import './biome-banner.css'
 export interface BiomeBannerOptions {
   name(row: PublicRoomRow): string
   enter(row: PublicRoomRow): void
+  enterBase(recipe: RecipeId): void
   newWorld(recipe: RecipeId): void
   close(): void
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
@@ -143,6 +144,7 @@ export class BiomeBanner {
           <div class="biome-banner-title">
             <span class="biome-banner-title-glyph" aria-hidden="true"></span>
             <h2 id="biome-banner-title" class="pc-name"></h2>
+            <button type="button" class="panel-action biome-banner-base">Enter Base</button>
           </div>
           <p class="pc-history"></p>
           <dl class="pc-facts"></dl>
@@ -198,6 +200,9 @@ export class BiomeBanner {
     banner.addEventListener('keydown', event => {
       // Opening with Enter can focus the first action while that same key is still held.
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+    }, listeners)
+    banner.querySelector('.biome-banner-base')!.addEventListener('click', () => {
+      if (this.recipe) options.enterBase(this.recipe)
     }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
     this.more.addEventListener('click', () => {
