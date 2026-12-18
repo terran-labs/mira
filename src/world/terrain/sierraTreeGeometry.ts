@@ -64,11 +64,18 @@ interface Ring {
   tangent?: Vector3
 }
 
-function wood(mesh: SierraMesh, rings: readonly Ring[], sides: number, phase: number, upright = false): Vector3[] {
+function wood(mesh: SierraMesh, rings: readonly Ring[], sides: number, phase: number, upright = false, compactTip = false): Vector3[] {
   const first = mesh.positions.length / 3, stride = sides + 1
   const anchors: Vector3[] = []
   for (let i = 0; i < rings.length; i++) {
     const { center, radius, v, barkV = v, tint, flare = 0 } = rings[i]
+    if (compactTip && radius === 0) {
+      const cap = mesh.vertex(center, tint, sierraBarkU(0.5), barkV)
+      const lower = first + (i - 1) * stride
+      for (let j = 0; j < sides; j++) mesh.triangle(lower + j, cap, lower + j + 1)
+      anchors.push(center)
+      continue
+    }
     const tangent = rings[i].tangent ?? rings[Math.min(i + 1, rings.length - 1)].center.clone().sub(rings[Math.max(i - 1, 0)].center).normalize()
     const across = upright ? vector(1, 0, 0) : tangent.clone().cross(Math.abs(tangent.y) > 0.91 ? vector(1, 0, 0) : vector(0, 1, 0)).normalize()
     const cross = upright ? vector(0, 0, 1) : across.clone().cross(tangent)
@@ -175,6 +182,68 @@ function branchlet(mesh: SierraMesh, from: Vector3, to: Vector3, width: number, 
   ], 3, 0.31)
 }
 
+/** Two rolled banks share an indexed, full-length UV spine. */
+function distantBanks(mesh: SierraMesh, root: Vector3, tip: Vector3, width: number, hand: number, shade: Color, tint: Color): void {
+  const direction = tip.clone().sub(root).normalize()
+  const across = vector(-direction.z, 0, direction.x).normalize()
+  const normal = across.clone().cross(direction).normalize()
+  const a = mesh.vertex(root, shade, sierraShootU(0), 0.5, normal)
+  const d = mesh.vertex(tip, tint, sierraShootU(1), 0.5, normal)
+  for (const [station, turn, scale, uv] of [[0.34, 0.42, 1, 0.05], [0.54, -0.68, -0.86, 0.95],
+    [0.56, 1.14, 0.74, 0.08], [0.41, 0.78, -0.91, 0.92]]) {
+    const wing = across.clone().applyAxisAngle(direction, turn * hand)
+    const point = root.clone().lerp(tip, station).addScaledVector(wing, width * scale)
+    const b = mesh.vertex(point, tint, sierraShootU(0.46), uv, wing.clone().cross(direction).normalize())
+    if (scale > 0) mesh.triangle(a, b, d)
+    else mesh.triangle(a, d, b)
+  }
+}
+
+type Bough = { id: number; t: number; angle: number; reach: number }
+type BoleSection = { center: Vector3; radius: number }
+
+function boleSection(rings: readonly Ring[], y: number, sides: number): BoleSection {
+  const hi = rings.findIndex(ring => ring.center.y >= y)
+  const a = rings[hi - 1], b = rings[hi]
+  const f = (y - a.center.y) / (b.center.y - a.center.y)
+  return {
+    center: a.center.clone().lerp(b.center, f),
+    // Inscribed radius inside the upright bark facets, including ring grain.
+    radius: lerp(a.radius, b.radius, f) * 0.93 * Math.cos(Math.PI / sides),
+  }
+}
+
+function sharedSeat(near: BoleSection, far: BoleSection): BoleSection {
+  // Interpolate by the two radii so the same socket has clearance in both meshes.
+  const sum = near.radius + far.radius
+  return {
+    center: near.center.clone().lerp(far.center, near.radius / sum),
+    radius: Math.min(near.radius, far.radius) * Math.max(0, 1 - near.center.distanceTo(far.center) / sum),
+  }
+}
+
+function infillBoughs(primary: readonly Bough[], shared: readonly Bough[], count: number, roll: (i: number, salt: number) => number): Bough[] {
+  const infill: Bough[] = []
+  for (let i = 0; i < count; i++) {
+    const id = primary.length + i
+    const t = 0.22 + 0.60 * (i + lerp(0.16, 0.84, roll(id, 2))) / count
+    const neighbours = primary.filter(bough => Math.abs(bough.t - t) < 0.19)
+    const headings = [...neighbours, ...infill.filter(bough => t - bough.t < 0.16)]
+      .map(bough => (bough.angle % TAU + TAU) % TAU).sort((a, b) => a - b)
+    let gap = 0, start = 0
+    for (let j = 0; j < headings.length; j++) {
+      const end = j + 1 < headings.length ? headings[j + 1] : headings[0] + TAU
+      if (end - headings[j] > gap) { start = headings[j]; gap = end - start }
+    }
+    const angle = start + gap * lerp(0.38, 0.62, roll(id, 3))
+    const sharedNeighbours = shared.filter(bough => Math.abs(bough.t - t) < 0.19)
+    const local = sharedNeighbours.length ? sharedNeighbours : shared
+    const reach = Math.max(...local.map(bough => bough.reach)) * lerp(0.60, 0.75, roll(id, 4))
+    infill.push({ id, t, angle, reach })
+  }
+  return infill
+}
+
 /** Both tiers use the same stem axis, overhang limit and branch scaffold. */
 export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, near: boolean, glacial = false): BufferGeometry {
   const fir = form === 'fir', windswept = form === 'krum'
@@ -192,72 +261,120 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
     return vector(stem.lean + bend * t ** 1.7 - sway * bend * 0.34, stem.height + (height - stem.height) * t,
       0.29 * t ** 2 + sway * (fir ? 0.24 : -0.32))
   }
-  const base = near ? -0.5 : -0.67
-  const heights = near ? [base, 0, 0.17, 0.47, 0.95, stem.height * 0.56, stem.height]
-    : [base, 0, 0.58, stem.height]
-  const rings: Ring[] = heights.map(y => {
-    const t = Math.max(0, y / stem.height)
-    const flare = (near ? 0.64 : 0.36) * Math.exp(-Math.max(0, y) * 2.50)
-    return {
-      center: vector(stem.lean * y / stem.height, y, 0),
-      radius: lerp(stem.radius, stem.tip, t) + stem.radius * flare,
-      v: 0.026 + 0.53 * (y - base) / (stem.height - base),
-      barkV: barkV(y),
-      tint: roots.clone().lerp(bark, smoothstep(base, 0.8, y)),
-      flare: (near ? 0.22 : 0.10) * Math.exp(-Math.max(0, y) * 2.45),
+  const makeBole = (detailed: boolean) => {
+    const base = detailed ? -0.5 : -0.67
+    const heights = detailed ? [base, 0, 0.17, 0.47, 0.95, stem.height * 0.56, stem.height]
+      : [base, 0, 0.58, stem.height]
+    const rings: Ring[] = heights.map(y => {
+      const t = Math.max(0, y / stem.height)
+      const flare = (detailed ? 0.64 : 0.36) * Math.exp(-Math.max(0, y) * 2.50)
+      return {
+        center: vector(stem.lean * y / stem.height, y, 0),
+        radius: lerp(stem.radius, stem.tip, t) + stem.radius * flare,
+        v: 0.026 + 0.53 * (y - base) / (stem.height - base),
+        barkV: barkV(y),
+        tint: roots.clone().lerp(bark, smoothstep(base, 0.8, y)),
+        flare: (detailed ? 0.22 : 0.10) * Math.exp(-Math.max(0, y) * 2.45),
+      }
+    })
+    for (const t of detailed ? [0.28, 0.52, 0.76, 0.92, 1] : [0.48, 0.79, 1]) {
+      const center = axis(t)
+      rings.push({ center, radius: Math.max(0.004, stem.tip * (1 - t) ** 0.88), v: 0.556 + 0.41 * t, barkV: barkV(center.y), tint: bark })
     }
-  })
-  for (const t of near ? [0.28, 0.52, 0.76, 0.92, 1] : [0.48, 0.79, 1]) {
-    const center = axis(t)
-    rings.push({ center, radius: Math.max(0.004, stem.tip * (1 - t) ** 0.88), v: 0.556 + 0.41 * t, barkV: barkV(center.y), tint: bark })
+    return rings
   }
-  const bole = wood(mesh, rings, near ? (windswept ? 10 : 12) : 7, 0.18, true)
+  const nearSides = windswept ? 10 : 12
+  const rings = makeBole(near)
+  const bole = wood(mesh, rings, near ? nearSides : 7, 0.18, true)
+  const nearBole = near ? rings : glacial ? makeBole(true) : rings
+  const farBole = !near ? rings : glacial ? makeBole(false) : rings
 
   const roll = (i: number, salt: number) => (hash2(i, salt, identity * 1999) & 65535) / 65535
   const boughs = windswept ? 12 : 18
-  for (let i = 0; i < boughs; i++) {
+  const primary: Bough[] = Array.from({ length: boughs }, (_, i) => {
     const secondary = i % 3 === 2
-    if (!near && (secondary || glacial && windswept && i === 0)) continue
-    const t = 0.014 + 0.914 * (i + 0.66 * roll(i, 2)) / boughs
-    const angle = i * GOLDEN_ANGLE + (roll(i, 3) - 0.5) * 0.96
-    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const u = (i + 0.66 * roll(i, 2)) / boughs
+    const t = glacial ? 0.014 + 0.91 * (1 - (1 - u) ** 1.25) : 0.014 + 0.914 * (i + 0.66 * roll(i, 2)) / boughs
+    const angle = i * GOLDEN_ANGLE + (roll(i, 3) - 0.5) * (glacial ? 0.82 : 0.96)
+    const dx = Math.cos(angle)
     const bias = windswept ? 0.83 + 0.35 * dx : 0.96 + 0.14 * dx
     const length = secondary ? 0.73 : 1
     const reach = spread * length * (1 - t) ** 0.68 * bias * lerp(0.77, 1.17, roll(i, 4))
+    return { id: i, t, angle, reach }
+  })
+  const shared = glacial && windswept ? primary.filter(bough => bough.id !== 2 && bough.id !== 8) : primary
+  const thickest = glacial && windswept && !near
+    ? new Set([...shared].sort((a, b) => b.reach - a.reach).slice(0, 5).map(bough => bough.id)) : undefined
+  const scaffold = near && glacial ? [...primary, ...infillBoughs(primary, shared, windswept ? 8 : 12, roll)] : glacial ? shared : primary
+  for (const { id: i, t, angle, reach } of scaffold) {
+    const secondary = i % 3 === 2
+    if (!glacial && !near && secondary) continue
+    const dx = Math.cos(angle), dz = Math.sin(angle)
     const droop = reach * lerp(0.23, 0.42, roll(i, 5)) * (1 - t * 0.55)
     const sweep = (roll(i, 6) - 0.5) * 0.9 + (windswept ? -0.24 : 0)
-    const root = axis(t)
-    const shoulder = vector(dx * reach * 0.27, droop * 0.28, dz * reach * 0.27)
+    const bank = glacial ? [0.04, 0.42, -0.30][i % 3] : 0.28
+    const shoulder = vector(dx * reach * 0.27, droop * bank, dz * reach * 0.27)
     const curveAzimuth = angle + sweep * 0.43
     const curve = vector(Math.cos(curveAzimuth) * reach * 0.71, -droop * 0.22, Math.sin(curveAzimuth) * reach * 0.71)
-    const tip = vector(Math.cos(angle + sweep) * reach, -droop, Math.sin(angle + sweep) * reach)
+    const drop = glacial ? droop * [0.75, 0.43, 1.11][i % 3] : droop
+    const tip = vector(Math.cos(angle + sweep) * reach, -drop, Math.sin(angle + sweep) * reach)
+    let root = axis(t), clearance = Infinity
+    if (glacial) {
+      // Both boles keep their existing rings. Find one socket inside their overlap.
+      for (let station = t; ; station = Math.max(0, station - 0.015)) {
+        const y = axis(station).y
+        const seat = sharedSeat(boleSection(nearBole, y, nearSides), boleSection(farBole, y, 7))
+        if (seat.radius >= 0.003 || station === 0) {
+          root = seat.center
+          clearance = 0.85 * seat.radius
+          break
+        }
+      }
+    }
     const onBough = (s: number) => {
       const u = 1 - s
       return root.clone().addScaledVector(shoulder, 3 * u * u * s)
         .addScaledVector(curve, 3 * u * s * s).addScaledVector(tip, s ** 3)
     }
-    const start = Math.min(0.17, 0.59 * stem.tip * (1 - t) ** 0.88 / reach)
+    const start = glacial ? 0 : Math.min(0.17, 0.59 * stem.tip * (1 - t) ** 0.88 / reach)
     const width = Math.max(0.006, reach * 0.0185)
     const lowerFork = i < (windswept ? 2 : 4) && !secondary
     const close = glacial && near
-    const woodEnd = close ? lerp(0.69, 0.76, roll(i, 43)) : 0.97
-    const knots = near ? [start, 0.28, 0.59, woodEnd] : lowerFork || glacial ? [start, 0.59, woodEnd] : [start, woodEnd]
+    const infill = i >= boughs
+    const woodEnd = glacial ? lerp(0.62, 0.71, roll(i, 43)) : 0.97
+    const knots = infill ? [start, 0.37, woodEnd] : near ? [start, 0.28, 0.59, woodEnd]
+      : glacial ? [start, woodEnd] : lowerFork ? [start, 0.59, woodEnd] : [start, woodEnd]
     const limb = knots.map(s => {
       const u = 1 - s
       const tangent = shoulder.clone().multiplyScalar(u * u)
         .addScaledVector(curve.clone().sub(shoulder), 2 * u * s)
         .addScaledVector(tip.clone().sub(curve), s * s).normalize()
-      const radius = glacial && s === woodEnd ? 0 : width * (0.06 + 1.06 * u ** 1.5)
+      const radius = glacial && s === woodEnd ? 0 : Math.min(s === start ? clearance : Infinity, width * (0.06 + 1.06 * u ** 1.5))
       return { center: onBough(s), tangent, radius, v: 0.14 + 0.67 * s, tint: bark }
     })
-    const anchors = wood(mesh, limb, near && lowerFork && !glacial ? 4 : 3, angle)
+    const sides = glacial && !near ? (thickest?.has(i) ? 5 : 4) : near && lowerFork && !glacial ? 4 : 3
+    const anchors = wood(mesh, limb, sides, angle, false, glacial && !near)
     const branchStart = anchors[0], branchEnd = anchors[anchors.length - 1]
     const tone = inner.clone().lerp(foliage, 0.55 + 0.41 * roll(i, 12))
+    const hand = i % 2 ? 1 : -1
+    const span = Math.min(1.18, reach * lerp(0.30, 0.38, roll(i, 39)))
+    const offset = (heading: number, length: number, rise: number) => vector(Math.cos(heading) * length, rise, Math.sin(heading) * length)
+    const end = glacial ? onBough(0.99).add(offset(curveAzimuth - hand * 1.15, span * 0.34, -span * 0.10)) : branchEnd
+    if (infill) {
+      const mid = anchors[1]
+      const innerTip = mid.clone().add(offset(angle + hand * 0.66, span * 0.61, span * 0.14))
+      const outerTip = onBough(0.88).add(offset(curveAzimuth - hand * 0.84, span * 0.39, -span * 0.24))
+      crownSpray(mesh, branchStart, innerTip, span * 0.46, hand * 0.52, inner, tone)
+      crownSpray(mesh, mid, outerTip, span * 0.43, -hand * 0.69, inner, tone, branchEnd)
+      crownSpray(mesh, branchEnd, end, span * 0.31, hand * 0.82, inner, foliage)
+      if ((i - boughs) % 4 !== 3) {
+        const sideTip = mid.clone().add(offset(angle + hand * 1.61, span * 0.74, -span * 0.35))
+        crownSpray(mesh, mid, sideTip, span * 0.36, hand * 1.04, inner, tone)
+      }
+      continue
+    }
     if (close) {
       const [, shoulder, outer] = anchors
-      const hand = i % 2 ? 1 : -1
-      const span = Math.min(1.18, reach * lerp(0.30, 0.38, roll(i, 39)))
-      const offset = (heading: number, length: number, rise: number) => vector(Math.cos(heading) * length, rise, Math.sin(heading) * length)
       const inward = lerp(0.34, 0.57, roll(i, 40))
       const alongInner = shoulder.clone().add(offset(angle + hand * 0.45, span * 0.20, -span * 0.17))
       const acrossInner = branchStart.clone().add(offset(angle - hand * inward, span * 0.87, span * 0.20))
@@ -272,17 +389,16 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
       }
       const outerTip = branchEnd.clone().addScaledVector(branchEnd.clone().sub(outer), 0.48)
         .add(offset(curveAzimuth + hand * 1.21, span * 0.34, span * 0.11))
-      const endFan = branchEnd.clone().add(offset(curveAzimuth - hand * 0.94, span * 0.57, -span * 0.24))
       crownSpray(mesh, outer, outerTip, span * 0.36, hand * 0.74, inner, tone, branchEnd)
-      crownSpray(mesh, branchEnd, endFan, span * 0.26, -hand * 0.83, inner, foliage)
+      crownSpray(mesh, branchEnd, end, span * 0.31, -hand * 0.83, inner, foliage)
 
-      for (const j of [0, 1, 2]) {
+      for (const j of [1, 2]) {
         if (j === 2 && (secondary || windswept)) continue
         const side = j === 1 ? -hand : hand
-        const from = j === 0 ? shoulder : outer
+        const from = j === 1 ? shoulder : outer
         const heading = angle + side * lerp(j === 2 ? 0.28 : 0.78, j === 2 ? 0.55 : 1.24, roll(i, 52 + j))
         const length = span * lerp(0.34, 0.54, roll(i, 56 + j))
-        const to = from.clone().add(offset(heading, length, length * (j === 0 ? 0.17 : -0.27)))
+        const to = from.clone().add(offset(heading, length, length * (j === 1 ? 0.17 : -0.27)))
         const [socket, twig] = branchlet(mesh, from, to, width * 0.28, twigBark)
         const lower = twig.clone().add(offset(heading + side * 0.62, length * 0.71, -length * 0.35))
         const back = socket.clone().add(offset(heading - side * 0.80, span * 0.59, -span * 0.16))
@@ -296,20 +412,9 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
       continue
     }
     if (glacial) {
-      const outer = anchors[1]
-      const acrossBough = vector(-Math.sin(curveAzimuth), 0, Math.cos(curveAzimuth))
-      const plan = (i % 2 === 0 ? -1 : 1) * lerp(0.84, 1.18, roll(i, 38))
-      // These skirts overlap along the wood. Their small rise and droop put
-      // each one in a different plane while leaving the outer ends irregular.
-      const body = Math.min(1.07, reach * lerp(0.35, 0.43, roll(i, 39)))
-      const carry = (from: Vector3, station: number, across: number, up: number, rollAngle: number, width: number) => {
-        const tip = onBough(station).addScaledVector(acrossBough, reach * across * plan)
-        tip.y += reach * up
-        feather(mesh, from, tip, width, rollAngle * Math.sign(plan), reach * 0.052, inner, tone, false)
-      }
-      carry(branchStart, lerp(0.67, 0.77, roll(i, 41)), -0.16, 0.045, -0.52, body)
-      carry(branchStart, lerp(0.81, 0.91, roll(i, 42)), 0.26, -0.13, 0.78, body * 0.89)
-      carry(outer, lerp(0.95, 1, roll(i, 43)), -0.22, 0.08, -1.08, body * 0.73)
+      const bankTip = branchEnd.clone().addScaledVector(branchEnd.clone().sub(branchStart), 0.16)
+      distantBanks(mesh, branchStart, bankTip, span * 0.83, hand, inner, tone)
+      crownSpray(mesh, branchEnd, end, span * 0.31, -hand * 0.83, inner, foliage)
       continue
     }
     // Both tiers keep the solid shaft under the same irregular foliage volume.
