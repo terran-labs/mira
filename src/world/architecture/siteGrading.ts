@@ -22,6 +22,7 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
 import { smoothstep } from '../terrain/noise'
 import type { HeightSampler } from '../terrain/sampler'
+import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { APPROACH_REACH, MAX_APPROACH_GRADE } from '../terrain/caves/mouthApproach'
 import type { SpaceBasePlan } from './grammar'
 
@@ -52,6 +53,7 @@ interface Terrace { readonly x: number; readonly z: number; readonly r: number; 
 interface RampCut { readonly pts: readonly (readonly [number, number, number])[]; readonly halfWidth: number }
 
 export interface SiteGrade {
+  readonly landing?: { x: number; z: number; y: number; radius: number }
   readonly cx: number; readonly cz: number; readonly y: number
   readonly plinthRadius: number; readonly plinthTaper: number
   readonly lanes: readonly Lane[]
@@ -188,6 +190,35 @@ export function gradeFitsFeatures(g: SiteGrade, groundFree: (x: number, z: numbe
   return true
 }
 
+// The flat disc sits on triangles, not on a single sample at its centre.
+// Include every vertex of each triangle under the disc, then blend into the
+// planned approach. Check the whole blend before writing any heights.
+const LANDING_BLEND = 10
+export function withLanding(s: HeightSampler, grade: SiteGrade, free: (x: number, z: number) => boolean): SiteGrade | null {
+  const lane = grade.lanes[0]
+  if (!lane) return null
+  const setback = 12
+  const x = lane.x + lane.dx * setback, z = lane.z + lane.dz * setback
+  const y = lane.toeY ?? grade.y
+  const { cell, size } = s.data
+  const radius = PAD_DECK_RADIUS + cell * Math.SQRT2
+  const reach = radius + LANDING_BLEND
+  const result = { ...grade, landing: { x, z, y, radius },
+    radius: Math.max(grade.radius, Math.hypot(x - grade.cx, z - grade.cz) + reach) }
+  const first = (p: number) => Math.ceil((p - reach + size / 2) / cell) * cell - size / 2
+  for (let u = first(x); u <= x + reach; u += cell) {
+    for (let v = first(z); v <= z + reach; v += cell) {
+      const d = Math.hypot(u - x, v - z)
+      if (d > reach) continue
+      if (!free(u, v)) return null
+      const h = s.heightAt(u, v)
+      const target = gradeHeight(result, u, v, Math.hypot(u - grade.cx, v - grade.cz), h, cell)
+      if (Math.abs(h - target) > MAX_CUT_FILL) return null
+    }
+  }
+  return result
+}
+
 /** The strongest claim on the ground at (px, pz), d from the centre: the pad, a terrace or a lane. */
 export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px - g.cx, pz - g.cz)): { w: number; target: number; laneCore: boolean } {
   // A terrain-seated court can grade its approaches without flattening a central pad.
@@ -238,6 +269,12 @@ function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number,
       const ry = a[1] + (b[1] - a[1]) * t
       h = Math.min(h, ry - Math.min(1, Math.max(0.05, (ry - g.y) * 0.5)))
     }
+  }
+  if (g.landing) {
+    const { x, z, y, radius } = g.landing
+    const distance = Math.hypot(px - x, pz - z)
+    if (distance <= radius) return y
+    if (distance < radius + LANDING_BLEND) h = y + (h - y) * smoothstep(radius, radius + LANDING_BLEND, distance)
   }
   return h
 }

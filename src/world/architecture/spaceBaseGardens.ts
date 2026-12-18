@@ -174,6 +174,21 @@ export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
   const plan = { ...source, palette: { ...source.palette, ...garden.palette } }
   const detail: BaseDetail = (m, base, lod) => {
     for (const d of base.primitives) {
+      // Mire's beacons stand outside the rail. Fork their footings back
+      // into the ring fascia without putting a column in the ramp below.
+      if (d.kind === 'spire' && base.archetype === 'mire-spire-atrium' && d.y > 1.5) {
+        const ring = base.primitives.find(p => p.kind === 'deck' && p.y === d.y && p.innerRadius)
+        if (ring?.kind !== 'deck') continue
+        const r = Math.hypot(d.x - ring.x, d.z - ring.z)
+        if (r <= ring.radius) continue
+        const u = (d.x - ring.x) / r, v = (d.z - ring.z) / r
+        const inset = ring.radius - 1
+        for (const side of [-1, 1]) {
+          const y = d.y - ring.thickness * 0.5
+          m.addBeam('trim', [ring.x + u * inset - v * side, y, ring.z + v * inset + u * side],
+            [d.x, y, d.z], ring.thickness * 0.45, true)
+        }
+      }
       if (d.kind !== 'dome' || !canShade(base, d)) continue
       shell(m, d, garden, biome, lod)
     }

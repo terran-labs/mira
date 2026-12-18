@@ -515,6 +515,8 @@ export interface SpaceBasePlan {
   readonly primitives: readonly ArchPrimitive[]
   /** Grid used to split avenue paving along the rendered terrain and collider triangles. */
   readonly avenueTerrainGrid?: AvenueTerrainGrid
+  /** Local footprint reserved for a vehicle arriving beside a ground ramp. */
+  readonly arrivalDisc?: { x: number; y: number; z: number; radius: number }
   /** Approximate outer footprint radius (m) used for world placement clearance and plinth grading. */
   readonly footprintRadius: number
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */

@@ -17,6 +17,7 @@ import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terra
 import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
+import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from './grammar'
 import { applySiteGrade, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
@@ -241,14 +242,18 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available)
       if (!site) return
       const { x, y, z, yaw, plan, grade } = site
-      const lane = grade.lanes[0]
-      // Face into the ramp from its graded approach, away from the guard tips.
-      const setback = 12
+      const lane = grade.lanes[0], landing = grade.landing
+      if (!landing) return
+      const dx = landing.x - x, dz = landing.z - z
+      const c = Math.cos(yaw), s = Math.sin(yaw)
+      const arrivalDisc = {
+        x: dx * c - dz * s, y: landing.y - y, z: dx * s + dz * c, radius: PAD_DECK_RADIUS,
+      }
       data.spaceBases.push({
-        x, y, z, yaw, plan, archetype: plan.archetype, look, seed,
+        x, y, z, yaw, plan: { ...plan, arrivalDisc }, archetype: plan.archetype, look, seed,
         footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius,
         featured: {
-          biome, design, x: lane.x + lane.dx * setback, z: lane.z + lane.dz * setback,
+          biome, design, x: landing.x, z: landing.z,
           heading: Math.atan2(lane.dx, lane.dz),
         },
       })

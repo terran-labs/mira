@@ -372,7 +372,9 @@ export class SpaceBaseSystem implements System {
       root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
       root.position.set(p.x, p.y, p.z)
       root.rotation.y = p.yaw
-      root.userData.rigidCurveRoot = true
+      // A rigid pivot lifts distant road vertices off the curved planet by
+      // roughly distance² / (2R). The road and pad must bend with the ground.
+      if (!p.featured) root.userData.rigidCurveRoot = true
 
       const acrossMode = isArrival ? 'auto' : 'above'
       const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
