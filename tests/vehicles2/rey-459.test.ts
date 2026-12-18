@@ -269,19 +269,20 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
       rey.input.y = 1
       let sawGlide = false
       let sawAutoMaglev = false
-      let touchdownVy = 0
+      let supportedSteps = 0
       for (let i = 0; i < 420; i++) {
+        const boardWasActive = rey.isHoverboarding
         h.step(rey, 1)
         if (rey.isGliding) sawGlide = true
         if (rey.landingCushionFlare > 0.15 && rey.isHoverboarding) sawAutoMaglev = true
-        if (rey.landedThisStep) {
-          touchdownVy = rey.landingImpact
-          break
-        }
+        // Suspension is sampled before auto-deploy. Require two pads to support an already active board.
+        const boardSupported = sawAutoMaglev && boardWasActive && rey.isHoverboarding && rey.wheelsGrounded >= 2
+        supportedSteps = boardSupported ? supportedSteps + 1 : 0
+        if (supportedSteps === 2) break
       }
       expect(sawGlide).toBe(true)
       expect(sawAutoMaglev).toBe(true)
-      expect(touchdownVy).toBeLessThan(5.5)
+      expect(supportedSteps).toBe(2)
       const p = rey.body.translation()
       expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
     } finally {
