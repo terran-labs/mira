@@ -27,10 +27,11 @@ import { shadowQuality } from '../sky/skyParams'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
 import type { TerrainData } from './generate'
-import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from './alpineNeedleAtlas'
+import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, sierraNeedleAtlas } from './alpineNeedleAtlas'
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
+import { sierraForestActive } from './sierraForest'
 
 /** Patches per side of the world. */
 const PATCHES = 8
@@ -333,6 +334,126 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   return geometry
 }
 
+function sierraConifer(species: number, near: boolean): THREE.BufferGeometry {
+  const fir = species === SPECIES.alpineFir, windswept = species === SPECIES.alpineKrum
+  const stem = stems[species]
+  const height = windswept ? 9.3 : fir ? 19.4 : 16.8
+  const spread = windswept ? 3.10 : fir ? 4.52 : 4.12
+  const bark = C(fir ? 0x6e503b : 0x654e40), tipBark = C(0x715948)
+  const coolShade = C(0x304d42), sunlight = C(fir ? 0x65866d : 0x658071)
+  const tree = near ? rooted(species, bark) : new Builder()
+    .tube(V(-stem.lean * 0.11, -0.67, 0), V(0, 0.48, 0), stem.radius * 1.51, stem.radius, 6, bark, bark)
+    .tube(V(0, 0.48, 0), V(stem.lean, stem.height, 0), stem.radius, stem.tip, 6, bark, bark)
+  const crownStart = tree.pos.length
+  const bend = windswept ? 1.64 : fir ? 0.42 : 0.85
+  const axis = (t: number) => V(stem.lean + bend * t ** 1.7, stem.height + (height - stem.height) * t, 0.29 * t ** 2)
+  tree.tube(axis(0), axis(0.54), stem.tip, stem.tip * 0.46, near ? 8 : 5, bark, tipBark)
+  tree.tube(axis(0.54), axis(1), stem.tip * 0.46, 0, near ? 7 : 5, tipBark, tipBark)
+  const roll = (i: number, salt: number) => (hash2(i, salt, species * 1999) & 65535) / 65535
+  const shoots: { vertex: number; folded: boolean; mirror: boolean }[] = []
+
+  function shoot(start: THREE.Vector3, end: THREE.Vector3, width: number, pitch: number, tint: THREE.Color): void {
+    const d = end.clone().sub(start)
+    const lateral = V(-d.z, pitch * Math.hypot(d.x, d.z), d.x).normalize().multiplyScalar(width)
+    const a = start.clone().addScaledVector(lateral, 0.66), b = start.clone().addScaledVector(lateral, -0.66)
+    const c = end.clone().addScaledVector(lateral, 0.52), e = end.clone().addScaledVector(lateral, -0.52)
+    shoots.push({ vertex: tree.pos.length / 3, folded: near, mirror: pitch < 0 })
+    const shade = tint.clone().lerp(coolShade, 0.41)
+    if (near) {
+      const m = start.clone().lerp(end, 0.49).add(V(0, -width * 0.19, 0))
+      const l = m.clone().add(lateral), r = m.clone().sub(lateral)
+      tree.tri(a, l, r, shade, tint, true).tri(a, r, b, shade, tint, true)
+      tree.tri(l, c, e, tint, shade, true).tri(l, e, r, tint, shade, true)
+    } else {
+      tree.tri(a, c, e, shade, tint, true).tri(a, e, b, shade, tint, true)
+    }
+  }
+
+  const boughs = windswept ? (near ? 12 : 10) : near ? 18 : 15
+  for (let i = 0; i < boughs; i++) {
+    const t = 0.045 + 0.93 * (i + 0.78 * roll(i, 1)) / boughs
+    const angle = i * 2.39996323 + (roll(i, 2) - 0.5) * 0.80
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const bias = windswept ? 0.82 + 0.35 * dx : 0.95 + 0.13 * dx
+    const reach = spread * (1 - t) ** 0.55 * bias * (0.72 + 0.51 * roll(i, 3))
+    const dip = reach * (0.12 + 0.22 * roll(i, 4))
+    const root = axis(t), elbow = root.clone().add(V(dx * reach * 0.38, -dip * 0.22, dz * reach * 0.38))
+    const end = root.clone().add(V(dx * reach, -dip * 0.67, dz * reach))
+    if (near) {
+      const width = reach * 0.024
+      tree.tube(root, elbow, width, width * 0.46, 3, bark, tipBark)
+      tree.tube(elbow, elbow.clone().lerp(end, 0.73), width * 0.46, 0, 3, tipBark, tipBark)
+    } else if (i % 4 === 0) {
+      tree.tube(root, root.clone().lerp(end, 0.79), reach * 0.018, 0, 3, bark, tipBark)
+    }
+    const clumps = near ? 6 : 4
+    for (let j = 0; j < clumps; j++) {
+      const along = 0.15 + (Math.floor(j / 2) + 0.38 * roll(i, 12 + j)) * 1.55 / clumps
+      const base = along < 0.38 ? root.clone().lerp(elbow, along / 0.38) : elbow.clone().lerp(end, (along - 0.38) / 0.62)
+      const sign = (i + j) % 2 ? -1 : 1
+      const heading = angle + sign * (j >= clumps - 2 ? 0.26 : 0.62 + 0.48 * roll(i, 22 + j))
+      const length = Math.min(near ? 1.31 : 1.85, reach * (0.45 + 0.20 * roll(i, 31 + j)))
+      const sink = j % 4 < 2 ? 0.07 - 0.26 * roll(i, 48 + j) : -0.56 + 0.25 * roll(i, 48 + j)
+      const tip = base.clone().add(V(Math.cos(heading) * length, length * sink, Math.sin(heading) * length))
+      const tint = coolShade.clone().lerp(sunlight, 0.42 + 0.52 * roll(i, 55 + j))
+      shoot(base, tip, length * (0.29 + 0.14 * roll(i, 68 + j)), sign * (0.39 + 0.81 * roll(i, 77 + j)), tint)
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = i * 2.39996323
+    const tip = axis(0.987 - i * 0.014).add(V(Math.cos(a) * 0.37, 0, Math.sin(a) * 0.37))
+    shoot(axis(0.91 - i * 0.023), tip, 0.22, Math.sin(a), sunlight)
+  }
+
+  const limit = ALPINE_CROWN_RADIUS / 1.15
+  for (let i = crownStart; i < tree.pos.length; i += 3) {
+    const distance = Math.hypot(tree.pos[i], tree.pos[i + 2])
+    if (distance > limit) {
+      tree.pos[i] *= limit / distance
+      tree.pos[i + 2] *= limit / distance
+    }
+  }
+  const mesh = tree.build()
+  const uv = new Float32Array(tree.pos.length / 3 * 2)
+  for (let i = 0; i < uv.length; i += 2) { uv[i] = NEEDLE_BARK_U; uv[i + 1] = 0.5 }
+  const a = needleSprayU(0), b = needleSprayU(0.49), c = needleSprayU(1)
+  for (const { vertex, folded, mirror } of shoots) {
+    const l = mirror ? 0.96 : 0.04, r = 1 - l
+    uv.set(folded ? [a, l, b, l, b, r, a, l, b, r, a, r, b, l, c, l, c, r, b, l, c, r, b, r]
+      : [a, l, c, l, c, r, a, l, c, r, a, r], vertex * 2)
+  }
+  mesh.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  return mesh
+}
+
+/** Thin willow stems carry small individual leaves through the shore layer. */
+function sierraWillow(): THREE.BufferGeometry {
+  const tree = new Builder(), bark = C(0x69614c), leaf = C(0x688760), tipColor = C(0x97a886)
+  for (let i = 0; i < 7; i++) {
+    const angle = i * 2.39996323, h = 0.77 + 0.13 * (i % 5)
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const root = V(dx * 0.06, -0.10, dz * 0.06), fork = V(dx * 0.24, h * 0.58, dz * 0.24)
+    const end = V(dx * 0.61, h, dz * 0.61)
+    tree.tube(root, fork, 0.024, 0.014, 3, bark, bark).tube(fork, end, 0.014, 0.002, 3, bark, bark)
+    for (const side of [-1, 1]) {
+      const branch = fork.clone().lerp(end, side > 0 ? 0.25 : 0.60)
+      const off = angle + side * 0.73
+      const tip = branch.clone().add(V(Math.cos(off) * 0.34, 0.19, Math.sin(off) * 0.34))
+      tree.tube(branch, tip, 0.008, 0.001, 3, bark, bark)
+      for (let j = 0; j < 6; j++) {
+        const from = branch.clone().lerp(tip, 0.21 + j * 0.143)
+        const a = off + (j % 2 ? 1 : -1) * (0.74 + 0.09 * j)
+        const length = 0.17 - 0.011 * j, width = length * 0.31
+        const d = V(Math.cos(a), -0.33, Math.sin(a)), normal = V(-d.z, 0.19 * side, d.x)
+        const center = from.clone().addScaledVector(d, length * 0.44), point = from.clone().addScaledVector(d, length)
+        const l = center.clone().addScaledVector(normal, width), r = center.clone().addScaledVector(normal, -width)
+        tree.tri(from, l, r, leaf, tipColor, true).tri(l, point, r, leaf, tipColor, true)
+      }
+    }
+  }
+  return tree.build()
+}
+
 /** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
 function broadleaf(): THREE.BufferGeometry {
   const bark = C(0x5a4030), low = C(0x3d6b28), mid = C(0x5e8f34), high = C(0x7aa844)
@@ -534,23 +655,23 @@ export class Trees implements System {
     this.drawDistance = metres
   }
 
-  private geometryFor(species: number, canopy?: 'near' | 'far'): THREE.BufferGeometry {
-    const key = species + (canopy === 'near' ? SPECIES_COUNT : canopy === 'far' ? 2 * SPECIES_COUNT : 0)
+  private geometryFor(species: number, canopy?: 'near' | 'far', sierra = false): THREE.BufferGeometry {
+    const key = species + (canopy === 'near' ? SPECIES_COUNT : canopy === 'far' ? 2 * SPECIES_COUNT : 0) + (sierra ? 3 * SPECIES_COUNT : 0)
     let g = this.geometries.get(key)
     if (!g) {
-      g = treeShape(species, canopy)
+      g = sierra ? (canopy ? sierraConifer(species, canopy === 'near') : sierraWillow()) : treeShape(species, canopy)
       this.geometries.set(key, g)
     }
     return g
   }
 
-  private prepareCanopyMaterial(near: THREE.BufferGeometry, far: THREE.BufferGeometry): void {
+  private prepareCanopyMaterial(near: THREE.BufferGeometry, far: THREE.BufferGeometry, sierra: boolean): void {
     if (!this.needleMaterial) {
       const material = new THREE.MeshStandardNodeMaterial({
         vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide,
-        alphaMap: alpineNeedleAtlas(), alphaTest: 0.42,
+        alphaMap: sierra ? sierraNeedleAtlas() : alpineNeedleAtlas(), alphaTest: sierra ? SIERRA_NEEDLE_CUTOFF : 0.42,
       })
-      material.name = 'Alpine close needles'
+      material.name = sierra ? 'Sierra needle shoots' : 'Alpine close needles'
       const leaf = vertexColor()
       useSubsurfaceLighting(material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
       useRoughEnvironment(material)
@@ -559,7 +680,7 @@ export class Trees implements System {
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.needleMaterial = material
-      this.canopyWarmMeshes = [new THREE.InstancedMesh(near, material, 1), new THREE.InstancedMesh(far, this.material, 1)]
+      this.canopyWarmMeshes = [new THREE.InstancedMesh(near, material, 1), new THREE.InstancedMesh(far, sierra ? material : this.material, 1)]
       for (const mesh of this.canopyWarmMeshes) {
         mesh.name = 'Alpine canopy warmup'
         mesh.visible = false
@@ -594,12 +715,13 @@ export class Trees implements System {
     const half = data.size * 0.5
     const invCell = PATCHES / data.size
     const ascent = alpineAscentActive(data)
+    const sierra = sierraForestActive(data)
     const detailed = alpineLandscapeEnabled(data)
     const renderPatches = detailed ? PATCHES * 4 : PATCHES
-    const speciesCount = ascent ? SPECIES_COUNT : SPECIES.alpineFir
+    const speciesCount = ascent || sierra ? SPECIES_COUNT : SPECIES.alpineFir
     const renderCell = renderPatches / data.size
     // Keep legacy shrub batches on the original grid when only the two tree slots get new meshes.
-    const legacySlots = detailed && !ascent ? PATCHES * PATCHES * speciesCount : 0
+    const legacySlots = detailed && !ascent && !sierra ? PATCHES * PATCHES * speciesCount : 0
     const buckets = new Array<number[] | undefined>(legacySlots + renderPatches * renderPatches * speciesCount)
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (let i = 0; i < this.count; i++) {
@@ -611,7 +733,7 @@ export class Trees implements System {
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
       let slot = pIdx * speciesCount + sp
-      if (ascent || treeUsesCanopy(data, sp)) {
+      if (ascent || sierra || treeUsesCanopy(data, sp)) {
         const rx = Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell)))
         const rz = Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell)))
         slot = legacySlots + (rz * renderPatches + rx) * speciesCount + sp
@@ -633,13 +755,14 @@ export class Trees implements System {
       const species = b % speciesCount
       const material = species === SPECIES.crystal ? this.glow : this.material
       const isCanopy = treeUsesCanopy(data, species)
-      const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy ? 'far' : undefined), material, list.length)
-      const near = isCanopy ? this.geometryFor(species, 'near') : null
+      const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush)), material, list.length)
+      const near = isCanopy ? this.geometryFor(species, 'near', sierra) : null
       let canopyBounds: THREE.Box3 | undefined
       let instanceBounds: THREE.Box3 | undefined
       if (near) {
         const far = mesh.geometry
-        this.prepareCanopyMaterial(near, far)
+        this.prepareCanopyMaterial(near, far, sierra)
+        if (sierra) mesh.material = this.needleMaterial!
         if (!near.boundingBox) near.computeBoundingBox()
         if (!far.boundingBox) far.computeBoundingBox()
         canopyBounds = near.boundingBox!.clone().union(far.boundingBox!)
@@ -869,6 +992,7 @@ export class Trees implements System {
     }
     const camInv = this.camera.matrixWorldInverse.elements
     const canopyView = this.canopyView
+    const sierra = canopyView ? sierraForestActive(this.sampler.data) : false
     const profile = canopyView ? resolvedQualityProfile() : undefined
     const mobile = profile === 'mobile'
     const canopyDetail = profile ? qualityBudget(profile).detail : 0
@@ -976,7 +1100,7 @@ export class Trees implements System {
           canopyView.nearby.push(canopy)
         } else {
           p.geometry = canopy.far
-          p.material = this.material
+          p.material = sierra ? this.needleMaterial! : this.material
         }
         continue
       }
@@ -1009,7 +1133,7 @@ export class Trees implements System {
           patch.mesh.material = this.needleMaterial!
         } else {
           patch.mesh.geometry = patch.far
-          patch.mesh.material = this.material
+          patch.mesh.material = sierra ? this.needleMaterial! : this.material
         }
       }
     }

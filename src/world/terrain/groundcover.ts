@@ -55,6 +55,7 @@ import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin, smoothstep } from './noise'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
+import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -849,6 +850,7 @@ class Layer {
   /** Which shape each slot grows. */
   private readonly slotShape: Uint8Array
   private readonly hasFar: boolean
+  private readonly sierra: boolean
   // What each slot holds, by slot. Only slots where something grows are copied to the
   // instance attributes, so empty cells cost nothing to draw: most layers are sparse.
   private readonly slotOrigin: Float32Array
@@ -940,6 +942,7 @@ class Layer {
     private readonly rootCover?: (ground: Ground, hash: number, plant: Plant) => number,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
+    this.sierra = sierraForestActive(sampler.data)
     const count = spec.n * spec.n
     this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
     this.slotOrigin = new Float32Array(count * 3)
@@ -1380,7 +1383,7 @@ class Layer {
     const spawns = data.layout.spawns
     const spawnRad = treadRad + PAD_VEGETATION_FEATHER
     const spawnRad2 = spawnRad * spawnRad
-    const arrival = alpineAscentActive(data) ? ALPINE_VALLEY_START : null
+    const arrival = !this.sierra && alpineAscentActive(data) ? ALPINE_VALLEY_START : null
     for (let i = arrival ? -1 : 0; i < spawns.length; i++) {
       const sp = i < 0 ? arrival! : spawns[i]
       let dx = cx - sp.x
@@ -1570,7 +1573,7 @@ class Layer {
   }
 
   private flowAtNear(x: number, z: number, aboveSea: number): number {
-    let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
+    let best = Math.max(0, aboveSea - (this.sierra ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN)) * 2.5
     if (best <= 0) return 1
     const pools = this.nearPools
     const rivers = this.nearRivers
@@ -1713,10 +1716,11 @@ class Layer {
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    if (y < sea + SHORE_MARGIN || y > this.maxHeight || UP.y < 0.84) return false
+    if (y < sea + (this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN) || y > this.maxHeight || UP.y < 0.84) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
+    if (this.sierra && (wx - SIERRA_PAD.x) ** 2 + (wz - SIERRA_PAD.z) ** 2 < (SIERRA_PAD.radius + 0.8) ** 2) return false
     let minPadDist2 = Infinity
     const spawns = this.nearSpawns
     for (let i = 0; i < spawns.length; i++) {
@@ -2928,7 +2932,8 @@ export class GroundCover implements System {
     const data = this.sampler.data
     const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
     const ascent = alpineAscentActive(data)
-    this.treeLine = ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
+    const sierra = sierraForestActive(data)
+    this.treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
     shadeTint.value.setHex(flora.shade)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
@@ -2942,7 +2947,7 @@ export class GroundCover implements System {
     this.plantedMushrooms = this.mushroomFootprints?.()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
-    const valley = ascent || alpineValleyActive(data)
+    const valley = !sierra && (ascent || alpineValleyActive(data))
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
@@ -2966,6 +2971,7 @@ export class GroundCover implements System {
             const rootShade = shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
             const low = spec.forestFloor === 'low'
             const stone = spec.forestFloor === 'stone'
+            const bank = sierra && !stone ? sierraBankCover(ground.x, ground.y, ground.z) : 0
             if (low || stone) {
               // Share patches across the two layer grids so rocks and low plants read
               // as one island at stand edges. Use periodic noise across the tile seam.
@@ -2978,9 +2984,9 @@ export class GroundCover implements System {
               const underTrees = stone && canopy?.overlaps(ground.x, ground.z, 3)
               const previousCover = stone
                 ? (valley ? alpineValleyCover(ground.x, ground.y, ground.z, true) * (underTrees ? 0.22 : 1) : 1)
-                : floor.soil * (0.28 + 0.62 * floor.shelter)
+                : floor.soil * (0.28 + 0.62 * Math.max(floor.shelter, bank * 0.75))
               if (unit(hash, 11) > previousCover) return 0
-              const group = stone ? Math.max(island, rocky * smoothstep(-0.28, 0.16, patch)) : island
+              const group = stone ? Math.max(island, rocky * smoothstep(-0.28, 0.16, patch)) : Math.max(island, bank * smoothstep(-0.03, 0.31, patch))
               if (unit(hash, 17) >= group) return 0
               spec.grow(ground, hash, plant)
               if (plant.scale > 0 && stone) {
@@ -2999,7 +3005,8 @@ export class GroundCover implements System {
               return 0
             }
 
-            const cover = floor.soil * (0.28 + 0.72 * floor.meadow + (shading ? 0.16 : 0) * floor.shelter)
+            const meadow = 0.28 + 0.72 * floor.meadow + (shading ? 0.16 : 0) * floor.shelter
+            const cover = floor.soil * (sierra ? Math.min(1, meadow + 0.43 * bank) : meadow)
             if (unit(hash, 11) > cover) return rootShade
             spec.grow(ground, hash, plant)
             if (shading && plant.scale > 0) {
@@ -3007,6 +3014,10 @@ export class GroundCover implements System {
               plant.r *= 0.86 + 0.24 * floor.dry - 0.10 * floor.shelter
               plant.g *= 0.88 - 0.13 * floor.dry - 0.13 * floor.shelter
               plant.b *= 0.89 - 0.19 * floor.dry
+              if (sierra) {
+                plant.r *= 0.86
+                plant.b *= 1.04
+              }
             }
             return rootShade
           }

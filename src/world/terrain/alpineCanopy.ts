@@ -5,6 +5,7 @@ import { fbm, pperlin, smoothstep } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
+import { sierraLaunchClear } from './sierraForest'
 
 export const ALPINE_CANOPY_SPACING = 7
 /** Maximum crown radius including the renderer's horizontal variation. */
@@ -36,7 +37,7 @@ export function alpineCanopyRoadClearance(roadWidth: number, radius: number): nu
   return Math.max(ROAD_SHOULDER, roadWidth * 0.5) + 5 + radius
 }
 
-export function alpineCanopyClear(data: TerrainData, x: number, z: number, radius: number): boolean {
+export function alpineCanopyClear(data: TerrainData, x: number, z: number, radius: number, sierra = false): boolean {
   const ascent = data.alpineAscent
   const turnBuffer = radius + 5
   if (ascent) {
@@ -47,19 +48,23 @@ export function alpineCanopyClear(data: TerrainData, x: number, z: number, radiu
     }
   }
 
-  // Keep the raised turnout and its downhill approach open across the full feathered apron.
-  const dz = z - alpineTurnout.z
-  if (dz > -55 - radius && dz < 27 + radius) {
-    const offset = x - alpineTurnout.x - Math.min(dz, 0) * 0.38
-    if (offset > -29 - radius * 1.1 && offset < 24 + radius * 1.1) return false
-  }
+  if (sierra) {
+    if (!sierraLaunchClear(x, z, radius)) return false
+  } else {
+    // Keep the raised turnout and its downhill approach open across the full feathered apron.
+    const dz = z - alpineTurnout.z
+    if (dz > -55 - radius && dz < 27 + radius) {
+      const offset = x - alpineTurnout.x - Math.min(dz, 0) * 0.38
+      if (offset > -29 - radius * 1.1 && offset < 24 + radius * 1.1) return false
+    }
 
-  // Leave a foreground opening from the arrival point toward the mountain.
-  const sx = x - ALPINE_VALLEY_START.x, sz = z - ALPINE_VALLEY_START.z
-  if (sx * sx + sz * sz < (PAD_VEGETATION_CLEAR + radius) ** 2) return false
-  const ahead = -sx * 0.895 - sz * 0.446
-  const across = Math.abs(sx * 0.446 - sz * 0.895)
-  if (ahead > -12 - radius && ahead < 50 + radius && across < 9 + ahead * 0.12 + radius) return false
+    // Leave a foreground opening from the arrival point toward the mountain.
+    const sx = x - ALPINE_VALLEY_START.x, sz = z - ALPINE_VALLEY_START.z
+    if (sx * sx + sz * sz < (PAD_VEGETATION_CLEAR + radius) ** 2) return false
+    const ahead = -sx * 0.895 - sz * 0.446
+    const across = Math.abs(sx * 0.446 - sz * 0.895)
+    if (ahead > -12 - radius && ahead < 50 + radius && across < 9 + ahead * 0.12 + radius) return false
+  }
 
   // RoadDist is sampled on the terrain grid. Check the actual centre lines as well so a
   // wide road, sharp turn or a candidate between samples gets the full shoulder and crown buffer.

@@ -6,6 +6,7 @@ const SPRAY_WIDTH = 104
 /** Bordered white swatch beside the needles. The coarse mips also keep this swatch opaque. */
 export const NEEDLE_BARK_U = 0.96
 export const needleSprayU = (u: number) => (3 + u * (SPRAY_WIDTH - 6)) / SIZE
+export const SIERRA_NEEDLE_CUTOFF = 0.42
 
 /** Dense overlapping needle fans with porous edges. The card supplies the large folds,
  * so the atlas keeps its interior connected and only opens the lobe edges and small gaps. */
@@ -82,4 +83,83 @@ export function alpineNeedleAtlas() {
   texture.magFilter = LinearFilter
   texture.needsUpdate = true
   return Object.assign(texture, { mipmaps: mips })
+}
+
+/** Fine shoots at ground level, connected branchlet clusters in the small mips. */
+export function sierraNeedleAtlas() {
+  const fine = new Uint8Array(SIZE * SIZE), body = new Uint8Array(SIZE * SIZE)
+  function stroke(target: Uint8Array, ax: number, ay: number, bx: number, by: number, width: number): void {
+    const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy
+    for (let y = Math.max(1, Math.floor(Math.min(ay, by) - width - 1)); y < Math.min(SIZE - 1, Math.ceil(Math.max(ay, by) + width + 1)); y++) {
+      for (let x = Math.max(2, Math.floor(Math.min(ax, bx) - width - 1)); x < Math.min(SPRAY_WIDTH - 2, Math.ceil(Math.max(ax, bx) + width + 1)); x++) {
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len))
+        const r = width * (1 - t * 0.58)
+        const d = Math.hypot(x - ax - dx * t, y - ay - dy * t)
+        const at = y * SIZE + x
+        target[at] = Math.max(target[at], Math.round(255 * smoothstep(r + 0.68, r - 0.45, d)))
+      }
+    }
+  }
+  stroke(fine, 3, 64, 99, 64, 2.2)
+  for (const side of [-1, 1]) for (let i = 0; i < 11; i++) {
+    const bits = hash2(i, side, 13241)
+    const at = 6 + i * 8.15 + (bits & 7) * 0.42
+    const span = (9 + 43 * Math.sin(Math.PI * at / 104) ** 0.84) * (0.66 + 0.29 * ((bits >>> 3) & 15) / 15)
+    const tip = Math.min(100, at + span * 0.31)
+    stroke(body, at, 64, tip, 64 + side * span, 6.3 + span * 0.057)
+    stroke(fine, at, 64, tip, 64 + side * span, 1.25)
+    for (let j = 1; j <= 9; j++) {
+      const t = j / 9.5
+      const x = at + (tip - at) * t, y = 64 + side * span * t
+      const pick = hash2(j, bits, 9916)
+      const extension = (4.5 + (pick & 15) * 0.40) * (1 - 0.50 * t)
+      stroke(fine, x, y, x + extension, y + side * extension * 0.62, 0.94)
+      stroke(fine, x, y, x - extension * 0.57, y + side * extension * 0.94, 0.82)
+    }
+  }
+  for (let i = 0; i < body.length; i++) body[i] = Math.max(body[i], fine[i])
+
+  const cutoff = Math.ceil(SIERRA_NEEDLE_CUTOFF * 255)
+  const fineShare = fine.reduce((count, alpha) => count + Number(alpha >= cutoff), 0) / fine.length
+  const bodyShare = body.reduce((count, alpha) => count + Number(alpha >= cutoff), 0) / body.length
+  function downsample(source: Uint8Array, width: number): Uint8Array {
+    const next = new Uint8Array(width * width / 4)
+    for (let y = 0; y < width / 2; y++) for (let x = 0; x < width / 2; x++) {
+      const i = y * width * 2 + x * 2
+      next[y * width / 2 + x] = Math.round((source[i] + source[i + 1] + source[i + width] + source[i + width + 1]) / 4)
+    }
+    return next
+  }
+  const mips = []
+  let fineLevel: Uint8Array = fine, bodyLevel: Uint8Array = body
+  for (let width = SIZE; width >= 1; width /= 2) {
+    const blend = width <= 16 ? 1 : width === 32 ? 0.48 : 0
+    const values = fineLevel.map((a, i) => Math.round(a + (bodyLevel[i] - a) * blend))
+    const histogram = new Uint32Array(256)
+    for (const value of values) histogram[value]++
+    const target = Math.max(1, Math.round(values.length * (fineShare + (bodyShare - fineShare) * blend)))
+    let threshold = 255, count = 0
+    while (threshold > 1 && (count += histogram[threshold]) < target) threshold--
+    const scale = width === SIZE ? 1 : Math.max(0.80, Math.min(4, (cutoff + 3) / threshold))
+    const rgba = new Uint8Array(values.length * 4)
+    for (let i = 0; i < values.length; i++) {
+      const bark = i % width >= Math.floor(width * 0.875)
+      const minAlpha = width <= 2 ? cutoff + 6 : 0
+      const alpha = bark ? 255 : Math.max(minAlpha, Math.min(255, Math.round(values[i] * scale)))
+      rgba.set([alpha, alpha, alpha, 255], i * 4)
+    }
+    mips.push({ data: rgba, width, height: width })
+    if (width > 1) {
+      fineLevel = downsample(fineLevel, width)
+      bodyLevel = downsample(bodyLevel, width)
+    }
+  }
+  const atlas = new DataTexture(mips[0].data, SIZE, SIZE, RGBAFormat)
+  atlas.name = 'Sierra short needle shoots'
+  atlas.minFilter = LinearMipmapLinearFilter
+  atlas.magFilter = LinearFilter
+  atlas.generateMipmaps = false
+  atlas.mipmaps = mips
+  atlas.needsUpdate = true
+  return atlas
 }
