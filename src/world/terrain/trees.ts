@@ -31,7 +31,7 @@ import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, s
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
-import { sierraForestActive } from './sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 
@@ -368,6 +368,54 @@ function sierraWillow(): THREE.BufferGeometry {
   return tree.build()
 }
 
+/** Narrow folded blades overlap along forked stems, with openings between the crowns. */
+function glacialWillowGeometry(): THREE.BufferGeometry {
+  const mesh = new Builder()
+  const bark = C(0x56523d), twig = C(0x7c7750)
+  const interior = C(0x3d593b), leaf = C(0x718a4b), fresh = C(0xaab676)
+  const top = SIERRA_CROWN_HEIGHT.willow + FOOT_SINK[SPECIES.bush]
+  const radius = SIERRA_WILLOW_RADIUS / 1.15 // Instance girth includes up to 15% variation.
+  const limbs = [[1.26, 0.58], [0.93, 0.88], [1.09, 0.81], [0.82, 0.97], [1.15, 0.76]] as const
+  for (let i = 0; i < limbs.length; i++) {
+    const [height, reach] = limbs[i]
+    const angle = 0.32 + i * 2.39996323
+    const root = V(0.08 * Math.cos(angle), -0.12, 0.08 * Math.sin(angle))
+    const elbow = V(0.34 * reach * Math.cos(angle), 0.56 * height, 0.34 * reach * Math.sin(angle))
+    const stemTip = V(reach * Math.cos(angle - 0.19), height, reach * Math.sin(angle - 0.19))
+    mesh.tube(root, elbow, 0.038, 0.020, 3, bark, bark)
+    mesh.tube(elbow, stemTip, 0.020, 0.0035, 3, bark, twig)
+    for (const side of [-1, 1]) {
+      const upper = side === 1
+      const fork = elbow.clone().lerp(stemTip, upper ? 0.72 : 0.26)
+      const azimuth = angle + side * (upper ? 0.57 : 0.98)
+      const arm = upper ? 0.40 : 0.51
+      const shoot = fork.clone().add(V(Math.cos(azimuth) * arm, upper ? 0.15 : -0.02, Math.sin(azimuth) * arm))
+      mesh.tube(fork, shoot, 0.011, 0.002, 3, bark, twig)
+      for (let j = 0; j < 8; j++) {
+        const bits = hash2(i * 8 + j, side, 762)
+        const r = (bits & 255) / 255, phase = ((bits >>> 8) & 255) / 255
+        const from = fork.clone().lerp(shoot, 0.07 + 0.116 * j)
+        const a = azimuth + (j % 2 ? 1 : -1) * (1.17 - 0.079 * j + 0.39 * phase)
+        const length = Math.min(0.29 + 0.16 * r - 0.065 * j / 7, radius - Math.hypot(from.x, from.z))
+        const axis = V(Math.cos(a), (upper ? 0.15 : -0.17) + 0.72 * (phase - 0.5), Math.sin(a)).normalize()
+        const across = V(-Math.sin(a), 0, Math.cos(a)).applyAxisAngle(axis, (r - 0.5) * 2.25)
+        const tip = from.clone().addScaledVector(axis, length)
+        if (upper && i === 0 && j === 7) tip.y = top
+        const middle = from.clone().lerp(tip, 0.43), width = length * (0.23 + 0.074 * phase)
+        const l = middle.clone().addScaledVector(across, width)
+        const rEdge = middle.clone().addScaledVector(across, -width * 0.85)
+        const ridge = middle.clone().add(V(0, width * 0.43, 0))
+        // Silver-green young tips catch the light above cooler overlapping foliage.
+        const tone = interior.clone().lerp(leaf, 0.22 + 0.59 * r)
+        const lit = tone.clone().lerp(fresh, (upper ? 0.22 : 0.08) + 0.14 * phase)
+        mesh.tri(from, ridge, l, tone, lit, true).tri(l, ridge, tip, tone, lit, true)
+        mesh.tri(from, rEdge, ridge, tone, tone, true).tri(ridge, rEdge, tip, lit, tone, true)
+      }
+    }
+  }
+  return mesh.build()
+}
+
 /** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
 function broadleaf(): THREE.BufferGeometry {
   const bark = C(0x5a4030), low = C(0x3d6b28), mid = C(0x5e8f34), high = C(0x7aa844)
@@ -568,11 +616,12 @@ export class Trees implements System {
     this.drawDistance = metres
   }
 
-  private geometryFor(species: number, canopy?: 'near' | 'far', sierra = false): THREE.BufferGeometry {
-    const key = species + (canopy === 'near' ? SPECIES_COUNT : canopy === 'far' ? 2 * SPECIES_COUNT : 0) + (sierra ? 3 * SPECIES_COUNT : 0)
+  private geometryFor(species: number, canopy?: 'near' | 'far', sierra = false, glacialWillow = false): THREE.BufferGeometry {
+    const key = glacialWillow ? 6 * SPECIES_COUNT + species
+      : species + (canopy === 'near' ? SPECIES_COUNT : canopy === 'far' ? 2 * SPECIES_COUNT : 0) + (sierra ? 3 * SPECIES_COUNT : 0)
     let g = this.geometries.get(key)
     if (!g) {
-      g = sierra && !canopy ? sierraWillow() : treeShape(species, canopy, sierra)
+      g = glacialWillow ? glacialWillowGeometry() : sierra && !canopy ? sierraWillow() : treeShape(species, canopy, sierra)
       this.geometries.set(key, g)
     }
     return g
@@ -670,13 +719,11 @@ export class Trees implements System {
       const species = b % speciesCount
       const material = species === SPECIES.crystal ? this.glow : this.material
       const isCanopy = treeUsesCanopy(data, species)
-      const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush)), material, list.length)
       const glacialWillow = glacial && species === SPECIES.bush
-      if (glacialWillow) {
-        mesh.userData.willowShadowTriangles = mesh.geometry.index!.count / 3 * list.length
-      }
+      const geometry = this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush), glacialWillow)
+      const mesh = new THREE.InstancedMesh(geometry, material, list.length)
       const near = isCanopy ? this.geometryFor(species, 'near', sierra) : null
-      let canopyBounds: THREE.Box3 | undefined
+      let shapeBounds: THREE.Box3 | undefined
       let instanceBounds: THREE.Box3 | undefined
       if (near) {
         const far = mesh.geometry
@@ -684,13 +731,19 @@ export class Trees implements System {
         if (sierra) mesh.material = this.needleMaterial!
         if (!near.boundingBox) near.computeBoundingBox()
         if (!far.boundingBox) far.computeBoundingBox()
-        canopyBounds = near.boundingBox!.clone().union(far.boundingBox!)
+        shapeBounds = near.boundingBox!.clone().union(far.boundingBox!)
         instanceBounds = new THREE.Box3()
         const canopyView = this.canopyView ??= { box: new THREE.Box3(), nearby: [], patches: new WeakMap() }
         canopyView.patches.set(mesh, {
           mesh, near, far, extraTriangles: list.length * (near.index!.count - far.index!.count) / 3, distance2: 0,
         })
         // The camera cull below includes horizon curvature in the world-space box.
+        mesh.frustumCulled = false
+      } else if (glacialWillow) {
+        mesh.userData.willowShadowTriangles = geometry.index!.count / 3 * list.length
+        if (!geometry.boundingBox) geometry.computeBoundingBox()
+        shapeBounds = geometry.boundingBox!
+        instanceBounds = new THREE.Box3()
         mesh.frustumCulled = false
       }
       // A springy species on chains (issue 710): its instances are bent by key from the slots.
@@ -699,6 +752,7 @@ export class Trees implements System {
       if (chained) { mesh.userData.chainPatch = patch; this.chainPatches.push(patch) }
       const box = new THREE.Box3()
       const sink = FOOT_SINK[species] ?? 0.4
+      let willowBendPad = 0
       for (let k = 0; k < list.length; k++) {
         const i = list[k]
         const base = i * TREE_STRIDE
@@ -736,12 +790,13 @@ export class Trees implements System {
         }
         const v = 0.78 + 0.4 * (((h >>> 16) & 255) * inv255)
         mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) * inv255)), v * 0.92))
-        if (canopyBounds && instanceBounds) box.union(instanceBounds.copy(canopyBounds).applyMatrix4(m))
+        if (shapeBounds && instanceBounds) box.union(instanceBounds.copy(shapeBounds).applyMatrix4(m))
         else box.expandByPoint(p.set(x, y, z))
+        // Leave room for both whole-instance tilt and the shader's curved spring deflection.
+        if (glacialWillow && this.springs) willowBendPad = Math.max(willowBendPad, 2.4 * s)
       }
       if (glacialWillow) {
-        box.expandByScalar(3) // Crown, root sink and spring lean at the allowed planting scales.
-        mesh.frustumCulled = false
+        box.expandByScalar(willowBendPad)
       } else if (!isCanopy) box.expandByScalar(20)
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true

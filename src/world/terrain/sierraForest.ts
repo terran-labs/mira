@@ -4,8 +4,8 @@ import { hash2, perlin, pperlin, smoothstep } from './noise'
 
 export const SIERRA_PAD = { x: 0, z: 24, radius: 26 }
 export const SIERRA_TREE_LINE = 510
-/** Root to tip in metres at unit scale, shared with the lake's reflection trace. */
-export const SIERRA_CROWN_HEIGHT = { fir: 19.4, hemlock: 16.8, krum: 9.3, willow: 1.29 } as const
+/** Crown height in metres at unit scale, shared with the lake's reflection trace. */
+export const SIERRA_CROWN_HEIGHT = { fir: 19.4, hemlock: 16.8, krum: 9.3, willow: 1.55 } as const
 /** The rendered lake crests 0.075 m above its zero datum. */
 export const SIERRA_PLANT_HEIGHT = 0.42
 export const SIERRA_ROOT_DRY_HEIGHT = 0.21
