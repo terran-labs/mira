@@ -170,6 +170,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   // Search authored pockets on the water-facing side of the bank woods.
   // A one-metre search step fits the lip better than another broad spiral.
   for (const [side, shelf] of INLET_SHELVES.entries()) {
+    const inletStart = out.length
     const bits = hash2(side, 61, seed)
     const wetSeat: InletSeat = { yaw: shelf.yaw + (unit(bits, 7) - 0.5) * 0.24, kind: 'wet-lead' }
     const drySeat: InletSeat = { yaw: shelf.fractureYaw + (unit(bits, 17) - 0.5) * 0.36, kind: 'dry-face' }
@@ -182,8 +183,25 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
       }
       if (lead) break
     }
-    // Give one of the existing companion slots to a visible dry split slab.
-    // Keep the leading wet rock even when a sufficiently dry face cannot fit.
+    // Give the waterline first claim on its seats. A dry face up the bank
+    // cannot stand in for the lead, its companions, or the smaller fallback.
+    if (lead) {
+      let companions = 0
+      for (let i = 0; i < COMPASS.length && companions < 2; i++) {
+        const [dx, dz] = COMPASS[(i + (side ? 2 : 6)) % COMPASS.length]
+        const fragment = hash2(side, i, seed + 42)
+        const sx = lerp(1.10, 1.57, unit(fragment, 7))
+        const gap = lead.radius + sx * SIERRA_ERRATIC_REACH + 0.70
+        if (tryRock(lead.x + dx * gap, lead.z + dz * gap, sx, sx * 0.68, sx * 0.79, fragment, true)) companions++
+      }
+    } else {
+      const [x, z, fallbackX, fallbackZ] = shelf.backup
+      if (!cluster(x, z, side, true, true)) cluster(fallbackX, fallbackZ, side + 3, true, true)
+    }
+
+    // Stay within the existing maximum of one inlet primary and three
+    // companions. Only add a split slab if its dry footprint still fits.
+    if (out.length - inletStart >= 4) continue
     let face: MarsRock | undefined
     for (const [sx, sy, sz] of [[3.25, 2.52, 1.52], [2.65, 2.10, 1.31]]) {
       for (const [x, z] of shelf.front) {
@@ -194,26 +212,6 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
         if (face) break
       }
       if (face) break
-    }
-
-    const anchor = face ?? lead
-    if (anchor) {
-      let companions = face && lead ? 1 : 0
-      for (let i = 0; i < COMPASS.length && companions < 2; i++) {
-        const [dx, dz] = COMPASS[(i + (side ? 2 : 6)) % COMPASS.length]
-        const fragment = hash2(side, i, seed + 42)
-        const sx = lerp(1.10, 1.57, unit(fragment, 7))
-        const gap = anchor.radius + sx * SIERRA_ERRATIC_REACH + 0.70
-        const x = anchor.x + dx * gap, z = anchor.z + dz * gap
-        const seat: InletSeat | undefined = face ? {
-          yaw: face.yaw + (unit(fragment, 15) - 0.5) * 0.62, kind: 'dry-face',
-        } : undefined
-        if (tryRock(x, z, sx, sx * 0.68, sx * 0.79, fragment, true, seat)) companions++
-      }
-    } else {
-      // Keep the proven smaller approach when no hero passes all checks.
-      const [x, z, fallbackX, fallbackZ] = shelf.backup
-      if (!cluster(x, z, side, true, true)) cluster(fallbackX, fallbackZ, side + 3, true, true)
     }
   }
   // Seat stone along the lakeward edge of the islet, clear of its two tree sites.
