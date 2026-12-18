@@ -7,6 +7,29 @@ import { defaultTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/set
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { sampleFogMap } from '../../src/world/weather/fogMap'
 
+it('follows the actual glacial shore and leaves high rock and the arrival clear', () => {
+  const sea = seaLevel()
+  const terrain = {
+    size: 2048,
+    isFreshwaterSea: () => true,
+    heightAt(x: number) { return sea + (x < 0 ? -4 : x < 32 ? 2 : 65) },
+    liquidKindAt(x: number) { return x < 0 ? 'water' : null },
+    spawnPoint() { return { position: { x: 8, z: 24 } } },
+  }
+  const banks = createFogBanks(terrain as unknown as Terrain)
+  try {
+    const map = banks.map
+    if (!map) throw new Error('Missing basin fog map')
+    const shore = sampleFogMap(map, 8, -312)
+    expect(shore.valley).toBeGreaterThan(0)
+    expect(sampleFogMap(map, -8, -312).coast).toBeGreaterThan(0)
+    expect(sampleFogMap(map, 56, -312)).toMatchObject({ coast: 0, valley: 0 })
+    expect(sampleFogMap(map, 8, 24)).toMatchObject({ coast: 0, valley: 0 })
+  } finally {
+    banks.dispose()
+  }
+})
+
 it('keeps Alpine Ascent lake mist out of the arrival and chase camera footprint', () => {
   // A small basin isolates the fog regression from route and scenery generation.
   // Put the actual arrival apart from the original route start so both clearings matter.
