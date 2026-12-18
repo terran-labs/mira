@@ -9,7 +9,7 @@
  *  - velocity-scaled Dune personal energy shield (invisible when slow, scales with closing speed,
  *    deflects speeding vehicles, incoming plasma/laser bolts, and cushions high-speed cliff walls);
  *  - precipice squirrel-suit gliding + automatic hoverboard maglev landing cushion from a 45 m drop;
- *  - WGSL + GLSL `shaderScopeErrors` compile verification and `registerAcrossWater` draw-order checks.
+ *  - WGSL and GLSL scope checks, water split order and hoverboard detail changes.
  */
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -26,7 +26,9 @@ import { Rey } from '../../src/vehicles/rey/Rey'
 import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex } from '../../src/vehicles/rey/params'
 import { evaluateShieldIntercept, shieldReachForSpeed } from '../../src/vehicles/rey/shield'
 import { computeMaglevLandingCushion, computePrecipiceGlide, sampleCraftWake } from '../../src/vehicles/rey/wakeboarding'
-import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { waterSortOf } from '../../src/world/water/acrossSurface'
+import { isWaterHalfMaterial } from '../../src/world/water/sideOfSurface'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { harness } from './harness'
 
@@ -289,27 +291,53 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
 })
 
 describe('Rey (#459) TSL shaders & WATER_RENDER_ORDER compliance', () => {
-  it('compiles shield & hoverboard TSL materials cleanly on WGSL and GLSL and tracks across-water draw order', () => {
+  it('splits shield and hoverboard glow on both shader backends and follows board detail', () => {
     const { rey, done } = spawnRey(2)
+    const board = rey.hoverboard
+    const parts = [rey.shieldVisual.mesh, board.deckMesh, board.waveMesh]
+    const waterHalves = parts.map(mesh => mesh.children.find(child => child.userData.waterFarHalf) as THREE.Mesh)
     try {
-      const tracked = trackedAcrossWater()
       expect(rey.object.userData.ownLamps).toBe(true)
-      expect(tracked.has(rey.shieldVisual.mesh)).toBe(true)
-      expect(tracked.has(rey.hoverboard.deckMesh)).toBe(true)
-      expect(tracked.has(rey.hoverboard.waveMesh)).toBe(true)
 
-      for (const mesh of [rey.shieldVisual.mesh, rey.hoverboard.deckMesh, rey.hoverboard.waveMesh]) {
+      for (const [i, mesh] of parts.entries()) {
+        const far = waterHalves[i]
+        expect(waterSortOf(mesh)).toBe('split')
+        expect(isWaterHalfMaterial(mesh.material)).toBe(true)
+        expect(far.material).toBe(mesh.material)
+        expect(far.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+        expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
         const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
         expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${mesh.name} WGSL`).toEqual([])
         const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${mesh.name} GLSL`).toEqual([])
       }
+      for (const material of [board.bundle.deckMaterial, board.bundle.waveMaterial]) {
+        expect(material.userData.cloudedTransparency).toBe(true)
+        expect(material.blending).toBe(THREE.AdditiveBlending)
+        expect(material.depthWrite).toBe(false)
+      }
+
+      const [, farDeck, farWave] = waterHalves
+      const fullGeometry = board.deckMesh.geometry
+      board.setDetail(1)
+      expect(board.deckMesh.geometry).not.toBe(fullGeometry)
+      expect(farDeck.geometry).toBe(board.deckMesh.geometry)
+      expect(board.deckMesh.visible).toBe(true)
+      expect(board.waveMesh.visible).toBe(false)
+      board.setDetail(2)
+      expect(board.deckMesh.visible).toBe(false)
+      expect(board.waveMesh.visible).toBe(false)
+      board.setDetail(0)
+      expect(board.deckMesh.visible).toBe(true)
+      expect(board.waveMesh.visible).toBe(true)
+      expect(farDeck.geometry).toBe(fullGeometry)
+      expect(farWave.geometry).toBe(board.waveMesh.geometry)
     } finally {
       done()
     }
-    const trackedAfter = trackedAcrossWater()
-    expect(trackedAfter.has(rey.shieldVisual.mesh)).toBe(false)
-    expect(trackedAfter.has(rey.hoverboard.deckMesh)).toBe(false)
-    expect(trackedAfter.has(rey.hoverboard.waveMesh)).toBe(false)
+    for (const [i, mesh] of parts.entries()) {
+      expect(waterHalves[i].parent).toBeNull()
+      expect(mesh.userData.splitAcrossWater).toBeUndefined()
+    }
   })
 })
