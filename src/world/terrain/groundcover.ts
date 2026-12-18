@@ -33,6 +33,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
 import { alpineForestFloorSampler, forestOccupancy } from './forest'
+import type { TerrainData } from './generate'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
@@ -57,6 +58,7 @@ import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineVall
 import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
+import { prepareSierraRootContacts, shadeSierraContacts } from './sierraFootprints'
 import { makeSierraShoreField } from './sierraShore'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
@@ -2943,6 +2945,11 @@ export class GroundCover implements System {
     const ascent = alpineAscentActive(data)
     const glacial = isGlacialBasin(data)
     const sierra = sierraForestActive(data)
+    if (data !== this.puddleTerrain && (glacial || this.puddleTerrain && isGlacialBasin(this.puddleTerrain))) {
+      this.hidePuddles()
+    }
+    this.puddleTerrain = data
+    if (glacial && this.budget.density > 0) prepareSierraRootContacts(data)
     this.treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
     shadeTint.value.setHex(flora.shade)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
@@ -3111,16 +3118,32 @@ export class GroundCover implements System {
     this.puddlesStale = true
   }
 
+  private puddleTerrain?: TerrainData
   /** The shade map was drawn for plants that have since changed, and when (this.clock) it was last drawn. */
   private puddlesStale = true
   private puddlesAt = -1
+
+  private hidePuddles(): void {
+    puddles.setDepth(0)
+    const leavingSierra = this.puddleTerrain && isGlacialBasin(this.puddleTerrain)
+    if (this.puddlesAt < 0 || (!leavingSierra && !isGlacialBasin(this.sampler.data))) return
+    puddles.begin(puddles.centreX, puddles.centreZ)
+    puddles.end()
+    this.puddlesAt = -1
+    this.puddlesStale = true
+  }
 
   /**
    * Keep the map of shade at the feet of plants (vegBlend.ts) drawn round the camera: again
    * when plants near it changed or it has moved a metre and a half, ten times a second at most.
    */
   private shadePuddles(camX: number, camZ: number, changed: boolean, on: boolean): void {
-    if (!on) { puddles.setDepth(0); this.puddlesStale = true; return }
+    const data = this.sampler.data
+    if (!on || (isGlacialBasin(data) && vegContactShade.value === 0)) {
+      this.puddlesStale = true
+      this.hidePuddles()
+      return
+    }
     puddles.setDepth(PUDDLE_DEPTH * vegContactShade.value)
     if (changed) this.puddlesStale = true
     const dx = camX - puddles.centreX, dz = camZ - puddles.centreZ
@@ -3133,6 +3156,7 @@ export class GroundCover implements System {
       const l = this.layers[i]
       if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
     }
+    shadeSierraContacts(data, puddles)
     puddles.end()
   }
 
@@ -3177,13 +3201,13 @@ export class GroundCover implements System {
   private updateLayers(dt: number): void {
     this.applyBudget()
     const blended = syncVegBlend()
-    if (!(this.budget.density > 0)) { puddles.setDepth(0); return }
+    if (!(this.budget.density > 0)) { this.hidePuddles(); return }
     // These are looks only, so the terrain does not regenerate: replant here.
     if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0
-    if (this.amount <= 0) { puddles.setDepth(0); return }
+    if (this.amount <= 0) { this.hidePuddles(); return }
     const over = this.exposureOver()
     // Night is when the exposure has been raised well above its daytime value: measured,
     // it is about 1.9 by day and 7.6 at night on a volcanic world.
@@ -3484,7 +3508,7 @@ export class GroundCover implements System {
     this.flyLook?.dispose()
     this.flyLook = null
     this.look?.setCoverShade(null)
-    puddles.setDepth(0)
+    this.hidePuddles()
     if (activeCoverUpload === this.boundCoverUpload) activeCoverUpload = null
     this.coverTex.dispose()
     this.unregisterPrePassSkip()

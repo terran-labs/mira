@@ -17,6 +17,7 @@ import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import type { HeightSampler } from './sampler'
 import { isGlacialBasin } from './sierraBasin'
 import { SIERRA_PAD as PAD, sierraWildlifeClear } from './sierraForest'
+import { recordSierraErraticContacts } from './sierraFootprints'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 export const SIERRA_ERRATIC_CAP = 74
@@ -155,6 +156,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   const moraine = [[-47, -18], [54, -28], [-64, 66], [62, 58], [-157, -112], [164, -103],
     [-198, -265], [192, -250], [-78, -382], [84, -388], [-210, 88], [210, 104]] as const
   for (const [i, [x, z]] of moraine.entries()) cluster(x, z, 50 + i, false)
+  recordSierraErraticContacts(data, out)
   return out
 }
 
