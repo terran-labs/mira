@@ -4,6 +4,8 @@ import { params } from '../../shared/params'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
 import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { roleOf } from '../../src/vehicles/skins/showroom'
+import { wetDarkening } from '../../src/vehicles/skins/wetSurface'
 
 function rig() {
   const root = new T.Group()
@@ -32,6 +34,57 @@ function rig() {
 }
 
 describe('Rey sculpt', () => {
+  it('preserves a dark custom jaw across detail levels and only blends wet-compatible neighbors', () => {
+    const accent = '#172639'
+    const nearRig = rig()
+    const near = buildSculpt(nearRig.joints, 0)
+    const middle = buildSculpt(rig().joints, 1)
+    const surface = (mesh: T.Object3D | undefined, skinHex: string) => {
+      if (!(mesh instanceof T.Mesh) || Array.isArray(mesh.material)) throw new Error('Expected a packed sculpt mesh')
+      const palette = mergedSurfaces.get(mesh.material)!
+      expect(palette.length).toBeLessThanOrEqual(16)
+      const { surfaceId } = mesh.geometry.attributes
+      const index = mesh.geometry.index!
+      const { start, count } = mesh.geometry.drawRange
+      const mixed = new Set<number>()
+      for (let i = start; i < Math.min(start + count, index.count); i += 3) {
+        const ids = [surfaceId.getX(index.getX(i)), surfaceId.getX(index.getX(i + 1)),
+          surfaceId.getX(index.getX(i + 2))]
+        const first = Math.min(...ids), last = Math.max(...ids)
+        if (first === last) continue
+        // Fragment rounding can only select one of the two authored finishes.
+        expect(last).toBe(first + 1)
+        if (mixed.has(first)) continue
+        const a = palette[first], b = palette[last]
+        expect(wetDarkening(roleOf(a, mesh.name), a.roughness))
+          .toBe(wetDarkening(roleOf(b, mesh.name), b.roughness))
+        mixed.add(first)
+      }
+      const skin = palette.findIndex(material => material.color.getHexString() === skinHex.slice(1))
+      expect(skin).toBeGreaterThanOrEqual(0)
+      expect(mixed.has(skin)).toBe(true)
+      expect(mixed.size).toBe(2)
+      const jaw = palette[skin + 1].color
+      expect(jaw.r).toBeGreaterThan(palette[skin].color.r)
+      return { skin, jaw: jaw.clone() }
+    }
+    try {
+      const nearHead = nearRig.joints.head.getObjectByName('rey-sculpt-head')
+      const middleBody = middle.object.getObjectByName('rey-sculpt-body')
+      for (const sculpt of [near, middle]) sculpt.setColors('#e4ceaf', accent)
+      const custom = surface(nearHead, accent)
+      expect(surface(middleBody, accent)).toEqual(custom)
+      const darkerGreen = '#123320'
+      for (const sculpt of [near, middle]) sculpt.setColors('#e4ceaf', darkerGreen)
+      const retinted = surface(nearHead, darkerGreen)
+      expect(retinted.jaw).not.toEqual(custom.jaw)
+      expect(surface(middleBody, darkerGreen)).toEqual(retinted)
+    } finally {
+      near.dispose()
+      middle.dispose()
+    }
+  })
+
   it('keeps the chest armor finish when crossing between near and middle', () => {
     const near = buildSculpt(rig().joints, 0)
     const middle = buildSculpt(rig().joints, 1)

@@ -104,12 +104,12 @@ function scales(angle: number, y: number): number {
 }
 
 /** Shade the existing skin vertices at build time, with no added surface thickness. */
-function nearSkin(add: AddForm, profile: readonly Section[]): void {
-  const sides = 32
-  const geometry = loft(profile, sides, scales)
+function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): void {
+  const sides = near ? 32 : 12
+  const geometry = loft(profile, sides, near ? scales : undefined)
   const { position, normal } = geometry.attributes
   const n = new T.Vector3()
-  for (let i = 0; i < position.count; i++) {
+  for (let i = 0; near && i < position.count; i++) {
     const theta = (i % sides) * 2 * Math.PI / sides
     const y = position.getY(i)
     const front = -Math.sin(theta)
@@ -141,8 +141,7 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     interpolateHead(skull[i - 1], section, .5), section,
   ])
   const medium = [skull[0], skull[2], skull[4], skull[6], skull[8], skull[10], skull[12], skull[14], skull[16]]
-  if (level === 0) nearSkin(add, dense)
-  else add('skin', loft(medium, 12))
+  shadeSkin(add, level === 0 ? dense : medium, level === 0)
   const smile = [[-.118, .188], [-.086, .175], [-.044, .167], [0, .166],
     [.044, .167], [.086, .175], [.118, .188]] as const
   const profile = level === 0 ? skull : medium
@@ -174,7 +173,7 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     add('irisRim', eyeBand([[.030, .035, .0055], [.027, .032, .006]]))
     const irisShade = (i: number): Surface =>
       i < sides || Math.sin((i % sides) * 2 * Math.PI / sides) > .70 ? 'irisRim' : 'iris'
-    add('iris', eyeBand([[.027, .032, .006], [.015, .021, .007]]), undefined, near ? irisShade : undefined)
+    add('iris', eyeBand([[.027, .032, .006], [.015, .021, .007]]), undefined, irisShade)
     add('pupil', eyeBand([[.015, .021, .007], [0, 0, .007]]))
     add('sclera', frontPatch([center[0] - .007, center[1] + .013],
       [[.0065, .007, .008], [0, 0, .0085]], face, near ? 8 : 6))

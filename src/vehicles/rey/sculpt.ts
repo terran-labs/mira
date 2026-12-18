@@ -35,6 +35,7 @@ export interface ReySculpt {
 
 function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw'>, T.MeshStandardMaterial> {
   const lamp = (hex: number, intensity: number) => craftMaterial('lamp', hex, { glow: hex, glowStrength: intensity })
+  const eyeRoughness = level === 2 ? .21 : .14
   return {
     ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
     suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
@@ -50,10 +51,10 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw'>, T.Mesh
     cyan: lamp(0x68dfff, 1.75),
     skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .49 }),
     mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
-    sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 0 ? .16 : .21 }),
-    iris: craftMaterial('trim', level === 0 ? 0x3f92f7 : 0x2165e8, { roughness: level === 0 ? .14 : .21, metalness: .12 }),
-    irisRim: craftMaterial('trim', 0x132d75, { roughness: level === 0 ? .19 : .29 }),
-    pupil: craftMaterial('trim', 0x060e22, { roughness: level === 0 ? .10 : .13 }),
+    sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 2 ? .21 : .16 }),
+    iris: craftMaterial('trim', level === 2 ? 0x2165e8 : 0x3f92f7, { roughness: eyeRoughness, metalness: .12 }),
+    irisRim: craftMaterial('trim', 0x132d75, { roughness: level === 2 ? .29 : eyeRoughness }),
+    pupil: craftMaterial('trim', 0x060e22, { roughness: level === 2 ? .13 : .10 }),
   }
 }
 
@@ -160,13 +161,15 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const attachedHead = level === 0
   const surfaces = Object.keys(palette) as Surface[]
   const sources = Object.values(palette)
-  // Use the remaining slot of the shared sixteen-surface palette only at near detail.
+  // Wet film rounds the interpolated ID in the fragment shader. Keep each blended
+  // pair adjacent and give both slots the same wetDarkening response.
   const cream = new T.Color(0xffe4b8)
-  const jaw = attachedHead ? craftMaterial('trim', 0xffffff, { roughness: .49 }) : undefined
+  const jaw = level !== 2 ? craftMaterial('trim', 0xffffff, { roughness: palette.skin.roughness }) : undefined
   if (jaw) {
     jaw.color.copy(palette.skin.color).lerp(cream, .50)
-    sources.push(jaw)
-    surfaces.push('jaw')
+    const slot = surfaces.indexOf('skin') + 1
+    sources.splice(slot, 0, jaw)
+    surfaces.splice(slot, 0, 'jaw')
   }
   const material = mergedMaterial(sources)
   const bakedBoard = level === 2 && boardAnchor
