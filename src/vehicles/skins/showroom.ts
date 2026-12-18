@@ -42,7 +42,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
-import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
+import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
@@ -2623,6 +2623,18 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (!on) { const plain = tiers[0]?.get(e.mesh); if (plain) e.mesh.material = plain; continue }
       const twin = facedTwins.get(e.mesh)
       if (twin) { e.mesh.material = twin; continue }
+      const near = tiers[0]?.get(e.mesh)
+      if (farUncoated(e) && near instanceof T.MeshStandardNodeMaterial) {
+        // Drop the coat without losing the pane's weighted output or water-half registration.
+        const standard = new T.MeshStandardNodeMaterial().copy(near)
+        standard.color = near.color
+        standard.emissive = near.emissive
+        inheritWaterHalf(near, standard)
+        e.mesh.material = standard
+        facedTwins.set(e.mesh, standard)
+        built.add(standard)
+        continue
+      }
       // A standard copy keeps every standard property of the physical part and leaves its coat.
       const copy = farUncoated(e) ? new T.MeshStandardMaterial().copy(e.source) : e.source.clone()
       if (copy.side === T.DoubleSide && !copy.transparent) copy.side = T.FrontSide
