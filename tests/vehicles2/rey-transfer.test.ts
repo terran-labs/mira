@@ -120,14 +120,72 @@ describe('local Rey / Omega transfer', () => {
       const head = rey.rig.object.getObjectByName('rey-sculpt-head')
       const cape = rey.rig.object.getObjectByName('rey-drape')
       if (!(head instanceof T.Mesh) || !(cape instanceof T.Mesh)) throw Error('Expected visible head and cape meshes')
+      const body = rey.rig.object.getObjectByName('rey-sculpt-body')
+      if (!(body instanceof T.SkinnedMesh)) throw Error('Expected the near skinned body')
+      // The sculpt mirrors the two ankle joints in left/right order. The boot
+      // surfaces, including the visible cuff rings, have a single ankle weight.
+      const ankles = body.skeleton.bones.filter(bone =>
+        bone.matrix.elements[13] === rey.rig.rightLeg.ankle.position.y)
+      expect(ankles).toHaveLength(2)
+      const rightAnkle = body.skeleton.bones.indexOf(ankles[1])
+      const skin = body.geometry.getAttribute('skinIndex')
+      const bodyIndex = body.geometry.getIndex()!
+      const rightBoot: [number, number, number][] = []
+      for (let i = 0; i < bodyIndex.count; i += 3) {
+        const a = bodyIndex.getX(i), b = bodyIndex.getX(i + 1), c = bodyIndex.getX(i + 2)
+        if (skin.getX(a) === rightAnkle && skin.getX(b) === rightAnkle && skin.getX(c) === rightAnkle) {
+          rightBoot.push([a, b, c])
+        }
+      }
+      expect(rightBoot.length).toBeGreaterThan(0)
+
+      const ray = new T.Ray()
+      const hit = new T.Vector3()
+      const pierces = (a: T.Vector3, b: T.Vector3, face: T.Triangle) => {
+        ray.origin.copy(a)
+        ray.direction.subVectors(b, a).normalize()
+        return ray.intersectTriangle(face.a, face.b, face.c, false, hit) !== null
+          && a.distanceToSquared(hit) <= a.distanceToSquared(b)
+      }
+      const edgesPierce = (a: T.Triangle, b: T.Triangle) =>
+        pierces(a.a, a.b, b) || pierces(a.b, a.c, b) || pierces(a.c, a.a, b)
+      const bootBounds = new T.Box3()
+      const capeTriangle = new T.Triangle()
+      const bootTriangles = rightBoot.map(() => new T.Triangle())
+      const cuffCrossesCape = () => {
+        rey.rig.object.updateMatrixWorld(true)
+        bootBounds.makeEmpty()
+        for (const [i, [a, b, c]] of rightBoot.entries()) {
+          const face = bootTriangles[i]
+          body.getVertexPosition(a, face.a).applyMatrix4(body.matrixWorld)
+          body.getVertexPosition(b, face.b).applyMatrix4(body.matrixWorld)
+          body.getVertexPosition(c, face.c).applyMatrix4(body.matrixWorld)
+          bootBounds.expandByPoint(face.a).expandByPoint(face.b).expandByPoint(face.c)
+        }
+        const position = cape.geometry.getAttribute('position')
+        const index = cape.geometry.getIndex()!
+        for (let i = 0; i < index.count; i += 3) {
+          capeTriangle.a.fromBufferAttribute(position, index.getX(i)).applyMatrix4(cape.matrixWorld)
+          capeTriangle.b.fromBufferAttribute(position, index.getX(i + 1)).applyMatrix4(cape.matrixWorld)
+          capeTriangle.c.fromBufferAttribute(position, index.getX(i + 2)).applyMatrix4(cape.matrixWorld)
+          if (bootBounds.intersectsTriangle(capeTriangle)
+            && bootTriangles.some(face => edgesPierce(face, capeTriangle) || edgesPierce(capeTriangle, face))) return true
+        }
+        return false
+      }
       const transform = new T.Matrix4()
       const truckInverse = new T.Matrix4()
       const triangle = new T.Triangle()
       const palm = new T.Vector3()
-      const sweep = (direction: string) => {
+      const sweep = (direction: 'entry' | 'exit') => {
         for (let i = 0; i < 90; i++) {
           frame(FIXED_DT)
           expect(rey.rig.object.parent).toBe(game.scene)
+          const elapsed = (i + 1) * FIXED_DT
+          const climbTime = direction === 'entry' ? elapsed : 1.85 - elapsed
+          if (climbTime >= .96 && climbTime <= 1.10) {
+            expect(cuffCrossesCape(), `${direction} step ${i + 1}: right boot crosses cape`).toBe(false)
+          }
           omega.object.updateWorldMatrix(true, false)
           truckInverse.copy(omega.object.matrixWorld).invert()
           for (const mesh of [head, cape]) {

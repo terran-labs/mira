@@ -57,6 +57,38 @@ function uphillFixture() {
 }
 
 describe('Rey’s planted gait', () => {
+  it('seats idle fallback soles on the ramp when terrain detail returns', () => {
+    const { rig, motion } = rigFixture()
+    const ankles = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+    const grade = 0.5
+    const normal = new T.Vector3(-grade, 1, 0).normalize()
+    const height = (x: number) => grade * x
+    rig.object.position.y = REY_REST_HEIGHT + 0.04
+    motion.update(basePose, rig)
+    const fallback = ankles.map(sole)
+    for (const point of fallback) expect(Math.abs(point.y - height(point.x))).toBeGreaterThan(0.02)
+
+    let queries = 0
+    const terrain: NonNullable<ReyMotionInput['terrain']> = (x, z, _y, out) => {
+      queries++
+      out.point.set(x, height(x), z)
+      out.normal.copy(normal)
+      return true
+    }
+    motion.update({ ...basePose, terrain }, rig)
+    for (const [i, ankle] of ankles.entries()) {
+      const point = sole(ankle)
+      expect(point.x).toBeCloseTo(fallback[i].x, 5)
+      expect(point.z).toBeCloseTo(fallback[i].z, 5)
+      expect(point.y).toBeCloseTo(height(point.x), 5)
+      const up = new T.Vector3(0, 1, 0).applyQuaternion(ankle.getWorldQuaternion(new T.Quaternion()))
+      expect(up.distanceTo(normal)).toBeLessThan(0.001)
+    }
+    expect(queries).toBe(2)
+    motion.update({ ...basePose, terrain }, rig)
+    expect(queries).toBe(2)
+  })
+
   it.each([1, -1])('keeps the first uphill step continuous from idle with facing %i', facing => {
     const { rey, walk, ankles, contacts, height, step } = uphillFixture()
     if (facing < 0) rey.object.rotation.y = Math.PI
