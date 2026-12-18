@@ -142,11 +142,11 @@ export interface MobileSeaHelpers {
   sightPath: (depth: THREE.Node<'float'>, grazing: THREE.Node<'float'>) => THREE.Node<'float'>
   callWaterOpacity: (vy: N, floorOp: N, pathVal: N, negInvClarity: N, grz: N) => N
   waterNoise3DFn: (v: N) => THREE.Node<'float'>
-  callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => N
+  callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => THREE.Node<'vec3'>
   swellSlotF16: N
   waterUndersideF16: N
   waterBodyLiftedF16: N
-  chopLostBase: N
+  chopLostBase: THREE.Node<'vec2'>
   configureWaterBlending: (material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial) => void
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
   riverSkirt: number
@@ -197,7 +197,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   ))
   const uIsSea = waterModeU.x.greaterThan(0.5)
   const uIsRiver = waterModeU.y.greaterThan(0.5)
-  const uStillScale = waterModeU.w
+  const uStillScale: THREE.Node<'float'> = waterModeU.w
   const hasRiverAttrs = mode !== 'still'
   const confluence = hasRiverAttrs ? attribute<'vec2'>('confluence', 'vec2') : null
   const vertSettle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
@@ -463,7 +463,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const footprint = footprintSq.mul(invFootprint).toConst()
     const fpGone = footprint.mul(FOOTPRINT_GONE).toConst()
     const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toConst()
-    const resolved = (length: THREE.Node<'float'> | number) => hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
+    const resolved = (length: THREE.Node<'float'> | number): THREE.Node<'float'> =>
+      hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
     const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
@@ -523,7 +524,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
     // One shared 3D Simplex noise evaluated only when still/sea chop is resolved or shoreline/whitecap foam needs it.
     const needStill = uIsRiver.not().or(settle.greaterThan(0.001)).toConst()
-    const detailShare = mix(float(1), settle, waterModeU.y).toConst()
+    const detailShare: THREE.Node<'float'> = mix(float(1), settle, waterModeU.y).toConst()
     const sharedNoise = float(0).toVar()
     const hasChop = resolved(CHOP[0][0]).greaterThan(0.001).toConst()
     const nearShore = frontFacing.and(depth.lessThan(3.6)).and(depth.greaterThan(-0.25))
@@ -537,30 +538,34 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
     // Long wind chop CHOP[0..3] with cheap trigonometric gust envelope; fine ripples folded into Toksvig variance.
     If(detailOn.greaterThan(0.5).and(needStill), () => {
-      const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toConst()
-      const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toConst()
-      const gust = sin(along.mul(0.024).add(across.mul(0.008)).sub(seaNoiseTime.mul(0.14)))
-        .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(seaNoiseTime.mul(0.18))))
+      const windX: THREE.Node<'float'> = seaWindDir.x
+      const windZ: THREE.Node<'float'> = seaWindDir.y
+      const along = p.x.mul(windX).add(p.z.mul(windZ)).toConst()
+      const across = p.z.mul(windX).sub(p.x.mul(windZ)).toConst()
+      const gustTime: THREE.Node<'float'> = seaNoiseTime
+      const gust: THREE.Node<'float'> = sin(along.mul(0.024).add(across.mul(0.008)).sub(gustTime.mul(0.14)))
+        .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(gustTime.mul(0.18))))
         .mul(0.25).add(0.5)
-      const patch = mix(float(0.5), gust, patchiness).toConst()
-      const calmChop = select(churn.lessThan(-0.5), float(0.14), float(1))
-      const chopShare = chop.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toConst()
-      const rippleShare = chop.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
-      const fineVariance = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
+      const patch: THREE.Node<'float'> = mix(float(0.5), gust, patchiness).toConst()
+      const calmChop: THREE.Node<'float'> = select(churn.lessThan(-0.5), float(0.14), float(1))
+      const chopStrength: THREE.Node<'float'> = chop
+      const chopShare = chopStrength.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toConst()
+      const rippleShare = chopStrength.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
+      const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
       lost.addAssign(fineVariance)
       If(hasChop, () => {
         const cAlong = float(0).toVar(), cAcross = float(0).toVar()
         // Each harmonic may resolve up to 36% of the original fine-wave variance.
-        const rippleAmplitude = lakeRipple ? float(fineVariance).mul(0.72).sqrt().toConst() : null
+        const rippleAmplitude = lakeRipple ? fineVariance.mul(0.72).sqrt().toConst() : null
         const chopKeep = mix(float(1), float(0.25), smoothstep(70, 320, dist)).toConst()
         const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toConst()
         Loop(longEnd, ({ i }) => {
-          const cg = chopGeomArr.element(i) as N
-          const cp = chopParamArr.element(i) as N
-          const phase = (chopPhase0 as N).element(i)
-          const weight = (chopWeight0 as N).element(i)
-          const slope = chopShare.mul(cp.x).mul(weight)
-          const keep = resolved(cg.x).mul(facet).mul(chopKeep)
+          const cg: THREE.Node<'vec4'> = chopGeomArr.element(i)
+          const cp: THREE.Node<'vec4'> = chopParamArr.element(i)
+          const phase: THREE.Node<'float'> = (chopPhase0 as N).element(i)
+          const weight: THREE.Node<'float'> = (chopWeight0 as N).element(i)
+          const slope: THREE.Node<'float'> = chopShare.mul(cp.x).mul(weight)
+          const keep: THREE.Node<'float'> = resolved(cg.x).mul(facet).mul(chopKeep)
           const warp = sharedNoise.mul(cp.y)
           const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
           const r = lakeRipple ? slot.toConst() : slot
@@ -569,13 +574,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
             // two crossed, wind-driven ripples with no extra wave or noise evaluation.
             If(frontFacing.and(i.greaterThanEqual(longEnd - 2)), () => {
-              const resolvedSlope = float(slope.mul(keep)).toConst()
-              const shortKeep = float(sierra.rippleFootprint(cg.x.mul(0.5), invFootprint)).mul(float(keep))
+              const resolvedSlope = slope.mul(keep).toConst()
+              const shortFootprint: THREE.Node<'float'> = sierra.rippleFootprint(cg.x.mul(0.5), invFootprint)
+              const shortKeep = shortFootprint.mul(keep)
                 .mul(sharedNoise.mul(0.22).add(0.76).clamp(0.5, 1)).toConst()
               If(resolvedSlope.greaterThan(0.001).and(shortKeep.greaterThan(0.001)), () => {
-                const direction = vec2(float(cg.z), float(cg.w)).toConst()
-                const resolvedChop = vec2(float(r.x), float(r.y))
-                const phaseCos = dot(resolvedChop, direction).div(resolvedSlope).clamp(-1, 1).toConst()
+                const direction = vec2(cg.z, cg.w).toConst()
+                const phaseCos = dot(r.xy, direction).div(resolvedSlope).clamp(-1, 1).toConst()
                 const amplitude = rippleAmplitude.mul(shortKeep).toConst()
                 const harmonic = phaseCos.mul(phaseCos).mul(2).sub(1)
                 lakeRipple.addAssign(vec3(direction.mul(harmonic.mul(amplitude)), amplitude.mul(amplitude).mul(0.5)))
