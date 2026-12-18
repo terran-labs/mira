@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { newTrucks } from '../../shared/previewParams'
 import { encodeState, decodeState, cleanKind } from '../../shared/protocol'
@@ -23,7 +23,8 @@ import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
 import { isVehicleSelectable, resolveInitialVehicleKind, setCreatorSession } from '../../src/vehicles/available'
 import { PLAY_VEHICLES, playVehicles } from '../../src/ui/VehicleChoice'
 import { Rey } from '../../src/vehicles/rey/Rey'
-import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex } from '../../src/vehicles/rey/params'
+import { REY_BOARD_Y } from '../../src/vehicles/rey/boardContact'
+import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex, reyHoverHeight } from '../../src/vehicles/rey/params'
 import { evaluateShieldIntercept, shieldReachForSpeed } from '../../src/vehicles/rey/shield'
 import { computeMaglevLandingCushion, computePrecipiceGlide, sampleCraftWake } from '../../src/vehicles/rey/wakeboarding'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
@@ -265,22 +266,47 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
     try {
       rey.input.special = false
       rey.input.y = 1
+      const hull = rey.body.collider(0)
+      const rideHeight = reyHoverHeight.value
+      const heightTolerance = rideHeight * 0.25
+      const settleTime = 0.12
+      const settleSteps = Math.ceil(settleTime / FIXED_DT)
+      const maxSettledSpeed = heightTolerance / (2 * settleTime)
+      // A hull strike at the speed of free fall through the hover gap is a failed catch.
+      const hardImpactSpeed = Math.sqrt(2 * -h.world.gravity.y * rideHeight)
       let sawGlide = false
       let sawAutoMaglev = false
-      let supportedSteps = 0
+      let peakFloorImpact = 0
+      let settledSteps = 0
       for (let i = 0; i < 420; i++) {
         const boardWasActive = rey.isHoverboarding
+        const incomingVy = rey.body.linvel().y
         h.step(rey, 1)
         if (rey.isGliding) sawGlide = true
         if (rey.landingCushionFlare > 0.15 && rey.isHoverboarding) sawAutoMaglev = true
-        // Suspension is sampled before auto-deploy. Require two pads to support an already active board.
-        const boardSupported = sawAutoMaglev && boardWasActive && rey.isHoverboarding && rey.wheelsGrounded >= 2
-        supportedSteps = boardSupported ? supportedSteps + 1 : 0
-        if (supportedSteps === 2) break
+
+        // The harness floor is the only other collider. Sample incoming speed before the solver cancels it.
+        let floorContact = false
+        h.world.contactPairsWith(hull, floor => h.world.contactPair(hull, floor, manifold => {
+          if (manifold.numSolverContacts() > 0) floorContact = true
+        }))
+        if (floorContact) peakFloorImpact = Math.max(peakFloorImpact, -incomingVy)
+
+        const p = rey.body.translation()
+        const r = rey.body.rotation()
+        const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
+        const padHeight = p.y + REY_BOARD_Y * upY - h.terrain.heightAt(p.x, p.z)
+        // Suspension is sampled before auto-deploy, so require a board active through the whole step.
+        const settled = sawAutoMaglev && boardWasActive && rey.isHoverboarding && rey.wheelsGrounded >= 2
+          && !floorContact && Math.abs(padHeight - rideHeight) <= heightTolerance
+          && Math.abs(rey.body.linvel().y) <= maxSettledSpeed
+        settledSteps = settled ? settledSteps + 1 : 0
+        if (settledSteps === settleSteps) break
       }
       expect(sawGlide).toBe(true)
       expect(sawAutoMaglev).toBe(true)
-      expect(supportedSteps).toBe(2)
+      expect(peakFloorImpact).toBeLessThan(hardImpactSpeed)
+      expect(settledSteps).toBe(settleSteps)
       const p = rey.body.translation()
       expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
     } finally {
