@@ -306,12 +306,14 @@ function coversChord(left: RoadPoint, right: RoadPoint, faces: readonly RoadFace
   return far > 1 - EPSILON
 }
 
+function faceHeight(p: RoadPoint, [a, b, c]: RoadFace): number {
+  const area = side(a, b, c)
+  return a[1] + ((b[1] - a[1]) * side(c, a, p) + (c[1] - a[1]) * side(a, b, p)) / area
+}
+
 function profileHeight(p: RoadPoint, faces: readonly RoadFace[]): number | undefined {
   for (const face of faces) {
-    if (!inside(p, face)) continue
-    const [a, b, c] = face
-    const area = side(a, b, c)
-    return a[1] + ((b[1] - a[1]) * side(c, a, p) + (c[1] - a[1]) * side(a, b, p)) / area
+    if (inside(p, face)) return faceHeight(p, face)
   }
 }
 
@@ -388,7 +390,7 @@ function fittedProfilePoint(p: RoadVertex, profile: ProfileLanding, blendRun: nu
 }
 
 function subtractProfile(
-  faces: readonly RoadFace[], profile: ProfileLanding, blendRun: number,
+  faces: readonly RoadFace[], profile: ProfileLanding, fittedCorners: ReadonlyMap<RoadVertex, RoadVertex>,
   flatEdge?: readonly [RoadVertex, RoadVertex],
 ): RoadFace[] {
   const output: RoadFace[] = []
@@ -405,9 +407,19 @@ function subtractProfile(
         return sameLevel && coversArea(shared) ? outside : [polygon]
       })
     }
+    const fittedFace = face.map(p => fittedCorners.get(p) ?? p)
     for (const piece of exposed) {
-      const fitted = piece.map(p => flatEdge && Math.abs(side(flatEdge[0], flatEdge[1], p)) < EPSILON
-        ? p : fittedProfilePoint(p, profile, blendRun))
+      const fitted = piece.map(p => {
+        if (flatEdge && Math.abs(side(flatEdge[0], flatEdge[1], p)) < EPSILON) return p
+        const corner = face.indexOf(p)
+        if (corner >= 0) return fittedFace[corner]
+        const height = profileHeight(p, profile.faces)
+        // Cuts on the receiver follow its surface. Extensions of its clipping lines can
+        // also cut neighboring donor edges. Keep those points on the fitted donor plane.
+        const y = height !== undefined && Math.abs(height - p[1]) <= MAX_LANDING_CORRECTION
+          ? height : faceHeight(p, fittedFace)
+        return [p[0], y, p[2]] as RoadVertex
+      })
       for (let i = 1; i + 1 < fitted.length; i++) {
         const a = fitted[0], b = fitted[i], c = fitted[i + 1]
         if (hasStoredArea(a, b, c)) output.push([a, b, c])
@@ -454,9 +466,13 @@ function buildRoad(road: RoadPlan, profiles: readonly ProfileLanding[] = []): Re
     const profile = sectionProfiles.get(i)
     if (!profile) return faces
     const j = i + 1
+    const fittedCorners = new Map([
+      [sourceLeft[i], edges.left[i]], [sourceRight[i], edges.right[i]],
+      [sourceRight[j], edges.right[j]], [sourceLeft[j], edges.left[j]],
+    ])
     const flatStation = isFlat(i) ? i : isFlat(j) ? j : -1
     const flatEdge = flatStation < 0 ? undefined : [sourceLeft[flatStation], sourceRight[flatStation]] as const
-    return subtractProfile(ribbonTriangles(sourceLeft[i], sourceRight[i], sourceRight[j], sourceLeft[j]), profile, blendRun, flatEdge)
+    return subtractProfile(ribbonTriangles(sourceLeft[i], sourceRight[i], sourceRight[j], sourceLeft[j]), profile, fittedCorners, flatEdge)
   })
   return { points, edges, approach, sections }
 }

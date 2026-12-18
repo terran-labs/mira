@@ -69,19 +69,30 @@ export function roadTriangleArea(a: RoadPoint, b: RoadPoint, c: RoadPoint): numb
 /** Area-weighted normals shared across both triangles and consecutive sections of the ribbon. */
 export function ribbonNormals(triangles: readonly RoadVertex[][]): Map<RoadVertex, RoadVertex> {
   const normals = new Map<RoadVertex, RoadVertex>()
+  const byPosition = new Map<string, RoadVertex>()
   for (const [a, b, c] of triangles) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2]
     const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
     for (const p of [a, b, c]) {
-      const normal = normals.get(p) ?? [0, 0, 0]
+      let normal = normals.get(p)
+      if (!normal) {
+        // Both mesh buffers store float32 positions. Separate clip pieces can reach
+        // the same stored vertex through different intersections.
+        const key = `${Math.fround(p[0])},${Math.fround(p[1])},${Math.fround(p[2])}`
+        normal = byPosition.get(key)
+        if (!normal) {
+          normal = [0, 0, 0]
+          byPosition.set(key, normal)
+        }
+        normals.set(p, normal)
+      }
       normal[0] += nx
       normal[1] += ny
       normal[2] += nz
-      normals.set(p, normal)
     }
   }
-  for (const normal of normals.values()) {
+  for (const normal of byPosition.values()) {
     const length = Math.hypot(...normal)
     normal[0] /= length
     normal[1] /= length
