@@ -32,6 +32,21 @@ const ramp: RampSpec = {
 }
 
 describe('Space base road landings', () => {
+  it('keeps the Geodesic ramp shoulders from doubling back into the lane', () => {
+    const { primitives } = generateBaseArchetype('geodesic-overpass', 42)
+    const roads = resolveRoads(primitives, 0)
+    for (const [id, road] of roads) {
+      if (primitives[id].kind !== 'ramp') continue
+      for (const side of [road.edges.left, road.edges.right]) {
+        for (let i = 1; i < side.length - 1; i++) {
+          const a = side[i - 1], b = side[i], c = side[i + 1]
+          const dot = (b[0] - a[0]) * (c[0] - b[0]) + (b[2] - a[2]) * (c[2] - b[2])
+          expect(dot, `Ramp ${id} shoulder at station ${i}`).toBeGreaterThanOrEqual(0)
+        }
+      }
+    }
+  })
+
   it.each([0, 1, 2, 3] as const)('has one flush drivable surface through both lanes at LOD %i', lod => {
     const joined = resolveDeckLandings(ramp.points, ramp.halfWidth, [deck], lod)
     expect(joined.landings).toHaveLength(1)
