@@ -474,6 +474,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const sz = float(0).toVar()
     const crest = float(0).toVar()
     const lost = float(0).toVar()
+    const lakeRipple = sierra ? vec3(0).toVar() : null
 
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
     If(anySwell.greaterThan(0.0001), () => {
@@ -545,9 +546,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const calmChop = select(churn.lessThan(-0.5), float(0.14), float(1))
       const chopShare = chop.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toConst()
       const rippleShare = chop.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
-      lost.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare))
+      const fineVariance = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
+      lost.addAssign(fineVariance)
       If(hasChop, () => {
         const cAlong = float(0).toVar(), cAcross = float(0).toVar()
+        // Each harmonic may resolve up to 36% of the original fine-wave variance.
+        const rippleAmplitude = lakeRipple ? fineVariance.mul(0.72).sqrt().toConst() : null
         const chopKeep = mix(float(1), float(0.25), smoothstep(70, 320, dist)).toConst()
         const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toConst()
         Loop(longEnd, ({ i }) => {
@@ -558,8 +562,24 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const slope = chopShare.mul(cp.x).mul(weight)
           const keep = resolved(cg.x).mul(facet).mul(chopKeep)
           const warp = sharedNoise.mul(cp.y)
-          const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+          const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+          const r = lakeRipple ? slot.toConst() : slot
           cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
+          if (lakeRipple && rippleAmplitude && sierra) {
+            // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
+            // two crossed, wind-driven ripples with no extra wave or noise evaluation.
+            If(frontFacing.and(i.greaterThanEqual(longEnd - 2)), () => {
+              const resolvedSlope = slope.mul(keep).toConst()
+              const shortKeep = sierra.rippleFootprint(cg.x.mul(0.5), invFootprint).mul(keep)
+                .mul(sharedNoise.mul(0.22).add(0.76).clamp(0.5, 1)).toConst()
+              If(resolvedSlope.greaterThan(0.001).and(shortKeep.greaterThan(0.001)), () => {
+                const phaseCos = dot(r.xy, cg.zw).div(resolvedSlope).clamp(-1, 1).toConst()
+                const amplitude = rippleAmplitude.mul(shortKeep).toConst()
+                const harmonic = phaseCos.mul(phaseCos).mul(2).sub(1)
+                lakeRipple.addAssign(vec3(cg.zw.mul(harmonic.mul(amplitude)), amplitude.mul(amplitude).mul(0.5)))
+              })
+            })
+          }
         })
         sx.addAssign(cAlong.mul(seaWindDir.x).sub(cAcross.mul(seaWindDir.y)).mul(detailShare))
         sz.addAssign(cAlong.mul(seaWindDir.y).add(cAcross.mul(seaWindDir.x)).mul(detailShare))
@@ -679,14 +699,20 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Toksvig roughness AA + gentle distance sheen floor.
       const baseR = float(0.05).add(foam.mul(0.6)).add(smoothstep(80, 900, dist).mul(0.04)).clamp(0.04, 1).toConst()
       const rough = filteredRoughness(baseR, lost).toConst()
+      // The resolved share now turns the reflection ray and no longer belongs in its roughness.
+      const reflectionRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
       const NdotV = max(upNormal.dot(viewDir), float(0.002)).toConst()
       const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
-      const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust) : upNormal
+      const lakeSlope = lakeRipple ? vec2(
+        lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
+        lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
+      ) : zeroVec2
+      const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust, lakeSlope) : upNormal
       const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
-      const mip = envMaxLodU.mul(rough).mul(float(2).sub(rough)).toConst()
+      const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough)).toConst()
       const envSpec = vec3(0).toVar()
       const ambientSky = vec3(0).toVar()
       If(envReadyU.greaterThan(0.5), () => {
@@ -708,7 +734,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toConst()
       const f2 = f1.mul(f1).toConst()
-      const f90 = max(float(1).sub(rough), float(0.04))
+      const f90 = max(float(1).sub(reflectionRough), float(0.04))
       const fresnel = (sierra
         ? sierra.fresnel(lakeNormal.dot(viewDir), depth, f90)
         : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()

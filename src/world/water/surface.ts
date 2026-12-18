@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
+  abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
@@ -1319,8 +1319,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   })).toConst() as N
   const chopWarpMidVec = vec4(CHOP_WARP[0][1], CHOP_WARP[1][1], CHOP_WARP[2][1], CHOP_WARP[3][1])
   // The sea and still water: chop and fine ripples driven by the room's shared wind and clock.
-  const windDetail = Fn(() => {
+  const windDetailData = Fn(() => {
       const nx = float(0).toVar(), cx = float(0).toVar(), cz = float(0).toVar(), lostDetail = float(0).toVar()
+      const lakeRipples = sierraBed ? vec2(0).toVar() : null
       const where = detailOn.greaterThan(0.5).and(uIsRiver.not().or(settle.greaterThan(0.001)))
       If(where, () => {
         const driftHere = seaDrift.toVar()
@@ -1375,6 +1376,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
             const hasRipple = rippleSeen.greaterThan(0.001).and(rippleResolved(CHOP[longCount][0]).greaterThan(0.001))
             If(hasRipple, () => {
               const n3 = waterNoise3DFn(vec3(p.x.mul(1.7).add(seaSeedOffset.x), p.z.mul(1.7).add(seaSeedOffset.y), driftHere.mul(1.6).add(31.7))).toVar()
+              const fineSlope = lakeRipples ? vec2(0).toVar() : null
               Loop(CHOP.length - longCount, ({ i }) => {
                 const idx = i.add(longCount)
                 const cg = chopGeomArr.element(idx) as N
@@ -1384,9 +1386,17 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
                 const slope = rippleShare.mul(cp.x).mul(weight)
                 const keep = resolved(cg.x).mul(facet).mul(rippleSeen.mul(rippleResolved(cg.x)))
                 const warp = n1.mul(cp.y).add(n2.mul(cp.z)).add(n3.mul(cp.w))
-                const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+                const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+                const r = fineSlope ? slot.toVar() : slot
                 cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
+                if (fineSlope) fineSlope.addAssign(r.xy)
               })
+              if (lakeRipples && fineSlope) {
+                lakeRipples.assign(vec2(
+                  fineSlope.x.mul(seaWindDir.x).sub(fineSlope.y.mul(seaWindDir.y)),
+                  fineSlope.x.mul(seaWindDir.y).add(fineSlope.y.mul(seaWindDir.x)),
+                ))
+              }
             }).Else(() => {
               lostDetail.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y))
             })
@@ -1401,8 +1411,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
           lostDetail.addAssign(noiseSlope.mul(noiseSlope).mul(0.5))
         })
       })
-      return vec4(cx, cz, lostDetail, nx)
-    })().toVar()
+      // Sierra carries the short slope alongside the existing result. Both consumers
+      // depend on the same evaluation of the wind field.
+      return lakeRipples ? mat3(vec3(cx, cz, lostDetail), vec3(nx, lakeRipples), vec3(0)) : vec4(cx, cz, lostDetail, nx)
+    })().toVar() as N
+  const windDetail = sierraBed ? vec4(windDetailData.element(0), windDetailData.element(1).x) : windDetailData
+  const lakeRipples = sierraBed ? windDetailData.element(1).yz : null
   const detailShare = mix(float(1), settle, waterModeU.y)
   lost = lost.add(windDetail.z.mul(detailShare))
   sx = sx.add(windDetail.x.mul(detailShare))
@@ -1447,9 +1461,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   sz = sz.toVar()
   const slopeSq = sx.mul(sx).add(sz.mul(sz)).toVar()
   const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1))).toVar()
-  const worldNormal = upNormal.mul(faceDirection)
-  // worldNormal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
-  material.normalNode = cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
   const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
@@ -1460,8 +1471,19 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   const lakeLook = alpineAscentLake ? alpineLakeLook : null
   const sierra = sierraBed ? sierraLakeLook : null
   const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
-  const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust) : upNormal
   const toEye = toCam.mul(invDist)
+  // The resolved short band already lives in upNormal. Put a little more of that
+  // band into glancing reflections without changing the base slope or tracing again.
+  const reflectionRipples = lakeRipples
+    ? lakeRipples.mul(detailShare).mul(float(1).sub(smoothstep(0.08, 0.54, toEye.y))).mul(0.55).toVar()
+    : vec2(0)
+  const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples) : upNormal
+  const skySlope = lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : null
+  const surfaceNormal = skySlope
+    ? select(faceDirection.greaterThan(0), vec3(skySlope.x, upNormal.y, skySlope.y).normalize(), upNormal)
+    : upNormal
+  // cameraViewMatrix is orthonormal, so the view-space normal needs no further normalization.
+  material.normalNode = cameraViewMatrix.mul(vec4(surfaceNormal.mul(faceDirection), 0)).xyz
   const opticalGrazing = lakeLook ? lakeLook.grazing(grazingHere, upNormal, toEye) : grazingHere
   // The water's own colour by the length of water along the sight line (#731), not the depth below.
   const path = sightPath(depth, grazingHere).toVar()

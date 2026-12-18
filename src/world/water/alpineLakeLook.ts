@@ -9,10 +9,16 @@ type N = any // TSL nodes
 
 export const sierraLakeLook = {
   extinction: 0.49,
-  reflectionNormal(normal: N, depth: N, gust: N): N {
+  reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
     const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
       .mul(mix(float(0.74), float(1.24), gust))
-    return vec3(normal.x.mul(strength), normal.y, normal.z.mul(strength)).normalize().toVar()
+    const slope = normal.xz.sub(ripples.mul(normal.y)).mul(strength).toVar()
+    return vec3(slope.x, normal.y, slope.y).normalize().toVar()
+  },
+  rippleFootprint(wavelength: N, invFootprint: N): N {
+    // Resolve the reflection slopes by pixel footprint only. An annular
+    // distance threshold would move as a ring when the camera turns or rises.
+    return smoothstep(3, 8, float(wavelength).mul(invFootprint))
   },
   glint(depth: N, gust: N): N {
     return mix(float(0.88), float(1.48), gust).mul(smoothstep(0.02, 0.38, depth))
