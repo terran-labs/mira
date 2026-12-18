@@ -124,11 +124,12 @@ function makePhoneHomeButton(signal: AbortSignal): HTMLButtonElement {
   const button = document.createElement('button')
   button.type = 'button'; button.className = 'panel-action wi-phone-home'
   button.dataset.search = 'phone home summon ufo friends settings'
-  button.innerHTML = GLYPH('M2 7.5 8 2.5l6 5M4 6v7h8V6M6.5 13V9h3v4')
+  const icon = document.createElement('span')
+  icon.setAttribute('aria-hidden', 'true'); icon.textContent = '🚀'
   const label = document.createElement('span'); label.className = 'wi-phone-home-label'
   const size = document.createElement('span'); size.className = 'wi-phone-home-size'
   size.setAttribute('aria-hidden', 'true'); size.textContent = PHONE_HOME_BUSY
-  button.append(size, label)
+  button.append(icon, size, label)
   bindPhoneHomeButton(button, label, signal)
   return button
 }
@@ -858,9 +859,16 @@ export class Inspector {
     const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
     head.innerHTML = CARD_HEAD; head.querySelector('h3')!.textContent = title
     body.classList.add('wi-body'); body.hidden = true; body.inert = true
-    if (id === 'performance') body.prepend(this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
+    const phoneHomeButton = id === 'performance'
+      ? (this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
+      : undefined
+    if (phoneHomeButton) body.append(phoneHomeButton)
     card.append(head, this.panelClose(), body)
-    this.extras.set(id, { ...options, id, card, summary })
+    const fill = phoneHomeButton ? () => {
+      options.fill?.()
+      if (body.lastElementChild !== phoneHomeButton) body.append(phoneHomeButton)
+    } : options.fill
+    this.extras.set(id, { ...options, id, card, summary, fill })
     // Rebuild so the ids it owns leave their old cards, then place and fill it.
     // While closed or deferred before first open, place the card shell only and build once on open.
     if (!this.shown || this.dirty) {
