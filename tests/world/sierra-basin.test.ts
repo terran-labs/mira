@@ -13,7 +13,7 @@ import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { isSierra } from '../../src/world/terrain/sierraBasin'
+import { isSierra, makeSierraBasinShape } from '../../src/world/terrain/sierraBasin'
 import { alpineAscentActive, alpineValleyActive } from '../../src/world/terrain/alpineValley'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
@@ -193,6 +193,24 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   }
   expect(sampler.heightAt(-12, -304)).toBeLessThan(0)
   expect(sampler.heightAt(-43, -266)).toBeLessThan(0)
+  // Here the base basin is inside the unscaled tile interior and outside the
+  // launch grading. Check physical height changes on both native flanks.
+  const nativeValley = makeSierraBasinShape(seed, true)
+  for (const side of [-1, 1]) {
+    const cuts = [24, 28].flatMap(x => [-16, -20, -24, -28, -32].map(z => {
+      const base = nativeValley(x * side, z)
+      const height = sampler.heightAt(x * side, z)
+      if (base >= 0.5) expect(height).toBeGreaterThanOrEqual(0.4999)
+      if (base < 0) expect(height).toBeLessThan(0)
+      return Math.abs(height - base)
+    }))
+    expect(Math.max(...cuts)).toBeGreaterThan(1e-4)
+  }
+  // Keep a continuous wet centre through the two shaped flanks.
+  for (let z = -32; z >= -56; z -= data.cell) {
+    expect(sampler.heightAt(0, z)).toBeLessThan(0)
+    expect(sampler.heightAt(0, z)).toBeCloseTo(nativeValley(0, z), 5)
+  }
   // The fallback swim lanes and deer clearing must stay clear even when
   // the general forest, shore planting and boulder scatter run together.
   const intrudes = (x: number, z: number, radius: number) =>

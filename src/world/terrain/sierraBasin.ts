@@ -118,7 +118,46 @@ function skerryHeight(x: number, z: number, seed: number, bed: number): number {
   return lerp(Math.max(bed, crown), bed, smooth(0.73, 1, reach))
 }
 
-function makeShape(seed: number, glacial: boolean) {
+/** Cut a longer west rib and a shorter east shelf into the existing inlet flanks. */
+function makeInletRibs(seed: number, cell: number) {
+  const banks = [
+    { x: 24.2, z: -24, length: 11.5, width: 6.8, strike: 0.31, bench: 0.28 },
+    { x: 24.8, z: -20, length: 8.8, width: 6.4, strike: -0.19, bench: 0.50 },
+  ].map((bank, i) => ({
+    ...bank,
+    x: bank.x + (hash(i, 111, seed) - 0.5) * 1.6,
+    z: bank.z + (hash(i, 113, seed) - 0.5) * 3,
+    strike: bank.strike + (hash(i, 117, seed) - 0.5) * 0.16,
+  }))
+  // The reserved swim and wildlife strip fits in |x| < 17 m here. Keep
+  // the adjoining triangles outside the strip, including on coarser grids.
+  const inner = 17 + cell * Math.SQRT2
+  return (x: number, z: number, ground: number): number => {
+    if (Math.abs(x) < inner) return ground
+    const bank = banks[x < 0 ? 0 : 1]
+    const along = (z - bank.z) / bank.length
+    const across = (Math.abs(x) - bank.x - (z - bank.z) * bank.strike) / bank.width
+    const edge = Math.max(Math.abs(along), Math.abs(across))
+    if (edge >= 1) return ground
+
+    // The crest falls to a submerged toe. An offset fracture leaves a ledge
+    // on the channel side and an unbroken tie into the higher woodland.
+    const ramp = smooth(-0.87, bank.bench, along)
+    const split = 0.52 * (1 - smooth(-0.64, -0.12, across + 0.19 * along))
+    const profile = -0.57 + 1.98 * ramp - split * smooth(-0.7, 0.05, along)
+    const feather = (1 - smooth(0.30, 1, edge))
+      * smooth(-1.6, -0.62, ground) * (1 - smooth(0.78, 1.55, ground))
+    // Leave deep water, higher root ground and the existing shallow wet
+    // connection intact. A dry cut keeps at least its original planting floor.
+    const target = ground < 0
+      ? Math.min(profile, Math.max(ground, -0.14))
+      : Math.max(profile, Math.min(ground, 0.5))
+    return ground + clamp(target - ground, -1.1, 1.1) * feather
+  }
+}
+
+/** Base valley profile before pad grading, inlet ribs and the outer divide blend. */
+export function makeSierraBasinShape(seed: number, glacial: boolean) {
   const alternate = seed === 1
   // These are separate glacial basins. The alternate bends the high dividing
   // range northwest and breaks up its right wall into staggered buttresses.
@@ -214,7 +253,8 @@ export const sierraBasinPass: TerrainPass = {
   run(data) {
     const { size, resolution: n, cell, layout, heights } = data
     const glacial = isGlacialBasin(data)
-    const shape = makeShape(data.seed, glacial)
+    const shape = makeSierraBasinShape(data.seed, glacial)
+    const inletRibs = glacial ? makeInletRibs(data.seed, cell) : null
     const half = size / 2
     const relief = data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
     const start = Math.min(346, half * 0.52)
@@ -235,6 +275,7 @@ export const sierraBasinPass: TerrainPass = {
     let summit = -Infinity, sx = 0, sz = 0
     for (let j=0;j<n;j++) {
       const z = j*cell - half
+      const shapeInlet = z > -38 && z < -9 ? inletRibs : null
       const wz = .5*smooth(.87,1,Math.abs(z)/half)
       const otherZ = z - Math.sign(z)*size
       for (let i=0;i<n;i++) {
@@ -262,6 +303,7 @@ export const sierraBasinPass: TerrainPass = {
           const falloff = smooth(26, z<pad.z ? 34+19*smooth(-5,16,z) : 53, distance)
           y = lerp(2.45,y,falloff)
         }
+        if (shapeInlet && Math.abs(x) >= 20 && Math.abs(x) < 36) y = shapeInlet(x, z, y)
         heights[j*n+i] = y
         if(y>summit){summit=y;sx=x;sz=z}
       }
