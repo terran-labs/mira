@@ -57,6 +57,33 @@ it('reflects the planted tree species without changing the underwater relief or 
   }
 })
 
+it('keeps a small reflected crown at a cell centre and leaves the gaps between plants open', () => {
+  const size = 32
+  const bed = buildBedTexture({ size, resolution: 9, heights: new Float32Array(81) }, 0)
+  let bound = bed.texture
+  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 }
+  // The pine straddles four samples. The willow spans the wrapping edge.
+  const trees = new Float32Array([-6, 1, -6, 0.75, SPECIES.alpineKrum, 14, 1, 8, 1, SPECIES.bush])
+  try {
+    canopy.setBed(bed)
+    canopy.setCanopy({ size, trees, settings })
+    const g = (x: number, z: number) => THREE.DataUtils.fromHalfFloat(
+      (bound.image.data as Uint16Array)[2 * (z * 8 + x) + 1],
+    )
+    const sampled = (g(2, 2) + g(3, 2) + g(2, 3) + g(3, 3)) / 4
+    expect(sampled).toBeCloseTo(SIERRA_CROWN_HEIGHT.krum * 0.75, 2)
+    expect((g(7, 6) + g(0, 6)) / 2).toBeCloseTo(SIERRA_CROWN_HEIGHT.willow, 2)
+    expect(g(4, 3)).toBe(0)
+    expect(g(1, 6)).toBe(0)
+    canopy.setCanopy({ size, trees, settings: { ...settings, alpineRelief: 3 } })
+    expect(g(7, 6)).toBe(0)
+  } finally {
+    canopy.dispose()
+    bed.texture.dispose()
+  }
+})
+
 it.each([1, 2])('builds lake shading for graphics profile %i without affecting open ocean', profile => {
   const previousProfile = qualityProfile.value
   params.set(qualityProfile.def.id, profile)

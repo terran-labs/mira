@@ -1,10 +1,24 @@
 import * as THREE from 'three/webgpu'
 import { SPECIES, TREE_STRIDE } from '../terrain/forest'
+import { isGlacialBasin } from '../terrain/sierraBasin'
 import { SIERRA_CROWN_HEIGHT } from '../terrain/sierraForest'
 import type { TerrainData } from '../terrain/generate'
 import type { WaterBed } from './bed'
 
 export type SierraCanopy = Pick<TerrainData, 'size' | 'trees' | 'settings'>
+
+function crownAt(dx: number, dz: number, inverseRadius2: number): number {
+  return Math.max(0, 1 - (dx * dx + dz * dz) * inverseRadius2)
+}
+
+// Measure the height the linear sampler would return at the trunk. A small
+// crown halfway between four samples would otherwise lose 73% of its height.
+function filteredPeak(x: number, z: number, inverseRadius2: number): number {
+  const u = x - Math.floor(x), v = z - Math.floor(z)
+  const top = (1 - u) * crownAt(u, v, inverseRadius2) + u * crownAt(1 - u, v, inverseRadius2)
+  const bottom = (1 - u) * crownAt(u, 1 - v, inverseRadius2) + u * crownAt(1 - u, 1 - v, inverseRadius2)
+  return top * (1 - v) + bottom * v
+}
 
 /** R is the untouched bed. G is the tapered crown height from the actual generated trees. */
 export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void) {
@@ -28,24 +42,30 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void
       const values = new Uint16Array(native.length * 2)
       for (let i = 0; i < native.length; i++) values[i * 2] = native[i]
       const metre = width / bed.size
+      const willowHeight = isGlacialBasin(data) ? SIERRA_CROWN_HEIGHT.willow : 0
       const toHalf = THREE.DataUtils.toHalfFloat
       const wrap = (i: number) => ((i % width) + width) % width
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
         const species = data.trees[i + 4]
         const height = species === SPECIES.alpineKrum ? SIERRA_CROWN_HEIGHT.krum
           : species === SPECIES.alpineHemlock || species === SPECIES.broadleaf ? SIERRA_CROWN_HEIGHT.hemlock
-          : species === SPECIES.conifer || species === SPECIES.alpineFir ? SIERRA_CROWN_HEIGHT.fir : 0
+          : species === SPECIES.conifer || species === SPECIES.alpineFir ? SIERRA_CROWN_HEIGHT.fir
+          : species === SPECIES.bush ? willowHeight : 0
         if (!height) continue
         const scale = data.trees[i + 3]
         const x = data.trees[i] * metre + width * 0.5
         const z = data.trees[i + 2] * metre + width * 0.5
-        const radius = Math.max(0.83, scale * 3.2 * metre)
+        // The minimum support exceeds half a texel diagonal, so the peak
+        // is positive even in the least favourable alignment.
+        const radius = Math.max(0.83, scale * (species === SPECIES.bush ? 0.9 : 3.2) * metre)
+        const inverseRadius2 = 1 / (radius * radius)
+        const peak = filteredPeak(x, z, inverseRadius2)
         for (let iz = Math.ceil(z - radius); iz <= Math.floor(z + radius); iz++) {
           for (let ix = Math.ceil(x - radius); ix <= Math.floor(x + radius); ix++) {
-            const r = Math.hypot(ix - x, iz - z) / radius
-            if (r >= 1) continue
+            const crown = crownAt(ix - x, iz - z, inverseRadius2)
+            if (!crown) continue
             const index = 2 * (wrap(iz) * width + wrap(ix)) + 1
-            values[index] = Math.max(values[index], toHalf(scale * height * (1 - r * r)))
+            values[index] = Math.max(values[index], toHalf(scale * height * Math.min(1, crown / peak)))
           }
         }
       }
