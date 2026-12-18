@@ -1808,8 +1808,13 @@ export class Room {
     const pinned = this.createdWorld && (id === 'world.seed' || id === 'terrain.look'
       || (id === 'world.nameSeed' && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 999999999)))
     const changesVersion = id === 'terrain.kind' || id === 'terrain.alpineAscent' || id === 'terrain.alpineRelief'
-    const prospective = changesVersion ? this.alpineVersion(key => key === id ? this.validateParam(key, raw) : this.values.get(key)) : 0
-    const incompatible = prospective === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'] && !this.allPlayersSupportSierra()
+    const next = changesVersion ? this.validateParam(id, raw) : undefined
+    const prospective = changesVersion ? this.alpineVersion(key => key === id ? next : this.values.get(key)) : 0
+    // Even with Ascent off, a live Alpine relief edit is broadcast to everyone.
+    // Older sliders would clamp 4 to 3 and disagree with the saved room.
+    const sierra = ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+    const writesSierra = id === 'terrain.alpineRelief' && next === sierra && this.values.get('terrain.kind') === KIND_ALPINE
+    const incompatible = (writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()
     if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
       const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)

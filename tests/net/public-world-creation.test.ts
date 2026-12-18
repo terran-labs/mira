@@ -116,6 +116,10 @@ describe('player-created public worlds', () => {
     expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
     legacy.receive(modernGuest, JSON.stringify({ type: 'param', id: 'terrain.alpineRelief', value: 4 }))
     expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
+    expect(modernGuest.sent.at(-1)).toMatchObject({ type: 'param', id: 'terrain.alpineRelief', value: 0, from: 0 })
+    legacy.receive(host, JSON.stringify({ type: 'leave' }))
+    legacy.receive(modernGuest, JSON.stringify({ type: 'param', id: 'terrain.alpineRelief', value: 4 }))
+    expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(4)
 
     const sierra = new Room('public-alpine'), driver = peer(), guest = peer()
     sierra.connect(driver); sierra.receive(driver, hello('Driver'))
