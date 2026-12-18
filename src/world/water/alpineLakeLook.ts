@@ -1,5 +1,6 @@
 import { Fn, If, color, dot, float, fract, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { Node, NodeBuilder } from 'three/webgpu'
+import { curveInverseRadius } from '../curve'
 import { fogLayersOf } from '../weather/fog'
 import { airFogOf } from './underwater'
 import { liquidDaylightNode } from './daylight'
@@ -77,24 +78,36 @@ export const sierraLakeLook = {
     return vec3(body).mul(mix(gain, vec3(1), foam))
   },
   /** R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step. */
-  landscape(p: N, ray: N, sample: (xz: N) => N, sun: N, light: N, mobile: boolean): N {
+  landscape(p: N, ray: N, sample: (xz: N) => N, sun: N, light: N, mobile: boolean,
+    glacial: Node<'float'>, grazingDelta: Node<'float'>, skyRayHeight: Node<'float'>): N {
     return Fn((_: unknown[], builder: NodeBuilder) => {
       const depths = mobile ? [6, 24, 62, 136, 300, 760] : [4, 13, 30, 61, 104, 168, 258, 379, 550, 760]
-      const tilt = float(ray.y).max(0.005).toVar()
+      // Trade some mid-to-far reach for bank detail, keeping the far cliff tap.
+      const shoreDepths = mobile ? [6, 27, 66, 110, 210, 760] : [4, 13, 30, 61, 100, 147, 214, 330, 510, 760]
+      // Water's key direction may be the moon; its daylight uniform uses the actual sun.
+      const shore = glacial.mul(smoothstep(0.3, 0.85, liquidDaylightNode)).toVar()
+      // The cube keeps its horizon floor. The land trace uses the water's local
+      // grazing angle, then accounts for the shore falling away from that tangent.
+      const shoreTilt = float(ray.y).add(grazingDelta).max(0.005)
+      const tilt = mix(skyRayHeight.max(0.005), shoreTilt, shore).toVar()
+      const bend = dot(ray.xz, ray.xz).mul(curveInverseRadius).mul(shore.mul(0.5)).toVar()
       const through = float(1).toVar()
       const range = float(0).toVar()
       const woods = float(0).toVar()
       const height = float(0).toVar()
-      for (const d of depths) {
+      for (const [i, legacyDepth] of depths.entries()) {
+        const shift = shoreDepths[i] - legacyDepth
+        const d = shift ? float(legacyDepth).add(shore.mul(shift)).toVar() : float(legacyDepth)
         const point = p.xz.add(ray.xz.mul(d))
         const pair = vec2(sample(point)).toVar()
         const h = pair.x.sub(p.y).toVar()
         const dry = smoothstep(-0.38, 0.74, h)
-        const clearance = h.sub(tilt.mul(d)).toVar()
-        const feather = 1.2 + d * 0.022
-        const land = smoothstep(-feather, feather, clearance).mul(dry).toVar()
+        const clearance = h.sub(tilt.add(bend.mul(d)).mul(d)).toVar()
+        const shoreFeather = 0.8 + shoreDepths[i] * 0.012 + Math.max(0, shoreDepths[i] - 200) * 0.024
+        const feather = mix(float(1.2 + legacyDepth * 0.022), float(shoreFeather), shore).toVar()
+        const land = smoothstep(feather.negate(), feather, clearance).mul(dry).toVar()
         const crown = smoothstep(0.28, 3.3, pair.y)
-          .mul(smoothstep(-feather, feather, clearance.add(pair.y)))
+          .mul(smoothstep(feather.negate(), feather, clearance.add(pair.y)))
           .mul(dry).mul(0.90).toVar()
         const hit = crown.add(land.mul(float(1).sub(crown))).toVar()
         const seen = through.mul(hit).toVar()
@@ -114,7 +127,7 @@ export const sierraLakeLook = {
       const granite = mix(color(0x7a7b74), color(0xb8b4a8), mottle)
       const rock = smoothstep(6, 95, altitude).toVar()
       const stone = mix(bankTone, granite, rock)
-      const foliage = mix(color(0x3c5439), color(0x708058), mottle)
+      const foliage = mix(color(0x3c5439), color(0x708058), mottle.mul(float(1).sub(shore.mul(0.25))))
       const albedo = mix(stone, foliage, woods.mul(invCover).clamp(0, 1))
       const slopeNormal = vec3(ray.x.negate().mul(rock), mix(float(0.95), float(0.49), rock), ray.z.negate().mul(rock)).normalize()
       const direct = light.mul(slopeNormal.dot(sun).max(0).mul(1 / Math.PI))
@@ -131,7 +144,10 @@ export const sierraLakeLook = {
       const radiance = mix(bankLight, fogColor, haze)
       // A finite set of height-field taps estimates the silhouette. Keep a little sky
       // through it to soften the transition at unresolved crowns and distant banks.
-      const mask = cover.mul(mix(float(0.88), float(0.76), smoothstep(25, 420, distance))).toVar()
+      const far = smoothstep(25, 420, distance)
+      const legacyMask = mix(float(0.88), float(0.76), far)
+      const shoreMask = mix(float(0.995), float(0.89), far)
+      const mask = cover.mul(mix(legacyMask, shoreMask, shore)).toVar()
       return vec4(radiance.mul(mask), float(1).sub(mask))
     })().toVar()
   },

@@ -750,11 +750,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         ambientSky.assign(vec3(0.28, 0.34, 0.42).mul(day))
       })
 
-      if (sierra) {
-        const land = sierra.landscape(p, reflectDir, xz => {
+      if (sierra && glacialGravel) {
+        const land = sierra.landscape(p, rawReflect, xz => {
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
-        }, sunDir, sunLightCol, true)
+        }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y)
         envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).

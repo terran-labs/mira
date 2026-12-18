@@ -1851,13 +1851,13 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // light: deep in a cave the water cannot see the sky they come from (#715). 1 outside a cave.
   const glint = sierra ? sunPathGlow.mul(sierra.glint(depth, lakeGust)) : lakeLook ? sunPathGlow.mul(lakeLook.glint) : sunPathGlow
   const aboveLight = glint.add(crestLight)
-  if (sierra) {
+  if (sierra && glacialGravel) {
     const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()
     const ray = lakeNormal.mul(cosine.mul(2)).sub(toEye).toVar()
     const land = sierra.landscape(p, ray, xz => {
       const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
       return packed.add(vec2(bedFrame.z, 0))
-    }, sunDir, sunLightCol, false)
+    }, sunDir, sunLightCol, false, glacialGravel, grazingHere.sub(toEye.y), ray.y)
     // Replace the masked sky reflection with the light returned by the valley.
     // The reflected component is independent of the water column's extinction.
     const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
