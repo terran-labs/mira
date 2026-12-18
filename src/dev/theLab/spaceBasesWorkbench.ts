@@ -326,6 +326,11 @@ export async function mountSpaceBases(
   let iceCollider: RAPIER.Collider | undefined
 
   const ground = createTerrainMaterial()
+  const terrainProgramKey = ground.material.customProgramCacheKey.bind(ground.material)
+  // setLook swaps the node graph in place. Three also needs a new program key
+  // to drop the preceding planet's graph when the terrain geometry has the same layout.
+  ground.material.customProgramCacheKey = () =>
+    `${terrainProgramKey()}:${T.NodeMaterial.prototype.customProgramCacheKey.call(ground.material)}`
   const groundMesh = new T.Mesh(new T.BufferGeometry(), ground.material)
   groundMesh.receiveShadow = true
   const water = createWaterSurface('still')

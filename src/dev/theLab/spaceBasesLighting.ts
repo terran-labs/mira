@@ -177,7 +177,8 @@ export function createSpaceBasesLighting(
     ground.setSun(sun, preset.daylight)
     water.setSun(keyAxis, key.color)
     aimKey()
-    reflections.update(0, 2)
+    // A planet or lighting change can replace the sky without advancing the clock.
+    reflections.update(0, 2, true)
   }
 
   function updateVehicleShadow(vehicle: T.Object3D, now: number): void {
