@@ -2206,7 +2206,8 @@ export class PostChain {
     let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N } | null = null
     let backdrop: CloudBackdrop | undefined
-    let cloudAtSurface: ((at: N, view: N) => N) | undefined
+    let atmosphereAtSurface: ((at: N, view: N) => N) | undefined
+    let mistAtSurface: ((at: N, view: N) => N) | undefined
     if (cloudsOn) {
       const source = this.sun as SunSource & { clouds: CloudInputs }
       const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base' }
@@ -2234,13 +2235,13 @@ export class PostChain {
       cloudCover = volume
       disposables.push(volume)
       if (cloudBeforeTaau) {
-        cloudAtSurface = Fn(([at, view]: [N, N]) => {
+        atmosphereAtSurface = Fn(([at, view]: [N, N]) => {
           const prefix = cloudVolume(null, u, source, { ...march, skipHighLayers: false, temporalJitter: false }, view)
           const cloud = vec4(0).toVar()
-          If(u.cloudActive.greaterThan(0), () => {
-            const pw = evalPostWaterSurface(at, u.projInv, u.camWorld).toVar()
-            const dry = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
-            If(dry.greaterThan(0.0005), () => {
+          const pw = evalPostWaterSurface(at, u.projInv, u.camWorld).toVar()
+          const dry = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
+          If(dry.greaterThan(0.0005), () => {
+            If(u.cloudActive.greaterThan(0), () => {
               cloud.assign(prefix.mul(dry))
               const banks = source.fogLayers
               if (banks?.openBank) {
@@ -2252,10 +2253,15 @@ export class PostChain {
                 })
               }
             })
+            if (mistAtSurface) {
+              const mist = mistAtSurface(at, view).mul(dry).toVar()
+              const transmit = mist.a.oneMinus().toVar()
+              cloud.assign(vec4(cloud.rgb.mul(transmit).add(mist.rgb), cloud.a.mul(transmit).add(mist.a)))
+            }
           })
           return cloud
         }, { at: 'vec2', view: 'vec3', return: 'vec4' })
-        backdrop = new CloudBackdrop(scenePass, volume, this.isWebGPU(renderer), cloudAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
+        backdrop = new CloudBackdrop(scenePass, volume, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
         if (temporalNode) temporalNode.cloudBackdrop = backdrop
         else {
           color = backdrop.outputTexture
@@ -2545,15 +2551,22 @@ export class PostChain {
       fogMarchedRef = marched; fogAveragedRef = averaged; fogVolumeRef = volume
       // At a surface the fog stops per pixel at the waterline, as the clouds do.
       // Uniform-guard against u.fog <= 0.001 so sleeping fog passes are never read stale and skip screenMedium + 5 depth taps.
-      const compositeMist = (inHdr: N, ctx: HdrPixelCtx): N => {
+      const sceneFog = backdrop ? texture(volume.value) : volume
+      if (backdrop) {
+        backdrop.layerDependencies.push(volume)
+        mistAtSurface = marched.atView
+      }
+      const compositeMist = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const out = vec3(inHdr).toVar()
         If(u.fog.greaterThan(0.001), () => {
-          const mist = sampleCompositeFog(volume, depth, u.projInv, ctx.vis).toVar()
-          out.assign(inHdr.mul(float(1).sub(mist.a)).add(mist.rgb))
+          const mist = sampleCompositeFog(sceneFog, cloudDepth, u.projInv, ctx.vis).toVar()
+          const transmit = mist.a.oneMinus().toVar()
+          out.assign(inHdr.mul(transmit).add(mist.rgb))
+          if (opacity) opacity.assign(opacity.mul(transmit).add(mist.a))
         })
         return out
       }
-      hdrStages.push((inHdr, ctx) => compositeMist(inHdr, ctx))
+      cloudStages.push(compositeMist)
     }
 
     const froxels = froxelSlices > 0 ? froxelGrid(froxelSlices) : null
@@ -2577,7 +2590,20 @@ export class PostChain {
       }
       disposables.push(froxelFog)
       scene.userData.froxelFog = froxelFog.stats
-      const compositeFroxels = (inHdr: N, ctx: HdrPixelCtx): N => {
+      if (backdrop) {
+        backdrop.layerDependencies.push(froxelFog)
+        const legacyMist = mistAtSurface
+        mistAtSurface = (at, view) => {
+          const dist = length(view).toVar()
+          const ray = u.camWorld.mul(vec4(view.div(dist.max(1e-5)), 0)).xyz.toVar()
+          const stop = min(min(dist, seaShieldDistanceNode(u.camPos.y, ray.y)), inlandAirStop(u.camPos, ray, dist)).toVar()
+          if (froxelSun) return froxelFog.lookupVolume(at, stop).mul(u.fog)
+          const shafts = froxelFog.lookup(at, stop)
+          const legacy = legacyMist?.(at, view).toVar()
+          return legacy ? vec4(legacy.rgb.add(shafts), legacy.a) : vec4(shafts, 0)
+        }
+      }
+      const compositeFroxels = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const out = vec3(inHdr).toVar()
         If(froxelFog.active.greaterThan(0.5), () => {
           ctx.ensureView()
@@ -2592,14 +2618,17 @@ export class PostChain {
             // Material fog already accounts for the scene's base extinction.
             const mist = froxelFog.lookupVolume(ctx.p, distance).toVar()
             const weight = dry.mul(u.fog).toVar()
-            out.assign(inHdr.mul(float(1).sub(mist.a.mul(weight))).add(mist.rgb.mul(weight)))
+            const mistOpacity = mist.a.mul(weight).toVar()
+            const transmit = mistOpacity.oneMinus().toVar()
+            out.assign(inHdr.mul(transmit).add(mist.rgb.mul(weight)))
+            if (opacity) opacity.assign(opacity.mul(transmit).add(mistOpacity))
           } else {
             out.addAssign(froxelFog.lookup(ctx.p, distance).mul(dry))
           }
         })
         return out
       }
-      hdrStages.push((inHdr, ctx) => compositeFroxels(inHdr, ctx))
+      cloudStages.push(compositeFroxels)
     }
 
     if (focusOn) {
@@ -3317,7 +3346,7 @@ export class PostChain {
       sampleSceneDepth: ctx.sampleDepth,
       projInv: u.projInv,
       invExposure: u.invExposure,
-      cloudAtHull: cloudAtSurface && ((at, view) => cloudAtSurface!(at, view)),
+      cloudAtHull: atmosphereAtSurface,
       waterAtHull: view => waterHalfWeight(u.camWorld.mul(vec4(view, 1)).xyz, 'near'),
       reversedDepth: reversedDepthRide,
     }))

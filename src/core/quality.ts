@@ -235,7 +235,6 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Screen-space contact shadows disabled across all tiers (#672: doubled over CSM under tires on slopes).
   'post.contact': [0, 0, 0, 0, 0, 0],
   'post.clouds': highOn,
-  'post.cloudBeforeTaau': [false, false, false, D, D, D],
   'post.cloudScale': [D, D, D, D, 0.5, 0.5],
   'post.cloudSteps': [D, D, D, D, 24, 24],
   // The cloud strata preview (post.cloudLook, issue 327): shadow samples a lit step takes toward
@@ -336,7 +335,6 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.ao': [0, 0, 0, 0, 0, D],
   'post.contact': [0, 0, 0, 0, 0, D],
   'post.clouds': [0, 0, 0, 0, D, D],
-  'post.cloudBeforeTaau': [false, false, false, false, D, D],
   'post.cloudScale': [0.25, 0.25, 0.25, 0.25, 0.25, 0.35],
   'post.cloudSteps': [12, 12, 12, 12, 12, 16],
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],

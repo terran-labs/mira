@@ -452,7 +452,7 @@ export function volumetricFog(
   }
 
   const shade = source.terrainShade
-  const volume = Fn((_: unknown[], builder: N) => {
+  const volume = (at?: N, surfaceView?: N): N => Fn((_: unknown[], builder: N) => {
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
@@ -461,8 +461,8 @@ export function volumetricFog(
     const out = vec4(0, 0, 0, 0).toVar()
     const canShade = count.greaterThan(0.5).and(lightUp.greaterThan(0)).toVar()
     If(density.greaterThan(1e-7).or(hazeDensity.greaterThan(1e-7).and(canShade)).and(inputs.amount.greaterThan(0.001)), () => {
-      const p = uv()
-      const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
+      const p = at ?? uv()
+      const view = surfaceView ?? getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-8).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
       const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz.toVar()
@@ -718,9 +718,10 @@ export function volumetricFog(
       out.assign(vec4(radiance.clamp(0, FOG_GLOW_MOST), opacity).mul(inputs.amount))
     })
     return out
-  })
-  const target = rtt(volume(), null, null, { depthBuffer: false }).setResolutionScale(Math.max(0.25, Math.min(0.35, options.scale)))
+  })()
+  const target: N = rtt(volume(), null, null, { depthBuffer: false }).setResolutionScale(Math.max(0.25, Math.min(0.35, options.scale)))
   target.renderTarget!.texture.name = 'Fog radiance and opacity'
+  target.atView = (at: N, view: N) => volume(at, view)
   const dispose = target.dispose.bind(target)
   target.dispose = () => { for (const slot of slots) slot.standIn.dispose(); dispose() }
   return target

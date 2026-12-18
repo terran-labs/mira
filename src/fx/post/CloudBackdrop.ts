@@ -39,6 +39,7 @@ export class CloudBackdrop extends Node {
   private readonly quad = new QuadMesh(this.material)
   private readonly msaaBlit?: QuadMesh
   private readonly msaaMaterial?: NodeMaterial
+  readonly layerDependencies: N[] = []
   private readonly surfaceContexts = new WeakMap<object, N>()
   private readonly viewport = new Vector4()
   private readonly region = new Box2()
@@ -133,6 +134,7 @@ export class CloudBackdrop extends Node {
     const beauty = this.scenePass.getTextureNode('output')
     beauty.build(builder)
     this.filtered.build(builder)
+    for (const layer of this.layerDependencies) layer.build(builder)
     return beauty
   }
 
