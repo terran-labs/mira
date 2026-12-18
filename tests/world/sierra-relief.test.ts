@@ -31,6 +31,8 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
 
   let shorelineDifference = false
   let changedInterior = false
+  let westVaries = false
+  let northVaries = false
   for (let row = 0; row < n; row++) {
     const z = row * cell - size / 2
     for (let col = 0; col < n; col++) {
@@ -44,8 +46,12 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
     }
     expect(heights[row]).toBe(heights[(n - 1) * n + row])
     expect(heights[row * n]).toBe(heights[row * n + n - 1])
+    westVaries ||= heights[row * n] !== heights[0]
+    northVaries ||= heights[row] !== heights[0]
   }
   expect(heights.every(Number.isFinite)).toBe(true)
   expect(shorelineDifference).toBe(false)
   expect(changedInterior).toBe(true)
+  expect(westVaries).toBe(true)
+  expect(northVaries).toBe(true)
 })
