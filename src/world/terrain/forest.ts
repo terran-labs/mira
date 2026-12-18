@@ -37,7 +37,7 @@ import { KIND_ALPINE, KIND_DESERT } from './settings'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
-  sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  sierraHeadlandFirSites, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 
@@ -276,6 +276,7 @@ export const forestPass: TerrainPass = {
     const glacial = isGlacialBasin(data)
     const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
+    const headlandFirs = glacial ? sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -335,8 +336,12 @@ export const forestPass: TerrainPass = {
     const firstRow = shoreSites?.length ? -1 : 0
     const standMax = SIERRA_STAND_MAX * cover
     const willowMax = SIERRA_BANK_WILLOW_CHANCE * SIERRA_STAND_MAX * cover
-    for (let row = firstRow; row < cells && out.length < MAX_TREES * TREE_STRIDE; row++) {
-      const surveyedShore = row < 0 ? shoreSites : undefined
+    const endRow = cells + (headlandFirs?.length ? 1 : 0)
+    for (let row = firstRow; row < endRow && out.length < MAX_TREES * TREE_STRIDE; row++) {
+      // The new shore firs take only remaining slots after ordinary v4 trees are seated.
+      const headland = row === cells
+      if (headland) plantedShoreSlot = -1
+      const surveyedShore = row < 0 ? shoreSites : headland ? headlandFirs : undefined
       const cz = row < 0 ? cells : row
       const columns = surveyedShore?.length ?? cells
       for (let cx = 0; cx < columns; cx++) {
@@ -424,7 +429,7 @@ export const forestPass: TerrainPass = {
         let riverDist = Infinity
         let scale = 0.6 + unit(h2)
         if (site) {
-          species = site.tree ? SPECIES.alpineKrum : SPECIES.bush
+          species = headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush
           scale = site.scale
           minNormal = 0.80
           respectVolcanic = site.tree || bank < 0.20
@@ -528,7 +533,7 @@ export const forestPass: TerrainPass = {
         const trunkRadius = scale * SceneryCatalog.tree.radius
         if (occupancy.overlaps(x, z, site ? siteCrown : trunkRadius, SceneryCatalog.tree.clearance)) continue
         if (grove) {
-          const rootRadius = site ? Math.max(1.2, scale * 1.1) : trunkRadius
+          const rootRadius = headland ? 3.2 : site ? Math.max(1.2, scale * 1.1) : trunkRadius
           if (grove.overlaps(x, z, rootRadius, SceneryCatalog.tree.clearance)) continue
           grove.register({ x, z, radius: trunkRadius, clearance: 0, category: 'tree' })
         }

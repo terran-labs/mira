@@ -31,7 +31,7 @@ import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, s
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
-import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive } from './sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 
@@ -764,7 +764,8 @@ export class Trees implements System {
           : (h & 255) * piOver255
         q.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw))
         const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) * inv255))
-        m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, s, girth))
+        const drawHeight = glacialWillow ? sierraHeadlandWillowHeight(x, z, s) : s
+        m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, drawHeight, girth))
         mesh.setMatrixAt(k, m)
         if (this.springs && treeContact(species, s, true) === 'spring') {
           const isBush = species === SPECIES.bush
@@ -793,7 +794,7 @@ export class Trees implements System {
         if (shapeBounds && instanceBounds) box.union(instanceBounds.copy(shapeBounds).applyMatrix4(m))
         else box.expandByPoint(p.set(x, y, z))
         // Leave room for both whole-instance tilt and the shader's curved spring deflection.
-        if (glacialWillow && this.springs) willowBendPad = Math.max(willowBendPad, 2.4 * s)
+        if (glacialWillow && this.springs) willowBendPad = Math.max(willowBendPad, 2.4 * drawHeight)
       }
       if (glacialWillow) {
         box.expandByScalar(willowBendPad)

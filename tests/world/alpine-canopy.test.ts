@@ -11,10 +11,26 @@ import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_DESERT } from '../../src/world/terrain/settings'
-import { sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites } from '../../src/world/terrain/sierraForest'
+import { sierraHeadlandFirSites, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites } from '../../src/world/terrain/sierraForest'
 import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
 
 describe('Glacial shore planting', () => {
+  it('keeps young fir trials on the landward edges of both headlands', () => {
+    const sites = sierraHeadlandFirSites(() => 1.4, 373048, 0.7)
+    expect(sites.some(site => site.x < 0)).toBe(true)
+    expect(sites.some(site => site.x > 0)).toBe(true)
+    expect(sites.every(({ x, z }) => x <= -24.5 || x >= 25 || (x > 0 && z <= -27))).toBe(true)
+    expect(sierraHeadlandFirSites(() => -0.5, 1, 0.7)).toEqual([])
+    expect(sierraHeadlandFirSites(() => 1.4, 1, 0)).toEqual([])
+  })
+
+  it('keeps the inner bank willows low along the approach', () => {
+    const scale = 1.25
+    expect(sierraHeadlandWillowHeight(21, -18, scale)).toBe(scale)
+    expect(sierraHeadlandWillowHeight(-21, -24, scale)).toBe(scale)
+    expect(sierraHeadlandWillowHeight(29, -16, scale)).toBeGreaterThan(scale)
+  })
+
   it('surveys willows only on dry ground near water with an open horizon', () => {
     const shore = (x: number) => x <= -20 ? 1.1 : -0.5
     const sites = sierraShorePlantSites(shore, 1, 0.7)

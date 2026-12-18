@@ -89,6 +89,7 @@ const D = Math.SQRT1_2
 const BANK_DIRECTIONS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 const ISLET_TREES = [[-45, -306], [-38, -301]] as const
 const WILLOW_BANKS = [[-20, -22], [20, -16], [-68, -121], [79, -248], [-49, -308], [-32, -302]] as const
+const HEADLAND_FIRS = [[-27, -21], [-26, -27], [27, -14], [28, -22]] as const
 
 export function sierraIsletFootprint(x: number, z: number): boolean {
   return Math.hypot((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24) < 1
@@ -117,6 +118,41 @@ interface ShorePlantSite {
   z: number
   scale: number
   tree: boolean
+}
+
+/** The tall willow crowns sit behind the low lip, with their existing girth and rooted spring. */
+export function sierraHeadlandWillowHeight(x: number, z: number, scale: number): number {
+  const bank = x < 0 ? x >= -39 && x <= -23.5 : x >= 25 && x <= 39
+  return bank && z >= -22 && z <= -7 ? scale * (1 + 0.46 * smoothstep(1, 1.21, scale)) : scale
+}
+
+/** Survey two pairs behind the inlet points. Forest placement can reject every trial for a slot. */
+export function sierraHeadlandFirSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  HEADLAND_FIRS.forEach(([x, z], slot) => {
+    const companion = slot % 2 === 1
+    if (companion && cover < 0.55) return
+    const scale = (companion ? 0.31 : 0.36) + 0.04 * ((hash2(slot, 51, seed) & 255) / 255)
+    const trials: { site: ShorePlantSite; score: number }[] = []
+    const phase = 2 * Math.PI * ((hash2(slot, 53, seed) & 1023) / 1024)
+    for (let i = 0; i < 20; i++) {
+      const radius = Math.sqrt(i / 19) * 3.5
+      const azimuth = phase + 2.39996323 * i
+      const sx = x + radius * Math.cos(azimuth), sz = z + radius * Math.sin(azimuth)
+      // The rock and water lanes occupy the inner tips, with the trees on the landward edges.
+      if (x < 0 ? sx > -24.5 : sx < 25 && sz > -27) continue
+      const y = heightAt(sx, sz)
+      if (!(y >= SIERRA_PLANT_HEIGHT && y <= 5.6)) continue
+      const outward = Math.sign(x)
+      const shelter = Math.max(heightAt(sx + outward * 4, sz), heightAt(sx + outward * 8, sz + 2)) - y
+      const score = 0.34 * Math.min(3, shelter) + 0.24 * Math.min(y, 2) - 0.21 * radius
+      trials.push({ site: { slot, x: sx, z: sz, scale, tree: true }, score })
+    }
+    trials.sort((a, b) => b.score - a.score)
+    for (const { site } of trials) sites.push(site)
+  })
+  return sites
 }
 
 /** Candidates in preference order within each slot. Forest placement still checks the rooted footprint. */
