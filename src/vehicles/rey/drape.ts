@@ -167,7 +167,7 @@ export class ReyDrape {
     this.tailTurn = source.tailTurn
   }
 
-  update(p: ReyPoseInput): void {
+  update(p: ReyPoseInput, gather = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -197,13 +197,13 @@ export class ReyDrape {
     this.torsoMatrix.multiplyMatrices(this.pelvisMatrix, this.rig.torso.matrix)
     this.rig.torso.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
-    this.writeCape(speed)
+    this.writeCape(speed, gather)
     this.writeTail(speed, board, glide)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }
 
-  private writeCape(speed: number): void {
+  private writeCape(speed: number, gather: number): void {
     const { width, shoulder, drop } = this.detail
     const columns = width + 1
     const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
@@ -246,7 +246,10 @@ export class ReyDrape {
         const index = (shoulder + row) * columns + col
         const t = dropProgress(row, drop)
         const slack = 1 - t
-        const length = (0.91 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u) * t
+        let length = (0.91 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u) * t
+        // Gather the free drop below the pinned yoke. Ease the compression in
+        // without reversing the order of the rows along the hanging length.
+        if (gather > 0) length *= 1 - .72 * gather * t / (t + .11)
         const fullness = 4 * t * slack
         const widthChange = (0.016 + airflow * 0.030) * fullness + (0.034 + airflow * 0.03) * t
         const fold = foldDepth[index]
