@@ -28,8 +28,8 @@ import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { fbm, hash2, lerp, smoothstep, subSeed } from './noise'
-import { alpineAscentActive, alpineValleyActive } from './alpineValley'
-import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCanopyEnabled, alpineCanopyHabitat, alpineCanopyLine, alpineFloorTerrain, type AlpineForestFloor } from './alpineCanopy'
+import { alpineAscentActive, alpineLandscapeEnabled, alpineValleyActive } from './alpineValley'
+import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCanopyHabitat, alpineCanopyLine, alpineFloorTerrain, type AlpineForestFloor } from './alpineCanopy'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
@@ -72,7 +72,7 @@ export function forestOccupancy(data: TerrainData): SceneryOccupancy {
  */
 export function alpineForestFloorSampler(sampler: HeightSampler) {
   const data = sampler.data
-  if (!alpineCanopyEnabled(data) || !data.trees.length) return undefined
+  if (!alpineLandscapeEnabled(data) || !data.trees.length) return undefined
   const trees = new SceneryOccupancy(data.size)
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const species = data.trees[i + 4]

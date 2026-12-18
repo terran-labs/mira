@@ -5,16 +5,10 @@ import { fbm, pperlin, smoothstep } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
-import { KIND_ALPINE } from './settings'
 
 export const ALPINE_CANOPY_SPACING = 7
 /** Maximum crown radius including the renderer's horizontal variation. */
 export const ALPINE_CROWN_RADIUS = 6
-
-/** The optional tree rendering applies to Alpine worlds independently of the surveyed route. */
-export function alpineCanopyEnabled(data: Pick<TerrainData, 'settings'>): boolean {
-  return data.settings.kind === KIND_ALPINE && data.settings.alpineAscent === 1
-}
 
 export function alpineCanopyLine(data: TerrainData): number {
   const summit = data.layout.summitHeight

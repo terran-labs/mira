@@ -1,10 +1,9 @@
 import { graniteBench } from './alpineGranite'
 import { alpineTurnout } from './alpineTurnout'
-import { alpineValleyActive } from './alpineValley'
+import { alpineLandscapeEnabled, alpineValleyActive } from './alpineValley'
 import type { TerrainData, TerrainPass } from './generate'
 import { perlin, smoothstep, subSeed } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
-import { KIND_ALPINE } from './settings'
 
 type Point = { x: number; z: number }
 type Disc = Point & { radius: number }
@@ -92,7 +91,7 @@ function reservedLand(data: TerrainData, launch: Point, reach: number) {
 export const alpineLandformPass: TerrainPass = {
   name: 'alpineLandform',
   run(data) {
-    if (data.settings.kind !== KIND_ALPINE || data.settings.alpineAscent !== 1) return
+    if (!alpineLandscapeEnabled(data)) return
     const launch = data.alpineAscent?.route[0] ?? data.layout.spawns[0]
     if (!launch) return
     const { size, cell, resolution: n, heights, roadDist } = data
