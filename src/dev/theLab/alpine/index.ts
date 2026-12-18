@@ -158,7 +158,6 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     <nav class="alpine-jumps" aria-label="Alpine study sections">
       <a data-sierra-drive>Play Sierra Light</a>
       <a data-sierra-seed-one>Play Sierra Light on seed 1</a>
-      <a data-alpine-drive>Earlier Alpine Ascent</a>
       <a data-alpine-seed-one>Earlier Ascent on seed 1</a>
       <a href="#alpine-looks-title">Looks</a>
       <a href="#alpine-terrain-title">Terrain</a>
@@ -272,7 +271,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   `
   panel.append(page)
   const entry = new URL(location.href)
-  for (const drive of page.querySelectorAll<HTMLAnchorElement>('[data-alpine-drive], [data-alpine-seed-one], [data-sierra-drive], [data-sierra-seed-one]')) {
+  for (const drive of page.querySelectorAll<HTMLAnchorElement>('[data-alpine-seed-one], [data-sierra-drive], [data-sierra-seed-one]')) {
     const seed = drive.matches('[data-alpine-seed-one], [data-sierra-seed-one]') ? 1 : undefined
     const address = drive.matches('[data-sierra-drive], [data-sierra-seed-one]') ? sierraPlaytestURL : alpineAscentPlaytestURL
     drive.href = address(entry, seed).href
