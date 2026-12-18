@@ -218,8 +218,7 @@ function conifer(): THREE.BufferGeometry {
     .build()
 }
 
-/** Asymmetric whorls of overlapping boughs. The silhouette comes from the same folded
- * fans at both distances, with smaller sprays and inner wood resolved up close. */
+/** Staggered, forked boughs share a silhouette and a needle cutout at both detail levels. */
 function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   const fir = species === SPECIES.alpineFir || species === SPECIES.conifer
   const stunted = species === SPECIES.alpineKrum
@@ -228,69 +227,65 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   const spread = legacyCrown || (stunted ? 3.8 : fir ? 4.45 : 4.65)
   const bend = stunted ? 1.9 : fir ? 0.48 : 0.98
   const stem = stems[species]
-  const bark = C(fir ? 0x594938 : 0x55453b)
-  const shade = C(stunted ? 0x30472e : 0x25412c)
-  const needles = C(fir ? 0x4e6b43 : 0x52664a)
+  const bark = C(fir ? 0x604835 : 0x574435)
+  const shade = C(stunted ? 0x35452b : 0x283a23)
+  const needles = C(fir ? 0x586c3a : 0x657343)
   const tree = near ? rooted(species, bark) : new Builder()
     .tube(V(-stem.lean * 0.12, -0.5, 0), V(0, 0.55, 0), stem.radius * 1.56, stem.radius, 6, bark, bark)
     .tube(V(0, 0.55, 0), V(stem.lean, stem.height, 0), stem.radius, stem.tip, 6, bark, bark)
   const crownStart = tree.pos.length
-  const sprayStarts: number[] | undefined = near ? [] : undefined
+  const sprays: { vertex: number; folded: boolean; mirror: boolean }[] = []
   const roll = (i: number, salt: number) => (hash2(i, salt, species * 1193) & 65535) / 65535
   const axis = (t: number) => V(stem.lean + bend * t ** 2, stem.height + (height - stem.height) * t, 0.45 * t ** 3)
   tree.tube(axis(0), axis(0.59), stem.tip, stem.tip * 0.47, near ? 8 : 5, bark, bark)
   tree.tube(axis(0.59), axis(1), stem.tip * 0.47, 0, near ? 7 : 5, bark, bark)
 
-  function spray(start: THREE.Vector3, end: THREE.Vector3, width: number, pitch: number, tint: THREE.Color) {
+  function spray(start: THREE.Vector3, end: THREE.Vector3, width: number, pitch: number, tint: THREE.Color, folded = true) {
     const d = end.clone().sub(start)
     const cross = V(-d.z, pitch * Math.hypot(d.x, d.z), d.x).normalize().multiplyScalar(width)
     const shoulder = start.clone().lerp(end, 0.42)
-    const top = shoulder.clone().add(V(0, width * 0.25, 0))
     const left = shoulder.clone().add(cross), right = shoulder.clone().sub(cross)
-    sprayStarts?.push(tree.pos.length / 3)
+    sprays.push({ vertex: tree.pos.length / 3, folded, mirror: pitch < 0 })
+    if (!folded) {
+      tree.tri(start, left, right, shade, tint, true)
+      tree.tri(left, end, right, tint, tint, true)
+      return
+    }
+    const top = shoulder.clone().add(V(0, width * 0.12, 0))
     tree.tri(start, top, left, shade, tint, true)
     tree.tri(start, right, top, shade, tint, true)
     tree.tri(left, top, end, tint, tint, true)
     tree.tri(top, right, end, tint, tint, true)
   }
 
-  const whorls = stunted ? 4 : 5
-  for (let layer = 0; layer < whorls; layer++) {
-    const along = layer / (whorls - 1)
-    const around = stunted && layer >= 2 ? 2 : 3
-    for (let limb = 0; limb < around; limb++) {
-      const i = layer * 3 + limb
-      const t = 0.045 + 0.80 * along + (roll(i, 1) - 0.5) * 0.078
-      const angle = layer * 2.39996 + limb * Math.PI * 2 / around + (roll(i, 2) - 0.5) * 0.70
-      const dx = Math.cos(angle), dz = Math.sin(angle)
-      const bias = stunted ? 0.83 + 0.30 * dx : 0.93 + 0.11 * dx
-      const reach = spread * (1 - t) ** 0.72 * bias * (0.82 + 0.22 * roll(i, 3))
-      const depth = reach * (0.23 + 0.19 * roll(i, 4))
-      const base = axis(t)
-      const elbow = base.clone().add(V(dx * reach * 0.54, depth * 0.13, dz * reach * 0.54))
-      const tip = base.clone().add(V(dx * reach, depth * 0.22, dz * reach))
-      const side = limb % 2 ? 1 : -1
-      const pitch = (roll(i, 5) - 0.5) * 0.60
-      if (near) {
-        const rootWidth = 0.11 * (1 - 0.75 * t)
-        tree.tube(base, elbow, rootWidth, rootWidth * 0.45, 4, bark, bark)
-      }
+  const boughs = stunted ? 13 : 20
+  for (let i = 0; i < boughs; i++) {
+    const t = 0.035 + 0.93 * (i + 0.76 * roll(i, 1)) / boughs
+    const angle = i * 2.39996 + (roll(i, 2) - 0.5) * 0.88
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const bias = stunted ? 0.84 + 0.25 * dx : 0.94 + 0.12 * dx
+    const reach = spread * (1 - t) ** 0.65 * bias * (0.68 + 0.42 * roll(i, 3))
+    const drop = reach * (0.15 + 0.24 * roll(i, 4))
+    const base = axis(t)
+    const tip = base.clone().add(V(dx * reach, -drop * 0.52, dz * reach))
+    const side = i % 2 ? 1 : -1
+    const pitch = (roll(i, 5) - 0.5) * 0.7
+    const tint = shade.clone().lerp(needles, 0.56 + 0.44 * roll(i, 6))
+    spray(base.clone().lerp(tip, 0.11), tip, reach * 0.30, pitch + side * 0.44, tint, near)
 
-      const tint = shade.clone().lerp(needles, 0.56 + 0.44 * roll(i, 6))
-      spray(base, tip, reach * 0.41, pitch + side * 0.54, tint)
-      // A pendant fan crosses the first and descends into the gap above the next whorl.
-      const hanging = base.clone().lerp(elbow, 0.19)
-      const skirt = base.clone().lerp(tip, 0.87).add(V(-dz * side * reach * 0.19, -depth, dx * side * reach * 0.19))
-      spray(hanging, skirt, reach * 0.42, pitch - side * 1.42, shade.clone().lerp(tint, 0.68))
-
-      if (near) for (let fork = 0; fork < 3; fork++) {
-        const sign = fork % 2 ? -side : side
-        const split = base.clone().lerp(tip, 0.23 + fork * 0.20)
-        const angleOff = angle + sign * (0.52 + 0.43 * roll(i, 9 + fork))
-        const extension = reach * (0.40 - fork * 0.064)
-        const end = split.clone().add(V(Math.cos(angleOff) * extension, -depth * (0.56 + 0.23 * fork), Math.sin(angleOff) * extension))
-        spray(split, end, extension * 0.42, sign * 1.08, tint)
-      }
+    // The fork gives each bough a second silhouette with a dark, pitched underside.
+    const forks = near ? 3 : 1
+    for (let fork = 0; fork < forks; fork++) {
+      const sign = fork % 2 ? -side : side
+      const split = base.clone().lerp(tip, 0.21 + fork * 0.19)
+      const azimuth = angle + sign * (0.52 + 0.38 * roll(i, 9 + fork))
+      const extension = reach * (0.73 - fork * 0.13)
+      const end = split.clone().add(V(Math.cos(azimuth) * extension, -drop * (0.78 + 0.31 * fork), Math.sin(azimuth) * extension))
+      spray(split, end, extension * 0.49, sign * (fork === 0 ? -1.14 : 0.82), shade.clone().lerp(tint, 0.60 + fork * 0.13), near && fork === 0)
+    }
+    if (near || i % 2 === 0) {
+      const rootWidth = reach * 0.033
+      tree.tube(base, base.clone().lerp(tip, 0.65), rootWidth, near ? rootWidth * 0.28 : 0, 3, bark, bark)
     }
   }
 
@@ -314,22 +309,25 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
     tree.pos[at + 2] *= crownRadius / radius
   }
   const geometry = tree.build()
-  if (sprayStarts) {
-    const uv = new Float32Array(geometry.getAttribute('position').count * 2)
-    for (let at = 0; at < uv.length; at += 2) {
-      uv[at] = NEEDLE_BARK_U
-      uv[at + 1] = 0.5
-    }
-    const root = needleSprayU(0), middle = needleSprayU(0.42), tip = needleSprayU(1)
-    const sprayUV = [
-      root, 0.5, middle, 0.5, middle, 0.04,
-      root, 0.5, middle, 0.96, middle, 0.5,
-      middle, 0.04, middle, 0.5, tip, 0.5,
-      middle, 0.5, middle, 0.96, tip, 0.5,
-    ]
-    for (const vertex of sprayStarts) uv.set(sprayUV, vertex * 2)
-    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  const uv = new Float32Array(geometry.getAttribute('position').count * 2)
+  for (let at = 0; at < uv.length; at += 2) {
+    uv[at] = NEEDLE_BARK_U
+    uv[at + 1] = 0.5
   }
+  const root = needleSprayU(0), middle = needleSprayU(0.42), end = needleSprayU(1)
+  for (const { vertex, folded, mirror } of sprays) {
+    const left = mirror ? 0.96 : 0.04, right = 1 - left
+    uv.set(folded ? [
+      root, 0.5, middle, 0.5, middle, left,
+      root, 0.5, middle, right, middle, 0.5,
+      middle, left, middle, 0.5, end, 0.5,
+      middle, 0.5, middle, right, end, 0.5,
+    ] : [
+      root, 0.5, middle, left, middle, right,
+      middle, left, end, 0.5, middle, right,
+    ], vertex * 2)
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   return geometry
 }
 
@@ -550,7 +548,7 @@ export class Trees implements System {
         vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide,
         alphaMap: alpineNeedleAtlas(), alphaTest: 0.42,
       })
-      material.name = 'Alpine close needles'
+      material.name = 'Alpine needle cutout'
       const leaf = vertexColor()
       useSubsurfaceLighting(material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
       useRoughEnvironment(material)
@@ -924,6 +922,7 @@ export class Trees implements System {
     const inv2R = curved ? 0.5 / hR : 0
     const canopyReach = Math.min(drawDist, (mobile ? 760 : 1050) * canopyDetail)
     const detailReach = (mobile ? 52 : 76) * canopyDetail * canopyDetail
+    const cutoutReach = (mobile ? 105 : 180) * canopyDetail * canopyDetail
     const shadowReach = canopyShadow > 0 ? Math.min(detailReach + 15, 26 + 24 * canopyShadow) : 0
     if (canopyView) canopyView.nearby.length = 0
     for (let i = 0; i < nPatches; i++) {
@@ -969,6 +968,9 @@ export class Trees implements System {
         const distance2 = ex * ex + ey * ey + ez * ez
         p.visible = distance2 < canopyReach * canopyReach && (!hasFrustum || this.frustum.intersectsBox(box))
         p.castShadow = p.visible && distance2 < shadowReach * shadowReach
+        // Mid-distance and budget-demoted crowns retain the cutout on the cheaper mesh.
+        const cutout = cutoutReach + (p.material === this.needleMaterial ? 10 : 0)
+        p.material = distance2 < cutout * cutout ? this.needleMaterial! : this.material
         // Keep the current tier through a short overlap band to avoid chatter on the boundary.
         const reach = detailReach + (p.geometry === canopy.near ? 8 : 0)
         if (p.visible && distance2 < reach * reach) {
@@ -976,7 +978,6 @@ export class Trees implements System {
           canopyView.nearby.push(canopy)
         } else {
           p.geometry = canopy.far
-          p.material = this.material
         }
         continue
       }
@@ -1006,10 +1007,8 @@ export class Trees implements System {
         if (cost <= triangles) {
           triangles -= cost
           patch.mesh.geometry = patch.near
-          patch.mesh.material = this.needleMaterial!
         } else {
           patch.mesh.geometry = patch.far
-          patch.mesh.material = this.material
         }
       }
     }

@@ -166,7 +166,7 @@ describe('Detailed canopy on other Alpine seeds', () => {
 })
 
 describe('Alpine canopy cutout', () => {
-  it('keeps bark opaque through mips and fills both sides of the near fan', () => {
+  it('keeps bark opaque and preserves foliage and gaps on both sides of the fan at smaller mips', () => {
     const texture = alpineNeedleAtlas()
     const coverage = (mip: { data: ArrayLike<number>; width: number; height: number }, u: number, v: number) =>
       mip.data[(Math.floor(v * mip.height) * mip.width + Math.floor(u * mip.width)) * 4 + 1]
@@ -174,13 +174,36 @@ describe('Alpine canopy cutout', () => {
       for (const mip of texture.mipmaps) {
         expect(coverage(mip, NEEDLE_BARK_U, 0.5)).toBe(255)
       }
-      const base = texture.mipmaps[0]
-      const shoulder = needleSprayU(0.42)
-      expect(coverage(base, shoulder, 0.34)).toBeGreaterThan(255 * 0.42)
-      expect(coverage(base, shoulder, 0.66)).toBeGreaterThan(255 * 0.42)
-      expect(coverage(base, needleSprayU(0), 0.05)).toBe(0)
+      for (const mip of texture.mipmaps.filter(({ width }) => width >= 16)) {
+        for (const v of [0.32, 0.68]) {
+          const row = []
+          for (let x = 0; x < mip.width; x++) {
+            const u = (x + 0.5) / mip.width
+            if (u >= needleSprayU(0.12) && u <= needleSprayU(0.90)) row.push(coverage(mip, u, v))
+          }
+          expect(row.some(value => value >= 255 * 0.42)).toBe(true)
+          expect(row.some(value => value < 255 * 0.42)).toBe(true)
+        }
+      }
     } finally {
       texture.dispose()
+    }
+  })
+
+  it('maps the fallback crown to needles and the trunk to opaque bark', () => {
+    const geometry = treeShape(SPECIES.alpineFir, 'far')
+    try {
+      const position = geometry.getAttribute('position'), uv = geometry.getAttribute('uv')
+      expect(uv.count).toBe(position.count)
+      let foliage = 0
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i)
+        if (position.getY(i) < 1) expect(u).toBeCloseTo(NEEDLE_BARK_U)
+        if (u < NEEDLE_BARK_U - 0.01) foliage++
+      }
+      expect(foliage).toBeGreaterThan(0)
+    } finally {
+      geometry.dispose()
     }
   })
 })
