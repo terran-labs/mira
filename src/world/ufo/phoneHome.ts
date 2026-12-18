@@ -16,6 +16,17 @@ interface PhoneHomeOptions {
   hold(on: boolean): void
 }
 
+interface PhoneHomeSession {
+  readonly available: boolean
+  readonly busy: boolean
+  call(): boolean
+  startLinked(choice: OpalVisitChoice): boolean
+  waiveHold(): void
+  cancel(): void
+  update(dt: number, alpha: number): void
+  dispose(): void
+}
+
 interface Encounter {
   abort: AbortController
   driver?: VisitDriver
@@ -25,7 +36,7 @@ interface Encounter {
 /** One local visit slot for Phone home and the one-shot UFO Studies link. */
 export function createPhoneHome(random: () => number = Math.random) {
   const listeners = new Set<() => void>()
-  let mounted: ReturnType<typeof mount> | undefined
+  let mounted: PhoneHomeSession | undefined
   let shownAvailable = false
   let shownBusy = false
 
@@ -38,7 +49,7 @@ export function createPhoneHome(random: () => number = Math.random) {
     for (const listener of listeners) listener()
   }
 
-  function mount(options: PhoneHomeOptions) {
+  function mount(options: PhoneHomeOptions): PhoneHomeSession {
     mounted?.dispose()
     let active: Encounter | undefined
     let lastShape: OpalVisitChoice['shape']['id'] | undefined
@@ -83,7 +94,7 @@ export function createPhoneHome(random: () => number = Math.random) {
       }
     }
 
-    const session = {
+    const session: PhoneHomeSession = {
       get available(): boolean { return !disposed && options.playable() },
       get busy(): boolean { return active !== undefined },
       call(): boolean {
