@@ -105,11 +105,10 @@ export class ReyDrape {
       const row = Math.floor(i / (width + 1))
       const u = 2 * (i % (width + 1)) / width - 1
       sample.copy(row === shoulder + drop ? binding : linen)
-      // Soft occlusion at the gathered collar and down the valleys of the pleats.
-      // Bake it into the cloth colors once so it also reads in flat overhead light.
+      // Gather shadow fades out at the shoulders. The moving folds below are lit by their normals.
       const gather = Math.max(0, 1 - row / (shoulder + 1))
-      const valley = 0.5 - 0.5 * Math.sin(u * 16 + 0.45)
-      sample.multiplyScalar(1 - 0.17 * gather - folds * (0.14 + 0.16 * gather) * valley)
+      const valley = 0.5 - 0.5 * Math.sin(u * 12 + 0.45)
+      sample.multiplyScalar(1 - gather * (0.12 + folds * 0.13 * valley))
       sample.g *= 0.92
       sample.b *= 0.78
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
@@ -168,11 +167,12 @@ export class ReyDrape {
     const { width, shoulder, drop, folds } = this.detail
     // Keep a rearward minimum against the moving limbs, including reverse motion.
     const reach = 0.18 * this.tow + this.clearance
-    const pitch = clamp(0.27 + this.lift + 0.38 * this.gravity.z + reach, 0.23 + reach, 1.31)
+    const pitch = clamp(0.27 + this.lift + 0.38 * this.gravity.z + reach, 0.23 + reach, 1.24)
     const fall = Math.cos(pitch)
     const trail = Math.sin(pitch)
     const drift = clamp(this.drift + this.gravity.x * 0.16, -0.25, 0.25)
-    const flutter = folds * (0.003 + Math.min(0.024, speed * 0.0012))
+    const airflow = Math.min(1, speed / 22)
+    const flutter = folds * (0.002 + airflow * 0.036)
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
       const edge = u * u
@@ -182,7 +182,7 @@ export class ReyDrape {
       const shoulderX = 0.30 * u
       const shoulderY = 0.37 - 0.026 * edge
       const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow
-      const pleat = folds * (Math.sin(u * 16 + 0.45) * 0.019 + Math.sin(u * 7 - 0.8) * 0.012)
+      const pleat = folds * Math.sin(u * 12 + 0.45) * 0.016
       for (let row = 0; row <= shoulder; row++) {
         const t = row / shoulder
         this.write(row * (width + 1) + col, this.torsoMatrix,
@@ -192,12 +192,20 @@ export class ReyDrape {
       }
       for (let row = 1; row <= drop; row++) {
         const t = row / drop
-        const length = (0.89 - 0.19 * edge) * t
-        const wave = flutter * t * t * Math.sin(this.phase - 5.2 * t + u * 4)
+        const slack = 1 - t
+        // The cloth widens through its body, then rounds inward and rises at both hem corners.
+        const length = (0.92 - edge * (0.085 + 0.15 * edge)) * t
+        const fullness = 4 * t * slack
+        const widthChange = (0.027 + airflow * 0.022) * fullness - 0.040 * t * t
+        const gather = pleat * slack * slack * slack
+        // A broad fold moves from yoke to hem. Its amplitude softens at the free edges.
+        const wave = flutter * t * (1 - 0.30 * t) * (1 - 0.45 * edge)
+          * Math.sin(this.phase - 6.2 * t + u * 2.4 + u * edge)
+        const belly = (0.049 + 0.047 * airflow) * (1 - 0.52 * edge) * fullness
         this.write((shoulder + row) * (width + 1) + col, this.torsoMatrix,
-          shoulderX + (drift * t + 0.065 * u) * t,
-          shoulderY - length * fall + pleat * 0.55 * (1 - t) + wave,
-          shoulderZ + length * trail + pleat * (1 + 0.52 * t) + wave * fall + 0.045 * Math.sin(t * Math.PI))
+          shoulderX + drift * t * t + u * widthChange,
+          shoulderY - length * fall + 0.55 * gather + (belly + wave) * trail - 0.060 * t * t * trail,
+          shoulderZ + length * trail + gather + (belly + wave) * fall)
       }
     }
   }
