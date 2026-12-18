@@ -32,6 +32,7 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { sierraForestActive } from './sierraForest'
+import { sierraTreeGeometry } from './sierraTreeGeometry'
 
 /** Patches per side of the world. */
 const PATCHES = 8
@@ -145,7 +146,11 @@ export function treeContact(species: number, scale: number, springs: boolean): '
 }
 
 /** A species' drawn shape at unit scale, for tests that measure it. */
-export function treeShape(species: number, canopy?: 'near' | 'far'): THREE.BufferGeometry {
+export function treeShape(species: number, canopy?: 'near' | 'far', sierra = false): THREE.BufferGeometry {
+  if (sierra && canopy) {
+    const form = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineFir || species === SPECIES.conifer ? 'fir' : 'hemlock'
+    return sierraTreeGeometry(stems[species], form, species, canopy === 'near')
+  }
   return canopy ? alpineConifer(species, canopy === 'near') : GEOMETRY[species]()
 }
 
@@ -332,107 +337,6 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   }
   return geometry
-}
-
-function sierraConifer(species: number, near: boolean): THREE.BufferGeometry {
-  const fir = species === SPECIES.alpineFir, windswept = species === SPECIES.alpineKrum
-  const stem = stems[species]
-  const height = windswept ? 9.3 : fir ? 19.4 : 16.8
-  const spread = windswept ? 3.10 : fir ? 4.52 : 4.12
-  const bark = C(fir ? 0x6e503b : 0x654e40), tipBark = C(0x715948)
-  const coolShade = C(0x2d4639), sunlight = C(fir ? 0x8aa569 : 0x82976c)
-  const tree = near ? rooted(species, bark) : new Builder()
-    .tube(V(-stem.lean * 0.11, -0.67, 0), V(0, 0.48, 0), stem.radius * 1.51, stem.radius, 6, bark, bark)
-    .tube(V(0, 0.48, 0), V(stem.lean, stem.height, 0), stem.radius, stem.tip, 6, bark, bark)
-  const crownStart = tree.pos.length
-  const bend = windswept ? 1.64 : fir ? 0.42 : 0.85
-  const axis = (t: number) => V(stem.lean + bend * t ** 1.7, stem.height + (height - stem.height) * t, 0.29 * t ** 2)
-  tree.tube(axis(0), axis(0.54), stem.tip, stem.tip * 0.46, near ? 8 : 5, bark, tipBark)
-  tree.tube(axis(0.54), axis(1), stem.tip * 0.46, 0, near ? 7 : 5, tipBark, tipBark)
-  const roll = (i: number, salt: number) => (hash2(i, salt, species * 1999) & 65535) / 65535
-  const shoots: { vertex: number; folded: boolean; mirror: boolean }[] = []
-
-  function shoot(start: THREE.Vector3, end: THREE.Vector3, width: number, pitch: number, tint: THREE.Color): void {
-    const d = end.clone().sub(start)
-    const lateral = V(-d.z, pitch * Math.hypot(d.x, d.z), d.x).normalize().multiplyScalar(width)
-    // Twisted sprays catch light on one side and show a sliver of underside
-    // on the other. The simplified tree needs this fold as much as the near one.
-    const twist = lateral.clone().applyAxisAngle(d.normalize(), Math.atan(pitch) * 0.75)
-    const a = start.clone().addScaledVector(lateral, 0.71), b = start.clone().addScaledVector(lateral, -0.71)
-    const c = end.clone().addScaledVector(twist, 0.34), e = end.clone().addScaledVector(twist, -0.34)
-    shoots.push({ vertex: tree.pos.length / 3, folded: near, mirror: pitch < 0 })
-    const shade = tint.clone().lerp(coolShade, 0.41)
-    if (near) {
-      const m = start.clone().lerp(end, 0.49).add(V(0, -width * 0.31, 0))
-      const l = m.clone().add(lateral), r = m.clone().sub(lateral)
-      tree.tri(a, l, r, shade, tint, true).tri(a, r, b, shade, tint, true)
-      tree.tri(l, c, e, tint, shade, true).tri(l, e, r, tint, shade, true)
-    } else {
-      tree.tri(a, c, e, shade, tint, true).tri(a, e, b, shade, tint, true)
-    }
-  }
-
-  const boughs = windswept ? (near ? 18 : 14) : near ? 31 : 24
-  for (let i = 0; i < boughs; i++) {
-    const t = 0.018 + 0.955 * (i + 0.78 * roll(i, 1)) / boughs
-    const angle = i * 2.39996323 + (roll(i, 2) - 0.5) * 0.80
-    const dx = Math.cos(angle), dz = Math.sin(angle)
-    const bias = windswept ? 0.82 + 0.35 * dx : 0.95 + 0.13 * dx
-    const reach = spread * (1 - t) ** 0.55 * bias * (0.72 + 0.51 * roll(i, 3))
-    const dip = reach * (0.13 + 0.35 * roll(i, 4) - t * 0.22)
-    const root = axis(t), elbow = root.clone().add(V(dx * reach * 0.38, -dip * 0.22, dz * reach * 0.38))
-    const end = root.clone().add(V(dx * reach, -dip * 0.67, dz * reach))
-    if (near) {
-      const width = reach * 0.024
-      tree.tube(root, elbow, width, width * 0.46, 3, bark, tipBark)
-      tree.tube(elbow, elbow.clone().lerp(end, 0.73), width * 0.46, 0, 3, tipBark, tipBark)
-    } else if (i % 4 === 0) {
-      tree.tube(root, root.clone().lerp(end, 0.79), reach * 0.018, 0, 3, bark, tipBark)
-    }
-    // A hanging inner skirt closes the gap between the stem and the sunlit tips.
-    const skirt = root.clone().lerp(end, 0.65)
-    skirt.y -= reach * (0.22 + 0.19 * roll(i, 97))
-    shoot(root, skirt, reach * 0.34, 0.4 + roll(i, 98), coolShade)
-    const clumps = near ? 8 : 4
-    for (let j = 0; j < clumps; j++) {
-      const along = 0.15 + (Math.floor(j / 2) + 0.38 * roll(i, 12 + j)) * 1.55 / clumps
-      const base = along < 0.38 ? root.clone().lerp(elbow, along / 0.38) : elbow.clone().lerp(end, (along - 0.38) / 0.62)
-      const sign = (i + j) % 2 ? -1 : 1
-      const heading = angle + sign * (j >= clumps - 2 ? 0.26 : 0.62 + 0.48 * roll(i, 22 + j))
-      const length = Math.min(near ? 1.82 : 2.24, reach * (0.52 + 0.21 * roll(i, 31 + j)))
-      const outer = j >= clumps - 2
-      const sink = outer ? 0.26 * t - 0.18 * roll(i, 48 + j)
-        : j % 4 < 2 ? 0.08 - 0.48 * roll(i, 48 + j) : -0.93 + 0.36 * roll(i, 48 + j)
-      const tip = base.clone().add(V(Math.cos(heading) * length, length * sink, Math.sin(heading) * length))
-      const tint = coolShade.clone().lerp(sunlight, 0.42 + 0.52 * roll(i, 55 + j))
-      shoot(base, tip, length * (0.43 + 0.22 * roll(i, 68 + j)), sign * (0.32 + 1.24 * roll(i, 77 + j)), tint)
-    }
-  }
-  for (let i = 0; i < 4; i++) {
-    const a = i * 2.39996323
-    const tip = axis(0.987 - i * 0.014).add(V(Math.cos(a) * 0.37, 0, Math.sin(a) * 0.37))
-    shoot(axis(0.91 - i * 0.023), tip, 0.22, Math.sin(a), sunlight)
-  }
-
-  const limit = ALPINE_CROWN_RADIUS / 1.15
-  for (let i = crownStart; i < tree.pos.length; i += 3) {
-    const distance = Math.hypot(tree.pos[i], tree.pos[i + 2])
-    if (distance > limit) {
-      tree.pos[i] *= limit / distance
-      tree.pos[i + 2] *= limit / distance
-    }
-  }
-  const mesh = tree.build()
-  const uv = new Float32Array(tree.pos.length / 3 * 2)
-  for (let i = 0; i < uv.length; i += 2) { uv[i] = NEEDLE_BARK_U; uv[i + 1] = 0.5 }
-  const a = needleSprayU(0), b = needleSprayU(0.49), c = needleSprayU(1)
-  for (const { vertex, folded, mirror } of shoots) {
-    const l = mirror ? 0.96 : 0.04, r = 1 - l
-    uv.set(folded ? [a, l, b, l, b, r, a, l, b, r, a, r, b, l, c, l, c, r, b, l, c, r, b, r]
-      : [a, l, c, l, c, r, a, l, c, r, a, r], vertex * 2)
-  }
-  mesh.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  return mesh
 }
 
 /** Thin willow stems carry small individual leaves through the shore layer. */
@@ -668,7 +572,7 @@ export class Trees implements System {
     const key = species + (canopy === 'near' ? SPECIES_COUNT : canopy === 'far' ? 2 * SPECIES_COUNT : 0) + (sierra ? 3 * SPECIES_COUNT : 0)
     let g = this.geometries.get(key)
     if (!g) {
-      g = sierra ? (canopy ? sierraConifer(species, canopy === 'near') : sierraWillow()) : treeShape(species, canopy)
+      g = sierra && !canopy ? sierraWillow() : treeShape(species, canopy, sierra)
       this.geometries.set(key, g)
     }
     return g

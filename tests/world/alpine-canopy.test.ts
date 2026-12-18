@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
-import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, sierraNeedleAtlas, SIERRA_NEEDLE_CUTOFF } from '../../src/world/terrain/alpineNeedleAtlas'
+import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, sierraBarkU, sierraNeedleAtlas, SIERRA_NEEDLE_CUTOFF, sierraShootU } from '../../src/world/terrain/alpineNeedleAtlas'
 import { ALPINE_CROWN_RADIUS, alpineCanopyLine, alpineFloorTerrain } from '../../src/world/terrain/alpineCanopy'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
 import { ALPINE_GROVE_GAP, alpineForestFloorSampler, compactAlpineGroves, forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
@@ -166,22 +166,52 @@ describe('Detailed canopy on other Alpine seeds', () => {
 })
 
 describe('Alpine canopy cutout', () => {
-  it('keeps Sierra bark solid and preserves needles and gaps when the canopy shrinks', () => {
+  it('keeps textured Sierra bark solid and preserves needles and gaps when the canopy shrinks', () => {
     const texture = sierraNeedleAtlas()
     try {
-      for (const { data, width } of texture.mipmaps) {
-        const bark = (Math.floor(0.5 * width) * width + Math.floor(NEEDLE_BARK_U * width)) * 4
-        expect(Array.from(data.slice(bark, bark + 4))).toEqual([255, 255, 255, 255])
+      const barkColors = new Set<number>()
+      for (const { data, width, height } of texture.mipmaps) {
+        for (const u of [0, 0.29, 0.66, 1]) for (const v of [0.04, 0.37, 0.71]) {
+          const bark = (Math.floor(v * height) * width + Math.floor(sierraBarkU(u) * width)) * 4
+          expect(data[bark + 3]).toBe(255)
+          if (width === texture.mipmaps[0].width) barkColors.add(data[bark])
+        }
         if (width < 8) continue
         let needles = false, holes = false
-        for (let y = 0; y < width; y++) for (let x = 0; x < Math.floor(needleSprayU(1) * width); x++) {
+        for (let y = 0; y < height; y++) for (let x = 0; x < Math.floor(sierraShootU(1) * width); x++) {
           if (data[4 * (y * width + x) + 3] >= 255 * SIERRA_NEEDLE_CUTOFF) needles = true
           else holes = true
         }
         expect(needles && holes).toBe(true)
       }
+      expect(barkColors.size).toBeGreaterThan(1)
     } finally {
       texture.dispose()
+    }
+  })
+
+  it('keeps the Sierra bole seam smooth and both crown tiers inside their clearance', () => {
+    for (const species of [SPECIES.alpineFir, SPECIES.alpineHemlock, SPECIES.alpineKrum]) {
+      for (const tier of ['near', 'far'] as const) {
+        const geometry = treeShape(species, tier, true)
+        try {
+          const p = geometry.getAttribute('position'), n = geometry.getAttribute('normal'), uv = geometry.getAttribute('uv')
+          expect(p.array.every(Number.isFinite) && n.array.every(Number.isFinite) && uv.array.every(Number.isFinite)).toBe(true)
+          let envelope = 0, first = -1, last = -1
+          for (let i = 0; i < p.count; i++) {
+            envelope = Math.max(envelope, Math.hypot(p.getX(i), p.getZ(i)))
+            if (p.getY(i) < 0 && Math.abs(uv.getX(i) - sierraBarkU(0)) < 1e-6) first = i
+            if (p.getY(i) < 0 && Math.abs(uv.getX(i) - sierraBarkU(1)) < 1e-6) last = i
+          }
+          expect(envelope * 1.15).toBeLessThanOrEqual(ALPINE_CROWN_RADIUS + 1e-5)
+          expect(first).toBeGreaterThanOrEqual(0)
+          expect(last).toBeGreaterThanOrEqual(0)
+          expect([p.getX(first), p.getY(first), p.getZ(first)]).toEqual([p.getX(last), p.getY(last), p.getZ(last)])
+          expect([n.getX(first), n.getY(first), n.getZ(first)]).toEqual([n.getX(last), n.getY(last), n.getZ(last)])
+        } finally {
+          geometry.dispose()
+        }
+      }
     }
   })
 

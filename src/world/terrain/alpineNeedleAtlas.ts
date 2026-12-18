@@ -1,5 +1,5 @@
-import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat } from 'three/webgpu'
-import { hash2, smoothstep } from './noise'
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, SRGBColorSpace } from 'three/webgpu'
+import { hash2, pperlin, smoothstep } from './noise'
 
 const SIZE = 128
 const SPRAY_WIDTH = 104
@@ -7,6 +7,10 @@ const SPRAY_WIDTH = 104
 export const NEEDLE_BARK_U = 0.96
 export const needleSprayU = (u: number) => (3 + u * (SPRAY_WIDTH - 6)) / SIZE
 export const SIERRA_NEEDLE_CUTOFF = 0.42
+const BARK_GUTTER = 8
+const BARK_WIDTH = SIZE - 2 * BARK_GUTTER
+export const sierraShootU = (u: number) => needleSprayU(u) * 0.5
+export const sierraBarkU = (u: number) => (SIZE + BARK_GUTTER + u * BARK_WIDTH + 0.5) / (SIZE * 2)
 
 /** Dense overlapping needle fans with porous edges. The card supplies the large folds,
  * so the atlas keeps its interior connected and only opens the lobe edges and small gaps. */
@@ -100,23 +104,23 @@ export function sierraNeedleAtlas() {
       }
     }
   }
-  stroke(fine, 3, 64, 99, 64, 2.2)
+  stroke(fine, 4, 64, 99, 64, 1.44)
   // Keep daylight between the fans. Even the coarser source should have
   // indentations between the tips when individual needles fall below a pixel.
-  for (const side of [-1, 1]) for (let i = 0; i < 9; i++) {
+  for (const side of [-1, 1]) for (let i = 0; i < 10; i++) {
     const bits = hash2(i, side, 13241)
-    const at = 4 + i * 10 + (bits & 7) * 0.58
-    const span = (14 + 44 * Math.sin(Math.PI * at / 104) ** 0.84) * (0.61 + 0.39 * ((bits >>> 3) & 15) / 15)
+    const at = 4 + i * 9.05 + (bits & 7) * 0.58
+    const span = (13 + 41 * Math.sin(Math.PI * at / 104) ** 0.74) * (0.58 + 0.42 * ((bits >>> 3) & 15) / 15)
     const tip = Math.min(100, at + span * (0.29 + ((bits >>> 9) & 7) * 0.037))
-    stroke(body, at, 64, tip, 64 + side * span, 5.6 + span * 0.028)
-    stroke(fine, at, 64, tip, 64 + side * span, 1.64)
+    stroke(body, at, 64, tip, 64 + side * span, 4.3 + span * 0.030)
+    stroke(fine, at, 64, tip, 64 + side * span, 1.28)
     for (let j = 1; j <= 9; j++) {
       const t = j / 9.5
       const x = at + (tip - at) * t, y = 64 + side * span * t
       const pick = hash2(j, bits, 9916)
       const extension = (4.1 + (pick & 15) * 0.44) * (1 - 0.48 * t)
-      stroke(fine, x, y, x + extension, y + side * extension * 0.62, 0.94)
-      stroke(fine, x, y, x - extension * 0.57, y + side * extension * 0.94, 0.82)
+      stroke(fine, x, y, x + extension, y + side * extension * 0.62, 0.90)
+      stroke(fine, x, y, x - extension * 0.57, y + side * extension * 0.94, 0.74)
     }
   }
   for (let i = 0; i < body.length; i++) body[i] = Math.max(body[i], fine[i])
@@ -132,19 +136,20 @@ export function sierraNeedleAtlas() {
     }
     return next
   }
-  // Pack light and coverage together, so the bark and the needles still cost
-  // one texture sample. Filter colour separately from the coverage correction.
+  // Both colour regions share one lookup. Build each tile's mips separately so wood
+  // stays opaque and bark colour never bleeds into a needle at the atlas boundary.
   let light: Uint8Array = fine.map((_, i) => {
     const x = i % SIZE, y = Math.floor(i / SIZE)
     const tip = Math.hypot((x - 9) / SPRAY_WIDTH, (y - 64) / 55)
     const band = Math.floor((x - Math.abs(y - 64) * 0.4) / 9)
-    const age = hash2(band, y < 64 ? -1 : 1, 211) & 63
-    return Math.min(255, 54 + Math.round(tip * 110) + age + (hash2(x, y, 915) & 47))
+    const age = hash2(band, y < 64 ? -1 : 1, 211) & 31
+    return Math.min(255, 65 + Math.round(tip * 97) + age + (hash2(x, y, 915) & 31))
   })
+  let [barkR, barkG, barkB] = sierraBarkTiles()
   const mips = []
   let fineLevel: Uint8Array = fine, bodyLevel: Uint8Array = body
   for (let width = SIZE; width >= 1; width /= 2) {
-    const blend = width <= 8 ? 1 : width === 16 ? 0.76 : width === 32 ? 0.39 : width === 64 ? 0.15 : 0
+    const blend = width <= 8 ? 1 : width === 16 ? 0.76 : width === 32 ? 0.32 : 0
     const values = fineLevel.map((a, i) => Math.round(a + (bodyLevel[i] - a) * blend))
     const histogram = new Uint32Array(256)
     for (const value of values) histogram[value]++
@@ -152,26 +157,56 @@ export function sierraNeedleAtlas() {
     let threshold = 255, count = 0
     while (threshold > 1 && (count += histogram[threshold]) < target) threshold--
     const scale = width === SIZE ? 1 : Math.max(0.80, Math.min(4, (cutoff + 3) / threshold))
-    const rgba = new Uint8Array(values.length * 4)
+    const rgba = new Uint8Array(values.length * 8)
     for (let i = 0; i < values.length; i++) {
-      const bark = i % width >= Math.floor(width * 0.875)
       const minAlpha = width <= 2 ? cutoff + 6 : 0
-      const alpha = bark ? 255 : Math.max(minAlpha, Math.min(255, Math.round(values[i] * scale)))
-      const value = bark ? 255 : light[i]
-      rgba.set([value, value, value, alpha], i * 4)
+      const alpha = Math.max(minAlpha, Math.min(255, Math.round(values[i] * scale)))
+      const l = light[i] / 255
+      const x = i % width, y = Math.floor(i / width)
+      const at = (y * width * 2 + x) * 4
+      rgba.set([53 + 91 * l, 69 + 104 * l, 58 + 87 * l, alpha], at)
+      rgba.set([barkR[i], barkG[i], barkB[i], 255], at + width * 4)
     }
-    mips.push({ data: rgba, width, height: width })
+    mips.push({ data: rgba, width: width * 2, height: width })
     if (width > 1) {
       fineLevel = downsample(fineLevel, width)
       bodyLevel = downsample(bodyLevel, width)
       light = downsample(light, width)
+      barkR = downsample(barkR, width)
+      barkG = downsample(barkG, width)
+      barkB = downsample(barkB, width)
     }
   }
-  const atlas = new DataTexture(mips[0].data, SIZE, SIZE, RGBAFormat)
-  atlas.name = 'Sierra short needle shoots'
+  const last = mips[mips.length - 1].data
+  mips.push({ data: new Uint8Array([(last[0] + last[4]) >> 1, (last[1] + last[5]) >> 1, (last[2] + last[6]) >> 1, 255]), width: 1, height: 1 })
+  const atlas = new DataTexture(mips[0].data, SIZE * 2, SIZE, RGBAFormat)
+  atlas.name = 'Sierra bark and needle shoots'
+  atlas.colorSpace = SRGBColorSpace
   atlas.minFilter = LinearMipmapLinearFilter
   atlas.magFilter = LinearFilter
   atlas.generateMipmaps = false
   atlas.needsUpdate = true
   return Object.assign(atlas, { mipmaps: mips })
+}
+
+function sierraBarkTiles(): [Uint8Array, Uint8Array, Uint8Array] {
+  const r = new Uint8Array(SIZE * SIZE), g = new Uint8Array(r.length), b = new Uint8Array(r.length)
+  const fract = (x: number) => x - Math.floor(x)
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+    const u = fract((x - BARK_GUTTER) / BARK_WIDTH), v = y / SIZE
+    const twist = pperlin(u * 8, v * 5, 361, 8, 5) * 0.52
+    const turn = fract(u * 21 + twist + pperlin(u * 24, v * 11, 617, 24, 11) * 0.22)
+    const rift = 1 - smoothstep(0.04, 0.18, Math.abs(turn - 0.53))
+    const chips = pperlin(u * 42, v * 31, 337, 42, 31)
+    const plates = pperlin(u * 12, v * 9, 156, 12, 9)
+    const cross = 1 - smoothstep(0.018, 0.13, Math.abs(fract(v * 23 + plates * 0.9) - 0.47))
+    const flake = smoothstep(0.38, 0.75, turn) * (1 - 0.53 * cross)
+    const colour = 0.93 + 0.29 * plates + 0.16 * chips + 0.23 * flake - 0.46 * rift - 0.12 * cross * (1 - rift)
+    const patina = smoothstep(0.21, 0.57, pperlin(u * 8, v * 13, 429, 8, 13))
+    const at = y * SIZE + x
+    r[at] = 131 * colour + (104 - 131 * colour) * patina * 0.70
+    g[at] = 94 * colour + (107 - 94 * colour) * patina * 0.70
+    b[at] = 70 * colour + (91 - 70 * colour) * patina * 0.70
+  }
+  return [r, g, b]
 }
