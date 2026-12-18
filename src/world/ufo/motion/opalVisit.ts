@@ -16,7 +16,8 @@ export { VISIT_APPROACH_S, VISIT_PAUSE_S, VISIT_DEPART_SLOWER } from './visitFli
 export const VISIT_SETTLE_S = 1.5
 /** Seconds for the invisible craft to warm its shaders. */
 export const VISIT_PREPARE_S = 2
-export const VISIT_HOVER_DISTANCE = 58
+/** Standoff leaves room for the full hull beneath the HUD in portrait chase view. */
+export const VISIT_HOVER_DISTANCE = 104
 const REACQUIRE_FADE_S = 1.2
 const REACQUIRE_APPROACH_S = 8
 const INTERCEPT_SLACK = 72
