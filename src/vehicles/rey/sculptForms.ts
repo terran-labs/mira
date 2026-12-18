@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { frontOf, frontPatch, inlay, loft, oval, piping, plate, type Point, type Section } from './sculptGeometry'
+import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, splitPlate, type Point, type Section } from './sculptGeometry'
 
 export type SculptLevel = 0 | 1 | 2
 export type Surface = 'ceramic' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
@@ -49,7 +49,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
     [.501, .112, .105, .005], [.504, .103, .095, .005],
   ]
-  add('shell', loft(collar, start))
+  add('ceramic', loft(collar, start))
   add('cyan', loft([[.497, .112, .105, .005], [.505, .114, .108, .005],
     [.511, .109, .103, .005], [.508, .101, .095, .005]], start))
 
@@ -60,31 +60,43 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   add('gold', hex([[.057, .057, .001], [.053, .053, .006], [.049, .049, .004]]))
   add('amber', hex([[.049, .049, .004], [.039, .039, .0035]]))
   add('core', hex([[.039, .039, .0035], [0, 0, .003]]))
-  if (level !== 0) return
-
-  const seat = (x: number, y: number) => chestFront(x, y) + .002
-  const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
-  add('shell', plate([[-.049, .254], [0, .246], [.049, .254], [.071, .221], [.060, .178],
-    [.037, .156], [0, .150], [-.037, .156], [-.060, .178], [-.071, .221]], seat, .006, .90))
+  const seat = (x: number, y: number) => chestFront(x, y) + .0015
+  const panel = (points: [number, number][], lift: number, bevel = .9) => {
+    const face = plate(points, seat, lift, bevel)
+    const edge = splitPlate(face)
+    add('ceramic', face)
+    add('gold', edge)
+    return { face, edge }
+  }
+  // The gorget leads down from the collar into the core surround.
+  panel([[-.104, .439], [-.057, .451], [.057, .451], [.104, .439], [.083, .404], [.047, .381],
+    [0, .400], [-.047, .381], [-.083, .404]], .008)
+  const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .0025
+  add('gold', inlay([[-.09, .487], [-.055, .484], [-.041, .475], [0, .473],
+    [.041, .475], [.055, .484], [.09, .487]], .0045, collarFront))
+  panel([[-.052, .249], [0, .260], [.052, .249], [.078, .218], [.064, .179],
+    [.032, .150], [0, .142], [-.032, .150], [-.064, .179], [-.078, .218]], .010, .88)
   for (const side of [-1, 1]) {
     const wing: [number, number][] = [[.055, .443], [.087, .452], [.123, .445], [.158, .429],
       [.180, .409], [.191, .392], [.175, .378], [.146, .377], [.101, .387], [.064, .401]]
     const mirrored = (points: [number, number][]) => side === 1 ? points
       : points.map(([x, y]): [number, number] => [-x, y]).reverse()
-    add('shell', plate(mirrored(wing), seat, .006))
-    const breast: [number, number][] = [[.065, .375], [.118, .378], [.157, .365], [.178, .340],
-      [.169, .300], [.143, .265], [.109, .256], [.080, .267], [.051, .285], [.062, .319]]
-    add('shell', plate(mirrored(breast), seat, .008, .9))
+    panel(mirrored(wing), .008)
+    const breast: [number, number][] = [[.054, .373], [.111, .377], [.155, .368], [.178, .344],
+      [.167, .302], [.149, .268], [.112, .246], [.078, .263], [.046, .288], [.055, .318]]
+    const { face, edge } = panel(mirrored(breast), .010, .90)
+    panel(mirrored([[.077, .224], [.113, .240], [.144, .247], [.143, .211], [.127, .174],
+      [.101, .146], [.074, .140], [.070, .159], [.084, .201]]), .008, .89)
     const line = (color: Surface, points: readonly (readonly [number, number])[], width: number,
       surface: (x: number, y: number) => number) =>
       add(color, inlay(points.map(([x, y]) => [side * x, y]), width, surface))
 
-    // Two branches lead out from the hex before terminating on each ceramic plane.
-    const inset = (x: number, y: number) => chestFront(x, y) - .0085
-    line('amber', [[.051, .354], [.068, .354], [.086, .347], [.110, .347]], .0065, inset)
+    // Seat the traces against the curved facet they cross, including the inner bevel at the hex.
+    const inset = (x: number, y: number) =>
+      (plateDepth(face, x, y) ?? plateDepth(edge, x, y) ?? chestFront(x, y)) - .0011
+    line('amber', [[.053, .354], [.062, .354], [.074, .352], [.086, .347], [.098, .347], [.110, .347]], .0065, inset)
     line('cyan', [[.116, .344], [.125, .340], [.129, .334]], .0042, inset)
-    line('amber', [[.052, .313], [.075, .313], [.096, .300], [.113, .297]], .006, inset)
-    line('gold', [[0, .473], [.035, .474], [.047, .483], [.073, .486], [.089, .489]], .0038, collarFront)
+    line('amber', [[.052, .313], [.062, .313], [.075, .313], [.087, .304], [.099, .300], [.113, .297]], .006, inset)
   }
 }
 

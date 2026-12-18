@@ -41,10 +41,10 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw'>, T.Mesh
     suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
     // Both articulated tiers share the shell finish. The far cape uses this slot for linen.
     shell: level === 2 ? craftMaterial('trim', 0xe6d6bc, { roughness: .82 })
-      : craftMaterial('trim', 0xe4ceaf, { roughness: .48, metalness: .12 }),
+      : craftMaterial('trim', 0xcebaa0, { roughness: .48, metalness: .12 }),
     metal: craftMaterial('trim', 0xb1a89a, { roughness: .39, metalness: .48 }),
     tread: craftMaterial('trim', 0x53493f, { roughness: .83 }),
-    gold: level === 0 ? craftMaterial('trim', 0xad9170, { roughness: .49, metalness: .36 })
+    gold: level !== 2 ? craftMaterial('trim', 0xb59a79, { roughness: .49, metalness: .30 })
       : craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
     amber: lamp(0xffac31, 1.85),
     core: lamp(0xe98412, 1.08),
@@ -295,7 +295,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     head.add(headMesh)
   }
 
-  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xf0e5d9)
+  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xdaccb9)
   const setColors = (bodyHex: string, accent: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
     palette.suit.color.copy(colour).multiplyScalar(.62)
