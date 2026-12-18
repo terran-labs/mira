@@ -1973,20 +1973,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
 
   /**
-   * The close octaves of grain (3.1, 8.7 and 23 to the metre; sub-pixel 23/m omitted on leanMobile),
+   * The close octaves of grain (primary, 8.7 and 23 to the metre; 23/m omitted on lean mobile),
    * packed as `vec2(closeSum, grainMix)` once inside `camDist < 60` so normal, colour, and roughness
    * share one evaluation without carrying separate octaves or recomputing the fade.
    */
-  const makeCloseGrain = (withMicro23: boolean): GroundNode => Fn(() => {
+  const makeCloseGrain = (withMicro23: boolean, sierra = false): GroundNode => Fn(() => {
     const out = vec2(0).toVar()
-    If(camDist.lessThan(60).and(uDetail.greaterThan(0)), () => {
-      const r31 = resolved(3.1).toVar()
-      If(r31.greaterThan(0.001), () => {
-        const g0 = mx_noise_float(p.mul(3.1)).mul(r31).toVar()
+    const near = camDist.lessThan(60)
+    const detail = uDetail.greaterThan(0)
+    If(sierra ? near : near.and(detail), () => {
+      const primaryFrequency = sierra ? (withMicro23 ? 2.55 : 1.45) : 3.1
+      const primary = resolved(primaryFrequency).toVar()
+      If(primary.greaterThan(0.001), () => {
+        const g0 = mx_noise_float(p.mul(primaryFrequency)).mul(primary).toVar()
         const sum = g0.mul(0.05).toVar()
         const mixSum = g0.mul(0.5).toVar()
         const r87 = resolved(8.7).toVar()
-        If(r87.greaterThan(0.001), () => {
+        const secondary = r87.greaterThan(0.001)
+        If(sierra ? secondary.and(detail) : secondary, () => {
           const g1 = mx_noise_float(p.mul(8.7)).mul(r87).toVar()
           sum.addAssign(g1.mul(0.02))
           mixSum.addAssign(g1.mul(0.3))
@@ -2611,7 +2615,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
             worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
-          out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
+          if (granitic && shadeCover) {
+            // Keep rooted shade without letting its coverage tint overwhelm
+            // the base duff as the cover atlas fades across the foreground.
+            const ground = vec3(colour).toVar()
+            out.assign(mix(out, mix(ground, shadeCover(p, ground), 0.78), natural))
+          } else {
+            out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
+          }
         })
       } else if (ascentStone) {
         const stone = vec4(ascentStone).toVar()
@@ -3222,7 +3233,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
         roadWeather: roadWeather ?? undefined,
       })
-      curCloseGrain = makeCloseGrain(!leanMobile)
+      // The wider Sierra primary octave remains available to colour on
+      // tiers that omit close normal detail. Fine octaves keep the tier gate.
+      curCloseGrain = makeCloseGrain(!leanMobile, biomeGranitic)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
       const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
       const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
