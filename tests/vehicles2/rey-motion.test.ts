@@ -7,7 +7,7 @@ import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { REY_BOARD_CAMBER, REY_BOARD_Y } from '../../src/vehicles/rey/boardContact'
 import { ReyMotion, type ReyMotionInput } from '../../src/vehicles/rey/motion'
 import { REY_REST_HEIGHT, reyHoverHeight, reyRunSpeed, reyStrafeSpeed, reyWalkSpeed } from '../../src/vehicles/rey/params'
-import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -244,8 +244,8 @@ describe('Rey’s board support', () => {
       board.setDetail(2)
       expect(board.deckMesh.visible).toBe(false)
       expect(board.waveMesh.visible).toBe(false)
-      expect(trackedAcrossWater().has(board.deckMesh)).toBe(true)
-      expect(trackedAcrossWater().has(board.waveMesh)).toBe(true)
+      expect(waterSortOf(board.deckMesh)).toBe('split')
+      expect(waterSortOf(board.waveMesh)).toBe('split')
       rey.drawCoveredParts(() => {
         expect(board.detail).toBe(0)
         expect(board.object.visible).toBe(true)

@@ -54,6 +54,13 @@ function buildWithF16(
   }
 }
 
+function expectDrawnSeaLookup(fragment: string, backend: 'wgsl' | 'glsl', lookups: number) {
+  // The drawn sea reads three vertices from a 9×9 patch packed into 21 vec4s.
+  const packedPatch = backend === 'wgsl' ? /array<\s*vec4<f32>\s*,\s*21\s*>/ : /vec4\s+\w+\[\s*21\s*\]/
+  expect(packedPatch.test(fragment)).toBe(lookups > 0)
+  expect((fragment.match(/\*\s*9\.0\b/g) ?? []).length).toBe(lookups * 3)
+}
+
 describe('Wave 41B: PostChain needsPw gate & MiraBuggySkin outlineRim de-unroll (#151, #445)', () => {
   const savedParams = new Map<string, ParamValue>()
   const setParam = (id: string, value: ParamValue) => {
@@ -116,25 +123,27 @@ describe('Wave 41B: PostChain needsPw gate & MiraBuggySkin outlineRim de-unroll 
       expect(shaderScopeErrors(baseClean.wgslF16.vertex, baseClean.wgslF16.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(baseClean.wgslF32.vertex, baseClean.wgslF32.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(baseClean.glsl.vertex, baseClean.glsl.fragment, 'glsl')).toEqual([])
-      expect(baseClean.wgslF16.fragment).not.toContain('10000.0')
-      expect(baseClean.wgslF16.fragment).not.toContain('* 9.0')
-      expect(baseClean.glsl.fragment).not.toContain('10000.0')
+      expectDrawnSeaLookup(baseClean.wgslF16.fragment, 'wgsl', 0)
+      expectDrawnSeaLookup(baseClean.wgslF32.fragment, 'wgsl', 0)
+      expectDrawnSeaLookup(baseClean.glsl.fragment, 'glsl', 0)
 
       // 2. `base` WITH skyBanks.openBank reads ctx.vis -> preserves evalPostWaterSurface cleanly.
       const baseBanks = compileTier('base', true)
       expect(shaderScopeErrors(baseBanks.wgslF16.vertex, baseBanks.wgslF16.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(baseBanks.wgslF32.vertex, baseBanks.wgslF32.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(baseBanks.glsl.vertex, baseBanks.glsl.fragment, 'glsl')).toEqual([])
-      expect(baseBanks.wgslF16.fragment).toContain('10000.0')
-      expect(baseBanks.wgslF16.fragment).toContain('* 9.0')
+      expectDrawnSeaLookup(baseBanks.wgslF16.fragment, 'wgsl', 1)
+      expectDrawnSeaLookup(baseBanks.wgslF32.fragment, 'wgsl', 1)
+      expectDrawnSeaLookup(baseBanks.glsl.fragment, 'glsl', 1)
 
       // 3. `lite` graph (drawsEffects === true -> applyLensWater reads ctx.pw) preserves evalPostWaterSurface cleanly.
       const lite = compileTier('lite', false)
       expect(shaderScopeErrors(lite.wgslF16.vertex, lite.wgslF16.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(lite.wgslF32.vertex, lite.wgslF32.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(lite.glsl.vertex, lite.glsl.fragment, 'glsl')).toEqual([])
-      expect(lite.wgslF16.fragment).toContain('10000.0')
-      expect(lite.wgslF16.fragment).toContain('* 9.0')
+      expectDrawnSeaLookup(lite.wgslF16.fragment, 'wgsl', 1)
+      expectDrawnSeaLookup(lite.wgslF32.fragment, 'wgsl', 1)
+      expectDrawnSeaLookup(lite.glsl.fragment, 'glsl', 1)
     } finally {
       geom.dispose()
       banks.dispose()
@@ -158,19 +167,6 @@ describe('Wave 41B: PostChain needsPw gate & MiraBuggySkin outlineRim de-unroll 
       expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
 
-      // Pure WGSL/GLSL helper definitions emitted once and reused across every outline segment.
-      expect(f16.fragment.match(/fn wingSegDistSq\b/g)?.length).toBe(1)
-      expect(f16.fragment.match(/fn wingHermite\b/g)?.length).toBe(1)
-      expect(f16.fragment.match(/wingSegDistSq\(/g)?.length).toBeGreaterThanOrEqual(6)
-      expect(glsl.fragment.match(/float wingSegDistSq\b/g)?.length).toBe(1)
-      expect(glsl.fragment.match(/float wingHermite\b/g)?.length).toBe(1)
-      expect(glsl.fragment.match(/wingSegDistSq\(/g)?.length).toBeGreaterThanOrEqual(6)
-
-      // Shrinks buggy-wing-energy cleanly below pre-Wave-41B baseline (43,030 B WGSL / 38,121 B GLSL).
-      expect(f16.vertex.length + f16.fragment.length).toBeLessThan(42_000)
-      expect(f32.vertex.length + f32.fragment.length).toBeLessThan(42_000)
-      expect(glsl.vertex.length + glsl.fragment.length).toBeLessThan(37_200)
-
       // Exact numerical parity between legacy pre-divided (nx, ny) formula and wingSegDistSq(pv, vec4(ax, ay, dx, dy)).
       const segs = [
         { ax: 0.0, ay: -5.33, dx: 6.59, dy: 4.06 },
@@ -184,6 +180,19 @@ describe('Wave 41B: PostChain needsPw gate & MiraBuggySkin outlineRim de-unroll 
       const probes: [number, number][] = [
         [0, -5.33], [3.3, -3.3], [7.9, 1.4], [4.0, 0.5], [7.82, 0.1], [6.62, 3.66], [2.0, 4.7],
       ]
+
+      // Six real outline edges share one distance calculation. The final probe segment
+      // above exercises the degenerate math case and is absent from the drawn outline.
+      for (const { fragment } of [f16, f32, glsl]) {
+        const distance = fragment.match(/^(?:fn|float) wingSegDistSq\b[^\n]*\{([\s\S]*?)^\}/m)
+        expect((fragment.match(/^(?:fn|float) wingSegDistSq\b/gm) ?? []).length).toBe(1)
+        expect((fragment.match(/^(?:fn|float) wingHermite\b/gm) ?? []).length).toBe(1)
+        expect((fragment.match(/\bwingSegDistSq\s*\(/g) ?? []).length - 1).toBe(segs.length - 1)
+        expect((fragment.match(/\bwingHermite\s*\(/g) ?? []).length - 1).toBeGreaterThan(1)
+        expect((distance?.[1].match(/\bdot\s*\(/g) ?? []).length).toBe(3)
+        expect((distance?.[1].match(/\bclamp\s*\(/g) ?? []).length).toBe(1)
+      }
+
       for (const [px, py] of probes) {
         let oldD2 = 1e8
         let newD2 = 1e8

@@ -241,6 +241,29 @@ When the governor sheds every post effect on a level that draws the cloud volume
 
 On desktop the reduced pass smooths clouds over open sky (`post.cloudUpsample`, #709). The cubic filter adds four bilinear cloud reads and twelve outer depth checks where the inner footprint contains cloud over sky. It uses the existing composite and targets. The march also fades fine detail as a cloud pixel grows with distance (`post.cloudDetailFootprint`). The phone presets leave both controls at zero. Frame cost has not been measured.
 
+Depth-aware cloud compositing (#737, `post.cloudBeforeTaau`) defaults on in cloud
+and volumetric mist graphs with an RGBA16F scene. Opaque geometry and the sorted list through water,
+including rivers and waterfalls, draw first. The post chain composites the
+background's clouds, sky banks and volumetric mist before the later transparent
+draws. Glass and force fields in that later list integrate clouds and mist only
+as far as each fragment. Their blend still determines how much light and coverage
+the surface contributes.
+
+Temporal graphs borrow the next history write target. Single-sample graphs copy the
+composited rectangle back into the scene color, keeping its depth and velocity.
+Non-temporal graphs use one scratch color target. With native MSAA, the scratch
+holds the premultiplied atmosphere layer and the renderer blends it onto the live
+scene samples, preserving edge coverage. Debug views and other scene formats use
+the original composite. The late Ride hull and contour use depth from the hull
+target and draw on the camera side of the water surface.
+
+The extra traversal, copy or multisample blend, and per-fragment atmosphere have
+unmeasured GPU cost. At 2905 × 1873 the single-sample copy reads and writes an
+estimated 83.02 MiB combined per frame before compression. Compare the earlier
+near-clear Jet shot with the in-cloud Jet shot at matching camera and weather
+settings. Check that the canopy still reads near the camera, cloud veils a
+distant canopy, and the effect holds for Ride, Zorb and water spray.
+
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
 Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).

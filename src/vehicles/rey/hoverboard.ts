@@ -12,16 +12,15 @@
  *   - Twin-tip snowboard-shaped glowing energy membrane with gently upturned nose & tail kicks.
  *   - Single unbroken travelling maglev wave ribbon flowing continuously along the entire
  *     underside of the board, flaring warmly when automatic maglev landing cushion activates.
- *   - Explicitly registered with `registerAcrossWater` (`WATER_RENDER_ORDER`) for clean
- *     underwater refraction and surface draw ordering.
+ *   - The membrane and the wave split per fragment at the local water surface.
  */
 import { REY_BOARD_LENGTH, REY_BOARD_WIDTH, boardDeckHeight, boardWidthAt } from './boardContact'
 import * as T from 'three/webgpu'
 import {
   abs, float, mix, pow, sin, smoothstep, uniform, uv, vec3,
 } from 'three/tsl'
-import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 
 /** Build a smooth twin-tip snowboard deck BufferGeometry with gently kicked nose & tail. */
 function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, segW = 8): T.BufferGeometry {
@@ -100,6 +99,7 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
 
   const deckMaterial = new T.MeshBasicNodeMaterial()
   deckMaterial.name = 'rey-hoverboard-deck'
+  deckMaterial.userData.cloudedTransparency = true
   deckMaterial.colorNode = deckColor
   deckMaterial.opacityNode = deckBody.mul(deploy).clamp(0, 0.94)
   deckMaterial.transparent = true
@@ -109,6 +109,7 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   deckMaterial.side = T.DoubleSide
   deckMaterial.forceSinglePass = true
   fadeGlowWithWater(deckMaterial, 'additive')
+  weighWaterHalf(deckMaterial)
 
   // Continuous unbroken travelling maglev glow wave underneath the entire board length.
   const waveSpeed = float(7.5).add(speed.mul(0.45)).add(cushion.mul(9.0))
@@ -123,6 +124,7 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
 
   const waveMaterial = new T.MeshBasicNodeMaterial()
   waveMaterial.name = 'rey-hoverboard-wave'
+  waveMaterial.userData.cloudedTransparency = true
   waveMaterial.colorNode = waveColor
   waveMaterial.opacityNode = maglevStrength.mul(deploy).clamp(0, 0.96)
   waveMaterial.transparent = true
@@ -132,6 +134,7 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   waveMaterial.side = T.DoubleSide
   waveMaterial.forceSinglePass = true
   fadeGlowWithWater(waveMaterial, 'additive')
+  weighWaterHalf(waveMaterial)
 
   return { deckMaterial, waveMaterial, time, deploy, speed, cushion, carve, tint }
 }
@@ -146,6 +149,8 @@ export class EnergyHoverboard {
   readonly waveMesh: T.Mesh
   readonly bundle: HoverboardShaderBundle
   private readonly deckLevels: readonly T.BufferGeometry[]
+  private readonly detachDeckHalf: () => void
+  private readonly detachWaveHalf: () => void
   private level: 0 | 1 | 2 = 0
   private deployAmount = 0
   private elapsed = 0
@@ -170,8 +175,9 @@ export class EnergyHoverboard {
 
     this.object.add(this.deckMesh, this.waveMesh)
     this.object.visible = false
-    registerAcrossWater(this.deckMesh, 'auto')
-    registerAcrossWater(this.waveMesh, 'auto')
+    const deckReach = Math.max(...this.deckLevels.map(boardReach))
+    this.detachDeckHalf = attachFollowingWaterHalf(this.deckMesh, deckReach)
+    this.detachWaveHalf = attachFollowingWaterHalf(this.waveMesh, boardReach(waveGeometry))
   }
 
   get detail(): 0 | 1 | 2 {
@@ -184,7 +190,12 @@ export class EnergyHoverboard {
     // The character far tier supplies a combined rider and board silhouette.
     this.deckMesh.visible = level !== 2
     this.waveMesh.visible = level === 0
-    if (level !== 2) this.deckMesh.geometry = this.deckLevels[level]
+    if (level !== 2) {
+      const geometry = this.deckLevels[level]
+      this.deckMesh.geometry = geometry
+      const farDeck = this.deckMesh.children.find(child => child.userData.waterFarHalf === true)
+      if (farDeck instanceof T.Mesh) farDeck.geometry = geometry
+    }
   }
 
   setTint(color: T.ColorRepresentation): void {
@@ -215,11 +226,17 @@ export class EnergyHoverboard {
   }
 
   dispose(): void {
-    unregisterAcrossWater(this.deckMesh)
-    unregisterAcrossWater(this.waveMesh)
+    this.detachDeckHalf()
+    this.detachWaveHalf()
     for (const geometry of this.deckLevels) geometry.dispose()
     this.waveMesh.geometry.dispose()
     this.bundle.deckMaterial.dispose()
     this.bundle.waveMaterial.dispose()
   }
+}
+
+function boardReach(geometry: T.BufferGeometry): number {
+  geometry.computeBoundingSphere()
+  const { center, radius } = geometry.boundingSphere!
+  return center.length() + radius
 }

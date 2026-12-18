@@ -1885,8 +1885,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, extinction, opticalGrazing),
     absorb: distance => absorbExtra(distance),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
-    // With the object behind known, the shore fade runs on the measured metres of water to it (#731).
-    coverageAt: distance => max(hermite(distance, 0, invShoreFade), foamOpacity).mul(riverFade).mul(inAirSurface),
+    // Keep the bed's shore coverage over a hull just under the surface.
+    // Receiver distance still drives the light transmitted through it.
+    coverageAt: distance => max(max(shoreClear, hermite(distance, 0, invShoreFade)), foamOpacity).mul(riverFade).mul(inAirSurface),
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom

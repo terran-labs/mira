@@ -130,8 +130,7 @@ interface SurfaceOptics {
   coverage: N
   /**
    * The water's own share given the measured metres of water to the object seen behind it (#731):
-   * the shore fade on that path, never on the depth below, so a grazing view near a beach is not
-   * a window onto the seabed tens of metres away.
+   * the shore fade on that path can increase the surface coverage for a grazing view.
    */
   coverageAt?: (distance: N) => N
 }

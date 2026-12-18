@@ -1209,6 +1209,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
+  material.depthWrite = first.depthWrite
+  if (material.transparent) material.userData.cloudedTransparency = true
   material.forceSinglePass = first.forceSinglePass
   material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   // Faceted panels are a property of the surface, not a look: carried into every tier.
@@ -1772,6 +1774,7 @@ function glowTint(color: N, white: number): N {
 function buildGlow(source: Standard, accent: T.Color | null): T.Material {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending })
   material.name = `${source.name || 'glow'} glow`
+  material.userData.cloudedTransparency = true
   material.fog = false
   material.forceSinglePass = true
   const level = uniform(1).onObjectUpdate(({ object }) => Number(object?.userData.glow ?? 1))
@@ -1921,6 +1924,7 @@ fn canopyStrengthF16(
 function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null): T.Material {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   material.name = `${source.name || 'canopy'} force field`
+  material.userData.cloudedTransparency = true
   material.fog = false
   // Additive light does not depend on draw order, so both faces go in one pass.
   material.forceSinglePass = true
@@ -2021,8 +2025,10 @@ function buildGlass(source: Standard): T.Material {
   const material = new T.MeshPhysicalNodeMaterial()
   material.name = `${source.name || 'canopy'} glass`
   material.transparent = true
+  material.depthWrite = false
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  material.userData.cloudedTransparency = true
   material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   const fresnel = float(.9).sub(facing.mul(.5))
@@ -2034,7 +2040,7 @@ function buildGlass(source: Standard): T.Material {
   material.metalnessNode = float(.6)
   material.clearcoatNode = float(1)
   material.clearcoatRoughnessNode = float(.03)
-  return material
+  return applyInlineRideFade(material, 'alpha')
 }
 
 /**
@@ -2313,7 +2319,21 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
         const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
         const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
-        let variant = tier === 0 && !poolPlain ? e.source : shared.get(e.source)
+        const plainSplit = tier === 0 && e.source.transparent && splitParts.has(e.mesh)
+        let variant = tier === 0 && !poolPlain && !plainSplit ? e.source : shared.get(e.source)
+        if (!variant && plainSplit) {
+          const source = e.source
+          const node = (source as Standard & { isNodeMaterial?: boolean }).isNodeMaterial
+            ? source.clone()
+            : (source instanceof T.MeshPhysicalMaterial ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()).copy(source)
+          // Vehicle paint setters hold the authored colors. Keep those references on the new material.
+          node.color = source.color
+          node.emissive = source.emissive
+          node.userData = { ...source.userData, cloudedTransparency: true }
+          variant = weighWaterHalf(node)
+          shared.set(source, variant)
+          built.add(variant)
+        }
         if (!variant) {
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
           const useMerged = Boolean(packed) || singlePalette
@@ -2493,6 +2513,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           } else {
             const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
             tint.name = 'plain force field'
+            tint.userData.cloudedTransparency = true
             tint.colorNode = accentOf(e.source, accent)
             tint.forceSinglePass = true
             // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.

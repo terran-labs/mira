@@ -13,6 +13,8 @@ import {
   flatFromDrawnCpu, inlandAirStopCpu, waterLevelMapData, waterLevelTexel,
 } from '../../src/world/weather/waterLevelMap'
 import { seaShieldDistance } from '../../src/world/water/seaShield'
+import { buildWaterLevelMap } from '../../src/world/weather/waterLevelMap'
+import { localWaterAt, localWaterFieldAt } from '../../src/world/water/localSurface'
 
 const norm = (x: number, y: number, z: number) => { const l = Math.hypot(x, y, z); return { x: x / l, y: y / l, z: z / l } }
 
@@ -70,7 +72,7 @@ describe('where the air ends over inland water (#631)', () => {
 describe('building the inland level map without a long frame (#631)', () => {
   it('yields on elapsed work, and limiting it to the inland box changes no cell', async () => {
     const THREE = await import('three/webgpu')
-    const { buildWaterLevelMapSteps, WATER_LEVEL_CHECK_CELLS } = await import('../../src/world/weather/waterLevelMap')
+    const { buildWaterLevelMapSteps, WATER_LEVEL_CHECK_CELLS, FIELD_REACH } = await import('../../src/world/weather/waterLevelMap')
     const size = 512, res = 64
     // A lake at 20 m round (50, -60), sea elsewhere below 0, land rising to the east.
     const ground = (x: number, z: number) => (Math.hypot(x - 50, z + 60) < 40 ? 12 : x * 0.05 - 5)
@@ -79,7 +81,8 @@ describe('building the inland level map without a long frame (#631)', () => {
     const whole = buildWaterLevelMapSteps(size, 0, level, ground, null, res, undefined, undefined, 0)
     let wholeYields = 0
     while (!whole.next().done) wholeYields++
-    expect(wholeYields).toBe(res * res / WATER_LEVEL_CHECK_CELLS - 1)
+    // The cells, then the water field's spread (#563): a yield per 32-row band per pass.
+    expect(wholeYields).toBe(res * res / WATER_LEVEL_CHECK_CELLS - 1 + FIELD_REACH * Math.floor(res / 32))
     // Compare cell by cell through the map's texture data.
     const { waterLevelMapData } = await import('../../src/world/weather/waterLevelMap')
     const all = Array.from(waterLevelMapData())
@@ -89,32 +92,91 @@ describe('building the inland level map without a long frame (#631)', () => {
     expect(all.some((v) => THREE.DataUtils.fromHalfFloat(v) === 20)).toBe(true)
   })
 
-  it('checks elapsed time every 64 cells and defers map builds while froxel fog is inactive (#151)', () => {
+  it('builds for a water sea or inland water at every graphics level', () => {
     expect(WATER_LEVEL_CHECK_CELLS).toBe(64)
     const prevSlices = postFroxelSlices.value
     const prevFog = postFroxelFog.value
     try {
       clearWaterLevelMap()
       expect(waterLevelMapData()).toHaveLength(1)
-
-      // Minimal..High (froxelSlices === 0) skip the 262K-cell map completely.
-      params.set(postFroxelSlices.def.id, 0)
-      params.set(postFroxelFog.def.id, 1)
-      expect(waterLevelMapWanted(false)).toBe(false)
-      expect(waterLevelMapWanted(true)).toBe(false)
-
-      // Disabling post.froxelFog also skips the map even with slices > 0.
-      params.set(postFroxelSlices.def.id, 64)
-      params.set(postFroxelFog.def.id, 0)
-      expect(waterLevelMapWanted(false)).toBe(false)
-
-      // Cinematic/Ultra (froxelSlices > 0 && froxelFog > 0) wants the map on wet worlds only.
-      params.set(postFroxelFog.def.id, 1)
-      expect(waterLevelMapWanted(false)).toBe(true)
-      expect(waterLevelMapWanted(true)).toBe(false)
+      for (const [slices, fog] of [[0, 1], [64, 0], [64, 1]]) {
+        params.set(postFroxelSlices.def.id, slices)
+        params.set(postFroxelFog.def.id, fog)
+        expect(waterLevelMapWanted(false, false, true)).toBe(true)
+        expect(waterLevelMapWanted(true, true, true)).toBe(true)
+        expect(waterLevelMapWanted(true, false, true)).toBe(false)
+        expect(waterLevelMapWanted(false, false, false)).toBe(false)
+      }
     } finally {
       params.set(postFroxelSlices.def.id, prevSlices)
       params.set(postFroxelFog.def.id, prevFog)
     }
+  })
+})
+
+// #563: the water field every see-through thing split across water reads, at any altitude and either
+// side of the tile's seam. Bugs these catch: a lake's split taken from the sea's level; a bank beside a
+// lake read as under it; a high lake's level rounded by half floats; a river's level stepping cell to
+// cell; the seam losing the water across it; a waterless world reporting water.
+describe('the water field (#563)', () => {
+  const size = 512, res = 128, cell = size / res
+  const build = (level: (x: number, z: number) => number, ground: (x: number, z: number) => number, sea = 0) =>
+    buildWaterLevelMap(size, sea, level, ground, res)
+
+  it('gives each place its own water: a lake 48.8 m up, the sea at 0, and dry bank beside the lake', () => {
+    const inLake = (x: number, z: number) => Math.hypot(x - 60, z) < 40
+    build((x, z) => (inLake(x, z) ? 48.8 : 0), (x, z) => (inLake(x, z) ? 43 : Math.hypot(x - 60, z) < 60 ? 52 : x < -100 ? -20 : 10))
+    const lake = localWaterAt(60, 0)
+    expect(lake.body?.kind).toBe('inland')
+    expect(lake.level).toBeCloseTo(48.8, 3)
+    // The bank stands above the lake beside it: dry, however near the water.
+    expect(localWaterAt(60 + 40 + 2 * cell, 0).body).toBeNull()
+    expect(localWaterAt(-200, 0).body?.kind).toBe('sea')
+    expect(localWaterAt(-200, 0).level).toBeCloseTo(0, 5)
+    // Inland ground above the sea with no lake: dry.
+    expect(localWaterAt(-60, 120).body).toBeNull()
+  })
+
+  it('keeps a lake 900 m up exact, with no sea below it anywhere (inland only, at altitude)', () => {
+    build((x, z) => (Math.hypot(x, z) < 50 ? 912.37 : -1e4), (x, z) => (Math.hypot(x, z) < 50 ? 905 : 930), -1e4)
+    const w = localWaterAt(0, 0)
+    expect(w.body?.kind).toBe('inland')
+    expect(Math.abs(w.level - 912.37)).toBeLessThan(1e-3)
+    expect(localWaterAt(150, 150).body).toBeNull()
+  })
+
+  it('leaves an adjacent low dry cell dry beside a disconnected raised pool', () => {
+    const pool = (x: number, z: number) => Math.abs(x) < 18 && Math.abs(z) < 18
+    build((x, z) => pool(x, z) ? 48.8 : -Infinity, () => 43.7, -Infinity)
+    expect(localWaterFieldAt(14, 2).wet).toBe(true)
+    // The neighbouring sample is below the pool's level, outside its footprint.
+    expect(localWaterFieldAt(22, 2).wet).toBe(false)
+  })
+
+  it('slopes a river level smoothly between cells: no step at any cell edge', () => {
+    // A river 40 m wide falling 1 m every 4 m cell.
+    build((x, z) => (Math.abs(z) < 20 ? 100 - x / 4 : -1e4), (x, z) => (Math.abs(z) < 20 ? 90 - x / 4 : 200), -1e4)
+    let worst = 0
+    for (let x = -100; x < 100; x += 0.25) {
+      const expected = 100 - x / 4
+      worst = Math.max(worst, Math.abs(localWaterFieldAt(x, 0).level - expected))
+    }
+    expect(worst).toBeLessThan(0.02)
+  })
+
+  it('reads the water across the tile seam from both sides', () => {
+    const inLake = (x: number) => Math.abs(Math.abs(x) - size / 2) < 30
+    build((x) => (inLake(x) ? 33 : -1e4), (x) => (inLake(x) ? 30 : 60), -1e4)
+    for (const x of [size / 2 - 2, -size / 2 + 2, size / 2 + 2, -size / 2 - 2]) {
+      expect(localWaterAt(x, 0).body?.kind, `x ${x}`).toBe('inland')
+      expect(localWaterAt(x, 0).level).toBeCloseTo(33, 4)
+    }
+  })
+
+  it('reports no water on a waterless world, and none with no field', () => {
+    build(() => -1e4, () => 50, -1e4)
+    expect(localWaterAt(0, 0).body).toBeNull()
+    clearWaterLevelMap()
+    expect(localWaterAt(0, 0).body).toBeNull()
   })
 })
