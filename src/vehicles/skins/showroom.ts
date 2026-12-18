@@ -46,6 +46,7 @@ import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../.
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
+import { DynamicMeshBatch } from './dynamicBatch'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -360,6 +361,20 @@ let lastPaintValue: Paint | undefined = undefined
 function setPaintOf(object: T.Object3D, paint: Paint): void {
   paintOf.set(object, paint)
   if (lastPaintObject === object) lastPaintValue = paint
+}
+function showroomProxy(mesh: T.Mesh, material: T.Material, castShadow: boolean): T.Mesh {
+  // A dynamic batch's vertices already live in its geometry. Clone calls the
+  // subclass constructor, which needs a source template and a slot count.
+  const proxy = mesh instanceof DynamicMeshBatch
+    ? new T.Mesh(mesh.geometry, mesh.material).copy(mesh, false)
+    : mesh.clone(false)
+  const paint = paintOf.get(mesh)
+  if (paint) setPaintOf(proxy, paint)
+  proxy.material = material
+  proxy.visible = true
+  proxy.frustumCulled = false
+  proxy.castShadow = castShadow
+  return proxy
 }
 function paintFor(object: T.Object3D): Paint | undefined {
   if (object === lastPaintObject) return lastPaintValue
@@ -2450,9 +2465,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
           if (seen.has(pair)) continue
           seen.add(pair)
-          const proxy = e.mesh.clone(false)
-          const paint = paintOf.get(e.mesh); if (paint) setPaintOf(proxy, paint)
-          proxy.material = material; proxy.visible = true; proxy.frustumCulled = false; proxy.castShadow = e.castShadow
+          const proxy = showroomProxy(e.mesh, material, e.castShadow)
           // Only frames that really draw count: the world is not rendered behind the lobby.
           proxy.onBeforeRender = () => { job.drawn = true }
           group.add(proxy); showroomWarm.proxies++
@@ -2582,10 +2595,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
           if (seen.has(pair)) continue
           seen.add(pair)
-          const proxy = e.mesh.clone(false)
-          const paint = paintOf.get(e.mesh); if (paint) setPaintOf(proxy, paint)
-          proxy.material = material; proxy.visible = true; proxy.frustumCulled = false; proxy.castShadow = e.castShadow
-          made.push(proxy)
+          made.push(showroomProxy(e.mesh, material, e.castShadow))
         }
       }
     } finally {
