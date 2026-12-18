@@ -15,7 +15,8 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'sun.timeOfDay': 9.2,
   'sun.ambient': 0.48,
   'sky.exposure': 0.26,
-  // Keep the astronomical sky and the occasional aurora over the divide.
+  // Keep Alpine's own moon and occasional aurora over the divide.
+  'sky.neighbourWorlds': 0,
   'weather.auroraFrequency': 0.06,
   'sky.meteors': 0.2,
   'weather.cloudCoverage': 0.15,
