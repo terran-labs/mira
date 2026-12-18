@@ -372,9 +372,28 @@ function sierraWillow(): THREE.BufferGeometry {
 function glacialWillowGeometry(): THREE.BufferGeometry {
   const mesh = new Builder()
   const bark = C(0x56523d), twig = C(0x7c7750)
-  const interior = C(0x3d593b), leaf = C(0x718a4b), fresh = C(0xaab676)
+  const interior = C(0x354f36), leaf = C(0x768d50), fresh = C(0xbac58b)
   const top = SIERRA_CROWN_HEIGHT.willow + FOOT_SINK[SPECIES.bush]
   const radius = SIERRA_WILLOW_RADIUS / 1.15 // Instance girth includes up to 15% variation.
+  const blade = (from: THREE.Vector3, a: number, lift: number, size: number, bits: number, sun: number, leader = false) => {
+    const r = (bits & 255) / 255, phase = ((bits >>> 8) & 255) / 255
+    const length = Math.min(size, radius - Math.hypot(from.x, from.z))
+    const axis = V(Math.cos(a), lift, Math.sin(a)).normalize()
+    const across = V(-Math.sin(a), 0, Math.cos(a)).applyAxisAngle(axis, (r - 0.5) * 1.66)
+    const tip = from.clone().addScaledVector(axis, length)
+    tip.y = leader ? top : Math.min(top, tip.y)
+    const middle = from.clone().lerp(tip, 0.46), width = length * (0.27 + 0.07 * phase)
+    const l = middle.clone().addScaledVector(across, width)
+    const rEdge = middle.clone().addScaledVector(across, -width * 0.83)
+    const ridge = middle.clone().add(V(0, width * 0.40, 0))
+    l.y = Math.min(top, l.y)
+    rEdge.y = Math.min(top, rEdge.y)
+    ridge.y = Math.min(top, ridge.y)
+    const tone = interior.clone().lerp(leaf, 0.25 + 0.52 * r)
+    const lit = tone.clone().lerp(fresh, sun + 0.16 * phase)
+    mesh.tri(from, ridge, l, tone, lit, true).tri(l, ridge, tip, tone, lit, true)
+    mesh.tri(from, rEdge, ridge, tone, tone, true).tri(ridge, rEdge, tip, lit, tone, true)
+  }
   const limbs = [[1.26, 0.58], [0.93, 0.88], [1.09, 0.81], [0.82, 0.97], [1.15, 0.76]] as const
   for (let i = 0; i < limbs.length; i++) {
     const [height, reach] = limbs[i]
@@ -390,28 +409,25 @@ function glacialWillowGeometry(): THREE.BufferGeometry {
       const azimuth = angle + side * (upper ? 0.57 : 0.98)
       const arm = upper ? 0.40 : 0.51
       const shoot = fork.clone().add(V(Math.cos(azimuth) * arm, upper ? 0.15 : -0.02, Math.sin(azimuth) * arm))
-      mesh.tube(fork, shoot, 0.011, 0.002, 3, bark, twig)
-      for (let j = 0; j < 8; j++) {
-        const bits = hash2(i * 8 + j, side, 762)
-        const r = (bits & 255) / 255, phase = ((bits >>> 8) & 255) / 255
-        const from = fork.clone().lerp(shoot, 0.07 + 0.116 * j)
-        const a = azimuth + (j % 2 ? 1 : -1) * (1.17 - 0.079 * j + 0.39 * phase)
-        const length = Math.min(0.29 + 0.16 * r - 0.065 * j / 7, radius - Math.hypot(from.x, from.z))
-        const axis = V(Math.cos(a), (upper ? 0.15 : -0.17) + 0.72 * (phase - 0.5), Math.sin(a)).normalize()
-        const across = V(-Math.sin(a), 0, Math.cos(a)).applyAxisAngle(axis, (r - 0.5) * 2.25)
-        const tip = from.clone().addScaledVector(axis, length)
-        if (upper && i === 0 && j === 7) tip.y = top
-        const middle = from.clone().lerp(tip, 0.43), width = length * (0.23 + 0.074 * phase)
-        const l = middle.clone().addScaledVector(across, width)
-        const rEdge = middle.clone().addScaledVector(across, -width * 0.85)
-        const ridge = middle.clone().add(V(0, width * 0.43, 0))
-        // Silver-green young tips catch the light above cooler overlapping foliage.
-        const tone = interior.clone().lerp(leaf, 0.22 + 0.59 * r)
-        const lit = tone.clone().lerp(fresh, (upper ? 0.22 : 0.08) + 0.14 * phase)
-        mesh.tri(from, ridge, l, tone, lit, true).tri(l, ridge, tip, tone, lit, true)
-        mesh.tri(from, rEdge, ridge, tone, tone, true).tri(ridge, rEdge, tip, lit, tone, true)
+      mesh.tube(fork, shoot, 0.014, 0.002, 3, bark, twig)
+      for (const hand of [-1, 1]) {
+        const join = fork.clone().lerp(shoot, hand < 0 ? 0.51 : 0.75)
+        const heading = azimuth + hand * (upper ? 0.59 : 0.71)
+        const reach = hand < 0 ? 0.21 : 0.27
+        const end = join.clone().add(V(Math.cos(heading) * reach, hand < 0 ? -0.09 : 0.11, Math.sin(heading) * reach))
+        mesh.tube(join, end, 0.009, 0, 3, twig, twig)
+        // Leaves on each fork overlap lengthwise, then fan out at the tips.
+        for (let j = 0; j < 3; j++) {
+          const bits = hash2(i * 6 + j, side * (hand < 0 ? 17 : 31), 762)
+          const phase = (bits & 255) / 255
+          const from = join.clone().lerp(end, 0.19 + j * 0.26)
+          const a = heading + (j === 1 ? -hand : hand) * (0.49 - 0.105 * j + 0.18 * phase)
+          const lift = (upper ? 0.17 : -0.18) + (hand < 0 ? -0.18 : 0.18) + (phase - 0.5) * 0.43
+          blade(from, a, lift, 0.32 + 0.15 * phase - 0.035 * j, bits, upper ? 0.29 : 0.09, upper && i === 0 && hand === 1 && j === 2)
+        }
       }
     }
+    blade(stemTip, angle - 0.19, -0.11, 0.26, hash2(i, 41, 762), 0.23)
   }
   return mesh.build()
 }
