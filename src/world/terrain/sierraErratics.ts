@@ -30,6 +30,10 @@ const GOLDEN_ANGLE = 2.39996323
 const D = Math.SQRT1_2
 const COMPASS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 const unit = (hash: number, shift: number) => ((hash >>> shift) & 1023) / 1023
+const INLET_SHELVES = [
+  { yaw: -0.94, lead: [[-22, -25], [-21, -29], [-22, -33], [-24, -36]], backup: [-22, -20, -30, -31] },
+  { yaw: 1.04, lead: [[20.5, -19], [21.5, -23], [22.5, -27], [24, -29]], backup: [23, -18, 33, -30] },
+] as const
 
 /** Includes all fallback swim lanes, stroke travel and the area used by the wake. */
 export function sierraErraticClearsArrival(x: number, z: number, radius: number): boolean {
@@ -51,7 +55,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   const normal = { x: 0, y: 1, z: 0 }
   let solids = 0
 
-  function tryRock(x: number, z: number, sx: number, sy: number, sz: number, bits: number, shore: boolean): MarsRock | undefined {
+  function tryRock(x: number, z: number, sx: number, sy: number, sz: number, bits: number, shore: boolean, wetLeadYaw?: number): MarsRock | undefined {
     if (out.length === SIERRA_ERRATIC_CAP) return
     const radius = SIERRA_ERRATIC_REACH * Math.max(sx, sz)
     if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return
@@ -77,7 +81,10 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     const ground = sampler.heightAndNormalAt(x, z, normal)
     if (!Number.isFinite(ground) || ground < (shore ? 0.18 : 1.2) || normal.y < (shore ? 0.76 : 0.72)) return
     if (shore && ground > 4.7) return
-    let footMinY = ground, footMaxY = ground, wetBank = false
+    const yaw = wetLeadYaw ?? unit(bits, 0) * TAU
+    const cosine = wetLeadYaw === undefined ? 0 : Math.cos(yaw)
+    const sine = wetLeadYaw === undefined ? 0 : Math.sin(yaw)
+    let footMinY = ground, footMaxY = ground, wetBank = false, wettedFootprint = false
     for (const [dx, dz] of COMPASS) {
       const foot = sampler.heightAt(x + dx * radius * 0.68, z + dz * radius * 0.68)
       const outer = sampler.heightAt(x + dx * (radius + 5), z + dz * (radius + 5))
@@ -85,15 +92,23 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
       footMinY = Math.min(footMinY, foot)
       footMaxY = Math.max(footMaxY, foot)
       if (outer < -0.16) wetBank = true
+      if (wetLeadYaw !== undefined && !wettedFootprint) {
+        const localX = dx * sx * 0.84, localZ = dz * sz * 0.84
+        const bank = sampler.heightAt(x + localX * cosine + localZ * sine, z - localX * sine + localZ * cosine)
+        wettedFootprint = bank < -0.06
+      }
     }
     if (shore && !wetBank) return
     const y = Math.min(ground - sy * 0.15, footMinY + sy * 0.40 - 0.055)
+    // The crown stays on dry support, but the rotated stone footprint must
+    // reach actual water here, with room for the lower face below the datum.
+    if (wetLeadYaw !== undefined && (!wettedFootprint || y - sy * 0.55 >= 0)) return
     // Reject sites whose uphill half would bury the boulder or whose dry slope overhangs water.
     const exposed = y + sy * 0.72 - footMaxY
     if (exposed < sy * 0.24 || (!shore && footMinY < 0.30)) return
     const needsContact = radius >= 1.55 && exposed > 0.40
     if (needsContact && solids >= SIERRA_SOLID_ERRATIC_CAP) return
-    const rock: MarsRock = { x, y, z, sx, sy, sz, yaw: unit(bits, 0) * TAU, pitch: 0, roll: 0,
+    const rock: MarsRock = { x, y, z, sx, sy, sz, yaw, pitch: 0, roll: 0,
       radius, variant: (bits & 2) === 0 ? 0 : 1, solid: needsContact, footMinY }
     occupied.register({ x, z, radius, clearance: 0, category: 'erratic' })
     out.push(rock)
@@ -130,10 +145,36 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     return true
   }
 
-  // Try each shoulder before any farther groups spend the cap. If its first
-  // lip is occupied or wet, try farther up the same bank before giving up.
-  for (const [x, z, fallbackX, fallbackZ, key] of [[-22, -20, -30, -31, 0], [23, -18, 33, -30, 1]]) {
-    if (!cluster(x, z, key, true, true)) cluster(fallbackX, fallbackZ, key + 3, true, true)
+  // Search authored pockets on the water-facing side of the bank woods.
+  // A one-metre search step fits the lip better than another broad spiral.
+  for (const [side, shelf] of INLET_SHELVES.entries()) {
+    const bits = hash2(side, 61, seed)
+    let lead: MarsRock | undefined
+    for (const [x, z] of shelf.lead) {
+      for (const [dx, dz] of [[0, 0], ...COMPASS]) {
+        const yaw = shelf.yaw + (unit(bits, 7) - 0.5) * 0.24
+        lead = tryRock(x + dx, z + dz, 3.0, 2.55, 1.84, bits, true, yaw)
+          ?? tryRock(x + dx, z + dz, 2.58, 2.10, 1.66, bits, true, yaw)
+        if (lead) break
+      }
+      if (lead) break
+    }
+    if (lead) {
+      // Seat the fragments along the bank beside the lead, rather than
+      // spending the foreground slots on another widely spaced full boulder.
+      let companions = 0
+      for (let i = 0; i < COMPASS.length && companions < 2; i++) {
+        const [dx, dz] = COMPASS[(i + (side ? 2 : 6)) % COMPASS.length]
+        const fragment = hash2(side, i, seed + 42)
+        const sx = lerp(1.10, 1.57, unit(fragment, 7))
+        const gap = lead.radius + sx * SIERRA_ERRATIC_REACH + 0.70
+        if (tryRock(lead.x + dx * gap, lead.z + dz * gap, sx, sx * 0.68, sx * 0.79, fragment, true)) companions++
+      }
+    } else {
+      // Keep the proven smaller approach when no hero passes all checks.
+      const [x, z, fallbackX, fallbackZ] = shelf.backup
+      if (!cluster(x, z, side, true, true)) cluster(fallbackX, fallbackZ, side + 3, true, true)
+    }
   }
   // Seat stone along the lakeward edge of the islet, clear of its two tree sites.
   cluster(-41, -293, 2, true)

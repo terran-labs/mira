@@ -76,6 +76,28 @@ describe('Sierra glacial erratics', () => {
     }
   })
 
+  it('seats a contact-sized lead on both dry lips when their footprints enter water', () => {
+    const data = inlet(1)
+    const { resolution, cell, size, heights } = data
+    for (let row = 0; row < resolution; row++) {
+      const z = row * cell - size / 2
+      if (z < -48 || z > -12) continue
+      for (let col = 0; col < resolution; col++) {
+        const x = Math.abs(col * cell - size / 2)
+        heights[row * resolution + col] = Math.max(-0.38, Math.min(1.45, (x - 20) * 0.305 - 0.38))
+      }
+    }
+    const sampler = new HeightSampler(data)
+    const near = plantSierraErratics(data, sampler).filter(rock =>
+      rock.solid && rock.sx >= 2.58 && Math.abs(rock.x) < 30 && rock.z >= -40 && rock.z <= -14)
+    for (const side of [-1, 1]) {
+      const lead = near.find(rock => Math.sign(rock.x) === side)!
+      expect(lead).toBeDefined()
+      expect(sampler.heightAt(lead.x, lead.z)).toBeGreaterThanOrEqual(0.18)
+      expect(lead.y - lead.sy * 0.55).toBeLessThan(0)
+    }
+  })
+
   it('builds the instanced wet granite shader on both rendering backends', () => {
     const geometry = buildSierraErraticGeometry(0, 1)
     const material = createSierraErraticMaterial()
