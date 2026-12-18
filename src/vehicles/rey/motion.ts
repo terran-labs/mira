@@ -149,8 +149,9 @@ export class ReyMotion {
       const travel = Math.hypot(step.x, step.z)
       const advance = step.y > 0 && travel > 0.001 ? Math.min(2, TOE_OFF_LOOKAHEAD / travel) : 0
       this.uphillAdvance.copy(step).multiplyScalar(advance).applyQuaternion(this.inverseRoot)
-      this.lowerToContact(rig, rig.leftLeg, this.gait.left)
-      this.lowerToContact(rig, rig.rightLeg, this.gait.right)
+      const shortStep = 2 * travel < TOE_OFF_LOOKAHEAD
+      this.lowerToContact(rig, rig.leftLeg, this.gait.left, shortStep && this.gait.right.blendingFromIdle)
+      this.lowerToContact(rig, rig.rightLeg, this.gait.right, shortStep && this.gait.left.blendingFromIdle)
     }
 
     this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot)
@@ -218,7 +219,7 @@ export class ReyMotion {
     arm.elbow.rotation.set(0.16, 0, 0)
   }
 
-  private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot): void {
+  private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, openingSupport: boolean): void {
     if (!foot.planted && foot.takeoffPhase === undefined) return
     this.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
     this.forward.copy(foot.facing).applyQuaternion(this.inverseRoot)
@@ -241,7 +242,10 @@ export class ReyMotion {
     }
     if (this.uphillAdvance.lengthSq() === 0) return
     const nextX = dx - this.uphillAdvance.x, nextZ = dz - this.uphillAdvance.z
-    const nextY = Math.min(0, this.target.y - hip.y - releaseY - this.uphillAdvance.y)
+    // At a gentle start, keep the idle support while the other sole is still easing away.
+    // The current reach reserve still applies, and the forecast still checks the pelvis floor.
+    const nextPelvisY = openingSupport ? MIN_PELVIS_Y : releaseY
+    const nextY = Math.min(0, this.target.y - hip.y - nextPelvisY - this.uphillAdvance.y)
     if (nextX * nextX + nextY * nextY + nextZ * nextZ > lengthSq) foot.release()
   }
 
