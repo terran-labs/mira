@@ -1,11 +1,15 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { vehicleShading } from '../../src/core/quality'
+import { createLiquidState } from '../../src/vehicles/lava'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
 import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { wetDarkening } from '../../src/vehicles/skins/wetSurface'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 function rig() {
   const root = new T.Group()
@@ -34,6 +38,43 @@ function rig() {
 }
 
 describe('Rey sculpt', () => {
+  it('uses a shared vertex color lookup only for the near head and middle showroom meshes', () => {
+    const sceneRoot = new T.Group()
+    sceneRoot.userData.vehicleHeat = createLiquidState()
+    const fixtures = ([0, 1, 2] as const).map(level => {
+      const { root, joints } = rig()
+      const sculpt = buildSculpt(joints, level)
+      sceneRoot.add(root)
+      root.add(sculpt.object)
+      return {
+        sculpt,
+        body: sculpt.object.getObjectByName('rey-sculpt-body') as T.Mesh,
+        head: joints.head.getObjectByName('rey-sculpt-head') as T.Mesh | undefined,
+      }
+    })
+    const prior = vehicleShading.value
+    let removeShowroom: (() => void) | undefined
+    try {
+      params.set(vehicleShading.def.id, 2)
+      removeShowroom = applySharedPlainShowroom(sceneRoot)
+      const [near, middle, far] = fixtures
+      const head = near.head!
+      expect(head.material).toBe(middle.body.material)
+      expect(near.body.material).toBe(far.body.material)
+      expect(head.material).not.toBe(near.body.material)
+      for (const [language, Builder] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
+        const { vertex, fragment } = buildStages(head, Builder)
+        expect(vertex).toMatch(/vShowPackedBaseColors*=/)
+        expect(fragment).toContain('vShowPackedBaseColor')
+        expect(shaderScopeErrors(vertex, fragment, language)).toEqual([])
+      }
+    } finally {
+      removeShowroom?.()
+      params.set(vehicleShading.def.id, prior)
+      for (const { sculpt } of fixtures) sculpt.dispose()
+    }
+  })
+
   it('preserves a dark custom jaw across detail levels and only blends wet-compatible neighbors', () => {
     const accent = '#172639'
     const nearRig = rig()

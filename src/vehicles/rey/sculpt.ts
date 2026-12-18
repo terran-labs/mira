@@ -180,6 +180,9 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const headSurfaces = faceSlots.map(([surface]) => surface)
   const material = mergedMaterial(bodySlots.map(([, source]) => source))
   const headMaterial = attachedHead ? mergedMaterial(faceSlots.map(([, source]) => source)) : undefined
+  // Mark the authored materials so the opt-in follows the source through showroom pooling.
+  if (headMaterial) headMaterial.userData.interpolatePackedColor = true
+  if (level === 1) material.userData.interpolatePackedColor = true
   const bakedBoard = level === 2 && boardAnchor
   const mirrors = new Map<T.Object3D, T.Bone>()
   const bones: T.Bone[] = []
