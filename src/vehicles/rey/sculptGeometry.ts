@@ -45,12 +45,12 @@ export function piping(points: readonly Point[], radius: number, sides = 4, step
 
 /** Beveled front-facing panel wrapped over the underlying anatomy. Outline is clockwise from the front. */
 export function plate(outline: readonly [number, number][], surface: (x: number, y: number) => number,
-  lift: number): T.BufferGeometry {
+  lift: number, bevel = .83): T.BufferGeometry {
   const count = outline.length
   const midX = outline.reduce((sum, [x]) => sum + x, 0) / count
   const midY = outline.reduce((sum, [, y]) => sum + y, 0) / count
   const positions: number[] = [], indices: number[] = []
-  for (const [scale, depth] of [[1, 0], [.83, lift]]) {
+  for (const [scale, depth] of [[1, 0], [bevel, lift]]) {
     for (const [px, py] of outline) {
       const x = T.MathUtils.lerp(midX, px, scale), y = T.MathUtils.lerp(midY, py, scale)
       positions.push(x, y, surface(x, y) - depth)
