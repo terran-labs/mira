@@ -4,6 +4,7 @@ import { mergedSurfaces } from '../skins/mergeStatic'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { applyCurve } from '../../world/curve'
+import { inheritWaterHalf } from '../../world/water/sideOfSurface'
 import { isMovingBatchHandle } from '../jetgen/MovingBatch'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 import { pickEnergyTint } from './energyTint'
@@ -249,6 +250,7 @@ export class RideVehicleLook {
     let fade = this.fades.get(original)
     if (fade) return fade
     fade = original.clone()
+    inheritWaterHalf(original, fade)
     fade.transparent = true
     fade.depthWrite = false
     fade.forceSinglePass = true
