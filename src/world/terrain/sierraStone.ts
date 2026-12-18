@@ -1,5 +1,58 @@
-import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, property, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
+
+// Disposable Lab build. Inject an empty object before module load, then set
+// its request to one or two [u,v] centres in the main scene (top left origin).
+interface GraniteProbe {
+  request?: [number, number][]
+  result?: unknown
+}
+export const graniteProbe = import.meta.env?.DEV
+  ? (globalThis as { __miraGraniteProbe?: GraniteProbe }).__miraGraniteProbe : undefined
+export const graniteMaterials = new WeakSet<object>()
+
+// These are WGSL fragment locals, initially zero. Share them across the
+// colour, stone and fog stacks, never between fragments or render targets.
+const fields = graniteProbe ? {
+  gate: property('vec2', 'sierraGate'),
+  support: property('vec3', 'sierraSupport'),
+  land: property('vec4', 'sierraLand'),
+  air: property('vec2', 'sierraAir'),
+  depth: property('float', 'sierraDepth'),
+} : null
+
+export function graniteFields(builder: GroundNode) {
+  return fields && graniteMaterials.has(builder.material) && builder.renderer.getMRT()?.has('granite')
+    ? fields : null
+}
+
+// Exact half-float integers. Magnitude minus one is the low eleven bits,
+// the sign is bit eleven. Each successive nibble holds one value, low first.
+// Bin 0 means exactly zero. Bin k spans ((k-1)/15, k/15] of the indicated range.
+export const graniteOutput = Fn((_: unknown[], builder: GroundNode) => {
+  const f = graniteFields(builder)
+  if (!f) return vec4(0)
+  const bins = (x: GroundNode, count = 15) => float(x).clamp(0, 1).mul(count).ceil()
+  const pack = (x: GroundNode, y: GroundNode, z: GroundNode) => {
+    const n = float(x).add(float(y).mul(16)).add(float(z).mul(256)).toVar()
+    return select(n.lessThan(2048), n.add(1), float(2047).sub(n))
+  }
+  const h = f.land.w
+  // Positive stone.z uses 1..8 over 1.35 m. Negative uses 9..15 over 0.88 m.
+  const height = select(h.lessThan(0), bins(h.negate().div(0.88), 7).add(8), bins(h.div(1.35), 8))
+  // Reject invalid inputs before clamping can turn them into plausible bins.
+  const unit = (v: GroundNode) => float(v).greaterThanEqual(0).and(float(v).lessThanEqual(1.00001))
+  const valid = f.gate.y.equal(1).and(f.air.y.equal(1)).and(f.depth.greaterThan(0)).and(f.depth.lessThanEqual(65504))
+    .and(unit(f.gate.x)).and(unit(f.air.x)).and(unit(f.land.x)).and(unit(f.land.y))
+    .and(unit(f.support.x)).and(unit(f.support.y)).and(unit(f.support.z))
+    .and(unit(f.land.z.div(0.36))).and(h.greaterThanEqual(-0.88001)).and(h.lessThanEqual(1.35001))
+  return select(valid, vec4(
+    pack(bins(f.gate.x), bins(f.land.x), bins(f.land.y)),
+    pack(bins(f.support.x), bins(f.support.y), bins(f.support.z)),
+    pack(bins(f.land.z.div(0.36)), height, bins(f.air.x)),
+    select(f.gate.x.greaterThan(0.001), f.depth, f.depth.negate()),
+  ), vec4(0))
+})
 
 function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
   const aa = float(pixel).mul(0.5).min(0.095)
@@ -9,7 +62,7 @@ function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
 
 // The two ends of a reach share hash values with their neighbours. Strong
 // ends carry the fracture onto the next block; quiet ends leave unbroken rock.
-function jointGroup(joint: GroundNode, salt: number) {
+function jointGroup(joint: GroundNode, salt: number, probe: typeof fields, share: GroundNode) {
   const phase = float(joint.x).add(0.5).toVar()
   const strip = phase.floor().div(8).fract().mul(8).toVar()
   const block = hash(strip.add(salt).toUint()).toVar()
@@ -31,9 +84,10 @@ function jointGroup(joint: GroundNode, salt: number) {
   const below = t.sub(block.mul(0.21).add(0.28)).add(edge.mul(block.sub(0.5).mul(0.96))).toVar()
   const ledgePixel = float(joint.w).add(pixel.mul(0.48)).toVar()
   const faceFilter = float(1).sub(smoothstep(0.13, 0.39, max(pixel, ledgePixel))).toVar()
-  const slab = smoothstep(-0.015, 0.065, edge)
+  const raw = smoothstep(-0.015, 0.065, edge)
     .mul(float(1).sub(smoothstep(0.10, block.mul(0.042).add(0.139), edge)))
-    .mul(reach).mul(faceFilter).toVar()
+    .mul(reach)
+  const slab = raw.mul(faceFilter).toVar()
   // A recessed face under the scarp and a brighter upper face share an edge.
   // Keep a broad colour cue when the narrow opening is smaller than a pixel.
   const fall = smoothstep(-0.14, -0.062, below)
@@ -44,6 +98,10 @@ function jointGroup(joint: GroundNode, salt: number) {
   const tone = slab.mul(plane.mul(0.21).sub(fall.mul(0.12)))
   // Metres of shading relief. This only bends the lighting normal.
   const relief = slab.mul(plane.mul(1.35).sub(fall.mul(0.72))).sub(core.mul(0.16))
+  if (probe) {
+    const support = raw.mul(plane.add(fall)).toVar()
+    probe.support.addAssign(vec3(support, support.mul(faceFilter), core).mul(float(share)))
+  }
   return vec3(shadow, tone, relief)
 }
 
@@ -65,13 +123,14 @@ export function sierraJointInputs(p: GroundNode, inverseTile: GroundNode, dx: Gr
 
 function weatheredStone(inside: GroundNode, joint: SierraJointInputs, slow: GroundNode,
   flecks: GroundNode, grain: GroundNode, footprint: GroundNode,
-  exposure: GroundNode, snowpack: GroundNode, rich: boolean): GroundNode {
+  exposure: GroundNode, snowpack: GroundNode, rich: boolean, probe: typeof fields): GroundNode {
   const joints = vec3(0).toVar()
   If(joint.sideShare.greaterThan(0), () => {
-    joints.addAssign(jointGroup(joint.side, 13).mul(joint.sideShare))
+    joints.addAssign(jointGroup(joint.side, 13, probe, joint.sideShare).mul(joint.sideShare))
   })
   If(joint.sideShare.lessThan(1), () => {
-    joints.addAssign(jointGroup(joint.rear, 29).mul(float(1).sub(joint.sideShare)))
+    const rear = float(1).sub(joint.sideShare)
+    joints.addAssign(jointGroup(joint.rear, 29, probe, rear).mul(rear))
   })
   const speckles = float(grain).mul(float(inside)).mul(float(1).sub(smoothstep(0.22, 0.69, footprint)))
   const tone = float(0.74).add(slow.mul(0.075)).add(flecks.mul(0.027)).add(speckles.mul(rich ? 0.07 : 0.045))
@@ -92,7 +151,7 @@ export function sierraStone(
   broad: GroundNode, mid: GroundNode, grain: GroundNode, footprint: GroundNode, rich: boolean,
   granitic = false, joint?: SierraJointInputs,
 ): GroundNode {
-  return Fn(() => {
+  return Fn((_: unknown[], builder: GroundNode) => {
     const out = vec4(0.5, 0, 0, 0).toVar()
     // Evaluate scene derivatives before the exposure branch on both backends.
     const projected = granitic && joint ? {
@@ -109,9 +168,14 @@ export function sierraStone(
       : smoothstep(0.029, 0.29, float(slope).add(slow.mul(0.07).add(flecks.mul(0.055))
         .mul(smoothstep(0.018, 0.12, float(slope)))))
     const exposure = exposedSlope.mul(float(backdrop)).toVar()
+    const probe = projected ? graniteFields(builder) : null
+    if (probe) {
+      probe.gate.assign(vec2(exposure, 1))
+      probe.support.assign(vec3(0))
+    }
     If(exposure.greaterThan(0.001), () => {
       if (projected) {
-        out.assign(weatheredStone(inside, projected, slow, flecks, grain, sceneFootprint, exposure, snowpack, rich))
+        out.assign(weatheredStone(inside, projected, slow, flecks, grain, sceneFootprint, exposure, snowpack, rich, probe))
         return
       }
       const y = float(p.y)
@@ -168,6 +232,7 @@ export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode, snowLine: GroundNode | null,
   granitic = false, shelfSnow?: GroundNode, sunward?: GroundNode, closeGrain?: GroundNode,
+  probe: typeof fields = null,
 ): GroundNode {
   const y = float(p.y)
   const up = vec3(normal)
@@ -222,6 +287,10 @@ export function sierraLandColour(
     : mix(color(0x534c40), color(0xa59b87), chips)
       .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
   const ground = mix(hillside, gravel, bank).toVar()
+  if (probe) {
+    const dry = mix(rock, float(0.48), talus.mul(0.58)).mul(float(1).sub(bank))
+    probe.land.assign(vec4(dry, snowLine === null ? float(0) : shelfSnow, stone.y, stone.z))
+  }
   if (snowLine === null) return ground.mul(float(1).sub(hollow.mul(0.22)))
   if (granitic && shelfSnow) {
     const snow = mix(color(0xbfc4c7), color(0xf6f3e9), mottled)

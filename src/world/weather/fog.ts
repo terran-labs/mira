@@ -33,6 +33,7 @@ import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '.
 import { HORIZON_BALANCED_A, horizonBlendWeight, horizonTerrainUniform, horizonWaterUniform, veilGrazing, veilGrazingNode } from './horizonBlend'
 import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from '../curve'
 import { seaShieldLevel } from '../water/seaShield'
+import { graniteFields } from '../terrain/sierraStone'
 
 type N = any // TSL node
 
@@ -695,8 +696,15 @@ export function weatherFog(layers: FogLayers): N {
   const node = layers.airAt
     ? Fn(([], builder: N) => {
         const source = vec4(output).toVar()
-        return scaleSourceFog(source, builder.material, () =>
-          fogSource(source, airAtFragment(layers, builder.material), builder.material))
+        return scaleSourceFog(source, builder.material, () => {
+          const air = airAtFragment(layers, builder.material)
+          const probe = graniteFields(builder)
+          if (probe && !builder.material.transparent && !builder.material.userData.fogScaleNode) {
+            // Combined air, veil and bank throughput before post processing.
+            probe.air.assign(vec2(dot(air.transmit, vec3(0.2126, 0.7152, 0.0722)), 1))
+          }
+          return fogSource(source, air, builder.material)
+        })
       })()
     : layers.apply
     ? Fn(() => vec4(layers.apply!((output as N).rgb), (output as N).a))()

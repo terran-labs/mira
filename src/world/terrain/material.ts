@@ -28,7 +28,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
-import { sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
+import { graniteFields, graniteMaterials, graniteProbe, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -2458,7 +2458,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Fine mineral grit across ground, roads, and pads so close surfaces never look like flat paint.
     const dry = col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
     // Cliff geology (issue 448): the close grain in the colour of all ground, and the beds on its rock.
-    return Fn(() => {
+    return Fn((_: unknown[], builder: GroundNode) => {
       // Anchor shared terrain/road/pad/wet vars in dependency order via .toVar()
       // BEFORE closeGrain, geologyMark, and dry so inner If blocks (geologyBed, geologyMark,
       // roadSignals, padSignals) reuse ONE evaluation instead of re-emitting RoadField
@@ -2632,11 +2632,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (sierra && ascentStone) {
+        const probe = granitic ? graniteFields(builder) : null
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
-            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, probe)
+          // Omit roads, pads and the shore blend. Use the bent, drawn position.
+          if (probe) If(natural.equal(1).and(p.y.greaterThan(4)), () => {
+            probe.depth.assign(positionView.z.negate())
+          })
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {
@@ -3469,6 +3474,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAlpine = look === LOOK_ALPINE
       const nextAscent = nextAlpine && ascent
       const nextGranitic = ascent && relief === 4
+      if (graniteProbe) {
+        if (nextAlpine && nextGranitic) graniteMaterials.add(material)
+        else graniteMaterials.delete(material)
+      }
       const nextSierra = nextGranitic || (ascent && relief === 3)
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0

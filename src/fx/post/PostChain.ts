@@ -61,6 +61,8 @@ import {
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
+import { graniteOutput, graniteProbe } from '../../world/terrain/sierraStone'
+import { half } from '../../core/frameProbe'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
 import { SIERRA_CLOUD_FILL } from './cloudLook'
 import { CLOUD_SUN_HDR_CEIL, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
@@ -108,6 +110,106 @@ import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLay
 import * as P from './params'
 
 type N = any // TSL node
+
+const graniteSuffix = '|granite'
+type ProbeBackend = {
+  isWebGPUBackend?: boolean
+  device?: GPUDevice
+  compatibilityMode?: boolean
+  get(t: THREE.Texture): { texture?: GPUTexture }
+}
+
+// Never use compatibility blending: a translucent sprite would interpolate
+// packed values instead of invalidating the pixels it covers.
+function graniteEnabled(renderer: THREE.WebGPURenderer, multisampled: boolean, velocity: boolean) {
+  if (!graniteProbe || multisampled || params.get('terrain.kind')?.value !== 2 ||
+    params.get('terrain.look')?.value !== 2 || params.get('terrain.alpineAscent')?.value !== 1 ||
+    params.get('terrain.alpineRelief')?.value !== 4) return false
+  const backend = renderer.backend as unknown as ProbeBackend
+  const caps = backend.device?.limits
+  const count = velocity ? 3 : 2
+  return backend.isWebGPUBackend === true && backend.compatibilityMode === false && !!caps && caps.maxColorAttachments >= count &&
+    caps.maxColorAttachmentBytesPerSample >= count * 8 && renderer.getOutputBufferType() === THREE.HalfFloatType
+}
+
+interface GraniteDraw {
+  frame: number
+  view: number[]
+  projection: number[]
+}
+
+// Capture the main pass and its linear colour before either target can be
+// reused. The two copies per region share a submission and a staging buffer.
+async function readGranite(renderer: THREE.WebGPURenderer, graph: Built, draw: GraniteDraw,
+  centres: [number, number][], metadata: object) {
+  const pass = graph.scenePass
+  const target = pass.renderTarget
+  const { width, height, viewport: v } = target
+  const backend = renderer.backend as unknown as ProbeBackend
+  const device = backend.device
+  const outputs = pass.getMRT()
+  if (!device || !graniteEnabled(renderer, target.samples !== 0 && target.samples !== 1, graph.hasVelocityMrt) ||
+    !outputs?.has('granite') || outputs.getBlendMode('granite').blending !== THREE.NoBlending ||
+    !outputs.has('output') || outputs.has('velocity') !== graph.hasVelocityMrt || target.scissorTest ||
+    target.texture.colorSpace !== THREE.LinearSRGBColorSpace || target.texture.name !== 'output' ||
+    v.x !== 0 || v.y !== 0 || v.z !== width || v.w !== height ||
+    !Number.isInteger(draw.frame) || ![...draw.view, ...draw.projection].every(Number.isFinite))
+    return { omitted: 'Unverified single-sample scene, viewport or projection' }
+  const diagnostic = target.textures.find(t => t.name === 'granite')
+  const data = diagnostic && backend.get(diagnostic).texture
+  const color = backend.get(target.texture).texture
+  if (!data || !color || data === color || [data, color].some(t =>
+    t.format !== 'rgba16float' || t.sampleCount !== 1 || (t.usage & 1) === 0 ||
+    t.width !== width || t.height !== height)) return { omitted: 'Missing copyable half-float attachments' }
+  const side = 64
+  const wordsPerImage = side * side * 4
+  const bytes = wordsPerImage * Uint16Array.BYTES_PER_ELEMENT
+  if (!Array.isArray(centres) || centres.length < 1 || centres.length > 2 ||
+    centres.some(c => !Array.isArray(c) || c.length !== 2 || !c.every(Number.isFinite)))
+    return { omitted: 'Invalid probe centres' }
+  const boxes = centres.map(([u, v]) => ({ x: Math.floor(u * width) - side / 2, y: Math.floor(v * height) - side / 2 }))
+  if (boxes.some(({ x, y }) =>
+    !Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x + side > width || y + side > height))
+    return { omitted: 'Expected one or two complete 64 pixel squares' }
+  const buffer = device.createBuffer({ size: boxes.length * 2 * bytes, usage: 0x01 | 0x08 }) // MAP_READ | COPY_DST
+  try {
+    const encoder = device.createCommandEncoder()
+    const textures = [data, color]
+    boxes.forEach((origin, i) => {
+      textures.forEach((texture, j) => {
+        encoder.copyTextureToBuffer({ texture, origin },
+          { buffer, offset: (2 * i + j) * bytes, bytesPerRow: side * 8 }, { width: side, height: side })
+      })
+    })
+    device.queue.submit([encoder.finish()])
+    await buffer.mapAsync(1)
+    const words = new Uint16Array(buffer.getMappedRange())
+    const regions = boxes.map(({ x, y }, i) => {
+      const pixels: number[][] = []
+      for (let offset = 0; offset < side * side; offset++) {
+        const p = 2 * i * wordsPerImage + 4 * offset
+        const c = p + wordsPerImage
+        const z = half(words[p + 3])
+        const packed = [half(words[p]), half(words[p + 1]), half(words[p + 2])]
+        const rgb = [half(words[c]), half(words[c + 1]), half(words[c + 2])]
+        if (!z || !Number.isFinite(z) || !rgb.every(Number.isFinite) || half(words[c + 3]) !== 1 ||
+          packed.some(n => !Number.isInteger(n) || n === 0 || Math.abs(n) > 2048)) continue
+        const bins = packed.flatMap(n => {
+          const value = Math.abs(n) - 1 + (n < 0 ? 2048 : 0)
+          return [value & 15, (value >> 4) & 15, value >> 8]
+        })
+        if (bins[4] > bins[3] || (z < 0 ? bins[0] > 1 || bins.slice(3, 8).some(Boolean) : !bins[0])) continue
+        // Row-major index, signed axial metres, exposure/dry rock/snow,
+        // raw/filtered face/core, shadow/relief/air Y, then linear RGB.
+        pixels.push([offset, z, ...bins, ...rgb])
+      }
+      return pixels.length ? { x, y, pixels } : { x, y, omitted: 'No unambiguous V4 land samples' }
+    })
+    return { ...metadata, ...draw, width, height, side, regions }
+  } finally {
+    buffer.destroy()
+  }
+}
 
 const hermite = (x: N, e0: number | N, invSpan: number | N): THREE.Node<'float'> => {
   if (typeof e0 === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
@@ -530,6 +632,7 @@ interface Built {
 }
 
 export class PostChain {
+  private granitePending?: { draw?: GraniteDraw | null }
   private built: Built | null = null
   private readonly standby = new Map<string, Built>()
   private ditherFrame = 0
@@ -861,6 +964,12 @@ export class PostChain {
 
   render(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, _frameMs?: number): void {
     this.drewGraph = false
+    const request = !this.covered && !this.warmPreset ? graniteProbe?.request : undefined
+    if (graniteProbe && request) {
+      // Fail closed on direct renders, early returns and missing scene passes.
+      delete graniteProbe.request
+      graniteProbe.result = { omitted: 'No eligible main scene pass' }
+    }
     if (this.disposed) {
       renderer.render(scene, camera)
       return
@@ -1203,6 +1312,7 @@ export class PostChain {
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     else this.rideOverlay.renderHull(renderer, scene, camera)
     this.drewGraph = true
+    if (request) this.granitePending = {}
     try {
       const lowQuality = level !== undefined && level < 2
       const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)
@@ -1240,6 +1350,29 @@ export class PostChain {
           }
         }
       }
+      if (graniteProbe && request) {
+        const draw = this.granitePending?.draw
+        const medium = cameraMediumFor(camera)
+        if (!built.scenePass.getMRT()?.has('granite')) {
+          graniteProbe.result = { omitted: 'Requires V4 Alpine, native WebGPU blending, single sampling and HDR attachments' }
+        } else if (!draw || !medium || medium.kind || medium.amount !== 0 ||
+          (cover !== null && cover !== 'above') || submergedNow !== 0 || built.clouds ||
+          spec.debug !== 0 || renderer.xr?.isPresenting) {
+          graniteProbe.result = { omitted: 'Need one dry V4 main draw without active cloud overlay or debug view' }
+        } else {
+          const probe = graniteProbe
+          const reading = { pending: true }
+          probe.result = reading
+          void readGranite(renderer, built, draw, request, {
+            seed: params.get('world.seed')?.value, tier: built.tier, profile, level,
+            velocity: built.hasVelocityMrt, sun: this.sun.sunDirection.toArray(),
+            relief: params.get('terrain.relief')?.value, cliffRelief: params.get('terrain.cliffRelief')?.value,
+            postFog: fogWanted, froxel: froxelWanted, temporal: !!built.temporalNode,
+          }).catch(error => ({ omitted: String(error) })).then(result => {
+            if (probe.result === reading) probe.result = result
+          })
+        }
+      }
       if (reusing) {
         let restored = 0
         for (let i = 0; i < built.targets.length; i++) {
@@ -1252,6 +1385,8 @@ export class PostChain {
       this.drewGraph = false
       this.setGraphEffectsActive(false)
       throw error
+    } finally {
+      if (request) this.granitePending = undefined
     }
   }
 
@@ -1383,7 +1518,8 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
+    const suffix = graniteEnabled(renderer, nativeMsaa, velocityMrt) ? graniteSuffix : ''
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}` + suffix
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
@@ -1434,6 +1570,7 @@ export class PostChain {
     if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
     if (activeLevel < 1 || activeLevel >= this.latchedDropLevel) return false
     if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
+    if (raw.key.endsWith(graniteSuffix) !== latched.key.endsWith(graniteSuffix)) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
     if (flatGlass && !this.latchedDropFlatGlass) return false
     // Ultra -> Cinematic (giOn true -> false) rebuilds once so heavy SSGI/Denoise does not stay wired.
@@ -1964,6 +2101,13 @@ export class PostChain {
       scenePass.getTextureNode('velocity')
     }
     disposables.push(scenePass as never)
+    if (key.endsWith(graniteSuffix)) {
+      const original = scenePass.getMRT()?.outputNodes ?? { output }
+      scenePass.setMRT(mrt({ ...original, granite: graniteOutput() }).setClearColor('granite', 0, 0))
+      const diagnostic = scenePass.getTexture('granite')
+      diagnostic.type = THREE.HalfFloatType
+      diagnostic.colorSpace = THREE.NoColorSpace
+    }
     let color: N = scenePass.getTextureNode('output')
     const depth: N = scenePass.getTextureNode('depth')
     let temporalNode: N = null
@@ -3559,6 +3703,24 @@ export class PostChain {
     if (!reuseFlat) {
       pipeline.outputColorTransform = false
       registerCoveredPassNode(pipeline)
+    }
+    if (key.endsWith(graniteSuffix)) {
+      // TAAU clears its view offset on pipeline return. Retain the projection
+      // inside the opaque pass, ignoring the cloud backdrop's transparent draw.
+      const draw = scenePass.updateBefore.bind(scenePass)
+      scenePass.updateBefore = frame => {
+        const result = draw(frame)
+        const pending = this.granitePending
+        if (pending && scenePass.opaque && this.built?.scenePass === scenePass &&
+          !this.covered && !this.warmPreset) {
+          pending.draw = pending.draw === undefined && scenePass.scene === scene && scenePass.camera === camera &&
+            scenePass.autoClear && scenePass.autoClearColor &&
+            scenePass.autoClearDepth && !scene.overrideMaterial && !scenePass.overrideMaterial
+            ? { frame: frame.frameId, view: camera.matrixWorldInverse.toArray(), projection: camera.projectionMatrix.toArray() }
+            : null
+        }
+        return result
+      }
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
