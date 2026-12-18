@@ -154,6 +154,16 @@ export class ReyDrape {
     this.material.dispose()
   }
 
+  /** Carry the current flutter and spring state to another sampling density. */
+  copyMotionFrom(source: ReyDrape): void {
+    this.phase = source.phase
+    this.lift = source.lift
+    this.drift = source.drift
+    this.clearance = source.clearance
+    this.tow = source.tow
+    this.tailTurn = source.tailTurn
+  }
+
   update(p: ReyPoseInput): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)

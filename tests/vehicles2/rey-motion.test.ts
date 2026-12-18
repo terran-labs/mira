@@ -108,6 +108,9 @@ describe('Rey’s planted gait', () => {
         const moved = point.distanceTo(previous[i])
         const gap = point.y - height(point.z)
         expect(gap).toBeGreaterThan(-0.015)
+        if (contacts[i].takeoffPhase !== undefined && contacts[i].takeoffDistance === 0) {
+          expect(point.distanceTo(contacts[i].takeoff)).toBeLessThan(0.003)
+        }
         if (frame > 0 && moved < 0.003 && Math.abs(gap) < 0.01) {
           stableFrames[i]++
         } else {
@@ -138,7 +141,8 @@ describe('Rey’s planted gait', () => {
     const plant = sole(ankle)
     expect(plant.y - height(plant.z)).toBeCloseTo(0, 2)
     const phase = contact.takeoffPhase
-    for (const speed of [walk, walk, walk * 0.05, walk * 0.05, walk * 0.05]) {
+    const slow = walk * 0.4
+    for (const speed of [walk, walk, slow, slow, slow]) {
       const previous = sole(ankle)
       const previousZ = rey.object.position.z
       const before = contact.takeoffDistance

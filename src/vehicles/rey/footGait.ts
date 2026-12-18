@@ -46,6 +46,7 @@ export class ReyGaitFoot {
 export class ReyFootGait {
   readonly left = new ReyGaitFoot(-1)
   readonly right = new ReyGaitFoot(1)
+  readonly rootStep = new Vector3()
   phase = 0
   private cycle = 0
   private ready = false
@@ -55,12 +56,12 @@ export class ReyFootGait {
   private readonly previousForward = new Vector3()
   private readonly forward = new Vector3()
   private readonly direction = new Vector3()
-  private readonly displacement = new Vector3()
   private readonly offset = new Vector3()
   private readonly terrain = contact()
 
   reset(): void {
     this.ready = false
+    this.rootStep.set(0, 0, 0)
     this.moving = false
     this.cycle = 0
     this.sideways = 0
@@ -137,9 +138,9 @@ export class ReyFootGait {
   update(dt: number, speed: number, root: Vector3, rotation: Quaternion, probe: ReyTerrainProbe | undefined,
     forwardSpeed: number, lateralSpeed: number): void {
     this.forward.set(0, 0, -1).applyQuaternion(rotation).setY(0).normalize()
-    this.displacement.subVectors(root, this.previous).setY(0)
-    const translation = this.displacement.length()
-    const reseat = !this.ready || translation > 1.5 || Math.abs(root.y - this.previous.y) > 0.65
+    this.rootStep.subVectors(root, this.previous)
+    const translation = Math.hypot(this.rootStep.x, this.rootStep.z)
+    const reseat = !this.ready || translation > 1.5 || Math.abs(this.rootStep.y) > 0.65
     const pivot = this.forward.distanceTo(this.previousForward) * 0.22
     const travel = reseat ? 0 : translation + pivot
     this.previous.copy(root)
@@ -152,7 +153,7 @@ export class ReyFootGait {
       if (this.direction.lengthSq() > 1e-6) this.direction.normalize()
       else this.direction.copy(this.forward)
     } else if (translation > 0.001) {
-      this.direction.copy(this.displacement).multiplyScalar(1 / translation)
+      this.direction.copy(this.rootStep).setY(0).multiplyScalar(1 / translation)
     }
     this.ready = true
 
