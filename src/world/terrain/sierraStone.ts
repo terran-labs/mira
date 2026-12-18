@@ -1,4 +1,4 @@
-import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
@@ -19,31 +19,39 @@ function jointGroup(joint: GroundNode, salt: number) {
   const foot = hash(row.mul(8).add(strip).add(salt * 31).toUint()).toVar()
   const head = hash(next.mul(8).add(strip).add(salt * 31).toUint()).toVar()
   const t = height.fract().toVar()
-  const drift = mix(foot, head, t).toVar()
+  const drift = mix(foot, head, smoothstep(0, 1, t)).toVar()
   const reach = smoothstep(0.13, 0.63, drift).toVar()
-  const edge = phase.fract().sub(0.5).sub(block.sub(0.5).mul(0.38))
+  const stripOffset = block.sub(0.5).mul(0.38).toVar()
+  const edge = phase.fract().sub(0.5).sub(stripOffset)
     .sub(drift.sub(0.5).mul(0.24)).toVar()
-  const pixel = float(joint.z).add(float(joint.w).mul(0.24)).toVar()
+  // The eased drift has a maximum derivative of 1.5 times its 0.24 span.
+  const pixel = float(joint.z).add(float(joint.w).mul(0.36)).toVar()
   const core = jointInk(edge.abs(), pixel, block.mul(0.012).add(0.010)).mul(reach)
 
-  // The joint bounds the raised slab. Its ramp eases into the parent face
-  // well inside the strip. The oblique scarp ends within that same slab.
-  const below = t.sub(block.mul(0.21).add(0.28)).add(edge.mul(block.sub(0.5).mul(0.96))).toVar()
-  const ledgePixel = float(joint.w).add(pixel.mul(0.48)).toVar()
-  const faceFilter = float(1).sub(smoothstep(0.13, 0.39, max(pixel, ledgePixel))).toVar()
-  const slab = smoothstep(-0.015, 0.065, edge)
-    .mul(float(1).sub(smoothstep(0.10, block.mul(0.042).add(0.139), edge)))
-    .mul(reach).mul(faceFilter).toVar()
-  // A recessed face under the scarp and a brighter upper face share an edge.
-  // Keep a broad colour cue when the narrow opening is smaller than a pixel.
-  const fall = smoothstep(-0.14, -0.062, below)
-    .mul(float(1).sub(smoothstep(-0.034, 0.012, below)))
-  const plane = smoothstep(-0.012, 0.083, below)
-    .mul(float(1).sub(smoothstep(0.19, 0.36, below)))
-  const shadow = max(core.mul(0.33), slab.mul(fall).mul(0.36))
-  const tone = slab.mul(plane.mul(0.21).sub(fall.mul(0.12)))
+  // The wider side is determined by the strip alone. Allow for the worst
+  // ±0.12 row drift while leaving 0.03 of the strip clear on either edge.
+  const wideSide = float(1).sub(step(0.5, block).mul(2))
+  const span = min(0.48, stripOffset.abs().add(0.35)).toVar()
+  const across = edge.mul(wideSide).div(span).toVar()
+  const faceFilter = float(1).sub(smoothstep(0.16, 0.46, pixel))
+  const slab = smoothstep(0, 0.16, across)
+    .mul(float(1).sub(smoothstep(0.72, 1, across)))
+    .mul(reach.mul(0.65).add(0.35)).mul(faceFilter).toVar()
+  // The face depends on shared row endpoints. Only the short, setback ledge
+  // depends on row phase, and both its value and slope vanish at the wrap.
+  const plane = slab.mul(float(1).sub(across.clamp(0, 1).mul(block.mul(0.30).add(0.44)))).toVar()
+  const below = t.sub(block.mul(0.24).add(0.33))
+    .add(across.mul(block.sub(0.5).mul(0.28))).toVar()
+  const ledgePixel = float(joint.w).add(pixel.mul(0.40)).toVar()
+  const rowFade = smoothstep(0.035, 0.14, t).mul(float(1).sub(smoothstep(0.79, 0.96, t)))
+  const recess = smoothstep(-0.13, -0.055, below)
+    .mul(float(1).sub(smoothstep(-0.025, 0.025, below)))
+    .mul(slab).mul(reach).mul(rowFade)
+    .mul(float(1).sub(smoothstep(0.10, 0.32, ledgePixel))).toVar()
+  const shadow = max(core.mul(0.29), recess.mul(0.32))
+  const tone = plane.mul(0.18).sub(recess.mul(0.10))
   // Metres of shading relief. This only bends the lighting normal.
-  const relief = slab.mul(plane.mul(1.35).sub(fall.mul(0.72))).sub(core.mul(0.16))
+  const relief = plane.mul(3.2).sub(recess.mul(1.05)).sub(core.mul(0.16))
   return vec3(shadow, tone, relief)
 }
 
