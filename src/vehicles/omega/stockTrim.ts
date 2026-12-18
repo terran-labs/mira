@@ -2,7 +2,7 @@
 // All stations are in its forward-positive, Z-up frame.
 import { Vector3 } from 'three/webgpu'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
-import { OMEGA_BUILDS } from './omegaChassis'
+import { OMEGA_BUILDS, omegaSpareCollider } from './omegaChassis'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, fenderBulge, quarterBulge, stockSpec, type OmegaShapeSpec } from './stockShell'
 
@@ -323,6 +323,10 @@ function rearBumperCorner(parts: StockParts, spec: OmegaShapeSpec, side: number)
   const podInboard = stockSpec.hubX + OMEGA_BUILDS[spec.build].outset
     - podFore * Math.sin(podYaw) - TRACK_POD_HALF_WIDTH * Math.cos(podYaw)
   const podLimit = rearAxle - podReach
+  const spare = omegaSpareCollider(spec.stretch)
+  // Tracks has about 45 mm between the rear collider plane and the pod-side
+  // cap limit. Leave 14 mm behind the skin for the 13 mm lamp recess.
+  const tracksBack = -spare.center[2] - spare.half[2] + 0.014
   // The Tracks root turns behind the pod while still inboard of its swept
   // width. The rest of that corner stays behind the pod at every height.
   const path: Section = [[tracks ? podInboard - 0.060 : 0.55, 0.015],
@@ -351,7 +355,7 @@ function rearBumperCorner(parts: StockParts, spec: OmegaShapeSpec, side: number)
     const archLimit = archFoot + (j === 0 ? 0.010 : -0.018)
     // Reserve depth for the recessed lamp behind the cap skin as well.
     const limit = Math.min(archLimit, tracks ? podLimit - 0.023 : wheelLimit(z) - 0.023)
-    const back = Math.min(spec.rear + 0.006, limit - 0.085)
+    const back = tracks ? tracksBack : Math.min(spec.rear + 0.006, limit - 0.085)
     return [side * x, mix(back, limit, y / sectionReach[j]), z]
   }))
   const rim = trimSweep(parts, rings, ['matte', 'accent', 'gloss', 'gloss', 'accent',
