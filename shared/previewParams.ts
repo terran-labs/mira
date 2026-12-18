@@ -474,10 +474,10 @@ export const alpineAscent = defineParam<number>({
 })
 
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
- * 1 keeps the first sculpted valley and 2 selects the wider drainage folds. */
+ * 1 keeps the first sculpted valley, 2 retains the wider drainage folds and 3 selects Sierra. */
 export const alpineRelief = defineParam<number>({
   id: 'terrain.alpineRelief', label: 'Sculpted Alpine valley',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 3, step: 1,
 })
 
 /**
