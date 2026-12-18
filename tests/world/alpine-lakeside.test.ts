@@ -61,6 +61,7 @@ describe('Alpine lakeside approach', () => {
       return onPad || originalDist[i] <= ROAD_FLAT_HALF || before[i] < lake.surface
     })
     expect(touchedProtectedGround).toBe(false)
+    expect(data.heights.some((height, i) => Math.abs(height - before[i]) > 8.00001)).toBe(false)
   })
 
   it('leaves the real Alpine pad facing the lake on a dry driving line', () => {

@@ -9,7 +9,8 @@ import type { Road, RoadPoint } from './roads'
 import { HeightSampler } from './sampler'
 
 type Point = Pick<RoadPoint, 'x' | 'z'>
-type Edit = { index: number; before: number; height: number; distance: number }
+type Edit = { index: number; before: number; height: number; distance: number; adjustable: boolean }
+type VertexWeight = { index: number; weight: number }
 type Profile = { entryEase: number; exitEase: number; joinTangent: number }
 
 const PROFILES: readonly Profile[] = [
@@ -20,6 +21,9 @@ const PROFILES: readonly Profile[] = [
 
 const VERGE = ROAD_FLAT_HALF + ROAD_SHOULDER
 const LAKE_APRON = 14
+const MAX_EARTHWORK = 8
+const MAX_GRID_CORRECTION = 0.75
+const GRID_SWEEPS = 16
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 
 function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction: number, profile: Profile): RoadPoint[] {
@@ -124,8 +128,9 @@ function grade(data: TerrainData, points: RoadPoint[], lake: LavaPool): Edit[] |
     const onPad = Math.hypot(x - points[0].x, z - points[0].z) <= PAD_SURFACE_RADIUS
     const weight = onPad ? 0 : stripWeight * oldWeight
     const height = before + weight * (target - before)
-    if (Math.abs(height - before) > 8) return undefined
-    edits.push({ index, before, height, distance: Math.min(d, roadDist[index]) })
+    if (Math.abs(height - before) > MAX_EARTHWORK) return undefined
+    const adjustable = !onPad && oldWeight > 0 && d <= ROAD_FLAT_HALF
+    edits.push({ index, before, height, distance: Math.min(d, roadDist[index]), adjustable })
   }
   return edits
 }
@@ -159,6 +164,66 @@ function sightScore(sampler: HeightSampler, points: readonly RoadPoint[], lake: 
     if (openRun >= 6) best = Math.max(best, visible)
   }
   return best
+}
+
+/** Same triangle diagonal and interpolation weights as HeightSampler.heightAt. */
+function gridWeights(data: TerrainData, x: number, z: number): VertexWeight[] {
+  const gx = (x + data.size * 0.5) / data.cell, gz = (z + data.size * 0.5) / data.cell
+  const col = Math.min(data.resolution - 2, Math.floor(gx))
+  const row = Math.min(data.resolution - 2, Math.floor(gz))
+  const fx = gx - col, fz = gz - row
+  const a = row * data.resolution + col, b = a + 1
+  const c = a + data.resolution, d = c + 1
+  return fx + fz <= 1
+    ? [{ index: a, weight: 1 - fx - fz }, { index: b, weight: fx }, { index: c, weight: fz }]
+    : [{ index: d, weight: fx + fz - 1 }, { index: c, weight: 1 - fx }, { index: b, weight: 1 - fz }]
+}
+
+/** Project the same sampled slopes the collider gate sees onto the free native-grid
+ * vertices. Shared vertices contribute only their difference between the two samples.
+ * Work in both directions so correcting a steep patch accounts for its neighbours. */
+function correctColliderGrades(sampler: HeightSampler, points: readonly RoadPoint[], edits: readonly Edit[]): void {
+  const { data } = sampler
+  const base = new Map(edits.filter(edit => edit.adjustable).map(edit => [edit.index, edit]))
+  const constraints: { from: Point; to: Point; limit: number; terms: VertexWeight[]; norm: number }[] = []
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], run = distance(a, b)
+    const steps = Math.ceil(run)
+    let from: Point = a
+    let previous = gridWeights(data, a.x, a.z)
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps
+      const to = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }
+      const current = gridWeights(data, to.x, to.z)
+      const weights = new Map<number, number>()
+      for (const v of previous) if (base.has(v.index)) weights.set(v.index, -v.weight)
+      for (const v of current) if (base.has(v.index)) weights.set(v.index, (weights.get(v.index) ?? 0) + v.weight)
+      const terms = Array.from(weights, ([index, weight]) => ({ index, weight }))
+      const norm = terms.reduce((sum, v) => sum + v.weight ** 2, 0)
+      if (norm > 1e-8) constraints.push({ from, to, limit: (MAX_GRADE - 0.005) * run / steps, terms, norm })
+      from = to
+      previous = current
+    }
+  }
+
+  for (let sweep = 0; sweep < GRID_SWEEPS; sweep++) {
+    let changed = false
+    for (let i = 0; i < constraints.length; i++) {
+      const { from, to, limit, terms, norm } = constraints[sweep % 2 ? constraints.length - 1 - i : i]
+      const rise = sampler.heightAt(to.x, to.z) - sampler.heightAt(from.x, from.z)
+      const excess = rise - Math.max(-limit, Math.min(limit, rise))
+      if (Math.abs(excess) < 1e-5) continue
+      for (const { index, weight } of terms) {
+        const edit = base.get(index)!
+        const low = Math.max(1.01, edit.before - MAX_EARTHWORK, edit.height - MAX_GRID_CORRECTION)
+        const high = Math.min(edit.before + MAX_EARTHWORK, edit.height + MAX_GRID_CORRECTION)
+        const previous = data.heights[index]
+        data.heights[index] = Math.max(low, Math.min(high, previous - excess * weight / norm))
+        changed ||= data.heights[index] !== previous
+      }
+    }
+    if (!changed) break
+  }
 }
 
 function colliderGrade(sampler: HeightSampler, points: readonly RoadPoint[]): boolean {
@@ -200,7 +265,16 @@ export function alpineLakesideApproach(data: TerrainData, stock: readonly RoadPo
       let visible = 0
       try {
         for (const edit of edits) data.heights[edit.index] = edit.height
-        if (colliderGrade(sampler, [...points, stock[index + 1]])) visible = sightScore(sampler, points, lake)
+        const track = [...points, stock[index + 1]]
+        let valid = colliderGrade(sampler, track)
+        if (!valid) {
+          correctColliderGrades(sampler, track, edits)
+          valid = colliderGrade(sampler, track)
+        }
+        if (valid) {
+          visible = sightScore(sampler, points, lake)
+          if (visible >= 2) for (const edit of edits) edit.height = data.heights[edit.index]
+        }
       } finally {
         for (const edit of edits) data.heights[edit.index] = edit.before
       }
