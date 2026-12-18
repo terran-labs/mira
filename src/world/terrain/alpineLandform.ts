@@ -1,13 +1,20 @@
+import { nearestImage } from '../../../shared/wrap'
 import { graniteBench } from './alpineGranite'
 import { alpineTurnout } from './alpineTurnout'
 import { alpineLandscapeEnabled, alpineValleyActive } from './alpineValley'
-import type { TerrainData, TerrainPass } from './generate'
+import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import { perlin, smoothstep, subSeed } from './noise'
-import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { visitNearPolyline } from './raster'
+import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 
 type Point = { x: number; z: number }
 type Disc = Point & { radius: number }
 type Channel = { a: Point; b: Point; radius: number }
+type Bounds = { firstX: number; lastX: number; firstZ: number; lastZ: number }
+
+const ROAD_EROSION_TAPER = 31
+// Half-diagonal allowance for tyres at the edge of the outer arrival ring, in any heading.
+const ARRIVAL_TYRE_SUPPORT = 4
 
 /** The offset folds, ribs and aprons share one valley rather than repeating around the massif. */
 function launchRelief(station: number, across: number, rise: number, seed: number, gully: number, detail: number) {
@@ -59,8 +66,9 @@ function reservedLand(data: TerrainData, launch: Point, reach: number) {
     const centre = image(p)
     if (Math.hypot(centre.x - launch.x, centre.z - launch.z) < reach + radius + 32) discs.push({ ...centre, radius })
   }
-  reserve(launch, PAD_SURFACE_RADIUS + 6)
-  for (const pad of data.layout.spawns) reserve(pad, PAD_SURFACE_RADIUS + 6)
+  const padProtection = SPAWN_FLAT_RADIUS + ARRIVAL_TYRE_SUPPORT
+  reserve(launch, padProtection)
+  for (const pad of data.layout.spawns) reserve(pad, padProtection)
   for (const pool of data.lava.pools) reserve(pool, pool.radius + 8)
   if (data.lava.lake) reserve(data.lava.lake, data.lava.lake.radius + 12)
   for (const river of data.lava.rivers) {
@@ -87,11 +95,75 @@ function reservedLand(data: TerrainData, launch: Point, reach: number) {
   return { discs, channels }
 }
 
+/** This field reaches past the paint grid's sentinel to cover the entire erosion taper. */
+export function alpineRoadClearance(
+  data: Pick<TerrainData, 'size' | 'resolution' | 'cell' | 'roads'>, bounds: Bounds, cap: number,
+): Float32Array {
+  const { size, resolution: n, cell } = data
+  const half = size / 2
+  const distances = new Float32Array(n * n).fill(cap)
+  for (const road of data.roads) {
+    const { points, closed } = road
+    for (let i = closed ? 0 : 1; i < points.length; i++) {
+      const a = points[(i + points.length - 1) % points.length], end = points[i]
+      const b = { x: nearestImage(end.x, a.x, size), z: nearestImage(end.z, a.z, size) }
+      const minX = Math.ceil((bounds.firstX * cell - half - Math.max(a.x, b.x) - cap) / size)
+      const maxX = Math.floor((bounds.lastX * cell - half - Math.min(a.x, b.x) + cap) / size)
+      const minZ = Math.ceil((bounds.firstZ * cell - half - Math.max(a.z, b.z) - cap) / size)
+      const maxZ = Math.floor((bounds.lastZ * cell - half - Math.min(a.z, b.z) + cap) / size)
+      for (let iz = minZ; iz <= maxZ; iz++) for (let ix = minX; ix <= maxX; ix++) {
+        const x = ix * size, z = iz * size
+        visitNearPolyline(data, [{ x: a.x + x, z: a.z + z }, { x: b.x + x, z: b.z + z }], false, cap, (index, distance) => {
+          if (distance < distances[index]) distances[index] = distance
+        })
+      }
+    }
+  }
+  return distances
+}
+
+function gradeErosion(data: Pick<TerrainData, 'cell' | 'resolution' | 'heights'>, cuts: Float32Array, bounds: Bounds) {
+  const { cell, resolution: n, heights } = data
+  const { firstX, lastX, firstZ, lastZ } = bounds
+  const diagonal = Math.SQRT2
+  const limitGentleTriangle = (corner: number, legX: number, legZ: number) => {
+    const grade = Math.hypot(heights[legX] - heights[corner], heights[legZ] - heights[corner]) / cell
+    if (grade > MAX_GRADE) return
+    // Two orthogonal height differences make the triangle's gradient. The same cut limit on
+    // all three vertices bounds the extra gradient without raising any of them.
+    const limit = (MAX_GRADE - grade) * cell / diagonal
+    cuts[corner] = Math.min(cuts[corner], limit)
+    cuts[legX] = Math.min(cuts[legX], limit)
+    cuts[legZ] = Math.min(cuts[legZ], limit)
+  }
+  for (let z = firstZ - 1; z <= lastZ; z++) for (let x = firstX - 1; x <= lastX; x++) {
+    const i = z * n + x
+    // The collider and sampler both split a quad along this anti-diagonal.
+    limitGentleTriangle(i, i + 1, i + n)
+    limitGentleTriangle(i + n + 1, i + n, i + 1)
+  }
+
+  // A symmetric distance sweep spreads the cut limit into the adjacent banks. It prevents
+  // a sharp new lip where a preserved bench meets a deeply eroded rib or gully.
+  const featherStep = .55 * cell
+  for (const direction of [1, -1]) {
+    const startZ = direction === 1 ? firstZ : lastZ, stopZ = direction === 1 ? lastZ : firstZ
+    const startX = direction === 1 ? firstX : lastX, stopX = direction === 1 ? lastX : firstX
+    for (let z = startZ; z !== stopZ + direction; z += direction) {
+      for (let x = startX; x !== stopX + direction; x += direction) {
+        const i = z * n + x, previousRow = i - direction * n
+        cuts[i] = Math.min(cuts[i], cuts[i - direction] + featherStep, cuts[previousRow] + featherStep,
+          cuts[previousRow - 1] + featherStep * diagonal, cuts[previousRow + 1] + featherStep * diagonal)
+      }
+    }
+  }
+}
+
 /** Opt-in generation on the same heightfield used by the collider, render mesh and forest. */
 export const alpineLandformPass: TerrainPass = {
   name: 'alpineLandform',
   run(data) {
-    if (!alpineLandscapeEnabled(data)) return
+    if (!alpineLandscapeEnabled(data) || !('alpineRelief' in data.settings) || data.settings.alpineRelief !== 1) return
     const launch = data.alpineAscent?.route[0] ?? data.layout.spawns[0]
     if (!launch) return
     const { size, cell, resolution: n, heights, roadDist } = data
@@ -110,13 +182,20 @@ export const alpineLandformPass: TerrainPass = {
     const lastX = Math.min(n - 2, Math.floor((launch.x + half + reach) / cell))
     const firstZ = Math.max(1, Math.ceil((launch.z + half - reach) / cell))
     const lastZ = Math.min(n - 2, Math.floor((launch.z + half + reach) / cell))
+    if (firstX > lastX || firstZ > lastZ) return
+    const bounds = { firstX, lastX, firstZ, lastZ }
+    const roadFeather = roadCore + ROAD_EROSION_TAPER
+    const geometricDistance = alpineRoadClearance(data, bounds, roadFeather)
+    const cuts = new Float32Array(heights.length)
     for (let row = firstZ; row <= lastZ; row++) for (let col = firstX; col <= lastX; col++) {
       const i = row * n + col, y = heights[i], x = col * cell - half, z = row * cell - half
       const dx = x - launch.x, dz = z - launch.z, r = Math.hypot(dx, dz)
-      if (r >= reach || roadDist[i] <= roadCore || y <= 5) continue
+      // Honour narrower authored runout distances as well as the real road geometry.
+      const roadDistance = roadDist[i] < ROAD_DIST_CAP ? Math.min(roadDist[i], geometricDistance[i]) : geometricDistance[i]
+      if (r >= reach || roadDistance <= roadCore || y <= 5) continue
       const station = (dx * inlandX + dz * inlandZ) / scale
       const across = (dz * inlandX - dx * inlandZ) / scale
-      const bounds = smoothstep(reach, reach * .72, r) * smoothstep(2 * cell, 42 + cell, half - Math.max(Math.abs(x), Math.abs(z)))
+      const edge = smoothstep(reach, reach * .72, r) * smoothstep(2 * cell, 42 + cell, half - Math.max(Math.abs(x), Math.abs(z)))
       let clearance = 30
       for (const d of discs) clearance = Math.min(clearance, Math.hypot(x - d.x, z - d.z) - d.radius)
       for (const { a, b, radius } of channels) {
@@ -132,9 +211,14 @@ export const alpineLandformPass: TerrainPass = {
       const sheet = graniteBench(relief / 110, shape.drift, shape.rock * .68, x, relief, z, size) * 110
       // Expose the granite shoulders and talus by eroding around them. Raising
       // the old floor could bury a saved vehicle and make its pose unloadable.
-      const delta = Math.max(-28 * scale, Math.min(0, sheet - y - 9 * scale))
-      const weight = bounds * protection * smoothstep(roadCore, roadCore + 31, roadDist[i]) * smoothstep(5, 17, y)
-      heights[i] = Math.max(5, y + delta * weight)
+      const depth = Math.max(0, Math.min(28 * scale, y - sheet))
+      const weight = edge * protection * smoothstep(roadCore, roadFeather, roadDistance) * smoothstep(5, 17, y)
+      cuts[i] = Math.min(y - 5, depth * weight)
+    }
+    gradeErosion(data, cuts, bounds)
+    for (let row = firstZ; row <= lastZ; row++) for (let col = firstX; col <= lastX; col++) {
+      const i = row * n + col
+      heights[i] -= cuts[i]
     }
   },
 }
