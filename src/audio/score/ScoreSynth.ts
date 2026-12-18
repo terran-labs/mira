@@ -103,6 +103,9 @@ export interface Arc {
   profile?: SoundscapeProfile | null
   /** Sustained travel (0..1). Absent for the lobby and legacy score. */
   travel?: number
+  /** Smoothed travel lead level with the same daylight and user volume as the arc lead. */
+  travelLead?: number
+  still?: boolean
   /** Optional 0..1 warmth override from the Audio Lab (0.5 = profile default, 1 = warmest). */
   warmth?: number
   /** Optional 0..1 shimmer override from the Audio Lab. */
@@ -219,6 +222,7 @@ export class ScoreSynth {
   private readonly organPan: StereoPannerNode
   private readonly brassPan: StereoPannerNode
   private readonly bellPan: StereoPannerNode
+  private bowTravel = false
   private readonly stringPan: StereoPannerNode
   private readonly tags: { carrier: OscillatorNode; modulator: OscillatorNode; index: GainNode; vca: GainNode }[] = []
   private readonly tagBus: GainNode
@@ -616,7 +620,10 @@ export class ScoreSynth {
     if (this.parked) return
     const trim = this.trim, bright = unit(level.brightness + 0.3 * arc.tension + 0.2 * arc.release)
     const themed = arc.travel !== undefined
-    if (themed !== this.themedWorld) this.lvlTargets[7] = NaN
+    if (themed !== this.themedWorld) {
+      holdGain(this.bellPan.pan, now)
+      this.lvlTargets[7] = NaN
+    }
     this.themedWorld = themed
     const travel = arc.travel ?? 0
     // A legacy breath may be playing or still in the lookahead. The world score has no drop
@@ -632,6 +639,7 @@ export class ScoreSynth {
     const lobby = this.lobby = arc.lobby
     const p = this.activeProfile = arc.profile
     const world = this.worldTheme = themed ? worldThemeFor(p ?? null) : null
+    this.bowTravel = Boolean(world && arc.still && travel > 0.23)
     const road = world?.pulse === 'road'
     const orbit = world?.pulse === 'orbit'
     const trims = p?.layerTrims
@@ -724,8 +732,10 @@ export class ScoreSynth {
     const legacyLead = Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2
     // In a world the played phrase selects its instruments. Let an early lead
     // carry the tune even in daylight, while the owner's lead controls still scale it.
-    const earlyLead = world ? (road ? 0.84 : orbit ? 0.69 : 0.75) * travel : 0
-    const leadTarget = Math.max(legacyLead, earlyLead) * presence * pTrim('theremin')
+    const travelPresence = unit(arc.travelLead ?? presence)
+    const earlyLead = this.bowTravel ? (road ? 1.25 : orbit ? 1.08 : 1.16) * unit(2 * travel) *
+      travelPresence / (1 + travelPresence) : 0
+    const leadTarget = Math.max(legacyLead * presence, earlyLead) * pTrim('theremin')
     const airTarget = level.air * 0.1 * pTrim('air') * (p ? p.airGain : 1) * scoreAirShare(this.air, this.wind)
     this.leadPlug.step(leadTarget, now)
     this.airPlug.step(airTarget, now)
@@ -893,14 +903,19 @@ export class ScoreSynth {
     // A suspension resolving: only the one voice moves, and slowly enough to be heard moving.
     if (step.resolve) this.voice(step.resolve, t, 0.35)
     if (step.strings) {
-      this.stringPlug.wake(t + 1.0)
+      // The still arrangement places one bowed voicing at a bar entrance.
+      // Give it two beats of body; late-arc rhythmic stabs keep their old gate.
+      const hold = this.bowTravel ? duration * 8 : this.themedWorld ? duration * 0.85 : 0.06
+      const release = this.bowTravel ? 0.21 : this.themedWorld ? 0.12 : 0.075
+      this.stringPlug.wake(this.bowTravel ? t + hold + release * 6 : t + 1)
       const midis = step.strings.midi
       for (let voice = 0; voice < midis.length; voice++) {
         const hz = midiHz(midis[voice]), oscs = this.stringOscs[voice]
         for (let oi = 0; oi < oscs.length; oi++) oscs[oi].frequency.setValueAtTime(hz, t)
       }
-      this.stringVca.gain.setTargetAtTime(0.6 * step.strings.velocity, t, this.themedWorld ? 0.033 : 0.012)
-      this.stringVca.gain.setTargetAtTime(0, t + (this.themedWorld ? duration * 0.85 : 0.06), this.themedWorld ? 0.12 : 0.075)
+      if (this.bowTravel) this.stringVca.gain.cancelScheduledValues(t)
+      this.stringVca.gain.setTargetAtTime(0.6 * step.strings.velocity, t, this.bowTravel ? 0.11 : this.themedWorld ? 0.033 : 0.012)
+      this.stringVca.gain.setTargetAtTime(0, t + hold, release)
     }
     // The breath: pads, drone and bass fall away and leave the hall ringing. The impact restores them.
     if (!this.themedWorld) {

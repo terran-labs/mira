@@ -1,5 +1,5 @@
 import { SOUNDSCAPE_CATALOG, type SoundscapeProfile, type SoundscapeTarget } from './soundscapes'
-import { WORLD_ARRANGEMENTS, type TravelBar } from './WorldArrangements'
+import { WORLD_ARRANGEMENTS, WORLD_OPENINGS, WORLD_REPRISES, type TravelBar } from './WorldArrangements'
 
 /** Sixteenth-note offset, scale degree above the tonic (motif) or current root (bass), and gate. */
 export type ThemeHit = readonly [step: number, degree: number, gate: number]
@@ -28,6 +28,8 @@ export interface WorldTheme {
   readonly tine: Tine
   readonly pulse?: 'road' | 'orbit'
   readonly arrangement: readonly TravelBar[]
+  readonly opening: readonly [TravelBar, TravelBar]
+  readonly reprise: Readonly<Partial<Record<number, TravelBar>>>
 }
 
 const THEMES = {
@@ -156,11 +158,14 @@ const THEMES = {
     kick: [0, 5, 12], snare: [8, 14], weight: .73,
     tine: { overtone: .2, texture: .125, ring: .98 },
   },
-} as const satisfies Record<Exclude<SoundscapeTarget, 'lobby'>, Omit<WorldTheme, 'arrangement'>>
+} as const satisfies Record<Exclude<SoundscapeTarget, 'lobby'>, Omit<WorldTheme, 'arrangement' | 'opening' | 'reprise'>>
 
 const themeByProfile = new Map<string, WorldTheme>()
 for (const target of Object.keys(THEMES) as (keyof typeof THEMES)[]) {
-  const theme: WorldTheme = { ...THEMES[target], arrangement: WORLD_ARRANGEMENTS[target] }
+  const theme: WorldTheme = {
+    ...THEMES[target], arrangement: WORLD_ARRANGEMENTS[target],
+    opening: WORLD_OPENINGS[target], reprise: WORLD_REPRISES[target],
+  }
   for (const profile of SOUNDSCAPE_CATALOG[target]) themeByProfile.set(profile.id, theme)
 }
 

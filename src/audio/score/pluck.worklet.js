@@ -101,7 +101,9 @@ class Pluck extends AudioWorkletProcessor {
       }
       voice.at = at
       // Track the envelope so a finished string frees its voice.
-      voice.level = Math.max(peak, voice.level * 0.9)
+      // A partial opening quantum can contain only the strike's zero crossing.
+      // Judge decay after the first full quantum so a quiet onset is not stolen.
+      if (firstFrame === 0) voice.level = Math.max(peak, voice.level * 0.9)
     }
     return true
   }

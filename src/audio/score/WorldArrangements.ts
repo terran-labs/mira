@@ -1,5 +1,5 @@
-/** Step, degree relative to the sounding chord, gate, and optional stereo placement. */
-export type Figure = readonly [step: number, degree: number, gate: number, pan?: number]
+/** Step, chord-relative degree, gate, stereo placement, and delay within the step. */
+export type Figure = readonly [step: number, degree: number, gate: number, pan?: number, delay?: number]
 export type TravelVoice = 'pluck' | 'arp' | 'lead' | 'brass' | 'bell' | 'bass'
 export type TravelBar = Partial<Record<TravelVoice, readonly Figure[]>> & {
   readonly strings?: readonly [number, number, number] // Closed or open voicing, in scale degrees.
@@ -109,3 +109,91 @@ export const WORLD_ARRANGEMENTS = {
     { pluck: [[2, 0, 8]], bass: [[0, 0, 10]], kick: [0] },
   ],
 } as const satisfies Record<string, readonly TravelBar[]>
+
+/** Two quiet bars announce each world before the player moves. */
+export const WORLD_OPENINGS = {
+  alpine: [
+    { pluck: [[1, -2, 2, undefined, .32], [3, 0, 4], [8, 4, 5, undefined, .23]], arp: [[14, -3, 4]] },
+    { pluck: [[2, 2, 3, undefined, .28], [5, 3, 5], [12, 1, 7]], arp: [[9, -1, 3]] },
+  ],
+  moon: [
+    { pad: [-3, 4, 9, 11], pluck: [[2, 12, 10, -.22], [10, 9, 11, .28]] },
+    { pad: [-5, 2, 7, 10], pluck: [[3, 6, 11, -.19]], lead: [[10, -3, 11]] },
+  ],
+  obsidian: [
+    { bell: [[0, 2, 6, -.46], [10, 6, 5, .4]], pluck: [[3, -4, 8, .48, .32], [15, -1, 7, -.52, .28]] },
+    { bell: [[6, 3, 7, -.35]], pluck: [[10, -3, 8, .46, .38]] },
+  ],
+  volcanic: [
+    { brass: [[0, -3, 8]], pluck: [[9, 0, 4], [14, -1, 5]] },
+    { brass: [[4, -2, 7]], pluck: [[13, 2, 5]] },
+  ],
+  desert: [
+    { strings: [-3, 2, 5], pluck: [[1, 2, 2], [4, 3, 1], [5, 5, 2], [11, 4, 1], [12, 2, 5]] },
+    { pluck: [[3, 1, 2], [7, 3, 1], [8, 4, 5]], arp: [[14, -2, 4]] },
+  ],
+  archipelago: [
+    { bell: [[2, 5, 3, -.23], [8, 7, 4, -.25]], pluck: [[5, 1, 3, .27, .13], [12, 3, 5, .31]] },
+    { bell: [[0, 8, 4, .25], [10, 6, 5, -.3]], pluck: [[4, 4, 3, -.24], [14, 2, 5, .27]] },
+  ],
+  ice: [
+    { pad: [-4, 0, 4, 9], strings: [-4, 2, 9], pluck: [[1, 9, 7], [10, 7, 8]], arp: [[5, -4, 7]] },
+    { pad: [-2, 2, 4, 7], pluck: [[5, 5, 10]], arp: [[2, -2, 7], [12, 0, 6]] },
+  ],
+  badlands: [
+    { lead: [[0, -1, 5], [7, 2, 5]], pluck: [[5, -4, 2], [13, -2, 4]] },
+    { pluck: [[2, 1, 2], [5, -1, 2], [8, 0, 7]] },
+  ],
+  swamp: [
+    { pluck: [[3, -2, 6, -.38], [11, -4, 8, .48, .39]], arp: [[7, 1, 2]] },
+    { pluck: [[6, 2, 5, .35], [14, -1, 7, -.43, .29]], arp: [[2, -1, 4]] },
+  ],
+  ares: [
+    { brass: [[1, 0, 4], [6, 2, 3], [10, 6, 7]], arp: [[9, -2, 2]] },
+    { pluck: [[5, 4, 3], [13, 1, 6]], brass: [[9, 4, 5]] },
+  ],
+} as const satisfies Record<keyof typeof WORLD_ARRANGEMENTS, readonly [TravelBar, TravelBar]>
+
+/** Replace selected bars on the second pass. Keep the pulse break and change who answers it. */
+export const WORLD_REPRISES = {
+  alpine: {
+    0: { bass: roadPedal, lead: [[3, 7, 8], [12, 6, 5]], kick: [0, 8] },
+    4: { bass: roadPedal, pluck: [[1, 9, 4], [7, 11, 4], [13, 8, 4]], lead: [[5, 3, 10]], kick: [0, 4, 8, 12] },
+  },
+  moon: {
+    0: { pad: [-4, 0, 7, 12], lead: [[3, -2, 11]], pluck: [[13, 11, 11, .23]] },
+    4: { pad: [-5, 2, 6, 10], strings: [-5, 2, 10], pluck: [[1, 14, 9, -.3], [11, 10, 12, .24]], bass: orbitPedal, kick: [0] },
+  },
+  obsidian: {
+    0: { pluck: [[2, 5, 4, .4], [9, 2, 5, -.4]], bell: [[6, -2, 5, -.5], [14, 0, 5, .53]], bass: [[0, 0, 9]], kick: [0] },
+    4: { pluck: [[1, 8, 5, -.42], [11, 4, 6, .42]], bell: [[7, 1, 5, .48]], bass: [[3, 0, 8]], kick: [3] },
+  },
+  volcanic: {
+    0: { bass: [[0, 0, 5], [9, -1, 5]], brass: [[2, 2, 5], [9, -2, 5]], kick: [0, 9] },
+    3: { bass: [[0, 0, 6], [9, 4, 5]], arp: [[0, 0, 3], [6, -1, 3], [12, -3, 4]], brass: [[4, 4, 9]], kick: [0, 9] },
+  },
+  desert: {
+    0: { strings: [-3, 1, 6], arp: [[3, -1, 2], [6, 2, 1], [7, 3, 4], [13, 0, 3]], bass: [[0, 0, 6]], kick: [0, 10] },
+    3: { strings: [-4, 2, 8], pluck: [[0, 7, 2], [5, 6, 1], [6, 5, 3], [11, 4, 2]], bass: [[3, 0, 8]], kick: [3, 11] },
+  },
+  archipelago: {
+    0: { pluck: [[0, 6, 3, .3], [6, 8, 3, .27], [12, 7, 4, .25]], bell: [[3, 1, 3, -.27], [9, 3, 3, -.28]], bass: [[0, 0, 6]], kick: [0, 9] },
+    3: { pluck: [[2, 3, 3, -.32], [8, 7, 4, .31]], bell: [[5, 9, 4, .29], [13, 6, 5, -.31]], bass: [[0, 0, 8]], kick: [0, 12] },
+  },
+  ice: {
+    0: { pad: [-4, 1, 5, 10], arp: [[0, 8, 8], [8, 7, 8]], pluck: [[5, -4, 8], [13, -2, 8]], bass: [[0, 0, 12]], kick: [0] },
+    4: { pad: [-4, 0, 6, 9], strings: [-4, 2, 9], arp: [[2, 4, 9], [12, 1, 5]], pluck: [[6, -2, 8]], bass: [[0, 0, 10]], kick: [0] },
+  },
+  badlands: {
+    0: { pluck: [[1, 3, 3], [6, 2, 2], [10, -1, 4]], bass: mesaStomp, kick: [0, 10] },
+    3: { lead: [[1, 5, 5], [8, 4, 3], [13, 0, 6]], pluck: [[6, -2, 2], [11, -1, 2]], bass: [[0, 0, 5], [9, 4, 5]], kick: [0, 9] },
+  },
+  swamp: {
+    0: { bass: [[6, 0, 5], [13, -3, 3]], arp: [[0, 3, 3], [9, 1, 4]], pluck: [[4, -1, 5, .42], [14, -3, 5, -.48]], kick: [0, 13] },
+    4: { bass: [[2, 0, 7], [11, 4, 4]], pluck: [[5, 4, 4, -.4], [14, -2, 6, .44]], kick: [2, 11] },
+  },
+  ares: {
+    0: { bass: [[0, 0, 3], [3, 0, 1], [4, 4, 3], [10, 0, 5]], arp: [[2, 4, 3], [9, 7, 5]], brass: [[12, 8, 5]], kick: [0, 10] },
+    3: { brass: [[0, 9, 6], [8, 11, 7]], pluck: [[6, 3, 3], [14, 6, 4]], bass: [[0, 0, 6], [8, 4, 6]], kick: [0, 8] },
+  },
+} as const satisfies Record<keyof typeof WORLD_ARRANGEMENTS, Readonly<Partial<Record<number, TravelBar>>>>
