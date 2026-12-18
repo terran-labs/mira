@@ -138,7 +138,14 @@ describe('connected arrival court', () => {
         const support = world.castRay(ray, 4, true)
         expect(Boolean(support), `deck support at step ${i}`).toBe(true)
         const y = origin.y - support!.timeOfImpact + 1.2
-        expect(Boolean(world.intersectionWithShape({ x, y, z }, rotation, hull)), `deck clearance at step ${i}`).toBe(false)
+        const position = { x, y, z }
+        const hit = world.intersectionWithShape(position, rotation, hull)
+        const contact = hit?.contactShape(hull, position, rotation, 0)
+        const detail = hit ? JSON.stringify({
+          groups: hit.collisionGroups().toString(16), supportY: y - floor - 1.2,
+          contact: contact && { point: contact.point1, normal: contact.normal1, distance: contact.distance },
+        }) : ''
+        expect(Boolean(hit), `deck clearance at step ${i} ${detail}`).toBe(false)
       }
     } finally {
       bases.dispose()
