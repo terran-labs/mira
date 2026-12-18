@@ -853,6 +853,7 @@ class Layer {
   private readonly slotShape: Uint8Array
   private readonly hasFar: boolean
   private readonly sierra: boolean
+  private readonly glacialGrass: boolean
   // What each slot holds, by slot. Only slots where something grows are copied to the
   // instance attributes, so empty cells cost nothing to draw: most layers are sparse.
   private readonly slotOrigin: Float32Array
@@ -945,6 +946,7 @@ class Layer {
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     this.sierra = sierraForestActive(sampler.data)
+    this.glacialGrass = this.kind === 'grass' && isGlacialBasin(sampler.data)
     const count = spec.n * spec.n
     this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
     this.slotOrigin = new Float32Array(count * 3)
@@ -1723,7 +1725,10 @@ class Layer {
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
-    if (this.sierra && (wx - SIERRA_PAD.x) ** 2 + (wz - SIERRA_PAD.z) ** 2 < (SIERRA_PAD.radius + 0.8) ** 2) return false
+    // The graded shelf extends past the actual pad. Only short grass can use
+    // its apron, subject to the ordinary spawn clearance and feather below.
+    const apron = this.sierra && (wx - SIERRA_PAD.x) ** 2 + (wz - SIERRA_PAD.z) ** 2 < (SIERRA_PAD.radius + 0.8) ** 2
+    if (apron && !this.glacialGrass) return false
     let minPadDist2 = Infinity
     const spawns = this.nearSpawns
     for (let i = 0; i < spawns.length; i++) {
@@ -1840,6 +1845,7 @@ class Layer {
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return Math.round(rootCover)
+    if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
@@ -2994,11 +3000,14 @@ export class GroundCover implements System {
             const cover = 0.22 + 0.66 * shore.turf + 0.15 * shore.bank - 0.26 * shore.gravel
             if (pick >= cover) return shade
             spec.grow(ground, hash, plant)
-            if (plant.scale <= 0 && shore.turf > 0.48 && unit(hash, 17) < 0.38) {
-              plant.scale = 0.29 + 0.36 * unit(hash, 2)
-              setTint(plant, 0xc1c39a, 0.15, hash)
+            // The meadow grower also thins by its own clump field. At the
+            // inlet let wet turf win that second roll, leaving shingle open.
+            const sedge = shore.bank * (1 - shore.gravel)
+            if (plant.scale <= 0 && unit(hash, 17) < Math.max(sedge, shore.turf > 0.48 ? 0.38 : 0)) {
+              plant.scale = 0.34 + 0.50 * unit(hash, 2) + 0.38 * sedge
+              setTint(plant, sedge > 0.35 ? 0xd1e4bc : 0xf7e7bb, 0.22, hash)
             }
-            plant.scale *= 0.65 + 0.24 * shore.turf + 0.12 * shore.bank
+            plant.scale *= 0.76 + 0.33 * shore.turf + 0.30 * sedge
             if (shore.open) plant.scale = Math.min(plant.scale, 0.30)
             return shade
           }

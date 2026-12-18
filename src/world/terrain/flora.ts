@@ -1274,6 +1274,36 @@ const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
 const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
 const CYAN = 0x26e8ff
 
+/** Five arcing leaves over a skirt of six shorter blades. Keep the same 21
+ * triangles as the standard grass tuft, with the finer tips nearest the eye. */
+function alpineSedge(): THREE.BufferGeometry {
+  const b = new Builder(0.2)
+  const root = C(0x233318), blade = C(0x62762c), straw = C(0xb4b365)
+  for (let i = 0; i < 11; i++) {
+    const angle = i * 2.399963
+    const x = Math.cos(angle), z = Math.sin(angle)
+    const low = i >= 5
+    const spread = (low ? 0.13 : 0.04) + 0.09 * r01(i, 27)
+    const h = (low ? 0.23 : 0.46) * (0.65 + 0.35 * r01(i, 32))
+    const lean = 0.12 + 0.15 * r01(i, 66)
+    const w = 0.022 + 0.018 * r01(i, 57)
+    const point = (radius: number, y: number, side: number) => [x * radius - z * side, y, z * radius + x * side]
+    const a = point(spread, -0.025, -w), c = point(spread, -0.025, w)
+    const tip = point(spread + lean, h, w * (r01(i, 81) - 0.5))
+    const tint = blade.clone().lerp(straw, r01(i, 56))
+    if (low) {
+      b.tri(a, c, tip, [root, root, tint], [0, 0, 0.6], 1)
+    } else {
+      const l = point(spread + lean * 0.26, h * 0.65, -w * 0.63)
+      const r = point(spread + lean * 0.26, h * 0.65, w * 0.63)
+      b.tri(a, c, r, [root, root, blade], [0, 0, 0.42], 1)
+      b.tri(a, r, l, [root, blade, blade], [0, 0.42, 0.42], 1)
+      b.tri(l, r, tip, [blade, blade, tint], [0.42, 0.42, 1], 1)
+    }
+  }
+  return b.build()
+}
+
 function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
   // The wildflower preview (issue 313): several kinds in pockets in place of the one daisy.
   const wild = wildflowers.value > 0
@@ -1291,7 +1321,9 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
       // sun-dried gold patches and bare earth showing between clumps.
-      n: 176, spacing: 0.8, shade: true, maxHeight: treeLine, ...grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 }),
+      n: 176, spacing: 0.8, shade: true, maxHeight: treeLine,
+      ...(shore ? { geometry: alpineSedge(), far: farTuft(7, 0.46, 0x233318, 0x9da850, { width: 0.037, curl: 0.12 }) }
+        : grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 })),
       grow(c, h, out) {
         if (c.y > treeLine) return
         const thin = c.y > treeLine60 ? 0.5 * smooth(treeLine60, treeLine, c.y) : 0
