@@ -46,7 +46,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, unit } from './flora'
+import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
@@ -56,6 +56,8 @@ import { hash2, phash2, pperlin, smoothstep } from './noise'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
+import { isGlacialBasin } from './sierraBasin'
+import { makeSierraShoreField } from './sierraShore'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -942,7 +944,7 @@ class Layer {
     private readonly rootCover?: (ground: Ground, hash: number, plant: Plant) => number,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
-    this.sierra = sierraForestActive(sampler.data)
+    this.sierra = sierraForestActive(sampler.data) || isGlacialBasin(sampler.data)
     const count = spec.n * spec.n
     this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
     this.slotOrigin = new Float32Array(count * 3)
@@ -1717,6 +1719,7 @@ class Layer {
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     if (y < sea + (this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN) || y > this.maxHeight || UP.y < 0.84) return false
+    if (this.spec.forestFloor === 'stone' && UP.y < 0.94 && isGlacialBasin(data)) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
@@ -2932,13 +2935,14 @@ export class GroundCover implements System {
     const data = this.sampler.data
     const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
     const ascent = alpineAscentActive(data)
-    const sierra = sierraForestActive(data)
+    const glacial = isGlacialBasin(data)
+    const sierra = sierraForestActive(data) || glacial
     this.treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
     shadeTint.value.setHex(flora.shade)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
-    const specs = (this.budget.density > 0 ? flora.layers(this.treeLine).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
+    const specs = (this.budget.density > 0 ? flora.layers(this.treeLine, glacial).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
       if (spec.motes) return spec
       const expandedN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
       return expandedN === spec.n ? spec : { ...spec, n: expandedN }
@@ -2950,6 +2954,8 @@ export class GroundCover implements System {
     const valley = !sierra && (ascent || alpineValleyActive(data))
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
+    const shoreField = glacial ? makeSierraShoreField(data.size, seed) : null
+    const shore = { bank: 0, gravel: 0, turf: 0, open: false }
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
@@ -2965,7 +2971,38 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n < SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const growForestFloor = forestFloor && !spec.motes
+      const growForestFloor = shoreField && !spec.motes
+        ? (ground: Ground, hash: number, plant: Plant): number => {
+            const x = wrapCoord(ground.x, data.size), z = wrapCoord(ground.z, data.size)
+            shoreField(x, z, ground.y, shore)
+            forestFloor?.(x, z, floor)
+            const pick = unit(hash, 11)
+            if (spec.forestFloor === 'stone') {
+              if (shore.open || pick >= 0.045 + 0.40 * shore.gravel + 0.08 * floor.shelter) return 0
+              plant.scale = (0.33 + 0.53 * unit(hash, 2)) * (0.82 + 0.28 * shore.gravel)
+              setTint(plant, unit(hash, 6) < 0.42 ? 0xaeb3ad : 0xc5bdab, 0.14, hash)
+              return 0
+            }
+            if (!shading) {
+              if (!shore.open && pick < 0.15 + 0.44 * shore.turf + 0.23 * shore.bank) {
+                spec.grow(ground, hash, plant)
+                plant.scale *= 0.63 + 0.26 * shore.turf
+              }
+              return 0
+            }
+            const shade = 90 * floor.root * floor.soil * (1 - ground.flow) + 23 * shore.gravel
+            const cover = 0.22 + 0.66 * shore.turf + 0.15 * shore.bank - 0.26 * shore.gravel
+            if (pick >= cover) return shade
+            spec.grow(ground, hash, plant)
+            if (plant.scale <= 0 && shore.turf > 0.48 && unit(hash, 17) < 0.38) {
+              plant.scale = 0.29 + 0.36 * unit(hash, 2)
+              setTint(plant, 0xc1c39a, 0.15, hash)
+            }
+            plant.scale *= 0.65 + 0.24 * shore.turf + 0.12 * shore.bank
+            if (shore.open) plant.scale = Math.min(plant.scale, 0.30)
+            return shade
+          }
+        : forestFloor && !spec.motes
         ? (ground: Ground, hash: number, plant: Plant): number => {
             forestFloor(ground.x, ground.z, floor)
             const rootShade = shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0

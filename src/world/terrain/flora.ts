@@ -127,7 +127,7 @@ export interface LayerSpec {
 }
 
 export interface Flora {
-  layers(treeLine: number): LayerSpec[]
+  layers(treeLine: number, sierraShore?: boolean): LayerSpec[]
   /** The ground under dense growth is multiplied by this colour. */
   shade: number
 }
@@ -848,6 +848,44 @@ export function stone(): THREE.BufferGeometry {
   return b.build()
 }
 
+/** A weathered cobble with two smaller chips, drawn in the existing stone slot. */
+export function sierraShingle(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.11)
+  const base = C(0x353731), side = C(0x66685f), top = C(0xa8a498)
+  const still = [0, 0, 0]
+  const add = (n: number, ox: number, oz: number, rx: number, rz: number, height: number, phase: number, full: boolean) => {
+    const ring = (scale: number, y: number, shift: number) => Array.from({ length: n }, (_, i) => {
+      const a = i * Math.PI * 2 / n
+      const irregular = 1 + 0.12 * Math.cos(3 * a + phase) + 0.08 * Math.sin(2 * a - phase)
+      return [ox + rx * scale * irregular * Math.cos(a) + shift, y + shift * Math.sin(a + phase),
+        oz + rz * scale * irregular * Math.sin(a)]
+    })
+    const rings = [ring(1, -.16, 0), ring(.97, height * .28, 0)]
+    if (full) rings.push(ring(.65, height * .83, rx * .12))
+    const shades = [base, side, top]
+    for (let i = 0; i < rings.length - 1; i++) {
+      for (let k = 0; k < n; k++) {
+        const j = (k + 1) % n
+        const [p, q, upper, next] = [rings[i][k], rings[i][j], rings[i + 1][k], rings[i + 1][j]]
+        b.tri(p, q, next, [shades[i], shades[i], shades[i + 1]], still, STONE_TINT)
+        b.tri(p, next, upper, [shades[i], shades[i + 1], shades[i + 1]], still, STONE_TINT)
+      }
+    }
+    const last = rings[rings.length - 1]
+    const crown = [ox + rx * .19, height, oz - rz * .13]
+    for (let k = 0; k < n; k++) {
+      const shoulder = full ? top : side
+      b.tri(crown, last[k], last[(k + 1) % n], [top, shoulder, shoulder], still, STONE_TINT)
+    }
+  }
+  add(8, -.04, .02, .24, .19, .16, .8, !far)
+  if (!far) {
+    add(5, .23, -.13, .105, .08, .071, 1.9, false)
+    add(5, .10, .25, .096, .063, .057, 3, false)
+  }
+  return b.build()
+}
+
 /**
  * A desert succulent: a low rosette of thick pointed leaves in two rings, each leaf folded
  * along its keel so it has a lit face and a shaded face. Dusty sage, flushing toward the
@@ -1236,7 +1274,7 @@ const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
 const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
 const CYAN = 0x26e8ff
 
-function alpineLayers(treeLine: number): LayerSpec[] {
+function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
   // The wildflower preview (issue 313): several kinds in pockets in place of the one daisy.
   const wild = wildflowers.value > 0
   const treeLine60 = treeLine * 0.6
@@ -1345,7 +1383,9 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Stones, scattered and in small fields, more of them toward the heights.
-      n: 48, spacing: 3.2, geometry: stone(), forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
+      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
+      far: shore ? sierraShingle(true) : undefined,
+      forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.64) return
@@ -1612,7 +1652,7 @@ const BARE: Flora = { layers: () => [], shade: 0xffffff }
 export const FLORA: Record<number, Flora> = {
   0: { layers: () => volcanicLayers(EMBERS), shade: 0x4a2a2a },
   1: { layers: () => desertLayers(true), shade: 0xa08a68 },
-  2: { layers: (treeLine) => alpineLayers(treeLine), shade: 0x7a9060 },
+  2: { layers: alpineLayers, shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },
   4: BARE,
   5: { layers: () => volcanicLayers(SEAMS), shade: 0x605a70 },
