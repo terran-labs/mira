@@ -97,6 +97,12 @@ function travelForPreset(id: GameplayStateId): number | undefined {
   if (id === 'cruise' || id === 'fast') return 1
 }
 
+const isOpeningAudition = (id: GameplayStateId): boolean => id === 'calm' || id === 'cruise'
+
+export function auditionPresetGrowth(preset: Pick<ReturnType<typeof gameplayStateById>, 'id' | 'growth'>): number {
+  return isOpeningAudition(preset.id) ? 0 : preset.growth
+}
+
 function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile, air: number): ScoreInput {
   const playing = state.target !== 'lobby'
   return {
@@ -165,7 +171,7 @@ export async function mountAudio(
     wind: initialPreset.wind,
     hour: initialPreset.hour,
     landmarkDist: initialPreset.landmarkDist,
-    growth: initialPreset.growth,
+    growth: auditionPresetGrowth(initialPreset),
     autoBattle: initialPreset.autoBattle,
     ground: 1,
     masterVolume: masterVolume.value,
@@ -684,7 +690,7 @@ export async function mountAudio(
     lobbyDialsBox.hidden = !inLobby
     stateHint.textContent = inLobby
       ? 'Lobby stays serene at rest. Pick any planet above to audition flight, battle, water, and lava.'
-      : 'Parked plays the resting theme. Underway previews the rhythm after sustained travel.'
+      : 'Parked and Underway start at the opening. Use Arc Build Progress to hear later sections.'
 
     for (const [id, radio] of stateRadios) radio.checked = id === state.gameplayState
     syncSaveStatus()
@@ -705,25 +711,34 @@ export async function mountAudio(
     state.ambienceLevel = p.ambienceGain
   }
 
+  function cueWorldOpening(): void {
+    if (state.target !== 'lobby' && isOpeningAudition(state.gameplayState)) score?.cue('still')
+  }
+
   function selectTarget(next: SoundscapeTarget): void {
+    const changed = next !== state.target
     state.target = next
     state.variation = auditionPicks[next] ?? cleanVariationIndex(biomeVariation.value)
     const p = currentProfile()
     applyVariationMix(p)
+    if (changed) cueWorldOpening()
     if (score && state.heat > 0) score.mood.heat = state.heat
     syncUI()
   }
 
   function selectVariation(idx: VariationIndex): void {
+    const changed = idx !== state.variation
     state.variation = idx
     auditionPicks[state.target] = idx
     const p = currentProfile()
     applyVariationMix(p)
+    if (changed) cueWorldOpening()
     syncUI()
   }
 
   function applyGameplayPreset(id: GameplayStateId): void {
     const preset = gameplayStateById(id)
+    const changed = preset.id !== state.gameplayState
     state.gameplayState = preset.id
     state.speed = id === 'calm' ? 0 : preset.speed
     state.throttle = id === 'calm' ? 0 : preset.throttle
@@ -740,12 +755,13 @@ export async function mountAudio(
     state.wind = preset.wind
     state.hour = preset.hour
     state.landmarkDist = preset.landmarkDist
-    state.growth = preset.growth
+    state.growth = auditionPresetGrowth(preset)
     state.autoBattle = preset.autoBattle
     if (score) {
       score.mood.heat = preset.heat
       score.setMatch({ holding: preset.holding, contested: preset.contested, progress: preset.progress })
     }
+    if (changed) cueWorldOpening()
     syncUI()
   }
 
