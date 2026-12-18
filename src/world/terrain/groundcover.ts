@@ -936,6 +936,8 @@ class Layer {
     private readonly mushrooms?: SceneryOccupancy,
     /** Dirty 16x16 tile flags for `cover` (11x11 tiles), set only when a cover byte changes. */
     private readonly coverDirtyTiles: Uint8Array | null = null,
+    /** Optional root shade for an accepted grass cell, in the existing cover byte. */
+    private readonly rootCover?: (ground: Ground, hash: number, plant: Plant) => number,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const count = spec.n * spec.n
@@ -1826,7 +1828,9 @@ class Layer {
     }
     const p = this.plant
     p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
-    this.spec.grow(g, h, p)
+    let rootCover = 0
+    if (this.rootCover) rootCover = this.rootCover(g, h, p)
+    else this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return false
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
@@ -1849,7 +1853,7 @@ class Layer {
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
     G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
-    this.writeCover(s, Math.min(255, Math.round(180 * Math.min(1.4, p.scale))))
+    this.writeCover(s, Math.round(Math.max(rootCover, 180 * Math.min(1.4, p.scale))))
     return true
   }
 
@@ -2939,7 +2943,7 @@ export class GroundCover implements System {
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     const valley = ascent || alpineValleyActive(data)
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
-    const floor = { shelter: 0, meadow: 0, soil: 0 }
+    const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const canopy = ascent ? forestOccupancy(data) : null
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
@@ -2953,22 +2957,26 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n < SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const plantedSpec: LayerSpec = forestFloor && !spec.motes && spec.forestFloor !== 'stone' ? {
-        ...spec,
-        grow(ground, hash, plant) {
-          forestFloor(ground.x, ground.z, floor)
-          const low = spec.forestFloor === 'low'
-          const cover = low ? floor.soil * (0.28 + 0.62 * floor.shelter)
-            : floor.soil * (0.28 + 0.72 * floor.meadow + (shading ? 0.16 : 0) * floor.shelter)
-          if (unit(hash, 11) > cover) return
-          spec.grow(ground, hash, plant)
-          if (shading) {
-            plant.scale *= 1 - 0.45 * floor.shelter
-            plant.r *= 1 - 0.20 * floor.shelter
-            plant.g *= 1 - 0.26 * floor.shelter
+      const growForestFloor = forestFloor && !spec.motes && spec.forestFloor !== 'stone'
+        ? (ground: Ground, hash: number, plant: Plant): number => {
+            forestFloor(ground.x, ground.z, floor)
+            const low = spec.forestFloor === 'low'
+            const cover = low ? floor.soil * (0.28 + 0.62 * floor.shelter)
+              : floor.soil * (0.28 + 0.72 * floor.meadow + (shading ? 0.16 : 0) * floor.shelter)
+            if (unit(hash, 11) > cover) return 0
+            spec.grow(ground, hash, plant)
+            if (!(plant.scale > 0)) return 0
+            if (shading || low) {
+              // Low mossy turf in the grove and short, warmer tussocks on exposed ground.
+              plant.scale *= 1 - 0.42 * floor.shelter - 0.25 * floor.dry
+              plant.r *= 0.86 + 0.24 * floor.dry - 0.10 * floor.shelter
+              plant.g *= 0.88 - 0.13 * floor.dry - 0.13 * floor.shelter
+              plant.b *= 0.89 - 0.19 * floor.dry
+            }
+            return shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
           }
-        },
-      } : !valley || spec.motes ? spec : {
+        : undefined
+      const plantedSpec: LayerSpec = growForestFloor || !valley || spec.motes ? spec : {
         ...spec,
         grow(ground, hash, plant) {
           const underTrees = canopy?.overlaps(ground.x, ground.z, 3)
@@ -2978,7 +2986,7 @@ export class GroundCover implements System {
           }
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }

@@ -94,16 +94,18 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     const cached = cache.get(key)
     if (cached) return cached
     const x = ix * spacing - half, z = iz * spacing - half
-    let open = 1
+    let open = 1, rootOpen = 1
     for (const crown of trees.candidates(x, z)) {
       const dx = wrapDelta(x, crown.x, data.size), dz = wrapDelta(z, crown.z, data.size)
-      open *= 1 - 0.76 * smoothstep(crown.radius + crown.clearance, crown.radius * 0.6, Math.hypot(dx, dz))
+      const distance = Math.hypot(dx, dz)
+      open *= 1 - 0.76 * smoothstep(crown.radius + crown.clearance, crown.radius * 0.6, distance)
+      rootOpen *= 1 - smoothstep(crown.radius + 3, crown.radius * 0.28, distance)
     }
     const row = Math.round(iz * spacing / data.cell)
     const col = Math.round(ix * spacing / data.cell)
     const rock = data.volcanic[row * data.resolution + col]
-    const result = { shelter: 0, meadow: 0, soil: 0 }
-    alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, result)
+    const result = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
+    alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, 1 - rootOpen, result)
     if (cache.size >= 4096) cache.clear()
     cache.set(key, result)
     return result
@@ -116,6 +118,8 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     const dx = fx - ix, dz = fz - iz
     const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1)
     out.shelter = lerp(lerp(a.shelter, b.shelter, dx), lerp(c.shelter, d.shelter, dx), dz)
+    out.root = lerp(lerp(a.root, b.root, dx), lerp(c.root, d.root, dx), dz)
+    out.dry = lerp(lerp(a.dry, b.dry, dx), lerp(c.dry, d.dry, dx), dz)
     out.meadow = lerp(lerp(a.meadow, b.meadow, dx), lerp(c.meadow, d.meadow, dx), dz)
     out.soil = lerp(lerp(a.soil, b.soil, dx), lerp(c.soil, d.soil, dx), dz)
   }

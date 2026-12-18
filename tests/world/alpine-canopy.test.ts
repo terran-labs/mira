@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from '../../src/world/terrain/alpineNeedleAtlas'
-import { ALPINE_CROWN_RADIUS } from '../../src/world/terrain/alpineCanopy'
+import { ALPINE_CROWN_RADIUS, alpineCanopyLine, alpineFloorTerrain } from '../../src/world/terrain/alpineCanopy'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
 import { alpineForestFloorSampler, forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -54,7 +54,7 @@ describe('Detailed canopy on other Alpine seeds', () => {
     const x = data.trees[0], y = data.trees[1], z = data.trees[2]
     const isolated = { ...data, trees: new Float32Array([x, y, z, 1, SPECIES.conifer]) }
     const floor = alpineForestFloorSampler(new HeightSampler(isolated))!
-    const grove = { shelter: 0, meadow: 0, soil: 0 }
+    const grove = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const clearing = { ...grove }, wrapped = { ...grove }
     floor(x, z, grove)
     floor(x + 48, z, clearing)
@@ -63,6 +63,17 @@ describe('Detailed canopy on other Alpine seeds', () => {
     expect(wrapped.shelter).toBeCloseTo(grove.shelter)
     expect(wrapped.meadow).toBeCloseTo(grove.meadow)
     expect(wrapped.soil).toBeCloseTo(grove.soil)
+    expect(wrapped.dry).toBeCloseTo(grove.dry)
+    expect(wrapped.root).toBeCloseTo(grove.root)
+    expect(grove.root).toBeGreaterThan(clearing.root)
+
+    const sampler = new HeightSampler(data)
+    const line = alpineCanopyLine(data)
+    const turf = { ...grove }, granite = { ...grove }
+    alpineFloorTerrain(sampler, x, z, 0, 1, line, 0, 0, turf)
+    alpineFloorTerrain(sampler, x, z, 1, 0.8, line, 0, 0, granite)
+    expect(turf.soil).toBeGreaterThan(granite.soil)
+    expect(granite.dry).toBeGreaterThanOrEqual(turf.dry)
     expect(data.alpineAscent).toBeUndefined()
     expect(alpineAscentActive(data)).toBe(false)
     const planted = new Set<number>()
