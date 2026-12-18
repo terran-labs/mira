@@ -18,10 +18,10 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   // Keep the astronomical sky and the occasional aurora over the divide.
   'weather.auroraFrequency': 0.06,
   'sky.meteors': 0.2,
-  'weather.cloudCoverage': 0.19,
-  'weather.cloudDensity': 0.24,
+  'weather.cloudCoverage': 0.15,
+  'weather.cloudDensity': 0.16,
   'weather.cloudElevation': 0.8,
-  'weather.cloudScale': 0.0002,
+  'weather.cloudScale': 0.00017,
   // The atmospheric sky supplies both aerial extinction and the horizon veil.
   // Keep most of the visible moisture down on the lake instead.
   'weather.aerialRayleigh': 0.09,
