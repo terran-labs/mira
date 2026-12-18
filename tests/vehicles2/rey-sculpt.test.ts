@@ -46,27 +46,37 @@ describe('Rey sculpt', () => {
       const { surfaceId } = mesh.geometry.attributes
       const index = mesh.geometry.index!
       const { start, count } = mesh.geometry.drawRange
-      const mixed = new Set<number>()
+      const skin = palette.findIndex(material => material.color.getHexString() === skinHex.slice(1))
+      expect(skin).toBeGreaterThanOrEqual(0)
+      const skinSlots = new Set<number>()
+      const otherBlends = new Set<number>()
       for (let i = start; i < Math.min(start + count, index.count); i += 3) {
         const ids = [surfaceId.getX(index.getX(i)), surfaceId.getX(index.getX(i + 1)),
           surfaceId.getX(index.getX(i + 2))]
         const first = Math.min(...ids), last = Math.max(...ids)
         if (first === last) continue
-        // Fragment rounding can only select one of the two authored finishes.
-        expect(last).toBe(first + 1)
-        if (mixed.has(first)) continue
-        const a = palette[first], b = palette[last]
-        expect(wetDarkening(roleOf(a, mesh.name), a.roughness))
-          .toBe(wetDarkening(roleOf(b, mesh.name), b.roughness))
-        mixed.add(first)
+        if (first >= skin && last <= skin + 2) {
+          for (const id of ids) skinSlots.add(id)
+        } else {
+          // The iris still interpolates only its two adjacent slots.
+          expect(first).toBeGreaterThan(skin + 2)
+          expect(last).toBe(first + 1)
+          otherBlends.add(first)
+        }
+        const a = palette[first]
+        // Wet film can round to the middle slot even if a triangle skips it.
+        for (let slot = first + 1; slot <= last; slot++) {
+          const b = palette[slot]
+          expect(wetDarkening(roleOf(a, mesh.name), a.roughness))
+            .toBe(wetDarkening(roleOf(b, mesh.name), b.roughness))
+        }
       }
-      const skin = palette.findIndex(material => material.color.getHexString() === skinHex.slice(1))
-      expect(skin).toBeGreaterThanOrEqual(0)
-      expect(mixed.has(skin)).toBe(true)
-      expect(mixed.size).toBe(2)
-      const jaw = palette[skin + 1].color
-      expect(jaw.r).toBeGreaterThan(palette[skin].color.r)
-      return { skin, jaw: jaw.clone() }
+      expect(skinSlots).toEqual(new Set([skin, skin + 1, skin + 2]))
+      expect(otherBlends.size).toBe(1)
+      const base = palette[skin].color, blend = palette[skin + 1].color, jaw = palette[skin + 2].color
+      expect(blend.r).toBeGreaterThan(base.r)
+      expect(blend.r).toBeLessThan(jaw.r)
+      return { blend: blend.clone(), jaw: jaw.clone() }
     }
     try {
       const nearHead = nearRig.joints.head.getObjectByName('rey-sculpt-head')

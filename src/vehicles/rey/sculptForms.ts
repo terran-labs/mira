@@ -3,7 +3,7 @@ import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, spli
 
 export type SculptLevel = 0 | 1 | 2
 export type Surface = 'ceramic' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
-  | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil' | 'jaw'
+  | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil' | 'jawBlend' | 'jaw'
 export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4,
   shade?: (vertex: number) => Surface) => void
 
@@ -139,8 +139,13 @@ function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): vo
   add('skin', geometry, undefined, i => {
     const front = -Math.sin((i % sides) * 2 * Math.PI / sides)
     const y = position.getY(i)
-    // Let the shared vertex palette interpolate the throat and chin into the orange cheeks.
-    return front > .43 && y < .125 + .045 * front ? 'jaw' : 'skin'
+    // Shape the fade around the throat before the renderer interpolates the three palette colors.
+    const throat = T.MathUtils.smoothstep(front, -.18, .95)
+    const underJaw = 1 - T.MathUtils.smoothstep(y, .083 + .032 * throat, .179 + .019 * throat)
+    const warmth = throat * underJaw
+    if (warmth > .72) return 'jaw'
+    if (warmth > .24) return 'jawBlend'
+    return 'skin'
   })
 }
 

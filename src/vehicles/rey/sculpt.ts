@@ -33,7 +33,7 @@ export interface ReySculpt {
   dispose(): void
 }
 
-function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw'>, T.MeshStandardMaterial> {
+function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBlend'>, T.MeshStandardMaterial> {
   const lamp = (hex: number, intensity: number) => craftMaterial('lamp', hex, { glow: hex, glowStrength: intensity })
   const eyeRoughness = level === 2 ? .21 : .14
   return {
@@ -159,19 +159,27 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   object.name = `rey-sculpt-${level}`
   const palette = makePalette(level)
   const attachedHead = level === 0
-  const surfaces = Object.keys(palette) as Surface[]
-  const sources = Object.values(palette)
-  // Wet film rounds the interpolated ID in the fragment shader. Keep each blended
-  // pair adjacent and give both slots the same wetDarkening response.
+  const baseSlots = Object.entries(palette) as [Surface, T.MeshStandardMaterial][]
+  const jawSlots: [Surface, T.MeshStandardMaterial][] = level === 2 ? []
+    : (['jawBlend', 'jaw'] as const).map((surface): [Surface, T.MeshStandardMaterial] =>
+      [surface, craftMaterial('trim', 0xffffff, { roughness: palette.skin.roughness })])
   const cream = new T.Color(0xffe4b8)
-  const jaw = level !== 2 ? craftMaterial('trim', 0xffffff, { roughness: palette.skin.roughness }) : undefined
-  if (jaw) {
-    jaw.color.copy(palette.skin.color).lerp(cream, .50)
-    const slot = surfaces.indexOf('skin') + 1
-    sources.splice(slot, 0, jaw)
-    surfaces.splice(slot, 0, 'jaw')
+  const tintJaw = () => {
+    const skin = palette.skin.color
+    const luminance = .2126 * skin.r + .7152 * skin.g + .0722 * skin.b
+    const amount = Math.min(.36, .025 + .68 * luminance)
+    for (const [i, [, material]] of jawSlots.entries()) material.color.copy(skin).lerp(cream, amount * (i + 1) / 2)
   }
-  const material = mergedMaterial(sources)
+  tintJaw()
+  // The head and middle boots never select tread. Reuse that slot for the
+  // feather color, with contiguous skin/jaw IDs and equal wet darkening.
+  const faceSlots = jawSlots.length === 0 ? baseSlots : baseSlots.flatMap(slot =>
+    slot[0] === 'tread' ? [] : slot[0] === 'skin' ? [slot, ...jawSlots] : [slot])
+  const bodySlots = level === 1 ? faceSlots : baseSlots
+  const bodySurfaces = bodySlots.map(([surface]) => surface)
+  const headSurfaces = faceSlots.map(([surface]) => surface)
+  const material = mergedMaterial(bodySlots.map(([, source]) => source))
+  const headMaterial = attachedHead ? mergedMaterial(faceSlots.map(([, source]) => source)) : undefined
   const bakedBoard = level === 2 && boardAnchor
   const mirrors = new Map<T.Object3D, T.Bone>()
   const bones: T.Bone[] = []
@@ -213,6 +221,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const at = (joint: T.Group, proportion?: Proportion, anchor?: T.Matrix4): AddForm => {
     const bone = mirrors.get(joint)
     const index = bone ? bones.indexOf(bone) : -1
+    const surfaces = bone ? bodySurfaces : headSurfaces
     return (surface, geometry, localFrame = anchor, shade) => {
       geometry.clearGroups()
       const count = geometry.attributes.position.count
@@ -286,7 +295,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   object.add(body)
 
   const headShadow: number[] = []
-  const headMesh = attachedHead ? new T.Mesh(pack(headParts, headShadow), material) : undefined
+  const headMesh = headMaterial ? new T.Mesh(pack(headParts, headShadow), headMaterial) : undefined
   if (headMesh) {
     useShadowRange(headMesh, headShadow)
     headMesh.name = 'rey-sculpt-head'
@@ -302,7 +311,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
     else palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
     palette.skin.color.set(accent)
-    if (jaw) jaw.color.copy(palette.skin.color).lerp(cream, .50)
+    tintJaw()
     palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
   }
@@ -345,7 +354,8 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
       bodyGeometry.dispose()
       skeleton.dispose()
       material.dispose()
-      sources.forEach(source => source.dispose())
+      headMaterial?.dispose()
+      for (const [, source] of [...baseSlots, ...jawSlots]) source.dispose()
     },
   }
 }
