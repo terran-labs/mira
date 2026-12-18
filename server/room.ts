@@ -1292,7 +1292,6 @@ export class Room {
     const namedProposal = !this.publicPlanet && this.kind() !== 'public' && proposal && typeof proposal === 'object' ? proposal : null
     const namedSierra = namedProposal && this.alpineVersion(id => this.validateParam(id, namedProposal[id])) === sierraRelief ? namedProposal : null
     const incoming = namedSierra ?? (msg.params && typeof msg.params === 'object' ? msg.params : null)
-    const keepTerrain = this.establishedWorld && (currentVersion > 0 || namedProposal !== null)
     const supplied = (id: string) => incoming && Object.hasOwn(incoming, id) ? this.validateParam(id, incoming[id]) : undefined
     const requestedRelief = supplied(reliefId)
     const freshSierra = alpinePublic && !this.establishedWorld
@@ -1321,6 +1320,10 @@ export class Room {
       const value = acceptsIncoming(id) ? supplied(id) : undefined
       return value ?? (sparse ? planet?.values[id] ?? this.paramDefault(id) : this.values.get(id))
     })
+    // Idle rooms can still have parked players. A join reset would give an older
+    // client different ground, so welcome the visitor into the existing world.
+    const keepTerrain = (this.establishedWorld && (currentVersion > 0 || namedProposal !== null))
+      || (bringsWorld && proposedVersion === sierraRelief && !this.allPlayersSupportSierra())
     // A dropped player coming back for its held place: the same player carries on. So does
     // one whose hello beats the server's notice of its old connection closing (common on the
     // public address): that place is still "connected" but has gone quiet, and is taken over.
@@ -1806,8 +1809,7 @@ export class Room {
       || (id === 'world.nameSeed' && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 999999999)))
     const changesVersion = id === 'terrain.kind' || id === 'terrain.alpineAscent' || id === 'terrain.alpineRelief'
     const prospective = changesVersion ? this.alpineVersion(key => key === id ? this.validateParam(key, raw) : this.values.get(key)) : 0
-    const incompatible = prospective === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-      && [...this.players.values()].some(peer => peer.alpineRelief4 !== true)
+    const incompatible = prospective === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'] && !this.allPlayersSupportSierra()
     if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
       const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
@@ -2832,6 +2834,11 @@ export class Room {
 
   private alpinePublicSettings(): Record<string, unknown> {
     return Object.fromEntries([...Object.keys(ALPINE_SIERRA_SETTINGS), sunDayLength.def.id].map(id => [id, this.values.get(id)]))
+  }
+
+  private allPlayersSupportSierra(): boolean {
+    for (const player of this.players.values()) if (player.alpineRelief4 !== true) return false
+    return true
   }
 
   private alpineVersion(value: (id: string) => unknown): number {
