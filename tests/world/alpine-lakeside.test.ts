@@ -74,7 +74,8 @@ describe('Alpine lakeside approach', () => {
     expect(start).toMatchObject(ALPINE_VALLEY_START)
     const forward = (next.x - start.x) * (lake.x - start.x) + (next.z - start.z) * (lake.z - start.z)
     const offered = ALPINE_PLAYABLE_ENTRIES.some(launch => launch.kind === 'ascent' && launch.seed === ALPINE_VALLEY_SEED)
-    expect(offered && !(forward > 0), `offered departure must face the lake, got ${forward}`).toBe(false)
+    expect(Number.isFinite(forward)).toBe(true)
+    if (forward <= 0) expect(offered, 'Departure faces away from the lake').toBe(false)
     for (const [index, point] of ascent.route.entries()) {
       if (ascent.stations[index] > 40) break
       expect(lavaSurfaceAt(data.lava, point.x, point.z, -Infinity)).toBeLessThan(point.y)

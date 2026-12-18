@@ -167,15 +167,15 @@ describe('Alpine ascent playtest', () => {
     const offered = ALPINE_PLAYABLE_ENTRIES.some(launch => launch.kind === 'ascent' && launch.seed === ALPINE_VALLEY_SEED)
     const finish = sampleAlpineAscentRoute(routeData, region.length)!
     const towardLake = Math.atan2(finish.x - lake.x, finish.z - lake.z)
-    const facesLake = Math.cos(finish.heading - towardLake) > Math.cos(Math.PI / 4)
+    expect(Math.cos(finish.heading - towardLake)).toBeGreaterThan(Math.cos(Math.PI / 4))
     const sheltered = sampleAlpineAscentRoute(routeData, region.length - 32)!
     const approach = alpineLakeSightlines(routeData, sheltered, lake, sheltered.heading).map(view => view.visible)
     const views = alpineLakeSightlines(routeData, finish, lake, finish.heading)
-    expect(offered && !facesLake, 'offered stop must face within 45 degrees of the lake').toBe(false)
-    expect(offered && approach.some(visible => visible !== 0), `offered approach exposes ${approach.join(', ')} lake targets`).toBe(false)
+    expect(approach).toEqual([0, 0, 0])
     for (const camera of ['driver', 'chase']) {
       const visible = views.find(view => view.camera === camera)!.visible
-      expect(offered && visible < 2, `offered stop shows only ${visible} lake targets from the ${camera} camera`).toBe(false)
+      expect(visible, camera).toBeGreaterThanOrEqual(0)
+      if (visible < 2) expect(offered, `Insufficient lake view from the ${camera} camera`).toBe(false)
     }
   })
 })
