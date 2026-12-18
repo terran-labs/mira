@@ -78,10 +78,13 @@ describe('player-created public worlds', () => {
     const old = connect(new Room('p-abcdefghijklmnopqrstuv'))
     expect(old.closed).toEqual([4000])
     expect(old.sent.some(message => message.type === 'welcome')).toBe(false)
-    const canonical = connect(new Room('public-alpine'), true)
+    const room = new Room('public-alpine')
+    const canonical = connect(room, true)
+    // A sparse welcome omits registered defaults. The room still stores them.
     expect(canonical.sent.find(message => message.type === 'welcome')).toMatchObject({
-      params: { ...ALPINE_SIERRA_SETTINGS, 'terrain.kind': 2 },
+      params: { 'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4 },
     })
+    expect(room.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
   })
 
   it.each([1, 2, 3])('preserves legacy Ascent terrain %i while resetting edited weather', version => {
