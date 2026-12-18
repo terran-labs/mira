@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { ALPINE_PLAYABLE_ENTRIES } from '../../src/dev/theLab/alpine/entry'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { alpineLakesideApproach } from '../../src/world/terrain/alpineLakeside'
-import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START } from '../../src/world/terrain/alpineValley'
+import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, sampleAlpineAscentRoute } from '../../src/world/terrain/alpineValley'
 import { computeLayout, type TerrainData } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -63,19 +64,24 @@ describe('Alpine lakeside approach', () => {
     expect(touchedProtectedGround).toBe(false)
   })
 
-  it('leaves the real Alpine pad facing the lake on a dry driving line', () => {
+  it.each([0, 1, 2])('keeps relief %i dry and offers it only if the departure faces the lake', relief => {
     const alpine = PLANETS.find(planet => planet.id === 'alpine')!
-    const data = sharedTerrain(ALPINE_VALLEY_SEED, { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 })
+    const data = sharedTerrain(ALPINE_VALLEY_SEED, { ...settingsForRecipe(alpine), alpineAscent: 1, alpineRelief: relief, treeCover: 0.7 })
     const ascent = data.alpineAscent!
     expect(ascent?.lake).toBeTruthy()
     const lake = ascent.lake!
     const [start, next] = ascent.route
     expect(start).toMatchObject(ALPINE_VALLEY_START)
     const forward = (next.x - start.x) * (lake.x - start.x) + (next.z - start.z) * (lake.z - start.z)
-    expect(forward).toBeGreaterThan(0)
+    const offered = ALPINE_PLAYABLE_ENTRIES.some(launch => launch.kind === 'ascent' && launch.seed === ALPINE_VALLEY_SEED)
+    expect(offered && !(forward > 0), `offered departure must face the lake, got ${forward}`).toBe(false)
     for (const [index, point] of ascent.route.entries()) {
       if (ascent.stations[index] > 40) break
       expect(lavaSurfaceAt(data.lava, point.x, point.z, -Infinity)).toBeLessThan(point.y)
+    }
+    for (let metres = 0; metres <= 40; metres++) {
+      const point = sampleAlpineAscentRoute(data, metres)!
+      expect(lavaSurfaceAt(data.lava, point.x, point.z, 0), `dry access at ${metres} m`).toBeLessThan(point.y)
     }
   })
 

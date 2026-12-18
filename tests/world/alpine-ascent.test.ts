@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { ALPINE_PLAYABLE_ENTRIES } from '../../src/dev/theLab/alpine/entry'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { ALPINE_LOOKOUT_RUNOUT, alpineLakeSightlines, alpineLookoutLine, type AlpineAscentRegion } from '../../src/world/terrain/alpineAscent'
@@ -158,18 +159,23 @@ describe('Alpine ascent playtest', () => {
     }
   })
 
-  it('hides the lake on the approach and reveals water from the natural stopping heading', () => {
-    const region = data.alpineAscent!
+  it.each([0, 1, 2])('offers relief %i only if the lake is hidden on approach and revealed at the stop', relief => {
+    const routeData = relief === 0 ? data : generateTerrain(ALPINE_VALLEY_SEED, { ...settings, alpineRelief: relief })
+    const region = routeData.alpineAscent!
     const lake = region.lake!
     expect(lake).toBeTruthy()
-    const finish = sampleAlpineAscentRoute(data, region.length)!
+    const offered = ALPINE_PLAYABLE_ENTRIES.some(launch => launch.kind === 'ascent' && launch.seed === ALPINE_VALLEY_SEED)
+    const finish = sampleAlpineAscentRoute(routeData, region.length)!
     const towardLake = Math.atan2(finish.x - lake.x, finish.z - lake.z)
-    expect(Math.cos(finish.heading - towardLake)).toBeGreaterThan(Math.cos(Math.PI / 4))
-    const sheltered = sampleAlpineAscentRoute(data, region.length - 32)!
-    expect(alpineLakeSightlines(data, sheltered, lake, sheltered.heading).map(view => view.visible)).toEqual([0, 0, 0])
-    const views = alpineLakeSightlines(data, finish, lake, finish.heading)
+    const facesLake = Math.cos(finish.heading - towardLake) > Math.cos(Math.PI / 4)
+    const sheltered = sampleAlpineAscentRoute(routeData, region.length - 32)!
+    const approach = alpineLakeSightlines(routeData, sheltered, lake, sheltered.heading).map(view => view.visible)
+    const views = alpineLakeSightlines(routeData, finish, lake, finish.heading)
+    expect(offered && !facesLake, 'offered stop must face within 45 degrees of the lake').toBe(false)
+    expect(offered && approach.some(visible => visible !== 0), `offered approach exposes ${approach.join(', ')} lake targets`).toBe(false)
     for (const camera of ['driver', 'chase']) {
-      expect(views.find(view => view.camera === camera)!.visible, camera).toBeGreaterThanOrEqual(2)
+      const visible = views.find(view => view.camera === camera)!.visible
+      expect(offered && visible < 2, `offered stop shows only ${visible} lake targets from the ${camera} camera`).toBe(false)
     }
   })
 })

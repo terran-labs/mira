@@ -6,7 +6,7 @@ import { joinRoom } from '../../src/core/publicWorlds'
 import { parseResume, ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { roomFromQuery } from '../../src/core/roomAddress'
 import { applyStartWorld } from '../../src/core/startWorld'
-import { alpineAscentPlaytestURL } from '../../src/dev/theLab/alpine/entry'
+import { ALPINE_PLAYABLE_ENTRIES, alpineAscentPlaytestURL, alpinePlayableURL, sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { isParallelRoom } from '../../src/net/parallel'
 import { visiblePlayURL } from '../../src/ui/LobbyAddress'
 import { currentPlanet } from '../../src/world/planets'
@@ -21,6 +21,15 @@ afterEach(() => params.applySnapshot(original, 'preset'))
 const lab = new URL('https://example.test/lab.html?section=alpine&portal=1&room=public-alpine&webgl=1')
 
 describe('Alpine Ascent entry', () => {
+  it('offers both Sierra launches and only seed 1 of Alpine Ascent', () => {
+    const links = ALPINE_PLAYABLE_ENTRIES.map(launch => alpinePlayableURL(lab, launch).searchParams.get('world'))
+    expect(links).toEqual([
+      sierraPlaytestURL(lab, 373048).searchParams.get('world'),
+      sierraPlaytestURL(lab, 1).searchParams.get('world'),
+      alpineAscentPlaytestURL(lab, 1).searchParams.get('world'),
+    ])
+  })
+
   it('opens the stock Buggy in a fresh private room with just the ascent world overrides', () => {
     const url = alpineAscentPlaytestURL(lab)
     const query = url.searchParams
