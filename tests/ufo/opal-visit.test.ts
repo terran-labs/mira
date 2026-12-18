@@ -161,10 +161,14 @@ describe('the flyby', () => {
     expect(w.scene.children.filter(c => c.name === 'ufo-studies-visit')).toEqual([])
   })
 
-  it('reacquires a driver who pulls away and turns after calling, across the world seam', () => {
+  it.each([
+    { title: 'a driver who turns and pulls away after calling', speed: 20, startsDriving: 8, lateral: -7 },
+    { title: 'a hovercraft already cruising at 100 m/s', speed: 100, startsDriving: 0, lateral: 0 },
+  ])('greets $title across a world seam', ({ speed, startsDriving, lateral }) => {
     const w = world(), fake = fakeCraft()
     const size = 1024, dt = 0.25
-    let x = 485, z = 0, elapsed = 0, greetedOnTheOtherSide = false
+    let x = 485, z = 0, elapsed = 0, crossedSeam = false, greetedAfterCrossing = false
+    let previousX = x, previousYaw: number | undefined
     const visit = createOpalVisit({
       game: w, terrain: { heightAt: () => 0, wrapSize: size },
       player: () => w.player, ready: () => true, choice,
@@ -172,17 +176,26 @@ describe('the flyby', () => {
     })
     while (elapsed < 65 && !fake.disposed) {
       elapsed += dt
-      if (elapsed > 8) { x += 20 * dt; z -= 7 * dt }
+      if (elapsed > startsDriving) { x += speed * dt; z += lateral * dt }
       w.player.position.set(wrapCoord(x, size), 0, z)
+      crossedSeam ||= previousX > 0 && w.player.position.x < 0
+      previousX = w.player.position.x
       w.camera.position.copy(w.player.position).add(new THREE.Vector3(-10, 5, 5))
       w.camera.lookAt(w.player.position.x + 80, 0, z - 30)
       visit.update!(dt, 0)
-      if (fake.presence > 0.5 && fake.glow > 0.35 && w.player.position.x < 0) {
+      if (fake.presence > 0.5) {
+        const yaw = fake.object.rotation.y
+        if (previousYaw !== undefined) expect(Math.abs(yaw - previousYaw)).toBeLessThan(0.5)
+        previousYaw = yaw
+      } else {
+        previousYaw = undefined
+      }
+      if (fake.presence > 0.5 && fake.glow > 0.35 && crossedSeam) {
         const dx = nearestImage(fake.object.position.x, w.player.position.x, size) - w.player.position.x
-        if (Math.hypot(dx, fake.object.position.z - z) < VISIT_HOVER_DISTANCE * 1.7) greetedOnTheOtherSide = true
+        if (Math.hypot(dx, fake.object.position.z - z) < VISIT_HOVER_DISTANCE * 1.7) greetedAfterCrossing = true
       }
     }
-    expect(greetedOnTheOtherSide).toBe(true)
+    expect(greetedAfterCrossing).toBe(true)
     expect(fake.disposed).toBe(true)
   })
 

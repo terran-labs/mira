@@ -26,6 +26,7 @@ interface Leg {
   control: FlightPoint
   end: FlightPoint
   drift: FlightPoint
+  duration: number
   heights: number[]
   reachFrom: number
   reachTo: number
@@ -96,15 +97,15 @@ export function planVisitFlight(
   const inbound: Leg = {
     start: offset(320 * approachScale, 105 * approachScale),
     control: offset(135 * approachScale, 74 * approachScale), end: hover,
-    drift: drift(approach), heights: [], reachFrom: FAR_REACH, reachTo: NEAR_REACH,
+    drift: drift(approach), duration: approach, heights: [], reachFrom: FAR_REACH, reachTo: NEAR_REACH,
   }
   const greeting: Leg = {
-    start: meet, control: meet, end: meet, drift: drift(pause), heights: [],
+    start: meet, control: meet, end: meet, drift: drift(pause), duration: pause, heights: [],
     reachFrom: NEAR_REACH, reachTo: NEAR_REACH,
   }
   const outbound: Leg = {
     start: leave, control: offset(-12, -135, approach + pause), end: offset(255, -220, approach + pause),
-    drift: drift(depart), heights: [], reachFrom: NEAR_REACH, reachTo: FAR_REACH,
+    drift: drift(depart), duration: depart, heights: [], reachFrom: NEAR_REACH, reachTo: FAR_REACH,
   }
   buildLeg(inbound, terrain, hover.y, radius, obstacles, altitudeOffset)
   buildLeg(greeting, terrain, hover.y, radius, obstacles, altitudeOffset, true)
@@ -142,15 +143,29 @@ function sampleHeight(heights: number[], t: number): number {
   return mix(a, b, u * u * (3 - 2 * u)) + u * (1 - u) * ((1 - u) * m0 - u * m1)
 }
 
+function legOrientation(leg: Leg, t: number) {
+  const facing = derivative(leg, visitEase(t))
+  // Derivative of the easing times the Bézier tangent, plus the linear lead.
+  const rate = 30 * t * t * (1 - t) * (1 - t)
+  const vx = (facing.x * rate + leg.drift.x) / leg.duration
+  const vz = (facing.z * rate + leg.drift.z) / leg.duration
+  const speed = Math.hypot(vx, vz)
+  if (Math.hypot(leg.drift.x, leg.drift.z) < 0.1) {
+    return { yaw: headingOf(facing.x, facing.z), turn: 1 }
+  }
+  // If closing motion cancels the lead, hold the previous heading until the path
+  // gives a useful direction again.
+  return { yaw: headingOf(vx, vz), turn: visitEase(speed / 5) }
+}
+
 function sampleLeg(leg: Leg, time: number) {
   const t = clamp01(time)
   const u = visitEase(t)
   const position = legPoint(leg, u)
-  const facing = derivative(leg, u)
   return {
     x: position.x + leg.drift.x * t, z: position.z + leg.drift.z * t,
     y: sampleHeight(leg.heights, t),
-    yaw: headingOf(facing.x, facing.z), pitch: 0, roll: 0, glow: 0, reach: mix(leg.reachFrom, leg.reachTo, t),
+    ...legOrientation(leg, t), pitch: 0, roll: 0, glow: 0, reach: mix(leg.reachFrom, leg.reachTo, t),
   }
 }
 
@@ -165,8 +180,7 @@ export function sampleVisitFlight(plan: OpalVisitPlan, t: number, reaction: Visi
   }
   const u = elapsed / plan.pause
   const window = visitEase(u / 0.3) * visitEase((1 - u) / 0.3)
-  const arrive = derivative(plan.inbound, 1), leave = derivative(plan.outbound, 0)
-  const arriveYaw = headingOf(arrive.x, arrive.z), leaveYaw = headingOf(leave.x, leave.z)
+  const arriveYaw = legOrientation(plan.inbound, 1).yaw, leaveYaw = legOrientation(plan.outbound, 0).yaw
   const hover = plan.hover
   const along = sampleLeg(plan.greeting, u)
   const side = -Math.cos(hover.yaw) * reaction.x + Math.sin(hover.yaw) * reaction.z
@@ -175,7 +189,7 @@ export function sampleVisitFlight(plan: OpalVisitPlan, t: number, reaction: Visi
   const response = clamp01(reaction.speed / 24)
   return {
     x: along.x + window * reaction.x, z: along.z + window * reaction.z,
-    y: along.y + window * BOB_METRES * Math.sin(elapsed * 1.7), yaw,
+    y: along.y + window * BOB_METRES * Math.sin(elapsed * 1.7), yaw, turn: 1,
     pitch: 0.12 * window * Math.sin(elapsed * 2), roll: window * (side * 0.012 + 0.09 * Math.sin(elapsed * 1.8)),
     presence: 1, glow: window * (0.24 + 0.75 * response) * (0.65 + 0.35 * Math.sin(elapsed * 3)),
     reach: NEAR_REACH,

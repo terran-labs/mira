@@ -52,6 +52,19 @@ describe('UFO swept clearance', () => {
     expect(terrainCeiling(terrain, { minX: 508, maxX: 508, minZ: 0, maxZ: 0 }, radius, 0, 195)).toBe(121)
   })
 
+  it('points along the actual path during fast translation', () => {
+    const { terrain } = fixture()
+    const hover = { x: 508, z: 0, y: 30, yaw: Math.PI }
+    const plan = planVisitFlight(terrain, hover, 22, 1, { x: 125, z: -27 })
+    for (const t of [1, 8, plan.approach + plan.pause + 1, plan.total - 1]) {
+      const a = sampleVisitFlight(plan, t - 0.001, none), b = sampleVisitFlight(plan, t + 0.001, none)
+      const pose = sampleVisitFlight(plan, t, none)
+      const dx = b.x - a.x, dz = b.z - a.z
+      const alignment = (-Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz) / Math.hypot(dx, dz)
+      expect(alignment).toBeGreaterThan(0.99)
+    }
+  })
+
   it('accounts for localized rock or ice meshes even when the native grid is flat', () => {
     const { terrain } = fixture()
     const bounds = { minX: 506, maxX: 512, minZ: 20, maxZ: 26 }
