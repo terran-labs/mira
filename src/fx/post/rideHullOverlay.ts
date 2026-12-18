@@ -117,6 +117,10 @@ export interface RideCompositeOptions {
   projInv?: N
   /** Inverse display exposure node so the luminous contour reads steadily across day and night. */
   invExposure?: N
+  /** Cloud scatter and opacity from the eye to the hull at this pixel. */
+  cloudAtHull?: (at: N, view: N) => N
+  /** Coverage of the camera-side half. The overlay is drawn after the water surface. */
+  waterAtHull?: (view: N) => N
   /** True when the active renderer uses a reversed-Z depth buffer (far = 0, near = 1). */
   reversedDepth: boolean
 }
@@ -139,6 +143,16 @@ export function buildRideOverlayCompositeNode(
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
   const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
   const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+  const atHull = (depth: N) => {
+    if (!opts.cloudAtHull && !opts.waterAtHull) return { cloud: vec4(0), water: float(1) }
+    const view = getViewPosition(p, depth, u.projInv).toVar()
+    const water = (opts.waterAtHull?.(view) ?? float(1)).toVar()
+    const cloud = vec4(0).toVar()
+    if (opts.cloudAtHull) If(water.greaterThan(0.001), () => {
+      cloud.assign(opts.cloudAtHull!(p, view))
+    })
+    return { cloud, water }
+  }
   const farDepth = float(opts.reversedDepth ? 0 : 1)
   const closerDepth = (a: N, b: N) => (opts.reversedDepth ? max(a, b) : min(a, b))
   const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
@@ -158,9 +172,9 @@ export function buildRideOverlayCompositeNode(
       If(u.contour.lessThanEqual(0.001), () => {
         If(rideC.a.greaterThan(0.001), () => {
           const unoccluded = float(1).toVar()
+          const rideD = sampleDep(p).toVar()
           if (opts.sampleSceneDepth) {
             const sceneD = opts.sampleSceneDepth(p).toVar()
-            const rideD = sampleDep(p)
             if (opts.reversedDepth) {
               unoccluded.assign(step(sceneD.sub(1e-4), rideD))
             } else {
@@ -168,7 +182,10 @@ export function buildRideOverlayCompositeNode(
             }
           }
           const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
-          out.assign(mix(out, rideC.rgb, hullAlpha))
+          If(hullAlpha.greaterThan(0.001), () => {
+            const { cloud, water } = atHull(rideD)
+            out.assign(mix(out, rideC.rgb.mul(cloud.a.oneMinus()).add(cloud.rgb), hullAlpha.mul(water)))
+          })
         })
       }).Else(() => {
         const stepPx = max(float(1), u.dpr.mul(1.25))
@@ -254,9 +271,8 @@ export function buildRideOverlayCompositeNode(
           // only fold neighbor/diagonal/halo depths outside the solid hull so background terrain
           // never clips diagonal contour corners or the 2.2 px outer dark contrast halo (#445).
           const unoccluded = float(1).toVar()
-          if (opts.sampleSceneDepth) {
-            const sceneD = opts.sampleSceneDepth(p).toVar()
-            const hullD = rideD.toVar()
+          const hullD = float(rideD).toVar()
+          if (opts.sampleSceneDepth || opts.cloudAtHull || opts.waterAtHull) {
             If(rideC.a.lessThan(0.99), () => {
               let hd: N = closerDepth(closerDepth(hullD, dN), closerDepth(dS, closerDepth(dE, dW)))
               hd = foldDepthIfHit(hd, aNE, pNE)
@@ -269,6 +285,9 @@ export function buildRideOverlayCompositeNode(
               hd = foldDepthIfHit(hd, aHW, pHW)
               hullD.assign(hd)
             })
+          }
+          if (opts.sampleSceneDepth) {
+            const sceneD = opts.sampleSceneDepth(p).toVar()
             if (opts.reversedDepth) {
               unoccluded.assign(step(sceneD.sub(1e-4), hullD))
             } else {
@@ -279,13 +298,18 @@ export function buildRideOverlayCompositeNode(
           // Radial screen-space vignette clear (centreClear -> edgeClear).
           const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
 
-          out.assign(mix(out, rideC.rgb, hullAlpha))
+          If(unoccluded.greaterThan(0.001), () => {
+            const { cloud, water } = atHull(hullD)
+            const air = cloud.a.oneMinus().toVar()
+            out.assign(mix(out, rideC.rgb.mul(air).add(cloud.rgb), hullAlpha.mul(water)))
 
-          const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(unoccluded)
-          out.assign(mix(out, out.mul(0.18), haloAmt))
+            const outlineVisibility = unoccluded.mul(water).mul(air)
+            const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(outlineVisibility)
+            out.assign(mix(out, out.mul(0.18), haloAmt))
 
-          const contourVis = contourMask.mul(u.contour).mul(unoccluded)
-          out.addAssign(u.contourColor.mul(contourVis).mul(invExposure))
+            const contourVis = contourMask.mul(u.contour).mul(outlineVisibility)
+            out.addAssign(u.contourColor.mul(contourVis).mul(invExposure))
+          })
         })
       })
     })

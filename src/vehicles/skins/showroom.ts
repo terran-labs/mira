@@ -1209,6 +1209,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
+  material.depthWrite = first.depthWrite
+  if (material.transparent) material.userData.cloudedTransparency = true
   material.forceSinglePass = first.forceSinglePass
   material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   // Faceted panels are a property of the surface, not a look: carried into every tier.
@@ -1772,6 +1774,7 @@ function glowTint(color: N, white: number): N {
 function buildGlow(source: Standard, accent: T.Color | null): T.Material {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending })
   material.name = `${source.name || 'glow'} glow`
+  material.userData.cloudedTransparency = true
   material.fog = false
   material.forceSinglePass = true
   const level = uniform(1).onObjectUpdate(({ object }) => Number(object?.userData.glow ?? 1))
@@ -2022,6 +2025,7 @@ function buildGlass(source: Standard): T.Material {
   const material = new T.MeshPhysicalNodeMaterial()
   material.name = `${source.name || 'canopy'} glass`
   material.transparent = true
+  material.depthWrite = false
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
   material.userData.cloudedTransparency = true
@@ -2036,7 +2040,7 @@ function buildGlass(source: Standard): T.Material {
   material.metalnessNode = float(.6)
   material.clearcoatNode = float(1)
   material.clearcoatRoughnessNode = float(.03)
-  return material
+  return applyInlineRideFade(material, 'alpha')
 }
 
 /**
@@ -2315,7 +2319,22 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
         const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
         const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
-        let variant = tier === 0 && !poolPlain ? e.source : shared.get(e.source)
+        const plainSplit = tier === 0 && e.source.transparent && splitParts.has(e.mesh)
+        let variant = tier === 0 && !poolPlain && !plainSplit ? e.source : shared.get(e.source)
+        if (!variant && plainSplit) {
+          const source = e.source
+          const node = (source as Standard & { isNodeMaterial?: boolean }).isNodeMaterial
+            ? source.clone()
+            : source instanceof T.MeshPhysicalMaterial ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()
+          // Match the authored material and retain its live color and texture references.
+          const uuid = node.uuid
+          Object.assign(node, source)
+          node.uuid = uuid
+          node.userData = { ...source.userData, cloudedTransparency: true }
+          variant = weighWaterHalf(node)
+          shared.set(source, variant)
+          built.add(variant)
+        }
         if (!variant) {
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
           const useMerged = Boolean(packed) || singlePalette

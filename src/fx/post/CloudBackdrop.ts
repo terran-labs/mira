@@ -1,6 +1,6 @@
 import {
   Box2, CustomBlending, HalfFloatType, Node, NodeMaterial, NodeUpdateType, OneFactor,
-  OneMinusSrcAlphaFactor, QuadMesh, RenderTarget, RendererUtils, Vector4,
+  OneMinusSrcAlphaFactor, QuadMesh, RenderTarget, RendererUtils, Vector4, ZeroFactor,
   type Object3D, type Renderer, type WebGPURenderer,
 } from 'three/webgpu'
 import { context, output, passTexture, texture, type pass } from 'three/tsl'
@@ -28,14 +28,17 @@ function afterWater(object: Object3D, material: N): boolean {
  * also integrate the atmosphere between the eye and their own geometry.
  */
 export class CloudBackdrop extends Node {
+  static get type(): string { return 'CloudBackdrop' }
+
   readonly material = new NodeMaterial()
   readonly volume: N
-  readonly outputTexture: N
+  private readonly _outputTexture: N
+  get outputTexture(): N { return this._outputTexture }
   readonly updateBeforeType: NodeUpdateType
   private readonly scratch?: RenderTarget
   private readonly quad = new QuadMesh(this.material)
   private readonly msaaBlit?: QuadMesh
-  private readonly msaaLayer?: N
+  private readonly msaaMaterial?: NodeMaterial
   private readonly surfaceContexts = new WeakMap<object, N>()
   private readonly viewport = new Vector4()
   private readonly region = new Box2()
@@ -89,18 +92,20 @@ export class CloudBackdrop extends Node {
   ) {
     super('vec4')
     this.updateBeforeType = temporal ? NodeUpdateType.NONE : NodeUpdateType.FRAME
-    this.outputTexture = passTexture(this as never, scenePass.getTexture('output'))
+    this._outputTexture = passTexture(this as never, scenePass.getTexture('output'))
     if (!temporal) this.scratch = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false })
     if (msaa) {
-      this.msaaLayer = texture(this.scratch!.texture)
       const material = new NodeMaterial()
       material.name = 'Cloud layer on multisample scene'
       material.depthWrite = material.depthTest = false
       material.transparent = true
       material.blending = CustomBlending
-      material.blendSrc = material.blendSrcAlpha = OneFactor
-      material.blendDst = material.blendDstAlpha = OneMinusSrcAlphaFactor
-      material.outputNode = this.msaaLayer
+      material.blendSrc = OneFactor
+      material.blendDst = OneMinusSrcAlphaFactor
+      material.blendSrcAlpha = ZeroFactor
+      material.blendDstAlpha = OneFactor
+      material.outputNode = texture(this.scratch!.texture)
+      this.msaaMaterial = material
       this.msaaBlit = new QuadMesh(material)
     }
     const render = scenePass.updateBefore.bind(scenePass)
@@ -131,8 +136,9 @@ export class CloudBackdrop extends Node {
     return beauty
   }
 
-  override updateBefore(frame: N): void {
+  override updateBefore(frame: N): undefined {
     this.draw(frame, this.scratch!)
+    return undefined
   }
 
   draw(frame: N, scratch: RenderTarget): void {
@@ -184,7 +190,7 @@ export class CloudBackdrop extends Node {
 
   dispose(): void {
     this.material.dispose()
-    this.msaaBlit?.material.dispose()
+    this.msaaMaterial?.dispose()
     this.scratch?.dispose()
     super.dispose()
   }

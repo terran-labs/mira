@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
-import { pass } from 'three/tsl'
+import { pass, vec4 } from 'three/tsl'
 import { WATER_RENDER_ORDER, RIVER_OVER_STILL, FALL_OVER_RIVER } from '../../src/world/terrain/volcanics'
 import { orderFor } from '../../src/world/water/acrossSurface'
 import { autoQuality, type QualityLevel } from '../../src/core/quality'
@@ -10,14 +10,14 @@ import { taau } from '../../src/fx/post/TAAUNode'
 import { PostChain } from '../../src/fx/post/PostChain'
 import type { PostGraphPreset } from '../../src/fx/post/PostChain'
 
-it.each([true, false])('keeps the foreground over opaque cloud on consecutive frames (WebGPU copy origin %s)', webgpu => {
+it.each([true, false])('preserves the foreground color copy, water ordering and temporal history on consecutive frames (WebGPU copy origin %s)', webgpu => {
   const renderer = new T.WebGPURenderer({ canvas: { width: 81, height: 55 } as HTMLCanvasElement })
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera()
   const beauty = pass(scene, camera, { samples: 0 }).setResolutionScale(0.75)
   const temporal = taau(beauty.getTextureNode('output'), beauty.getTextureNode('depth'), null, camera, 0.75)
   const filtered = new T.Texture()
-  const backdrop = new CloudBackdrop(beauty, { value: filtered }, webgpu)
+  const backdrop = new CloudBackdrop(beauty, { value: filtered }, webgpu, vec4(0))
   temporal.cloudBackdrop = backdrop
   const frame = new T.NodeFrame()
   frame.renderer = renderer
@@ -26,10 +26,17 @@ it.each([true, false])('keeps the foreground over opaque cloud on consecutive fr
   // Only GPU submission is replaced with a single pixel of premultiplied light.
   const sky = 0.1, cloud = 0.8, glow = 0.35, cover = 0.6
   const pane = new T.Mesh(new T.BoxGeometry(), new T.MeshBasicMaterial({ transparent: true }))
+  pane.material.userData.cloudedTransparency = true
+  const baseContext = renderer.contextNode
   const stages: string[] = []
   const draw = vi.fn((part: T.Object3D) => {
     stages.push(part.name)
-    if (part.name === 'glass') pixel = glow + (1 - cover) * pixel
+    if (part.name === 'glass') {
+      expect(renderer.contextNode).not.toBe(baseContext)
+      pixel = glow + (1 - cover) * pixel
+    } else {
+      expect(renderer.contextNode).toBe(baseContext)
+    }
   })
   renderer.setRenderObjectFunction(draw)
   const layers = [
@@ -83,6 +90,7 @@ it.each([true, false])('keeps the foreground over opaque cloud on consecutive fr
       expect(beauty.opaque).toBe(true)
       expect(stages).toEqual(['far', 'sea', 'river', 'fall', 'cloud', 'glass'])
       expect(renderer.getRenderObjectFunction()).toBe(draw)
+      expect(renderer.contextNode).toBe(baseContext)
     }
   } finally {
     temporal.dispose()
@@ -124,7 +132,7 @@ it('parks clouds on an Auto drop without requiring a new graph in play', () => {
   }
 })
 
-it('only splits transparency when both scene draws can share a single sample temporal target', () => {
+it('preserves the requested AA selection when enabling depth-aware cloud compositing', () => {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   const scene = new T.Scene()
   const chain = new PostChain({ quality: { postTier: 'full' } }, {
@@ -141,10 +149,57 @@ it('only splits transparency when both scene draws can share a single sample tem
         const preset: PostGraphPreset = { level: 4, tier: 'full', shed, value: id => values[id] }
         const describe = () => chain['describeGraph'](renderer, scene, shed ? 'base' : 'full', preset)
         const on = describe()
-        expect(on.cloudBeforeTaau).toBe(on.temporalOn)
+        expect(on.cloudBeforeTaau).toBe(true)
         values['post.cloudBeforeTaau'] = false
-        expect(describe().key !== on.key).toBe(on.temporalOn)
+        const off = describe()
+        expect(off.cloudBeforeTaau).toBe(false)
+        expect(off.aaMode).toBe(on.aaMode)
+        expect(off.temporalOn).toBe(on.temporalOn)
+        expect(off.taauScale).toBe(on.taauScale)
       }
     }
   } finally { chain.dispose() }
+})
+
+it.each([false, true])('draws a non-temporal cloud backdrop with native MSAA %s', msaa => {
+  const renderer = new T.WebGPURenderer({ canvas: { width: 81, height: 55 } as HTMLCanvasElement })
+  const scene = new T.Scene()
+  const camera = new T.PerspectiveCamera()
+  const beauty = pass(scene, camera, { samples: msaa ? 4 : 0 })
+  const filtered = new T.Texture()
+  const backdrop = new CloudBackdrop(beauty, { value: filtered }, true, null, false, msaa)
+  const frame = new T.NodeFrame()
+  frame.renderer = renderer
+  const stages: string[] = []
+  vi.spyOn(renderer, 'render').mockImplementation(object => {
+    const target = renderer.getRenderTarget()
+    if (object === scene) {
+      expect(target).toBe(beauty.renderTarget)
+      stages.push(renderer.opaque ? 'scene through water' : 'late transparency')
+    } else if (object === backdrop['quad']) {
+      expect(target).toBe(backdrop['scratch'])
+      expect(target!.width).toBe(beauty.renderTarget.width)
+      stages.push('compose clouds')
+    } else {
+      expect(target).toBe(beauty.renderTarget)
+      expect(renderer.autoClear).toBe(false)
+      stages.push('blend into multisample scene')
+    }
+  })
+  vi.spyOn(renderer, 'copyTextureToTexture').mockImplementation(() => {
+    stages.push('copy color only')
+  })
+  try {
+    beauty.updateBefore(frame)
+    backdrop.updateBefore(frame)
+    expect(stages).toEqual([
+      'scene through water', 'compose clouds',
+      msaa ? 'blend into multisample scene' : 'copy color only',
+      'late transparency',
+    ])
+  } finally {
+    backdrop.dispose()
+    beauty.dispose()
+    filtered.dispose()
+  }
 })

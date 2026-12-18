@@ -84,6 +84,7 @@ import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
+import { waterHalfWeight } from '../../world/water/sideOfSurface'
 import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
 import { inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
@@ -2205,6 +2206,7 @@ export class PostChain {
     let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N } | null = null
     let backdrop: CloudBackdrop | undefined
+    let cloudAtSurface: ((at: N, view: N) => N) | undefined
     if (cloudsOn) {
       const source = this.sun as SunSource & { clouds: CloudInputs }
       const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base' }
@@ -2232,11 +2234,11 @@ export class PostChain {
       cloudCover = volume
       disposables.push(volume)
       if (cloudBeforeTaau) {
-        const prefix = cloudVolume(null, u, source, { ...march, skipHighLayers: false, temporalJitter: false }, positionView)
-        const surfaceCloud = Fn(() => {
+        cloudAtSurface = Fn(([at, view]: [N, N]) => {
+          const prefix = cloudVolume(null, u, source, { ...march, skipHighLayers: false, temporalJitter: false }, view)
           const cloud = vec4(0).toVar()
           If(u.cloudActive.greaterThan(0), () => {
-            const pw = evalPostWaterSurface(screenUV, u.projInv, u.camWorld).toVar()
+            const pw = evalPostWaterSurface(at, u.projInv, u.camWorld).toVar()
             const dry = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
             If(dry.greaterThan(0.0005), () => {
               cloud.assign(prefix.mul(dry))
@@ -2244,7 +2246,7 @@ export class PostChain {
               if (banks?.openBank) {
                 const weights = banks.openBank.input.weights
                 If(cloud.a.greaterThan(0.003).and(unifiedFogOn.greaterThan(0.5)).and(weights.x.add(weights.y).greaterThan(0)), () => {
-                  const ray = u.camWorld.mul(vec4(positionView, 0)).xyz.normalize()
+                  const ray = u.camWorld.mul(vec4(view, 0)).xyz.normalize()
                   const share = skyBankFactor(banks, u.camPos, ray)!
                   cloud.assign(vec4(mix(cloud.rgb, banks.bankColor.mul(cloud.a), share), cloud.a))
                 })
@@ -2252,8 +2254,8 @@ export class PostChain {
             })
           })
           return cloud
-        })()
-        backdrop = new CloudBackdrop(scenePass, volume, this.isWebGPU(renderer), surfaceCloud, !!temporalNode, cloudMsaa)
+        }, { at: 'vec2', view: 'vec3', return: 'vec4' })
+        backdrop = new CloudBackdrop(scenePass, volume, this.isWebGPU(renderer), cloudAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
         if (temporalNode) temporalNode.cloudBackdrop = backdrop
         else {
           color = backdrop.outputTexture
@@ -3309,13 +3311,14 @@ export class PostChain {
     }
 
     // Isolated Ride-view outer hull & screen-space outer silhouette contour (#653):
-    // composited after TAAU, FroxelFog, Clouds, and Sun effects (so TAAU never smears the
-    // 1.5 px contour and fog/clouds never punch holes) and right before ACES tonemapping.
+    // The contour stays at display resolution, with its visibility evaluated at hull depth.
     const reversedDepthRide = Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer)
     hdrStages.push((inHdr, ctx) => buildRideOverlayCompositeNode(inHdr, ctx.p, this.rideOverlay.uniforms, {
       sampleSceneDepth: ctx.sampleDepth,
       projInv: u.projInv,
       invExposure: u.invExposure,
+      cloudAtHull: cloudAtSurface && ((at, view) => cloudAtSurface!(at, view)),
+      waterAtHull: view => waterHalfWeight(u.camWorld.mul(vec4(view, 1)).xyz, 'near'),
       reversedDepth: reversedDepthRide,
     }))
 
