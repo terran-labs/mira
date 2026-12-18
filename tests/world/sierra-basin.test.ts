@@ -5,7 +5,7 @@ import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyWorldLink } from '../../src/world/planets'
 import { isParallelRoom } from '../../src/net/parallel'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { SPECIES } from '../../src/world/terrain/forest'
+import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SIERRA_CROWN_HEIGHT } from '../../src/world/terrain/sierraForest'
 import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
 import { buildBedTexture } from '../../src/world/water/bed'
@@ -97,10 +97,21 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   expect(buildSunkenLayout(data, 0)).toEqual([])
   expect(buildSpaceCrabColonies(data, 0, 1).seeds).toEqual([])
   const sampler = new HeightSampler(data)
-  expect(plantSierraErratics(data, sampler).length).toBeGreaterThan(0)
+  const boulders = plantSierraErratics(data, sampler)
+  expect(boulders.length).toBeGreaterThan(0)
   const {resolution:n,heights,layout} = data
   expect(heights.every(Number.isFinite)).toBe(true)
   expect(data.trees.length).toBeGreaterThan(0)
+  // The fallback swim lanes and deer clearing must stay clear even when
+  // the general forest, shore planting and boulder scatter run together.
+  const intrudes = (x: number, z: number, radius: number) =>
+    Math.hypot(x - 9, z - 3) < 4.8 + radius ||
+    Math.hypot(Math.max(-15.6 - x, x - 14.6, 0), Math.max(-65 - z, z + 12, 0)) < radius
+  expect(boulders.filter(rock => intrudes(rock.x, rock.z, rock.radius))).toEqual([])
+  for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+    const [x, , z, scale] = data.trees.subarray(i, i + TREE_STRIDE)
+    if (intrudes(x, z, scale)) throw Error(`Wildlife clearance blocked at ${x}, ${z}`)
+  }
   expect(sampler.heightAt(0,-150)).toBeLessThan(0)
   expect(sampler.heightAt(layout.spawns[0].x,layout.spawns[0].z)).toBeGreaterThan(0)
   expect(layout.summitHeight).toBeGreaterThan(sampler.heightAt(0,0))

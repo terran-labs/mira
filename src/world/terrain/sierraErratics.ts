@@ -16,29 +16,24 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import type { HeightSampler } from './sampler'
 import { isGlacialBasin } from './sierraBasin'
+import { SIERRA_PAD as PAD, sierraWildlifeClear } from './sierraForest'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 export const SIERRA_ERRATIC_CAP = 74
 export const SIERRA_SOLID_ERRATIC_CAP = 32
 export const SIERRA_ERRATIC_REACH = 1.07
-const PAD = { x: 0, z: 24, radius: 26 }
 const CLEARANCE = 2.5
 const LAUNCH_AXIS = [{ x: 0, z: 24 }, { x: 0, z: -126 }]
 const TAU = Math.PI * 2
 const GOLDEN_ANGLE = 2.39996323
 const D = Math.SQRT1_2
 const COMPASS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
-const RESIDENT_PADS = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2.8], [-13, 0, 2]] as const
 const unit = (hash: number, shift: number) => ((hash >>> shift) & 1023) / 1023
 
 /** Includes all fallback swim lanes, stroke travel and the area used by the wake. */
 export function sierraErraticClearsArrival(x: number, z: number, radius: number): boolean {
   if (Math.hypot(x - PAD.x, z - PAD.z) < PAD.radius + CLEARANCE + radius) return false
-  for (const [ax, az, r] of RESIDENT_PADS) {
-    if (Math.hypot(x - ax, z - az) < r + radius + 1) return false
-  }
-  const dx = Math.max(-15.6 - x, x - 14.6, 0), dz = Math.max(-65 - z, z + 12, 0)
-  if (dx * dx + dz * dz < (radius + 1) ** 2) return false
+  if (!sierraWildlifeClear(x, z, radius)) return false
   // Keep the forward view and the dry route into the water open.
   return distanceToPolylineCapped(LAUNCH_AXIS, false, x, z, radius + 7) >= radius + 7
 }
@@ -105,7 +100,8 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     return rock
   }
 
-  function cluster(x: number, z: number, key: number, shore: boolean): void {
+  function cluster(x: number, z: number, key: number, shore: boolean): boolean {
+    if (out.length >= SIERRA_ERRATIC_CAP || solids >= SIERRA_SOLID_ERRATIC_CAP) return false
     const form = hash2(key, 61, seed)
     const sx = lerp(2.70, 4.45, unit(form, 4)), sy = lerp(1.72, 3.10, unit(form, 14))
     const sz = sx * lerp(0.68, 0.98, unit(form, 21))
@@ -115,7 +111,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
       const distance = Math.sqrt(i) * (shore ? 2.25 : 3.4), a = phase + i * GOLDEN_ANGLE
       primary = tryRock(x + Math.cos(a) * distance, z + Math.sin(a) * distance, sx, sy, sz, form, shore)
     }
-    if (!primary) return
+    if (!primary) return false
     const companions = shore ? 2 : 3
     let planted = 0
     for (let i = 0; i < 16 && planted < companions; i++) {
@@ -126,21 +122,27 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
       if (tryRock(primary.x + Math.cos(a) * distance, primary.z + Math.sin(a) * distance,
         size, size * lerp(0.56, 0.76, unit(bits, 19)), size * 0.83, bits, shore)) planted++
     }
+    return true
   }
 
   // The nearest two planting windows straddle the inlet; the searches never force a position.
   cluster(-22, -18, 0, true)
   cluster(23, -16, 1, true)
+  // Seat stone along the lakeward edge of the islet, clear of its two tree sites.
+  cluster(-41, -293, 2, true)
   for (const side of [-1, 1]) {
     for (const [i, station] of [-47, -94, -151, -218, -275, -326].entries()) {
       const key = 10 + i * 2 + (side > 0 ? 1 : 0)
       const z = station + lerp(-9, 9, unit(hash2(key, 7, seed), 5))
       // Walk in from the outer dry bank. Small offshore islands do not replace the main shore.
+      let searchedShelf = false
       for (let x = 172; x > 20; x -= 3) {
-        if (sampler.heightAt(side * x, z) < 0.38) {
-          cluster(side * (x + 3.5), z, key, true)
-          break
-        }
+        const y = sampler.heightAt(side * x, z)
+        // A low terrace may be dry and too far from the lake for the first
+        // cluster. Give the actual waterline one chance before moving on.
+        if (y >= 0.38 || (searchedShelf && y >= 0)) continue
+        if (cluster(side * (x + 3.5), z, key, true) || y < 0) break
+        searchedShelf = true
       }
     }
   }

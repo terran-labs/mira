@@ -10,6 +10,9 @@ export const SIERRA_CROWN_HEIGHT = { fir: 19.4, hemlock: 16.8, krum: 9.3 } as co
 export const SIERRA_PLANT_HEIGHT = 0.42
 export const SIERRA_ROOT_DRY_HEIGHT = 0.21
 export const SIERRA_WILLOW_RADIUS = 2.2
+/** Upper bound for the stand field, also used to skip impossible rolls before sampling ground. */
+export const SIERRA_STAND_MAX = 0.94
+export const SIERRA_BANK_WILLOW_CHANCE = 0.38
 
 export function sierraForestActive(data: Pick<TerrainData, 'settings'>): boolean {
   return isSierra(data)
@@ -65,7 +68,7 @@ export function sierraStandField(size: number, seed: number, glacial = false) {
     }
     if (!footprint) return wood
     const ragged = perlin(x / 28, z / 24, seed + 16) * 0.32
-    const shore = 0.94 * smoothstep(0.18, 0.58, footprint + ragged) * (1 - 0.82 * smoothstep(170, 265, y))
+    const shore = SIERRA_STAND_MAX * smoothstep(0.18, 0.58, footprint + ragged) * (1 - 0.82 * smoothstep(170, 265, y))
     return Math.max(wood, shore)
   }
 }
@@ -95,6 +98,12 @@ export function sierraShorePlantClear(x: number, z: number, crown: number): bool
   if (!sierraLaunchClear(x, z, crown)) return false
   const approachEnd = Math.max(-65 - z, z - SIERRA_PAD.z, 0)
   if (Math.hypot(x, approachEnd) < 3.8 + crown) return false
+  return sierraWildlifeClear(x, z, crown)
+}
+
+/** Stems and boulders must leave the same room for wildlife. */
+export function sierraWildlifeClear(x: number, z: number, crown: number): boolean {
+  if (Math.abs(x) > 17 + crown || z < -66 - crown || z > 9 + crown) return true
   if (ANIMAL_PADS.some(([ax, az, r]) => Math.hypot(x - ax, z - az) < r + crown + 1)) return false
   // Includes fallback swim lanes, travel during each stroke and the wake.
   const dx = Math.max(-15.6 - x, x - 14.6, 0)

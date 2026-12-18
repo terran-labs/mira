@@ -35,8 +35,9 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_ALPINE, KIND_DESERT } from './settings'
 import {
-  SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
-  sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField,
+  SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
+  SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
+  sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 
@@ -329,9 +330,14 @@ export const forestPass: TerrainPass = {
     const ascentPools = ascent || sierra ? [lake, ...data.lava.rivers.flatMap(river => [river.source, river.pool])] : []
     const isAlpine = kind === KIND_ALPINE
     const isDesert = kind === KIND_DESERT
-    const rows = cells + (shoreSites?.length ? 1 : 0)
-    for (let cz = 0; cz < rows && out.length < MAX_TREES * TREE_STRIDE; cz++) {
-      const surveyedShore = cz === cells ? shoreSites : undefined
+    // The islet is outside the general scatter. Give the surveyed sites first
+    // claim on the same total budget, preserving the hash of every lattice cell.
+    const firstRow = shoreSites?.length ? -1 : 0
+    const standMax = SIERRA_STAND_MAX * cover
+    const willowMax = SIERRA_BANK_WILLOW_CHANCE * SIERRA_STAND_MAX * cover
+    for (let row = firstRow; row < cells && out.length < MAX_TREES * TREE_STRIDE; row++) {
+      const surveyedShore = row < 0 ? shoreSites : undefined
+      const cz = row < 0 ? cells : row
       const columns = surveyedShore?.length ?? cells
       for (let cx = 0; cx < columns; cx++) {
         const site = surveyedShore?.[cx]
@@ -350,6 +356,7 @@ export const forestPass: TerrainPass = {
         const roll = unit(h >>> 20)
         const h2 = hash2(cx, cz, seed + 1)
         const pick = unit(h2 >>> 10)
+        if (glacial && !site && roll >= standMax && pick >= willowMax) continue
         if (!isAlpine) {
           if (isDesert) {
             if (roll >= desertPalmRoll && pick >= desertCactusPick) continue
@@ -365,7 +372,7 @@ export const forestPass: TerrainPass = {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
           bank = sierraBankCover(x, y, z)
-          if (!site && roll >= stand * cover && pick >= 0.38 * bank * stand * cover) continue
+          if (!site && roll >= stand * cover && pick >= SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) continue
         } else if (ascent) {
           if (y > treeLine || roll >= cover) continue
         } else if (isAlpine) {
@@ -424,7 +431,7 @@ export const forestPass: TerrainPass = {
         } else if (sierra) {
           const stunted = y > 275 || Math.hypot(x + 41, z + 305) < 15
           const growth = 0.66 + 0.92 * unit(h2) ** 1.4
-          if (pick < 0.38 * bank * stand * cover) {
+          if (pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) {
             species = SPECIES.bush
             scale = growth * 0.82
           } else {
@@ -510,6 +517,7 @@ export const forestPass: TerrainPass = {
         if (species !== SPECIES.crystal && (!riverKnown || riverDist < 4) && riverEdgeDistance(data, x, z, 6) < 4) continue
         if (ascent || sierra) {
           const radius = scale * (sierra && species === SPECIES.bush ? SIERRA_WILLOW_RADIUS : ALPINE_CROWN_RADIUS)
+          if (glacial && !site && !sierraWildlifeClear(x, z, radius)) continue
           const dryFoot = sierra ? Math.max(1.2, scale * 1.1) : radius + 2
           if (!alpineCanopyClear(data, x, z, radius, sierra) || nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
           if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
