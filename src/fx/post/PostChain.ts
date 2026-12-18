@@ -86,7 +86,7 @@ import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { waterHalfWeight } from '../../world/water/sideOfSurface'
 import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
-import { inlandAirStop } from '../../world/weather/waterLevelMap'
+import { flatFromDrawn, inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
@@ -3355,7 +3355,8 @@ export class PostChain {
       projInv: u.projInv,
       invExposure: u.invExposure,
       cloudAtHull: atmosphereAtSurface,
-      waterAtHull: view => waterHalfWeight(u.camWorld.mul(vec4(view, 1)).xyz, 'near'),
+      // Hull depth contains the projected bend. The water split samples flat world height and XZ.
+      waterAtHull: view => waterHalfWeight(flatFromDrawn(u.camWorld.mul(vec4(view, 1)).xyz), 'near'),
       reversedDepth: reversedDepthRide,
     }), null, null, { depthBuffer: false })
     rideLayer.name = 'Ride hull, atmosphere and contour'
