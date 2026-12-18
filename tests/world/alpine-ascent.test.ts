@@ -17,7 +17,7 @@ import { ROAD_FLAT_HALF, MAX_GRADE } from '../../src/world/terrain/roadConstants
 const alpine = PLANETS.find(planet => planet.id === 'alpine')!
 const settings = { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: .7 }
 
-it('can see nearby wet water but rejects the far water face on the curved world', () => {
+it('sees nearby water and rejects occluded and below-horizon surfaces', () => {
   const terrain = { size: 2048, cell: 4, relief: 0, heightAt: () => -2 }
   const origin = { x: 0, z: 0, y: 12 }
   const lake = { x: 0, z: -50, radius: 18, surface: 1 }

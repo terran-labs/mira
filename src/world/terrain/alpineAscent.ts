@@ -7,7 +7,7 @@ import type { TerrainData, TerrainPass } from './generate'
 import { alpineIceLine, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, type LavaPool } from './lava'
 import { smoothstep } from './noise'
-import { ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
+import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import type { Road, RoadPoint } from './roads'
 import { HeightSampler } from './sampler'
 
@@ -23,6 +23,8 @@ export interface AlpineAscentRegion {
   branches: AlpineRidgeBranch[]
   /** Metres from arrival where the final lookout line leaves the upper road. */
   lookoutStation: number
+  /** Qualification on the shaped crest, before either ridge is built. */
+  revealScreen?: { selectedQualified: boolean; qualifyingFinalists: number; bestQualifiedLookout: Lookout | null }
 }
 
 export interface AlpineRidgeBranch {
@@ -216,8 +218,8 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
           return nearJoin || (fill >= -6 && fill <= 38)
         })
         if (!clear) continue
-        // Long-distance screening cheaply rejects an intervening mountainside. Near
-        // the lip, only the trial's final shaped grid can tell whether a ray clears.
+        // The cheap flat prefilter ranks earthwork and distant obstruction. It
+        // cannot qualify the view. Only the curved test after shaping can do that.
         const rayLength = distance(lookout, lake)
         let blocker = 0
         for (let d = 34; d < rayLength - lake.radius; d += 8) {
@@ -233,7 +235,11 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
     }
     candidates.push(...perLake.sort((a, b) => a.score - b.score).slice(0, 3))
   }
-  let best: { trial: typeof candidates[number]; score: number } | undefined
+  let best: { trial: typeof candidates[number]; score: number; qualified: boolean } | undefined
+  let bestQualified: { lookout: Lookout; score: number } | undefined
+  let qualifyingFinalists = 0
+  if (!candidates.length) return
+  const baseRelief = data.heights.reduce((top, y) => Math.max(top, y), 0)
   for (const trial of candidates.sort((a, b) => a.score - b.score).slice(0, 10)) {
     const saved = new Map<number, [number, number]>()
     const remember: SaveCell = i => {
@@ -258,11 +264,36 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
       const sheltered = path[beforeIndex]
       const before = scoreFlatLakeSightlines(data, { ...sheltered, y: sampler.heightAt(sheltered.x, sheltered.z) },
         trial.lake, headingAt(beforeIndex))
-      const revealed = driver >= 2 && chase >= 2 && before.every(view => view.visible === 0)
+      const flatRevealed = driver >= 2 && chase >= 2 && before.every(view => view.visible === 0)
       const joinGrade = sampledGrade(sampler, [...stock.slice(Math.max(0, trial.departure - 2), trial.departure), ...path.slice(0, 9)])
-      const score = (revealed ? 100 : 0) + 8 * Math.min(driver, chase) + driver + chase
+      const score = (flatRevealed ? 100 : 0) + 8 * Math.min(driver, chase) + driver + chase
         - before.reduce((sum, view) => sum + view.visible, 0) * 2 - trial.score * .05 - 28 * joinGrade
-      if (!best || score > best.score) best = { trial, score }
+      // Only cells touched by this trial can exceed the native relief bound.
+      let relief = baseRelief
+      for (const index of saved.keys()) relief = Math.max(relief, data.heights[index])
+      const terrain = { size: data.size, cell: data.cell, relief, heightAt: (x: number, z: number) => sampler.heightAt(x, z) }
+      const curved = defaultAlpineLakeSightlines(terrain, lip, trial.lake, lip.heading)
+      const curvedDriver = curved.find(view => view.camera === 'driver')!.visible
+      const curvedChase = curved.find(view => view.camera === 'chase')!.visible
+      let qualified = false
+      if (curvedDriver >= 2 && curvedChase >= 2 && joinGrade <= MAX_GRADE * 1.5 && setback >= 32) {
+        const next = path[beforeIndex + 1], span = distance(sheltered, next)
+        const t = (setback - 32) / span
+        const x = sheltered.x + (next.x - sheltered.x) * t, z = sheltered.z + (next.z - sheltered.z) * t
+        const hidden = defaultAlpineLakeSightlines(terrain, { x, z, y: sampler.heightAt(x, z) }, trial.lake,
+          headingAt(beforeIndex + 1)).every(view => view.visible === 0)
+        qualified = hidden && sampledGrade(sampler, path) <= MAX_GRADE * 1.5
+          && path.every(p => !wet(data, p.x, p.z)) && hasDryStop(data, sampler, trial.crest, lip)
+      }
+      if (qualified) {
+        qualifyingFinalists++
+        const curvedScore = 8 * Math.min(curvedDriver, curvedChase) + curvedDriver + curvedChase - 28 * joinGrade
+        if (!bestQualified || curvedScore > bestQualified.score) bestQualified = { lookout: lip, score: curvedScore }
+      }
+      // The trial has only stamped the crest. Promoting a different crest here
+      // could invalidate either ridge or the frozen shore. Keep the established
+      // layout ordering and expose curved qualification separately.
+      if (!best || score > best.score) best = { trial, score, qualified }
     } finally {
       data.lava.pools.length = poolCount
       for (const [i, [height, road]] of saved) {
@@ -271,7 +302,24 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
       }
     }
   }
-  return best && { ...best.trial, prefix: stock.slice(0, best.trial.departure + 1), join: stockJoin(stock, best.trial.departure) }
+  return best && { ...best.trial, prefix: stock.slice(0, best.trial.departure + 1), join: stockJoin(stock, best.trial.departure),
+    revealScreen: { selectedQualified: best.qualified, qualifyingFinalists, bestQualifiedLookout: bestQualified?.lookout ?? null } }
+}
+
+function hasDryStop(data: TerrainData, sampler: HeightSampler, crest: Crest, lookout: Lookout): boolean {
+  const y = sampler.heightAt(crest.x, crest.z), radius = crest.turnRadius - data.cell
+  if (radius <= 0 || wet(data, crest.x, crest.z)) return false
+  for (let i = 0; i < 12; i++) {
+    const heading = i * Math.PI / 6
+    const x = crest.x + radius * Math.cos(heading), z = crest.z + radius * Math.sin(heading)
+    if (wet(data, x, z) || Math.abs(sampler.heightAt(x, z) - y) > MAX_GRADE * radius) return false
+  }
+  const fx = -Math.sin(lookout.heading), fz = -Math.cos(lookout.heading)
+  return [-2, 0, 2].every(side => {
+    const x = lookout.x + fz * side, z = lookout.z - fx * side
+    const lane = Array.from({ length: ALPINE_LOOKOUT_RUNOUT + 1 }, (_, d) => ({ x: x + fx * d, z: z + fz * d }))
+    return lane.every(p => !wet(data, p.x, p.z)) && sampledGrade(sampler, lane) <= MAX_GRADE
+  })
 }
 
 function planCrest(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lake: LavaPool | null) {
@@ -911,7 +959,8 @@ export const alpineAscentPass: TerrainPass = {
     for (let i = 1; i < route.length; i++) stations.push(stations[i - 1] + distance(route[i - 1], route[i]))
     lookout.y = sampler.heightAt(lookout.x, lookout.z)
     const lookoutStation = stations[nearest(route, road.points[0])]
-    data.alpineAscent = { crest, lookout, lake, frozenShore: null, road, route, stations, length: stations[stations.length - 1], branches: [], lookoutStation }
+    data.alpineAscent = { crest, lookout, lake, frozenShore: null, road, route, stations, length: stations[stations.length - 1],
+      branches: [], lookoutStation, revealScreen: reveal?.revealScreen }
     addRidges(data, sampler, data.alpineAscent)
     data.alpineAscent.frozenShore = placeFrozenShore(data, sampler, data.alpineAscent)
   },
