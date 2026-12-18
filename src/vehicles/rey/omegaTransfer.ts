@@ -47,7 +47,7 @@ const RIGHT_LIFT: Point = [-1.06, .06, -.13]
 const RIGHT_INBOARD: Point = [-.54, .15, -.09]
 const RIGHT_LOWERED: Point = [-.35, -.31, -.29]
 
-type BootBeat = { time: number; sole: Point; toeDown?: number }
+type BootBeat = { time: number; sole: Point; toeDown?: number; lowerInboard?: boolean }
 // Lift outside the sill, carry the whole boot over the moulding, then lower
 // it inboard and below the cape. The same track is sampled in reverse on exit.
 const LEFT_SILL: readonly BootBeat[] = [
@@ -62,8 +62,8 @@ const RIGHT_SILL: readonly BootBeat[] = [
   { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
   { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
   { time: 1.19, sole: RIGHT_INBOARD },
-  // Once inside, keep lowering into the footwell as the body turns.
-  { time: 1.44, sole: RIGHT_LOWERED },
+  // Lead with the drop into the footwell before the toe swings forward past the tail.
+  { time: 1.44, sole: RIGHT_LOWERED, lowerInboard: true },
   { time: DURATION, sole: FLOOR_RIGHT },
 ]
 
@@ -398,8 +398,8 @@ export class OmegaTransfer {
     rig.syncPose(dt, this.capeGather)
   }
 
-  private target(from: Point, to: Point, blend: number, lift = 0): void {
-    this.point.set(T.MathUtils.lerp(from[0], to[0], blend), T.MathUtils.lerp(from[1], to[1], blend) + lift,
+  private target(from: Point, to: Point, blend: number, lift = 0, inboardBlend = blend): void {
+    this.point.set(T.MathUtils.lerp(from[0], to[0], inboardBlend), T.MathUtils.lerp(from[1], to[1], inboardBlend) + lift,
       T.MathUtils.lerp(from[2], to[2], blend))
     this.omega.object.localToWorld(this.point)
   }
@@ -410,13 +410,16 @@ export class OmegaTransfer {
     while (end < beats.length - 1 && time > beats[end].time) end++
     const from = beats[end - 1], to = beats[end]
     const t = T.MathUtils.smoothstep(time, from.time, to.time)
-    this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0)
+    // Both axes still ease to the same endpoints. Lead the inboard and down
+    // components while the toe follows the original fore-aft sweep.
+    const inboardBlend = to.lowerInboard ? 1 - (1 - t) ** 3 : t
+    this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0, inboardBlend)
     return true
   }
 
-  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11): void {
+  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11, inboardBlend = t): void {
     const swing = from === to ? 0 : swingHeight * Math.sin(Math.PI * t)
-    this.target(from, to, t, swing)
+    this.target(from, to, t, swing, inboardBlend)
     // Pitch about the sole target so the tuck does not move established contacts.
     this.bootRotation.copy(this.rig.object.quaternion).multiply(this.bootPitch.setFromAxisAngle(RIGHT, -toeDown))
     this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
