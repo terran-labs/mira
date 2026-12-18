@@ -12,7 +12,7 @@ export function alpineAscentPlaytestURL(entry: URL, seed: 1 | typeof ALPINE_VALL
     vehicle: 'buggy',
     settings: {
       [alpineAscent.def.id]: 1,
-      [alpineRelief.def.id]: 1,
+      [alpineRelief.def.id]: 2,
       [terrainTreeCover.def.id]: 0.7,
       // Retain a little of the dawn bank over the basin even on a midday visit.
       'weather.fogAllDay': 0.35,

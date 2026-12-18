@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { alpineLandformPass, alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
+import { limitAlpineCutDifferences } from '../../src/world/terrain/alpineErosion'
 import { defaultPasses, generateTerrain, ROAD_DIST_CAP, type TerrainData } from '../../src/world/terrain/generate'
 import { smoothstep } from '../../src/world/terrain/noise'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
@@ -11,7 +12,8 @@ import { materializationPointOf, PAD_CLEAR_RADII, resolveMaterializationSpot, SP
 const alpine = PLANETS.find(planet => planet.id === 'alpine')!
 
 describe('Alpine launch landforms', () => {
-  it.each([1, 373048])('shapes seed %i while preserving road shoulders, occupied arrivals and water beds', seed => {
+  it.each([[1, 1], [373048, 1], [1, 2], [373048, 2]])(
+    'shapes seed %i with relief %i while preserving road shoulders, occupied arrivals and water beds', (seed, alpineRelief) => {
     const snapshot: { heights?: Float32Array; roadDist?: Float32Array } = {}
     const passes = defaultPasses().map(pass => pass === alpineLandformPass ? {
       name: pass.name,
@@ -23,7 +25,7 @@ describe('Alpine launch landforms', () => {
     } : pass)
     const legacy = { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 }
     delete legacy.alpineRelief
-    const settings = { ...legacy, alpineRelief: 1 }
+    const settings = { ...legacy, alpineRelief }
     const data = generateTerrain(seed, settings, { passes })
     const native = snapshot.heights
     expect(native).toBeDefined()
@@ -104,6 +106,22 @@ describe('Alpine launch landforms', () => {
         expect(current.heightAt(px, pz)).toBe(previous.heightAt(px, pz))
       }
     }
+  })
+
+  it('keeps coherent excavation on a gentle slope and feathers it around fixed ground', () => {
+    const resolution = 5, cell = 4
+    const heights = Float32Array.from({ length: resolution ** 2 }, (_, i) => 20 + i % resolution * cell * .15)
+    const grid = { heights, resolution, cell }
+    const bounds = { firstX: 1, lastX: 3, firstZ: 1, lastZ: 3 }
+    const cuts = new Float32Array(heights.length).fill(8)
+    expect(limitAlpineCutDifferences(grid, cuts, bounds)).toBe(true)
+    expect(cuts.every(cut => cut === 8)).toBe(true)
+
+    cuts[12] = 0
+    expect(limitAlpineCutDifferences(grid, cuts, bounds)).toBe(true)
+    expect(cuts[12]).toBe(0)
+    expect(cuts[11]).toBeGreaterThan(0)
+    expect(cuts[11]).toBeLessThanOrEqual((MAX_GRADE - .15) * cell / Math.SQRT2)
   })
 
   it('measures a capped cross-section through the road sentinel and across the world seam', () => {

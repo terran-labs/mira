@@ -72,24 +72,33 @@ export function alpineCanopyClear(data: TerrainData, x: number, z: number, radiu
 
 export interface AlpineForestFloor {
   shelter: number
+  root: number
   meadow: number
   soil: number
+  dry: number
 }
 
 /** Terrain context at a coarse cover sample. Seeded patches break up slope and elevation bands. */
 export function alpineFloorTerrain(
   sampler: HeightSampler, x: number, z: number, bareRock: number, normalY: number, treeLine: number,
-  stand: number, out: AlpineForestFloor,
+  stand: number, rootShade: number, out: AlpineForestFloor,
 ): void {
   const { seed, size } = sampler.data
   const y = sampler.heightAt(x, z)
   const periods = Math.max(1, Math.round(size / 48))
   const px = x * periods / size, pz = z * periods / size
   const patch = pperlin(px, pz, seed + 721, periods, periods)
-  const granite = smoothstep(0.48, 0.89, bareRock + patch * 0.16)
+  const grain = pperlin(px * 3, pz * 3, seed + 722, periods * 3, periods * 3)
+  const shoulders = (sampler.heightAt(x + 12, z) + sampler.heightAt(x - 12, z)
+    + sampler.heightAt(x, z + 12) + sampler.heightAt(x, z - 12)) * 0.25
+  const convex = smoothstep(0.1, 3.3, y - shoulders)
+  const granite = smoothstep(0.48, 0.89, bareRock + patch * 0.14 + grain * 0.10)
   const scree = 1 - smoothstep(0.78, 0.96, normalY)
   const high = smoothstep(treeLine * 0.64, treeLine * 1.12, y)
   out.soil = (1 - granite) * (1 - 0.82 * scree) * (1 - 0.66 * high)
   out.shelter = stand
-  out.meadow = (1 - stand) * smoothstep(-0.28, 0.22, patch)
+  out.root = rootShade
+  out.meadow = (1 - stand) * smoothstep(-0.30, 0.20, patch + grain * 0.28)
+  // Exposed ribs favor dry straw. Sheltered bowls stay cooler even at the same altitude.
+  out.dry = smoothstep(-0.22, 0.65, patch * 0.44 + grain * 0.24 + convex * 0.48 + granite * 0.23 - stand * 0.6)
 }

@@ -1,5 +1,5 @@
 import { Scene } from 'three/webgpu'
-import { expect, it, vi } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -8,35 +8,51 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { ALPINE_VALLEY_SEED, alpineAscentBranchRoute } from '../../src/world/terrain/alpineValley'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { worldSeaKind } from '../../src/world/terrain/settings'
+import { type TerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 
-it('keeps the Alpine valley lake open and supports the dry road around the frozen shore after terrain transfer', async () => {
-  const recipe = PLANETS.find(planet => planet.id === 'alpine')!
-  const settings = { ...settingsForRecipe(recipe), alpineAscent: 1, alpineRelief: 1, treeCover: 0.7 }
-  type Request = { key: string; seed: number; settings: typeof settings }
-  type Reply = { data?: TerrainData; error?: string }
-  const inbox: { reply?: Reply } = {}
-  // Run the production worker handler and send its reply through the same structured
-  // clone and transfer list, without starting a separate worker in Vitest.
-  const scope = {
-    onmessage: null as ((event: { data: Request }) => void) | null,
-    postMessage(reply: Reply, transfer?: Transferable[]) {
-      inbox.reply = structuredClone(reply, { transfer })
-    },
-  }
+type Request = { key: string; seed: number; settings: TerrainSettings }
+type Reply = { key: string; data?: TerrainData; error?: string }
+const scope = {
+  onmessage: null as ((event: { data: Request }) => void) | null,
+  reply: undefined as Reply | undefined,
+  postMessage(reply: Reply, transfer?: Transferable[]) {
+    scope.reply = structuredClone(reply, { transfer })
+  },
+}
+
+// The worker retains its original scope. Send both room versions through that
+// same production handler, including the structured clone and transfer list.
+beforeAll(async () => {
   vi.stubGlobal('self', scope)
   try {
     await import('../../src/world/terrain/terrainWorker')
-    scope.onmessage?.({ data: { key: 'alpine-ascent', seed: ALPINE_VALLEY_SEED, settings } })
   } finally {
     vi.unstubAllGlobals()
   }
-  const data = inbox.reply?.data
-  if (!data) throw new Error(inbox.reply?.error ?? 'The terrain worker produced no reply')
+})
+
+it.each([1, 2])('keeps the valley lake open and the frozen shore road dry after transfer of Alpine relief %i', async alpineRelief => {
+  const recipe = PLANETS.find(planet => planet.id === 'alpine')!
+  const settings = { ...settingsForRecipe(recipe), alpineAscent: 1, alpineRelief, treeCover: 0.7 }
+  const key = `alpine-ascent-${alpineRelief}`
+  scope.onmessage?.({ data: { key, seed: ALPINE_VALLEY_SEED, settings } })
+  const reply = scope.reply
+  scope.reply = undefined
+  if (!reply?.data) throw new Error(reply?.error ?? 'The terrain worker produced no reply')
+  expect(reply.key).toBe(key)
+  const data = reply.data
+  expect(data.settings.alpineRelief).toBe(alpineRelief)
+  if (alpineRelief === 2) {
+    expect(data.treeOriginalSlots?.length).toBe(data.trees.length / TREE_STRIDE)
+    expect(data.treeOriginalSlots?.every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true)
+  } else {
+    expect(data.treeOriginalSlots).toBeUndefined()
+  }
   const ascent = data.alpineAscent
   const lake = ascent?.lake
   const frozen = ascent?.frozenShore

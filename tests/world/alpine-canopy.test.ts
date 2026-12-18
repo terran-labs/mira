@@ -1,16 +1,59 @@
 import { describe, expect, it } from 'vitest'
+import { wrapDelta } from '../../shared/wrap'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from '../../src/world/terrain/alpineNeedleAtlas'
-import { ALPINE_CROWN_RADIUS } from '../../src/world/terrain/alpineCanopy'
+import { ALPINE_CROWN_RADIUS, alpineCanopyLine, alpineFloorTerrain } from '../../src/world/terrain/alpineCanopy'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
-import { alpineForestFloorSampler, forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+import { ALPINE_GROVE_GAP, alpineForestFloorSampler, compactAlpineGroves, forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_DESERT } from '../../src/world/terrain/settings'
 import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
+
+describe('Fresh Alpine groves', () => {
+  it('keeps dense pockets across the seam and clears scattered trunks and spring bushes', () => {
+    const size = 256
+    const plants = [
+      126, 8, 0, 1, SPECIES.conifer,
+      -64, 8, 0, 1, SPECIES.conifer,
+      -125, 8, 7, 1, SPECIES.conifer,
+      -119, 8, -6, 1, SPECIES.broadleaf,
+      -8, 8, 0, 1, SPECIES.alpineHemlock,
+      0, 8, 7, 1, SPECIES.alpineFir,
+      7, 8, -6, 1, SPECIES.alpineKrum,
+      -64, 8, 6, 1, SPECIES.bush,
+      0, 8, -7, 1, SPECIES.bush,
+    ]
+    const compacted = [...plants], repeat = [...plants]
+    const slots = compactAlpineGroves(compacted, size, 100, 1)
+    expect(compactAlpineGroves(repeat, size, 100, 1)).toEqual(slots)
+    expect(repeat).toEqual(compacted)
+    expect(compacted).toEqual(Array.from(slots).flatMap(i => plants.slice(i * TREE_STRIDE, (i + 1) * TREE_STRIDE)))
+
+    const west = [0, 2, 3], east = [4, 5, 6, 8]
+    expect(Array.from(slots)).toEqual([...west, ...east])
+    for (const a of west) for (const b of east) {
+      const x = wrapDelta(plants[a * TREE_STRIDE], plants[b * TREE_STRIDE], size)
+      const z = wrapDelta(plants[a * TREE_STRIDE + 2], plants[b * TREE_STRIDE + 2], size)
+      expect(Math.hypot(x, z)).toBeGreaterThanOrEqual(ALPINE_GROVE_GAP + 4)
+    }
+  })
+
+  it('does not let two dense pockets close the driving gap across the seam', () => {
+    const size = 256
+    const plants = [-92, 92].flatMap(x => [
+      x, 8, 0, 1, SPECIES.conifer,
+      x + 1, 8, 6, 1, SPECIES.broadleaf,
+      x - 1, 8, -6, 1, SPECIES.conifer,
+    ])
+    const slots = compactAlpineGroves(plants, size, 100, 1)
+    expect(plants.length).toBeGreaterThan(0)
+    expect(Array.from(slots).every(i => i < 3) || Array.from(slots).every(i => i >= 3)).toBe(true)
+  })
+})
 
 describe('Alpine ascent forest', () => {
   it('builds both canopy meshes inside each surveyed tree’s reserved footprint', () => {
@@ -68,12 +111,13 @@ describe('Detailed canopy on other Alpine seeds', () => {
     const desert = { settings: { ...data.settings, kind: KIND_DESERT } }
     forestPass.run(off)
     expect(data.trees).toEqual(off.trees)
+    expect(data.treeOriginalSlots).toBeUndefined()
     expect(alpineForestFloorSampler(new HeightSampler(off))).toBeUndefined()
     expect(alpineForestFloorSampler(new HeightSampler({ ...data, settings: desert.settings }))).toBeUndefined()
     const x = data.trees[0], y = data.trees[1], z = data.trees[2]
     const isolated = { ...data, trees: new Float32Array([x, y, z, 1, SPECIES.conifer]) }
     const floor = alpineForestFloorSampler(new HeightSampler(isolated))!
-    const grove = { shelter: 0, meadow: 0, soil: 0 }
+    const grove = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const clearing = { ...grove }, wrapped = { ...grove }
     floor(x, z, grove)
     floor(x + 48, z, clearing)
@@ -82,6 +126,17 @@ describe('Detailed canopy on other Alpine seeds', () => {
     expect(wrapped.shelter).toBeCloseTo(grove.shelter)
     expect(wrapped.meadow).toBeCloseTo(grove.meadow)
     expect(wrapped.soil).toBeCloseTo(grove.soil)
+    expect(wrapped.dry).toBeCloseTo(grove.dry)
+    expect(wrapped.root).toBeCloseTo(grove.root)
+    expect(grove.root).toBeGreaterThan(clearing.root)
+
+    const sampler = new HeightSampler(data)
+    const line = alpineCanopyLine(data)
+    const turf = { ...grove }, granite = { ...grove }
+    alpineFloorTerrain(sampler, x, z, 0, 1, line, 0, 0, turf)
+    alpineFloorTerrain(sampler, x, z, 1, 0.8, line, 0, 0, granite)
+    expect(turf.soil).toBeGreaterThan(granite.soil)
+    expect(granite.dry).toBeGreaterThanOrEqual(turf.dry)
     expect(data.alpineAscent).toBeUndefined()
     expect(alpineAscentActive(data)).toBe(false)
     const planted = new Set<number>()

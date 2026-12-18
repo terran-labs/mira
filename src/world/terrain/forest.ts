@@ -55,6 +55,67 @@ export const SPECIES = {
 } as const
 export const SPECIES_COUNT = Object.keys(SPECIES).length
 
+const GROVE_CORE = 25
+const GROVE_EDGE = 36
+export const ALPINE_GROVE_GAP = 16
+
+/** Compact accepted Alpine plants in place, returning their original tuple indices. */
+export function compactAlpineGroves(plants: number[], size: number, islandRadius: number, seed: number): Uint16Array<ArrayBuffer> {
+  const trunks = new SceneryOccupancy(size)
+  const candidates: { x: number; z: number; density: number; tie: number }[] = []
+  for (let at = 0; at < plants.length; at += TREE_STRIDE) {
+    if (plants[at + 4] === SPECIES.bush) continue
+    const x = plants[at], z = plants[at + 2]
+    candidates.push({ x, z, density: 0, tie: hash2(at / TREE_STRIDE, 0, seed) })
+    trunks.register({ x, z, radius: GROVE_CORE, clearance: 0, category: 'trunk' })
+  }
+  for (const candidate of candidates) {
+    for (const trunk of trunks.candidates(candidate.x, candidate.z)) {
+      const dx = wrapDelta(candidate.x, trunk.x, size), dz = wrapDelta(candidate.z, trunk.z, size)
+      if (dx * dx + dz * dz <= GROVE_CORE ** 2) candidate.density++
+    }
+  }
+  candidates.sort((a, b) => b.density - a.density || a.tie - b.tie)
+
+  // Cap grove area using the nominal mainland area. The whole accepted set competes for it.
+  const maxGroves = Math.max(2, Math.min(24, Math.floor(0.08 * (islandRadius / GROVE_EDGE) ** 2)))
+  const groves = new SceneryOccupancy<{ x: number; z: number; radius: number; clearance: number; category: string; phase: number }>(size)
+  let count = 0
+  for (const { x, z, density, tie } of candidates) {
+    if (density < 3 || count === maxGroves) break
+    if (groves.overlaps(x, z, GROVE_EDGE, ALPINE_GROVE_GAP)) continue
+    groves.register({ x, z, radius: GROVE_EDGE, clearance: 0, category: 'grove', phase: unit(tie) * 2 * Math.PI })
+    count++
+  }
+
+  const slots = new Uint16Array(plants.length / TREE_STRIDE)
+  let kept = 0
+  for (let i = 0; i < slots.length; i++) {
+    const at = i * TREE_STRIDE
+    const x = plants[at], z = plants[at + 2]
+    for (const grove of groves.candidates(x, z)) {
+      const dx = wrapDelta(grove.x, x, size), dz = wrapDelta(grove.z, z, size)
+      const distance = Math.hypot(dx, dz)
+      // Leave room inside the envelope for leaning stems and spring shrubs.
+      const reach = distance + 2 * plants[at + 3]
+      if (reach > GROVE_EDGE) continue
+      if (distance > GROVE_CORE) {
+        const angle = Math.atan2(dz, dx) + grove.phase
+        const edge = 33 + 2 * Math.cos(3 * angle) + Math.sin(5 * angle)
+        if (reach > edge) continue
+      }
+      slots[kept++] = i
+      break
+    }
+  }
+  for (let i = 0; i < kept; i++) {
+    const at = slots[i] * TREE_STRIDE, to = i * TREE_STRIDE
+    for (let k = 0; k < TREE_STRIDE; k++) plants[to + k] = plants[at + k]
+  }
+  plants.length = kept * TREE_STRIDE
+  return slots.slice(0, kept)
+}
+
 const forestIndexes = new WeakMap<Float32Array, SceneryOccupancy>()
 export function forestOccupancy(data: TerrainData): SceneryOccupancy {
   const cached = forestIndexes.get(data.trees)
@@ -94,16 +155,18 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     const cached = cache.get(key)
     if (cached) return cached
     const x = ix * spacing - half, z = iz * spacing - half
-    let open = 1
+    let open = 1, rootOpen = 1
     for (const crown of trees.candidates(x, z)) {
       const dx = wrapDelta(x, crown.x, data.size), dz = wrapDelta(z, crown.z, data.size)
-      open *= 1 - 0.76 * smoothstep(crown.radius + crown.clearance, crown.radius * 0.6, Math.hypot(dx, dz))
+      const distance = Math.hypot(dx, dz)
+      open *= 1 - 0.76 * smoothstep(crown.radius + crown.clearance, crown.radius * 0.6, distance)
+      rootOpen *= 1 - smoothstep(crown.radius + 3, crown.radius * 0.28, distance)
     }
     const row = Math.round(iz * spacing / data.cell)
     const col = Math.round(ix * spacing / data.cell)
     const rock = data.volcanic[row * data.resolution + col]
-    const result = { shelter: 0, meadow: 0, soil: 0 }
-    alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, result)
+    const result = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
+    alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, 1 - rootOpen, result)
     if (cache.size >= 4096) cache.clear()
     cache.set(key, result)
     return result
@@ -116,6 +179,8 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     const dx = fx - ix, dz = fz - iz
     const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1)
     out.shelter = lerp(lerp(a.shelter, b.shelter, dx), lerp(c.shelter, d.shelter, dx), dz)
+    out.root = lerp(lerp(a.root, b.root, dx), lerp(c.root, d.root, dx), dz)
+    out.dry = lerp(lerp(a.dry, b.dry, dx), lerp(c.dry, d.dry, dx), dz)
     out.meadow = lerp(lerp(a.meadow, b.meadow, dx), lerp(c.meadow, d.meadow, dx), dz)
     out.soil = lerp(lerp(a.soil, b.soil, dx), lerp(c.soil, d.soil, dx), dz)
   }
@@ -185,6 +250,7 @@ const CAVERN_PLANT_CLEAR = 17
 export const forestPass: TerrainPass = {
   name: 'forest',
   run(data) {
+    if (data.treeOriginalSlots) delete data.treeOriginalSlots
     const cover = data.settings.treeCover
     // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
     const look = Math.round(data.settings.look)
@@ -411,6 +477,9 @@ export const forestPass: TerrainPass = {
         out.push(x, y, z, scale, species)
         if (out.length >= MAX_TREES * TREE_STRIDE) break
       }
+    }
+    if (out.length && data.settings.alpineRelief === 2 && alpineLandscapeEnabled(data)) {
+      data.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
     }
     data.trees = new Float32Array(out)
   },
