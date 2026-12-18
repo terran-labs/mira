@@ -27,13 +27,12 @@ function rigFixture() {
   return { rig, motion: new ReyMotion() }
 }
 
-function uphillFixture() {
+function uphillFixture(grade = 0.8) {
   const h = harness()
   const rey = new Rey(h.game, h.terrain, new T.Vector3())
   onTestFinished(() => { rey.dispose(); h.world.free() })
   const rig = rey.rig
   const motion = new ReyMotion()
-  const grade = 0.8
   const normal = new T.Vector3(0, 1, grade).normalize()
   const height = (z: number) => -grade * z
   const capsule = rey.body.collider(0)
@@ -51,7 +50,7 @@ function uphillFixture() {
   function step(speed: number, override: Partial<ReyPoseInput> = {}, lift = 0) {
     const z = rey.object.position.z - speed * basePose.dt
     rey.object.position.set(0, height(z) + restingY + lift, z)
-    motion.update({ ...basePose, terrain, speed, forwardSpeed: speed, verticalSpeed: grade * speed, ...override }, rig)
+    motion.update({ ...basePose, terrain, speed: Math.abs(speed), forwardSpeed: speed, verticalSpeed: grade * speed, ...override }, rig)
   }
   return { rey, rig, walk, ankles, contacts, height, step }
 }
@@ -124,6 +123,47 @@ describe('Rey’s planted gait', () => {
     step(walk, { reset: true })
     for (const [i, foot] of ankles.map(sole).entries()) {
       expect(foot.z).toBeLessThan(idle[i].z - 0.2)
+      expect(foot.y - height(foot.z)).toBeGreaterThan(-0.015)
+    }
+  })
+
+  it('hands off grounded uphill support without a swing surge as travel varies', () => {
+    const { rey, walk, ankles, contacts, height, step } = uphillFixture(0.6)
+    step(0, { reset: true })
+    let previous = ankles.map(sole)
+    let planted = contacts.map(foot => foot.planted)
+    const touchdowns = [0, 0]
+    const travelPattern = [0.35, 0.56, 0.88, 0.61, 0.43, 0.74]
+    for (let frame = 0; frame < 100; frame++) {
+      const previousZ = rey.object.position.z
+      step(walk * travelPattern[frame % travelPattern.length])
+      const travel = previousZ - rey.object.position.z
+      const feet = ankles.map(sole)
+      const nextPlanted = contacts.map(foot => foot.planted)
+      expect(feet.some((foot, i) => nextPlanted[i] && Math.abs(foot.y - height(foot.z)) < 0.01)).toBe(true)
+      for (const [i, foot] of feet.entries()) {
+        expect(foot.y - height(foot.z)).toBeGreaterThan(-0.015)
+        const moved = foot.distanceTo(previous[i])
+        if (planted[i] && nextPlanted[i]) expect(moved).toBeLessThan(0.003)
+        const horizontal = Math.hypot(foot.x - previous[i].x, foot.z - previous[i].z)
+        expect(horizontal).toBeLessThan(2.95 * travel + 0.004)
+        if (!planted[i] && nextPlanted[i]) touchdowns[i]++
+      }
+      previous = feet
+      planted = nextPlanted
+    }
+    expect(touchdowns[0]).toBeGreaterThan(2)
+    expect(touchdowns[1]).toBeGreaterThan(2)
+  })
+
+  it('keeps the rendered soles continuous when reversing out of an uphill swing', () => {
+    const { walk, ankles, height, step } = uphillFixture(0.6)
+    step(0, { reset: true })
+    for (let frame = 0; frame < 5; frame++) step(walk * 0.45)
+    const before = ankles.map(sole)
+    step(-walk * 0.45)
+    for (const [i, foot] of ankles.map(sole).entries()) {
+      expect(foot.distanceTo(before[i])).toBeLessThan(0.045)
       expect(foot.y - height(foot.z)).toBeGreaterThan(-0.015)
     }
   })

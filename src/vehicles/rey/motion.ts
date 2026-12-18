@@ -233,7 +233,9 @@ export class ReyMotion {
     const reachY = Math.sqrt(Math.max(0, lengthSq - dx * dx - dz * dz))
     const limit = this.target.y + reachY - hip.y
     rig.pelvis.position.y = Math.min(rig.pelvis.position.y, Math.max(MIN_PELVIS_Y, limit))
-    if (!foot.planted || !foot.stance) return
+    // During the uphill handoff the incoming sole has a nearer touchdown. Keep the outgoing
+    // plant while it fits. solveLeg still releases it if the actual ankle reaches full extension.
+    if (!foot.planted || !foot.stance || this.gait.handingOffUphill) return
     // Keep the ankle reachable during the first steps of the blend, when it is still near the plant.
     const releaseY = MIN_PELVIS_Y + TOE_OFF_REACH_MARGIN
     if (limit < releaseY) {
