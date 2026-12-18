@@ -152,19 +152,22 @@ function feather(mesh: SierraMesh, from: Vector3, tip: Vector3, width: number, r
 
 /** Two triangles for one narrow spray, leaving room for a second spray at a different angle. */
 function crownSpray(mesh: SierraMesh, root: Vector3, tip: Vector3, width: number, roll: number,
-  shade: Color, tint: Color, cap?: Vector3): void {
-  const axis = tip.clone().sub(root).normalize()
+  shade: Color, tint: Color): void {
+  const stem = tip.clone().sub(root)
+  const axis = stem.clone().normalize()
   const across = vector(-axis.z, 0, axis.x).normalize().applyAxisAngle(axis, roll)
   const normal = across.clone().cross(axis).normalize()
-  const middle = cap ?? root.clone().lerp(tip, 0.46).addScaledVector(normal, width * 0.20)
+  // Fold across the full UV spine. Stagger the two banks along the twig so
+  // their fringes cannot collapse onto one flat diamond in profile.
+  const left = root.clone().addScaledVector(stem, 0.38).addScaledVector(across, -width).addScaledVector(normal, -width * 0.58)
+  const right = root.clone().addScaledVector(stem, 0.54).addScaledVector(across, width * 0.82).addScaledVector(normal, -width * 0.36)
   const u = sierraShootU(0.46)
   const a = mesh.vertex(root, shade, sierraShootU(0), 0.5, normal)
-  // The midpoint of the shared edge is on the woody cap when supplied.
-  const b = mesh.vertex(middle.clone().addScaledVector(across, -width), tint, u, 0.04, normal)
-  const c = mesh.vertex(middle.clone().addScaledVector(across, width), shade, u, 0.96, normal)
+  const b = mesh.vertex(left, tint, u, 0.04, normal.clone().addScaledVector(across, -0.58).normalize())
+  const c = mesh.vertex(right, tint, u, 0.96, normal.clone().addScaledVector(across, 0.44).normalize())
   const d = mesh.vertex(tip, tint, sierraShootU(1), 0.5, normal)
-  mesh.triangle(a, c, b)
-  mesh.triangle(b, c, d)
+  mesh.triangle(a, d, b)
+  mesh.triangle(a, c, d)
 }
 
 /** A short woody fork with a vertex exactly at its tip for overlapping foliage. */
@@ -256,24 +259,24 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
     if (close) {
       const [, shoulder, outer] = anchors
       const hand = i % 2 ? 1 : -1
-      const span = Math.min(1.18, reach * lerp(0.30, 0.38, roll(i, 39)))
+      const span = Math.min(1.22, reach * lerp(0.35, 0.43, roll(i, 39)))
       const offset = (heading: number, length: number, rise: number) => vector(Math.cos(heading) * length, rise, Math.sin(heading) * length)
-      const inward = lerp(0.34, 0.57, roll(i, 40))
-      const alongInner = shoulder.clone().add(offset(angle + hand * 0.45, span * 0.20, -span * 0.17))
-      const acrossInner = branchStart.clone().add(offset(angle - hand * inward, span * 0.87, span * 0.20))
-      crownSpray(mesh, branchStart, alongInner, span * 0.31, hand * 0.52, inner, tone)
-      crownSpray(mesh, branchStart, acrossInner, span * 0.29, -hand * 0.95, inner, foliage)
+      const twist = (roll(i, 40) - 0.5) * 0.62
+      const alongInner = shoulder.clone().add(offset(angle + hand * 0.48, span * 0.24, -span * 0.23))
+      const acrossInner = shoulder.clone().lerp(branchStart, 0.24).add(offset(angle - hand * 1.04, span * 0.49, span * 0.16))
+      crownSpray(mesh, branchStart, alongInner, span * 0.39, hand * (0.49 + twist), inner, tone)
+      crownSpray(mesh, branchStart, acrossInner, span * 0.34, -hand * (0.92 - twist), inner, foliage)
       if (!(windswept && secondary)) {
-        // Aim along the actual knot spacing so lower, longer limbs get the same overlap.
-        const alongShoulder = outer.clone().add(offset(curveAzimuth - hand * 0.65, span * 0.24, span * 0.15))
-        const drape = shoulder.clone().lerp(outer, 0.62).add(offset(angle + hand * 1.05, span * 0.46, -span * 0.35))
-        crownSpray(mesh, shoulder, alongShoulder, span * 0.33, -hand * 0.71, inner, tone)
-        crownSpray(mesh, shoulder, drape, span * 0.32, hand * 0.38, inner, foliage)
+        const alongShoulder = outer.clone().add(offset(curveAzimuth - hand * 0.65, span * 0.27, span * 0.12))
+        // Meet the forward spray in the middle of the limb from the next knot back.
+        const drape = outer.clone().lerp(shoulder, 0.75).add(offset(angle + hand * 1.20, span * 0.47, -span * 0.40))
+        crownSpray(mesh, shoulder, alongShoulder, span * 0.40, -hand * (0.69 + twist), inner, tone)
+        crownSpray(mesh, outer, drape, span * 0.36, hand * (0.41 + twist), inner, foliage)
       }
-      const outerTip = branchEnd.clone().addScaledVector(branchEnd.clone().sub(outer), 0.48)
-        .add(offset(curveAzimuth + hand * 1.21, span * 0.34, span * 0.11))
+      // Carry the fold through the bark cap, then finish it with a short, divergent fan.
+      const outerTip = branchEnd.clone().addScaledVector(branchEnd.clone().sub(outer), 0.62)
       const endFan = branchEnd.clone().add(offset(curveAzimuth - hand * 0.94, span * 0.57, -span * 0.24))
-      crownSpray(mesh, outer, outerTip, span * 0.36, hand * 0.74, inner, tone, branchEnd)
+      crownSpray(mesh, outer, outerTip, span * 0.35, hand * (0.74 - twist), inner, tone)
       crownSpray(mesh, branchEnd, endFan, span * 0.26, -hand * 0.83, inner, foliage)
 
       for (const j of [0, 1, 2]) {
@@ -284,11 +287,11 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
         const length = span * lerp(0.34, 0.54, roll(i, 56 + j))
         const to = from.clone().add(offset(heading, length, length * (j === 0 ? 0.17 : -0.27)))
         const [socket, twig] = branchlet(mesh, from, to, width * 0.28, twigBark)
-        const lower = twig.clone().add(offset(heading + side * 0.62, length * 0.71, -length * 0.35))
-        const back = socket.clone().add(offset(heading - side * 0.80, span * 0.59, -span * 0.16))
+        const lower = twig.clone().addScaledVector(twig.clone().sub(socket), 0.65)
+        const back = socket.clone().add(offset(angle - side * 2.08, span * 0.64, -span * 0.22))
         const upper = twig.clone().add(offset(heading - side * 0.56, span * 0.51, span * 0.15))
         const tipFan = twig.clone().add(offset(heading + side * 1.02, span * 0.43, -span * 0.22))
-        crownSpray(mesh, socket, lower, span * 0.27, side * 0.56, inner, tone, twig)
+        crownSpray(mesh, socket, lower, span * 0.32, side * (0.56 + twist), inner, tone)
         crownSpray(mesh, socket, back, span * 0.25, -side * 0.55, inner, tone)
         crownSpray(mesh, twig, upper, span * 0.23, -side * 0.91, inner, foliage)
         crownSpray(mesh, twig, tipFan, span * 0.24, side * 0.36, inner, tone)
