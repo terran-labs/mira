@@ -17,7 +17,9 @@ scope.onmessage = event => {
     const data = generateTerrain(seed, settings)
     const seam = sealSeam(data)
     const ms = performance.now() - start
-    scope.postMessage({ key, data, seam, ms }, [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer])
+    const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
+    if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
+    scope.postMessage({ key, data, seam, ms }, transfer)
   } catch (error) {
     scope.postMessage({ key, error: String(error) })
   }

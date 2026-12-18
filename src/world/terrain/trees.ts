@@ -662,7 +662,7 @@ export class Trees implements System {
         const base = i * TREE_STRIDE
         const x = trees[base], y = trees[base + 1], z = trees[base + 2]
         const s = trees[base + 3]
-        const h = hash2(i, 7, data.seed)
+        const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
         const halfYaw = species === SPECIES.alpineKrum
           ? -0.33 + ((h & 255) * inv255 - 0.5) * 0.48
           : (h & 255) * piOver255
@@ -774,7 +774,7 @@ export class Trees implements System {
     if (dpx * dpx + dpz * dpz < 144) return
     this.lastX = px
     this.lastZ = pz
-    const { trees, size, seed } = this.sampler.data
+    const { trees, treeOriginalSlots, size, seed } = this.sampler.data
     const half = size * 0.5
     const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
@@ -822,7 +822,7 @@ export class Trees implements System {
           const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
-          const scale = trees[k + 3], hash = hash2(i, 7, seed)
+          const scale = trees[k + 3], hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
           const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
           const angle = species === SPECIES.alpineKrum
             ? 2 * (-0.33 + ((hash & 255) * inv255 - 0.5) * 0.48)

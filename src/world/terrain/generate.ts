@@ -325,8 +325,10 @@ export interface TerrainData {
   lava: LavaFeatures
   /** Fire, ember and smoke emitter positions, filled by the vents pass. See lava.ts. */
   vents: Vent[]
-  /** Trees, four numbers each: x, y, z, scale. Filled by the forest pass. See forest.ts. */
+  /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
+  /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
+  treeOriginalSlots?: Uint16Array<ArrayBuffer>
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
   monument?: MonumentPlacement | null
   /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */
