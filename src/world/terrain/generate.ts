@@ -25,6 +25,7 @@
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
+import { isSierra, sierraBasinPass } from './sierraBasin'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
@@ -1521,7 +1522,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     spaceBases: [],
     layout, timings,
   }
-  for (const pass of options.passes ?? defaultPasses()) {
+  // Sierra's enclosed lake is the exposed water plane. The island's crater,
+  // spillways and radial roads would cut through its cliffs and lakebed.
+  const passes = options.passes ?? (isSierra(data) ? [sierraBasinPass, forestPass] : defaultPasses())
+  for (const pass of passes) {
     t = now()
     pass.run(data)
     timings[pass.name] = now() - t

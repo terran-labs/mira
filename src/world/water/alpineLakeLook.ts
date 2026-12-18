@@ -8,6 +8,20 @@ export const alpineLakeLook = {
   // Clearer water retains more of the existing bed along the same optical path.
   extinction: 0.67,
   glint: 1.18,
+  // The environment cube contains sky even below the surrounding ridges. Estimate the
+  // sky visible to a water facet from the existing height texture, without a mirror pass.
+  skyAccess(p: N, ray: N, bedAt: (xz: N) => N, mobile: boolean): N {
+    const distances = mobile ? [110, 320, 540, 725] : [48, 125, 230, 345, 475, 590, 710, 850]
+    const tilt = float(ray.y).max(0)
+    let horizon: import('three/webgpu').Node<'float'> = float(0)
+    for (const d of distances) {
+      const height = bedAt(p.xz.add(ray.xz.mul(d)))
+      horizon = horizon.max(height.sub(p.y).div(d))
+    }
+    // A wider penumbra softens distant ridges and keeps the ripple edges stable.
+    const ridge = smoothstep(-0.025, 0.075, horizon.sub(tilt))
+    return float(1).sub(ridge.mul(0.89))
+  },
   grazing(flatGrazing: N, normal: N, toEye: N): N {
     // Keep the planet curvature term and let wave facets modulate its grazing angle.
     return flatGrazing.add(normal.dot(toEye).sub(toEye.y)).clamp(-1, 1)

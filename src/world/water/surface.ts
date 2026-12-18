@@ -1862,7 +1862,11 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // Roughness alone still lets the capture light the underside as a blurred blue sky. Under
   // water the surface outside Snell's window reflects the dark water below, so occlude nearly
   // all ambient and reflected light there and leave the top exactly as it is.
-  material.aoNode = select(faceDirection.greaterThan(0), float(1), float(0.1))
+  const ambientAccess = lakeLook && mode === 'sea' ? Fn(() => {
+    const ray = upNormal.mul(upNormal.dot(toEye).mul(2)).sub(toEye).toVar()
+    return lakeLook.skyAccess(p, ray, bedAt, false)
+  })() : float(1)
+  material.aoNode = select(faceDirection.greaterThan(0), ambientAccess, float(0.1))
 
   configureWaterFog(material)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).

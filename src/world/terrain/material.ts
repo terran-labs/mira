@@ -28,6 +28,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
+import { sierraLandColour, sierraStone } from './sierraStone'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -579,7 +580,8 @@ export interface TerrainMaterial {
   setSummit(height: number): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
-  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean): void
+  /** Ascent comes from the adopted terrain's Alpine kind and ascent setting. */
+  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
   setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
   /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
@@ -2132,6 +2134,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSeam = false
   let biomeAlpine = false
   let biomeAscent = false
+  let biomeSierra = false
   let curAscentGranite: GroundNode | null = null
   let biomeRouteLook = false
   let biomeSparkle = false
@@ -2594,7 +2597,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
         })
       }
-      if (ascentStone) {
+      if (biomeSierra && ascentStone) {
+        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
+        If(natural.greaterThan(0.002), () => {
+          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine, withSnow)
+          out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
+        })
+      } else if (ascentStone) {
         const stone = vec4(ascentStone).toVar()
         If(stone.w.greaterThan(0.002), () => {
           out.assign(ascentGraniteColour(out, stone))
@@ -3141,7 +3150,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
-    | (biomeAscent ? 1048576 : 0)
+    | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -3199,11 +3208,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       curCloseGrain = makeCloseGrain(!leanMobile)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
-      curAscentGranite = biomeAscent ? ascentGranite(
-        p, uInvWorldSize, base.cliff,
-        smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)),
-        base.snow, big, mid, fine, worldFoot, rich && geoTier2 && !leanMobile,
-      ) : null
+      const bareGround = smoothstep(0, 1, aboveSea)
+        .mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1))
+      const richGranite = rich && geoTier2 && !leanMobile
+      curAscentGranite = biomeSierra
+        ? sierraStone(p, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
+        : biomeAscent
+          ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
+          : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
         : null
@@ -3359,7 +3371,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setGlacialField(phases) {
       uGlacialPhases.value.set(...phases)
     },
-    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false) {
+    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false, relief = 0) {
       valleyPilot.value = pilot ? 1 : 0
       currentLook = look
       syncVolcanicAccent()
@@ -3407,6 +3419,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextSnow = snowLine.value < 10000
       const nextAlpine = look === LOOK_ALPINE
       const nextAscent = nextAlpine && ascent
+      const nextSierra = ascent && relief === 3
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS
@@ -3420,7 +3433,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextWetShore = wantWetShore(nextLava)
       if (
         nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
-        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
+        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra
+        || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
         || nextMars !== biomeMars || nextLeanMobile !== leanMobile || includeDecking !== prevDecking
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
@@ -3433,6 +3447,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeSnow = nextSnow
         biomeAlpine = nextAlpine
         biomeAscent = nextAscent
+        biomeSierra = nextSierra
         biomeRouteLook = nextRouteLook
         biomeSparkle = nextSparkle
         biomeMars = nextMars

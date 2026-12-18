@@ -77,6 +77,8 @@ import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
+import { isSierra } from './sierraBasin'
+import { createSierraFauna } from './sierraFauna'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -212,6 +214,15 @@ export class ProceduralTerrain implements Terrain {
     this.cameraLed = true
     this.followCamera()
     this.volcanics.afterCamera()
+    this.fauna?.update(this.game.time)
+  }
+  private fauna?: ReturnType<typeof createSierraFauna>
+
+  private refreshFauna(): void {
+    this.fauna?.dispose()
+    this.fauna = isSierra(this.data)
+      ? createSierraFauna(this.game, (x, z) => this.sampler.heightAt(x, z), (x, z) => this.liquidHeightAt(x, z))
+      : undefined
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -383,6 +394,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
+    this.refreshFauna()
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true), 'Space bases')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
@@ -638,7 +650,7 @@ export class ProceduralTerrain implements Terrain {
     const valley = alpineValleyActive(this.data)
     const landscape = alpineLandscapeEnabled(this.data)
     if (this.clip) {
-      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape)
+      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
       if (lake && hot) this.clip.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
       else this.clip.look.setLake(0, 0, 0, -1000)
     }
@@ -646,7 +658,7 @@ export class ProceduralTerrain implements Terrain {
     else this.look.setLake(0, 0, 0, -1000)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
     // it from a third of the way up, an ice moon from the shore, most worlds not at all.
-    this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape)
+    this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
   }
 
   /** Height where snow starts, or a huge number on a world with none. */
@@ -983,6 +995,7 @@ export class ProceduralTerrain implements Terrain {
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
+      this.refreshFauna()
       this.monument.rebuild()
       this.spaceBases.rebuild()
       this.spawnPad.rebuild()
@@ -1914,6 +1927,8 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
+    this.fauna?.dispose()
+    this.fauna = undefined
     this.unsubscribe()
     this.unsubscribeSeaLevel()
     this.building = 0

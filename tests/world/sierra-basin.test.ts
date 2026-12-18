@@ -1,0 +1,96 @@
+import { afterEach, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params, worldSeed } from '../../shared/params'
+import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
+import { applyWorldLink } from '../../src/world/planets'
+import { isParallelRoom } from '../../src/net/parallel'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { isSierra } from '../../src/world/terrain/sierraBasin'
+import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
+import type { Game } from '../../src/core/Game'
+import { qualityProfile } from '../../src/core/quality'
+import { apronGeometry } from '../../src/world/terrain/volcanics'
+import { createWaterSurface } from '../../src/world/water/surface'
+import { validateShaderMesh } from '../lib/shaderScope'
+
+const previous = params.snapshot('world')
+afterEach(() => params.applySnapshot(previous,'preset'))
+
+it.each([1, 2])('builds lake shading for graphics profile %i without affecting open ocean', profile => {
+  const previousProfile = qualityProfile.value
+  params.set(qualityProfile.def.id, profile)
+  const lake = createWaterSurface('sea', true)
+  const ocean = createWaterSurface('sea')
+  const geometry = apronGeometry({size: 200, heightAt: () => -12}, 100)
+  try {
+    expect(lake.material.customProgramCacheKey()).not.toBe(ocean.material.customProgramCacheKey())
+    expect(validateShaderMesh(new THREE.Mesh(geometry, lake.material))).toEqual([])
+  } finally {
+    geometry.dispose()
+    lake.material.dispose()
+    ocean.material.dispose()
+    params.set(qualityProfile.def.id, previousProfile)
+  }
+})
+
+it.each([1,373048] as const)('uses the same Sierra basin for the room link, shoreline and forest on seed %i', seed => {
+  const link = sierraPlaytestURL(new URL('https://example.test/lab.html'),seed)
+  expect(isParallelRoom(link.searchParams.get('room')!)).toBe(true)
+  const shared = applyWorldLink(link.searchParams.get('world')!)
+  expect(shared?.['terrain.alpineRelief']).toBe(3)
+  expect(worldSeed.value).toBe(seed)
+  const settings = currentTerrainSettings()
+  expect(settings.kind).toBe(KIND_ALPINE)
+  expect(isSierra({settings})).toBe(true)
+  for(const version of [undefined,0,1,2]) {
+    expect(isSierra({settings:{...settings, alpineRelief:version}})).toBe(false)
+  }
+  const data = generateTerrain(seed,settings)
+  const sampler = new HeightSampler(data)
+  const {resolution:n,heights,layout} = data
+  expect(heights.every(Number.isFinite)).toBe(true)
+  expect(data.trees.length).toBeGreaterThan(0)
+  expect(sampler.heightAt(0,-150)).toBeLessThan(0)
+  expect(sampler.heightAt(layout.spawns[0].x,layout.spawns[0].z)).toBeGreaterThan(0)
+  expect(layout.summitHeight).toBeGreaterThan(sampler.heightAt(0,0))
+  for(let i=0;i<n;i++) {
+    if(heights[i]!==heights[(n-1)*n+i] || heights[n*i]!==heights[n*i+n-1]) throw Error('Open terrain seam at sample '+i)
+  }
+  const scene=new THREE.Scene()
+  const camera=new THREE.PerspectiveCamera()
+  const animals=createSierraFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04)
+  try {
+    for (const seconds of [0,0.5,2,5]) animals.update(seconds)
+    expect(scene.getObjectByName('Mule deer buck')?.position.y).toBeGreaterThan(0)
+    expect(scene.getObjectByName('Swimming beaver')?.position.y).toBeCloseTo(0.04)
+    scene.updateMatrixWorld(true)
+    scene.traverse(o=>{ if (!o.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid pose '+o.name) })
+  } finally {
+    animals.dispose()
+  }
+  expect(scene.children.length).toBe(0)
+})
+
+it('can compile the Sierra terrain graph then return to legacy Alpine', () => {
+  const surface=createTerrainMaterial()
+  const geo=new THREE.PlaneGeometry(4,4)
+  for (const name of ['volcanic','road','cavity']) geo.setAttribute(name,new THREE.BufferAttribute(new Float32Array(4),1))
+  try {
+    surface.setLook(2,false,false,230,false,true,3)
+    // The lighting model can stay the same while the terrain colour graph changes.
+    const sierra=surface.material.colorNode
+    const mesh=new THREE.Mesh(geo,surface.material)
+    expect(validateShaderMesh(mesh)).toEqual([])
+    surface.setLook(2,false,false,230,false,true,2)
+    expect(surface.material.colorNode).not.toBe(sierra)
+    expect(validateShaderMesh(mesh)).toEqual([])
+    surface.setLook(2,false,false,230,false,true,3)
+    expect(surface.material.colorNode).toBe(sierra)
+  } finally {
+    geo.dispose()
+    surface.dispose()
+  }
+})

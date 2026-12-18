@@ -34,6 +34,7 @@ import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_ALPINE, KIND_DESERT } from './settings'
+import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraStandField } from './sierraForest'
 
 /** Metres between plant candidates. */
 const SPACING = 9
@@ -133,7 +134,8 @@ export function forestOccupancy(data: TerrainData): SceneryOccupancy {
  */
 export function alpineForestFloorSampler(sampler: HeightSampler) {
   const data = sampler.data
-  if (!alpineLandscapeEnabled(data) || !data.trees.length) return undefined
+  const sierra = sierraForestActive(data)
+  if (!alpineLandscapeEnabled(data) || (!data.trees.length && !sierra)) return undefined
   const trees = new SceneryOccupancy(data.size)
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const species = data.trees[i + 4]
@@ -144,7 +146,7 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
   const cells = Math.max(1, Math.round(data.size / 8))
   const spacing = data.size / cells
   const half = data.size * 0.5
-  const line = alpineCanopyLine(data)
+  const line = sierra ? SIERRA_TREE_LINE : alpineCanopyLine(data)
   const normal = { x: 0, y: 0, z: 0 }
   const cache = new Map<number, AlpineForestFloor>()
 
@@ -196,12 +198,12 @@ const D = 0.7071067811865476
 const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 
 /** True if open liquid (ground below the sea surface) is within `r` metres. */
-function nearSea(s: HeightSampler, x: number, z: number, r: number): boolean {
+function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
   const halfR = r * 0.5
   for (let i = 0; i < DIRS.length; i++) {
     const dir = DIRS[i], dx = dir[0], dz = dir[1]
-    if (s.heightAt(x + dx * r, z + dz * r) < 0.5) return true
-    if (s.heightAt(x + dx * halfR, z + dz * halfR) < 0.5) return true
+    if (s.heightAt(x + dx * r, z + dz * r) < threshold) return true
+    if (s.heightAt(x + dx * halfR, z + dz * halfR) < threshold) return true
   }
   return false
 }
@@ -255,19 +257,23 @@ export const forestPass: TerrainPass = {
     // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
     const look = Math.round(data.settings.look)
     const ascent = alpineAscentActive(data)
+    const sierra = sierraForestActive(data)
     if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
     const kind = data.settings.kind
-    const occupancy = structuralOccupancy(data)
-    const grove = ascent ? new SceneryOccupancy(data.size) : null
     const L = data.layout
+    // The Sierra pad has its own surveyed footprint. Preserve the normal clearances at any other pads.
+    const spawns = sierra ? L.spawns.filter(pad => Math.hypot(pad.x - SIERRA_PAD.x, pad.z - SIERRA_PAD.z) > 1) : L.spawns
+    const occupancy = structuralOccupancy(spawns === L.spawns ? data : { ...data, layout: { ...L, spawns } })
+    const grove = ascent || sierra ? new SceneryOccupancy(data.size) : null
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
+    const sierraStand = sierra ? sierraStandField(data.size, maskSeed) : undefined
     const worldSize = data.size
     const half = worldSize * 0.5
     const invCell = 1 / data.cell
     // Trees thin out toward the tree line, well below the snow.
-    const treeLine = ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
+    const treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
     const lake = data.lava.lake
     const monument = data.monument
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
@@ -292,7 +298,7 @@ export const forestPass: TerrainPass = {
     }
     const n = { x: 0, y: 0, z: 0 }
     const out: number[] = []
-    const spacing = ascent ? ALPINE_CANOPY_SPACING : SPACING
+    const spacing = ascent || sierra ? ALPINE_CANOPY_SPACING : SPACING
     const cells = Math.floor(worldSize / spacing)
     const reach = L.islandRadius * 1.25
     const reachSq = reach * reach
@@ -308,12 +314,11 @@ export const forestPass: TerrainPass = {
     const volcSnagPick = 0.02 * sparse
     const padClear = Math.max(SPAWN_BLEND_RADIUS * 0.6, PAD_VEGETATION_CLEAR + 6)
     const padR2 = padClear * padClear
-    const spawns = L.spawns
     const pools = data.lava.pools.map(p => {
       const r = p.radius + 4
       return { x: p.x, z: p.z, r2: r * r }
     })
-    const ascentPools = ascent ? [lake, ...data.lava.rivers.flatMap(river => [river.source, river.pool])] : []
+    const ascentPools = ascent || sierra ? [lake, ...data.lava.rivers.flatMap(river => [river.source, river.pool])] : []
     const isAlpine = kind === KIND_ALPINE
     const isDesert = kind === KIND_DESERT
     for (let cz = 0; cz < cells && out.length < MAX_TREES * TREE_STRIDE; cz++) {
@@ -335,9 +340,15 @@ export const forestPass: TerrainPass = {
           }
         }
         const y = s.heightAt(x, z)
-        if (y < MIN_PLANT_HEIGHT) continue
+        if (y < (sierra ? SIERRA_PLANT_HEIGHT : MIN_PLANT_HEIGHT)) continue
         let yFactor = 0
-        if (ascent) {
+        let stand = 0, bank = 0
+        if (sierraStand) {
+          if (y > treeLine) continue
+          stand = sierraStand(x, y, z)
+          bank = sierraBankCover(x, y, z)
+          if (roll >= stand * cover && pick >= 0.38 * bank * stand * cover) continue
+        } else if (ascent) {
           if (y > treeLine || roll >= cover) continue
         } else if (isAlpine) {
           if (y > treeLine) continue
@@ -387,7 +398,21 @@ export const forestPass: TerrainPass = {
         let riverKnown = false
         let riverDist = Infinity
         let scale = 0.6 + unit(h2)
-        if (ascent) {
+        if (sierra) {
+          const stunted = y > 275 || Math.hypot(x + 41, z + 305) < 15
+          const growth = 0.66 + 0.92 * unit(h2) ** 1.4
+          if (pick < 0.38 * bank * stand * cover) {
+            species = SPECIES.bush
+            scale = growth * 0.82
+          } else {
+            if (roll >= stand * cover) continue
+            species = stunted ? SPECIES.alpineKrum : pick < 0.57 ? SPECIES.alpineFir : SPECIES.alpineHemlock
+            scale = growth * (y > 275 ? 0.78 : 1.04)
+          }
+          minNormal = y > 275 ? 0.76 : 0.80
+          // Shore plants can anchor between the stones of the moraine.
+          respectVolcanic = bank < 0.20
+        } else if (ascent) {
           const habitat = alpineCanopyHabitat(s, x, y, z, maskSeed, treeLine)
           if (roll >= habitat.chance * cover) continue
           species = habitat.stunted ? SPECIES.alpineKrum : pick < 0.55 ? SPECIES.alpineFir : SPECIES.alpineHemlock
@@ -460,9 +485,10 @@ export const forestPass: TerrainPass = {
         if (!clear) continue
         // riverEdgeDistance(..., 6) >= riverEdgeDistance(..., 20) always, so riverDist >= 4 skips the second scan bit-exactly.
         if (species !== SPECIES.crystal && (!riverKnown || riverDist < 4) && riverEdgeDistance(data, x, z, 6) < 4) continue
-        if (ascent) {
-          const radius = scale * ALPINE_CROWN_RADIUS
-          if (!alpineCanopyClear(data, x, z, radius) || nearSea(s, x, z, radius + 2)) continue
+        if (ascent || sierra) {
+          const radius = scale * (sierra && species === SPECIES.bush ? 2.2 : ALPINE_CROWN_RADIUS)
+          const dryFoot = sierra ? Math.max(1.2, scale * 1.1) : radius + 2
+          if (!alpineCanopyClear(data, x, z, radius, sierra) || nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
           if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
           if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.sqrt(p.r2) + radius)) continue
           if (riverEdgeDistance(data, x, z, radius + 4) < radius + 4) continue

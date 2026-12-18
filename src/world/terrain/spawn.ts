@@ -2,6 +2,7 @@
 import { wrapDistance } from '../../../shared/wrap'
 import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
 import { SPAWN_FLAT_RADIUS } from './generate'
+import { isSierra } from './sierraBasin'
 import type { HeightSampler } from './sampler'
 
 const SPACING = 7
@@ -289,7 +290,7 @@ export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const v = L.volcano
-  const heading = Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
+  const heading = isSierra(sampler.data) ? 0 : Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
   return { x: pad.x, y: sampler.heightAt(pad.x, pad.z) + SPAWN_CLEARANCE, z: pad.z, heading }
 }
 
@@ -302,6 +303,6 @@ export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const z = pad.z + slot.z
   const v = L.volcano
   // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
-  const heading = Math.atan2(-(v.x - x), -(v.z - z))
+  const heading = isSierra(sampler.data) ? 0 : Math.atan2(-(v.x - x), -(v.z - z))
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }

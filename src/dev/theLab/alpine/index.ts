@@ -1,6 +1,6 @@
 import './alpine.css'
 import { waitForLabRelease } from '../lifetime'
-import { alpineAscentPlaytestURL } from './entry'
+import { alpineAscentPlaytestURL, sierraPlaytestURL } from './entry'
 import { mountCalculator, mountWildlife } from './models'
 import references from './references.json'
 import systems from './systems.json'
@@ -156,6 +156,8 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     </div>
     <p class="alpine-vista-help">Drag or use the arrow keys to look around. Zoom with Shift + wheel or the + and − keys. Compare the high ridges at 55% and 100% of each look’s haze.</p>
     <nav class="alpine-jumps" aria-label="Alpine study sections">
+      <a data-sierra-drive>Play Sierra Light</a>
+      <a data-sierra-seed-one>Play Sierra Light on seed 1</a>
       <a data-alpine-drive>Drive Alpine Ascent</a>
       <a data-alpine-seed-one>Drive Alpine Seed 1</a>
       <a href="#alpine-looks-title">Looks</a>
@@ -270,11 +272,12 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   `
   panel.append(page)
   const entry = new URL(location.href)
-  for (const drive of page.querySelectorAll<HTMLAnchorElement>('[data-alpine-drive], [data-alpine-seed-one]')) {
-    const seed = drive.hasAttribute('data-alpine-seed-one') ? 1 : undefined
-    drive.href = alpineAscentPlaytestURL(entry, seed).href
+  for (const drive of page.querySelectorAll<HTMLAnchorElement>('[data-alpine-drive], [data-alpine-seed-one], [data-sierra-drive], [data-sierra-seed-one]')) {
+    const seed = drive.matches('[data-alpine-seed-one], [data-sierra-seed-one]') ? 1 : undefined
+    const address = drive.matches('[data-sierra-drive], [data-sierra-seed-one]') ? sierraPlaytestURL : alpineAscentPlaytestURL
+    drive.href = address(entry, seed).href
     drive.addEventListener('click', event => {
-      drive.href = alpineAscentPlaytestURL(entry, seed).href
+      drive.href = address(entry, seed).href
       if (entry.searchParams.get('portal') !== '1' || window.parent === window) return
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
       event.preventDefault()

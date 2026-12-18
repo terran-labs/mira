@@ -1,0 +1,232 @@
+import type { TerrainData, TerrainPass } from './generate'
+import { KIND_ALPINE } from './settings'
+
+export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
+  return settings.kind === KIND_ALPINE && settings.alpineAscent === 1 && settings.alpineRelief === 3
+}
+
+const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+const smooth = (lo: number, hi: number, x: number) => {
+  const t = clamp((x - lo) / (hi - lo))
+  return t * t * (3 - 2 * t)
+}
+
+function hash(x: number, z: number, seed: number) {
+  let n = Math.imul(x, 374761393) ^ Math.imul(z, 668265263) ^ Math.imul(seed, 15731)
+  n = Math.imul(n ^ (n >>> 13), 1274126177)
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296
+}
+
+function noise(x: number, z: number, seed: number, period = 0) {
+  const ix = Math.floor(x), iz = Math.floor(z)
+  const u = smooth(0, 1, x - ix), v = smooth(0, 1, z - iz)
+  const ax = period ? (ix + period) % period : ix
+  const az = period ? (iz + period) % period : iz
+  const bx = period ? (ax + 1) % period : ax + 1
+  const bz = period ? (az + 1) % period : az + 1
+  return lerp(lerp(hash(ax, az, seed), hash(bx, az, seed), u),
+    lerp(hash(ax, bz, seed), hash(bx, bz, seed), u), v)
+}
+
+// Coordinates in metres. Each wall has its own fall line and profile.
+const shoulders = [
+  [-390, -885, 255, 292, 575, -0.39, 0.72],
+  [-532, -1140, 317, 354, 710, -0.43, 0.64],
+  [463, -1095, 310, 335, 445, 0.41, 0.70],
+  [560, -1340, 350, 350, 529, 0.59, 0.63],
+  [231, -1450, 253, 334, 312, -0.28, 0.72],
+  [-230, -1730, 378, 405, 329, 0.35, 0.60],
+  [-528, -1570, 442, 396, 768, -0.36, 0.67],
+  [690, -1680, 474, 426, 584, 0.24, 0.59],
+  [-994, 180, 630, 560, 518, -0.32, 0.67],
+  [1015, 208, 570, 580, 580, 0.27, 0.70],
+  [-495, 935, 542, 502, 537, 0.42, 0.63],
+  [680, 1090, 720, 615, 691, -0.24, 0.60],
+  [-1497, -817, 779, 862, 848, 0.22, 0.65],
+  [1460, -575, 861, 831, 798, -0.38, 0.60],
+  [-850, -2100, 845, 759, 936, -0.29, 0.65],
+  [655, -2230, 875, 792, 965, 0.35, 0.66],
+  [-1255, 1305, 978, 817, 835, -0.33, 0.62],
+  [1096, 1855, 1045, 892, 897, 0.26, 0.66],
+]
+
+// Crest cross-section behind the valley notch. Broad headwall benches carry
+// snow in the distance, with low cols and varied widths between summits.
+const cirqueCrest = [
+  [-1110,-2230,0], [-755,-2180,798], [-491,-2050,871], [-278,-2130,721],
+  [-80,-2230,670], [142,-2340,772], [315,-2400,846], [620,-2330,746], [1000,-2290,0],
+]
+
+function cirqueHeight(x: number, z: number, seed: number, alternate: boolean) {
+  if (z > -1630 || z < -2960) return 0
+  const across = alternate ? x + 218 + (z + 2180) * 0.22 : x
+  if (across <= cirqueCrest[0][0] || across >= cirqueCrest[cirqueCrest.length-1][0]) return 0
+  let i = 0
+  while (across > cirqueCrest[i + 1][0]) i++
+  const [ax, az, ah] = cirqueCrest[i], [bx, bz, bh] = cirqueCrest[i + 1]
+  const t = smooth(ax, bx, across)
+  const fold = noise(across * 0.0067, 39, seed) - 0.5
+  const crestZ = lerp(az, bz, t) + fold * 73 + (alternate ? 55 : 0)
+  const ledge = noise(across * 0.012, z * 0.017, seed + 59) - 0.5
+  const flank = z - crestZ
+  const limit = flank > 0 ? 395 : 475
+  const r = Math.abs(flank + ledge * 44) / limit
+  const apron = 0.27 * (1 - smooth(0.27, 1.03, r))
+  const wall = 0.45 * (1 - smooth(0.37, 0.84, r))
+  const shelf = 0.28 * (1 - smooth(0.04, 0.26, r))
+  const amplitude = lerp(ah, bh, t) * (0.98 + 0.12 * fold)
+  const bounds = smooth(-2960, -2840, z) * (1 - smooth(-1735, -1630, z))
+  return bounds * (amplitude * (apron + wall + shelf)
+    + (ledge * 36 + fold * 46) * (1 - smooth(0.13, 0.91, r)))
+}
+
+// Terrain generation must agree bit for bit across JS engines. Use roots
+// and arithmetic for fractional powers and the small strike angles.
+function norm(x: number, z: number) { return Math.sqrt(x*x+z*z) }
+function profilePower(x: number) {
+  const square = Math.sqrt(x), fourth = Math.sqrt(square)
+  return square * fourth * Math.sqrt(Math.sqrt(fourth))
+}
+
+function makeShape(seed: number) {
+  const alternate = seed === 1
+  // These are separate glacial basins. The alternate bends the high dividing
+  // range northwest and breaks up its right wall into staggered buttresses.
+  const profile = (x: number, z: number, i: number) => alternate && z < -400
+    ? [x * 1.15 + (z + 550) * 0.19 + (i % 3 - 1) * 66, z * (i % 2 ? 0.84 : 1.12) - 60]
+    : [x, z]
+  const peaks = shoulders.map(([x,z,rx,rz,h,strike,face], i) => ({
+    x: profile(x,z,i)[0] + (hash(i, 0, seed) - 0.5) * 36,
+    z: profile(x,z,i)[1] + (hash(i, 1, seed) - 0.5) * 36,
+    rx: rx * (alternate && i % 2 ? 0.83 : 1), rz,
+    h: h * lerp(0.94, 1.06, hash(i, 2, seed)) * (alternate && i % 3 === 0 ? 0.79 : 1), face,
+    c: 1 - strike*strike*(.5 - strike*strike/24), s: strike*(1 - strike*strike*(1/6 - strike*strike/120)), salt: seed + i * 97,
+  }))
+  return (x: number, z: number) => {
+    const launchDistance = norm(x, z)
+    const t = clamp((-z - 9) / 351)
+    const center = 13 * (noise(t * 4 + 2, 9, seed) - 0.5) * smooth(0, 0.15, t)
+      + (alternate ? 25 : -8) * smooth(0.14, 0.4, t) * (1 - smooth(0.55, 0.81, t))
+    const radius = 15 + 111 * profilePower(4 * t * (1 - t))
+    const scallop = (noise(x * 0.054, z * 0.054, seed + 5) - 0.5) * 5
+      + (noise(x * 0.018, z * 0.018, seed + 8) - 0.5) * 13
+    const gravelPoint = 4.5 * (1 - smooth(1.7, 5.8, norm(x - 5, z + 8)))
+    const shore = Math.min(-z - 9 + scallop * 0.34 - gravelPoint, z + 361 + scallop * 0.65,
+      radius - Math.abs(x - center) + scallop)
+    // Cirque headlands retain dry crests. The longer tongues curl into the
+    // lake and shelter coves on their lee side.
+    const left = smooth(-105, -34, x) * (1 - smooth(-35, -15, x))
+      * (1 - smooth(13, 43, Math.abs(z + 124 + (x + 67) * 0.41)))
+    const right = smooth(27, 91, x) * (1 - smooth(90, 142, x))
+      * (1 - smooth(12, 42, Math.abs(z + 248 - (x - 79) * 0.37)))
+    const inlet = 18 * (1 - smooth(12, 48, Math.abs(z + 185 - x * 0.11)))
+      * smooth(40, 110, Math.abs(x - center))
+    const island = 66 * (1 - smooth(0.24, 1, norm((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24)))
+    const inside = shore + (inlet - 95 * left - 97 * right - island) * smooth(21, 38, launchDistance)
+    const floorNoise = noise(x * 0.013, z * 0.013, seed + 12)
+    const valleyY = 1.8 + floorNoise * 3.1
+      + smooth(28, 300, norm(x * 1.4, z + 95) - 122) * (5 + floorNoise * 23)
+      + (noise(x * 0.27, z * 0.27, seed + 28) - 0.5) * 0.65
+    // Two lateral moraines pinch the mouth. Their slopes continue below water.
+    // Preserve a low shelf out to the deep channel so the water mask and
+    // triplanar shore material follow the same contours.
+    let moraine=-Infinity
+    if (Math.abs(x) < 51 && z < -4 && z > -52) {
+      const d = Math.min(norm((x+17+(z+22)*.32)/12,(z+22)/17),
+        norm((x-17-(z+16)*.27)/10,(z+16)/12))
+      if (d < 1.52) {
+        const margin = d + .054 * scallop + .08 * (floorNoise-.5)
+        const h = 2.4 - 2.95 * profilePower(Math.max(0,margin)**2)
+        moraine = lerp(h,-32, smooth(1.17,1.51,d))
+      }
+    }
+    if (inside > 0) {
+      return Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
+        - smooth(0, 8, inside) * noise(x * 0.12, z * 0.12, seed + 9) * 0.65)
+    }
+    const shoreY = Math.max(moraine,lerp(-inside * 0.105, valleyY, smooth(1.2, 24, -inside)))
+    if (launchDistance <= 120) return shoreY
+    let upper = Math.max(0, cirqueHeight(x, z, seed, alternate))
+    for (const peak of peaks) {
+      const dx = x - peak.x, dz = z - peak.z
+      if (Math.abs(dx) > peak.rx * 1.8 || Math.abs(dz) > peak.rz * 1.8) continue
+      const u = dx * peak.c + dz * peak.s, v = dz * peak.c - dx * peak.s
+      const a = Math.abs(u / peak.rx), b = Math.abs(v / peak.rz)
+      const radial = 0.73 * norm(a, b * 0.93) + 0.27 * (a + b * 0.87)
+      if (radial > 1.48) continue
+      const warp = noise(u * 0.012, v * 0.007, peak.salt) - 0.5
+      const crease = noise((u + v * 0.22) * 0.028, v * 0.0055, peak.salt + 16)
+      const ravine = smooth(0.54, 0.82, crease) * (0.43 + warp)
+      const ledges = noise(u * 0.023 + 6, v * 0.029, peak.salt + 33) - 0.5
+      const cut = smooth(0.56,0.79,noise(u * 0.019 - v * 0.003, v * 0.0035, peak.salt + 81))
+      const block = noise(u * 0.018, v * 0.017, peak.salt + 37) - 0.5
+      const r = radial + warp * 0.15 + block * 0.12 + ravine * 0.21 + cut * 0.12
+      const apron = (0.14 + 0.07 * smooth(0.22, 0.78, crease)) * (1 - smooth(0.54, 1.43, r))
+      const wall = 0.53 * (1 - smooth(peak.face - 0.23, peak.face + 0.15, r))
+      const summit = 0.24 * (1 - smooth(-0.09, 0.56, r))
+      const shoulder = noise(u * 0.006 + v * 0.004, v * 0.005, peak.salt + 79)
+      const step = r + 0.13 * (shoulder - 0.5)
+      const bench = smooth(0.39, 0.56, step) * (1 - smooth(0.66, 0.91, step))
+        * smooth(0.25, 0.72, shoulder)
+      const rock = (apron + wall + summit + bench * 0.165) * peak.h
+      const fractures = smooth(57, 350, rock) * (warp * 55 + ledges * 36 - ravine * 111 - cut * 51)
+      upper = Math.max(upper, rock + fractures)
+    }
+    return shoreY + upper * smooth(2, 43, -inside) * smooth(120, 280, launchDistance)
+  }
+}
+
+/** Keep metre scale at the water. Fold the outer divide into the available tile,
+ * including the opposite flank where adjacent copies of the valley meet. */
+export const sierraBasinPass: TerrainPass = {
+  name: 'sierraBasin',
+  run(data) {
+    const { size, resolution: n, cell, layout, heights } = data
+    const shape = makeShape(data.seed)
+    const half = size / 2
+    const start = Math.min(346, half * 0.52)
+    const scale = Math.max(1, 2650 / half)
+    const pad = {x:0, z:24, dirX:0, dirZ:1}
+    layout.spawns = [pad]
+    layout.routeAnchors = [pad]
+    layout.massif = 0
+    layout.peaks = []
+    layout.isles = []
+    layout.cones = []
+    layout.mesas = []
+    const sample = (x: number, z: number) => {
+      const r = norm(x,z)
+      const factor = 1 + (scale - 1) * smooth(start, half, r)
+      return shape(x*factor,z*factor) / Math.sqrt(factor * Math.sqrt(factor))
+    }
+    let summit = -Infinity, sx = 0, sz = 0
+    for (let j=0;j<n;j++) {
+      const z = j*cell - half
+      const wz = .5*smooth(.87,1,Math.abs(z)/half)
+      const otherZ = z - Math.sign(z)*size
+      for (let i=0;i<n;i++) {
+        const x = i*cell - half
+        const wx = .5*smooth(.87,1,Math.abs(x)/half)
+        const otherX = x - Math.sign(x)*size
+        let y = sample(x,z)
+        if (wx) y = lerp(y,sample(otherX,z),wx)
+        if (wz) {
+          const across = sample(x,otherZ)
+          y = lerp(y, wx ? lerp(across,sample(otherX,otherZ),wx) : across,wz)
+        }
+        // A low shelf behind the inlet with a smooth transition to the strand.
+        const distance = norm(x,z-pad.z)
+        if(distance < 53) {
+          const falloff = smooth(26, z<pad.z ? 34+19*smooth(-5,16,z) : 53, distance)
+          y = lerp(2.45,y,falloff)
+        }
+        heights[j*n+i] = y
+        if(y>summit){summit=y;sx=x;sz=z}
+      }
+    }
+    layout.summitHeight = summit
+    layout.spawnRadius = norm(sx,sz-pad.z)
+    Object.assign(layout.volcano, {x:sx,z:sz,height:summit,calderaRadius:0,lipHeight:summit,floorHeight:summit})
+  }
+}
