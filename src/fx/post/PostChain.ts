@@ -2235,6 +2235,8 @@ export class PostChain {
       cloudCover = volume
       disposables.push(volume)
       if (cloudBeforeTaau) {
+        // Inline in the caller's shader. The march reads fragment coordinates and uses
+        // bindings from that shader's render and object groups.
         atmosphereAtSurface = Fn(([at, view]: [N, N]) => {
           const prefix = cloudVolume(null, u, source, { ...march, skipHighLayers: false, temporalJitter: false }, view)
           const cloud = vec4(0).toVar()
@@ -2260,7 +2262,7 @@ export class PostChain {
             }
           })
           return cloud
-        }, { at: 'vec2', view: 'vec3', return: 'vec4' })
+        })
         backdrop = new CloudBackdrop(scenePass, volume, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
         if (temporalNode) temporalNode.cloudBackdrop = backdrop
         else {
