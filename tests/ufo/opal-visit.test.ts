@@ -13,8 +13,10 @@ import {
   OPAL_FINISHES, OPAL_SHAPES, readUfoVisit, takeUfoVisit, ufoVisitValue,
 } from '../../src/world/ufo/motion/opalVisitSwitch'
 import {
-  VISIT_HOVER_DISTANCE, VISIT_PREPARE_S, VISIT_SETTLE_S, createOpalVisit, planOpalVisit, sampleOpalVisit, visitHover,
+  VISIT_HOVER_DISTANCE, VISIT_PREPARE_S, VISIT_SETTLE_S, createOpalVisit, visitHover,
 } from '../../src/world/ufo/motion/opalVisit'
+import { planVisitFlight, sampleVisitFlight } from '../../src/world/ufo/motion/visitFlight'
+import { nearestImage, wrapCoord } from '../../shared/wrap'
 import { ACTIVE_CRAFT_CHOICE_IDS } from '../../src/world/ufo/motion/craftChoices'
 import { readChoice } from '../../src/world/ufo/motion/controls'
 import { isParallelRoom, parallelRoomName } from '../../src/net/parallel'
@@ -86,9 +88,9 @@ describe('the flyby', () => {
   const choice = { shape: OPAL_SHAPES[0], finish: OPAL_SHAPES[0].finish }
   function fakeCraft() {
     const object = new THREE.Group()
-    let disposed = false, presence = -1
-    const craft = { object, setPresence: (p: number) => { presence = p }, update() {}, dispose: () => { disposed = true } } as unknown as Craft
-    return { craft, object, get disposed() { return disposed }, get presence() { return presence } }
+    let disposed = false, presence = -1, glow = 0
+    const craft = { object, setPresence: (p: number, _d: number, g: number) => { presence = p; glow = g }, update() {}, dispose: () => { disposed = true } } as unknown as Craft
+    return { craft, object, get disposed() { return disposed }, get presence() { return presence }, get glow() { return glow } }
   }
   function world() {
     const scene = new THREE.Scene()
@@ -159,20 +161,45 @@ describe('the flyby', () => {
     expect(w.scene.children.filter(c => c.name === 'ufo-studies-visit')).toEqual([])
   })
 
+  it('reacquires a driver who pulls away and turns after calling, across the world seam', () => {
+    const w = world(), fake = fakeCraft()
+    const size = 1024, dt = 0.25
+    let x = 485, z = 0, elapsed = 0, greetedOnTheOtherSide = false
+    const visit = createOpalVisit({
+      game: w, terrain: { heightAt: () => 0, wrapSize: size },
+      player: () => w.player, ready: () => true, choice,
+      signal: new AbortController().signal, build: () => fake.craft,
+    })
+    while (elapsed < 65 && !fake.disposed) {
+      elapsed += dt
+      if (elapsed > 8) { x += 20 * dt; z -= 7 * dt }
+      w.player.position.set(wrapCoord(x, size), 0, z)
+      w.camera.position.copy(w.player.position).add(new THREE.Vector3(-10, 5, 5))
+      w.camera.lookAt(w.player.position.x + 80, 0, z - 30)
+      visit.update!(dt, 0)
+      if (fake.presence > 0.5 && fake.glow > 0.35 && w.player.position.x < 0) {
+        const dx = nearestImage(fake.object.position.x, w.player.position.x, size) - w.player.position.x
+        if (Math.hypot(dx, fake.object.position.z - z) < VISIT_HOVER_DISTANCE * 1.7) greetedOnTheOtherSide = true
+      }
+    }
+    expect(greetedOnTheOtherSide).toBe(true)
+    expect(fake.disposed).toBe(true)
+  })
+
   it('plans an approach, a pause and a departure, pausing in front of the player above the ground', () => {
     const hover = visitHover(new THREE.Vector3(10, 3, 20), new THREE.Vector3(0, 0, -1), () => 7, 21)
     expect(Math.hypot(hover.x - 10, hover.z - 20)).toBeCloseTo(VISIT_HOVER_DISTANCE, 5)
     expect(hover.z).toBeLessThan(20)
     expect(hover.y).toBeGreaterThan(7 + 21)
-    // Planned around the observer: it comes in from out of sight, stops at the pause point, and
-    // leaves the way it came, ending out of sight again.
+    // Approaches and leaves on opposite sides of the observer's view.
     const local = { x: hover.x - 10, y: hover.y - 1, z: hover.z - 20, yaw: hover.yaw }
-    const plan = planOpalVisit(choice, local)
-    const at = (t: number) => { const p = sampleOpalVisit(plan, t); return { d: Math.hypot(p.x, p.z), x: p.x, z: p.z } }
+    const plan = planVisitFlight({ heightAt: () => 7 }, local, 21, 1)
+    const at = (t: number) => { const p = sampleVisitFlight(plan, t, { x: 0, z: 0, speed: 0 }); return { d: Math.hypot(p.x, p.z), x: p.x, z: p.z } }
     expect(at(0).d).toBeGreaterThan(VISIT_HOVER_DISTANCE * 4)
     expect(at(plan.approach).d).toBeCloseTo(VISIT_HOVER_DISTANCE, 0)
     expect(at(plan.approach + plan.pause / 2).d).toBeCloseTo(VISIT_HOVER_DISTANCE, 0)
     expect(at(plan.total).d).toBeGreaterThan(VISIT_HOVER_DISTANCE * 4)
+    expect(at(plan.total).x * at(0).x).toBeLessThan(0)
     expect(plan.depart).toBeGreaterThan(plan.approach)
   })
 })
@@ -231,9 +258,12 @@ describe('the visit holds automatic cruising only while its craft is here', () =
 describe('the flight has no jumps', () => {
   it('meets the pause and leaves it without a step in height or position', () => {
     for (const shape of OPAL_SHAPES) {
-      const plan = planOpalVisit({ shape, finish: shape.finish }, { x: 0, y: 30, z: -58, yaw: 0 })
+      const plan = planVisitFlight({ heightAt: () => 0 }, { x: 0, y: 30, z: -58, yaw: Math.PI }, shape.visitScale / 2, 1)
       for (const edge of [plan.approach, plan.approach + plan.pause]) {
-        const a = sampleOpalVisit(plan, edge - 1e-3), b = sampleOpalVisit(plan, edge + 1e-3)
+        const reaction = { x: 15, z: -11, speed: 22 }
+        const a = sampleVisitFlight(plan, edge - 1e-3, reaction), b = sampleVisitFlight(plan, edge + 1e-3, reaction)
+        const yawDifference = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw))
+        expect(Math.abs(yawDifference)).toBeLessThan(0.02)
         expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), `${shape.id} at ${edge}`).toBeLessThan(0.02)
       }
     }
