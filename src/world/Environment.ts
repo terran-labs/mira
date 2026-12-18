@@ -109,6 +109,8 @@ export interface CloudInputs {
   readonly offset: { readonly x: number; readonly y: number }
   readonly atmosphere: number
   readonly worldSize: number
+  /** Desired main-view dome share when the quality tier draws a volume. */
+  readonly fairDomeShare?: number
   /** The planet's look (terrain.look), which chooses its cloud types (src/fx/post/cloudLook.ts). */
   readonly look?: number
   /** The sky's own numbers this frame, for the cloud strata's light. */
@@ -139,8 +141,8 @@ export interface Environment extends System {
   /** Direction toward whichever light supplies sunColor: sun by day, moon by night. */
   readonly lightDirection: THREE.Vector3
   readonly clouds: CloudInputs
-  /** Hide only the camera's flat cloud layer while a working volume replaces it. */
-  setVolumetricCloudsActive(active: boolean): void
+  /** Set the main camera's cloud blend independently of the reflection capture. */
+  setVolumetricCloudsActive(active: boolean, volumeShare?: number): void
   /** Linear sky colour at the horizon, averaged around the compass. Matches the fog. */
   readonly horizonColor: THREE.Color
   /** The hour on screen, 0 to 24: the room clock's hour (dayCycle.ts), eased across steps. */
@@ -865,8 +867,9 @@ export function createEnvironment(
   // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
   const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
   if (!deferFogMap) fogCloudBridge.update()
-  /** The post chain is drawing the volumetric clouds (and not the sky's flat layer). */
+  /** The post chain is drawing some volumetric cloud. */
   let volumetricClouds = false
+  let cloudVolumeShare = 1, fairDomeShare = 0
   const cloudShadowFrame: CloudShadowFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
@@ -882,6 +885,7 @@ export function createEnvironment(
     offset: { get x() { return sky.cloudOffset.value.x }, get y() { return sky.cloudOffset.value.y } },
     get atmosphere() { return Math.max(0, Math.min(2.2, atmosphereValue())) },
     get worldSize() { return _terrain.size },
+    get fairDomeShare() { return fairDomeShare },
     get look() { if (!terrainLookParam) terrainLookParam = params.get('terrain.look'); return Math.round(Number(terrainLookParam?.value ?? 2)) },
     sky: cloudSky,
     weatherMap,
@@ -891,7 +895,9 @@ export function createEnvironment(
   const syncCloudShadow = () => {
     weatherMap.ensureResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
-    f.setting = weatherCloudShadows.value * (1 - (cloudSky.glacialSheets ?? 0))
+    const lowDeckShare = (1 - (cloudSky.glacialSheets ?? 0)) * cloudVolumeShare
+    f.setting = weatherCloudShadows.value * lowDeckShare
+    if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
@@ -1083,6 +1089,10 @@ export function createEnvironment(
     cloudSky.glacialDaylight = clouds.atmosphere > 0 && worldData?.settings && isGlacialBasin(worldData)
       ? smoothstep(0.06, 0.40, sun[1]) : 0
     cloudSky.glacialSheets = sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
+    const deckBase = postCloudBase.value * (0.5 + clouds.elevation)
+    // Transition only after the fair-weather deck has thinned and below its approach.
+    fairDomeShare = smoothstep(0.84, 1, cloudSky.glacialSheets)
+      * (1 - smoothstep(deckBase * 0.45, deckBase * 0.85, camera.y))
     sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
     sky.cloudGlacialSheets.value = cloudSky.glacialSheets
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
@@ -1159,7 +1169,6 @@ export function createEnvironment(
       atmoShade.landTop = terrainShade.maxCeiling
       // No land shadow or cloud stands higher than this: steps above it are not asked.
       atmoShade.top = Math.max(atmoLive.cloudHeight, terrainShade.maxCeiling) + 60
-      atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * (1 - cloudSky.glacialSheets)
     }
     // The space sun: sharper the less air there is at the camera. With the planet's air off it is the shipped sun.
     atmoShade.crisp = planetary ? spaceSunCrisp(skySpaceSun.value, atmoLive.air) : 0
@@ -1964,10 +1973,13 @@ export function createEnvironment(
     sunColor,
     lightDirection,
     clouds,
-    setVolumetricCloudsActive(active) {
+    setVolumetricCloudsActive(active, volumeShare = Number(active)) {
       sky.cloudLayerVisible = !active
-      if (active === volumetricClouds) return
+      sky.cloudDomeBlend = 1 - volumeShare
+      const nextShare = active ? volumeShare : 1
+      if (active === volumetricClouds && nextShare === cloudVolumeShare) return
       volumetricClouds = active
+      cloudVolumeShare = nextShare
       syncCloudShadow()
     },
     horizonColor,

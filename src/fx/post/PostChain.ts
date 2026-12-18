@@ -372,7 +372,7 @@ export interface SunSource {
   readonly sunDirection: THREE.Vector3
   readonly lightDirection?: THREE.Vector3
   readonly clouds?: CloudInputs
-  setVolumetricCloudsActive?(active: boolean): void
+  setVolumetricCloudsActive?(active: boolean, volumeShare?: number): void
   /** Linear colour times intensity of the direct light, and the horizon sky colour. */
   readonly sunColor?: THREE.Color
   readonly horizonColor?: THREE.Color
@@ -613,6 +613,7 @@ export class PostChain {
   tier: PostTier = 'off'
 
   private readonly u = {
+    /** Effective volume share. Zero also stops the volume's passes. */
     cloudActive: uniform(0),
     exposure: uniform(1),
     invExposure: uniform(1),
@@ -1054,7 +1055,10 @@ export class PostChain {
     const b = this.built!
     setTemporalDitherActive(Boolean(b.temporalNode && effects), ditherFrame)
     const shedOfEffects = !effects && tier === 'base' && P.postOn.value && drawsEffects(qualityTier)
-    const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0
+    // Covered draws still warm the volume. Fair daylight affects only the live draw,
+    // leaving the prepared graph and the tier's cloud preference untouched.
+    const volumeShare = this.covered || P.postCloudLook.value <= 0 ? 1 : 1 - (this.sun.clouds?.fairDomeShare ?? 0)
+    const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0 && volumeShare > 0
     if (this.updateCloudPasses(b, cloudsWanted)) this.hasPrev = false
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     // Read camera liquid medium before AO/GI/heat updates so submerged lava suppresses raw AO and air shimmer (#667).
@@ -1195,7 +1199,7 @@ export class PostChain {
       built.froxelFog.active.value = 0
       built.froxelFog.resetHistory()
     }
-    this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined)
+    this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     else this.rideOverlay.renderHull(renderer, scene, camera)
     this.drewGraph = true
@@ -1503,6 +1507,7 @@ export class PostChain {
 
   private renderCovered(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, preset: PostGraphPreset): void {
     const clouds = this.volumetricCloudsActive
+    const volumeShare = this.u.cloudActive.value
     const froxelFog = this.activeFroxelFog
     const beams = this.froxelBeams
     const tier = this.coveredTier(preset)
@@ -1515,7 +1520,7 @@ export class PostChain {
         this.coveredDraws++
         this.warmGraph = null
       } finally {
-        this.setGraphEffectsActive(clouds, froxelFog, beams)
+        this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       }
       return
     }
@@ -1600,7 +1605,7 @@ export class PostChain {
         perspective.projectionMatrix.copy(cameraView.projection)
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
-      this.setGraphEffectsActive(clouds, froxelFog, beams)
+      this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = raysFirstUpdate
@@ -1740,14 +1745,20 @@ export class PostChain {
   private activeFroxelFog?: FroxelFogNode
   private froxelBeams = false
 
-  private setGraphEffectsActive(clouds: boolean, froxelFog?: FroxelFogNode, beams = !!froxelFog && P.postFroxelLampGain.value > 0 && hasFreshFroxelLamps()): void {
+  private setGraphEffectsActive(
+    clouds: boolean,
+    froxelFog?: FroxelFogNode,
+    beams = !!froxelFog && P.postFroxelLampGain.value > 0 && hasFreshFroxelLamps(),
+    volumeShare = Number(clouds),
+  ): void {
     this.activeFroxelFog = froxelFog
     froxelFog?.restoreTargets()
     this.froxelBeams = beams
     setFroxelVolumeEnabled(!!froxelFog && P.postFroxelLampGain.value > 0)
     setFroxelLampsActive(beams)
-    this.u.cloudActive.value = Number(clouds)
-    this.sun.setVolumetricCloudsActive?.(clouds)
+    const activeShare = clouds ? volumeShare : 0
+    this.u.cloudActive.value = activeShare
+    this.sun.setVolumetricCloudsActive?.(clouds, activeShare)
     this.volumetricCloudsActive = clouds
   }
 
@@ -2249,7 +2260,7 @@ export class PostChain {
         const dry = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
         If(dry.greaterThan(0.0005), () => {
           if (cloudPrefixAt) If(u.cloudActive.greaterThan(0), () => {
-            layer.assign(cloudPrefixAt!(view).mul(dry))
+            layer.assign(cloudPrefixAt!(view).mul(dry.mul(u.cloudActive)))
             const banks = this.sun.fogLayers
             if (banks?.openBank) {
               const weights = banks.openBank.input.weights
@@ -2462,7 +2473,7 @@ export class PostChain {
         if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
           const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          cloud.assign(layers.mul(vis))
+          cloud.assign(layers.mul(vis.mul(u.cloudActive)))
         })
         const bankShare = float(0).toVar()
         const weights = skyBanks.openBank!.input.weights
@@ -2514,7 +2525,7 @@ export class PostChain {
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
           const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          const cloud = layers.mul(vis).toVar()
+          const cloud = layers.mul(vis.mul(u.cloudActive)).toVar()
           result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })
         return result
@@ -2910,7 +2921,7 @@ export class PostChain {
       const skyClouds = (this.sun as SunSource).clouds
       const cloudNode = <T,>(initial: T, read: () => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
       const skyCloud = skyClouds ? {
-        coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value > 0) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
+        coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value >= 1) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
         scale: cloudNode(0, () => skyClouds.scale), elevation: cloudNode(0, () => skyClouds.elevation), speed: cloudNode(0, () => skyClouds.speed),
         glacialSheets: cloudNode(0, () => skyClouds.sky?.glacialSheets ?? 0),
         offset: uniform(new THREE.Vector2()).setGroup(renderGroup).onRenderUpdate((_f, self) => { self.value.set(skyClouds.offset.x, skyClouds.offset.y) }),
@@ -2927,19 +2938,19 @@ export class PostChain {
       // When a latched volumetric-cloud graph drops into a level with post.clouds = 0 (u.cloudActive = 0),
       // fall back to skyCloudField so sun glare and shafts keep matching the procedural sky clouds (#408, #699).
       const cloudAt = (p: N, direction: N, leanOctaves = false) => {
-        const cloud = float(0).toVar()
+        const volume = float(0).toVar()
+        const dome = float(0).toVar()
         if (volumeCover) {
+          If(u.cloudActive.greaterThan(0), () => {
+            volume.assign(volumeCover.sample(p).level(float(0)).a.mul(u.cloudActive))
+          })
           if (skyCloud) {
-            If(u.cloudActive.greaterThan(0), () => {
-              cloud.assign(volumeCover.sample(p).level(float(0)).a)
-            }).Else(() => {
-              cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
+            If(u.cloudActive.lessThan(1), () => {
+              dome.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity.mul(u.cloudActive.oneMinus()))
             })
-          } else {
-            If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
           }
-        } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
-        return cloud
+        } else if (skyCloud) dome.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
+        return { volume, dome }
       }
       // The sun's disc as the glare and lens flare see it through cloud (issue 495, sunGlare.ts): by
       // how covered it looks, on every path. Thin cloud veils a sun that still shows; only cloud that
@@ -2948,18 +2959,11 @@ export class PostChain {
       // When volumetric clouds sleep on a latched downward drop (u.cloudActive <= 0), use procedural
       // skyCloudField thresholds (CLOUD_THIN / CLOUD_SOLID).
       const probeOpen = (p: N, direction: N) => {
-        const cloud = cloudAt(p, direction)
-        if (cloudLook && !cloudHighRes) {
-          if (volumeCover && skyCloud) {
-            return select(
-              u.cloudActive.greaterThan(0),
-              sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID),
-              sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID),
-            )
-          }
-          return sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID)
-        }
-        return sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID)
+        const { volume, dome } = cloudAt(p, direction)
+        const strata = cloudLook && !cloudHighRes
+        const strataDome = strata && !volumeCover
+        return sunProbeCloudOpen(volume, strata ? STRATA_THIN : CLOUD_THIN, strata ? STRATA_SOLID : CLOUD_SOLID)
+          .mul(sunProbeCloudOpen(dome, strataDome ? STRATA_THIN : CLOUD_THIN, strataDome ? STRATA_SOLID : CLOUD_SOLID))
       }
       // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
       // in-air HDR sun light (gba), once a frame in a 1x1 pass: reads full-res depth at SUN_TAPS
@@ -3000,23 +3004,17 @@ export class PostChain {
       if (shaftsOn) {
         const skyDirectionVarying = (name: string) => u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying(name).normalize()
         const cloudOpen = (p: N, direction: N) => {
-          const cloud = cloudAt(p, direction, tier !== 'full')
+          const { volume, dome } = cloudAt(p, direction, tier !== 'full')
           // With the strata preview the thin mid and cirrus layers veil the sun without hiding
           // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
           // body blocks it outright.
           // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
-          if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
-          if (cloudLook) {
-            if (volumeCover && skyCloud) {
-              return select(
-                u.cloudActive.greaterThan(0),
-                invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)),
-                invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN)),
-              )
-            }
-            return invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
-          }
-          return invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          if (shaftRework) return float(godRayCloudOpen(volume.add(dome.mul(volume.oneMinus())), this.godRays))
+          const vOpen = cloudLook ? invHermite(volume, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
+            : invHermite(volume, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          const dOpen = cloudLook && !volumeCover ? invHermite(dome, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
+            : invHermite(dome, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          return vOpen.mul(dOpen)
         }
         // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
         // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.

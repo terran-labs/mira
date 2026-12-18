@@ -522,7 +522,7 @@ describe('covered post graphs', () => {
     const light = new THREE.DirectionalLight()
     light.castShadow = true
     scene.add(light)
-    const clouds = { coverage: 0.45, density: 1, atmosphere: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048 }
+    const clouds = { coverage: 0.45, density: 1, atmosphere: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048, fairDomeShare: 0 }
     const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: light.position, clouds })
     const settings: [Param<ParamValue>, ParamValue][] = [
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
@@ -587,6 +587,19 @@ describe('covered post graphs', () => {
         expect(graph.clouds).toBe(coverage > 0 && density > 0)
         expect(resetAA).toHaveBeenCalledOnce()
         if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      }
+      // Leave the sunny valley with the same graph and a fresh volume history.
+      for (const [domeShare, historyReset] of [[0.5, false], [1, true], [0.5, true], [0, false]] as const) {
+        resetCloud?.mockClear()
+        clouds.fairDomeShare = domeShare
+        expect(chain.needsLiveBuild()).toBe(false)
+        draw()
+        expect(chain['built']).toBe(graph)
+        expect(chain['u'].cloudActive.value).toBe(1 - domeShare)
+        expect(graph.clouds).toBe(domeShare < 1)
+        for (const target of graph.cloudPasses) expect(target.autoUpdate).toBe(domeShare < 1)
+        if (graph.cloudHistory) expect(graph.cloudHistory.enabled).toBe(domeShare < 1)
+        if (resetCloud && historyReset) expect(resetCloud).toHaveBeenCalledOnce()
       }
       expect(chain.builds).toBe(1)
       expect(resizeAA).not.toHaveBeenCalled()

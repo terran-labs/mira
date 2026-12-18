@@ -1069,7 +1069,9 @@ export class AlienSkyMesh extends Mesh {
   readonly cloudNightGlow = uniform(1)
   /** Camera fallback only. Reflection captures temporarily enable this layer. */
   cloudLayerVisible = true
-  private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : 0)
+  cloudDomeBlend = 0
+  // The reflection capture forces cloudLayerVisible and always sees the whole dome.
+  private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : this.cloudDomeBlend)
 
 
   /**
@@ -1935,7 +1937,7 @@ export class AlienSkyMesh extends Mesh {
               glacialSheets: this.cloudGlacialSheets,
               invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
             }, shell)
-            const alpha = field.opacity
+            const alpha = field.opacity.mul(this.cloudVisibility).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
