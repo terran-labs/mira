@@ -147,10 +147,10 @@ export function treeContact(species: number, scale: number, springs: boolean): '
 }
 
 /** A species' drawn shape at unit scale, for tests that measure it. */
-export function treeShape(species: number, canopy?: 'near' | 'far', sierra = false): THREE.BufferGeometry {
+export function treeShape(species: number, canopy?: 'near' | 'far', sierra = false, glacial = false): THREE.BufferGeometry {
   if (sierra && canopy) {
     const form = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineFir || species === SPECIES.conifer ? 'fir' : 'hemlock'
-    return sierraTreeGeometry(stems[species], form, species, canopy === 'near')
+    return sierraTreeGeometry(stems[species], form, species, canopy === 'near', glacial)
   }
   return canopy ? alpineConifer(species, canopy === 'near') : GEOMETRY[species]()
 }
@@ -632,22 +632,24 @@ export class Trees implements System {
     this.drawDistance = metres
   }
 
-  private geometryFor(species: number, canopy?: 'near' | 'far', sierra = false, glacialWillow = false): THREE.BufferGeometry {
-    const key = glacialWillow ? 6 * SPECIES_COUNT + species
-      : species + (canopy === 'near' ? SPECIES_COUNT : canopy === 'far' ? 2 * SPECIES_COUNT : 0) + (sierra ? 3 * SPECIES_COUNT : 0)
+  private geometryFor(species: number, canopy?: 'near' | 'far', sierra = false, glacial = false): THREE.BufferGeometry {
+    const glacialWillow = glacial && species === SPECIES.bush
+    const tier = canopy === 'near' ? 1 : canopy === 'far' ? 2 : 0
+    const variant = glacial && sierra ? 6 : sierra ? 3 : 0
+    const key = (variant + tier) * SPECIES_COUNT + species
     let g = this.geometries.get(key)
     if (!g) {
-      g = glacialWillow ? glacialWillowGeometry() : sierra && !canopy ? sierraWillow() : treeShape(species, canopy, sierra)
+      g = glacialWillow ? glacialWillowGeometry() : sierra && !canopy ? sierraWillow() : treeShape(species, canopy, sierra, glacial)
       this.geometries.set(key, g)
     }
     return g
   }
 
-  private prepareCanopyMaterial(near: THREE.BufferGeometry, far: THREE.BufferGeometry, sierra: boolean): void {
+  private prepareCanopyMaterial(near: THREE.BufferGeometry, far: THREE.BufferGeometry, sierra: boolean, glacial: boolean): void {
     if (!this.needleMaterial) {
       const material = new THREE.MeshStandardNodeMaterial({
         vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide,
-        map: sierra ? sierraNeedleAtlas() : null,
+        map: sierra ? sierraNeedleAtlas(glacial) : null,
         alphaMap: sierra ? null : alpineNeedleAtlas(), alphaTest: sierra ? SIERRA_NEEDLE_CUTOFF : 0.42,
       })
       material.name = sierra ? 'Sierra needle shoots' : 'Alpine close needles'
@@ -736,14 +738,14 @@ export class Trees implements System {
       const material = species === SPECIES.crystal ? this.glow : this.material
       const isCanopy = treeUsesCanopy(data, species)
       const glacialWillow = glacial && species === SPECIES.bush
-      const geometry = this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush), glacialWillow)
+      const geometry = this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush), glacial)
       const mesh = new THREE.InstancedMesh(geometry, material, list.length)
-      const near = isCanopy ? this.geometryFor(species, 'near', sierra) : null
+      const near = isCanopy ? this.geometryFor(species, 'near', sierra, glacial) : null
       let shapeBounds: THREE.Box3 | undefined
       let instanceBounds: THREE.Box3 | undefined
       if (near) {
         const far = mesh.geometry
-        this.prepareCanopyMaterial(near, far, sierra)
+        this.prepareCanopyMaterial(near, far, sierra, glacial)
         if (sierra) mesh.material = this.needleMaterial!
         if (!near.boundingBox) near.computeBoundingBox()
         if (!far.boundingBox) far.computeBoundingBox()

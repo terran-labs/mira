@@ -1,4 +1,4 @@
-import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, SRGBColorSpace } from 'three/webgpu'
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, SRGBColorSpace } from 'three/webgpu'
 import { hash2, pperlin, smoothstep } from './noise'
 
 const SIZE = 128
@@ -90,7 +90,7 @@ export function alpineNeedleAtlas() {
 }
 
 /** Fine shoots at ground level, connected branchlet clusters in the small mips. */
-export function sierraNeedleAtlas() {
+export function sierraNeedleAtlas(glacial = false) {
   const fine = new Uint8Array(SIZE * SIZE), body = new Uint8Array(SIZE * SIZE)
   function stroke(target: Uint8Array, ax: number, ay: number, bx: number, by: number, width: number): void {
     const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy
@@ -145,7 +145,19 @@ export function sierraNeedleAtlas() {
       }
     }
   }
-  for (let i = 0; i < body.length; i++) body[i] = Math.max(body[i], fine[i])
+  for (let i = 0; i < body.length; i++) {
+    body[i] = Math.max(body[i], fine[i])
+    if (glacial) {
+      // Leave the mesh edge clear. The asymmetric needle strokes define the
+      // silhouette inside the tapered UV footprint, even on the coarse source.
+      const x = i % SIZE, y = Math.floor(i / SIZE)
+      const t = (x - 3) / (SPRAY_WIDTH - 6)
+      const margin = 51 * Math.min(t / 0.46, (1 - t) / 0.54)
+      const fade = smoothstep(margin + 1, margin - 2, Math.abs(y + 0.5 - SIZE * 0.5))
+      fine[i] = Math.round(fine[i] * fade)
+      body[i] = Math.round(body[i] * fade)
+    }
+  }
 
   const cutoff = Math.ceil(SIERRA_NEEDLE_CUTOFF * 255)
   const fineShare = fine.reduce((count, alpha) => count + Number(alpha >= cutoff), 0) / fine.length
@@ -210,6 +222,7 @@ export function sierraNeedleAtlas() {
   atlas.minFilter = LinearMipmapLinearFilter
   atlas.magFilter = LinearFilter
   atlas.generateMipmaps = false
+  if (glacial) atlas.wrapT = RepeatWrapping
   atlas.needsUpdate = true
   return Object.assign(atlas, { mipmaps: mips })
 }

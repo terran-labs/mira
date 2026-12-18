@@ -210,12 +210,12 @@ describe('Detailed canopy on other Alpine seeds', () => {
 })
 
 describe('Alpine canopy cutout', () => {
-  it('keeps textured Sierra bark solid and preserves needles and gaps when the canopy shrinks', () => {
-    const texture = sierraNeedleAtlas()
+  it.each([false, true])('keeps Sierra bark solid and foliage attached across mips with glacial=%s', (glacial) => {
+    const texture = sierraNeedleAtlas(glacial)
     try {
       const barkColors = new Set<number>()
       for (const { data, width, height } of texture.mipmaps) {
-        // Both texels sampled at v=0.5 must preserve the lobe's stem from root to tip.
+        // Both texels sampled at v=0.5 must preserve the shoot's stem from root to tip.
         const first = Math.max(0, Math.floor(sierraShootU(0) * width - 0.5))
         const last = Math.min(width - 1, Math.ceil(sierraShootU(1) * width - 0.5))
         for (let x = first; x <= last; x++) for (const y of [Math.floor((height - 1) / 2), Math.ceil((height - 1) / 2)]) {
@@ -271,10 +271,10 @@ describe('Alpine canopy cutout', () => {
     }
   })
 
-  it('anchors every Sierra foliage volume to a bark vertex in both tiers', () => {
+  it.each([false, true])('anchors each Sierra spray to real bark in both tiers with glacial=%s', (glacial) => {
     for (const species of [SPECIES.alpineFir, SPECIES.alpineHemlock, SPECIES.alpineKrum]) {
       for (const tier of ['near', 'far'] as const) {
-        const geometry = treeShape(species, tier, true)
+        const geometry = treeShape(species, tier, true, glacial)
         try {
           const p = geometry.getAttribute('position'), uv = geometry.getAttribute('uv')
           const bark = new Set<string>(), roots: string[] = []
