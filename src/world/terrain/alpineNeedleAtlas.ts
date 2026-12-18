@@ -104,23 +104,29 @@ export function sierraNeedleAtlas() {
       }
     }
   }
-  stroke(fine, 4, 64, 99, 64, 1.44)
+  stroke(fine, 4, 64, 99, 64, 1.25)
+  stroke(body, 4, 64, 99, 64, 3.1)
   // Keep daylight between the fans. Even the coarser source should have
   // indentations between the tips when individual needles fall below a pixel.
   for (const side of [-1, 1]) for (let i = 0; i < 10; i++) {
     const bits = hash2(i, side, 13241)
-    const at = 4 + i * 9.05 + (bits & 7) * 0.58
-    const span = (13 + 41 * Math.sin(Math.PI * at / 104) ** 0.74) * (0.58 + 0.42 * ((bits >>> 3) & 15) / 15)
-    const tip = Math.min(100, at + span * (0.29 + ((bits >>> 9) & 7) * 0.037))
-    stroke(body, at, 64, tip, 64 + side * span, 4.3 + span * 0.030)
-    stroke(fine, at, 64, tip, 64 + side * span, 1.28)
-    for (let j = 1; j <= 9; j++) {
-      const t = j / 9.5
-      const x = at + (tip - at) * t, y = 64 + side * span * t
+    const at = 4 + i * 9.05 + (bits & 7) * 0.67
+    const span = (10 + 45 * Math.sin(Math.PI * at / 104) ** 0.8) * (0.52 + 0.48 * ((bits >>> 3) & 15) / 15)
+    const tip = Math.min(100, at + span * (0.25 + ((bits >>> 9) & 7) * 0.055))
+    const knee = at + (tip - at) * 0.28
+    const kneeY = 64 + side * span * 0.55
+    stroke(body, at, 64, knee, kneeY, 5.5 + span * 0.032)
+    stroke(body, knee, kneeY, tip, 64 + side * span, 4.8)
+    stroke(fine, at, 64, knee, kneeY, 1.38)
+    stroke(fine, knee, kneeY, tip, 64 + side * span, 1.0)
+    for (let j = 1; j <= 10; j++) {
       const pick = hash2(j, bits, 9916)
-      const extension = (4.1 + (pick & 15) * 0.44) * (1 - 0.48 * t)
-      stroke(fine, x, y, x + extension, y + side * extension * 0.62, 0.90)
-      stroke(fine, x, y, x - extension * 0.57, y + side * extension * 0.94, 0.74)
+      const t = (j + ((pick >>> 7) & 7) * 0.064) / 10.6
+      const x = t < 0.55 ? at + (knee - at) * t / 0.55 : knee + (tip - knee) * (t - 0.55) / 0.45
+      const y = 64 + side * span * t
+      const extension = (3.4 + (pick & 15) * 0.39) * (1 - 0.46 * t)
+      stroke(fine, x, y, x + extension, y + side * extension * 0.48, 0.79)
+      stroke(fine, x, y, x - extension * 0.68, y + side * extension * 0.81, 0.71)
     }
   }
   for (let i = 0; i < body.length; i++) body[i] = Math.max(body[i], fine[i])
@@ -140,10 +146,9 @@ export function sierraNeedleAtlas() {
   // stays opaque and bark colour never bleeds into a needle at the atlas boundary.
   let light: Uint8Array = fine.map((_, i) => {
     const x = i % SIZE, y = Math.floor(i / SIZE)
-    const tip = Math.hypot((x - 9) / SPRAY_WIDTH, (y - 64) / 55)
-    const band = Math.floor((x - Math.abs(y - 64) * 0.4) / 9)
-    const age = hash2(band, y < 64 ? -1 : 1, 211) & 31
-    return Math.min(255, 65 + Math.round(tip * 97) + age + (hash2(x, y, 915) & 31))
+    const tip = Math.min(1, Math.hypot((x - 9) / SPRAY_WIDTH, (y - 64) / 55))
+    const mottling = pperlin(x / 16, y / 16, 211, 8, 8)
+    return Math.round(56 + tip * 117 + 51 * mottling + (hash2(x, y, 915) & 31))
   })
   let [barkR, barkG, barkB] = sierraBarkTiles()
   const mips = []
@@ -164,7 +169,7 @@ export function sierraNeedleAtlas() {
       const l = light[i] / 255
       const x = i % width, y = Math.floor(i / width)
       const at = (y * width * 2 + x) * 4
-      rgba.set([53 + 91 * l, 69 + 104 * l, 58 + 87 * l, alpha], at)
+      rgba.set([50 + 108 * l, 62 + 106 * l, 49 + 84 * l, alpha], at)
       rgba.set([barkR[i], barkG[i], barkB[i], 255], at + width * 4)
     }
     mips.push({ data: rgba, width: width * 2, height: width })
@@ -194,19 +199,20 @@ function sierraBarkTiles(): [Uint8Array, Uint8Array, Uint8Array] {
   const fract = (x: number) => x - Math.floor(x)
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
     const u = fract((x - BARK_GUTTER) / BARK_WIDTH), v = y / SIZE
-    const twist = pperlin(u * 8, v * 5, 361, 8, 5) * 0.52
-    const turn = fract(u * 21 + twist + pperlin(u * 24, v * 11, 617, 24, 11) * 0.22)
-    const rift = 1 - smoothstep(0.04, 0.18, Math.abs(turn - 0.53))
-    const chips = pperlin(u * 42, v * 31, 337, 42, 31)
     const plates = pperlin(u * 12, v * 9, 156, 12, 9)
-    const cross = 1 - smoothstep(0.018, 0.13, Math.abs(fract(v * 23 + plates * 0.9) - 0.47))
-    const flake = smoothstep(0.38, 0.75, turn) * (1 - 0.53 * cross)
-    const colour = 0.93 + 0.29 * plates + 0.16 * chips + 0.23 * flake - 0.46 * rift - 0.12 * cross * (1 - rift)
-    const patina = smoothstep(0.21, 0.57, pperlin(u * 8, v * 13, 429, 8, 13))
+    const twist = plates * 0.82 + pperlin(u * 7, v * 6, 361, 7, 6) * 0.89
+    const turn = fract(u * 18 + twist + pperlin(u * 22, v * 14, 617, 22, 14) * 0.44)
+    const chips = pperlin(u * 36, v * 35, 337, 36, 35)
+    const breaks = pperlin(u * 17, v * 23, 972, 17, 23)
+    const rift = (1 - smoothstep(0.028, 0.19, Math.abs(turn - 0.53))) * smoothstep(-0.40, 0.46, breaks + 0.16)
+    const cross = 1 - smoothstep(0.025, 0.17, Math.abs(fract(v * 24 + plates * 1.4 + chips * 0.38) - 0.47))
+    const flake = smoothstep(0.33, 0.64, turn) * (1 - smoothstep(0.64, 0.95, turn)) * (1 - 0.68 * cross)
+    const colour = 0.91 + 0.25 * plates + 0.24 * chips + 0.19 * flake - 0.35 * rift - 0.14 * cross
+    const patina = smoothstep(0.17, 0.62, pperlin(u * 8, v * 13, 429, 8, 13) + 0.33 * chips)
     const at = y * SIZE + x
-    r[at] = 131 * colour + (104 - 131 * colour) * patina * 0.70
-    g[at] = 94 * colour + (107 - 94 * colour) * patina * 0.70
-    b[at] = 70 * colour + (91 - 70 * colour) * patina * 0.70
+    r[at] = 128 * colour + (112 - 128 * colour) * patina * 0.70
+    g[at] = 98 * colour + (112 - 98 * colour) * patina * 0.70
+    b[at] = 78 * colour + (100 - 78 * colour) * patina * 0.70
   }
   return [r, g, b]
 }

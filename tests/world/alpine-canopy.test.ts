@@ -213,6 +213,12 @@ describe('Alpine canopy cutout', () => {
         expect(needles && holes).toBe(true)
       }
       expect(barkColors.size).toBeGreaterThan(1)
+      const base = texture.mipmaps[0]
+      for (let y = 0; y < base.height; y++) {
+        const left = (y * base.width + Math.floor(sierraBarkU(0) * base.width)) * 4
+        const right = (y * base.width + Math.floor(sierraBarkU(1) * base.width)) * 4
+        expect(base.data.slice(left, left + 4)).toEqual(base.data.slice(right, right + 4))
+      }
     } finally {
       texture.dispose()
     }
