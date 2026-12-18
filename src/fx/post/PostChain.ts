@@ -2261,8 +2261,9 @@ export class PostChain {
           })
           if (mistAtSurface) {
             const mist = mistAtSurface(at, view).mul(dry).toVar()
-            const transmit = mist.a.oneMinus().toVar()
-            layer.assign(vec4(layer.rgb.mul(transmit).add(mist.rgb), layer.a.mul(transmit).add(mist.a)))
+            const mistOpacity = float(mist.a).toVar()
+            const transmit = mistOpacity.oneMinus().toVar()
+            layer.assign(vec4(layer.rgb.mul(transmit).add(mist.rgb), layer.a.mul(transmit).add(mistOpacity)))
           }
         })
         return layer

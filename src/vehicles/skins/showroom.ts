@@ -2325,11 +2325,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const source = e.source
           const node = (source as Standard & { isNodeMaterial?: boolean }).isNodeMaterial
             ? source.clone()
-            : source instanceof T.MeshPhysicalMaterial ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()
-          // Match the authored material and retain its live color and texture references.
-          const uuid = node.uuid
-          Object.assign(node, source)
-          node.uuid = uuid
+            : (source instanceof T.MeshPhysicalMaterial ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()).copy(source)
+          // Vehicle paint setters hold the authored colors. Keep those references on the new material.
+          node.color = source.color
+          node.emissive = source.emissive
           node.userData = { ...source.userData, cloudedTransparency: true }
           variant = weighWaterHalf(node)
           shared.set(source, variant)
