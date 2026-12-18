@@ -164,26 +164,30 @@ describe('local Rey / Omega transfer', () => {
           body.getVertexPosition(c, face.c).applyMatrix4(body.matrixWorld)
         }
       }
-      const capeContact = (boot: (typeof boots)[number]) => {
+      const clothContacts = (boot: (typeof boots)[number],
+        onContact: (part: 'cape' | 'tail', bootFace: number[], clothFace: number[]) => void) => {
         bootBounds.makeEmpty()
         for (const face of boot.faces) bootBounds.expandByPoint(face.a).expandByPoint(face.b).expandByPoint(face.c)
         const position = cape.geometry.getAttribute('position')
         const index = cape.geometry.getIndex()!
+        // The last triangle caps the tail root. Vertices before that index belong to the cape.
+        const tailStart = index.getX(index.count - 3)
+        const found = { cape: false, tail: false }
         for (let i = 0; i < index.count; i += 3) {
-          capeTriangle.a.fromBufferAttribute(position, index.getX(i)).applyMatrix4(cape.matrixWorld)
-          capeTriangle.b.fromBufferAttribute(position, index.getX(i + 1)).applyMatrix4(cape.matrixWorld)
-          capeTriangle.c.fromBufferAttribute(position, index.getX(i + 2)).applyMatrix4(cape.matrixWorld)
+          const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2)
+          const part = a < tailStart ? 'cape' : 'tail'
+          if (found[part]) continue
+          capeTriangle.a.fromBufferAttribute(position, a).applyMatrix4(cape.matrixWorld)
+          capeTriangle.b.fromBufferAttribute(position, b).applyMatrix4(cape.matrixWorld)
+          capeTriangle.c.fromBufferAttribute(position, c).applyMatrix4(cape.matrixWorld)
           if (!bootBounds.intersectsTriangle(capeTriangle)) continue
           const bootFace = boot.faces.findIndex(face =>
             edgesPierce(face, capeTriangle) || edgesPierce(capeTriangle, face))
-          if (bootFace >= 0) {
-            const cloth = [index.getX(i), index.getX(i + 1), index.getX(i + 2)]
-            // The last triangle caps the tail root. Every earlier vertex belongs to the cape.
-            const tailStart = index.getX(index.count - 3)
-            return { part: cloth[0] < tailStart ? 'cape' : 'tail', cloth, bootFace: boot.indices[bootFace] }
-          }
+          if (bootFace < 0) continue
+          found[part] = true
+          onContact(part, boot.indices[bootFace], [a, b, c])
+          if (found.cape && found.tail) break
         }
-        return undefined
       }
       const transform = new T.Matrix4()
       const truckInverse = new T.Matrix4()
@@ -199,6 +203,9 @@ describe('local Rey / Omega transfer', () => {
       type Finding = { count: number; lastStep: number; minClip?: number; maxClip?: number; witness: string }
       const findings = { entry: new Map<Group, Finding>(), exit: new Map<Group, Finding>() }
       const checked = { entry: 0, exit: 0 }
+      const cabinCores = [
+        ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
+      ] as const
       const record = (direction: Direction, group: Group, step: number, clip: number | undefined, detail: () => string) => {
         const finding = findings[direction].get(group)
         if (finding) {
@@ -232,11 +239,12 @@ describe('local Rey / Omega transfer', () => {
           for (const boot of boots) {
             poseBoot(boot)
             if (boot.name === 'right') {
-              const contact = capeContact(boot)
-              if (contact) fail(contact.part === 'cape' ? 'right boot vs cape' : 'right boot vs tail', () => {
-                const anklePoint = rey.rig.rightLeg.ankle.worldToLocal(hit.clone())
-                const truckPoint = hit.clone().applyMatrix4(truckInverse)
-                return `boot face ${contact.bootFace}, ${contact.part} face ${contact.cloth}, ankle-local ${coordinates(anklePoint)}, truck-local ${coordinates(truckPoint)}`
+              clothContacts(boot, (part, bootFace, clothFace) => {
+                fail(part === 'cape' ? 'right boot vs cape' : 'right boot vs tail', () => {
+                  const anklePoint = rey.rig.rightLeg.ankle.worldToLocal(hit.clone())
+                  const truckPoint = hit.clone().applyMatrix4(truckInverse)
+                  return `boot face ${bootFace}, ${part} face ${clothFace}, ankle-local ${coordinates(anklePoint)}, truck-local ${coordinates(truckPoint)}`
+                })
               })
             }
             for (const [j, face] of boot.faces.entries()) {
@@ -250,28 +258,35 @@ describe('local Rey / Omega transfer', () => {
               }
             }
           }
+          const foundAtStep = (group: Group) => findings[direction].get(group)?.lastStep === i + 1
+          let remainingCores = cabinCores.length + 1
           for (const mesh of [head, cape]) {
             mesh.updateWorldMatrix(true, false)
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
             const vertices = mesh.geometry.getAttribute('position')
             const index = mesh.geometry.getIndex()!
-            let structure: Group | undefined
-            for (let j = 0; j < index.count && !structure; j += 3) {
-              triangle.a.fromBufferAttribute(vertices, index.getX(j)).applyMatrix4(transform)
-              triangle.b.fromBufferAttribute(vertices, index.getX(j + 1)).applyMatrix4(transform)
-              triangle.c.fromBufferAttribute(vertices, index.getX(j + 2)).applyMatrix4(transform)
-              if (header.intersectsTriangle(triangle)) structure = 'windshield header'
-              else if (bow.intersectsTriangle(triangle)) structure = 'B-pillar bow'
-              else if (dash.intersectsTriangle(triangle)) structure = 'dash'
-              triangle.a.x += glassX(triangle.a.y)
-              triangle.b.x += glassX(triangle.b.y)
-              triangle.c.x += glassX(triangle.c.y)
-              if (pillar.intersectsTriangle(triangle)) structure = 'left B-pillar'
-              if (structure) fail(structure, () => {
+            const recordCore = (group: Group, a: number, b: number, c: number, straightened: boolean) => {
+              remainingCores--
+              fail(group, () => {
                 const center = triangle.getMidpoint(new T.Vector3())
-                center.x -= (glassX(triangle.a.y) + glassX(triangle.b.y) + glassX(triangle.c.y)) / 3
-                return `${mesh.name} face ${index.getX(j)},${index.getX(j + 1)},${index.getX(j + 2)}, truck-local triangle center ${coordinates(center)}`
+                if (straightened) center.x -= (glassX(triangle.a.y) + glassX(triangle.b.y) + glassX(triangle.c.y)) / 3
+                return `${mesh.name} face ${a},${b},${c}, truck-local triangle center ${coordinates(center)}`
               })
+            }
+            for (let j = 0; j < index.count && remainingCores > 0; j += 3) {
+              const a = index.getX(j), b = index.getX(j + 1), c = index.getX(j + 2)
+              triangle.a.fromBufferAttribute(vertices, a).applyMatrix4(transform)
+              triangle.b.fromBufferAttribute(vertices, b).applyMatrix4(transform)
+              triangle.c.fromBufferAttribute(vertices, c).applyMatrix4(transform)
+              for (const [core, bounds] of cabinCores) {
+                if (!foundAtStep(core) && bounds.intersectsTriangle(triangle)) recordCore(core, a, b, c, false)
+              }
+              if (!foundAtStep('left B-pillar')) {
+                triangle.a.x += glassX(triangle.a.y)
+                triangle.b.x += glassX(triangle.b.y)
+                triangle.c.x += glassX(triangle.c.y)
+                if (pillar.intersectsTriangle(triangle)) recordCore('left B-pillar', a, b, c, true)
+              }
             }
           }
           for (const [side, { elbow }] of [rey.rig.leftArm, rey.rig.rightArm].entries()) {
@@ -300,7 +315,7 @@ describe('local Rey / Omega transfer', () => {
           return `${count} (${minClip.toFixed(3)} to ${maxClip.toFixed(3)}s)`
         }
         const lines = [
-          'Affected poses and clip ranges per guard, using the first matching contact at each pose.',
+          'Affected poses and clip ranges per guard. Each contact class is counted independently.',
           `Contact | Entry (${checked.entry}/90 poses) | Exit (${checked.exit}/90 poses)`,
           ...groups.map(group => `${group} | ${stats(findings.entry.get(group))} | ${group === 'seated driver handoff' ? 'n/a' : stats(findings.exit.get(group))}`),
           'First witness per affected group',
