@@ -20,7 +20,7 @@
  * The sound aimed for is an analogue studio of the 1970s pointed at deep space: thick saws
  * that drift against each other, a theremin, a male choir, tape echo and a very long hall.
  */
-import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
+import { midiHz, seeded, unit, type Levels, type Note, type Step } from './Composer'
 import type { SoundscapeProfile } from './soundscapes'
 import { worldThemeFor, type WorldTheme } from './WorldThemes'
 import { IdlePlug, TimedPlug } from '../Engine'
@@ -35,6 +35,8 @@ export function scoreAirShare(air: number, wind: number): number {
 }
 
 const BRAAM_RATIOS = [1, 1.5, 1, 2] as const
+const noteTime = (note: Note, time: number, duration: number): number =>
+  time + Math.min(0.45, unit(note.offset ?? 0)) * duration
 const GLASS_PARTIALS = [[1, 1, 0], [1, 0.55, 6], [2, 0.3, -3], [3, 0.06, 0]] as const
 const DEFAULT_ARC: Arc = { tension: 0, release: 0 }
 const SUBMERGE_LN = Math.log(320 / 20000)
@@ -613,7 +615,9 @@ export class ScoreSynth {
     // Scheduling every frame regardless would pile up events for as long as the score stayed silent.
     if (this.parked) return
     const trim = this.trim, bright = unit(level.brightness + 0.3 * arc.tension + 0.2 * arc.release)
-    const themed = this.themedWorld = arc.travel !== undefined
+    const themed = arc.travel !== undefined
+    if (themed !== this.themedWorld) this.lvlTargets[7] = NaN
+    this.themedWorld = themed
     const travel = arc.travel ?? 0
     // A legacy breath may be playing or still in the lookahead. The world score has no drop
     // to restore the dry instruments, so cancel that breath and bring them back here.
@@ -635,10 +639,11 @@ export class ScoreSynth {
     const warmth = arc.warmth !== undefined ? unit(arc.warmth) : 0.5
     const warmthCutoff = 1.4 - warmth * 0.65
     const warmthQ = Math.max(0.55, 1.35 - warmth * 0.7)
-    this.glide(1, this.padBus.gain, level.pad * (world ? (road || orbit ? 0.69 : 0.78) : 0.9) * pTrim('pad') * (lobby?.pad ?? 1), now)
+    const space = world ? unit(travel * (1 - 0.65 * arc.release)) : 0
+    this.glide(1, this.padBus.gain, level.pad * (world ? (road || orbit ? 0.64 : 0.74) - 0.18 * space : 0.9) * pTrim('pad') * (lobby?.pad ?? 1), now)
     this.glide(2, this.padFilter.frequency, 320 + bright * Math.sqrt(bright) * 4200 * (p?.padCutoffScale ?? 1) * warmthCutoff, now, 0.5, 0.5)
     this.glide(33, this.padFilter.Q, Math.max(0.5, (p?.padQ ?? 2.2) * warmthQ), now, 0.5, 0.01)
-    this.glide(3, this.droneGain.gain, level.drone * 0.4 * pTrim('drone') * (lobby?.pad ?? 1) * (p?.droneMix ?? 1), now)
+    this.glide(3, this.droneGain.gain, level.drone * (0.4 - 0.14 * space) * pTrim('drone') * (lobby?.pad ?? 1) * (p?.droneMix ?? 1), now)
     this.glide(34, this.drone[1].detune, p?.droneDetune ?? 9, now, 0.6, 0.05)
     // Favor the centered root over the beating pair and upper fifth, leaving room for the motor under travel.
     const floor = orbit ? 0.55 : (road ? 0.53 : 0.45) - 0.1 * travel
@@ -685,7 +690,7 @@ export class ScoreSynth {
       : unit(0.15 + 0.5 * arc.tension + 0.35 * level.choir + 0.3 * arc.release) * 0.7 * (p ? p.shimmerGain / 0.35 : 1)
     const shimmerBalance = world && arc.shimmer === undefined ? (orbit ? 0.52 : 0.76) : 1
     this.glide(13, this.shimmerOut.gain, (lobby ? lobby.shimmer : worldShimmer) * shimmerBalance * pTrim('shimmer'), now, 1.5)
-    this.glide(14, this.stringBus.gain, 0.55 * pTrim('strings') * carried0, now)
+    this.glide(14, this.stringBus.gain, (world ? 0.55 + 0.19 * space : 0.55) * pTrim('strings') * carried0, now)
     this.glide(15, this.tagBus.gain, 0.5 * pTrim('tags'), now)
     this.glide(16, this.weatherBus.gain, (themed ? 0.24 : 0.5) * pTrim('weather'), now)
     this.climb(arc, now)
@@ -710,12 +715,17 @@ export class ScoreSynth {
     this.glide(22, this.bassTrim.gain, 1.5 - level.drive * 0.75, now)
     // Keep the climb's roll and the release's heartbeat, with room for drums during early travel.
     const arcDrums = Math.max(level.drums, arc.tension > 0.5 ? 0.6 : 0, arc.release * 0.7)
-    this.drums = themed ? Math.min(0.66, Math.max(arcDrums * 0.7, travel * 0.75)) : level.drums
+    this.drums = themed ? Math.min(0.66, Math.max(arcDrums * 0.7 * unit(travel * 4), travel * 0.75)) : level.drums
     const drumTarget = (themed ? this.drums : arcDrums) * 0.8 * pTrim('drums')
     this.glide(23, this.drumBus.gain, drumTarget, now)
     // The lead's bus. `arc.lead` (time of day, the lobby) scales it; when it may sing at all it
     // keeps a floor, so a night theme over a moving mix is distant rather than lost.
-    const leadTarget = Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * pTrim('theremin') * unit(arc.lead ?? 1)
+    const presence = unit(arc.lead ?? 1)
+    const legacyLead = Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2
+    // In a world the played phrase selects its instruments. Let an early lead
+    // carry the tune even in daylight, while the owner's lead controls still scale it.
+    const earlyLead = world ? (road ? 0.84 : orbit ? 0.69 : 0.75) * travel : 0
+    const leadTarget = Math.max(legacyLead, earlyLead) * presence * pTrim('theremin')
     const airTarget = level.air * 0.1 * pTrim('air') * (p ? p.airGain : 1) * scoreAirShare(this.air, this.wind)
     this.leadPlug.step(leadTarget, now)
     this.airPlug.step(airTarget, now)
@@ -723,7 +733,7 @@ export class ScoreSynth {
     this.airLevel.update(this.airBus.gain, airTarget, now, this.air < 1 ? .15 : 2, this.air === 0)
     this.glide(26, this.pluckBus.gain, (world ? 0.57 : themed ? 0.65 : 0.5) * pTrim('pluck') * (lobby ? lobby.pluck : 1), now)
     this.glide(27, this.glassBus.gain, 0.5 * trim.pluck * (lobby ? lobby.glass : (p ? p.glassGain : 1)), now, 1)
-    this.glide(28, this.brassBus.gain, 0.45 * pTrim('brass') * carried1, now)
+    this.glide(28, this.brassBus.gain, (0.45 + 0.14 * space) * pTrim('brass') * carried1, now)
     this.glide(29, this.bellBus.gain, 0.6 * pTrim('bells') * (p && !lobby ? p.bellGain / 0.5 : 1) * carried2, now)
     // Under water the hall grows, as if the sound had nowhere to go.
     const dUnit = unit(depth)
@@ -767,64 +777,86 @@ export class ScoreSynth {
     }
     // If the worklet is still loading, play the hook on the existing sequencer. Both tiers
     // can state it on the first beat, even when the worklet is unavailable.
-    const pluckFallback = this.themedWorld && !this.pluck ? step.pluck : undefined
+    const pluckFallback = this.themedWorld && !this.pluck && this.trim.pluck > 0 &&
+      (this.activeProfile?.layerTrims.pluck ?? 1) > 0 ? step.pluck : undefined
     const arp = pluckFallback ?? step.arp
     if (arp) {
-      const hz = midiHz(arp.midi), gate = pluckFallback ? Math.min(0.12, duration * arp.steps) : duration * arp.steps
-      for (let i = 0; i < this.arpOscs.length; i++) this.arpOscs[i].frequency.setValueAtTime(hz, t)
-      this.arpFilter.frequency.setValueAtTime(350 + this.brightness * (pluckFallback ? 1800 : 2600) * arp.velocity, t)
-      this.arpFilter.frequency.setTargetAtTime(180 + this.brightness * 500, t, 0.12)
-      this.arpVca.gain.setTargetAtTime(0.5 * arp.velocity, t, 0.005)
-      this.arpVca.gain.setTargetAtTime(0, t + gate * 0.85, 0.06)
+      const at = noteTime(arp, t, duration), hz = midiHz(arp.midi)
+      const gate = pluckFallback ? Math.min(0.2, duration * arp.steps) : duration * arp.steps
+      const soft = arp.articulation === 'soft' || arp.articulation === 'echo'
+      const cutoff = this.themedWorld ? (soft ? 1150 : 1850) : 2600
+      for (let i = 0; i < this.arpOscs.length; i++) this.arpOscs[i].frequency.setValueAtTime(hz, at)
+      this.arpFilter.frequency.setValueAtTime(350 + this.brightness * cutoff * arp.velocity, at)
+      this.arpFilter.frequency.setTargetAtTime(180 + this.brightness * 500, at, 0.12)
+      const attack = arp.articulation === 'swell' ? Math.min(0.09, gate * 0.3) : this.themedWorld ? 0.012 : 0.005
+      if (this.themedWorld) this.arpVca.gain.cancelScheduledValues(at)
+      this.arpVca.gain.setTargetAtTime(0.5 * arp.velocity, at, attack)
+      this.arpVca.gain.setTargetAtTime(0, at + gate * 0.85, soft ? 0.105 : 0.06)
     }
     if (step.bass && (!this.themedWorld || this.worldBass > 0)) {
-      const hz = midiHz(step.bass.midi), gate = duration * step.bass.steps
-      for (let i = 0; i < this.bassOscs.length; i++) this.bassOscs[i].frequency.setValueAtTime(hz, t)
-      this.bassFilter.frequency.setValueAtTime(350 + this.brightness * 1900 * step.bass.velocity, t)
-      this.bassFilter.frequency.setTargetAtTime(130, t, 0.09)
-      this.bassVca.gain.setTargetAtTime(step.bass.velocity, t, 0.004)
-      this.bassVca.gain.setTargetAtTime(0, t + gate * 0.8, 0.03)
+      const note = step.bass, at = noteTime(note, t, duration), hz = midiHz(note.midi), gate = duration * note.steps
+      const road = this.worldTheme?.pulse === 'road', orbit = this.worldTheme?.pulse === 'orbit'
+      const accent = note.articulation === 'accent'
+      for (let i = 0; i < this.bassOscs.length; i++) this.bassOscs[i].frequency.setValueAtTime(hz, at)
+      this.bassFilter.frequency.setValueAtTime(350 + this.brightness * (road ? (accent ? 1800 : 1250) : orbit ? 650 : 1900) * note.velocity, at)
+      this.bassFilter.frequency.setTargetAtTime(road ? 195 : 130, at, 0.09)
+      if (this.themedWorld) this.bassVca.gain.cancelScheduledValues(at)
+      this.bassVca.gain.setTargetAtTime(note.velocity, at, orbit ? Math.max(0.009, Math.min(0.055, gate * 0.25)) : road ? 0.009 : 0.004)
+      this.bassVca.gain.setTargetAtTime(0, at + gate * (road ? 0.94 : 0.8), road ? 0.055 : 0.03)
     }
     if (step.lead) {
-      const hz = midiHz(step.lead.midi), hold = duration * step.lead.steps
+      const note = step.lead, at = noteTime(note, t, duration), hz = midiHz(note.midi), hold = duration * note.steps
+      const attack = this.themedWorld
+        ? Math.max(0.008, Math.min(hold * 0.3, note.articulation === 'accent' ? 0.024 : note.articulation === 'swell' ? 0.14 : 0.06))
+        : 0.16
       // A short glide (less swoop between notes) and a softer onset.
-      for (let i = 0; i < this.leadOscs.length; i++) this.leadOscs[i].frequency.setTargetAtTime(hz, t, 0.035)
-      this.leadVca.gain.setTargetAtTime(step.lead.velocity, t, 0.16)
-      this.leadVca.gain.setTargetAtTime(0, t + hold * 0.9, 0.3)
+      for (let i = 0; i < this.leadOscs.length; i++) this.leadOscs[i].frequency.setTargetAtTime(hz, at, this.themedWorld ? 0.024 : 0.035)
+      if (this.themedWorld) this.leadVca.gain.cancelScheduledValues(at)
+      this.leadVca.gain.setTargetAtTime(note.velocity, at, attack)
+      this.leadVca.gain.setTargetAtTime(0, at + hold * 0.9, this.themedWorld ? 0.14 : 0.3)
     }
     // In the lobby the plucked string, the bell and the beeps only sound when lobbyPluck or a harp profile asks.
     const p = this.activeProfile
     const old = this.lobby ? this.lobby.pluck : 1
     if (step.pluck && old > 0 && this.pluck) {
-      const { midi, velocity, steps } = step.pluck
+      const { midi, velocity, steps, pan, articulation } = step.pluck
+      const at = noteTime(step.pluck, t, duration)
       const sustain = 1.5 + duration * steps
       const tine = this.worldTheme?.tine
       this.pluck.port.postMessage(tine
-        ? { t, hz: midiHz(midi), velocity, sustain: sustain * tine.ring, tine }
+        ? { t: at, hz: midiHz(midi), velocity, pan, sustain: sustain * tine.ring *
+            (articulation === 'echo' ? 1.35 : articulation === 'accent' ? 0.82 : 1), tine, articulation }
         : { t, hz: midiHz(midi), velocity, sustain })
     }
     if (step.glass) this.glass(midiHz(step.glass.midi), t, step.glass.velocity, duration * step.glass.steps)
     if (step.brass) {
-      const hz = midiHz(step.brass.midi), hold = duration * step.brass.steps, v = step.brass.velocity
-      this.brassPlug.wake(t + hold * 0.92 + 2.2)
+      const at = noteTime(step.brass, t, duration), hz = midiHz(step.brass.midi), hold = duration * step.brass.steps, v = step.brass.velocity
+      const open = this.themedWorld ? Math.min(0.20, hold * 0.4) : 0.28
+      this.brassPlug.wake(at + hold * 0.92 + 2.2)
       for (let i = 0; i < this.brassOscs.length; i++) {
         const freq = this.brassOscs[i].frequency
-        freq.setValueAtTime(hz * 0.983, t)
-        freq.exponentialRampToValueAtTime(hz, t + 0.12)
+        freq.setValueAtTime(hz * (this.themedWorld ? 0.996 : 0.983), at)
+        freq.exponentialRampToValueAtTime(hz, at + (this.themedWorld ? 0.035 : 0.12))
       }
-      this.brassFilter.frequency.setValueAtTime(260, t); this.brassFilter.frequency.linearRampToValueAtTime(700 + 2600 * v, t + 0.28); this.brassFilter.frequency.setTargetAtTime(900, t + 0.28, hold * 0.7)
-      this.brassVca.gain.setTargetAtTime(0.5 * v, t, 0.07); this.brassVca.gain.setTargetAtTime(0, t + hold * 0.92, 0.2)
-      this.brassWaver.gain.setValueAtTime(0, t); this.brassWaver.gain.linearRampToValueAtTime(13, t + 1)
+      this.brassFilter.frequency.setValueAtTime(260, at); this.brassFilter.frequency.linearRampToValueAtTime(700 + (this.themedWorld ? 1000 : 2600) * v, at + open); this.brassFilter.frequency.setTargetAtTime(900, at + open, hold * 0.7)
+      this.brassVca.gain.setTargetAtTime(0.5 * v, at, 0.07); this.brassVca.gain.setTargetAtTime(0, at + hold * 0.92, 0.2)
+      this.brassWaver.gain.setValueAtTime(0, at); this.brassWaver.gain.linearRampToValueAtTime(this.themedWorld ? 6 : 13, at + 1)
     }
     const bellAllowed = this.lobby ? (p ? Math.max(old, p.bellGain) : old) : 1
     if (step.bell && bellAllowed > 0) {
-      const hz = midiHz(step.bell.midi)
+      const at = noteTime(step.bell, t, duration), hz = midiHz(step.bell.midi)
       const bellGain = 0.45 * step.bell.velocity * (this.lobby && p ? p.bellGain : 1)
-      this.bellPlug.wake(t + 28)
+      const side = this.convoy?.[2]?.pan ?? 0
+      if (this.themedWorld || step.bell.pan !== undefined) {
+        this.bellPan.pan.setTargetAtTime(Math.max(-1, Math.min(1, side + (step.bell.pan ?? 0) * 0.6)), at, 0.04)
+      }
+      this.bellPlug.wake(at + 28)
       for (let i = 0; i < this.bellPartials.length; i++) {
         const part = this.bellPartials[i]
-        part.osc.frequency.setValueAtTime(hz * part.ratio, t)
-        part.vca.gain.setTargetAtTime(part.level * bellGain, t, 0.002); part.vca.gain.setTargetAtTime(0, t + 0.01, part.ring * 0.45)
+        const warm = this.themedWorld && part.ratio > 1.5 ? (part.ratio > 2.1 ? 0.12 : 0.34) : 1
+        part.osc.frequency.setValueAtTime(hz * part.ratio, at)
+        part.vca.gain.setTargetAtTime(part.level * bellGain * warm, at, this.themedWorld ? 0.018 : 0.002)
+        part.vca.gain.setTargetAtTime(0, at + (this.themedWorld ? 0.055 : 0.01), part.ring * 0.45)
       }
     }
     if (step.tag) {
@@ -839,7 +871,7 @@ export class ScoreSynth {
       this.beep.frequency.setValueAtTime(midiHz(step.beep) * this.doppler, t)
       this.beepVca.gain.setTargetAtTime(0.1, t, 0.004); this.beepVca.gain.setTargetAtTime(0, t + duration * 1.2, 0.008)
     }
-    const drumsAudible = !this.themedWorld || this.drums > 0
+    const drumsAudible = !this.themedWorld || this.lvlTargets[23] > 0
     if (step.kick && drumsAudible) {
       this.drumPlug.wake(t + 1.3)
       const orbit = this.worldTheme?.pulse === 'orbit'
@@ -857,7 +889,7 @@ export class ScoreSynth {
       this.snareBodyVca.gain.setTargetAtTime(0.6 * step.snare, t, 0.003); this.snareBodyVca.gain.setTargetAtTime(0, t + 0.05, 0.12)
     }
     const hat = step.openHat ?? step.hat
-    if (hat && drumsAudible) { this.drumPlug.wake(t + (step.openHat ? 1.2 : 0.35)); this.hatVca.gain.setTargetAtTime(0.1 * hat, t, 0.001); this.hatVca.gain.setTargetAtTime(0, t + 0.008, step.openHat ? 0.11 : 0.018) }
+    if (hat && drumsAudible && !this.themedWorld) { this.drumPlug.wake(t + (step.openHat ? 1.2 : 0.35)); this.hatVca.gain.setTargetAtTime(0.1 * hat, t, 0.001); this.hatVca.gain.setTargetAtTime(0, t + 0.008, step.openHat ? 0.11 : 0.018) }
     // A suspension resolving: only the one voice moves, and slowly enough to be heard moving.
     if (step.resolve) this.voice(step.resolve, t, 0.35)
     if (step.strings) {
@@ -867,7 +899,8 @@ export class ScoreSynth {
         const hz = midiHz(midis[voice]), oscs = this.stringOscs[voice]
         for (let oi = 0; oi < oscs.length; oi++) oscs[oi].frequency.setValueAtTime(hz, t)
       }
-      this.stringVca.gain.setTargetAtTime(0.6 * step.strings.velocity, t, 0.012); this.stringVca.gain.setTargetAtTime(0, t + 0.06, 0.075)
+      this.stringVca.gain.setTargetAtTime(0.6 * step.strings.velocity, t, this.themedWorld ? 0.033 : 0.012)
+      this.stringVca.gain.setTargetAtTime(0, t + (this.themedWorld ? duration * 0.85 : 0.06), this.themedWorld ? 0.12 : 0.075)
     }
     // The breath: pads, drone and bass fall away and leave the hall ringing. The impact restores them.
     if (!this.themedWorld) {

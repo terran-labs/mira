@@ -58,16 +58,17 @@ describe('world travel score', () => {
     expect(travel.update(20, 0, 0)).toBe(0)
   })
 
-  it('starts the hook at rest and schedules drums and bass while the score is still in its opening section', () => {
+  it('starts the hook quietly and gives sustained Alpine travel melody, bass and drums before the long arc opens', () => {
     const { score, tick, notes } = setup()
     tick(stationary, 2)
     expect(notes().some(step => step.pluck)).toBe(true)
-    expect(notes().some(step => step.kick)).toBe(false)
+    expect(notes().some(step => step.kick || step.snare || step.hat || step.openHat)).toBe(false)
     vi.mocked(score.synth.play).mockClear()
-    tick(driving, 10)
+    tick(driving, 24)
     expect(score.role).toBe('still')
     expect(notes().some(step => step.kick)).toBe(true)
     expect(notes().some(step => step.bass)).toBe(true)
+    expect(new Set(notes().flatMap(step => step.lead ? [step.lead.midi] : [])).size).toBeGreaterThan(1)
   })
 
   it('earns travel again after pause, a world change, or a return from the lobby', () => {

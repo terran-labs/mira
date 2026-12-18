@@ -82,8 +82,8 @@ describe('world composition', () => {
 
   it('varies still sections without losing the opening or its deterministic seed', () => {
     const profile = SOUNDSCAPE_CATALOG.alpine[0]
-    const steps = render(still(profile), cruise, STEPS_PER_SECTION * 4)
-    expect(render(still(profile), cruise, steps.length)).toEqual(steps)
+    const steps = render(still(profile), calm, STEPS_PER_SECTION * 4)
+    expect(render(still(profile), calm, steps.length)).toEqual(steps)
     const otherTonics = new Set([41, 114, 249, 714].map(seed => render(still(profile, seed), cruise, 1)[0].chord?.tonic))
     expect(otherTonics.size).toBeGreaterThan(1)
     const sectionAt = (n: number) => steps.slice(n * STEPS_PER_SECTION, (n + 1) * STEPS_PER_SECTION)
@@ -91,6 +91,29 @@ describe('world composition', () => {
     expect(sectionAt(0).flatMap(step => step.chord?.degree ?? [])).not.toEqual(
       sectionAt(1).flatMap(step => step.chord?.degree ?? []),
     )
+  })
+
+  it('develops distinct travelling parts, leaves a pulse break and returns with a different phrase', () => {
+    const forms = new Set<string>()
+    for (const recipe of RECIPE_IDS) {
+      const profile = SOUNDSCAPE_CATALOG[recipe][0]
+      const score = still(profile)
+      const { arrangement } = worldThemeFor(profile)!
+      const bars = Array.from({ length: arrangement.length }, () => render(score, cruise, STEPS_PER_BAR))
+      const hasPulse = (bar: ReturnType<typeof render>) => bar.some(step => step.kick || step.bass)
+      const breakAt = bars.findIndex((bar, index) => index > 0 && !hasPulse(bar) && bars.slice(index + 1).some(hasPulse))
+      expect(breakAt, recipe).toBeGreaterThan(0)
+      const texture = (bar: ReturnType<typeof render>) => bar.map(step => [
+        Boolean(step.pluck), Boolean(step.arp), Boolean(step.lead), Boolean(step.strings),
+        Boolean(step.bell), Boolean(step.brass), Boolean(step.kick),
+      ])
+      expect(bars.some(bar => bar.some(step => step.arp || step.lead || step.strings || step.bell || step.brass)), recipe).toBe(true)
+      expect(texture(bars.slice(breakAt + 1).find(hasPulse)!)).not.toEqual(texture(bars.find(hasPulse)!))
+      expect(bars.flat().some(step => step.hat || step.openHat || step.riser), recipe).toBe(false)
+      expect(score.role).toBe('still')
+      forms.add(JSON.stringify(bars.map(texture)))
+    }
+    expect(forms.size).toBe(RECIPE_IDS.length)
   })
 
   it('continues through the musical arc at rest without bringing in regular percussion', () => {

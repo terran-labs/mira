@@ -6,18 +6,21 @@
  *
  * Plain JavaScript on purpose: the browser loads this file as an audio worklet module.
  * Messages: { t: seconds on the audio clock, hz, velocity 0..1, sustain: seconds to fall 60 dB,
- * tine?: { overtone, texture } }.
+ * tine?: { overtone, texture }, pan?: -1..1, articulation?: string }.
  */
 class Pluck extends AudioWorkletProcessor {
   constructor() {
     super()
-    this.voices = Array.from({ length: 10 }, (_, i) => ({ line: new Float32Array(4096), length: 0, at: 0, blend: 0, loss: 0, level: 0, pan: (i % 2 ? 1 : -1) * (0.2 + 0.08 * (i % 5)) }))
+    this.voices = Array.from({ length: 10 }, (_, i) => ({
+      line: new Float32Array(4096), length: 0, at: 0, blend: 0, loss: 0, level: 0, firstFrame: 0,
+      basePan: (i % 2 ? 1 : -1) * (0.2 + 0.08 * (i % 5)), pan: 0,
+    }))
     this.pending = []
     this.seed = 22222
     this.port.onmessage = event => this.pending.push(event.data)
   }
   random() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 2147483648 - 1 }
-  start(note) {
+  start(note, firstFrame) {
     const period = sampleRate / note.hz
     if (!(period > 4 && period < 4094)) return
     // The quietest voice gives way (avoid Array.reduce closure on the audio thread).
@@ -26,6 +29,8 @@ class Pluck extends AudioWorkletProcessor {
     for (let i = 1; i < voices.length; i++) if (voices[i].level < voice.level) voice = voices[i]
     // The loop's lowpass delays by `blend` of a sample, so the line is cut to make up the rest.
     voice.length = Math.ceil(period); voice.blend = voice.length - period; voice.at = 0
+    voice.firstFrame = firstFrame
+    voice.pan = Number.isFinite(note.pan) ? Math.max(-0.82, Math.min(0.82, note.pan)) : voice.basePan
     // Loop gain for the asked decay: -60 dB after `sustain` seconds of periods.
     voice.loss = Math.pow(10, -3 / (note.hz * note.sustain))
     // A soft pluck is a duller burst: smooth the noise more when the velocity is low.
@@ -44,13 +49,21 @@ class Pluck extends AudioWorkletProcessor {
       const phaseStep = 2 * Math.PI / len
       // A struck tine starts at a zero crossing. Seed the strike's overtone polarity and
       // taper the old noise at the seam, so the body rings without a broadband click.
-      const overtone = note.tine.overtone * (0.65 + 0.35 * vel) * (seed >= 2147483648 ? 1 : -1)
+      const colour = note.articulation === 'echo' ? 0.48 : note.articulation === 'soft' ? 0.7 : 1
+      const overtone = note.tine.overtone * colour * (0.65 + 0.35 * vel) * (seed >= 2147483648 ? 1 : -1)
+      const bodyStep = 2 * Math.cos(phaseStep), harmonicStep = 2 * Math.cos(2 * phaseStep)
+      const edge = 8 / len, textureGain = colour * note.tine.texture
+      let body = 0, previousBody = -Math.sin(phaseStep)
+      let harmonic = 0, previousHarmonic = -Math.sin(2 * phaseStep)
       let total = 0
       for (let i = 0; i < len; i++) {
-        const phase = i * phaseStep
-        const texture = Math.min(1, i * 8 / len, (len - i) * 8 / len) * note.tine.texture
-        line[i] = 0.38 * (Math.sin(phase) + overtone * Math.sin(2 * phase)) + (line[i] - mean) * texture
+        const texture = Math.min(1, i * edge, (len - i) * edge) * textureGain
+        line[i] = 0.38 * (body + overtone * harmonic) + (line[i] - mean) * texture
         total += line[i]
+        const nextBody = bodyStep * body - previousBody
+        const nextHarmonic = harmonicStep * harmonic - previousHarmonic
+        previousBody = body; body = nextBody
+        previousHarmonic = harmonic; harmonic = nextHarmonic
       }
       const offset = total / len
       for (let i = 0; i < len; i++) line[i] = (line[i] - offset) * vel
@@ -64,11 +77,11 @@ class Pluck extends AudioWorkletProcessor {
     const horizon = currentTime + frames / sampleRate
     const pending = this.pending
     for (let n = pending.length - 1; n >= 0; n--) {
-      if (pending[n].t <= horizon) {
+      if (pending[n].t < horizon) {
         const note = pending[n]
         const last = pending.pop()
         if (n < pending.length) pending[n] = last
-        this.start(note)
+        this.start(note, Math.min(frames - 1, Math.max(0, Math.round((note.t - currentTime) * sampleRate))))
       }
     }
     for (let vi = 0; vi < this.voices.length; vi++) {
@@ -77,7 +90,9 @@ class Pluck extends AudioWorkletProcessor {
       const { line, length, blend, loss } = voice, l = 0.5 - voice.pan * 0.5, r = 0.5 + voice.pan * 0.5
       const keep = loss * (1 - blend), mixNext = loss * blend
       let at = voice.at, peak = 0, sample = line[at]
-      for (let i = 0; i < frames; i++) {
+      const firstFrame = voice.firstFrame
+      voice.firstFrame = 0
+      for (let i = firstFrame; i < frames; i++) {
         const next = at + 1 === length ? 0 : at + 1, nextVal = line[next]
         line[at] = keep * sample + mixNext * nextVal
         left[i] += sample * l; right[i] += sample * r
