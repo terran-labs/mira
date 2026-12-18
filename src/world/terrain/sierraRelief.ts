@@ -131,6 +131,62 @@ function sculptCirqueWall(
   return mix(original, remnant, cragWeight)
 }
 
+/** Recess the lower face around inherited ribs and leave debris fans between the cuts. */
+function makeWallCuts(line: readonly Crest[], frontWidth: number, seed: number) {
+  const count = 10
+  const joints = Array.from({ length: count + 1 }, (_, i) => {
+    if (i === 0 || i === count) return i
+    return i + (random(i, 201, seed) - .5) * .58
+  })
+  const panels = Array.from({ length: count }, (_, i) => ({
+    offset: (random(i, 203, seed) - .5) * .26,
+    strike: (random(i, 205, seed) - .5) * .48,
+    breakAt: .47 + random(i, 207, seed) * .20,
+    cut: 15 + random(i, 211, seed) * 17,
+    apron: 11 + random(i, 213, seed) * 16,
+    spread: .10 + random(i, 217, seed) * .16,
+    toe: 1.02 + random(i, 219, seed) * .15,
+  }))
+  return (across: number, along: number, weight: number): number => {
+    if (weight <= 0) return 0
+    const station = wrap(along)
+    const phase = (station + 1) * .5
+    const crest = crestSegment(line, station)
+    const [a, offsetA] = line[crest], [b, offsetB] = line[crest + 1]
+    const bend = noise(phase * 7, 13, seed, 7) - .5
+    const cross = wrap(across - mix(offsetA, offsetB, smooth(a, b, station)) - bend * .070)
+    const width = mix(frontWidth, .36, smooth(-.055, .055, cross))
+    const flank = Math.abs(cross) / width
+    if (flank < .40 || flank >= 1.22) return 0
+
+    const position = phase * count
+    let i = Math.min(count - 1, Math.floor(position))
+    if (position < joints[i]) i--
+    else if (i + 1 < count && position >= joints[i + 1]) i++
+    const panel = panels[i]
+    const t = (position - joints[i]) / (joints[i + 1] - joints[i])
+    const edge = smooth(0, .24, t) * (1 - smooth(.76, 1, t))
+    const axis = t - .5 - panel.offset - (flank - .70) * panel.strike
+
+    // The ledge breaks across the fall line. Bend the scar and let it die
+    // against the remaining rock instead of drawing it along the whole wall.
+    const step = panel.breakAt + axis * panel.strike
+    const head = smooth(step, step + .16, flank) * (1 - smooth(step + .18, step + .36, flank))
+    const face = head * (1 - smooth(.12, .43, Math.abs(axis))) * panel.cut
+
+    // Preserve a broad, tapering core of debris. Unequal channels carve the
+    // edges and break the otherwise continuous foot of the wall.
+    const fall = smooth(.68, 1.13, flank)
+    const fanWidth = .17 + panel.spread * fall
+    const fan = clamp(1 - Math.abs(axis - panel.strike * .40 * fall) / fanWidth)
+    const toe = panel.toe - .10 * (1 - fan)
+    const skirt = smooth(.72, .91, flank) * (1 - smooth(toe - .14, toe + .06, flank))
+    const apron = skirt * (1 - .88 * fan) * panel.apron
+    const lowerFace = smooth(.40, .52, flank) * (1 - smooth(1.13, 1.22, flank))
+    return (face + apron) * edge * lowerFace * weight * mix(1, .58, smooth(.035, .16, cross))
+  }
+}
+
 /** The glacial relief at the native collision spacing. The basin pass
  * retains the original inlet, wildlife ground and arrival shelf. */
 export function makeGraniticRelief(seed: number, half: number) {
@@ -140,6 +196,9 @@ export function makeGraniticRelief(seed: number, half: number) {
   const westHeight = .92 + .18 * random(11, 19, seed)
   const eastHeight = .89 + .22 * random(11, 21, seed)
   const rim = rearCragRim(seed + 419)
+  const westCut = makeWallCuts(cirqueWest, .35, seed)
+  const eastCut = makeWallCuts(cirqueEast, .29, seed + 173)
+  const rearCut = makeWallCuts(cirqueRear, .25, seed + 419)
   return (x: number, z: number): number => {
     const u = wrap(x / half), v = wrap(z / half)
     const west = sculptCirqueWall(-u + shift, v + bend, seed, cirqueWest, .35, .26) * westHeight
@@ -149,10 +208,23 @@ export function makeGraniticRelief(seed: number, half: number) {
     // wrapped copies meet. The rear range supplies the lower skyline here.
     const alongSaddle = 1 - smooth(.27, .51, Math.abs(wrap(v + .80)))
     const acrossSaddle = 1 - smooth(.07, .24, Math.abs(wrap(u - shift * .55)))
-    const flank = connected(west, east) * (1 - alongSaddle * acrossSaddle)
+    const saddle = alongSaddle * acrossSaddle
+    const flank = connected(west, east) * (1 - saddle)
     const px = (u + 1) * .5, pz = (v + 1) * .5
     const meadow = 12 + 17 * noise(px * 8, pz * 8, seed + 33, 8, 8)
       + 5 * noise(px * 24, pz * 24, seed + 99, 24, 24)
-    return meadow + connected(flank, rear) * heightScale
+    const original = meadow + connected(flank, rear) * heightScale
+    const strongest = Math.max(west * (1 - saddle), east * (1 - saddle), rear)
+    // Recess only established lower slopes. The valley floor and all heights
+    // above 330 m keep their original samples, and no cut can add height.
+    if (strongest <= 16 || original >= 330 || saddle >= .58) return original
+    const lowerWall = smooth(16, 47, strongest) * (1 - smooth(235, 330, original))
+      * (1 - smooth(.08, .58, saddle))
+    const cut = Math.max(
+      westCut(-u + shift, v + bend, smooth(.66, 1, west * (1 - saddle) / strongest)),
+      eastCut(u - shift, v - bend * .76, smooth(.66, 1, east * (1 - saddle) / strongest)),
+      rearCut(-v, u - bend, smooth(.66, 1, rear / strongest)),
+    )
+    return original - Math.min(cut * lowerWall, (strongest - 16) * .55)
   }
 }
