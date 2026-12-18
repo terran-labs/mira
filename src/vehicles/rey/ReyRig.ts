@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { DEFAULT_TRIM } from '../../../shared/protocol'
-import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
+import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex } from './params'
@@ -31,8 +31,6 @@ export interface ReyPoseInput extends ReyMotionInput {
   /** Landing/ollie vertical crouch pulse (0..1). */
   readonly crouch: number
 }
-
-type Detail = 0 | 1 | 2
 
 function joint(parent: T.Object3D, name: string, x: number, y: number, z: number): T.Group {
   const node = new T.Group()
@@ -69,11 +67,10 @@ export class ReyRig {
 
   private readonly motion = new ReyMotion()
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
-  private readonly detachDetail: () => void
-  private level: Detail = 0
+  private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
 
-  constructor(vehicle?: T.Object3D) {
+  constructor() {
     this.object.name = 'rey-rig'
     this.head.userData.hideInRide = true
     this.views = ([0, 1, 2] as const).map(level => {
@@ -89,17 +86,21 @@ export class ReyRig {
       return { sculpt, drape }
     })
     this.views[0].sculpt.update()
-    this.detachDetail = registerVehicleDetail(vehicle ?? this.object, (distance, remote) => {
-      const next = detailLevel(distance, remote, this.level)
-      if (next === this.level) return
-      this.show(this.level, false)
-      this.level = next
-      this.show(next, true)
-      // A distance change can arrive after the pose update on the same frame.
-      const { sculpt, drape } = this.views[next]
-      sculpt.update(this.lastPose?.boardBlend)
-      if (this.lastPose && drape) drape.update({ ...this.lastPose, dt: 0, reset: true })
-    })
+  }
+
+  get detail(): ReyDetail {
+    return this.level
+  }
+
+  setDetail(next: ReyDetail): void {
+    if (next === this.level) return
+    this.show(this.level, false)
+    this.level = next
+    this.show(next, true)
+    // A distance change can arrive after the pose update on the same frame.
+    const { sculpt, drape } = this.views[next]
+    sculpt.update(this.lastPose?.boardBlend)
+    if (this.lastPose && drape) drape.update({ ...this.lastPose, dt: 0, reset: true })
   }
 
   private show(index: number, visible: boolean): void {
@@ -165,7 +166,6 @@ export class ReyRig {
   }
 
   dispose(): void {
-    this.detachDetail()
     this.lastPose = undefined
     for (const { sculpt, drape } of this.views) {
       drape?.dispose()
