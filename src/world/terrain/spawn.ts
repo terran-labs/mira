@@ -1,5 +1,6 @@
 /** Vehicle arrival and safe placement around the materialization pad. */
 import { wrapDistance } from '../../../shared/wrap'
+import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
 import { SPAWN_FLAT_RADIUS } from './generate'
 import type { HeightSampler } from './sampler'
 
@@ -271,11 +272,15 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
   return null
 }
 
-/**
- * The planet's single designated materialization point at the primary landing pad (Pad 0,
- * at the foot of the volcano road). New players and default-spawning bots enter here.
- */
+/** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
+  if (sampler.data.alpineAscent && alpineAscentActive(sampler.data)) {
+    const start = sampleAlpineAscentRoute(sampler.data, 0)
+    if (start) {
+      const { x, z, heading } = start
+      return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
+    }
+  }
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const v = L.volcano

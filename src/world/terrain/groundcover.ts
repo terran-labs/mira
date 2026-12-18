@@ -53,7 +53,8 @@ import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin } from './noise'
-import { alpineValleyActive, alpineValleyCover } from './alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
+import { alpineCanopyLine } from './alpineCanopy'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -1377,8 +1378,9 @@ class Layer {
     const spawns = data.layout.spawns
     const spawnRad = treadRad + PAD_VEGETATION_FEATHER
     const spawnRad2 = spawnRad * spawnRad
-    for (let i = 0; i < spawns.length; i++) {
-      const sp = spawns[i]
+    const arrival = alpineAscentActive(data) ? ALPINE_VALLEY_START : null
+    for (let i = arrival ? -1 : 0; i < spawns.length; i++) {
+      const sp = i < 0 ? arrival! : spawns[i]
       let dx = cx - sp.x
       if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
       let dz = cz - sp.z
@@ -2920,7 +2922,8 @@ export class GroundCover implements System {
     this.clearCover()
     const data = this.sampler.data
     const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
-    this.treeLine = data.layout.summitHeight * 0.3
+    const ascent = alpineAscentActive(data)
+    this.treeLine = ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
     shadeTint.value.setHex(flora.shade)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
@@ -2934,7 +2937,8 @@ export class GroundCover implements System {
     this.plantedMushrooms = this.mushroomFootprints?.()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
-    const valley = alpineValleyActive(data)
+    const valley = ascent || alpineValleyActive(data)
+    const canopy = ascent ? forestOccupancy(data) : null
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
       const reach = spec.n * spec.spacing * 0.5
@@ -2950,7 +2954,9 @@ export class GroundCover implements System {
       const plantedSpec: LayerSpec = !valley || spec.motes ? spec : {
         ...spec,
         grow(ground, hash, plant) {
-          if (unit(hash, 11) <= alpineValleyCover(ground.x, ground.y, ground.z, !shading)) {
+          const underTrees = canopy?.overlaps(ground.x, ground.z, 3)
+          const groveCover = underTrees ? (shading ? 0.68 : 0.22) : 1
+          if (unit(hash, 11) <= alpineValleyCover(ground.x, ground.y, ground.z, !shading) * groveCover) {
             spec.grow(ground, hash, plant)
           }
         },

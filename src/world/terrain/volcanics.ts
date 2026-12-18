@@ -35,6 +35,7 @@ import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine } from './alpineIce'
+import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
@@ -470,6 +471,8 @@ export class Volcanics implements System {
   private readonly newSea = createWaterSurface('sea')
   private readonly newRiver = createWaterSurface('river')
   private readonly newStill = this.newRiver
+  private ascentLake: ReturnType<typeof createWaterSurface> | null = null
+  private hasAscentLake = false
   /** The height field under every water surface, rebuilt with the terrain. */
   private bed: WaterBed | null = null
   private bedSource: { data: TerrainData; heights: Float32Array } | null = null
@@ -985,9 +988,28 @@ export class Volcanics implements System {
         }
       }
       if (lava.lake && aboveSea(lava.lake.surface)) queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
+      const routeLake = alpineAscentActive(data) ? data.alpineAscent?.lake : null
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
-        queueStill(p.x, p.surface, p.z, p.radius, true, false)
+        const isRouteLake = routeLake != null && p.x === routeLake.x && p.z === routeLake.z &&
+          p.surface === routeLake.surface && p.radius === routeLake.radius
+        if (isRouteLake && Math.fround(p.surface) < iceLine) {
+          // This small mesh is available for covered pipeline discovery even when
+          // the common inland mesh queue is deferred.
+          const lake = this.ascentLake ??= createWaterSurface('river', true)
+          lake.material.name = 'Alpine ascent lake'
+          lake.setColours(palette.seaShallow, palette.seaDeep)
+          lake.setBed(this.bed)
+          lake.setIceLine(iceLine)
+          lake.setWaveSource(() => liquidWaves(INLAND_BODY))
+          lake.setEnvironment(this.scene.environment)
+          this.sunDirtyMask |= 4
+          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), lake.material, true)
+          this.hasAscentLake = true
+          this.hasStillMesh = true
+        } else {
+          queueStill(p.x, p.surface, p.z, p.radius, true, false)
+        }
       }
       const caves = data.caves ?? []
       for (const c of caves) {
@@ -1426,6 +1448,7 @@ export class Volcanics implements System {
     const env = this.scene.environment
     this.newSea.setEnvironment(env)
     this.newRiver.setEnvironment(env)
+    if (this.hasAscentLake) this.ascentLake?.setEnvironment(env)
   }
 
   renderUpdate(dt: number): void {
@@ -1506,8 +1529,13 @@ export class Volcanics implements System {
         this.newSea.update(level)
       }
       if (stillWaterActive || riverWaterActive) {
-        if (this.sunDirtyMask & 4) { this.newRiver.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~6 }
+        if (this.sunDirtyMask & 4) {
+          this.newRiver.setSun(this.sunDirScratch, this.sunColScratch)
+          if (this.hasAscentLake) this.ascentLake?.setSun(this.sunDirScratch, this.sunColScratch)
+          this.sunDirtyMask &= ~6
+        }
         this.newRiver.update(0)
+        if (this.hasAscentLake) this.ascentLake?.update(0)
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
@@ -1589,6 +1617,7 @@ export class Volcanics implements System {
     }
     this.meshes.length = 0
     this.alpineIceGround.clear()
+    this.hasAscentLake = false
     this.hasStillMesh = false
     this.hasRiverMesh = false
     this.hasFalls = false
@@ -1611,6 +1640,7 @@ export class Volcanics implements System {
     this.bankEmbers?.dispose()
     this.scene.remove(this.group)
     for (const l of [this.lavaSea, this.lavaRiver, this.newSea, this.newRiver]) l.material.dispose()
+    this.ascentLake?.material.dispose()
     this.seaIce.dispose()
     this.seaIceClip.dispose()
   }

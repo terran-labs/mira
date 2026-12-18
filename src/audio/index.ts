@@ -50,7 +50,10 @@ const UI_CUES = new Set<Cue>(['click', 'capture', 'win', 'tag', 'tick', 'join', 
 import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
 import { synthHoverJump } from './VehicleCues'
-import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
+import {
+  WorldAudio, lavaProximity, sampleAlpineAscentAmbience,
+  type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
+} from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Cyber } from '../vehicles/cyber/Cyber'
 import { airThrottleArmed } from '../vehicles/chassis/BrushDrivetrain'
@@ -219,7 +222,8 @@ export class GameAudio implements System {
   readonly errors: string[] = []
   motion: MotionAudio = { speed: 0, throttle: 0, airborne: false }
   private remoteMotion?: MotionAudio
-  private worldExtras?: { waterfall: number; archDraft: number }
+  private worldExtras?: WorldAudioMix
+  private ascentAmbience?: AlpineAscentAmbience
   private heardScratch?: {
     playing: boolean; speed: number; throttle: number; airborne: boolean; clearance: number; altitude: number
     submerged: number; lava: number; convoy: ConvoyVoice[]; relief: number[] | undefined; wind: number; air?: number; biome?: RecipeId
@@ -1370,6 +1374,8 @@ export class GameAudio implements System {
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
+      const ascent = this.ascentAmbience ??= { active: false, exposure: 0, shore: 0 }
+      sampleAlpineAscentAmbience(this.terrain, this.position, this.enabled ? submerged : 1, ascent)
     }
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
@@ -1388,8 +1394,15 @@ export class GameAudio implements System {
       }
     }
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
-    const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
+    const worldExtras: WorldAudioMix = this.worldExtras ??= {}
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
+    // A quick dive can start and end between spatial samples. Invalidate the old
+    // shore until we have sampled the listener's new position above water.
+    const ascent = this.ascentAmbience
+    if (ascent?.active && (!this.enabled || submerged > 0 || ascent.data !== this.terrain?.data)) {
+      ascent.active = false
+    }
+    worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
@@ -1432,7 +1445,7 @@ export class GameAudio implements System {
       this.acoustics.seaCaveEnclosure = seaCaveEnc
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
-    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure)
+    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent)
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)

@@ -1,0 +1,71 @@
+import { ALPINE_VALLEY_START } from './alpineValley'
+import { alpineTurnout } from './alpineTurnout'
+import type { TerrainData } from './generate'
+import { fbm, smoothstep } from './noise'
+import { distanceToPolylineCapped } from './raster'
+import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from './roadConstants'
+import type { HeightSampler } from './sampler'
+
+export const ALPINE_CANOPY_SPACING = 7
+/** Maximum crown radius including the renderer's horizontal variation. */
+export const ALPINE_CROWN_RADIUS = 6
+
+export function alpineCanopyLine(data: TerrainData): number {
+  const summit = data.layout.summitHeight
+  return Math.min(summit * 0.32, summit * data.settings.snowLine - 10)
+}
+
+export function alpineCanopyHabitat(sampler: HeightSampler, x: number, y: number, z: number, seed: number, line: number) {
+  const { x: startX, z: startZ } = ALPINE_VALLEY_START
+  const vicinity = smoothstep(620, 290, Math.hypot(x - startX * 0.4, z - startZ * 0.4))
+  // A northwest wind leaves lee pockets below higher ground and exposes convex ribs.
+  const upwind = sampler.heightAt(x - 30, z - 23)
+  const downwind = sampler.heightAt(x + 30, z + 23)
+  const lee = smoothstep(-5, 16, upwind - y + 0.3 * (downwind - y))
+  const localLine = line * (0.76 + 0.24 * lee)
+  const alpine = smoothstep(localLine * 0.54, localLine, y)
+  const stand = smoothstep(-0.38, 0.26, fbm(x * 0.019, z * 0.019, seed, 3) + lee * 0.24)
+  return {
+    chance: vicinity * stand * (0.52 + 0.48 * lee) * (1 - smoothstep(0.35, 1, alpine)),
+    stunted: alpine > 0.48 - 0.18 * (1 - lee),
+    growth: (1 - alpine * 0.46) * (0.78 + 0.32 * lee),
+  }
+}
+
+export function alpineCanopyRoadClearance(roadWidth: number, radius: number): number {
+  return Math.max(ROAD_SHOULDER, roadWidth * 0.5) + 5 + radius
+}
+
+export function alpineCanopyClear(data: TerrainData, x: number, z: number, radius: number): boolean {
+  const ascent = data.alpineAscent
+  const turnBuffer = radius + 5
+  if (ascent) {
+    const { crest, branches } = ascent
+    if (Math.hypot(x - crest.x, z - crest.z) < crest.turnRadius + turnBuffer) return false
+    for (const { turnaround } of branches) {
+      if (Math.hypot(x - turnaround.x, z - turnaround.z) < turnaround.turnRadius + turnBuffer) return false
+    }
+  }
+
+  // Keep the raised turnout and its downhill approach open across the full feathered apron.
+  const dz = z - alpineTurnout.z
+  if (dz > -55 - radius && dz < 27 + radius) {
+    const offset = x - alpineTurnout.x - Math.min(dz, 0) * 0.38
+    if (offset > -29 - radius * 1.1 && offset < 24 + radius * 1.1) return false
+  }
+
+  // Leave a foreground opening from the arrival point toward the mountain.
+  const sx = x - ALPINE_VALLEY_START.x, sz = z - ALPINE_VALLEY_START.z
+  if (sx * sx + sz * sz < (PAD_VEGETATION_CLEAR + radius) ** 2) return false
+  const ahead = -sx * 0.895 - sz * 0.446
+  const across = Math.abs(sx * 0.446 - sz * 0.895)
+  if (ahead > -12 - radius && ahead < 50 + radius && across < 9 + ahead * 0.12 + radius) return false
+
+  // RoadDist is sampled on the terrain grid. Check the actual centre lines as well so a
+  // wide road, sharp turn or a candidate between samples gets the full shoulder and crown buffer.
+  for (const road of data.roads) {
+    const clear = alpineCanopyRoadClearance(road.width, radius)
+    if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return false
+  }
+  return true
+}
