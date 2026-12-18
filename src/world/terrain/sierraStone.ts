@@ -24,26 +24,27 @@ function jointGroup(joint: GroundNode, salt: number) {
   const edge = phase.fract().sub(0.5).sub(block.sub(0.5).mul(0.38))
     .sub(drift.sub(0.5).mul(0.24)).toVar()
   const pixel = float(joint.z).add(float(joint.w).mul(0.24)).toVar()
-  const core = jointInk(edge.abs(), pixel, block.mul(0.012).add(0.012)).mul(reach)
+  const core = jointInk(edge.abs(), pixel, block.mul(0.012).add(0.010)).mul(reach)
 
-  // A small offset chip shadows the broken edge at range. This broader
-  // weathering stays in albedo and never displaces the normal.
-  const shoulder = smoothstep(-0.046, 0.026, edge)
-    .mul(float(1).sub(smoothstep(0.042, 0.143, edge)))
-    .mul(float(1).sub(smoothstep(0.16, 0.39, pixel))).mul(reach)
-  const splinters = float(0).toVar()
-  If(pixel.lessThan(0.16).and(reach.greaterThan(0.08)), () => {
-    const meeting = t.sub(block.mul(0.24).add(0.33)).toVar()
-    const arm = edge.mul(block.mul(1.2).sub(0.6)).add(meeting).toVar()
-    const transverse = jointInk(arm.abs(), float(joint.w).add(pixel.mul(0.60)), float(0.009))
-      .mul(smoothstep(-0.19, -0.038, edge)).mul(float(1).sub(smoothstep(0.02, 0.19, edge)))
-    const fork = edge.sub(meeting.max(0).mul(block.mul(0.21).add(0.12)))
-    const branch = jointInk(fork.abs(), pixel, float(0.008))
-      .mul(smoothstep(0.03, 0.12, meeting)).mul(float(1).sub(smoothstep(0.29, 0.45, meeting)))
-    splinters.assign(max(transverse, branch.mul(0.73)).mul(smoothstep(0.08, 0.40, reach))
-      .mul(float(1).sub(smoothstep(0.08, 0.16, pixel))))
-  })
-  return vec3(core, shoulder, splinters)
+  // The joint bounds the raised slab. Its ramp eases into the parent face
+  // well inside the strip. The oblique scarp ends within that same slab.
+  const below = t.sub(block.mul(0.21).add(0.28)).add(edge.mul(block.sub(0.5).mul(0.96))).toVar()
+  const ledgePixel = float(joint.w).add(pixel.mul(0.48)).toVar()
+  const faceFilter = float(1).sub(smoothstep(0.13, 0.39, max(pixel, ledgePixel))).toVar()
+  const slab = smoothstep(-0.015, 0.065, edge)
+    .mul(float(1).sub(smoothstep(0.10, block.mul(0.042).add(0.139), edge)))
+    .mul(reach).mul(faceFilter).toVar()
+  // A recessed face under the scarp and a brighter upper face share an edge.
+  // Keep a broad colour cue when the narrow opening is smaller than a pixel.
+  const fall = smoothstep(-0.14, -0.062, below)
+    .mul(float(1).sub(smoothstep(-0.034, 0.012, below)))
+  const plane = smoothstep(-0.012, 0.083, below)
+    .mul(float(1).sub(smoothstep(0.19, 0.36, below)))
+  const shadow = max(core.mul(0.33), slab.mul(fall).mul(0.36))
+  const tone = slab.mul(plane.mul(0.21).sub(fall.mul(0.12)))
+  // Metres of shading relief. This only bends the lighting normal.
+  const relief = slab.mul(plane.mul(1.35).sub(fall.mul(0.72))).sub(core.mul(0.16))
+  return vec3(shadow, tone, relief)
 }
 
 interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
@@ -74,9 +75,9 @@ function weatheredStone(inside: GroundNode, joint: SierraJointInputs, slow: Grou
   })
   const speckles = float(grain).mul(float(inside)).mul(float(1).sub(smoothstep(0.22, 0.69, footprint)))
   const tone = float(0.74).add(slow.mul(0.075)).add(flecks.mul(0.027)).add(speckles.mul(rich ? 0.07 : 0.045))
-    .sub(joints.y.mul(0.043))
-  const shadow = max(max(joints.x.mul(0.56), joints.y.mul(0.068)), joints.z.mul(0.34)).clamp(0, 1)
-  const relief = max(joints.x, joints.z.mul(0.27)).mul(rich ? -0.29 : -0.18)
+    .add(joints.y).clamp(0, 1)
+  const shadow = joints.x.clamp(0, 1)
+  const relief = joints.z.mul(rich ? 1 : 0.73)
     .mul(float(exposure)).mul(float(1).sub(float(snowpack).mul(0.86)))
   return vec4(tone, shadow, relief, exposure)
 }
