@@ -3,8 +3,9 @@ import { frontOf, frontPatch, inlay, loft, oval, piping, plate, type Point, type
 
 export type SculptLevel = 0 | 1 | 2
 export type Surface = 'ceramic' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
-  | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil'
-export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4) => void
+  | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil' | 'jaw'
+export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4,
+  shade?: (vertex: number) => Surface) => void
 
 /** The tread plane in ankle space. The ankle pivot remains at the original rig position. */
 export const REY_SCULPT_SOLE_Y = -.109
@@ -102,6 +103,35 @@ function scales(angle: number, y: number): number {
   return .00145 * cell * mask
 }
 
+/** Shade the existing skin vertices at build time, with no added surface thickness. */
+function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): void {
+  const sides = near ? 32 : 12
+  const geometry = loft(profile, sides, near ? scales : undefined)
+  const { position, normal } = geometry.attributes
+  const n = new T.Vector3()
+  for (let i = 0; near && i < position.count; i++) {
+    const theta = (i % sides) * 2 * Math.PI / sides
+    const y = position.getY(i)
+    const front = -Math.sin(theta)
+    const cheeks = 1 - T.MathUtils.smoothstep(front, .34, .90) * T.MathUtils.smoothstep(y, .14, .20)
+    const ends = T.MathUtils.smoothstep(y, -.031, .075) * (1 - T.MathUtils.smoothstep(y, .30, .338))
+    const row = (y + .02) * 230
+    const grain = .043 * cheeks * ends * Math.sin(theta * 12 + .52 * Math.cos(row))
+    n.fromBufferAttribute(normal, i)
+    n.x += grain * Math.sin(theta)
+    n.z -= grain * Math.cos(theta)
+    n.y += .018 * cheeks * ends * Math.sin(row + theta * 12)
+    n.normalize()
+    normal.setXYZ(i, n.x, n.y, n.z)
+  }
+  add('skin', geometry, undefined, i => {
+    const front = -Math.sin((i % sides) * 2 * Math.PI / sides)
+    const y = position.getY(i)
+    // Let the shared vertex palette interpolate the throat and chin into the orange cheeks.
+    return front > .43 && y < .125 + .045 * front ? 'jaw' : 'skin'
+  })
+}
+
 export function headForms(add: AddForm, level: SculptLevel): void {
   if (level === 2) {
     add('skin', loft([skull[0], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]], 6))
@@ -111,7 +141,7 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     interpolateHead(skull[i - 1], section, .5), section,
   ])
   const medium = [skull[0], skull[2], skull[4], skull[6], skull[8], skull[10], skull[12], skull[14], skull[16]]
-  add('skin', level === 0 ? loft(dense, 32, scales) : loft(medium, 12))
+  shadeSkin(add, level === 0 ? dense : medium, level === 0)
   const smile = [[-.118, .188], [-.086, .175], [-.044, .167], [0, .166],
     [.044, .167], [.086, .175], [.118, .188]] as const
   const profile = level === 0 ? skull : medium
@@ -120,15 +150,30 @@ export function headForms(add: AddForm, level: SculptLevel): void {
 
   for (const side of [-1, 1]) {
     const near = level === 0
+    const sides = near ? 16 : 10
     const center = [side * .083, .264] as const
     const face = (x: number, y: number) => frontOf(profile, x, y)
     const eyeBand = (rings: readonly (readonly [number, number, number])[]) =>
-      frontPatch(center, rings, face, near ? 16 : 10)
+      frontPatch(center, rings, face, sides)
     // Contiguous bands share the face curvature. A shallow roll of skin wraps the sclera.
-    add('skin', eyeBand([[.050, .053, 0], [.047, .050, .007], [.042, .044, .004]]))
+    const lid = eyeBand([[.050, .053, 0], [.047, .050, .007], [.042, .044, .004]])
+    if (near) {
+      const normals = lid.getAttribute('normal')
+      const n = new T.Vector3()
+      // Tip the upper inner lip away from overhead light while leaving the outline intact.
+      for (let i = 2 * sides; i < 3 * sides; i++) {
+        n.fromBufferAttribute(normals, i)
+        n.y -= .28 * Math.max(0, Math.sin((i % sides) * 2 * Math.PI / sides))
+        n.normalize()
+        normals.setXYZ(i, n.x, n.y, n.z)
+      }
+    }
+    add('skin', lid)
     add('sclera', eyeBand([[.042, .044, .004], [.030, .035, .0055]]))
     add('irisRim', eyeBand([[.030, .035, .0055], [.027, .032, .006]]))
-    add('iris', eyeBand([[.027, .032, .006], [.015, .021, .007]]))
+    const irisShade = (i: number): Surface =>
+      i < sides || Math.sin((i % sides) * 2 * Math.PI / sides) > .70 ? 'irisRim' : 'iris'
+    add('iris', eyeBand([[.027, .032, .006], [.015, .021, .007]]), undefined, irisShade)
     add('pupil', eyeBand([[.015, .021, .007], [0, 0, .007]]))
     add('sclera', frontPatch([center[0] - .007, center[1] + .013],
       [[.0065, .007, .008], [0, 0, .0085]], face, near ? 8 : 6))
