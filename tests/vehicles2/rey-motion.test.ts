@@ -27,6 +27,35 @@ function rigFixture() {
   return { rig, motion: new ReyMotion() }
 }
 
+function uphillFixture() {
+  const h = harness()
+  const rey = new Rey(h.game, h.terrain, new T.Vector3())
+  onTestFinished(() => { rey.dispose(); h.world.free() })
+  const rig = rey.rig
+  const motion = new ReyMotion()
+  const grade = 0.8
+  const normal = new T.Vector3(0, 1, grade).normalize()
+  const height = (z: number) => -grade * z
+  const capsule = rey.body.collider(0)
+  // The lower sphere of an upright capsule touches along the plane normal.
+  const restingY = capsule.halfHeight() + capsule.radius() / normal.y
+  const walk = reyWalkSpeed.def.default * 0.4
+  const ankles = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+  const gait = motion['gait']
+  const contacts = [gait.left, gait.right]
+  const terrain: ReyMotionInput['terrain'] = (x, z, _y, out) => {
+    out.point.set(x, height(z), z)
+    out.normal.copy(normal)
+    return true
+  }
+  function step(speed: number, override: Partial<ReyPoseInput> = {}, lift = 0) {
+    const z = rey.object.position.z - speed * basePose.dt
+    rey.object.position.set(0, height(z) + restingY + lift, z)
+    motion.update({ ...basePose, terrain, speed, forwardSpeed: speed, verticalSpeed: grade * speed, ...override }, rig)
+  }
+  return { rey, rig, walk, ankles, contacts, height, step }
+}
+
 describe('Rey’s planted gait', () => {
   it('keeps a world-space support foot during forward, backward and sideways steps on a slope', () => {
     for (const [dx, dz] of [[0, -1], [0, 1], [1, 0]]) {
@@ -64,6 +93,87 @@ describe('Rey’s planted gait', () => {
         expect(plants[side]).toBeGreaterThan(1)
         expect(lifts[side]).toBeGreaterThan(0)
       }
+    }
+  })
+
+  it('releases both planted soles smoothly on a sustained uphill walk', () => {
+    const { walk, ankles, contacts, height, step } = uphillFixture()
+    const previous = [new T.Vector3(), new T.Vector3()]
+    const stableFrames = [0, 0]
+    const releases = [0, 0]
+    for (let frame = 0; frame < 180; frame++) {
+      step(walk, { reset: frame === 0 })
+      for (const [i, ankle] of ankles.entries()) {
+        const point = sole(ankle)
+        const moved = point.distanceTo(previous[i])
+        const gap = point.y - height(point.z)
+        expect(gap).toBeGreaterThan(-0.015)
+        if (contacts[i].takeoffPhase !== undefined && contacts[i].takeoffDistance === 0) {
+          expect(point.distanceTo(contacts[i].takeoff)).toBeLessThan(0.003)
+        }
+        if (frame > 0 && moved < 0.003 && Math.abs(gap) < 0.01) {
+          stableFrames[i]++
+        } else {
+          if (stableFrames[i] >= 2 && contacts[i].takeoffPhase !== undefined) {
+            // A genuine plant must ease into swing, without the old 60 mm reach correction.
+            expect(moved).toBeLessThan(0.045)
+            releases[i]++
+          }
+          stableFrames[i] = 0
+        }
+        previous[i].copy(point)
+      }
+    }
+    expect(releases[0]).toBeGreaterThan(2)
+    expect(releases[1]).toBeGreaterThan(2)
+  })
+
+  it.each(['idle', 'air', 'board'] as const)('keeps an early release continuous through slowdown and into %s', mode => {
+    const { rey, rig, walk, ankles, contacts, height, step } = uphillFixture()
+    let released = -1
+    for (let frame = 0; frame < 120 && released < 0; frame++) {
+      step(walk, { reset: frame === 0 })
+      released = contacts.findIndex(foot => foot.takeoffPhase !== undefined && foot.stance)
+    }
+    expect(released).toBeGreaterThanOrEqual(0)
+    const contact = contacts[released]
+    const ankle = ankles[released]
+    const plant = sole(ankle)
+    expect(plant.y - height(plant.z)).toBeCloseTo(0, 2)
+    const phase = contact.takeoffPhase
+    const slow = walk * 0.4
+    for (const speed of [walk, walk, slow, slow, slow]) {
+      const previous = sole(ankle)
+      const previousZ = rey.object.position.z
+      const before = contact.takeoffDistance
+      step(speed)
+      const recovered = sole(ankle)
+      expect(contact.takeoffPhase).toBe(phase)
+      expect(contact.planted).toBe(false)
+      expect(contact.takeoffDistance).toBeCloseTo(before + previousZ - rey.object.position.z, 6)
+      expect(recovered.z).toBeLessThanOrEqual(previous.z + 0.003)
+      expect(recovered.y - height(recovered.z)).toBeGreaterThan(-0.015)
+    }
+    expect(sole(ankle).distanceTo(plant)).toBeGreaterThan(0.02)
+
+    const transition = mode === 'air' ? { grounded: false, verticalSpeed: 4 }
+      : mode === 'board' ? { boardActive: true, boardBlend: 1 } : {}
+    step(0, transition, mode === 'board' ? reyHoverHeight.def.default : 0)
+    for (const foot of contacts) {
+      expect(foot.takeoffPhase).toBeUndefined()
+      expect(foot.takeoffDistance).toBe(0)
+    }
+    if (mode === 'idle') {
+      for (let frame = 0; frame < 40; frame++) step(0)
+      for (const foot of ankles.map(sole)) expect(foot.y - height(foot.z)).toBeCloseTo(0, 2)
+    } else if (mode === 'air') {
+      for (let frame = 1; frame <= 10; frame++) step(walk, transition, 4 * frame * basePose.dt)
+      for (const foot of ankles.map(sole)) {
+        expect(Math.abs(foot.z - rey.object.position.z)).toBeLessThan(0.4)
+        expect(foot.y - height(foot.z)).toBeGreaterThan(0.08)
+      }
+    } else {
+      for (const foot of ankles.map(sole)) expect(rig.boardAnchor.worldToLocal(foot).y).toBeCloseTo(REY_BOARD_CAMBER, 3)
     }
   })
 
