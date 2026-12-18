@@ -2615,14 +2615,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
             worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
-          if (granitic && shadeCover) {
-            // Keep rooted shade without letting its coverage tint overwhelm
-            // the base duff as the cover atlas fades across the foreground.
-            const ground = vec3(colour).toVar()
-            out.assign(mix(out, mix(ground, shadeCover(p, ground), 0.78), natural))
-          } else {
-            out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
-          }
+          out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {
         const stone = vec4(ascentStone).toVar()
