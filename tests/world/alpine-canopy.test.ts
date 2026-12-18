@@ -13,6 +13,25 @@ import { KIND_DESERT } from '../../src/world/terrain/settings'
 import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
 
 describe('Alpine ascent forest', () => {
+  it('builds both canopy meshes inside each surveyed tree’s reserved footprint', () => {
+    for (const species of [SPECIES.alpineFir, SPECIES.alpineHemlock, SPECIES.alpineKrum]) {
+      for (const tier of ['near', 'far'] as const) {
+        const geometry = treeShape(species, tier)
+        try {
+          const points = geometry.getAttribute('position')
+          let radius = 0
+          for (let i = 0; i < points.count; i++) {
+            radius = Math.max(radius, Math.hypot(points.getX(i), points.getZ(i)))
+          }
+          expect(radius).toBeGreaterThan(0)
+          expect(radius).toBeLessThanOrEqual(ALPINE_CROWN_RADIUS + 1e-5)
+        } finally {
+          geometry.dispose()
+        }
+      }
+    }
+  })
+
   it('plants solid trunks beyond drivable shoulders and keeps the arrival and crest clear', () => {
     const alpine = PLANETS.find(({ id }) => id === 'alpine')!
     const data = generateTerrain(ALPINE_VALLEY_SEED, {
