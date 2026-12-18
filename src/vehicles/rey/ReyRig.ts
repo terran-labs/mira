@@ -94,13 +94,17 @@ export class ReyRig {
 
   setDetail(next: ReyDetail): void {
     if (next === this.level) return
+    const previousDrape = this.views[this.level].drape
     this.show(this.level, false)
     this.level = next
     this.show(next, true)
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
     sculpt.update(this.lastPose?.boardBlend)
-    if (this.lastPose && drape) drape.update({ ...this.lastPose, dt: 0, reset: true })
+    if (this.lastPose && drape) {
+      if (previousDrape) drape.copyMotionFrom(previousDrape)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape })
+    }
   }
 
   private show(index: number, visible: boolean): void {
