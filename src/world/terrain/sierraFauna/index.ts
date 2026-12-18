@@ -3,6 +3,7 @@ import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
+import { alpineRelief } from '../../../../shared/previewParams'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -161,6 +162,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground): {
   const { scene, camera } = game
   const land = ground
   const mobile = resolvedQualityProfile() === 'mobile'
+  const glacialContacts = alpineRelief.value === 4
   const seed = worldSeed.value
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)
@@ -180,12 +182,35 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground): {
     freezeMatrix(root)
     const ground: Ground = (dx,dz) => (height(dx*scale,dz*scale)-y)/scale
     const deer = kind === 'buck' || kind === 'doe' || kind === 'fawn'
-    contacts.shadow(x,z,yaw,pose.length*1.35,pose.width*1.94,deer ? .19 : .52)
+    const rabbit = kind === 'rabbit' || kind === 'kit'
+    if (glacialContacts && deer) {
+      contacts.shadow(x,z,yaw,pose.length*1.48,pose.width*1.76,.25)
+    } else if (glacialContacts && rabbit) {
+      // Let the paw contacts read separately from the softer shade under the belly.
+      contacts.shadow(x,z,yaw,pose.length*1.35,pose.width*1.68,.42)
+    } else {
+      contacts.shadow(x,z,yaw,pose.length*1.35,pose.width*1.94,deer ? .19 : .52)
+    }
+    const c = Math.cos(yaw), s = Math.sin(yaw)
     function feet(dx: number,dz: number) {
-      const px = x + scale*(dx*Math.cos(yaw)+dz*Math.sin(yaw))
-      const pz = z + scale*(dz*Math.cos(yaw)-dx*Math.sin(yaw))
       const radius = deer ? .114 : kind==='chipmunk' ? .044 : kind==='beaver' ? .136 : .082
-      contacts.shadow(px,pz,yaw,radius*scale,radius*scale*.61,.68)
+      let stampX = dx, rx = radius*scale, rz = rx*.61, opacity = .68
+      if (glacialContacts && deer) {
+        // The split toes in deer.ts project forward from the sampled sole.
+        stampX += .028
+        rx = .126*scale
+        rz = .085*scale
+      } else if (glacialContacts && rabbit) {
+        // Cottontail hind paws extend forward from the sampled ankle in small.ts.
+        const hind = dx < 0
+        stampX += hind ? .032 : .001
+        rx = (hind ? .108 : .060)*scale
+        rz = (hind ? .043 : .032)*scale
+        opacity = hind ? .64 : .56
+      }
+      const px = x + scale*(stampX*c+dz*s)
+      const pz = z + scale*(dz*c-stampX*s)
+      contacts.shadow(px,pz,yaw,rx,rz,opacity)
       return ground(dx,dz)
     }
     let animate: Pose
