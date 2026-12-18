@@ -11,10 +11,30 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { isSierra } from '../../src/world/terrain/sierraBasin'
 import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
 import type { Game } from '../../src/core/Game'
+import { qualityProfile } from '../../src/core/quality'
+import { apronGeometry } from '../../src/world/terrain/volcanics'
+import { createWaterSurface } from '../../src/world/water/surface'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 const previous = params.snapshot('world')
 afterEach(() => params.applySnapshot(previous,'preset'))
+
+it.each([1, 2])('builds lake shading for graphics profile %i without affecting open ocean', profile => {
+  const previousProfile = qualityProfile.value
+  params.set(qualityProfile.def.id, profile)
+  const lake = createWaterSurface('sea', true)
+  const ocean = createWaterSurface('sea')
+  const geometry = apronGeometry({size: 200, heightAt: () => -12}, 100)
+  try {
+    expect(lake.material.customProgramCacheKey()).not.toBe(ocean.material.customProgramCacheKey())
+    expect(validateShaderMesh(new THREE.Mesh(geometry, lake.material))).toEqual([])
+  } finally {
+    geometry.dispose()
+    lake.material.dispose()
+    ocean.material.dispose()
+    params.set(qualityProfile.def.id, previousProfile)
+  }
+})
 
 it.each([1,373048] as const)('uses the same Sierra basin for the room link, shoreline and forest on seed %i', seed => {
   const link = sierraPlaytestURL(new URL('https://example.test/lab.html'),seed)

@@ -133,7 +133,7 @@ export function sierraNeedleAtlas() {
   const mips = []
   let fineLevel: Uint8Array = fine, bodyLevel: Uint8Array = body
   for (let width = SIZE; width >= 1; width /= 2) {
-    const blend = width <= 16 ? 1 : width === 32 ? 0.48 : 0
+    const blend = width <= 32 ? 1 : width === 64 ? 0.68 : 0.12
     const values = fineLevel.map((a, i) => Math.round(a + (bodyLevel[i] - a) * blend))
     const histogram = new Uint32Array(256)
     for (const value of values) histogram[value]++

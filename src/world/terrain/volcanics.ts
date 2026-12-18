@@ -469,7 +469,9 @@ export class Volcanics implements System {
     return this.banksEver ||= this.banks.active && bankStyleNow() > 0
   }
   // Sea water and unified inland water (still lakes/pools carry settled confluence=(1,1) attributes).
-  private readonly newSea = createWaterSurface('sea')
+  private ocean?: ReturnType<typeof createWaterSurface>
+  private basinWater?: ReturnType<typeof createWaterSurface>
+  private newSea!: ReturnType<typeof createWaterSurface>
   private readonly newRiver = createWaterSurface('river')
   private readonly newStill = this.newRiver
   private ascentLake: ReturnType<typeof createWaterSurface> | null = null
@@ -896,6 +898,11 @@ export class Volcanics implements System {
     this.fallMaterial.color.set(palette.seaShallow)
     this.bed = this.groundFor(data, qualityOnly)
     this.builtSea = this.bed.reference
+    const previousSea = this.newSea
+    this.newSea = isSierra(data)
+      ? (this.basinWater ??= createWaterSurface('sea', true))
+      : (this.ocean ??= createWaterSurface('sea'))
+    if (previousSea !== this.newSea) this.sunDirtyMask |= 1
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
     if (isSierra(data)) this.newSea.setColours(0x338c84, 0x083949)
     setWaterSplitBed(this.bed)
@@ -1641,7 +1648,7 @@ export class Volcanics implements System {
     this.bankRocks?.dispose()
     this.bankEmbers?.dispose()
     this.scene.remove(this.group)
-    for (const l of [this.lavaSea, this.lavaRiver, this.newSea, this.newRiver]) l.material.dispose()
+    for (const l of [this.lavaSea, this.lavaRiver, this.ocean, this.basinWater, this.newRiver]) l?.material.dispose()
     this.ascentLake?.material.dispose()
     this.seaIce.dispose()
     this.seaIceClip.dispose()
