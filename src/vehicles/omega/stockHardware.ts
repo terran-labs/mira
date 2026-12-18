@@ -298,7 +298,7 @@ function pillarTrim(p: StockParts, side: number) {
   for (const t of [0.119, 0.149, 0.179]) panel('cabin', t, t + 0.009, 0.4, 0.61, 0.006, 0.011)
 }
 
-function interior(p: StockParts, dashboard: StockParts) {
+function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   const floor = -0.525,
     top = 0.457,
     inner = top - ((top - floor) * 0.5 * 1.45 - 0.055)
@@ -314,7 +314,8 @@ function interior(p: StockParts, dashboard: StockParts) {
       [x, front],
     ].map(([xx, y]): Point => [xx, y, z]),
   )
-  p.rings('cabin', tub)
+  // Keep the welded tub behind the trim when Ride fades the body.
+  structure.rings('cabin', tub)
   p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
   // Bridge the dash to the underside of the windshield sill. The outer
   // sections reach back beside the dash, inboard of the door glass slot.
@@ -413,14 +414,17 @@ function interior(p: StockParts, dashboard: StockParts) {
 function buildStockFront() {
   const parts = new StockParts(true)
   const dashboard = new StockParts(true)
+  const structure = new StockParts(true)
   lights(parts)
   greenhouse(parts)
-  interior(parts, dashboard)
+  interior(parts, dashboard, structure)
   const group = parts.build()
   group.name = 'omega-shared-front'
   const fascia = dashboard.build()
   fascia.name = 'omega-dashboard-fascia'
-  return [group, fascia]
+  const tub = structure.build()
+  tub.name = 'omega-cabin-tub'
+  return [group, fascia, tub]
 }
 
 function buildStockRear() {
