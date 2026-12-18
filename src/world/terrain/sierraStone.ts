@@ -51,7 +51,12 @@ export function sierraStone(
       const rib = smoothstep(-0.33, 0.33, runoff.add(flecks.mul(0.27))).toVar()
       const stain = float(1).sub(smoothstep(0.009, 0.08, runoff.add(flecks.mul(0.09)).abs()))
         .mul(smoothstep(0.18, 0.55, slope)).mul(resolved)
-      const tone = mottle.mul(granitic ? 0.58 : 0.39).add(ledge.mul(0.21)).add(rib.mul(granitic ? 0.23 : 0.42)).add(0.035).add(crystals).clamp(0, 1)
+      // Carry a broad wedge of ledge colour after the narrow relief fades.
+      // It uses the same strike and does not reach the height/normal channel.
+      const ledgeColour = granitic ? max(ledge, smoothstep(0.035, 0.24, shear)
+        .mul(float(1).sub(smoothstep(0.57, 0.93, shear))).mul(split)
+        .mul(float(1).sub(resolved)).mul(float(1).sub(smoothstep(0.31, 0.68, pixel)))) : ledge
+      const tone = mottle.mul(granitic ? 0.58 : 0.39).add(ledgeColour.mul(0.21)).add(rib.mul(granitic ? 0.23 : 0.42)).add(0.035).add(crystals).clamp(0, 1)
       const shadow = max(max(fracture, wash.mul(0.56)), stain.mul(0.74)).toVar()
       const relief = ledge.mul(rich ? 0.53 : 0.38).sub(fracture.mul(rich ? 0.65 : 0.42))
         .sub(wash.mul(0.15)).mul(exposure).mul(float(1).sub(float(snowpack).mul(0.86)))
@@ -72,11 +77,15 @@ export function sierraLandColour(
   const hollow = float(cavity).max(0).toVar()
   const mottled = smoothstep(-0.48, 0.51, float(broad).mul(0.65).add(float(mid).mul(0.35)))
   const chips = smoothstep(-0.39, 0.48, float(mid).mul(0.38).add(float(fine).mul(0.73))).toVar()
-  // A handspan of duff or grit. Fade before the highest octave aliases.
-  const near = float(1).sub(smoothstep(0.035, 0.21, footprint)).toVar()
+  // Match duff/gravel filtering to the scene pixel footprint. The larger
+  // grains fade as a pixel covers roughly half of one noise cell.
+  const gritScale = granitic ? 2.7 : 5.7
+  const near = float(1).sub(granitic
+    ? smoothstep(0.20, 0.50, float(footprint).mul(gritScale))
+    : smoothstep(0.035, 0.21, footprint)).toVar()
   const grit = float(0).toVar()
   If(near.greaterThan(0.001), () => {
-    grit.assign(mx_noise_float(vec3(p).mul(5.7)).mul(near))
+    grit.assign(mx_noise_float(vec3(p).mul(gritScale)).mul(near))
   })
   const meadow = mix(color(0x273d1e), color(0x838347), mottled)
     .mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
