@@ -20,16 +20,15 @@
  *   Completely invisible when idle (`flare <= 0.005`). On interception, illuminates a crisp
  *   localized energy contact rim/hemisphere oriented toward the contact normal (e.g. a bright
  *   glowing shield edge pressed softly against a cliff wall, or a shimmering deflection flare
- *   facing an approaching vehicle or plasma bolt). Explicitly registered with
- *   `registerAcrossWater` (`WATER_RENDER_ORDER`) for clean underwater refraction.
+ *   facing an approaching vehicle or plasma bolt). Splits at the local water surface.
  */
 import * as T from 'three/webgpu'
 import {
   abs, dot, float, max, mix, normalLocal, normalView, positionLocal, positionViewDirection,
   pow, sin, smoothstep, uniform, vec3,
 } from 'three/tsl'
-import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 
 export interface ShieldParams {
   readonly threshold: number
@@ -206,6 +205,7 @@ export class PersonalShieldVisual {
   private readonly invQuat = new T.Quaternion()
   private readonly tmpDir = new T.Vector3()
   private elapsed = 0
+  private readonly detachWaterHalf: () => void
 
   constructor(initialTint: T.ColorRepresentation = '#49e6ff') {
     const geom = new T.SphereGeometry(1.12, 24, 18)
@@ -218,7 +218,9 @@ export class PersonalShieldVisual {
     this.mesh.renderOrder = 4
     this.mesh.castShadow = false
     this.mesh.receiveShadow = false
-    registerAcrossWater(this.mesh, 'auto')
+    weighWaterHalf(this.bundle.material)
+    // Radius including the shield's maximum animated expansion.
+    this.detachWaterHalf = attachFollowingWaterHalf(this.mesh, 1.12 * 1.15 * 1.75)
   }
 
   /** Trigger or sustain a directional shield contact flare in world space. */
@@ -260,7 +262,7 @@ export class PersonalShieldVisual {
   }
 
   dispose(): void {
-    unregisterAcrossWater(this.mesh)
+    this.detachWaterHalf()
     this.mesh.geometry.dispose()
     this.bundle.material.dispose()
   }

@@ -46,6 +46,7 @@ import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { airAtFragment, fogLayersOf, fogSource, scaleSourceFog, type FogLayerValues } from '../weather/fog'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
+import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 
@@ -1070,7 +1071,10 @@ export class Underwater {
     // At a lake's surface its own level: the fog node measures the water a sight line crosses from it.
     const sl = seaLevel()
     this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? sl : -1e9
-    if (wet && kind === 'water') {
+    if (waterField.live) {
+      // The shared sea waves keep moving when the camera enters an inland lake.
+      setWaterSplitSurface(true, seaIsWater ? sl : waterField.maxLevel, seaIsWater)
+    } else if (wet && kind === 'water') {
       const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? sl) > sl + 0.05
       setWaterSplitSurface(true, inland ? surface : sl, !inland && seaIsWater)
     } else if (seaIsWater) {

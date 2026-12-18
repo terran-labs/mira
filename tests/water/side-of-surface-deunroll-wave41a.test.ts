@@ -130,11 +130,15 @@ describe('sideOfSurface swellHeightNode de-unroll (Wave 41A, #151)', () => {
         }
       }
 
-      // Regression guard on de-unrolled shader sizes (previously 13,196 B frag / 12,806 B vert).
+      // Regression guard on de-unrolled shader sizes (previously 13,196 B frag / 12,806 B vert unrolled).
+      // The fragment also reads the water under it from the terrain's water field since #563 (four texel
+      // loads, laid-out blend, inland chop): 12,977 B fragment measured on 17 December 2026. The single-definition
+      // checks above are what catch the swell being unrolled again.
       const fragSt = buildStages(fragMesh, THREE.WGSLNodeBuilder)
       const vertSt = buildStages(vertMesh, THREE.WGSLNodeBuilder)
-      expect(fragSt.fragment.length).toBeLessThan(9_000)
-      expect(vertSt.vertex.length).toBeLessThan(8_500)
+      expect(fragSt.fragment.length).toBeLessThan(13_500)
+      // Vertex-stage callers (particles) carry the same reader: 12,542 B measured on 17 December 2026.
+      expect(vertSt.vertex.length).toBeLessThan(13_000)
     } finally {
       skid.dispose()
       trail.dispose()
