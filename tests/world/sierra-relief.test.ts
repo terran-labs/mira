@@ -2,9 +2,25 @@ import { expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { isSierra } from '../../src/world/terrain/sierraBasin'
+import { makeSierraCirque } from '../../src/world/terrain/sierraRelief'
 import { defaultTerrainSettings, KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../../src/world/terrain/settings'
 
 const settings = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1 }
+
+it.each([1, 373048])('keeps a recessed saddle and matching wrapped terrain on seed %i', seed => {
+  const half = 1024
+  const heightAt = makeSierraCirque(seed, half)
+  const saddle = heightAt(0, -0.62 * half)
+  expect(heightAt(-0.42 * half, -0.62 * half)).toBeGreaterThan(saddle)
+  expect(heightAt(0, -0.94 * half)).toBeGreaterThan(saddle)
+
+  for (let along = -half; along <= half; along += 32) {
+    for (const step of [-4, 0, 4]) {
+      expect(heightAt(-half + step, along)).toBe(heightAt(half + step, along))
+      expect(heightAt(along, -half + step)).toBe(heightAt(along, half + step))
+    }
+  }
+})
 
 it('keeps the Sierra basin exclusive to opted-in Alpine versions', () => {
   expect(isSierra({ settings: { ...settings, alpineRelief: 3 } })).toBe(true)

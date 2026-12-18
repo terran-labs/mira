@@ -100,3 +100,69 @@ export function makeGraniticRelief(seed: number, half: number) {
     return meadow + rock * vertical
   }
 }
+
+// Lake-facing shoulders differ in length and crest height. The western crest
+// reads as one broad wall. Its opposite shoulder steps down into the saddle.
+const cirqueWest: readonly Crest[] = [
+  [-1, .66, 238], [-.86, .57, 340], [-.73, .45, 578], [-.57, .39, 561],
+  [-.44, .48, 442], [-.32, .61, 206], [-.08, .76, 100], [.18, .70, 176],
+  [.40, .62, 405], [.66, .57, 351], [.84, .63, 215], [1, .66, 238],
+]
+const cirqueEast: readonly Crest[] = [
+  [-1, .64, 270], [-.87, .59, 433], [-.70, .53, 397], [-.56, .62, 265],
+  [-.37, .73, 158], [-.11, .73, 190], [.14, .68, 267], [.36, .60, 337],
+  [.55, .49, 493], [.72, .59, 362], [.86, .65, 220], [1, .64, 270],
+]
+const cirqueRear: readonly Crest[] = [
+  [-1, .85, 227], [-.66, .86, 402], [-.45, .85, 491], [-.25, .91, 347],
+  [-.04, .94, 195], [.20, .91, 287], [.38, .88, 354], [.59, .87, 309], [1, .85, 227],
+]
+
+function sculptCirqueWall(
+  across: number, along: number, seed: number, line: readonly Crest[], frontWidth: number, wall: number,
+) {
+  const station = wrap(along)
+  const phase = (station + 1) * .5
+  let i = 0
+  while (i < line.length - 2 && station > line[i + 1][0]) i++
+  const [a, offsetA, heightA] = line[i], [b, offsetB, heightB] = line[i + 1]
+  const t = smooth(a, b, station)
+  const crestBend = noise(phase * 7, 13, seed, 7) - .5
+  const cross = wrap(across - mix(offsetA, offsetB, t) - crestBend * .070)
+  const width = mix(frontWidth, .36, smooth(-.055, .055, cross))
+  const flank = Math.abs(cross) / width
+  if (flank >= 1.23) return 0
+
+  // Rounded crest, abrupt front ramparts and one broad debris slope. The
+  // joint field cuts back individual sections of wall and dies at the crest.
+  const ribs = noise(phase * 23 + cross * 3, cross * 4.2, seed + 59, 23)
+  const recess = smooth(.48, .84, ribs)
+  const r = flank + recess * .15 * smooth(.13, .37, flank)
+  const crown = .24 * (1 - smooth(.05, .42, r))
+  const cap = (wall + .12) * (1 - smooth(.49, .60, r))
+  const ledge = (.28 - wall) * (1 - smooth(.70, .83, r))
+  const talus = .36 * (1 - smooth(.65, 1.21, flank + crestBend * .028))
+  const lip = smooth(.27, .42, flank) * (1 - smooth(.83, 1.11, flank))
+  const height = mix(heightA, heightB, t) * (1 + crestBend * .11)
+  return Math.max(0, height * (crown + cap + ledge + talus) - recess * lip * 38)
+}
+
+/** Separate cirque candidate. The caller keeps the existing inlet preservation
+ * blend and selects this only for a fresh terrain revision. */
+export function makeSierraCirque(seed: number, half: number) {
+  const shift = (random(11, 31, seed) - .5) * .095
+  const bend = (random(19, 27, seed) - .5) * .14
+  const heightScale = .84 + .16 * Math.sqrt(half / 1024)
+  const westHeight = .92 + .18 * random(11, 19, seed)
+  const eastHeight = .89 + .22 * random(11, 21, seed)
+  return (x: number, z: number): number => {
+    const u = wrap(x / half), v = wrap(z / half)
+    const west = sculptCirqueWall(-u + shift, v + bend, seed, cirqueWest, .35, .26) * westHeight
+    const east = sculptCirqueWall(u - shift, v - bend * .76, seed + 173, cirqueEast, .29, .14) * eastHeight
+    const rear = sculptCirqueWall(-v, u - bend, seed + 419, cirqueRear, .25, .17)
+    const px = (u + 1) * .5, pz = (v + 1) * .5
+    const meadow = 12 + 17 * noise(px * 8, pz * 8, seed + 33, 8, 8)
+      + 5 * noise(px * 24, pz * 24, seed + 99, 24, 24)
+    return meadow + connected(connected(west, east), rear) * heightScale
+  }
+}
