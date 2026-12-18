@@ -8,6 +8,8 @@
  */
 import * as T from 'three/webgpu'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
+import { omegaRoofCrown, omegaRoofPanelPose, ROOF_BAY_Z } from './omegaGlb'
+import { releaseVehicleGeometry } from '../skins/geometryLifetime'
 
 export type RoofPanelId = 'front-left' | 'front-right' | 'rear-left' | 'rear-right'
 export const ROOF_PANELS: readonly RoofPanelId[] = ['front-left', 'front-right', 'rear-left', 'rear-right']
@@ -26,18 +28,19 @@ const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u 
 /** A panel's place for an opening amount: offset from closed, its tilt, and how much of it is left to see (0 stowed away). */
 export function roofPanelPose(index: number, open: number, opening: RoofOpening, out = { x: 0, y: 0, z: 0, tilt: 0, roll: 0, shown: 1 }): typeof out {
   const t = Math.max(0, Math.min(1, Number.isFinite(open) ? open : 0))
-  // The panels leave one after another: front left first, rear right last.
-  const own = Math.max(0, Math.min(1, t * 1.45 - index * 0.15))
+  const front = index < 2
+  // The front pair and its central bar travel together; the rear pair follows.
+  const own = Math.max(0, Math.min(1, t * 1.45 - (front ? 0 : index * 0.15)))
   const lift = smooth(own / 0.45), carry = smooth((own - 0.35) / 0.65)
-  const left = index % 2 === 0, front = index < 2
+  const left = index % 2 === 0
   const homeX = (left ? -1 : 1) * opening.halfWidth * 0.5, homeZ = (front ? -1 : 1) * opening.halfLength * 0.5
   // Up off the rails and out to its own side, then back and down onto the stack in the cargo bay.
-  out.x = (left ? -1 : 1) * 0.22 * lift * (1 - carry) + (opening.stow[0] - opening.centre[0] - homeX) * carry + 0
-  out.y = 0.34 * lift * (1 - carry) + (opening.stow[1] + index * 0.045 - opening.centre[1]) * carry
+  out.x = front ? 0 : (left ? -1 : 1) * 0.22 * lift * (1 - carry) + (opening.stow[0] - opening.centre[0] - homeX) * carry + 0
+  out.y = 0.34 * lift * (1 - carry) + (opening.stow[1] + (front ? 0 : index) * 0.045 - opening.centre[1]) * carry
   out.z = (opening.stow[2] - opening.centre[2] - homeZ) * carry
   // (+ 0: a product with a closed roof's 0 can be -0.)
   out.tilt = (front ? -1 : 1) * 0.16 * lift * (1 - carry) + 0
-  out.roll = (left ? 1 : -1) * 0.2 * lift * (1 - carry) + 0
+  out.roll = front ? 0 : (left ? 1 : -1) * 0.2 * lift * (1 - carry) + 0
   out.shown = own >= 1 ? 0 : 1
   return out
 }
@@ -66,6 +69,13 @@ export class OmegaRoof {
       b.box(pane, [w - rail * 2, 0.012, l - rail * 2], [0, -0.004, 0])
       // A recessed latch at the outer edge, so each panel reads as a thing that comes off.
       b.box(frame, [0.09, 0.02, 0.03], [(index % 2 === 0 ? -1 : 1) * (w / 2 - rail - 0.06), 0.012, 0])
+      if (index < 2) {
+        // Keep the fallback's bar in the two synchronized pane draws.
+        // A narrow centre seam keeps the fallback panel bounds independent.
+        const halfBarWidth = 0.042, centreRelief = 0.0004
+        const inset = opening.halfWidth * 0.5 - halfBarWidth * 0.5 - centreRelief
+        b.box(frame, [halfBarWidth, 0.034, l], [index === 0 ? inset : -inset, 0, 0])
+      }
       b.build(group, group.name)
       group.userData.panel = id
       this.object.add(group)
@@ -102,4 +112,60 @@ export class OmegaRoof {
   }
 
   dispose(): { geometries: number; materials: number } { return disposeCraft(this.object) }
+}
+
+/** Keep the generated distant roof in the shell's existing packed draw. */
+export function distantRoofMotion(root: T.Group, is6x6: boolean): (open: number) => void {
+  let apply: ((open: number) => void)[] | undefined
+  return open => {
+    if (!apply && open === 0) return
+    apply ??= collectDistantRoofMotion(root, is6x6)
+    for (const change of apply) change(open)
+  }
+}
+
+function collectDistantRoofMotion(root: T.Group, is6x6: boolean) {
+  const apply: ((open: number) => void)[] = []
+  root.traverse(o => {
+    if (!(o instanceof T.Mesh)) return
+    const { uv, position, normal } = o.geometry.attributes
+    if (!uv || !position || !normal) return
+    const bays = ROOF_BAY_Z.map((z, bay) => {
+      const y = omegaRoofCrown(z, is6x6) - 0.016
+      const vertices: { index: number; y: number; z: number; ny: number; nz: number }[] = []
+      for (let index = 0; index < uv.count; index++) {
+        if (uv.getX(index) !== bay + 2) continue
+        vertices.push({ index, y: position.getY(index) - y, z: position.getZ(index) - z, ny: normal.getY(index), nz: normal.getZ(index) })
+      }
+      return { y, z, vertices }
+    })
+    if (bays.every(bay => !bay.vertices.length)) return
+    let owned = false, previous = 0
+    const pose = { dy: 0, dz: 0, tilt: 0 }
+    apply.push(open => {
+      if (open === previous) return
+      previous = open
+      if (!owned) {
+        const source = o.geometry
+        o.geometry = source.clone()
+        releaseVehicleGeometry(source)
+        owned = true
+      }
+      const { position, normal } = o.geometry.attributes
+      for (const [index, bay] of bays.entries()) {
+        omegaRoofPanelPose(index * 2, open, is6x6, pose)
+        const c = Math.cos(pose.tilt), s = Math.sin(pose.tilt)
+        for (const v of bay.vertices) {
+          position.setY(v.index, bay.y + pose.dy + c * v.y - s * v.z)
+          position.setZ(v.index, bay.z + pose.dz + s * v.y + c * v.z)
+          normal.setY(v.index, c * v.ny - s * v.nz)
+          normal.setZ(v.index, s * v.ny + c * v.nz)
+        }
+      }
+      position.needsUpdate = true
+      normal.needsUpdate = true
+      if (o.geometry.boundingSphere === null) o.geometry.computeBoundingSphere()
+    })
+  })
+  return apply
 }

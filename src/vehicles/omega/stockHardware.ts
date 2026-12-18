@@ -1,3 +1,4 @@
+import { ShapeUtils, Vector2 } from 'three/webgpu'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, xPlan } from './stockShell'
 import { glassX, planSweep, stockCrown } from './stockTrim'
@@ -99,24 +100,7 @@ function lights(p: StockParts) {
       20,
     )
     p.box('silver', [0.39, 0.022, 0.2], [side * 0.395, 2.472, -0.345], 0.006)
-    p.box('matte', [0.1, 0.012, 0.12], [side * 0.51, 2.482, -0.375])
-    // Half-torus hook has open ends buried in the pocket.
-    const points: Point[] = [],
-      faces: number[][] = []
-    for (const t of steps(11))
-      for (let j = 0; j < 8; j++) {
-        const phi = (j * Math.PI) / 4,
-          theta = t * Math.PI,
-          r = 0.04 + 0.016 * Math.cos(phi)
-        points.push([side * 0.51 - r * Math.sin(theta), 2.486 + r * Math.cos(theta), -0.375 + 0.016 * Math.sin(phi)])
-      }
-    for (let k = 0; k < 10; k++)
-      for (let j = 0; j < 8; j++) {
-        const a = k * 8 + j,
-          b = k * 8 + ((j + 1) % 8)
-        faces.push([a + 8, b + 8, b, a])
-      }
-    p.surface('gloss', points, faces)
+    frontRecoveryLoop(p, side * 0.51)
     const nx = (side * 0.52) / Math.hypot(0.52, 0.85),
       ny = 0.85 / Math.hypot(0.52, 0.85)
     const at = (depth: number, dx: number, dz: number): Point => [
@@ -135,6 +119,28 @@ function lights(p: StockParts) {
   for (let k = 0; k < 5; k++) p.box('gloss', [0.88, 0.016, 0.012], [0, 2.476, -0.185 + k * 0.028], 0.003)
   p.box('silver', [1.16, 0.1, 0.028], [0, 2.42, -0.45], 0.008)
   p.box('silver', [0.86, 0.44, 0.024], [0, 2.24, -0.515], 0.008, [0.28, 0, 0])
+}
+
+/** An upright shackle with two seated legs and a slightly forward-raked bottom. */
+function frontRecoveryLoop(p: StockParts, cx: number) {
+  const halfWidth = 0.052, radius = 0.029, top = -0.304, bottom = -0.435
+  p.box('matte', [0.146, 0.023, 0.135], [cx, 2.481, -0.364])
+  for (const side of sides) {
+    p.box('matte', [0.034, 0.05, 0.054], [cx + side * halfWidth, 2.498, -0.313])
+  }
+  const corner = (side: number) => steps(4).map((t): [number, number, number, number] => {
+    const angle = (side < 0 ? Math.PI : 1.5 * Math.PI) + t * Math.PI / 2
+    const nx = Math.cos(angle), nz = Math.sin(angle)
+    return [side * (halfWidth - radius) + nx * radius, bottom + radius + nz * radius, nx, nz]
+  })
+  const path = [[-halfWidth, top, -1, 0], ...corner(-1), ...corner(1), [halfWidth, top, 1, 0]]
+  // Chamfer the front edges of the cast section. Bury the end caps in the hinge ears.
+  const section = [[-0.014, -0.017], [0.014, -0.017], [0.014, 0.012],
+    [0.009, 0.017], [-0.009, 0.017], [-0.014, 0.012]]
+  p.rings('gloss', path.map(([x, z, nx, nz]) => {
+    const y = mix(2.497, 2.525, (top - z) / (top - bottom))
+    return section.map(([radial, depth]): Point => [cx + x + nx * radial, y + depth, z + nz * radial])
+  }), 38)
 }
 
 function greenhouse(p: StockParts) {
@@ -204,20 +210,7 @@ function greenhouse(p: StockParts) {
     }
     p.rings(
       'gloss',
-      steps(7).map((t) => {
-        const z = mix(0.455, 0.933, t),
-          ys = mix(1.12, 0.715, t),
-          yr = mix(0.812, 0.652, t),
-          x = glassX(z) + 0.014,
-          w = mix(0.865, 0.76, t)
-        return [
-          [x, yr],
-          [x, ys + 0.038 - 0.02 * t],
-          [w + 0.022, ys + 0.016],
-          [w - 0.032, ys + 0.008],
-          [x - 0.055, yr],
-        ].map(([xx, y]): Point => [side * xx, y, z])
-      }),
+      steps(7).map(t => frontPillarSection(t).map(([x, y, z]): Point => [side * x, y, z])),
       40,
     )
     const slab = (outline: number[][]) =>
@@ -275,7 +268,37 @@ function greenhouse(p: StockParts) {
   }
 }
 
-function interior(p: StockParts) {
+function frontPillarSection(t: number): Point[] {
+  const z = mix(0.455, 0.933, t)
+  const front = mix(1.12, 0.715, t), rear = mix(0.812, 0.652, t)
+  const outer = glassX(z) + 0.014, shoulder = mix(0.865, 0.76, t)
+  return [
+    [outer, rear, z],
+    [outer, front + 0.038 - 0.02 * t, z],
+    [shoulder + 0.022, front + 0.016, z],
+    [shoulder - 0.032, front + 0.008, z],
+    [outer - 0.055, rear, z],
+  ]
+}
+
+function pillarTrim(p: StockParts, side: number) {
+  // Follow the inner wall between the two section corners shared with the
+  // fixed pillar. Keep the trim shallow where the windscreen narrows.
+  const along = (t: number, fromRear: number, inset: number): Point => {
+    const [, , , front, rear] = frontPillarSection(t)
+    return [side * (mix(rear[0], front[0], fromRear) - inset), mix(rear[1], front[1], fromRear), rear[2]]
+  }
+  const panel = (role: string, low: number, high: number, from: number, to: number, base: number, face: number) => {
+    p.rings(role, [low, high].map(t => [
+      along(t, from, base), along(t, to, base), along(t, to, face), along(t, from, face),
+    ]), 38)
+  }
+  panel('trimlight', 0.16, 0.56, 0.09, 0.24, -0.009, 0.009)
+  panel('matte', 0.095, 0.218, 0.36, 0.65, -0.009, 0.008)
+  for (const t of [0.119, 0.149, 0.179]) panel('cabin', t, t + 0.009, 0.4, 0.61, 0.006, 0.011)
+}
+
+function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   const floor = -0.525,
     top = 0.457,
     inner = top - ((top - floor) * 0.5 * 1.45 - 0.055)
@@ -291,26 +314,80 @@ function interior(p: StockParts) {
       [x, front],
     ].map(([xx, y]): Point => [xx, y, z]),
   )
-  p.rings('cabin', tub)
+  // Keep the welded tub behind the trim when Ride fades the body.
+  structure.rings('cabin', tub)
   p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
-  p.box('cabin', [1.53, 0.52, 0.32], [0, 0.79, 0.28], 0.04)
-  p.box('bronze', [0.6, 0.012, 0.026], [0.47, 0.536, 0.34])
-  p.box('trimlight', [0.64, 0.012, 0.075], [0.47, 0.537, 0.275])
-  for (const x of [-0.715, 0.715]) p.box('bronze', [0.05, 0.014, 0.17], [x, 0.535, 0.32])
-  for (const [x, w, h, z] of [
-    [-0.45, 0.31, 0.135, 0.405],
-    [0, 0.4, 0.215, 0.395],
-  ]) {
-    p.box('gloss', [w, 0.03, h], [x, 0.51, z], 0.008, [-0.1, 0, 0])
-    p.box('screen', [w - 0.035, 0.004, h - 0.035], [x, 0.493, z + 0.0015], 0, [-0.1, 0, 0])
+  // Bridge the dash to the underside of the windshield sill. The outer
+  // sections reach back beside the dash, inboard of the door glass slot.
+  const cowlHalf = [
+    [0, 0.83, 0.421, 0.488],
+    [0.65, 0.77, 0.406, 0.488],
+    [0.74, 0.56, 0.355, 0.488],
+    [0.83, 0.51, 0.376, 0.483],
+    [glassX(0.465) - 0.02, 0.58, 0.404, 0.462],
+  ]
+  p.rings('matte', [
+    ...cowlHalf.slice(1).reverse().map(([x, ...section]) => [-x, ...section]),
+    ...cowlHalf,
+  ].map(([x, rear, rearTop, frontTop]): Point[] => [
+    [x, rear, 0.29],
+    [x, 1.10, 0.29],
+    [x, 1.10, frontTop],
+    [x, rear, rearTop],
+  ]), 38)
+  // The light upper pad wraps down to a broad metallic rail. The pods sit
+  // proud of that rail while the lower dashboard recedes into shadow.
+  p.rings('matte', [-0.77, -0.66, 0, 0.66, 0.77].map((x) => {
+    const taper = Math.abs(x) ** 3 * 0.05
+    const section = [[0.60, 0.313], [1.04, 0.34], [1.04, 0.416], [0.81, 0.44],
+      [0.58, 0.418], [0.54, 0.387], [0.54, 0.347]]
+    return section.map(([y, z]): Point => [x, y + taper, z - taper])
+  }), 38)
+  dashboard.box('trimlight', [1.25, 0.13, 0.013], [0, 0.74, 0.437], 0.004)
+  // Back the shelf just inside its bevel and rake the return into the pad.
+  p.rings('matte', [-0.6215, 0.6215].map((x): Point[] => [
+    [x, 0.691, 0.406],
+    [x, 0.718, 0.406],
+    [x, 0.718, 0.433],
+    [x, 0.6785, 0.433],
+  ]), 38)
+  p.box('matte', [1.46, 0.3, 0.204], [0, 0.702, 0.235], 0.024)
+  // Seat the passenger footwell return inside the lower fascia and taper
+  // it into the tub so the inboard flare is screened when the liner fades.
+  p.rings('matte', [
+    [0.157, 0.690, 0.40, 0.69],
+    [-0.060, 0.741, 0.35, 0.822],
+    [-0.225, 0.780, 0.49, 0.800],
+  ].map(([z, y, innerX, outerX]): Point[] => [
+    [innerX, y, z],
+    [outerX, y, z],
+    [outerX, y + 0.021, z],
+    [innerX, y + 0.021, z],
+  ]), 38)
+  for (const [x, w] of [[-0.51, 0.49], [0.46, 0.58]]) {
+    p.box('matte', [w, 0.055, 0.073], [x, 0.545, 0.335], 0.012)
+    p.box('bronze', [w - 0.028, 0.012, 0.014], [x, 0.516, 0.359], 0.004)
+    p.box('seat', [w - 0.055, 0.017, 0.032], [x, 0.513, 0.335], 0.004)
+    p.box('cabin', [w - 0.073, 0.011, 0.005], [x, 0.502, 0.337])
   }
-  p.box('gloss', [0.36, 0.06, 0.05], [0, 0.52, 0.24])
-  p.box('silver', [0.32, 0.01, 0.012], [0, 0.488, 0.245])
+  for (const [x, w, h, z] of [[-0.45, 0.296, 0.129, 0.426], [0, 0.36, 0.18, 0.415]]) {
+    const tilt: Point = [-0.20, 0, 0]
+    p.box('matte', [w, 0.041, h], [x, 0.526, z], 0.01, tilt)
+    dashboard.box('seat', [w - 0.018, 0.015, h - 0.015], [x, 0.503, z], 0.006, tilt)
+    dashboard.box('screen', [w - 0.047, 0.005, h - 0.043], [x, 0.493, z], 0, tilt)
+  }
+  p.box('matte', [0.33, 0.05, 0.049], [0, 0.518, 0.299], 0.009)
+  for (const x of [-0.11, -0.055, 0, 0.055, 0.11]) {
+    dashboard.box('bronze', [0.033, 0.018, 0.014], [x, 0.486, 0.301], 0.004)
+  }
   p.box('cabin', [0.3, 1.1, 0.42], [0, 0, -0.08], 0.03)
   p.box('trimlight', [0.2, 0.42, 0.012], [0, 0.2, 0.134])
-  p.box('gloss', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
+  p.box('cabin', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
   p.box('cabin', [0.2, 0.55, 0.25], [0, -1.05, -0.16])
-  p.box('gloss', [0.25, 0.025, 0.065], [0, 0.6, stockCrown(0.6) - 0.1])
+  // Hang the mirror from the windshield header, ahead of the I-bar's
+  // straight-down release path.
+  p.box('gloss', [0.25, 0.025, 0.065], [0, 0.693, stockCrown(0.693) - 0.1])
+  p.box('matte', [0.04, 0.026, 0.062], [0, 0.702, stockCrown(0.702) - 0.047], 0.004)
   for (const side of sides) {
     for (const [y, l] of [
       [0.05, 0.92],
@@ -319,7 +396,7 @@ function interior(p: StockParts) {
       p.box('trimlight', [0.022, l, 0.26], [side * 0.72, y, 0.275])
       p.box('seat', [0.085, l * 0.72, 0.055], [side * 0.685, y - 0.04, 0.155], 0.015)
     }
-    p.box('cabin', [0.03, 0.03, 0.2], [side * 0.685, 0.8, 0.625], 0, [0.55, 0, 0])
+    pillarTrim(p, side)
     for (const [x, y, w] of [
       [side * 0.45, -0.22, 0.52],
       [side * 0.3, -1.17, 0.36],
@@ -334,14 +411,20 @@ function interior(p: StockParts) {
   }
 }
 
-export function buildStockFront() {
+function buildStockFront() {
   const parts = new StockParts(true)
+  const dashboard = new StockParts(true)
+  const structure = new StockParts(true)
   lights(parts)
   greenhouse(parts)
-  interior(parts)
+  interior(parts, dashboard, structure)
   const group = parts.build()
   group.name = 'omega-shared-front'
-  return group
+  const fascia = dashboard.build()
+  fascia.name = 'omega-dashboard-fascia'
+  const tub = structure.build()
+  tub.name = 'omega-cabin-tub'
+  return [group, fascia, tub]
 }
 
 function buildStockRear() {
@@ -351,72 +434,46 @@ function buildStockRear() {
     spoiler = rear + 0.345,
     quarter = rear + 0.395,
     end = gate + 0.085
-  p.box('gloss', [1.44, 0.1, 0.02], [0, gate + 0.05, 0.522])
+  // Keep the fixed sill behind the dropping pane and the header in front of
+  // its closed top edge. Both share the rear module's wheelbase shift.
+  p.box('matte', [1.435, 0.024, 0.025], [0, gate - 0.005, 0.519], 0.005)
+  p.box('gloss', [1.48, 0.039, 0.023], [0, spoiler + 0.054, 0.842], 0.006)
   p.box('gloss', [1.48, 0.04, 0.075], [0, spoiler + 0.02, 0.87])
   p.box('accent', [1.14, 0.06, 0.18], [0, gate + 0.02, -0.18])
   p.box('gloss', [0.035, 0.032, 0.16], [-0.62, gate - 0.018, 0.22], 0.01)
   for (const z of [0.02, 0.4]) p.box('gloss', [0.1, 0.036, 0.05], [0.64, gate - 0.018, z], 0.012)
 
   for (const side of sides) {
-    const width = xPlan(end) + quarterBulge(end),
-      xs = width - dIn(0.25),
-      cx = width - 0.06,
-      cy = gate + 0.06
-    const rx = Math.max(0.03, xs - cx),
-      ry = 0.06
-    const path = [
-      [xs, end, 1, 0],
-      ...steps(7).map((t) => {
-        const c = Math.cos((t * Math.PI) / 2),
-          s = Math.sin((t * Math.PI) / 2)
-        const length = Math.hypot(c / rx, s / ry)
-        return [cx + rx * c, cy - ry * s, c / rx / length, -s / ry / length]
-      }),
-      [(cx + 0.72) / 2, gate, 0, -1],
-      [0.72, gate, 0, -1],
-    ]
-    const section = [
-      [-0.008, 0.02],
-      [-0.008, 0.034],
-      [0.032, 0.034],
-      [0.032, 0.476],
-      [-0.008, 0.476],
-      [-0.008, 0.49],
-      [0.067, 0.49],
-      [0.067, 0.02],
-    ]
-    p.rings(
-      'gloss',
-      path.map(([x, y, nx, ny]) => section.map(([u, z]): Point => [side * (x - nx * u), y - ny * u, z])),
-      28,
-    )
-    for (const z of [0.415, 0.09]) p.box('tail', [0.14, 0.016, 0.026], [side * 0.805, gate - 0.01, z])
-    for (const x of [0.862, 0.748]) p.box('tail', [0.026, 0.016, 0.35], [side * x, gate - 0.01, 0.252])
-    p.box('silver', [0.014, 0.014, 0.24], [side * 0.805, gate - 0.008, 0.252])
-    p.box('tail', [0.016, 0.028, 0.3], [side * (xs + 0.006), end - 0.015, 0.252])
-    p.box('tail', [0.035, 0.022, 0.12], [side * 0.89, rear - 0.006, -0.1], 0.006)
+    const browSeat = tailAssembly(p, side, gate, end)
     p.rings(
       'gloss',
       steps(7).map((t) => {
         const inner: Point[] = [],
           outer: Point[] = []
         for (let j = 0; j < 8; j++) {
+          // The side foot returns inside the paint. Its rear seam ends behind
+          // the lamp brow, following the same turn instead of crossing it.
+          const foot = (1 - t) ** 4
           const z = mix(mix(0.53, 0.52, j / 7) - 0.006, j < 4 ? stockCrown(quarter) - 0.091 : stockCrown(spoiler) - 0.045, t)
+            - 0.022 * foot
           const yb = mix(gate + 0.085, spoiler + 0.012, Math.max(0, Math.min(1, (z - 0.525) / 0.315))) - 0.006
           const radius = Math.max(0.03, Math.min(0.12, quarter - 0.02 - yb)),
             xSide = glassX(z) + 0.014
           const a = ((Math.PI / 2) * (j - 1)) / 6,
             co = Math.cos(a),
             si = Math.sin(a)
-          const x = j === 0 ? xSide : 0.69 + (xSide - 0.69) * co,
+          const x = (j === 0 ? xSide : 0.69 + (xSide - 0.69) * co) - 0.022 * Math.max(0, 1 - j / 4) * foot,
             y = j === 0 ? quarter + 0.015 : yb + radius - radius * si
           let nx = j === 0 ? 1 : co / Math.max(0.01, xSide - 0.69),
             ny = j === 0 ? 0 : -si / radius
           const length = Math.hypot(nx, ny)
           nx /= length
           ny /= length
-          outer.push([side * x, y, z])
-          inner.push([side * (x - nx * 0.045), y - ny * 0.045, z])
+          const seatWeight = Math.min(1, Math.max(0, (j - 1) / 2)) * Math.max(0, 1 - t / 0.36) ** 2
+          const [sx, sy, sz] = seatWeight > 0 ? browSeat((j - 1) / 6) : [x, y, z]
+          const px = mix(x, sx, seatWeight), py = mix(y, sy, seatWeight), pz = mix(z, sz, seatWeight)
+          outer.push([side * px, py, pz])
+          inner.push([side * (px - nx * 0.045), py - ny * 0.045, pz])
         }
         return [...outer, ...inner.reverse()]
       }),
@@ -424,8 +481,21 @@ function buildStockRear() {
     )
   }
   p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
-  p.box('matte', [1, 0.16, 0.012], [0, rear + 0.1, -0.174])
-  p.box('gloss', [0.075, 0.08, 0.075], [0, rear + 0.02, -0.36], 0.008)
+  rearTread(p, rear)
+  for (const side of sides) {
+    // Roll the outboard end forward and down into the corner skin before
+    // their outer faces cross.
+    p.rings('gloss', [0.55, 0.65, 0.81, 0.85, 0.875].map((x) => {
+      const roll = Math.max(0, (x - 0.81) / 0.065)
+      const tuck = Math.max(0, x - 0.67) * 0.31 + 0.022 * roll
+      return [[0.01, -0.238], [0.003, -0.198], [0.034 + 0.011 * roll, -0.181],
+        [0.125, -0.186], [0.132, -0.243]].map(([y, z]): Point => [side * x, rear + tuck + y, z - 0.018 * roll])
+    }), 35)
+    for (const x of [0.62, 0.69, 0.75, 0.80]) {
+      p.box('matte', [0.027, 0.064, 0.008], [side * x, rear + 0.071 + Math.max(0, x - 0.67) * 0.31, -0.18], 0, [0, 0, side * 0.2])
+    }
+  }
+  rearReceiver(p, rear)
   p.box('gloss', [0.03, 0.06, 0.06], [0.32, rear + 0.01, -0.36], 0.008)
   p.box('silver', [1.02, 0.05, 0.12], [0, rear + 0.05, -0.44], 0.018, [0.35, 0, 0])
   for (const k of [-1, 0, 1]) p.box('tail', [0.085, 0.035, 0.022], [k * 0.2, spoiler + 0.04, stockCrown(spoiler + 0.04) - 0.004], 0.006)
@@ -442,41 +512,299 @@ function buildStockRear() {
     0.008,
   )
   p.box('tail', [0.52, 0.026, 0.022], [0, spoiler - 0.03, stockCrown(spoiler) - 0.045], 0.006)
-  // The two large spare covers have two bevel segments. Ring radii account for
-  // Blender measuring the bevel on each planar face of the faceted cylinder.
-  for (const [role, rad, depth, offset, segments, bevel, round] of [
-    ['gloss', 0.447, 0.3, -0.14, 24, 0.028, true],
-    ['paint', 0.39, 0.05, -0.305, 24, 0.018, true],
-    ['paint', 0.225, 0.03, -0.335, 20, 0.012, false],
-  ] as const) {
-    const half = depth / 2,
-      inset = bevel / Math.cos(Math.PI / segments)
-    const near = [[rad - inset, -half]]
-    if (round) near.push([rad - (1 - Math.SQRT1_2) * inset, -half + (1 - Math.SQRT1_2) * bevel])
-    near.push([rad, -half + bevel])
-    const profile = [
-      ...near,
-      ...near
-        .slice()
-        .reverse()
-        .map(([r, d]) => [r, -d]),
-    ]
-    p.rings(
-      role,
-      profile.map(([r, d]) =>
-        Array.from({ length: segments }, (_, k): Point => {
-          const a = (k * 2 * Math.PI) / segments
-          return [r * Math.sin(a), gate + offset + d, 0.285 + r * Math.cos(a)]
-        }),
-      ),
-    )
-  }
+  spareCover(p, gate)
   p.box('gloss', [0.2, 0.05, 0.3], [0, gate - 0.01, 0.285], 0.01)
   const group = p.build()
   group.name = 'omega-shared-rear'
   return group
 }
 
+/** One closed housing, with a dark shoulder and a painted face that rolls into its dish. */
+function spareCover(p: StockParts, gate: number) {
+  const profile = [
+    [0.38, 0.008], [0.42, -0.017], [0.447, -0.066], [0.447, -0.232],
+    [0.441, -0.265], [0.421, -0.298], [0.405, -0.302], [0.396, -0.299],
+    [0.377, -0.322], [0.342, -0.343], [0.295, -0.347], [0.24, -0.339],
+  ] as const
+  const segments = 32
+  const ring = Array.from({ length: segments }, (_, i) => i)
+  const points = profile.flatMap(([r, y]) => ring.map((i): Point => {
+    const angle = i * 2 * Math.PI / segments
+    return [r * Math.sin(angle), gate + y, 0.285 + r * Math.cos(angle)]
+  }))
+  // Continue the face into a rounded rectangular finger recess. The outer
+  // clearcoat, bevel and dark grip floor are parts of the same surface.
+  const grip = [[0.155, 0.049, -0.333], [0.135, 0.036, -0.319], [0.124, 0.027, -0.296]]
+  for (const [width, height, y] of grip) {
+    for (const i of ring) {
+      const angle = i * 2 * Math.PI / segments
+      const s = Math.sin(angle), c = Math.cos(angle)
+      const r = ((s / width) ** 4 + (c / height) ** 4) ** -0.25
+      points.push([r * s, gate + y, 0.203 + r * c])
+    }
+  }
+  const faces = [ring, ring.map(i => i + points.length - segments).reverse()]
+  const roles = ['matte', 'matte']
+  const bandRoles = ['matte', 'matte', 'matte', 'gloss', 'gloss', 'gloss', 'matte', 'paint', 'paint', 'paint', 'paint', 'paint', 'gloss', 'matte']
+  for (const [row, role] of bandRoles.entries()) {
+    for (const i of ring) {
+      const start = row * segments, next = (i + 1) % segments
+      faces.push([start + i, start + segments + i, start + segments + next, start + next])
+      roles.push(role)
+    }
+  }
+  p.surface(roles, points, faces, 48)
+}
+
+type LensPoint = readonly [u: number, z: number]
+type LensSurface = (u: number, z: number, depth: number) => Point
+
+/** Rounded housing contours across the rear face, corner and side reflector. */
+function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
+  const bend = 0.856
+  const cornerWidth = xPlan(end) + quarterBulge(end) - dIn(0.252)
+  const radius = cornerWidth - bend
+  const sideStart = bend + radius * Math.PI / 2
+  const rearFace = gate - 0.020
+  const shoulderCrease = 0.40
+  const browProfile = [
+    [0.70, 0.009], [0.75, 0.018], [bend, 0.020],
+    [sideStart - 0.034, 0.002], [sideStart + 0.023, -0.037],
+  ] as const
+  const browRise = (u: number) => hermite(browProfile, u)
+  const map: LensSurface = (u, z, depth) => {
+    const angle = Math.max(0, Math.min(Math.PI / 2, (u - bend) / radius))
+    const land = Math.max(0, u - sideStart)
+    const sin = Math.sin(angle), cos = Math.cos(angle)
+    const tuck = (dIn(z) - dIn(0.252)) * mix(0.4, 0.96, Math.min(1, Math.max(0, (u - 0.72) / 0.23)))
+    const y = rearFace + radius * (1 - cos) + land
+    const x = Math.min(u, bend) + radius * sin + 0.28 * land - tuck
+    // The rear shell cage joins the .40 crease directly to the .53 belt.
+    // Its straight section stands outboard of the smooth dIn profile between
+    // them. Clear both, including the subdivided return around the shoulder.
+    const shoulderInset = z > shoulderCrease && z < 0.53
+      ? Math.min(dIn(z), mix(dIn(shoulderCrease), dIn(0.53), (z - shoulderCrease) / 0.13))
+      : dIn(z)
+    const width = xPlan(y) + quarterBulge(y) + 0.009
+    const wrap = Math.min(1, Math.max(0, (y - gate + 0.022) / 0.015))
+    // Ease the switch from the rear radius to the shoulder envelope so the
+    // lip stays round in plan. The flange depth is measured from that datum.
+    const gap = width - shoulderInset - x
+    const transition = Math.max(0, 0.012 - Math.abs(gap))
+    const join = Math.max(0, gap) + transition ** 2 / 0.048
+    // Leave the existing optical guide and side reflector on their datum.
+    const brow = Math.min(1, Math.max(0, (u - 0.868) / 0.016))
+      * Math.min(1, Math.max(0, (z - shoulderCrease) / 0.026))
+    const clearance = mix(Math.max(0, width - dIn(z) - x) * wrap, join * wrap * wrap * (3 - 2 * wrap), brow)
+    return [side * (x + clearance + depth * sin), y - depth * cos, z]
+  }
+  // The outer moulding seats against the painted quarter and rolls into the
+  // black pillar. The top and bottom of the optical pocket stay dark.
+  const unit = (t: number) => Math.max(0, Math.min(1, t))
+  const quarterPaintX = (y: number, z: number) => {
+    // The subdivided quarter has two plan slopes through the .40 crease.
+    // Use its measured crease stations, relative to the tailgate so the
+    // envelope follows the shared rear module on the longer wheelbase.
+    const fromGate = y - gate
+    const creaseX = fromGate < 0.069
+      ? mix(0.907, 0.9145, unit((fromGate - 0.031) / 0.038))
+      : mix(0.9145, 0.9325, unit((fromGate - 0.069) / 0.050))
+    const height = z - shoulderCrease
+    return creaseX - height * (height > 0 ? 0.77 : 0.27)
+  }
+  const stations = [
+    0, 0.025, 0.06, 0.12, 0.28, 0.42, 0.49, 0.54, 0.60,
+    0.66, 0.72, 0.78, 0.84, 0.9, 0.945, 0.98, 1,
+  ]
+  const rims = [
+    // Keep the buried flange inside the visible outline so it cannot break
+    // through the shoulder above the finished edge.
+    [0.719, sideStart + 0.037, 0.039, 0.470, 0.021, -0.038],
+    [0.711, sideStart + 0.043, 0.032, 0.486, 0.024, -0.011],
+    [0.718, sideStart + 0.043, 0.036, 0.484, 0.024, 0.013],
+    [0.731, sideStart + 0.031, 0.050, 0.464, 0.019, 0.018],
+    [0.738, sideStart + 0.018, 0.059, 0.451, 0.013, 0.002],
+  ] as const
+  const upperRow = 0.84
+  const levels = [0.2, 0.43, 0.65, upperRow]
+  const grids = rims.map(([left, right, bottom, top, radius, depth]) =>
+    [0, ...levels, 1].map(height => stations.map(t => {
+      const u = mix(left, right, t)
+      const fromEdge = Math.min(radius, u - left, right - u)
+      const round = radius - Math.sqrt(Math.max(0, radius ** 2 - (radius - fromEdge) ** 2))
+      const low = bottom + round, high = top + browRise(u) - round
+      const flank = unit((u - sideStart + 0.035) / 0.041)
+      const z = mix(low, high, height)
+      if (flank === 0 || (height !== upperRow && height !== 1)) return map(u, z, depth)
+      // Break the tall corner face at the painted quarter's crease. Keep
+      // room for the rolled rim. Seat both ends of the face above the
+      // crease against the paint envelope, keeping the moulding depths.
+      const seatedZ = height === upperRow ? mix(z, Math.min(shoulderCrease, high - 0.008), flank) : z
+      const [datumX, datumY] = map(u, seatedZ, 0)
+      const shoulder = Math.min(unit((seatedZ - 0.375) / 0.025), unit((0.465 - seatedZ) / 0.030))
+      const fit = (quarterPaintX(datumY, seatedZ) + 0.005 - Math.abs(datumX)) * shoulder
+      const point = map(u, seatedZ, depth)
+      point[0] += side * Math.max(height === upperRow ? 0.004 : 0, fit) * flank
+      return point
+    }))
+  )
+  const points = grids.flatMap(grid => {
+    const last = grid.length - 1
+    return [
+      ...grid[0],
+      ...grid.slice(1, last).map(row => row.at(-1)!),
+      ...grid[last].slice().reverse(),
+      ...grid.slice(1, last).reverse().map(row => row[0]),
+    ]
+  })
+  const columns = stations.length
+  const rowSize = 2 * (columns + levels.length)
+  const faces: number[][] = [], roles: string[] = []
+  const face = (role: string, ids: number[]) => {
+    faces.push(side > 0 ? ids : ids.reverse())
+    roles.push(role)
+  }
+  for (const [row, role] of ['matte', 'gloss', 'gloss', 'matte'].entries()) {
+    for (let i = 0; i < rowSize; i++) {
+      const a = row * rowSize + i, b = row * rowSize + (i + 1) % rowSize
+      face(role, [a, b, b + rowSize, a + rowSize])
+    }
+  }
+  // Reuse the rim vertices at the boundary. Interior height stations follow
+  // the shoulder's inset rather than spanning it with long straight faces.
+  const bed = (rims.length - 1) * rowSize
+  const bedRows = grids.at(-1)!.map((row, height, grid) => row.map((point, i) => {
+    if (height === 0) return bed + i
+    if (height === grid.length - 1) return bed + 2 * columns + levels.length - 1 - i
+    if (i === 0) return bed + rowSize - height
+    if (i === columns - 1) return bed + columns + height - 1
+    return points.push(point) - 1
+  }))
+  for (let row = 0; row < bedRows.length - 1; row++) {
+    for (let i = 0; i < columns - 1; i++) {
+      face(i < 10 ? 'matte' : 'gloss', [bedRows[row][i], bedRows[row][i + 1], bedRows[row + 1][i + 1], bedRows[row + 1][i]])
+    }
+  }
+  p.surface(roles, points, faces, 55)
+
+  // One joined light guide. The uprights have bevelled tips and narrow
+  // slightly at the bridge. Open dark pockets carry the H at a glance.
+  const h: LensPoint[] = [
+    [0.751, 0.079], [0.778, 0.079], [0.788, 0.088], [0.788, 0.199],
+    [0.792, 0.221], [0.817, 0.221], [0.821, 0.199], [0.821, 0.089],
+    [0.829, 0.079], [0.855, 0.079], [0.866, 0.090], [0.863, 0.196],
+    [0.868, 0.221], [0.868, 0.291], [0.863, 0.314], [0.866, 0.417],
+    [0.856, 0.429], [0.830, 0.429], [0.821, 0.420], [0.821, 0.315],
+    [0.817, 0.288], [0.792, 0.288], [0.788, 0.315], [0.788, 0.419],
+    [0.779, 0.429], [0.752, 0.429], [0.744, 0.417], [0.747, 0.314],
+    [0.743, 0.291], [0.743, 0.221], [0.747, 0.196], [0.743, 0.090],
+  ]
+  opticalGuide(p, side, map, h, 0.014, 0.004)
+  // The narrow side lens lives in the same pocket, around the corner from
+  // the H. Its short ends follow the outer moulding rather than the paint.
+  const u = sideStart - 0.035
+  const reflector: LensPoint[] = [
+    [u + 0.004, 0.141], [u + 0.026, 0.151], [u + 0.030, 0.161],
+    [u + 0.030, 0.348], [u + 0.026, 0.357], [u + 0.004, 0.369],
+    [u, 0.363], [u, 0.149],
+  ]
+  opticalGuide(p, side, map, reflector, 0.012, 0.003)
+  return (fraction: number): Point => {
+    const u = mix(sideStart + 0.024, 0.793, fraction)
+    const [x, y, z] = map(u, 0.474 + browRise(u), -0.020)
+    // Keep the seal outboard of the .70 m dropping rear glass.
+    return [Math.max(0.722, Math.abs(x)), y, z]
+  }
+}
+
+/** Inset the diffuser face to expose the polished edge of the moulded guide. */
+function opticalGuide(p: StockParts, side: number, map: LensSurface, outline: LensPoint[], depth: number, bevel: number) {
+  const count = outline.length
+  const inset = outline.map(([u, z], i): LensPoint => {
+    const [up, zp] = outline[(i + count - 1) % count]
+    const [un, zn] = outline[(i + 1) % count]
+    const before = Math.hypot(u - up, z - zp), after = Math.hypot(un - u, zn - z)
+    const a = [(zp - z) / before, (u - up) / before]
+    const b = [(z - zn) / after, (un - u) / after]
+    const miter = bevel / (1 + a[0] * b[0] + a[1] * b[1])
+    return [u + (a[0] + b[0]) * miter, z + (a[1] + b[1]) * miter]
+  })
+  const points = [
+    ...outline.map(([u, z]) => map(u, z, -0.002)),
+    ...outline.map(([u, z]) => map(u, z, depth - 0.005)),
+    ...inset.map(([u, z]) => map(u, z, depth)),
+  ]
+  const faces: number[][] = [], roles: string[] = []
+  const face = (role: string, ids: number[]) => {
+    faces.push(side > 0 ? ids : ids.reverse())
+    roles.push(role)
+  }
+  for (let i = 0; i < count; i++) {
+    const j = (i + 1) % count
+    face('gloss', [i, j, j + count, i + count])
+    // End bevels catch daylight without putting a metal stripe down the lamp.
+    const edgeRole = Math.abs(outline[i][1] - outline[j][1]) < 0.014 ? 'silver' : 'tail'
+    face(edgeRole, [i + count, j + count, j + 2 * count, i + 2 * count])
+  }
+  // Triangulate the concave H in its flat moulding plane. Projecting the
+  // wrapped cap first can put a triangle across one of its dark pockets.
+  const contour = inset.map(([u, z]) => new Vector2(u, z))
+  for (const [i, j, k] of ShapeUtils.triangulateShape(contour, [])) {
+    const a = contour[i], b = contour[j], c = contour[k]
+    const winding = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    const triangle = winding > 0 ? [i, j, k] : [i, k, j]
+    face('tail', triangle.map(index => index + 2 * count))
+  }
+  p.surface(roles, points, faces, 40)
+}
+
+/** Centre tread seated between the existing corner steps. */
+function rearTread(p: StockParts, rear: number) {
+  const endRoll = (x: number) => Math.max(0, Math.abs(x) - 0.49) * 0.5
+  p.rings('matte', [-0.54, -0.49, 0, 0.49, 0.54].map(x => {
+    const trim = endRoll(x)
+    return [[0.014 + trim, -0.208], [0.011 + trim, -0.185], [0.035 + trim, -0.165],
+      [0.161 - trim, -0.166], [0.188 - trim, -0.190], [0.185 - trim, -0.208]]
+      .map(([y, z]): Point => [x, rear + y, z])
+  }), 35)
+  for (const side of sides) {
+    for (const x of [0.08, 0.15, 0.22, 0.29, 0.36, 0.43, 0.49]) {
+      // Follow the changing top face at each tip, including the outboard roll.
+      const rib = [[x - 0.017, 0.89], [x, 0.89], [x + 0.041, 0.15], [x + 0.030, 0.07]]
+        .map(([u, t]): Point => {
+          const trim = endRoll(u)
+          return [side * u, rear + mix(0.035 + trim, 0.161 - trim, t), mix(-0.165, -0.166, t) + 0.0015]
+        })
+      p.polygon('gloss', side < 0 ? rib : rib.reverse())
+    }
+  }
+}
+
+/** Hollow the receiver on its existing tow axis. Keep the cup ahead of the lip
+ * and entirely behind the central bumper face at `rear`. */
+function rearReceiver(p: StockParts, rear: number) {
+  const sections = [
+    [0.064, 0.058, 0.008, 0.026], [0.057, 0.054, 0.006, -0.032],
+    [0.051, 0.049, 0.005, -0.045], [0.034, 0.033, 0.003, -0.045],
+    [0.031, 0.030, 0.002, -0.037], [0.028, 0.027, 0.002, -0.008],
+  ] as const
+  const points = sections.flatMap(([w, h, cut, y]) => [
+    [-w + cut, -h], [w - cut, -h], [w, -h + cut], [w, h - cut],
+    [w - cut, h], [-w + cut, h], [-w, h - cut], [-w, -h + cut],
+  ].map(([x, z]): Point => [x, rear + y, -0.34 + z]))
+  const faces: number[][] = [], roles: string[] = []
+  for (const [row, role] of ['matte', 'gloss', 'gloss', 'silver', 'matte'].entries()) {
+    for (let i = 0; i < 8; i++) {
+      const a = row * 8 + i, b = row * 8 + (i + 1) % 8
+      faces.push([a, b, b + 8, a + 8])
+      roles.push(role)
+    }
+  }
+  faces.push([40, 41, 42, 43, 44, 45, 46, 47])
+  roles.push('matte')
+  p.surface(roles, points, faces, 30)
+}
+
 export function buildStockHardware() {
-  return [buildStockFront(), buildStockRear()]
+  return [...buildStockFront(), buildStockRear()]
 }

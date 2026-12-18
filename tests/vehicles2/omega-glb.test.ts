@@ -1,8 +1,10 @@
 /** Authored Omega configurations as the game mounts, articulates and releases them. */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { camMode, ChaseCamera } from '../../src/core/ChaseCamera'
 import { initPhysics } from '../../src/core/physics'
-import { RIDE_HULL_LAYER, RideVehicleLook, rideOverlayState } from '../../src/vehicles/effects/rideVisibility'
+import { RIDE_HULL_LAYER, RideVehicleLook, rideOverlayState, rideVehicleVisibility } from '../../src/vehicles/effects/rideVisibility'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
@@ -11,6 +13,7 @@ import {
 } from '../../src/vehicles/omega/omegaGlb'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { PALETTE_SLOTS } from '../../src/vehicles/skins/palette'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { harness } from './harness'
 
@@ -31,6 +34,13 @@ function triangles(root: THREE.Object3D): number {
   let n = 0
   root.traverse(o => { if (o instanceof THREE.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3 })
   return n
+}
+
+function shown(object: THREE.Object3D): boolean {
+  for (let part: THREE.Object3D | null = object; part; part = part.parent) {
+    if (!part.visible) return false
+  }
+  return true
 }
 /** The mean z, in the truck's frame, of every vertex drawn in source material `material`, wherever it was merged to. */
 function meanZ(root: THREE.Object3D, material: THREE.Material): number {
@@ -85,6 +95,85 @@ describe('Omega procedural base and configuration geometry', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
+  it.each(BUILDS)('%s: fades the dashboard and footwell with the hull while hiding cabin details', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
+    const ride = new RideVehicleLook()
+    try {
+      truck.mountSculpted(base, undefined, delta)
+      truck.craft.setRoofOpen(0)
+      const body = truck.craft.object.getObjectByName('omega-body')!
+      const draws = body.children.filter((o): o is THREE.Mesh =>
+        o instanceof THREE.Mesh && !Array.isArray(o.material) && mergedSurfaces.has(o.material))
+      expect(draws).toHaveLength(2)
+      const hull = draws.find(draw => !draw.userData.rideInterior)!
+      const cabin = draws.find(draw => draw.userData.rideInterior)!
+      const hullMaterials = mergedSurfaces.get(hull.material as THREE.Material)!
+      const cabinMaterials = mergedSurfaces.get(cabin.material as THREE.Material)!
+      expect(hullMaterials.length).toBeLessThanOrEqual(PALETTE_SLOTS)
+
+      const fascia = base.getObjectByName('omega-dashboard-fascia')!
+      const ids = hull.geometry.attributes.surfaceId
+      for (const role of ['screen', 'seat', 'bronze', 'trimlight']) {
+        const source = fascia.getObjectByName(role) as THREE.Mesh
+        const material = truck.craft.glbMaterial(role)!
+        const slot = hullMaterials.indexOf(material)
+        expect(slot, role).toBeGreaterThanOrEqual(0)
+        let vertices = 0
+        for (let i = 0; i < ids.count; i++) if (ids.getX(i) === slot) vertices++
+        expect(vertices, role).toBe(source.geometry.index!.count)
+        if (role !== 'screen') expect(cabinMaterials, role).toContain(material)
+      }
+      expect(cabinMaterials).not.toContain(truck.craft.glbMaterial('screen'))
+
+      // The hull retains the actual tub and inner shell faces in their original tint.
+      // The same tint on unrelated cabin fittings still belongs to the hidden draw.
+      const tub = base.getObjectByName('omega-cabin-tub')!
+      const shell = (delta ?? base).getObjectByName('omega-body')!
+      const cabinTint = truck.craft.glbMaterial('cabin')!
+      const floorSlot = hullMaterials.indexOf(cabinTint)
+      expect(floorSlot).toBeGreaterThanOrEqual(0)
+      let structuralVertices = 0
+      for (const root of [tub, shell]) {
+        root.traverse(o => {
+          if (o instanceof THREE.Mesh && !Array.isArray(o.material) && o.material.name === 'cabin') {
+            structuralVertices += o.geometry.index?.count ?? o.geometry.attributes.position.count
+          }
+        })
+      }
+      expect(structuralVertices).toBeGreaterThan(0)
+      let floorVertices = 0
+      for (let i = 0; i < ids.count; i++) if (ids.getX(i) === floorSlot) floorVertices++
+      expect(floorVertices).toBe(structuralVertices)
+      expect(cabinMaterials).toContain(cabinTint)
+
+      const closedGlass = truck.craft.sculptedParts!.closedGlass!
+      const driverMeshes: THREE.Mesh[] = []
+      truck.craft.driver.object.traverse(o => { if (o instanceof THREE.Mesh) driverMeshes.push(o) })
+      expect(driverMeshes.length).toBeGreaterThan(0)
+      const steeringMeshes: THREE.Mesh[] = []
+      truck.craft.sculptedParts!.steer.traverse(o => { if (o instanceof THREE.Mesh) steeringMeshes.push(o) })
+      expect(steeringMeshes.length).toBeGreaterThan(0)
+      const hidden = [cabin, closedGlass, ...driverMeshes, ...steeringMeshes]
+      const originalMasks = hidden.map(mesh => mesh.layers.mask)
+      ride.select(truck)
+      for (const percent of [99, 80]) {
+        ride.apply(percent)
+        expect(hull.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+        for (const mesh of hidden) expect(mesh.layers.mask).toBe(0)
+      }
+      ride.apply(0)
+      expect(hull.layers.mask).toBe(0)
+      ride.apply(100)
+      expect(hull.layers.mask).toBe(1)
+      expect(hidden.map(mesh => mesh.layers.mask)).toEqual(originalMasks)
+    } finally {
+      ride.dispose()
+      truck.dispose()
+    }
+  })
+
   it('keeps the Ride fade alive when the sculpted wheels arrive mid-drive', async () => {
     const [base] = await loadOmegaShape(0)
     const h = harness()
@@ -388,7 +477,7 @@ describe('Omega sculpted meshes mounted', () => {
         return { draws, casters }
       }
       truck.craft.setRoofOpen(0)
-      expect(parts.closedGlass!.visible).toBe(true)
+      expect(shown(parts.closedGlass!)).toBe(true)
       expect(parts.roof.visible).toBe(false)
       expect(parts.drop.visible).toBe(false)
       const closedCounts = countVisible()
@@ -398,22 +487,63 @@ describe('Omega sculpted meshes mounted', () => {
       expect(closedCounts.casters).toBeLessThanOrEqual(5)
 
       truck.craft.setRoofOpen(0.5)
-      expect(parts.closedGlass!.visible).toBe(false)
+      expect(shown(parts.closedGlass!)).toBe(false)
       expect(parts.roof.visible).toBe(true)
       expect(parts.drop.visible).toBe(true)
       const openCounts = countVisible()
       expect(openCounts.draws).toBeGreaterThan(closedCounts.draws)
 
       truck.craft.setRoofOpen(1)
-      expect(parts.closedGlass!.visible).toBe(false)
+      expect(shown(parts.closedGlass!)).toBe(false)
       expect(parts.roof.visible).toBe(true)
       expect(parts.drop.visible).toBe(true)
 
       truck.craft.setRoofOpen(0)
-      expect(parts.closedGlass!.visible).toBe(true)
+      expect(shown(parts.closedGlass!)).toBe(true)
       expect(parts.roof.visible).toBe(false)
       expect(parts.drop.visible).toBe(false)
     } finally {
+      truck.dispose()
+    }
+  })
+
+  it('restores only the current glass assembly when leaving Ride after moving the roof', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    const chase = new ChaseCamera(Object.assign(h.game, { camera: new THREE.PerspectiveCamera(60) }), h.terrain)
+    const savedMode = camMode.value, savedVisibility = rideVehicleVisibility.value
+    try {
+      truck.mountSculpted(base)
+      const parts = truck.craft.sculptedParts!
+      const closedGlass = parts.closedGlass!, openPanes: THREE.Mesh[] = []
+      expect(closedGlass).not.toBeNull()
+      for (const group of [parts.fixedGlass, parts.roof, parts.drop]) {
+        const panes: THREE.Mesh[] = []
+        group.traverse(o => { if (o instanceof THREE.Mesh) panes.push(o) })
+        expect(panes.length).toBeGreaterThan(0)
+        openPanes.push(...panes)
+      }
+      chase.setVehicle(truck)
+      params.set(rideVehicleVisibility.def.id, 100)
+      for (const [from, to] of [[0, 0.5], [0.5, 0], [0, 1], [1, 0]]) {
+        truck.craft.setRoofOpen(from)
+        params.set(camMode.def.id, 1)
+        chase.update(1 / 60)
+        truck.craft.setRoofOpen(to)
+        chase.update(1 / 60)
+        expect(shown(closedGlass)).toBe(false)
+        expect(openPanes.every(pane => !shown(pane))).toBe(true)
+
+        params.set(camMode.def.id, 0)
+        chase.update(1 / 60)
+        expect(shown(closedGlass)).toBe(to === 0)
+        expect(openPanes.every(pane => shown(pane) === (to !== 0))).toBe(true)
+      }
+    } finally {
+      chase.dispose()
+      params.set(camMode.def.id, savedMode)
+      params.set(rideVehicleVisibility.def.id, savedVisibility)
       truck.dispose()
     }
   })
