@@ -59,7 +59,7 @@ import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { prepareSierraRootContacts, shadeSierraContacts } from './sierraFootprints'
-import { makeSierraShoreField, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './sierraShore'
+import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './sierraShore'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
@@ -2972,7 +2972,7 @@ export class GroundCover implements System {
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const shoreField = glacial ? makeSierraShoreField(data.size, seed, this.heightAtBound) : null
-    const shore = { bank: 0, gravel: 0, turf: 0, open: false }
+    const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
     const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
@@ -3018,15 +3018,15 @@ export class GroundCover implements System {
               // This is the same roll as the cheap rejection at the head of planting.
               if (unit(hash, 22) >= sierraCover.scrub) return 0
               const scale = 0.78 + 0.61 * unit(hash, 2) + 0.15 * shore.turf
-              if (!sierraDryFootprint(this.heightAtBound, x, z, 0.60 * scale, sea + SIERRA_SHINGLE_DRY)) return 0
+              if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.scrub * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
-              setTint(plant, floor.dry > 0.42 ? 0xd1c39a : 0xc0d4a4, 0.16, hash)
+              setTint(plant, shore.shoulder > 0.24 ? 0xc5d7a6 : floor.dry > 0.42 ? 0xd1c39a : 0xc0d4a4, 0.16, hash)
               return 0
             }
             if (spec.forestFloor === 'sprig') {
               if (unit(hash, 22) >= sierraCover.sprigs) return 0
               const scale = 0.67 + 0.39 * unit(hash, 2)
-              if (!sierraDryFootprint(this.heightAtBound, x, z, 0.22 * scale, sea + SIERRA_SHINGLE_DRY)) return 0
+              if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.sprig * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
               setTint(plant, 0xe4d1a4, 0.18, hash)
               return 0
@@ -3036,7 +3036,7 @@ export class GroundCover implements System {
             const heightRand = unit(hash, 2)
             const scale = shore.open ? 0.24 + 0.12 * heightRand
               : 0.61 + 0.53 * heightRand + 0.35 * shore.turf + 0.18 * shore.bank
-            if (shore.bank > 0.02 && !sierraDryFootprint(this.heightAtBound, x, z, 0.50 * scale, sea + SIERRA_SHINGLE_DRY)) return shade
+            if (shore.bank > 0.02 && !sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.grass * scale, sea + SIERRA_SHINGLE_DRY)) return shade
             plant.scale = scale
             setTint(plant, shore.bank > 0.4 || floor.dry < 0.32 ? 0xd4e2b7 : 0xe5d0a2, 0.18, hash)
             return shade

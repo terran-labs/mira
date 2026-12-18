@@ -5,6 +5,7 @@ const LANDING_DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1],
   [Math.SQRT1_2, Math.SQRT1_2], [-Math.SQRT1_2, Math.SQRT1_2],
   [-Math.SQRT1_2, -Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2]] as const
 export const SIERRA_SHINGLE_DRY = 0.20
+export const SIERRA_FLOOR_SUPPORT = { grass: 0.50, scrub: 0.60, sprig: 0.22 } as const
 
 /** Leave a quiet path through the mouth and preserve wildlife footing. */
 export function sierraShoreOpen(x: number, z: number): boolean {
@@ -16,6 +17,7 @@ export interface ShoreCover {
   bank: number
   gravel: number
   turf: number
+  shoulder: number
   open: boolean
 }
 
@@ -50,11 +52,13 @@ export function sierraFloorCover(shore: ShoreCover, shelter: number, root: numbe
   const pocket = Math.max(shore.bank, canopy)
   const patch = turf * pocket
   const shingle = 1 - 0.78 * shore.gravel
-  out.grass = (0.028 + 0.14 * turf + 0.70 * patch) * shingle
+  const drift = shore.shoulder
+  out.grass = Math.max(0.028 + 0.14 * turf + 0.70 * patch, (0.43 + 0.16 * turf) * drift) * shingle
   // Put the heavier leaves outside the roots. A little sedge reaches past the turf's edge.
-  out.scrub = (0.01 + 0.89 * patch * (1 - 0.67 * root)) * shingle
+  out.scrub = (0.01 + Math.max(0.89 * patch, (0.40 + 0.15 * turf) * drift) * (1 - 0.67 * root)) * shingle
   const edge = 4 * turf * (1 - turf)
-  out.sprigs = (0.008 + shore.bank * (0.31 * edge + 0.12 * turf) + 0.035 * canopy * edge) * shingle
+  const sprigs = shore.bank * (0.31 * edge + 0.12 * turf) + 0.035 * canopy * edge
+  out.sprigs = (0.008 + Math.max(sprigs, 0.26 * drift * (1 - 0.34 * turf))) * shingle
 }
 
 const SHORE_CELL = 4
@@ -96,7 +100,7 @@ export function makeSierraShoreField(size: number, seed: number, heightAt: Heigh
     const region = pperlin(x * broad, z * broad, seed + 211, regionPeriod, regionPeriod)
     out.open = sierraShoreOpen(x, z)
     out.turf = smoothstep(-0.25, 0.25, region * 0.56 + patch * 0.75)
-    out.bank = out.gravel = 0
+    out.bank = out.gravel = out.shoulder = 0
     const height = y - sea
     if (out.open || !(height >= SIERRA_SHINGLE_DRY && height < 11) ||
         Math.abs(x) >= 169 || z <= -395 || z >= 13) return
@@ -115,5 +119,10 @@ export function makeSierraShoreField(size: number, seed: number, heightAt: Heigh
       smoothstep(-0.12, 0.24, region * 0.8 - patch * 0.53)
     out.bank = (1 - smoothstep(9, SHORE_REACH, distance)) * smoothstep(0.42, 1.25, height) *
       (1 - smoothstep(7, 11, height))
+    // On the dry shoulders, broader runs survive the fine turf variation.
+    // Leave the lower shingle lip and the dry openings between drifts exposed.
+    const dryCrest = smoothstep(0.68, 1.28, height) * (1 - smoothstep(2.9, 5.4, height))
+    const run = smoothstep(-0.20, 0.32, region * 0.90 + patch * 0.35)
+    out.shoulder = out.bank * dryCrest * (0.30 + 0.70 * run) * (1 - smoothstep(0.19, 0.66, out.gravel))
   }
 }
