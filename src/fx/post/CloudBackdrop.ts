@@ -127,13 +127,13 @@ export class CloudBackdrop extends Node {
     this.material.depthTest = this.material.depthWrite = false
     // Use a plain texture in the nested draw. Only the parent pipeline
     // schedules the march, filtering and history swap.
-    this.volume = texture(filtered.value)
+    this.volume = filtered ? texture(filtered.value) : null
   }
 
   setup(builder: N): N {
     const beauty = this.scenePass.getTextureNode('output')
     beauty.build(builder)
-    this.filtered.build(builder)
+    this.filtered?.build(builder)
     for (const layer of this.layerDependencies) layer.build(builder)
     return beauty
   }
@@ -148,7 +148,7 @@ export class CloudBackdrop extends Node {
     const pass = this.scenePass
     const { width, height, texture: color } = pass.renderTarget
     if (scratch === this.scratch) scratch.setSize(width, height)
-    this.volume.value = this.filtered.value
+    if (this.volume) this.volume.value = this.filtered.value
     this.viewport.copy(scratch.viewport)
     this.state = RendererUtils.resetRendererState(renderer, this.state as never)
     try {
