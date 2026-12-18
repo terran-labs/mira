@@ -8,21 +8,21 @@ import { liquidDaylightNode } from './daylight'
 type N = any // TSL nodes
 
 /** Weight and tone of one stone, with compact support so both go to zero at its edge. */
-const glacialStone = Fn(([cell, point, patch]: [Node<'vec2'>, Node<'vec2'>, Node<'float'>]) => {
+const glacialStone = Fn(([cell, point, stoneScale]: [Node<'vec2'>, Node<'vec2'>, Node<'float'>]) => {
   const hash = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar()
   hash.addAssign(dot(hash, hash.yxz.add(33.33)))
   const random = fract(hash.xxy.add(hash.yzz).mul(hash.zyx)).toVar()
   const offset = random.xy.sub(0.5).mul(0.8)
   const delta = point.sub(cell.add(0.5).add(offset)).toVar()
   const longAxis = dot(delta, offset.yx.mul(vec2(-1, 1)).mul(2.4)).toVar()
-  const size = mix(float(0.20), float(0.56), random.z.mul(random.z).mul(patch).add(random.z.mul(0.34))).toVar()
+  const size = mix(float(0.20), float(0.56), random.z.mul(random.z).mul(stoneScale).add(random.z.mul(0.34))).toVar()
   const radius2 = dot(delta, delta).add(longAxis.mul(longAxis)).div(size.mul(size)).toVar()
   const weight = float(1).sub(smoothstep(0.65, 1, radius2)).toVar()
   // The dark seat and gently rounded crown keep the scatter in the bed's palette.
   const crown = float(1).sub(smoothstep(0.06, 0.85, radius2))
   const tone = random.z.mul(0.34).add(crown.mul(0.42)).add(0.12)
   return vec2(weight, tone.mul(weight))
-}, { cell: 'vec2', point: 'vec2', patch: 'float', return: 'vec2' })
+}, { cell: 'vec2', point: 'vec2', stoneScale: 'float', return: 'vec2' })
 
 function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: Node<'float'>): Node<'vec3'> {
   // Shift and bend the lattice in world space. Its finer grit fades before it can shimmer.
