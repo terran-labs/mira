@@ -1,21 +1,33 @@
 import { expect, it } from 'vitest'
 import { cushion, sierraBankScrub, sierraShingle, sierraTurf, stone, tuft } from '../../src/world/terrain/flora'
-import { makeSierraShoreField, sierraFloorCover, sierraShoreOpen } from '../../src/world/terrain/sierraShore'
+import { makeSierraShoreField, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover, sierraShoreOpen } from '../../src/world/terrain/sierraShore'
 
-it('keeps shoreline gravel out of liquid and the inlet wildlife clearings', () => {
-  const field = makeSierraShoreField(2048, 373048)
+it.each([1, 373048])('finds the real dry bank and clears stale waterline samples on seed %s', seed => {
+  const heightAt = (x: number) => (x - 48) * 0.12
+  const field = makeSierraShoreField(2048, seed, heightAt)
   const cover = { bank: 0, gravel: 0, turf: 0, open: false }
-  field(55, -60, 0.2, cover)
+  field(44, -60, heightAt(44), 0, cover)
   expect(cover.gravel).toBe(0)
   expect(cover.bank).toBe(0)
+  field(55, -60, heightAt(55), 0, cover)
+  expect(cover.bank).toBeGreaterThan(0)
+  field(100, -60, heightAt(100), 0, cover)
+  expect(cover.bank).toBe(0)
+  field(100, -60, heightAt(100), 5, cover)
+  expect(cover.bank).toBeGreaterThan(0)
+})
+
+it('keeps the existing wildlife clearings and rejects footprints with a wet edge', () => {
+  const uphill = (x: number) => x - 48
+  expect(sierraDryFootprint(uphill, 49, -60, 0.5, SIERRA_SHINGLE_DRY)).toBe(true)
+  expect(sierraDryFootprint(uphill, 48.5, -60, 0.5, SIERRA_SHINGLE_DRY)).toBe(false)
+  const dry = () => 1.2
   for (const [x, z] of [[9, 3], [-3, 6], [5, -8], [-13, 0], [0, -22]]) {
     expect(sierraShoreOpen(x, z)).toBe(true)
-    field(x, z, 1.2, cover)
-    expect(cover.gravel).toBe(0)
+    expect(sierraDryFootprint(dry, x, z, 0.5, SIERRA_SHINGLE_DRY)).toBe(false)
   }
-  expect(sierraShoreOpen(55, -60)).toBe(false)
-  field(55, -60, 1.2, cover)
-  expect(cover.bank).toBeGreaterThan(0)
+  expect(sierraShoreOpen(4.6, -22)).toBe(false)
+  expect(sierraDryFootprint(dry, 4.6, -22, 0.5, SIERRA_SHINGLE_DRY)).toBe(false)
 })
 
 it('keeps tall cover out of the wildlife paths and breaks scrub around roots and shingle', () => {
@@ -58,15 +70,19 @@ it('keeps the replacement slots within their near mesh budgets and buries both L
   }
 })
 
-it('reuses one stone slot with smaller distant geometry and buried roots', () => {
+it('keeps the same shingle triangle ceilings and carries the visible crown into the far mesh', () => {
   const full = sierraShingle(), far = sierraShingle(true), original = stone()
   try {
     const fullPositions = full.getAttribute('position')
     expect(fullPositions.count).toBeLessThanOrEqual(original.getAttribute('position').count)
-    expect(far.getAttribute('position').count).toBeLessThan(fullPositions.count)
+    expect(fullPositions.count / 3).toBeLessThanOrEqual(70)
+    expect(far.getAttribute('position').count / 3).toBeLessThanOrEqual(24)
     full.computeBoundingBox()
+    far.computeBoundingBox()
     expect(full.boundingBox!.min.y).toBeLessThan(0)
-    expect(full.boundingBox!.max.y).toBeLessThan(0.20)
+    expect(far.boundingBox!.min.y).toBeLessThan(0)
+    expect(full.boundingBox!.max.y).toBeGreaterThan(0.02)
+    expect(far.boundingBox!.max.y).toBeCloseTo(full.boundingBox!.max.y)
   } finally {
     full.dispose()
     far.dispose()

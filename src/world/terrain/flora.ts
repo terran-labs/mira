@@ -848,10 +848,10 @@ export function stone(): THREE.BufferGeometry {
   return b.build()
 }
 
-/** A weathered cobble with two smaller chips, drawn in the existing stone slot. */
+/** A weathered cobble and washed chips, drawn in the existing stone slot. */
 export function sierraShingle(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.11)
-  const base = C(0x353731), side = C(0x66685f), top = C(0xa8a498)
+  const b = new Builder(0.09)
+  const base = C(0x37382d), side = C(0x746d5c), top = C(0xb7af9b), chip = C(0xaebaad)
   const still = [0, 0, 0]
   const add = (n: number, ox: number, oz: number, rx: number, rz: number, height: number, phase: number, full: boolean) => {
     const ring = (scale: number, y: number, shift: number) => Array.from({ length: n }, (_, i) => {
@@ -862,26 +862,28 @@ export function sierraShingle(far = false): THREE.BufferGeometry {
     })
     const rings = [ring(1, -.16, 0), ring(.97, height * .28, 0)]
     if (full) rings.push(ring(.65, height * .83, rx * .12))
-    const shades = [base, side, top]
+    const crownCol = full || height > 0.2 ? top : chip
+    const shades = [base, side, crownCol]
     for (let i = 0; i < rings.length - 1; i++) {
       for (let k = 0; k < n; k++) {
         const j = (k + 1) % n
         const [p, q, upper, next] = [rings[i][k], rings[i][j], rings[i + 1][k], rings[i + 1][j]]
-        b.tri(p, q, next, [shades[i], shades[i], shades[i + 1]], still, STONE_TINT)
-        b.tri(p, next, upper, [shades[i], shades[i + 1], shades[i + 1]], still, STONE_TINT)
+        b.tri(p, next, q, [shades[i], shades[i + 1], shades[i]], still, STONE_TINT)
+        b.tri(p, upper, next, [shades[i], shades[i + 1], shades[i + 1]], still, STONE_TINT)
       }
     }
     const last = rings[rings.length - 1]
     const crown = [ox + rx * .19, height, oz - rz * .13]
     for (let k = 0; k < n; k++) {
-      const shoulder = full ? top : side
-      b.tri(crown, last[k], last[(k + 1) % n], [top, shoulder, shoulder], still, STONE_TINT)
+      const shoulder = full ? crownCol : side
+      b.tri(crown, last[(k + 1) % n], last[k], [crownCol, shoulder, shoulder], still, STONE_TINT)
     }
   }
-  add(8, -.04, .02, .24, .19, .16, .8, !far)
+  add(far ? 8 : 7, -.08, .02, .29, .21, .26, .8, !far)
   if (!far) {
-    add(5, .23, -.13, .105, .08, .071, 1.9, false)
-    add(5, .10, .25, .096, .063, .057, 3, false)
+    add(4, .28, -.19, .137, .094, .125, 1.9, false)
+    add(4, .17, .28, .11, .081, .102, 3, false)
+    add(3, -.29, -.25, .098, .069, .079, 4.4, false)
   }
   return b.build()
 }
@@ -1278,7 +1280,7 @@ const CYAN = 0x26e8ff
 export function sierraTurf(far = false): THREE.BufferGeometry {
   const b = new Builder(0.13)
   const root = C(0x293e20), blade = C(0x677c41), straw = C(0xb3a567)
-  const fans = [[-0.14, 0.03, -0.8], [0.13, -0.045, 1.2]]
+  const fans = [[-0.16, 0.03, -0.8], [0.17, -0.072, 1.2]]
   for (let fan = 0; fan < fans.length; fan++) {
     const [cx, cz, heading] = fans[fan]
     for (let k = 0; k < (far ? 2 : 5); k++) {
@@ -1286,7 +1288,7 @@ export function sierraTurf(far = false): THREE.BufferGeometry {
       const a = heading + (far ? k * 2 - 0.2 : (k - 2) * 0.55)
       const x = Math.cos(a), z = Math.sin(a)
       const h = k < 3 ? 0.33 + 0.15 * r01(i + 7, 37) : 0.12 + 0.1 * r01(i, 29)
-      const lean = 0.13 + 0.11 * r01(i + 1, 43)
+      const lean = 0.14 + 0.13 * r01(i + 1, 43)
       const w = (far ? 0.059 : 0.031) + 0.015 * r01(i, 67)
       const point = (d: number, y: number, side: number) => [cx + x * d - z * side, y, cz + z * d + x * side]
       const left = point(0.01, -0.04, -w), right = point(0.01, -0.04, w)
@@ -1307,22 +1309,23 @@ export function sierraTurf(far = false): THREE.BufferGeometry {
 
 /** Layered folded leaves on a few low shoots, with a dry fringe at the soil. */
 export function sierraBankScrub(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.11)
-  const base = C(0x314829), leaf = C(0x657d49), sun = C(0x87935e), litter = C(0x82704a)
+  const b = new Builder(0.09)
+  const base = C(0x314829), leaf = C(0x657d49), sun = C(0x87935e)
+  const litter = C(0x7e6545), dryTips = C(0xa98c61)
   for (let shoot = 0; shoot < 3; shoot++) {
     const heading = 0.4 + shoot * 2.24
-    const cx = Math.cos(heading) * 0.15, cz = Math.sin(heading) * 0.15
-    const h = 0.21 + 0.19 * r01(shoot + 1, 29)
+    const cx = Math.cos(heading) * 0.18, cz = Math.sin(heading) * 0.18
+    const h = 0.23 + 0.20 * r01(shoot + 1, 29)
     const ox = Math.cos(heading), oz = Math.sin(heading)
     b.tri([cx * 0.48 - oz * 0.015, -0.05, cz * 0.48 + ox * 0.015],
       [cx * 0.48 + oz * 0.015, -0.05, cz * 0.48 - ox * 0.015],
       [cx, h, cz], [litter, litter, base], [0, 0, 0.2])
-    for (let leafIndex = far ? 1 : 0; leafIndex < 4; leafIndex += far ? 2 : 1) {
-      const a = heading + 1.95 * leafIndex
+    for (let leafIndex = 0; leafIndex < 3; leafIndex += far ? 2 : 1) {
+      const a = heading + 2.17 * leafIndex
       const x = Math.cos(a), z = Math.sin(a)
-      const y = h * (0.39 + 0.18 * leafIndex)
-      const length = 0.16 + 0.11 * r01(shoot * 4 + leafIndex + 1, 31)
-      const width = (far ? 0.092 : 0.064) + 0.025 * r01(leafIndex + shoot, 47)
+      const y = h * (0.42 + 0.25 * leafIndex)
+      const length = 0.19 + 0.14 * r01(shoot * 3 + leafIndex + 1, 31)
+      const width = (far ? 0.105 : 0.082) + 0.025 * r01(leafIndex + shoot, 47)
       const p = (d: number, up: number, side: number) => [cx + x * d - z * side, y + up, cz + z * d + x * side]
       const tip = p(length, 0.02 + 0.022 * leafIndex, 0)
       const left = p(length * 0.56, 0.015, -width), right = p(length * 0.63, 0.018, width)
@@ -1334,8 +1337,17 @@ export function sierraBankScrub(far = false): THREE.BufferGeometry {
         b.tri(ridge, tip, right, [leaf, tint, base], [0.1, 0.3, 0.2], 1)
       }
     }
-    b.tri([cx, -0.03, cz], [cx + ox * 0.25 - oz * 0.045, 0.045, cz + oz * 0.25 + ox * 0.045],
-      [cx + ox * 0.18 + oz * 0.065, 0.065, cz + oz * 0.18 - ox * 0.065], [base, litter, sun], [0, 0, 0])
+    // A few broken leaf and bark edges in the gaps, anchored below the seat.
+    for (let i = 0; i < (far ? 1 : 3); i++) {
+      const a = heading + (i - 1) * 0.65
+      const x = Math.cos(a), z = Math.sin(a)
+      const length = 0.16 + 0.12 * r01(shoot * 3 + i + 1, 47)
+      const side = i === 1 ? -1 : 1
+      b.tri([cx + z * 0.035 * side, -0.02, cz - x * 0.035 * side],
+        [cx + x * length, 0.058 + 0.019 * i, cz + z * length],
+        [cx + x * length * 0.71 - z * 0.071 * side, 0.045, cz + z * length * 0.71 + x * 0.071 * side],
+        [litter, dryTips, litter], [0, 0, 0])
+    }
   }
   return b.build()
 }
