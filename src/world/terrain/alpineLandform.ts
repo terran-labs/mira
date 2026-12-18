@@ -1,5 +1,6 @@
 import { nearestImage } from '../../../shared/wrap'
 import { graniteBench } from './alpineGranite'
+import { limitAlpineCutDifferences } from './alpineErosion'
 import { alpineTurnout } from './alpineTurnout'
 import { alpineLandscapeEnabled, alpineValleyActive } from './alpineValley'
 import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS, type TerrainData, type TerrainPass } from './generate'
@@ -46,6 +47,20 @@ function launchRelief(station: number, across: number, rise: number, seed: numbe
   const delta = ribs - (23 * trunk + 11 * tributary) * innerSlope
     + talus * (5 + 5 * brokenStone) + moraine * (5 + soil * 3) + soil * (2 + 4 * innerSlope)
   return { delta, rock: Math.max(longRib, shortRib) * innerSlope, drift }
+}
+
+/** Broad glacial trough entering two offset breaks in the original arrival fan. */
+function basinCuts(station: number, across: number, rise: number, warp: number) {
+  const valley = across + 0.16 * station - 33 * warp
+  const drainage = 13 * smoothstep(93, 25, Math.abs(valley))
+    * smoothstep(-205, -61, station) * smoothstep(358, 194, station)
+  // Break the long wall at an oblique notch and leave its other end high.
+  const highNotch = 21 * smoothstep(70, 18, Math.abs(valley - 33 - .51 * (station - 124)))
+    * smoothstep(46, 119, station) * smoothstep(375, 258, station)
+  // An offset lower cut leaves the opposite spur tapering into the outwash.
+  const lowNotch = 16 * smoothstep(65, 14, Math.abs(valley + 88 + .28 * (station - 69)))
+    * smoothstep(-112, 13, station) * smoothstep(232, 127, station)
+  return drainage + (highNotch + lowNotch) * smoothstep(5, 45, rise)
 }
 
 function segmentDistance(x: number, z: number, a: Point, b: Point): number {
@@ -163,7 +178,8 @@ function gradeErosion(data: Pick<TerrainData, 'cell' | 'resolution' | 'heights'>
 export const alpineLandformPass: TerrainPass = {
   name: 'alpineLandform',
   run(data) {
-    if (!alpineLandscapeEnabled(data) || data.settings.alpineRelief !== 1) return
+    const version = data.settings.alpineRelief
+    if (!alpineLandscapeEnabled(data) || (version !== 1 && version !== 2)) return
     const launch = data.alpineAscent?.route[0] ?? data.layout.spawns[0]
     if (!launch) return
     const { size, cell, resolution: n, heights, roadDist } = data
@@ -211,11 +227,13 @@ export const alpineLandformPass: TerrainPass = {
       const sheet = graniteBench(relief / 110, shape.drift, shape.rock * .68, x, relief, z, size) * 110
       // Expose the granite shoulders and talus by eroding around them. Raising
       // the old floor could bury a saved vehicle and make its pose unloadable.
-      const depth = Math.max(0, Math.min(28 * scale, y - sheet))
+      const basin = version === 2 ? basinCuts(station, across, y - floor, shape.drift) * scale : 0
+      const depth = Math.max(0, Math.min(28 * scale, y - sheet + basin))
       const weight = edge * protection * smoothstep(roadCore, roadFeather, roadDistance) * smoothstep(5, 17, y)
       cuts[i] = Math.min(y - 5, depth * weight)
     }
-    gradeErosion(data, cuts, bounds)
+    if (version === 1) gradeErosion(data, cuts, bounds)
+    else if (!limitAlpineCutDifferences(data, cuts, bounds)) return
     for (let row = firstZ; row <= lastZ; row++) for (let col = firstX; col <= lastX; col++) {
       const i = row * n + col
       heights[i] -= cuts[i]
