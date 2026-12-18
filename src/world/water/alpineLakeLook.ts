@@ -13,7 +13,7 @@ export const alpineLakeLook = {
   skyAccess(p: N, ray: N, bedAt: (xz: N) => N, mobile: boolean): N {
     const distances = mobile ? [110, 320, 540, 725] : [48, 125, 230, 345, 475, 590, 710, 850]
     const tilt = float(ray.y).max(0)
-    let horizon = float(0)
+    let horizon: import('three/webgpu').Node<'float'> = float(0)
     for (const d of distances) {
       const height = bedAt(p.xz.add(ray.xz.mul(d)))
       horizon = horizon.max(height.sub(p.y).div(d))
