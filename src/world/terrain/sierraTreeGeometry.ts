@@ -150,6 +150,23 @@ function feather(mesh: SierraMesh, from: Vector3, tip: Vector3, width: number, r
   mesh.triangle(ridge, right, end)
 }
 
+/** Two triangles for one narrow spray, leaving room for a second spray at a different angle. */
+function crownSpray(mesh: SierraMesh, root: Vector3, tip: Vector3, width: number, roll: number,
+  shade: Color, tint: Color, cap?: Vector3): void {
+  const axis = tip.clone().sub(root).normalize()
+  const across = vector(-axis.z, 0, axis.x).normalize().applyAxisAngle(axis, roll)
+  const normal = across.clone().cross(axis).normalize()
+  const middle = cap ?? root.clone().lerp(tip, 0.46).addScaledVector(normal, width * 0.20)
+  const u = sierraShootU(0.46)
+  const a = mesh.vertex(root, shade, sierraShootU(0), 0.5, normal)
+  // The midpoint of the shared edge is on the woody cap when supplied.
+  const b = mesh.vertex(middle.clone().addScaledVector(across, -width), tint, u, 0.04, normal)
+  const c = mesh.vertex(middle.clone().addScaledVector(across, width), shade, u, 0.96, normal)
+  const d = mesh.vertex(tip, tint, sierraShootU(1), 0.5, normal)
+  mesh.triangle(a, c, b)
+  mesh.triangle(b, c, d)
+}
+
 /** A short woody fork with a vertex exactly at its tip for overlapping foliage. */
 function branchlet(mesh: SierraMesh, from: Vector3, to: Vector3, width: number, bark: Color): Vector3[] {
   return wood(mesh, [
@@ -239,30 +256,42 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
     if (close) {
       const [, shoulder, outer] = anchors
       const hand = i % 2 ? 1 : -1
-      const span = Math.min(0.77, reach * lerp(0.22, 0.29, roll(i, 39)))
+      const span = Math.min(1.18, reach * lerp(0.30, 0.38, roll(i, 39)))
       const offset = (heading: number, length: number, rise: number) => vector(Math.cos(heading) * length, rise, Math.sin(heading) * length)
-      const innerTip = branchStart.clone().add(offset(angle + hand * 0.62, span, -span * 0.23))
-      feather(mesh, branchStart, innerTip, span * 0.40, hand * 0.50, span * 0.06, inner, tone, true)
+      const inward = lerp(0.34, 0.57, roll(i, 40))
+      const alongInner = shoulder.clone().add(offset(angle + hand * 0.45, span * 0.20, -span * 0.17))
+      const acrossInner = branchStart.clone().add(offset(angle - hand * inward, span * 0.87, span * 0.20))
+      crownSpray(mesh, branchStart, alongInner, span * 0.31, hand * 0.52, inner, tone)
+      crownSpray(mesh, branchStart, acrossInner, span * 0.29, -hand * 0.95, inner, foliage)
       if (!(windswept && secondary)) {
-        const shoulderTip = shoulder.clone().add(offset(angle - hand * 0.74, span, -span * 0.36))
-        feather(mesh, shoulder, shoulderTip, span * 0.40, -hand * 0.83, span * 0.05, inner, tone, true)
+        // Aim along the actual knot spacing so lower, longer limbs get the same overlap.
+        const alongShoulder = outer.clone().add(offset(curveAzimuth - hand * 0.65, span * 0.24, span * 0.15))
+        const drape = shoulder.clone().lerp(outer, 0.62).add(offset(angle + hand * 1.05, span * 0.46, -span * 0.35))
+        crownSpray(mesh, shoulder, alongShoulder, span * 0.33, -hand * 0.71, inner, tone)
+        crownSpray(mesh, shoulder, drape, span * 0.32, hand * 0.38, inner, foliage)
       }
       const outerTip = branchEnd.clone().addScaledVector(branchEnd.clone().sub(outer), 0.48)
         .add(offset(curveAzimuth + hand * 1.21, span * 0.34, span * 0.11))
-      feather(mesh, outer, outerTip, span * 0.35, hand * 0.74, 0, inner, tone, true, branchEnd)
+      const endFan = branchEnd.clone().add(offset(curveAzimuth - hand * 0.94, span * 0.57, -span * 0.24))
+      crownSpray(mesh, outer, outerTip, span * 0.36, hand * 0.74, inner, tone, branchEnd)
+      crownSpray(mesh, branchEnd, endFan, span * 0.26, -hand * 0.83, inner, foliage)
 
       for (const j of [0, 1, 2]) {
         if (j === 2 && (secondary || windswept)) continue
         const side = j === 1 ? -hand : hand
         const from = j === 0 ? shoulder : outer
         const heading = angle + side * lerp(j === 2 ? 0.28 : 0.78, j === 2 ? 0.55 : 1.24, roll(i, 52 + j))
-        const length = span * lerp(0.40, 0.65, roll(i, 56 + j))
+        const length = span * lerp(0.34, 0.54, roll(i, 56 + j))
         const to = from.clone().add(offset(heading, length, length * (j === 0 ? 0.17 : -0.27)))
         const [socket, twig] = branchlet(mesh, from, to, width * 0.28, twigBark)
         const lower = twig.clone().add(offset(heading + side * 0.62, length * 0.71, -length * 0.35))
-        feather(mesh, socket, lower, length * 0.58, side * 0.56, 0, inner, tone, true, twig)
-        const upper = twig.clone().add(offset(heading - side * 0.56, length * 0.92, length * 0.15))
-        feather(mesh, twig, upper, length * 0.40, -side * 0.91, length * 0.06, inner, foliage, true)
+        const back = socket.clone().add(offset(heading - side * 0.80, span * 0.59, -span * 0.16))
+        const upper = twig.clone().add(offset(heading - side * 0.56, span * 0.51, span * 0.15))
+        const tipFan = twig.clone().add(offset(heading + side * 1.02, span * 0.43, -span * 0.22))
+        crownSpray(mesh, socket, lower, span * 0.27, side * 0.56, inner, tone, twig)
+        crownSpray(mesh, socket, back, span * 0.25, -side * 0.55, inner, tone)
+        crownSpray(mesh, twig, upper, span * 0.23, -side * 0.91, inner, foliage)
+        crownSpray(mesh, twig, tipFan, span * 0.24, side * 0.36, inner, tone)
       }
       continue
     }
