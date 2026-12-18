@@ -10,6 +10,8 @@ const smooth = (x: number, a: number, b: number) => {
 }
 export const glassX = (z: number) => 0.895 - (0.1 * (z - 0.465)) / 0.41
 export const stockCrown = stockSpec.crown
+/** Front I-bar tips in the drawing frame, where the fixed roof sockets meet it. */
+export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
 type Section = readonly (readonly [number, number])[]
 function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
   const spoiler = spec.rear + 0.345,
@@ -49,18 +51,53 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
     ],
   )
 
+  // Each socket bridges from solid header/bow to just above the moving bar.
+  // Keep the mouth open below so the bar can drop before it slides.
+  const socket = (tip: number, direction: number, back: number, support: number) => {
+    const mouth = stockCrown(tip) + 0.006
+    const profile: Section = [
+      [back, support - 0.014],
+      [tip + direction * 0.006, mouth],
+      [tip - direction * 0.008, mouth],
+      [tip - direction * 0.008, mouth + 0.006],
+      [back, Math.max(support + 0.008, mouth + 0.009)],
+    ]
+    parts.rings('gloss', [-0.046, -0.037, 0.037, 0.046].map((x) => {
+      const edge = Math.abs(x) > 0.04
+      return profile.map(([y, z], i): Point => [x, y, z - (edge && i >= 3 ? 0.002 : 0)])
+    }), 38)
+  }
+  socket(FRONT_ROOF_BAR_TIPS[0], 1, 0.651, roofZ(0, 0.688))
+  socket(FRONT_ROOF_BAR_TIPS[1], -1, -0.245, roofZ(0, -0.267))
+
   const half = glassX(0.88) + 0.014
   for (const side of [-1, 1]) {
-    const rails = [0.71, 0.55, 0.2, -0.217, -0.317, -0.75, -1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
+    const postCap = (stations: readonly Point[]) => {
+      parts.rings('gloss', stations.map(([y, low, high]) => {
+        const post = glassX(low), cap = glassX(high)
+        return [
+          [post - 0.017, low], [post + 0.010, low], [cap + 0.016, high - 0.011],
+          [cap + 0.008, high], [cap - 0.015, high], [cap - 0.017, high - 0.009],
+        ].map(([x, z]): Point => [side * x, y, z])
+      }), 38)
+    }
+    // The common pillars end below the fixed roof. Join only their tops to
+    // the B-pillar bow and the cargo deck, outboard of the sliding panes.
+    const bowSeat = roofZ(0.77, -0.267) - 0.006
+    postCap([-0.220, -0.245, -0.273].map((y): Point => [y, stockCrown(y) - 0.099, bowSeat]))
+    postCap([-1.138, -1.161, -1.196].map((y): Point => {
+      const postTop = mix(stockCrown(-0.96), stockCrown(-1.335), (-0.96 - y) / 0.375) - 0.09
+      return [y, postTop - 0.010, roofZ(0.77, y) - 0.019]
+    }))
+    // The fixed side rail begins behind the rear doors, at the cargo deck.
+    const rails = [-1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
       const hw = mix(half, 0.74, smooth(quarter + 0.08 - y, 0, quarter + 0.08 - spoiler))
-      const width = y > -0.317 ? 0.048 : 0.062,
-        depth = y > -0.317 ? 0.042 : 0.052
       return [
-        [0, -depth],
+        [0, -0.052],
         [0.012, -0.006],
-        [width, 0.002],
-        [width, -0.03],
-        [0.018, -depth],
+        [0.062, 0.002],
+        [0.062, -0.03],
+        [0.018, -0.052],
       ].map(([u, v]): Point => [side * (hw - u), y, roofZ(hw * 0.94, y) + v])
     })
     parts.rings('gloss', rails, 38)
@@ -74,7 +111,7 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
     )
   }
 
-  const spine = [0.68, 0.4, 0.05, -0.217, -0.317, -0.68, -1.194].map((y) =>
+  const spine = [-0.267, -0.317, -0.68, -1.194].map((y) =>
     [
       [-0.04, -0.032],
       [0.04, -0.032],
@@ -212,6 +249,14 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
       35,
       side,
     )
+    // Sink the lower marker into a straight bumper facet. Its position follows
+    // the local rear station for every wheelbase, and only the lens face clears
+    // the cladding.
+    const [ax, ay] = corner[2], [bx, by] = corner[3]
+    const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy)
+    const nx = side * dy / length, ny = -Math.abs(dx) / length
+    parts.box('tail', [0.035, 0.009, 0.12], [(ax + bx) / 2 - 0.003 * nx, (ay + by) / 2 - 0.003 * ny, -0.1],
+      0.002, [0, 0, Math.atan2(dy, dx)])
 
     for (const [i, arch] of arches.entries()) {
       const curve = arch.filter(([y]) => y < 2.09)
