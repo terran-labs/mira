@@ -17,7 +17,7 @@ import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, joinRoom, publicRecipeOf } from './publicWorlds'
 import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
-import { roomFromQuery } from './roomAddress'
+import { canonicalRoom, roomFromQuery } from './roomAddress'
 
 export interface PublicWorldPreset {
   seed: number
@@ -26,11 +26,19 @@ export interface PublicWorldPreset {
 
 export type StartSource = 'link' | 'resume' | 'fresh'
 
+let legacyAlpineHost: { room: string; seed: number } | undefined
+
+/** Sparse hello normally omits zero. A same-world host resume must explicitly keep legacy Alpine. */
+export function resumesLegacyAlpineHost(room: string, seed: number): boolean {
+  return legacyAlpineHost?.room === (exactPublicRoom(room) ?? canonicalRoom(room)) && legacyAlpineHost.seed === seed
+}
+
 export function applyStartWorld(
   query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore(), random: () => number = randomSeed,
   publicWorld?: PublicWorldPreset,
   claimingPublicWorld = false,
 ): { saved: ResumeSnapshot | null; source: StartSource } {
+  legacyAlpineHost = undefined
   let source: StartSource = 'link'
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
   // fresh seed). Both go through the parameter registry, so the room shares them.
@@ -111,6 +119,11 @@ export function applyStartWorld(
     const sameRoom = saved?.room === joinRoom(roomFromQuery(query), planet.id).room
     const sameWorld = !linkedGravity && sameRoom && saved?.seed === worldSeed.value && (!created || publicWorld !== undefined)
     params.set(gravityId, sameWorld ? savedGravity : planet.values[gravityId] ?? worldGravity.def.default, 'preset')
+  }
+  if (saved?.wasHost && saved.seed === worldSeed.value && planet.id === 'alpine'
+      && (saved.world['terrain.alpineRelief'] ?? 0) === 0 && (linkedRelief ?? 0) === 0
+      && params.get('terrain.alpineRelief')?.value === 0) {
+    legacyAlpineHost = { room: exactPublicRoom(saved.room) ?? canonicalRoom(saved.room), seed: saved.seed }
   }
   return { saved, source }
 }
