@@ -57,38 +57,43 @@ const bodyRatesScratch: [number, number, number] = [1, 1, 1]
 const fallbackEnvCube = new THREE.CubeTexture()
 ;(fallbackEnvCube as unknown as { isRenderTargetTexture: boolean }).isRenderTargetTexture = true
 
-const mobileSeaSunF16 = wgslFn(`
-fn mobileSeaSunF16(
+function createMobileSeaSunF16(fineGlint: boolean) {
+  // Specialize only the Sierra graph so the shared ocean/river shader keeps its compact signature.
+  const specNormal = fineGlint ? 'G' : 'N'
+  const specDotV = fineGlint ? 'GdotV' : 'NdotV'
+  const specDotH = fineGlint ? 'GdotH' : 'NdotH'
+  return wgslFn(`
+fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(
   upNormal : vec3<f32>, viewDir : vec3<f32>, sunDir : vec3<f32>,
   sunLightCol : vec3<f32>, shallowCol : vec3<f32>,
   px : f32, pz : f32, tNow : f32,
   rough : f32, foam : f32, crestN : f32,
   sunPathStrength : f32, glitter : f32, sunPathParams : vec4<f32>,
-  sunLowShare : f32, opticalOn : f32, dayAt : f32
+  sunLowShare : f32, opticalOn : f32, dayAt : f32${fineGlint ? ', glintNormal : vec3<f32>' : ''}
 ) -> vec3<f32> {
   if (sunDir.y <= 0.001) { return vec3<f32>(0.0); }
   let N = vec3<f16>(upNormal);
   let V = vec3<f16>(viewDir);
   let L = vec3<f16>(sunDir);
   let sunCol = vec3<f16>(sunLightCol);
-  let NdotL = max(dot(N, L), 0.0h);
+${fineGlint ? '  let G = vec3<f16>(glintNormal);\n' : ''}  let NdotL = max(dot(${specNormal}, L), 0.0h);
   let NdotV = max(dot(N, V), 0.002h);
   let foamMask = max(1.0h - f16(foam) * 0.85h, 0.0h);
   let hRaw = sunDir + viewDir + vec3<f32>(0.0, 1e-4, 0.0);
   let invH = inverseSqrt(max(dot(hRaw, hRaw), 1e-12));
   let H = vec3<f16>(hRaw * invH);
   let NdotH = max(dot(N, H), 0.0h);
-  var spec = vec3<f16>(0.0h);
-  if (NdotL > 0.001h && NdotH > 0.001h) {
+${fineGlint ? '  let GdotV = max(dot(G, V), 0.002h);\n  let GdotH = max(dot(G, H), 0.0h);\n' : ''}  var spec = vec3<f16>(0.0h);
+  if (NdotL > 0.001h && ${specDotH} > 0.001h) {
     // Keep alpha^2 in f32 so glossy water (r = 0.05 -> a2 = 6.25e-6) never flushes to zero in f16 FTZ.
     let rF = clamp(rough, 0.05, 1.0);
     let aF = rF * rF;
     let a2 = aF * aF;
-    let nhF = f32(NdotH);
+    let nhF = f32(${specDotH});
     let dTerm = nhF * nhF * (a2 - 1.0) + 1.0;
     let D = a2 / max(3.14159265 * dTerm * dTerm, 1e-7);
     let nlF = f32(NdotL);
-    let nvF = f32(NdotV);
+    let nvF = f32(${specDotV});
     let v1 = nlF * sqrt(nvF * nvF * (1.0 - a2) + a2);
     let v2 = nvF * sqrt(nlF * nlF * (1.0 - a2) + a2);
     let Vis = 0.5 / max(v1 + v2, 1e-6);
@@ -133,6 +138,10 @@ fn mobileSeaSunF16(
   return vec3<f32>(spec);
 }
 `)
+}
+
+const mobileSeaSunF16 = createMobileSeaSunF16(false)
+const mobileSierraSunF16 = createMobileSeaSunF16(true)
 
 export interface MobileSeaHelpers {
   hermite: (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>) => THREE.Node<'float'>
@@ -758,33 +767,44 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         : lakeLook ? lakeLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
+      // Add only resolved fine slopes to the existing swell normal. As with the cube
+      // reflection, that variance now lives in the normal instead of the GGX roughness.
+      const resolvedGlint = glacialGravel && lakeRipple
+        ? glacialGravel.greaterThan(0.5).and(lakeRipple.z.greaterThan(0)) : null
+      const glintNormal: THREE.Node<'vec3'> = resolvedGlint
+        ? select(resolvedGlint, upNormal.sub(vec3(lakeSlope.x, 0, lakeSlope.y).mul(upNormal.y)).normalize(), upNormal)
+        : upNormal
+      const glintRoughness: THREE.Node<'float'> = resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough
       let sunSpec: N
       if (f16) {
-        sunSpec = mobileSeaSunF16({
+        const sunInputs = {
           upNormal, viewDir, sunDir, sunLightCol, shallowCol: shallowColour,
           px: p.x, pz: p.z, tNow: time,
-          rough, foam, crestN,
+          rough: glintRoughness, foam, crestN,
           sunPathStrength, glitter, sunPathParams,
           sunLowShare, opticalOn, dayAt,
-        })
+        }
+        sunSpec = resolvedGlint ? mobileSierraSunF16({ ...sunInputs, glintNormal }) : mobileSeaSunF16(sunInputs)
       } else {
         const sp = vec3(0).toVar()
         If(sunDir.y.greaterThan(0.001), () => {
           const H = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).normalize().toConst()
-          const NdotH = max(upNormal.dot(H), float(0)).toConst()
+          const specDotL = resolvedGlint ? max(glintNormal.dot(sunDir), float(0)).toConst() : NdotL
+          const specDotV = resolvedGlint ? max(glintNormal.dot(viewDir), float(0.002)).toConst() : NdotV
+          const NdotH = max(glintNormal.dot(H), float(0)).toConst()
           const foamMask = float(1).sub(foam.mul(0.85)).max(0)
-          If(NdotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
-            const a = rough.clamp(0.05, 1).mul(rough.clamp(0.05, 1))
+          If(specDotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
+            const a = glintRoughness.clamp(0.05, 1).mul(glintRoughness.clamp(0.05, 1))
             const a2 = a.mul(a).toConst()
             const dTerm = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
             const D = a2.div(max(dTerm.mul(dTerm).mul(Math.PI), float(1e-7)))
-            const v1 = NdotL.mul(NdotV.mul(NdotV).mul(float(1).sub(a2)).add(a2).sqrt())
-            const v2 = NdotV.mul(NdotL.mul(NdotL).mul(float(1).sub(a2)).add(a2).sqrt())
+            const v1 = specDotL.mul(specDotV.mul(specDotV).mul(float(1).sub(a2)).add(a2).sqrt())
+            const v2 = specDotV.mul(specDotL.mul(specDotL).mul(float(1).sub(a2)).add(a2).sqrt())
             const Vis = float(0.5).div(max(v1.add(v2), float(1e-6)))
             const fv = float(1).sub(max(viewDir.dot(H), float(0))).toConst()
             const fv2 = fv.mul(fv).toConst()
             const F = float(0.04).add(fv2.mul(fv2).mul(fv).mul(0.96))
-            sp.addAssign(sunLightCol.mul(D.mul(Vis).mul(F).mul(NdotL).min(8).mul(foamMask)))
+            sp.addAssign(sunLightCol.mul(D.mul(Vis).mul(F).mul(specDotL).min(8).mul(foamMask)))
           })
         })
         sunSpec = sp
