@@ -1276,67 +1276,87 @@ const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
 const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
 const CYAN = 0x26e8ff
 
-/** Two offset fans with a low skirt. The far mesh keeps their lean and span. */
+/** Uneven arching blades emerge from the same bunch, with older blades in the skirt. */
 export function sierraTurf(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.13)
-  const root = C(0x30452a), blade = C(0x768951), straw = C(0xb2a369)
-  const fans = [[-0.13, 0.04, -1.2], [0.14, -0.07, 0.86]]
-  for (let fan = 0; fan < fans.length; fan++) {
-    const [cx, cz, heading] = fans[fan]
-    for (let k = 0; k < (far ? 2 : 5); k++) {
-      const i = fan * 5 + k
-      const a = heading + (far ? k * 1.9 - 0.30 : (k - 2) * 0.58) + (r01(i, 17) - 0.5) * 0.52
-      const x = Math.cos(a), z = Math.sin(a)
-      const broad = k < 2
-      const h = broad ? 0.22 + 0.13 * r01(i + 7, 37) : 0.085 + 0.14 * r01(i, 29)
-      const lean = 0.16 + 0.12 * r01(i + 1, 43)
-      const w = (far ? 0.070 : broad ? 0.046 : 0.020) + 0.016 * r01(i, 67)
-      const point = (d: number, y: number, side: number) => [cx + x * d - z * side, y, cz + z * d + x * side]
-      const left = point(0.01, -0.04, -w * 0.64), right = point(0.01, -0.04, w * 0.64)
-      const tip = point(lean, h * (0.64 + 0.27 * r01(i, 41)), 0.043 * (r01(i, 19) - 0.5))
-      const top = blade.clone().lerp(straw, 0.11 + 0.70 * r01(i + 1, 37))
-      if (far || !broad) b.tri(left, right, tip, [root, blade, top], [0, 0, 0.8], 1)
-      else {
-        const l = point(lean * 0.45, h * 0.96, -w)
-        const r = point(lean * 0.59, h * 0.84, w * 0.82)
-        b.tri(left, right, r, [root, root, blade], [0, 0, 0.42], 1)
-        b.tri(left, r, l, [root, blade, blade], [0, 0.42, 0.42], 1)
-        b.tri(l, r, tip, [blade, blade, top], [0.42, 0.42, 1], 1)
-      }
+  const b = new Builder(0.065)
+  const root = C(0x344330), blade = C(0x637655), tipGreen = C(0x86946c), straw = C(0xa69a73)
+  // Two dominant arches, their shorter offsets, and a pair of spent blades.
+  const blades = [
+    [-0.042, 0.014, -1.18, 0.31, 0.30, 0.039], [0.071, -0.026, 0.89, 0.27, 0.27, 0.043],
+    [-0.027, -0.008, -0.39, 0.24, 0.29, 0.034], [0.047, -0.051, 1.84, 0.19, 0.24, 0.028],
+    [-0.051, -0.015, 2.67, 0.15, 0.27, 0.023], [0.019, 0.047, -2.02, 0.11, 0.31, 0.021],
+  ] as const
+  for (let i = 0; i < (far ? 2 : blades.length); i++) {
+    const [cx, cz, angle, height, reach, width] = blades[i]
+    const x = Math.cos(angle), z = Math.sin(angle)
+    const point = (d: number, y: number, side: number) => [cx + x * d - z * side, y, cz + z * d + x * side]
+    const l0 = point(0, -0.043, -width * 0.37), r0 = point(0, -0.043, width * 0.43)
+    const curl = i % 2 ? -0.029 : 0.038
+    const tip = point(reach, height * (i < 2 ? 0.71 : 0.61), curl)
+    const fresh = blade.clone().lerp(tipGreen, 0.43 + 0.42 * r01(i + 1, 37))
+    const top = fresh.lerp(straw, i >= 4 ? 0.84 : i === 1 ? 0.39 : 0.10)
+    if (far) {
+      const shoulder = point(reach * 0.49, height, width * 1.15 + curl * 0.4)
+      b.tri(l0, r0, shoulder, [root, root, blade], [0, 0, 0.58], 1)
+      b.tri(l0, shoulder, tip, [root, blade, top], [0, 0.58, 1], 1)
+    } else if (i >= 4) {
+      b.tri(l0, r0, tip, [root, root, top], [0, 0, 0.74], 1)
+    } else {
+      const left = point(reach * 0.29, height * 0.79, -width)
+      const right = point(reach * 0.35, height * 0.81, width * 0.87)
+      b.tri(l0, r0, right, [root, root, blade], [0, 0, 0.39], 1)
+      b.tri(l0, right, left, [root, blade, blade], [0, 0.39, 0.39], 1)
+      if (i < 2) {
+        const shoulderL = point(reach * 0.64, height, curl * 0.53 - width * 0.52)
+        const shoulderR = point(reach * 0.68, height * 0.94, curl * 0.62 + width * 0.40)
+        b.tri(left, right, shoulderR, [blade, blade, top], [0.39, 0.39, 0.76], 1)
+        b.tri(left, shoulderR, shoulderL, [blade, top, blade], [0.39, 0.76, 0.76], 1)
+        b.tri(shoulderL, shoulderR, tip, [blade, top, top], [0.76, 0.76, 1], 1)
+      } else b.tri(left, right, tip, [blade, blade, top], [0.39, 0.39, 1], 1)
     }
   }
   return b.build()
 }
 
-/** Layered folded leaves on a few low shoots, with a dry fringe at the soil. */
+/** Rounded lower leaves and smaller rising shoots share a dark, woody seat. */
 export function sierraBankScrub(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.09)
-  const base = C(0x334c2d), leaf = C(0x6c874c), sun = C(0xa5af76)
-  const bark = C(0x756444)
+  const b = new Builder(0.065)
+  const base = C(0x374733), leaf = C(0x63775a), sun = C(0x8e9b75)
+  const bark = C(0x605642), litter = C(0x827356)
   for (let shoot = 0; shoot < 3; shoot++) {
-    const heading = 0.4 + shoot * 2.24
+    const heading = [0.26, 1.84, 4.24][shoot]
     const ox = Math.cos(heading), oz = Math.sin(heading)
-    const h = 0.27 + 0.17 * r01(shoot + 1, 29)
-    const baseAt = [ox * 0.07, -0.05, oz * 0.07], crown = [ox * 0.22, h, oz * 0.22]
-    b.tri([baseAt[0] - oz * 0.023, baseAt[1], baseAt[2] + ox * 0.023],
-      [baseAt[0] + oz * 0.023, baseAt[1], baseAt[2] - ox * 0.023], crown, [bark, bark, base], [0, 0, 0.32])
-    for (let i = 0; i < 3; i++) {
-      const a = heading + (i === 0 ? -1.14 : i === 1 ? 0.81 : 0.17) + (r01(shoot * 3 + i, 43) - 0.5) * 0.7
-      const x = Math.cos(a), z = Math.sin(a), station = 0.47 + 0.25 * i
-      const origin = [ox * (0.07 + 0.15 * station), -0.05 + (h + 0.05) * station, oz * (0.07 + 0.15 * station)]
-      const length = 0.24 + 0.12 * r01(shoot * 3 + i + 1, 31)
-      const span = 0.089 + 0.047 * r01(shoot * 3 + i, 47)
-      const p = (d: number, up: number, side: number) => [origin[0] + x * d - z * side, origin[1] + up, origin[2] + z * d + x * side]
-      const tip = p(length, i === 2 ? 0.012 : -0.04 + 0.018 * shoot, (i === 1 ? -1 : 1) * 0.034)
-      const left = p(length * 0.49, 0.02, -span), right = p(length * 0.67, 0.01, span * 0.84)
-      const tint = leaf.clone().lerp(sun, 0.22 * i + 0.32 * r01(shoot + i, 39))
-      if (far) b.tri(left, right, tip, [base, leaf, tint], [0.1, 0.2, 0.35], 1)
-      else {
-        const ridge = p(length * 0.33, 0.052, span * 0.68)
-        b.tri(origin, left, ridge, [base, leaf, tint], [0.1, 0.2, 0.25], 1)
-        b.tri(left, tip, ridge, [leaf, tint, tint], [0.2, 0.35, 0.25], 1)
-        b.tri(ridge, tip, right, [tint, tint, leaf], [0.25, 0.35, 0.2], 1)
+    const h = [0.37, 0.28, 0.32][shoot], spread = [0.16, 0.23, 0.20][shoot]
+    const onStem = (t: number) => [ox * (0.026 + spread * t), -0.052 + (h + 0.052) * t, oz * (0.026 + spread * t)]
+    const seat = onStem(0), crown = onStem(1)
+    if (far) {
+      b.tri([seat[0] - oz * 0.012, seat[1], seat[2] + ox * 0.012], [seat[0] + oz * 0.012, seat[1], seat[2] - ox * 0.012],
+        crown, [bark, bark, base], [0, 0, 0.34])
+    } else ribbon(b, seat, crown, 0.016, 0.004, bark, base, 0, 0.34)
+    for (let i = 0; i < 2; i++) {
+      const a = heading + (i === 0 ? -1.12 : 0.74) + (r01(shoot * 3 + i, 43) - 0.5) * 0.52
+      const x = Math.cos(a), z = Math.sin(a)
+      const from = onStem(i === 0 ? 0.45 + 0.07 * shoot : 0.80 - 0.04 * shoot)
+      const length = 0.23 + 0.10 * r01(shoot * 2 + i + 1, 31)
+      const span = (shoot === 0 ? 0.064 : 0.101) * (i === 0 ? 1 : 0.78)
+      const p = (d: number, up: number, side: number) => [from[0] + x * d - z * side, from[1] + up, from[2] + z * d + x * side]
+      const tip = p(length, i === 0 ? -0.038 : 0.051, 0.017 * (shoot - 1))
+      const left = p(length * 0.51, 0.026, -span), right = p(length * 0.67, 0.018, span * 0.90)
+      const tint = leaf.clone().lerp(sun, 0.16 + 0.25 * i + 0.31 * r01(shoot + 1, 39))
+      if (far) {
+        b.tri(from, i === 0 ? left : right, tip, [base, leaf, tint], [0.15, 0.26, 0.43], 1)
+      } else {
+        const fold = p(length * 0.30, 0.052, span * 0.59)
+        b.tri(from, left, fold, [base, leaf, tint], [0.15, 0.26, 0.22], 1)
+        b.tri(left, tip, fold, [leaf, tint, tint], [0.26, 0.43, 0.22], 1)
+        b.tri(fold, tip, right, [tint, tint, leaf], [0.22, 0.43, 0.33], 1)
       }
+    }
+    for (let i = 0; i < (far ? 1 : 2); i++) {
+      const a = heading + (i ? 0.99 : -0.42), x = Math.cos(a), z = Math.sin(a)
+      const from = onStem(0.19 + 0.10 * i), d = 0.20 + 0.037 * shoot
+      b.tri(from, [from[0] + x * d * 0.61 - z * 0.043, from[1] + 0.013, from[2] + z * d * 0.61 + x * 0.043],
+        [from[0] + x * d, from[1] + 0.038, from[2] + z * d], [bark, litter, i ? leaf : litter], [0, 0.10, 0.14], 1)
     }
   }
   return b.build()
@@ -1344,12 +1364,12 @@ export function sierraBankScrub(far = false): THREE.BufferGeometry {
 
 /** Low sedge seed heads with staggered spikelets and a few broad basal leaves. */
 export function sierraBankSeedHeads(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.12)
-  const root = C(0x4e5832), green = C(0x798753), seed = C(0xc2aa6a), pale = C(0xd5c78e)
+  const b = new Builder(0.065)
+  const root = C(0x444838), green = C(0x6f7c58), seed = C(0x9c875c), pale = C(0xb8ab7e)
   for (let i = 0; i < 3; i++) {
-    const a = 0.59 + 2.36 * i, x = Math.cos(a), z = Math.sin(a)
-    const h = 0.26 + 0.095 * i + 0.063 * r01(i, 29)
-    const seat = [x * 0.041, -0.04, z * 0.041], head = [x * (0.10 + 0.014 * i), h, z * (0.10 + 0.014 * i)]
+    const a = [0.41, 1.46, 4.15][i], x = Math.cos(a), z = Math.sin(a)
+    const h = [0.43, 0.31, 0.37][i]
+    const seat = [x * 0.021, -0.04, z * 0.021], head = [x * (0.091 + 0.018 * i), h, z * (0.091 + 0.018 * i)]
     const end = [head[0] + x * 0.043, h + 0.095, head[2] + z * 0.043]
     if (far) ribbon(b, seat, head, 0.013, 0.006, root, green, 0, 0.71)
     else {

@@ -3020,7 +3020,7 @@ export class GroundCover implements System {
               const scale = 0.78 + 0.61 * unit(hash, 2) + 0.15 * shore.turf
               if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.scrub * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
-              setTint(plant, shore.shoulder > 0.24 ? 0xc5d7a6 : floor.dry > 0.42 ? 0xd1c39a : 0xc0d4a4, 0.16, hash)
+              setTint(plant, shore.shoulder > 0.24 ? 0xc3cbb3 : floor.dry > 0.42 ? 0xcdbfaf : 0xbec9b1, 0.16, hash)
               return 0
             }
             if (spec.forestFloor === 'sprig') {
@@ -3028,7 +3028,7 @@ export class GroundCover implements System {
               const scale = 0.67 + 0.39 * unit(hash, 2)
               if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.sprig * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
-              setTint(plant, 0xe4d1a4, 0.18, hash)
+              setTint(plant, 0xd0c3ab, 0.18, hash)
               return 0
             }
             const shade = 90 * floor.root * floor.soil * (1 - ground.flow) + 23 * shore.gravel
@@ -3038,7 +3038,7 @@ export class GroundCover implements System {
               : 0.61 + 0.53 * heightRand + 0.35 * shore.turf + 0.18 * shore.bank
             if (shore.bank > 0.02 && !sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.grass * scale, sea + SIERRA_SHINGLE_DRY)) return shade
             plant.scale = scale
-            setTint(plant, shore.bank > 0.4 || floor.dry < 0.32 ? 0xd4e2b7 : 0xe5d0a2, 0.18, hash)
+            setTint(plant, shore.bank > 0.4 || floor.dry < 0.32 ? 0xc2c9b1 : 0xcfc2ac, 0.18, hash)
             return shade
           }
         : forestFloor && !spec.motes
