@@ -13,7 +13,7 @@ import {
   OPAL_FINISHES, OPAL_SHAPES, readUfoVisit, takeUfoVisit, ufoVisitValue,
 } from '../../src/world/ufo/motion/opalVisitSwitch'
 import {
-  VISIT_HOVER_DISTANCE, VISIT_PREPARE_S, VISIT_SETTLE_S, createOpalVisit, visitHover,
+  VISIT_APPROACH_S, VISIT_HOVER_DISTANCE, VISIT_PREPARE_S, VISIT_SETTLE_S, createOpalVisit, visitHover,
 } from '../../src/world/ufo/motion/opalVisit'
 import { planVisitFlight, sampleVisitFlight } from '../../src/world/ufo/motion/visitFlight'
 import { nearestImage, wrapCoord } from '../../shared/wrap'
@@ -30,6 +30,15 @@ function address(href: string) {
     hist: { state, replaceState: (s: unknown, _t: string, url?: string | URL | null) => { replaced.push({ state: s, url: String(url) }) } } as unknown as History,
     replaced, state,
   }
+}
+
+function replayValue(samples: number[][], age: number): number {
+  const next = samples.findIndex(([time]) => time > age)
+  if (next < 0) return samples[samples.length - 1][1]
+  if (next === 0) return samples[0][1]
+  const [from, start] = samples[next - 1]
+  const [at, end] = samples[next]
+  return THREE.MathUtils.lerp(start, end, (age - from) / (at - from))
 }
 
 describe('the one-shot ufo switch', () => {
@@ -236,36 +245,49 @@ describe('the flyby', () => {
       headings: [[0, 150], [8, 163], [10.9, 334.2], [13.14, 333.5], [13.9, 186.4], [14.78, 154.7], [16, 153]],
     },
     {
+      title: 'the prolonged desktop reverse coast',
+      headings: [[0, 150.3], [8.02, 161.4], [10.06, 346.6], [13, 344.3], [14.04, 345.1],
+        [14.58, 359.2], [15.06, 467.5], [15.6, 514.5], [16.58, 522.5], [19.74, 522.6]],
+      coast: [[0, 0], [8.02, 7.9], [10.06, 16.2], [12.02, 22], [14.04, 26.2],
+        [16.58, 29.3], [18.04, 29.9], [19.74, 29.7]],
+    },
+    {
       title: 'a late reversal after the craft has already committed to its approach',
       headings: [[0, 150], [14, 150], [14.6, 330]],
     },
-  ])('greets a coasting driver through $title', ({ headings }) => {
+  ])('greets a coasting driver through $title', ({ headings, coast }) => {
     const w = world(), fake = fakeCraft()
     const dt = 0.1
     const direction = new THREE.Vector3(), toCraft = new THREE.Vector3()
     let litInFront = false
+    let hiddenRelocations = 0
+    const previousCraft = new THREE.Vector3()
     const visit = createOpalVisit({
       game: w, terrain: { heightAt: () => 0 }, player: () => w.player, ready: () => true,
       choice, signal: new AbortController().signal, build: () => fake.craft,
     })
     for (let elapsed = dt; elapsed < 60 && !fake.disposed; elapsed += dt) {
       const age = Math.max(0, elapsed - VISIT_SETTLE_S)
-      const i = headings.findIndex(([time]) => time > age)
-      const [at, end] = i < 0 ? headings[headings.length - 1] : headings[i]
-      const [from, start] = i < 0 ? [at - 1, end] : headings[Math.max(0, i - 1)]
-      const bearing = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(start, end, (age - from) / (at - from)))
+      const bearing = THREE.MathUtils.degToRad(replayValue(headings, age))
       direction.set(Math.cos(bearing), 0, Math.sin(bearing))
-      const travel = 29 * (1 - Math.exp(-Math.max(0, age - 4) / 7))
+      const travel = coast ? replayValue(coast, age) : 29 * (1 - Math.exp(-Math.max(0, age - 4) / 7))
       w.player.position.set(travel, 0, -travel * 0.28)
       w.camera.position.copy(w.player.position).addScaledVector(direction, -8).setY(5)
       w.camera.lookAt(w.player.position.clone().addScaledVector(direction, 100).setY(5))
       visit.update!(dt, 0)
+      if (age > 4 && fake.object.position.distanceTo(previousCraft) > 100) {
+        hiddenRelocations++
+        expect(age).toBeGreaterThanOrEqual(VISIT_PREPARE_S + VISIT_APPROACH_S)
+        expect(fake.presence).toBe(0)
+      }
+      previousCraft.copy(fake.object.position)
       if (age > headings[headings.length - 1][0] && fake.glow > 0.05 && fake.presence > 0.8) {
         toCraft.copy(fake.object.position).sub(w.camera.position).setY(0).normalize()
         litInFront ||= direction.dot(toCraft) > 0.94
       }
     }
     expect(litInFront).toBe(true)
+    expect(hiddenRelocations).toBeLessThanOrEqual(1)
     expect(fake.disposed).toBe(true)
   })
 

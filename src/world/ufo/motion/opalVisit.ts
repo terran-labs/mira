@@ -28,7 +28,9 @@ const MAX_YAW_RATE = 1.55
 const COAST_SPEED = 8
 const REFRAME_WINDOW_S = 2.8
 const VIEW_SETTLE_S = 0.65
-const REVERSED_COAST_SETTLE_S = 4
+const CHASE_COAST_CUTOFF = 1
+const GREETING_SEEN_S = 0.3
+const MISSED_GREETING_S = 0.45
 const MAX_SETTLED_VIEW_RATE = 0.4
 const HIDDEN_APPROACH_S = 5
 const REFRAME_DISTANCES = [112, 144] as const
@@ -78,7 +80,8 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   let plan: OpalVisitPlan | null = null
   let held = false
   let reacquired = false, reframed = false, fadeRemaining = 0
-  let recovered = false, greetedInFront = false, settledViewFor = 0, behindFor = 0
+  let recovered = false, greetingSeen = false
+  let settledViewFor = 0, settledMotionFor = 0, greetingVisibleFor = 0, behindFor = 0
   let radius = o.choice.shape.visitScale / 2
   let yaw: number | undefined
   let yawDirection = 1
@@ -90,6 +93,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   const previousView = new THREE.Vector3()
   const plannedView = new THREE.Vector3()
   const bendOffset = new THREE.Vector3()
+  const projected = new THREE.Vector3()
   const playerImage = new THREE.Vector3()
   const velocity = new THREE.Vector2(), frameVelocity = new THREE.Vector2()
   const drift = new THREE.Vector2()
@@ -178,40 +182,60 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     view.copy(cameraForward).setY(0).normalize()
     const stable = Math.abs(cameraForward.y) < 0.35 && view.dot(previousView) >= Math.cos(MAX_SETTLED_VIEW_RATE * dt)
     settledViewFor = stable ? settledViewFor + dt : 0
+    settledMotionFor = velocity.length() <= CHASE_COAST_CUTOFF ? settledMotionFor + dt : 0
     previousView.copy(view)
   }
 
-  function entirelyBehind(point: { x: number; y: number; z: number }) {
+  function bentRelativeToEye(point: { x: number; y: number; z: number }) {
     o.game.camera.getWorldPosition(eye)
     const x = visitImage(point.x, eye.x, o.terrain.wrapSize)
     const z = visitImage(point.z, eye.z, o.terrain.wrapSize)
     const dx = x - eye.x, dz = z - eye.z
-    // Require a generous margin behind both the horizontal view and the actual
-    // curved eye plane before moving the unseen hull to a new approach.
-    const margin = 2.5 * radius
-    if (Math.abs(cameraForward.y) >= 0.35 || dx * view.x + dz * view.z >= -margin) return false
     curveOffset(x, point.y, z, bendOffset)
-    bendOffset.set(dx + bendOffset.x, point.y - eye.y + bendOffset.y, dz + bendOffset.z)
-    return bendOffset.dot(cameraForward) < -margin
+    return bendOffset.set(dx + bendOffset.x, point.y - eye.y + bendOffset.y, dz + bendOffset.z)
+  }
+
+  function updateGreetingView(current: ReturnType<typeof sampleVisitFlight>, dt: number) {
+    const relative = bentRelativeToEye(current)
+    const depth = relative.dot(cameraForward)
+    // Only relocate a hull with ample room behind the bent eye plane and a
+    // shallow chase angle. A cropped greeting or a viewer looking down stays put.
+    const margin = 2.5 * radius
+    const hidden = Math.abs(cameraForward.y) < 0.35 && depth < -margin
+      && relative.x * view.x + relative.z * view.z < -margin
+    behindFor = hidden ? behindFor + dt : 0
+    if (greetingSeen) return
+    const lit = current.glow > 0.05
+      && visitPresence(current.presence, Math.hypot(relative.x, relative.z), current.reach, o.terrain.wrapSize) > 0.6
+    if (lit && depth > radius) {
+      projected.copy(relative).add(eye).project(o.game.camera)
+      if (Math.abs(projected.x) < 0.7 && Math.abs(projected.y) < 0.7 && projected.z >= -1 && projected.z <= 1) {
+        greetingVisibleFor += dt
+        greetingSeen = greetingVisibleFor >= GREETING_SEEN_S
+        return
+      }
+    }
+    greetingVisibleFor = 0
   }
 
   function reframe(flight: OpalVisitPlan, dt: number) {
     const untilMeeting = flight.approach - t
     if (reacquired || recovered || fadeRemaining > 0 || untilMeeting > REFRAME_WINDOW_S
-      || untilMeeting < -2 || velocity.length() > COAST_SPEED || drift.length() > COAST_SPEED) {
+      || untilMeeting < -flight.pause / 2 || velocity.length() > COAST_SPEED || drift.length() > COAST_SPEED) {
       behindFor = 0
       return
     }
     const current = sampleVisitFlight(flight, t, NO_REACTION)
-    const hidden = entirelyBehind(current)
-    if (!hidden && current.glow > 0.05) greetedInFront = true
-    behindFor = hidden ? behindFor + dt : 0
-    const recover = !greetedInFront && behindFor >= 0.45
-    // A low-speed chase can briefly settle on the reverse velocity before it
-    // swings back to the nose. Wait longer on that heading while still coasting.
-    const reversedCoast = view.dot(plannedView) < -0.5 && velocity.length() > 1
-    const settleTime = reversedCoast ? REVERSED_COAST_SETTLE_S : VIEW_SETTLE_S
-    if (settledViewFor < settleTime || (!recover && (reframed || untilMeeting < 0.4))) return
+    if (untilMeeting <= 0) updateGreetingView(current, dt)
+    // Chase follows travel above 1 m/s and settles after the vehicle slows.
+    // Save the one hidden approach for a missed greeting in the settled view.
+    const recover = !greetingSeen && untilMeeting <= -MISSED_GREETING_S
+      && behindFor >= MISSED_GREETING_S && settledMotionFor >= VIEW_SETTLE_S
+    // Chase can hold the reverse velocity for several seconds before it returns
+    // to the nose. Keep the current approach during that part of the coast.
+    const reversedCoast = view.dot(plannedView) < -0.5 && velocity.length() > CHASE_COAST_CUTOFF
+    if (reversedCoast || settledViewFor < VIEW_SETTLE_S
+      || (!recover && (reframed || untilMeeting < 0.4))) return
 
     const nearby = o.terrain.wrapSize
     playerImage.set(visitImage(previousPlayer.x, current.x, nearby), previousPlayer.y,
