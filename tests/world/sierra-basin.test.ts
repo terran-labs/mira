@@ -60,10 +60,15 @@ it('can compile the Sierra terrain graph then return to legacy Alpine', () => {
   for (const name of ['volcanic','road','cavity']) geo.setAttribute(name,new THREE.BufferAttribute(new Float32Array(4),1))
   try {
     surface.setLook(2,false,false,230,false,true,3)
-    const key=surface.material.customProgramCacheKey()
-    expect(validateShaderMesh(new THREE.Mesh(geo,surface.material))).toEqual([])
+    // The lighting model can stay the same while the terrain colour graph changes.
+    const sierra=surface.material.colorNode
+    const mesh=new THREE.Mesh(geo,surface.material)
+    expect(validateShaderMesh(mesh)).toEqual([])
     surface.setLook(2,false,false,230,false,true,2)
-    expect(surface.material.customProgramCacheKey()).not.toBe(key)
+    expect(surface.material.colorNode).not.toBe(sierra)
+    expect(validateShaderMesh(mesh)).toEqual([])
+    surface.setLook(2,false,false,230,false,true,3)
+    expect(surface.material.colorNode).toBe(sierra)
   } finally {
     geo.dispose()
     surface.dispose()
