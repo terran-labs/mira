@@ -100,9 +100,11 @@ export function terrainCeiling(
     }
   } else {
     for (let iz = z0; iz <= z1; iz++) {
+      const worldZ = iz * cell - half
+      const z = terrain.wrapSize ? wrapCoord(worldZ, terrain.wrapSize) : worldZ
       for (let ix = x0; ix <= x1; ix++) {
-        const x = terrain.wrapSize ? wrapCoord(ix * cell, terrain.wrapSize) : ix * cell
-        const z = terrain.wrapSize ? wrapCoord(iz * cell, terrain.wrapSize) : iz * cell
+        const worldX = ix * cell - half
+        const x = terrain.wrapSize ? wrapCoord(worldX, terrain.wrapSize) : worldX
         const ground = terrain.heightAt(x, z)
         const rendered = terrain.renderHeightAt?.(x, z)
         if (Number.isFinite(ground)) top = Math.max(top, ground)
