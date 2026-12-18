@@ -291,6 +291,24 @@ describe('the flyby', () => {
     expect(fake.disposed).toBe(true)
   })
 
+  it('chooses a lower greeting pose when a ridge makes the centered standoff too high', () => {
+    const w = world(), fake = fakeCraft()
+    w.camera.aspect = 0.5
+    w.camera.updateProjectionMatrix()
+    const crest = 92
+    const visit = createOpalVisit({
+      game: w, terrain: { heightAt: (_x, z) => z >= -148 && z <= -142 ? crest : 0 },
+      player: () => w.player, ready: () => true, choice, signal: new AbortController().signal,
+      build: () => fake.craft,
+    })
+    let lowestLitPose = Infinity
+    for (let elapsed = 0; elapsed < 40; elapsed += 0.1) {
+      visit.update!(0.1, 0)
+      if (fake.presence > 0.8 && fake.glow > 0.08) lowestLitPose = Math.min(lowestLitPose, fake.object.position.y)
+    }
+    expect(lowestLitPose).toBeLessThan(crest)
+  })
+
   it('plans an approach, a pause and a departure, pausing in front of the player above the ground', () => {
     const hover = visitHover(new THREE.Vector3(10, 3, 20), new THREE.Vector3(0, 0, -1), () => 7, 21)
     expect(Math.hypot(hover.x - 10, hover.z - 20)).toBeCloseTo(VISIT_HOVER_DISTANCE, 5)
