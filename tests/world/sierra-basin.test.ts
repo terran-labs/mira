@@ -6,7 +6,7 @@ import { applyWorldLink } from '../../src/world/planets'
 import { isParallelRoom } from '../../src/net/parallel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../../src/world/terrain/sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraHeadlandWillowHeight, sierraIsletFootprint } from '../../src/world/terrain/sierraForest'
 import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
 import { buildBedTexture } from '../../src/world/water/bed'
 import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
@@ -150,6 +150,25 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   const {resolution:n,heights,layout} = data
   expect(heights.every(Number.isFinite)).toBe(true)
   expect(data.trees.length).toBeGreaterThan(0)
+  // Both krum slots still have dry, supported roots on the actual grid.
+  const plantedKrum = []
+  for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+    const [x, y, z, scale, species] = data.trees.subarray(i, i + TREE_STRIDE)
+    if (species === SPECIES.alpineKrum && sierraIsletFootprint(x, z)) plantedKrum.push({ x, y, z, scale })
+  }
+  expect(plantedKrum).toHaveLength(2)
+  const seatNormal = { x: 0, y: 1, z: 0 }
+  for (const { x, y, z, scale } of plantedKrum) {
+    expect(y).toBeCloseTo(sampler.heightAt(x, z), 3)
+    expect(y).toBeGreaterThan(SIERRA_PLANT_HEIGHT)
+    expect(sampler.normalAt(x, z, seatNormal).y).toBeGreaterThanOrEqual(0.80)
+    const radius = Math.max(1.2, scale * 1.1)
+    for (const [dx, dz] of [[radius, 0], [-radius, 0], [0, radius], [0, -radius]]) {
+      expect(sampler.heightAt(x + dx, z + dz)).toBeGreaterThan(SIERRA_ROOT_DRY_HEIGHT)
+    }
+  }
+  expect(sampler.heightAt(-12, -304)).toBeLessThan(0)
+  expect(sampler.heightAt(-43, -266)).toBeLessThan(0)
   // The fallback swim lanes and deer clearing must stay clear even when
   // the general forest, shore planting and boulder scatter run together.
   const intrudes = (x: number, z: number, radius: number) =>

@@ -96,7 +96,29 @@ function profilePower(x: number) {
   return square * fourth * Math.sqrt(Math.sqrt(fourth))
 }
 
-function makeShape(seed: number) {
+/** A tilted bedrock rib with a broad lee ramp and two broken waterline ledges. */
+function skerryHeight(x: number, z: number, seed: number, bed: number): number {
+  const dx = x + 43, dz = z + 304
+  if (Math.abs(dx) > 31 || Math.abs(dz) > 34) return bed
+  const along = 0.8 * dx - 0.6 * dz
+  const across = 0.6 * dx + 0.8 * dz
+  const reach = norm(along / 30, across / 24)
+  if (reach >= 1) return bed
+
+  // Break the edges at scales the native grid can sample. Leave the central
+  // rib smooth across both existing krum root footprints.
+  const broken = smooth(5, 12, Math.abs(across))
+  const edge = across + broken * (noise(along / 7, across / 9, seed + 211) - 0.5) * 4.4
+  const flank = smooth(7, 17, edge) + smooth(6, 13, -edge)
+  const ends = smooth(6, 23, along) + smooth(8, 20, -along)
+  const split = smooth(8, 12, -edge + along * 0.17) * (1 - smooth(2, 8, Math.abs(along + 6)))
+  const crown = 3.85 - 0.095 * along + 0.035 * across - 5.9 * flank - 5.15 * ends - 0.72 * split
+  // Taper the low submerged apron into the original lake bed before it
+  // reaches the outer lake. The water plane and its shoreline still use Y=0.
+  return lerp(Math.max(bed, crown), bed, smooth(0.73, 1, reach))
+}
+
+function makeShape(seed: number, glacial: boolean) {
   const alternate = seed === 1
   // These are separate glacial basins. The alternate bends the high dividing
   // range northwest and breaks up its right wall into staggered buttresses.
@@ -129,7 +151,7 @@ function makeShape(seed: number) {
       * (1 - smooth(12, 42, Math.abs(z + 248 - (x - 79) * 0.37)))
     const inlet = 18 * (1 - smooth(12, 48, Math.abs(z + 185 - x * 0.11)))
       * smooth(40, 110, Math.abs(x - center))
-    const island = 66 * (1 - smooth(0.24, 1, norm((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24)))
+    const island = glacial ? 0 : 66 * (1 - smooth(0.24, 1, norm((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24)))
     const inside = shore + (inlet - 95 * left - 97 * right - island) * smooth(21, 38, launchDistance)
     const floorNoise = noise(x * 0.013, z * 0.013, seed + 12)
     const valleyY = 1.8 + floorNoise * 3.1
@@ -149,8 +171,9 @@ function makeShape(seed: number) {
       }
     }
     if (inside > 0) {
-      return Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
+      const bed = Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
         - smooth(0, 8, inside) * noise(x * 0.12, z * 0.12, seed + 9) * 0.65)
+      return glacial ? skerryHeight(x, z, seed, bed) : bed
     }
     const shoreY = Math.max(moraine,lerp(-inside * 0.105, valleyY, smooth(1.2, 24, -inside)))
     if (launchDistance <= 120) return shoreY
@@ -190,7 +213,8 @@ export const sierraBasinPass: TerrainPass = {
   name: 'sierraBasin',
   run(data) {
     const { size, resolution: n, cell, layout, heights } = data
-    const shape = makeShape(data.seed)
+    const glacial = isGlacialBasin(data)
+    const shape = makeShape(data.seed, glacial)
     const half = size / 2
     const relief = data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
     const start = Math.min(346, half * 0.52)
