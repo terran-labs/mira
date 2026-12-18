@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { auditionPresetGrowth } from '../../src/dev/theLab/audioWorkbench'
 import {
   AUDIO_VARIATION_STORAGE_KEY,
   GAMEPLAY_STATES,
@@ -26,6 +27,16 @@ function stubStorage() {
 describe('Solar Audio Lab state presets & variation persistence', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('opens Parked and Underway at the start of their score and keeps the other preset arcs', () => {
+    for (const preset of GAMEPLAY_STATES) {
+      if (preset.id === 'calm' || preset.id === 'cruise') {
+        expect(auditionPresetGrowth(preset)).toBe(0)
+      } else {
+        expect(auditionPresetGrowth(preset)).toBe(preset.growth)
+      }
+    }
   })
 
   it('covers all gameplay state radio presets with valid physical inputs and clean copy', () => {
