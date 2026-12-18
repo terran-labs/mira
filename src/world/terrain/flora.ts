@@ -100,6 +100,8 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
+  /** Existing Alpine floor forms that can persist under a canopy or on scree. */
+  forestFloor?: 'low' | 'stone'
   /**
    * Several kinds of plant on one grid: `grow` picks one per cell by setting `Plant.shape`.
    * One pass over the ground plants them all, where a layer each would walk it once per kind.
@@ -1297,7 +1299,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
-      n: 56, spacing: 1.6, geometry: cushion(), pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
+      n: 56, spacing: 1.6, geometry: cushion(), forestFloor: 'low', pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)
@@ -1343,7 +1345,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Stones, scattered and in small fields, more of them toward the heights.
-      n: 48, spacing: 3.2, geometry: stone(), clumps: false, region: false, flow: false, maxRoll22: 0.64,
+      n: 48, spacing: 3.2, geometry: stone(), forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.64) return

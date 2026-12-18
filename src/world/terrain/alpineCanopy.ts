@@ -1,7 +1,7 @@
 import { ALPINE_VALLEY_START } from './alpineValley'
 import { alpineTurnout } from './alpineTurnout'
 import type { TerrainData } from './generate'
-import { fbm, smoothstep } from './noise'
+import { fbm, pperlin, smoothstep } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
@@ -74,4 +74,28 @@ export function alpineCanopyClear(data: TerrainData, x: number, z: number, radiu
     if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return false
   }
   return true
+}
+
+export interface AlpineForestFloor {
+  shelter: number
+  meadow: number
+  soil: number
+}
+
+/** Terrain context at a coarse cover sample. Seeded patches break up slope and elevation bands. */
+export function alpineFloorTerrain(
+  sampler: HeightSampler, x: number, z: number, bareRock: number, normalY: number, treeLine: number,
+  stand: number, out: AlpineForestFloor,
+): void {
+  const { seed, size } = sampler.data
+  const y = sampler.heightAt(x, z)
+  const periods = Math.max(1, Math.round(size / 48))
+  const px = x * periods / size, pz = z * periods / size
+  const patch = pperlin(px, pz, seed + 721, periods, periods)
+  const granite = smoothstep(0.48, 0.89, bareRock + patch * 0.16)
+  const scree = 1 - smoothstep(0.78, 0.96, normalY)
+  const high = smoothstep(treeLine * 0.64, treeLine * 1.12, y)
+  out.soil = (1 - granite) * (1 - 0.82 * scree) * (1 - 0.66 * high)
+  out.shelter = stand
+  out.meadow = (1 - stand) * smoothstep(-0.28, 0.22, patch)
 }

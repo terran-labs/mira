@@ -21,14 +21,15 @@
  * Every plant is on dry ground above the sea, on a slope gentle enough to hold it, and
  * clear of roads, spawn pads, rivers, pools and the lake. `treeCover` scales how much grows.
  */
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
-import { fbm, hash2, smoothstep, subSeed } from './noise'
+import { fbm, hash2, lerp, smoothstep, subSeed } from './noise'
 import { alpineAscentActive, alpineValleyActive } from './alpineValley'
-import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCanopyHabitat, alpineCanopyLine } from './alpineCanopy'
+import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCanopyEnabled, alpineCanopyHabitat, alpineCanopyLine, alpineFloorTerrain, type AlpineForestFloor } from './alpineCanopy'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
@@ -65,6 +66,61 @@ export function forestOccupancy(data: TerrainData): SceneryOccupancy {
   forestIndexes.set(data.trees, index)
   return index
 }
+/**
+ * A renderer-side view of existing stands. Influence discs live in a separate index
+ * from solid scenery occupancy. Lazy samples are shared by all cover layers.
+ */
+export function alpineForestFloorSampler(sampler: HeightSampler) {
+  const data = sampler.data
+  if (!alpineCanopyEnabled(data) || !data.trees.length) return undefined
+  const trees = new SceneryOccupancy(data.size)
+  for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+    const species = data.trees[i + 4]
+    if (species !== SPECIES.conifer && species !== SPECIES.broadleaf && species < SPECIES.alpineFir) continue
+    const radius = data.trees[i + 3] * (species >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
+    trees.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 10, category: 'crown' })
+  }
+  const cells = Math.max(1, Math.round(data.size / 8))
+  const spacing = data.size / cells
+  const half = data.size * 0.5
+  const line = alpineCanopyLine(data)
+  const normal = { x: 0, y: 0, z: 0 }
+  const cache = new Map<number, AlpineForestFloor>()
+
+  function at(ix: number, iz: number): AlpineForestFloor {
+    ix %= cells
+    iz %= cells
+    const key = iz * cells + ix
+    const cached = cache.get(key)
+    if (cached) return cached
+    const x = ix * spacing - half, z = iz * spacing - half
+    let open = 1
+    for (const crown of trees.candidates(x, z)) {
+      const dx = wrapDelta(x, crown.x, data.size), dz = wrapDelta(z, crown.z, data.size)
+      open *= 1 - 0.76 * smoothstep(crown.radius + crown.clearance, crown.radius * 0.6, Math.hypot(dx, dz))
+    }
+    const row = Math.round(iz * spacing / data.cell)
+    const col = Math.round(ix * spacing / data.cell)
+    const rock = data.volcanic[row * data.resolution + col]
+    const result = { shelter: 0, meadow: 0, soil: 0 }
+    alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, result)
+    if (cache.size >= 4096) cache.clear()
+    cache.set(key, result)
+    return result
+  }
+
+  return (x: number, z: number, out: AlpineForestFloor): void => {
+    const fx = (wrapCoord(x, data.size) + half) / spacing
+    const fz = (wrapCoord(z, data.size) + half) / spacing
+    const ix = Math.floor(fx), iz = Math.floor(fz)
+    const dx = fx - ix, dz = fz - iz
+    const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1)
+    out.shelter = lerp(lerp(a.shelter, b.shelter, dx), lerp(c.shelter, d.shelter, dx), dz)
+    out.meadow = lerp(lerp(a.meadow, b.meadow, dx), lerp(c.meadow, d.meadow, dx), dz)
+    out.soil = lerp(lerp(a.soil, b.soil, dx), lerp(c.soil, d.soil, dx), dz)
+  }
+}
+
 /** Lowest plants must stand at least this far above the sea surface. */
 export const MIN_PLANT_HEIGHT = 3.5
 /** Plants keep this far from a road centreline. */

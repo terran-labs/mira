@@ -32,7 +32,7 @@ import { longFrames } from '../../core/longFrames'
 import { resolvedQualityProfile } from '../../core/quality'
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
-import { forestOccupancy } from './forest'
+import { alpineForestFloorSampler, forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
@@ -2938,6 +2938,8 @@ export class GroundCover implements System {
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     const valley = ascent || alpineValleyActive(data)
+    const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
+    const floor = { shelter: 0, meadow: 0, soil: 0 }
     const canopy = ascent ? forestOccupancy(data) : null
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
@@ -2951,7 +2953,22 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n < SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const plantedSpec: LayerSpec = !valley || spec.motes ? spec : {
+      const plantedSpec: LayerSpec = forestFloor && !spec.motes && spec.forestFloor !== 'stone' ? {
+        ...spec,
+        grow(ground, hash, plant) {
+          forestFloor(ground.x, ground.z, floor)
+          const low = spec.forestFloor === 'low'
+          const cover = low ? floor.soil * (0.28 + 0.62 * floor.shelter)
+            : floor.soil * (0.28 + 0.72 * floor.meadow + (shading ? 0.16 : 0) * floor.shelter)
+          if (unit(hash, 11) > cover) return
+          spec.grow(ground, hash, plant)
+          if (shading) {
+            plant.scale *= 1 - 0.45 * floor.shelter
+            plant.r *= 1 - 0.20 * floor.shelter
+            plant.g *= 1 - 0.26 * floor.shelter
+          }
+        },
+      } : !valley || spec.motes ? spec : {
         ...spec,
         grow(ground, hash, plant) {
           const underTrees = canopy?.overlaps(ground.x, ground.z, 3)
