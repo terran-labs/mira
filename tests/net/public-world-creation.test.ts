@@ -203,10 +203,12 @@ describe('player-created public worlds', () => {
     expect(room.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
   })
 
-  it('keeps a previously established sparse Alpine room when a Sierra client arrives', () => {
+  it.each([undefined, 0, 1])('keeps a previously established Alpine room and its saved sky (%s) when a Sierra client arrives', visibility => {
     const address = 'public-alpine'
     const legacy = new Room(address), snapshot = legacy.snapshot()
     delete snapshot.params['terrain.alpineRelief']
+    if (visibility === undefined) delete snapshot.params['sky.neighbourWorlds']
+    else snapshot.params['sky.neighbourWorlds'] = visibility
     snapshot.params['sun.dayLength'] = 900
     legacy.restore(snapshot)
     const guest = peer()
@@ -215,6 +217,11 @@ describe('player-created public worlds', () => {
     expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
     expect(legacy.snapshot().params['terrain.treeCover']).toBe(0)
     expect(legacy.snapshot().params['sun.dayLength']).toBe(900)
+    expect(legacy.snapshot().params['sky.neighbourWorlds']).toBe(visibility ?? 1)
+    const welcome = guest.sent.find(message => message.type === 'welcome')
+    expect(welcome).toBeDefined()
+    if (visibility === 0) expect(welcome?.params).toMatchObject({ 'sky.neighbourWorlds': 0 })
+    else expect(welcome?.params).not.toHaveProperty(['sky.neighbourWorlds'])
   })
 
   it('adopts the Alpine proposal in a new named room', () => {
