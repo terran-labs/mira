@@ -491,6 +491,10 @@ export class OmegaBody {
         if (o instanceof T.Mesh && !Array.isArray(o.material) && cabinMaterials.has(o.material)) details.push(o)
       })
       for (const detail of details) cabin.add(detail)
+      // The dashboard fascia follows the hull fade. Its materials also occur
+      // on cabin details that Ride hides, so mount it after the material split.
+      const fascia = baseScene.getObjectByName('omega-dashboard-fascia')
+      if (fascia) parts.add(bakeGlbNode(fascia, bodyMap, fascia.name))
       shade(parts, true)
       shade(cabin, false)
       mergeStatic(parts, true)
