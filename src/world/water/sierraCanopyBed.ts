@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { isGlacialBasin } from '../terrain/sierraBasin'
-import { SIERRA_CROWN_HEIGHT } from '../terrain/sierraForest'
+import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../terrain/sierraForest'
 import type { TerrainData } from '../terrain/generate'
 import type { WaterBed } from './bed'
 
@@ -53,6 +53,10 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void
           : species === SPECIES.bush ? willowHeight : 0
         if (!height) continue
         const scale = data.trees[i + 3]
+        // Headland willows grow vertically without widening their footprint.
+        const crownHeight = height * (species === SPECIES.bush
+          ? sierraHeadlandWillowHeight(data.trees[i], data.trees[i + 2], scale)
+          : scale)
         const x = data.trees[i] * metre + width * 0.5
         const z = data.trees[i + 2] * metre + width * 0.5
         // The minimum support exceeds half a texel diagonal, so the peak
@@ -65,7 +69,7 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void
             const crown = crownAt(ix - x, iz - z, inverseRadius2)
             if (!crown) continue
             const index = 2 * (wrap(iz) * width + wrap(ix)) + 1
-            values[index] = Math.max(values[index], toHalf(scale * height * Math.min(1, crown / peak)))
+            values[index] = Math.max(values[index], toHalf(crownHeight * Math.min(1, crown / peak)))
           }
         }
       }
