@@ -32,14 +32,15 @@
  *  - submersion              is exposed as `depth` for the master lowpass
  *  - the match               holding the hill is triumph, a contested hill is tension
  */
-import { defineParam, params, type LobbySettingsGroup } from '../../../shared/params'
+import { defineParam, params, type LobbySettingsGroup, type Param, type ParamValue } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
 import { Composer, levels, seeded, unit, type Mood, type Role } from './Composer'
-import { ScoreSynth } from './ScoreSynth'
+import { ScoreSynth, type Arc, type LobbyMix } from './ScoreSynth'
 import { deviceClassSync } from '../../core/device'
-import { OPENS, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
-import { leadDaylight, leadLobby, leadVolume, scoreBuildTime } from '../params'
-import { getSoundscapeVariation, readSavedVariations, type SoundscapeProfile } from './soundscapes'
+import { OPENS, Travel, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
+import { leadDaylight, leadLobby, leadVolume, masterVolume, musicMuted, musicVolume, muted, scoreBuildTime } from '../params'
+import { AUDIO_VARIATION_STORAGE_KEY, getSoundscapeVariation, readSavedVariations, type SoundscapeProfile } from './soundscapes'
+import { worldThemeFor } from './WorldThemes'
 
 const tune = (id: string, label: string, value: number, min: number, max: number, step = 0.01, lobbyGroup?: LobbySettingsGroup) => defineParam({ id: `audio.score.${id}`, label, lobbyGroup, group: 'Adaptive score', scope: 'client', default: value, min, max, step })
 /** How strongly play drives the score. 0 keeps it ambient, 2 makes a slow roll feel like a chase. */
@@ -123,6 +124,8 @@ export interface ScoreInput {
   hourOverride?: number
   /** Optional build arc growth (0..1) override for lab auditioning. */
   growthOverride?: number
+  /** Optional sustained travel (0..1) override for world score auditioning. */
+  travelOverride?: number
   /** Optional filter warmth (0..1) override for lab auditioning. */
   warmthOverride?: number
   /** Optional shimmer level (0..1) override for lab auditioning. */
@@ -146,6 +149,8 @@ const LOBBY_INTENSITY = 0.06
 const PRESENCE_TAU = 8
 /** Seconds between surges the game may trigger. A release that comes too often stops meaning anything. */
 const SURGE_COOLDOWN = 40
+const WEATHER_FLIGHT_SECONDS = 3
+const WEATHER_FLIGHT_COOLDOWN = 60
 const DOPPLER_SCALE = 3 / 340
 /** Move `value` toward `target` with a time constant in seconds. */
 const follow = (value: number, target: number, tau: number, dt: number) => {
@@ -161,7 +166,7 @@ let steppedDown = false
 export function scoreReportLine(score: Score | undefined): string {
   if (!score) return 'Music: not started'
   const tier = score.synth.lite ? 'lighter' : 'full'
-  const why = steppedDown ? ', stepped down this session under audio strain' : scoreLite.value ? ', by setting' : ''
+  const why = score.liteReason
   const underruns = score.underruns === null ? 'underruns not reported' : `${score.underruns} underrun events`
   return `Music: ${tier} score${why}; ${underruns}`
 }
@@ -198,6 +203,10 @@ export class Score {
   private lastTag = -Infinity
   private nextWeather = 0
   private readonly chance = seeded(8675309)
+  private readonly flightWeatherChance = seeded(26413)
+  private nextFlightWeather = 0
+  // A fresh score may start mid-flight after the player turns music back on.
+  private flightWeatherSpent = true
   private lastCue = -Infinity
   /** 0..1, how far the piece has built since play began (arc.ts). 0 in the lobby. */
   growth = 0
@@ -205,18 +214,24 @@ export class Score {
   presence = 0
   private lobby = true
   private activeProfile: SoundscapeProfile | null = null
-  private arcScratch?: { tension: number; release: number; lead: number; lobby?: { glass: number; shimmer: number; hall: number; pad: number; pluck: number }; profile?: SoundscapeProfile | null; warmth?: number; shimmer?: number }
-  private lobbyScratch?: { glass: number; shimmer: number; hall: number; pad: number; pluck: number }
+  private readonly travel = new Travel()
+  private variationRecord: string | null = null
+  private savedVariations: ReturnType<typeof readSavedVariations> = {}
+  private readonly arcScratch: Arc = { tension: 0, release: 0 }
+  private lobbyScratch?: LobbyMix
   private readonly synthConvoy: { level: number; pan: number }[] = []
   private readonly reliefScratch: number[] = []
   private convoyDirty = true
   private reliefDirty = true
   private lastContourOn = false
 
-  constructor(private readonly context: BaseAudioContext, private readonly output: AudioNode, seed: number) {
+  constructor(private readonly context: BaseAudioContext, private readonly output: AudioNode, seed: number,
+    /** Live, per-instance registry values for Forge. Gameplay uses the shared settings. */
+    private readonly settings?: Partial<Record<string, ParamValue>>) {
     this.seed = seed
     this.composer = this.compose(seed)
-    this.synth = new ScoreSynth(context, output, scoreLite.value, scoreLite.value || scoreNetworkHall.value)
+    const lite = this.setting(scoreLite)
+    this.synth = new ScoreSynth(context, output, lite, lite || this.setting(scoreNetworkHall))
     // Where the browser can tell us how hard the audio thread is working, watch it. Two bad
     // readings in a row and the score steps down to its lighter instruments, for good.
     const capacity = (context as { renderCapacity?: { start(options: { updateInterval: number }): void; addEventListener(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void } }).renderCapacity
@@ -229,6 +244,13 @@ export class Score {
         capacity.start({ updateInterval: 2 })
       } catch { /* Not measurable here; the quality system can still set the tier. */ }
     }
+  }
+  private setting<T extends ParamValue>(param: Param<T>): T {
+    const value = this.settings?.[param.def.id]
+    return typeof value === typeof param.value && (typeof value !== 'number' || Number.isFinite(value)) ? value as T : param.value
+  }
+  get liteReason(): string {
+    return !this.settings && steppedDown ? ', stepped down this session under audio strain' : this.setting(scoreLite) ? ', by setting' : ''
   }
   private compose(seed: number): Composer {
     const composer = new Composer(seed)
@@ -252,16 +274,27 @@ export class Score {
   setActive(active: boolean, seconds = 2): void {
     if (active === this.active) return
     this.active = active
+    if (!active) this.resetTravel()
     this.synth.setLevel(active ? 1 : 0, seconds)
     // The piece opens bare: pads and drone, and the rest arrives over minutes (arc.ts).
     if (active && !this.opened) { this.opened = true; this.composer.cue('still') }
   }
   /** A new seed means new themes and usually a new key. Takes effect on the next sixteenth. */
-  setSeed(seed: number): void { if (seed !== this.seed) { this.seed = seed; this.composer = this.compose(seed); this.reliefDirty = true } }
+  setSeed(seed: number): void {
+    if (seed === this.seed) return
+    this.resetTravel()
+    this.seed = seed; this.composer = this.compose(seed); this.reliefDirty = true
+  }
+  /** A pause or world handoff must earn the beat again. */
+  resetTravel(): void {
+    this.travel.reset()
+    this.mood.travel = 0
+    this.flightWeatherSpent = true
+  }
   /** Report a shot or a hit. `amount` is roughly 0.1 for a distant shot and 0.5 for being hit. */
   combat(amount: number): void {
     this.mood.heat = unit(this.mood.heat + Math.max(0, amount))
-    if (scoreTagNotes.value && this.active && this.tags.length - this.tagHead < 8) this.tags.push(amount)
+    if (this.setting(scoreTagNotes) && this.active && this.tags.length - this.tagHead < 8) this.tags.push(amount)
     // Being tagged is answered at once, outside the bar grid.
     if (amount >= 0.45 && this.active) this.synth.braam()
   }
@@ -291,7 +324,7 @@ export class Score {
   /** Step down to the lighter instruments after two strained readings in a row. */
   private strained(bad: boolean): void {
     this.strain = this.active && bad ? this.strain + 1 : 0
-    if (this.strain >= 2 && !scoreLite.value) { params.set(scoreLite.def.id, true); steppedDown = true }
+    if (!this.settings && this.strain >= 2 && !this.setting(scoreLite)) { params.set(scoreLite.def.id, true); steppedDown = true }
   }
   /** Chrome's other counter: output frames the device was left without. Polled every two seconds. */
   private pollUnderruns(now: number): void {
@@ -304,12 +337,29 @@ export class Score {
     this.underruns = events
   }
 
-  /** Space weather: whistlers come more often the higher you fly; the chorus only in open air. */
-  private weather(input: ScoreInput, now: number): void {
-    const on = scoreWeather.value && this.active && input.playing
+  /** A single encounter in sustained themed flight; the legacy timer follows altitude and wind. */
+  private weather(input: ScoreInput, now: number, themed: boolean): void {
+    const on = this.setting(scoreWeather) && this.active && input.playing
     // Something closing at 30 m/s raises the telemetry beep about a semitone and a half: a real Doppler shift, exaggerated threefold.
     const closing = on ? this.convoy[0]?.closing ?? 0 : 0
     this.synth.doppler = 1 + Math.max(-0.3, Math.min(0.3, closing * DOPPLER_SCALE))
+    if (themed) {
+      if (!input.airborne) this.flightWeatherSpent = false
+      else if (!this.flightWeatherSpent) {
+        if (!on || input.submerged > 0 || (input.air ?? 1) <= 0 ||
+            this.setting(muted) || this.setting(musicMuted) || this.setting(masterVolume) <= 0 || this.setting(musicVolume) <= 0) {
+          this.flightWeatherSpent = true
+        } else if (this.airTime >= WEATHER_FLIGHT_SECONDS) {
+          // A flight that reaches the threshold during cooldown misses its encounter.
+          this.flightWeatherSpent = true
+          if (now >= this.nextFlightWeather) {
+            this.nextFlightWeather = now + WEATHER_FLIGHT_COOLDOWN
+            this.synth.whistler(now, 1650, 820, 1.45, this.flightWeatherChance() * 0.8 - 0.4, 0.28)
+          }
+        }
+      }
+      return
+    }
     if (!on || now < this.nextWeather) return
     const lift = this.mood.lift, place = this.chance() * 1.6 - 0.8
     if (lift > 0.45 && this.chance() < 0.4) this.synth.chorus(now + 0.05, 3 + Math.floor(this.chance() * 4), place)
@@ -320,10 +370,16 @@ export class Score {
 
   private resolveProfile(input: ScoreInput): SoundscapeProfile | null {
     if (input.profile !== undefined) return input.profile
-    if (!input.playing) return getSoundscapeVariation('lobby', lobbyStyle.value)
-    if (biomeSoundscapes.value && input.biome) {
-      const saved = readSavedVariations()[input.biome]
-      return getSoundscapeVariation(input.biome, saved ?? biomeVariation.value)
+    if (!input.playing) return getSoundscapeVariation('lobby', this.setting(lobbyStyle))
+    if (this.setting(biomeSoundscapes) && input.biome) {
+      try {
+        const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(AUDIO_VARIATION_STORAGE_KEY)
+        if (raw !== this.variationRecord) {
+          this.variationRecord = raw
+          this.savedVariations = raw ? readSavedVariations() : {}
+        }
+      } catch { /* Storage is optional. */ }
+      return getSoundscapeVariation(input.biome, this.savedVariations[input.biome] ?? this.setting(biomeVariation))
     }
     return null
   }
@@ -333,20 +389,27 @@ export class Score {
   update(input: ScoreInput, knownNow?: number): void {
     const now = knownNow ?? this.context.currentTime
     this.pollUnderruns(now)
-    const lite = scoreLite.value
-    const network = lite || scoreNetworkHall.value
+    const lite = this.setting(scoreLite)
+    const network = lite || this.setting(scoreNetworkHall)
     if (lite !== this.synth.lite || network !== this.synth.network) {
       // Swap the instruments: fade the old set out and let the new one take the next sixteenth.
       const old = this.synth
       old.setLevel(0, 0.4); setTimeout(() => old.dispose(), 1500)
       this.synth = new ScoreSynth(this.context, this.output, lite, network)
+      // Carry the audition mix across the swap before scheduling the first notes.
+      if (this.settings) Object.assign(this.synth.trim, old.trim)
       this.synth.setLevel(this.active ? 1 : 0, 0.6)
     }
-    const dt = Math.min(0.25, Math.max(0, now - this.last))
+    const elapsed = Math.max(0, now - this.last)
+    const dt = Math.min(0.25, elapsed)
     this.last = now
-    const activeProfile = this.activeProfile = this.resolveProfile(input)
+    const activeProfile = this.resolveProfile(input)
+    const theme = input.playing ? worldThemeFor(activeProfile) : null
+    if (!theme || !this.active || activeProfile?.id !== this.activeProfile?.id || elapsed > LOOKAHEAD * 3) this.resetTravel()
+    this.activeProfile = activeProfile
     this.composer.setProfile(activeProfile)
-    const m = this.mood, scale = scoreEnergy.value
+    const m = this.mood, scale = this.setting(scoreEnergy)
+    if (theme && this.active) m.travel = this.travel.update(dt, input.speed, input.throttle, input.travelOverride)
     const speed = unit(input.speed * (1 / 60))
     m.energy = follow(m.energy, unit(speed * 0.85 + unit(Math.abs(input.throttle)) * 0.15), speed > m.energy ? 1.2 : 5, dt)
     if (m.heat > 0) {
@@ -362,10 +425,10 @@ export class Score {
     // The build: growth rises over the build time in play and is 0 in the lobby, or follows lab scrub override.
     this.growth = input.growthOverride !== undefined && Number.isFinite(input.growthOverride)
       ? unit(input.growthOverride)
-      : (input.playing && this.active ? Math.min(1, this.growth + dt / Math.max(1, scoreBuildTime.value)) : 0)
+      : (input.playing && this.active ? Math.min(1, this.growth + dt / Math.max(1, this.setting(scoreBuildTime))) : 0)
     this.lobby = !input.playing
     const hour = input.hourOverride !== undefined && Number.isFinite(input.hourOverride) ? input.hourOverride : worldHour()
-    this.presence = follow(this.presence, leadPresence(input.playing, hour, leadVolume.value, leadDaylight.value, leadLobby.value), PRESENCE_TAU, dt)
+    this.presence = follow(this.presence, leadPresence(input.playing, hour, this.setting(leadVolume), this.setting(leadDaylight), this.setting(leadLobby)), PRESENCE_TAU, dt)
     m.intensity = follow(m.intensity, input.playing ? Math.min(intensityCeiling(this.growth), unit((0.12 + 0.5 * m.energy + 0.8 * m.heat + 0.25 * this.tension) * scale)) : LOBBY_INTENSITY, 1, dt)
     m.darkness = follow(m.darkness, input.playing ? unit(0.34 + 0.6 * m.heat + 0.55 * unit(input.lava) + 0.2 * depth - 0.3 * m.lift - 0.25 * m.triumph) : 0.1, 2, dt)
 
@@ -417,7 +480,7 @@ export class Score {
       this.relief = null
       this.reliefDirty = true
     }
-    if (scoreConvoy.value && input.playing) {
+    if (this.setting(scoreConvoy) && input.playing) {
       if (this.convoyDirty || this.synth.convoy !== this.synthConvoy) {
         this.convoyDirty = false
         const n = this.convoy.length
@@ -433,7 +496,7 @@ export class Score {
         this.synth.convoy = this.synthConvoy
       }
     } else if (this.synth.convoy !== null) this.synth.convoy = null
-    const contourOn = scoreTerrain.value && input.playing
+    const contourOn = this.setting(scoreTerrain) && input.playing
     if (this.reliefDirty || contourOn !== this.lastContourOn) {
       this.reliefDirty = false
       this.lastContourOn = contourOn
@@ -441,32 +504,34 @@ export class Score {
     }
     this.synth.air = input.playing ? unit(input.air ?? 1) : 1
     this.synth.wind = follow(this.synth.wind, input.playing ? unit(input.wind ?? 0) : 0, 1, dt)
-    this.weather(input, now)
+    this.weather(input, now, theme !== null)
 
     const level = levels(m, this.levelScratch, this.activeProfile?.tempoRange)
-    this.bpm = follow(this.bpm, level.bpm * scoreTempo.value, 4, dt)
+    const targetBpm = theme ? theme.restBpm + (theme.cruiseBpm - theme.restBpm) * (m.travel ?? 0) : level.bpm
+    this.bpm = follow(this.bpm, targetBpm * this.setting(scoreTempo), 4, dt)
     // The release arrives at once and fades over the section that follows it.
     this.release = follow(this.release, this.composer.role === 'release' && this.active ? 1 : 0, this.composer.role === 'release' ? 0.4 : 5, dt)
-    const arc = this.arcScratch ??= { tension: 0, release: 0, lead: 0, lobby: undefined, profile: null, warmth: undefined, shimmer: undefined }
+    const arc = this.arcScratch
     arc.tension = this.composer.tension; arc.release = this.release; arc.lead = this.presence
     arc.profile = activeProfile
+    arc.travel = theme ? m.travel : undefined
     arc.warmth = input.warmthOverride
     arc.shimmer = input.shimmerOverride
     if (this.lobby) {
       const ls = this.lobbyScratch ??= { glass: 0, shimmer: 0, hall: 0, pad: 0, pluck: 0 }
       const p = activeProfile
-      const glassScale = lobbyGlass.value / LOBBY_GLASS_DEFAULT
-      const shimmerScale = lobbyShimmer.value / LOBBY_SHIMMER_DEFAULT
-      const hallScale = lobbyHall.value / LOBBY_HALL_DEFAULT
-      const padScale = lobbyPad.value / LOBBY_PAD_DEFAULT
+      const glassScale = this.setting(lobbyGlass) / LOBBY_GLASS_DEFAULT
+      const shimmerScale = this.setting(lobbyShimmer) / LOBBY_SHIMMER_DEFAULT
+      const hallScale = this.setting(lobbyHall) / LOBBY_HALL_DEFAULT
+      const padScale = this.setting(lobbyPad) / LOBBY_PAD_DEFAULT
       ls.glass = (p ? p.glassGain : LOBBY_GLASS_DEFAULT) * glassScale
       ls.shimmer = (input.shimmerOverride !== undefined ? unit(input.shimmerOverride) : (p ? p.shimmerGain : LOBBY_SHIMMER_DEFAULT)) * shimmerScale
       ls.hall = (p ? p.hallSend : LOBBY_HALL_DEFAULT) * hallScale
       ls.pad = padScale
-      ls.pluck = Math.max(lobbyPluck.value, p?.lobbyPulse ? p.pluckGain : 0)
+      ls.pluck = Math.max(this.setting(lobbyPluck), p?.lobbyPulse ? p.pluckGain : 0)
       arc.lobby = ls
     } else arc.lobby = undefined
-    this.synth.setLevels(level, m.depth, scoreReverb.value, arc, now)
+    this.synth.setLevels(level, m.depth, this.setting(scoreReverb), arc, now)
     if (!this.active) return
     // After a stall (a hidden tab, a long frame) start again from now; never play catch-up.
     if (this.nextTime < now - 0.05) { this.nextTime = now + 0.06; this.stalls++ }
@@ -490,7 +555,7 @@ export class Score {
   }
 
 /** The dive into a world: see ScoreSynth.beginDescent. */
-  beginDescent(seconds: number): void { this.synth.beginDescent(seconds) }
+  beginDescent(seconds: number): void { this.resetTravel(); this.synth.beginDescent(seconds) }
   resetDescent(): void { this.synth.resetDescent() }
   get descending(): boolean { return this.synth.descending }
   dispose(): void { this.active = false; this.synth.dispose() }

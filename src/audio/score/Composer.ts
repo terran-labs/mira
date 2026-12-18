@@ -17,6 +17,7 @@
  */
 
 import type { SoundscapeProfile } from './soundscapes'
+import { worldThemeFor, type WorldTheme } from './WorldThemes'
 
 export interface Mood {
   /** 0 is ambient drift, 1 is full drive. Fed by speed and combat. */
@@ -27,6 +28,8 @@ export interface Mood {
   darkness: number
   /** 0..1, winning or holding the hill. Brings the lead and choir forward. */
   triumph: number
+  /** 0..1, sustained travel. World scores use it to bring in their rhythm. */
+  travel?: number
 }
 
 export const MODE_NAMES = ['dorian', 'aeolian', 'harmonic', 'phrygian'] as const
@@ -209,6 +212,8 @@ export class Composer {
   private key: number
   private readonly baseKey: number
   private profile: SoundscapeProfile | null = null
+  private worldTheme: WorldTheme | null = null
+  private worldSection = 0
   private activeMode: ModeName | null = null
   private profileDirty = false
   private index = 0
@@ -240,6 +245,8 @@ export class Composer {
   setProfile(profile: SoundscapeProfile | null): void {
     if ((profile?.id ?? null) === (this.profile?.id ?? null)) return
     this.profile = profile
+    this.worldTheme = worldThemeFor(profile)
+    this.worldSection = 0
     this.profileDirty = true
     if (!profile) {
       this.activeMode = null
@@ -337,10 +344,17 @@ export class Composer {
     return p.calmMode
   }
 
+  private chooseProgression(): readonly number[] {
+    if (!this.worldTheme) return this.pick(PROGRESSIONS[this.mode])
+    const variation = this.profile?.index ?? 0
+    return this.worldTheme.harmony[(this.worldSection + variation) & 1]
+  }
+
   private newSection(modeIndex: number, role?: Role, arriving = true, mood?: Mood): void {
     this.modeIndex = modeIndex
     this.position = 0
     this.cycle = role === undefined ? this.cycle + 1 : this.cycle + 1 + ((ROLES.indexOf(role) - this.cycle - 1) % ROLES.length + ROLES.length) % ROLES.length
+    if (this.worldTheme) this.worldSection++
     // The lift: a release arrives a minor third above the build, and in the major when the mood
     // is not dark. From a natural minor key that is its relative major: the same notes, lit
     // from the other side. The next theme falls back into the minor of that new home.
@@ -351,7 +365,7 @@ export class Composer {
     } else {
       this.activeMode = null
     }
-    this.progression = this.pick(PROGRESSIONS[this.mode])
+    this.progression = this.chooseProgression()
     // One arpeggio in four is a fresh random walk; the rest are shapes that are known to work.
     if (this.random() < 0.25) {
       const walk = [0]
@@ -365,6 +379,97 @@ export class Composer {
   private nextOpen(): Role {
     for (let k = 1; k <= ROLES.length; k++) { const role = ROLES[(((this.cycle + k) % ROLES.length) + ROLES.length) % ROLES.length]; if (this.allow(role)) return role }
     return 'still'
+  }
+
+  private arrangeWorld(out: Step, theme: WorldTheme, mood: Mood, pos: number, role: Role, degree: number): void {
+    const bar = pos >> 4, s = pos & 15, inChord = pos & 31, chord = pos >> 5
+    const travel = unit(mood.travel ?? 0)
+    const variation = this.profile?.index ?? 0
+    const section = this.worldSection
+    const rising = role === 'build' || role === 'climb'
+    const afterglow = role === 'afterglow'
+    const release = role === 'release'
+    const road = theme.pulse === 'road'
+    const orbit = theme.pulse === 'orbit'
+    // One unadorned call opens each section, then an answer and a cadence. The third
+    // chord can leave the melody out entirely so a long, still session can breathe.
+    const repeat = (section + variation) % 3
+    const phrase = chord === 0 ? theme.phrases[0]
+      : chord === 3 || afterglow ? theme.phrases[2]
+      : chord === 1 ? theme.phrases[1]
+      : release || repeat === 1 ? theme.phrases[0]
+      : repeat === 2 ? theme.phrases[1] : null
+    const hook = phrase?.find(([at]) => at === inChord)
+    if (hook) {
+      const [, offset, gate] = hook
+      const base = fold(this.key, theme.register) - this.key
+      // The tonic and grid stay fixed for recognition. Answers and repeats trade registers
+      // as the arc progresses; the profile's mood continues to supply the mode.
+      const octave = chord === 2 && release ? 12 : 0
+      const midi = this.pitch(offset) + base + octave
+      const velocity = (inChord === 0 ? .73 : .56) * (afterglow ? .72 : 1)
+      out.pluck = { midi, velocity, steps: gate }
+      // A quiet octave shadow leaves the tine itself carrying the hook.
+      if (!orbit || inChord === 0) {
+        out.arp = { midi: midi - (theme.register >= 64 ? 12 : 0), velocity: velocity * .35, steps: gate }
+      }
+      if (release || (role === 'theme' && this.allow('theme') && (chord & 1) === 0) || (role === 'climb' && chord === 2)) {
+        out.lead = { midi: midi + (release && octave === 0 ? 12 : 0), velocity: release ? .78 : .52, steps: gate }
+        if (release && inChord < 16) out.brass = { midi: out.lead.midi - 12, velocity: .66, steps: gate }
+      }
+    } else {
+      // Terrain steers the answering line, never the signature. A measured echo late in a
+      // bar can emerge even at rest on the more spacious arrangements.
+      const answer = !orbit && travel >= .42 && s === ((bar & 1) === 0 ? 7 : 13)
+      const echo = travel < .42 && chord === 1 && s === 14 && (bar & 1) === 1 && (variation === 1 || theme.weight < .6)
+      if (answer || echo) {
+        const line = this.contour ?? this.arp
+        const base = fold(this.pitch(degree), theme.register - 7) - this.pitch(degree)
+        const midi = this.pitch(degree + ARP_TONES[line[s]]) + base
+        out.arp = { midi, velocity: answer ? .35 : .2, steps: 3 }
+        if (echo) out.pluck = { midi, velocity: .25, steps: 4 }
+      }
+    }
+    if ((rising || release) && (s === 0 || (role === 'climb' && s === 8))) {
+      out.strings = {
+        midi: [fold(this.pitch(degree), 55), fold(this.pitch(degree + 2), 55), fold(this.pitch(degree + 4), 55)],
+        velocity: release ? .66 : .32 + .33 * this.tension,
+      }
+    }
+
+    // Shape entrances with sustained travel, independently of the score's long growth arc.
+    // The first pulse is sparse; the full syncopation arrives only after travel holds.
+    const pulse = smooth(.17, .65, travel)
+    const moving = pulse > 0
+    const weight = theme.weight * (afterglow ? .7 : 1)
+    const sparse = travel < .43
+    const offBar = (bar & 1) === 1
+    const fourOnFloor = road && (release || travel >= .74) && !sparse
+    // A spare fourth bar exposes the held harmony. The variant picks which bar breathes.
+    const rest = (bar & 3) === ((section + variation + 3) & 3) && !rising && !release
+    if (moving && (!rest || s === 0)) {
+      const bass = theme.bass.find(([at]) => at === s)
+      if (bass && (s === 0 || !sparse) && (!orbit || !offBar)) {
+        const [, offset, gate] = bass
+        const bassDegree = rising ? 4 : degree
+        const base = fold(this.pitch(bassDegree), 31) - this.pitch(bassDegree)
+        const accent = road ? (offset === 0 ? 1.15 : .76) : (s === 0 ? 1 : .77)
+        out.bass = { midi: this.pitch(bassDegree + offset) + base, velocity: weight * (.28 + .46 * pulse) * accent, steps: gate }
+      }
+      const kick = orbit ? !offBar && theme.kick.includes(s)
+        : fourOnFloor ? (s & 3) === 0
+        : (s === 0 && (!sparse || !offBar)) || (!sparse && theme.kick.includes(s))
+      if (kick) {
+        // The first travel pulse swells in on every world. High Pass leans into the quarter notes.
+        const accent = road ? (s === 0 ? 1.16 : 1) : orbit ? .68 : (s === 0 ? 1 : .72)
+        out.kick = weight * (.25 + .46 * pulse) * accent
+      }
+      if (travel >= .46 && theme.snare.includes(s)) out.snare = weight * (.24 + .35 * pulse)
+      if (travel >= .58 && theme.hats.includes(s) && (!offBar || s >= 8)) out.hat = weight * (.12 + .2 * pulse)
+    }
+    if (moving && !orbit && role === 'climb' && bar === 7 && (s & 1) === 0) {
+      out.snare = Math.max(out.snare ?? 0, weight * pulse * (.16 + .033 * s))
+    }
   }
 
   /** What plays on the next sixteenth. */
@@ -386,7 +491,7 @@ export class Composer {
       if (p) {
         const targetMode = this.profileModeFor(mood, this.role, this.activeMode)
         this.activeMode = targetMode
-        this.progression = this.pick(PROGRESSIONS[targetMode])
+        this.progression = this.chooseProgression()
       } else {
         this.activeMode = null
         this.progression = this.pick(PROGRESSIONS[this.mode])
@@ -401,7 +506,7 @@ export class Composer {
         } else if (targetMode !== prev) {
           turnedDarker = targetMode === 'phrygian' || (targetMode === 'harmonic' && prev !== 'phrygian')
           this.activeMode = targetMode
-          this.progression = this.pick(PROGRESSIONS[targetMode])
+          this.progression = this.chooseProgression()
         }
       } else {
         const target = modeFor(mood.darkness, Math.max(0, this.modeIndex))
@@ -444,6 +549,13 @@ export class Composer {
       out.resolve = [fold(degPitch, 50), fold(this.pitch(degree + 2), 50), fold(this.pitch(degree + 4), 50), fold(this.pitch(degree + colour), 50)]
     }
     if (breath && s === 8) out.breath = true
+
+    if (this.worldTheme) {
+      // World builds replace the generic repeated swell with an instrumental climb and rest.
+      if (role === 'climb' && bar === 6 && s === 0) this.risen = true
+      if (!breath) this.arrangeWorld(out, this.worldTheme, mood, pos, role, degree)
+      return out
+    }
 
     // The sequencer line: quarter notes when calm, eighths at a cruise, sixteenths only in a chase.
     const every = i < 0.3 ? 4 : i < 0.6 ? 2 : 1

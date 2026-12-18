@@ -37,7 +37,7 @@ export const masterVolume = mix('master', 'Master volume', 0.8)
 export const musicVolume = mix('music', 'Music volume', 0.22)
 export const effectsVolume = mix('effects', 'Effects volume', 0.7)
 export const engineVolume = mix('engine', 'Engine volume', 0.24)
-export const dirtVolume = mix('dirt', 'Ground rumble', 0.22)
+export const dirtVolume = mix('dirt', 'Ground rumble', 0.10)
 /** The tyres scrubbing in a real slide. Its own slider since 16 November 2026; it was under Engine volume as a pitched squeal. */
 export const slipVolume = mix('slip', 'Tyre slip volume', 0.3)
 export const windVolume = mix('wind', 'Wind volume', 0.4)

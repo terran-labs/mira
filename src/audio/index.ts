@@ -47,6 +47,9 @@ const WHEELS_SPLASH_GAP=.06
 const EMERGE_UNDER=1.3,EMERGE_RISE=.3
 import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStrength, createImpactCeiling, impactStrength, synthImpact, type ImpactKind } from './Impacts'
 const UI_CUES = new Set<Cue>(['click', 'capture', 'win', 'tag', 'tick', 'join', 'leave', 'contested', 'lost'])
+const TRANSIENT_LIMIT = 32
+const ACTION_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 4
+const UI_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 2
 import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
 import { synthHoverJump } from './VehicleCues'
@@ -202,6 +205,8 @@ export class GameAudio implements System {
   /** Scrapes of the player against each vehicle it is touching, and when each was last fed. */
   private readonly scrapes = new Map<Vehicle, { voice: ScrapeVoice; panner: { node: AudioNode; dispose: () => void }; at: number }>()
   private nextSpatial = 0
+  private rollingSample?: Position & { surface?: SurfaceKind }
+  private stopRollingTerrainWatch?: () => void
   private lavaNear = 0
   private waterfallNear = 0
   private match: MatchMood | null = null
@@ -272,6 +277,7 @@ export class GameAudio implements System {
   private fadeToBackground(): void {
     if (this.disposed || this.backgrounded) return
     this.backgrounded = true
+    this.rollingSample = undefined
     this.stopRoomArrival?.()
     this.score?.synth.setLevel(0, AUDIO_BG_FADE_OUT)
     clearTimeout(this.bgTimer)
@@ -513,6 +519,7 @@ export class GameAudio implements System {
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
   setLobbyVisible(visible: boolean): void {
     if (!visible) return
+    this.rollingSample = undefined
     this.stopRoomArrival?.()
     if (this.loadingHolds === 0) this.score?.resetDescent()
   }
@@ -526,6 +533,8 @@ export class GameAudio implements System {
    */
   holdLoadingAudio(options?: { descentSeconds?: number }): () => void {
     if (++this.loadingHolds === 1) {
+      this.rollingSample = undefined
+      this.score?.resetTravel?.()
       this.stopRoomArrival?.()
       if (!this.warpLoadingOutput(options?.descentSeconds)) this.fadeLoadingOutput(0, .12)
       this.sweepScrapes(true)
@@ -565,7 +574,7 @@ export class GameAudio implements System {
     output.gain.setValueAtTime(1, fadeOutStart)
     output.gain.linearRampToValueAtTime(0, end)
     this.score?.beginDescent(seconds)
-    if (this.uiCueBus && cuesVolume.value > 0 && this.cueStops.size < 32) {
+    if (this.uiCueBus && cuesVolume.value > 0 && this.cueStops.size < TRANSIENT_LIMIT) {
       this.descentWhoosh?.stop()
       // White noise: the band sweeps to 2.4 kHz, where the engine's red noise has almost nothing.
       const whoosh = this.descentWhoosh = synthDescentWhoosh(context, this.uiCueBus, whiteBuffer(context), seconds, () => {
@@ -623,6 +632,8 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.rollingSample = undefined
+    this.score?.resetTravel?.()
     this.stopRoomArrival?.()
     clearTimeout(this.bgTimer)
     clearTimeout(this.pauseTimer)
@@ -817,7 +828,7 @@ export class GameAudio implements System {
    * `options.seconds` stretches the building swoosh to the length of the spawn hold.
    */
   play(sound: Sound, position?: Position, options?: CueOptions): void {
-    if (this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     // A tag beam near the listener is what the score hears as a chase. A tag counts for more.
     if (this.enabled && sound !== 'materialize') {
       let near = 1
@@ -827,6 +838,8 @@ export class GameAudio implements System {
       }
       this.score?.combat((sound === 'laserHit' ? 0.3 : 0.14) * near)
     }
+    // Inverse panning clamps at maxDistance. Distance alone cannot prove silence.
+    if (position && effectsVolume.value <= 0 && this.effects?.gain.value === 0) return
     const output = this.output(position)
     // When the score plays a note for each tag beam, the beam ducks under it by about 9 dB:
     // the note carries the music, the beam still says where it came from. The tagged sound
@@ -839,7 +852,7 @@ export class GameAudio implements System {
   }
   /** Called by the actual hop event, including nearby remote and bot hops. */
   zorbPulse(position: Position): void {
-    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     const output = this.output(position)
     let stop: () => void
     stop = synthZorbPulse(this.context, output.node, () => { this.cueStops.delete(stop); output.dispose() })
@@ -858,7 +871,7 @@ export class GameAudio implements System {
   private startRoomArrival(): void {
     const context = this.context, output = this.uiCueBus
     if (!output || context?.state !== 'running' || !this.enabled || this.loadingHolds > 0 ||
-        this.disposed || this.paused || this.backgrounded || this.silenced || cuesVolume.value <= 0 || this.cueStops.size >= 32) return
+        this.disposed || this.paused || this.backgrounded || this.silenced || cuesVolume.value <= 0 || this.cueStops.size >= TRANSIENT_LIMIT) return
     this.stopRoomArrival?.()
     let stop: () => void
     try {
@@ -882,7 +895,7 @@ export class GameAudio implements System {
     if (cue === 'materializeRelease' && !expired) { previous?.release(); return }
     previous?.stop()
     if (this.revealingRoomArrival && vehicle === this.local) return
-    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     const output = this.output(position)
     if (cue === 'materializeRelease') {
       const stop = synthMaterializeDrop(this.context, output.node, () => {
@@ -904,7 +917,7 @@ export class GameAudio implements System {
    */
   impact(strength: number, position?: Position, kind: ImpactKind = 'vehicle', hull = this.local?.kind): void {
     if (kind === 'vehicle') { this.vehicleContact(undefined, strength, position); return }
-    if (!this.enabled || this.paused || this.local?.zorbed || this.context?.state !== 'running' || !Number.isFinite(strength) || strength <= 2 || this.cueStops.size >= 32) return
+    if (!this.enabled || this.paused || this.local?.zorbed || this.context?.state !== 'running' || !Number.isFinite(strength) || strength <= 2 || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     const output = this.output(position)
     let stop: () => void
     stop = synthImpact(this.context, output.node, { kind, hull, strength: impactStrength(strength), seed: ++this.impactSeed }, () => {
@@ -920,7 +933,7 @@ export class GameAudio implements System {
    */
   vehicleContact(other?: Vehicle, speed?: number, position?: Position): void {
     const me = this.local
-    if (!this.enabled || this.paused || me?.zorbed || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (!this.enabled || this.paused || me?.zorbed || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     let closing = speed ?? 0, at = position
     const pair = me && other && alive(me) && alive(other) ? this.pair(me, other) : null
     if (pair) { if (speed === undefined) closing = Math.max(pair.along, 0.4 * pair.total); at ??= pair.at }
@@ -946,7 +959,7 @@ export class GameAudio implements System {
     const pair = this.pair(me, other), now = this.context.currentTime
     let scrape = this.scrapes.get(other)
     if (!scrape) {
-      if (pair.slide < 1 || this.scrapes.size >= 3 || this.cueStops.size >= 32) return
+      if (pair.slide < 1 || this.scrapes.size >= 3 || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
       const panner = this.output(pair.at)
       const stop = () => voice.stop()
       const voice = new ScrapeVoice(this.context, panner.node, me.kind, ++this.impactSeed, () => {
@@ -990,7 +1003,12 @@ export class GameAudio implements System {
     return IMPACT_SURFACE[surface]
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
-    if (terrain !== this.terrain) { this.ambience?.dispose(); this.ambience = undefined }
+    if (terrain !== this.terrain) {
+      this.ambience?.dispose(); this.ambience = undefined
+      this.stopRollingTerrainWatch?.()
+      this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => { this.rollingSample = undefined })
+    }
+    this.rollingSample = undefined
     this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()
   }
   setVehicles(source:()=>readonly Vehicle[]):void {this.vehicleSource=source}
@@ -1014,12 +1032,14 @@ export class GameAudio implements System {
     this.relief=this.enabled&&scoreTerrain.value&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,knownLocalVel ?? local.body.linvel(),this.readTerrainHeight):undefined
   }
   cue(cue:Cue,position?:Position,options?:CueOptions,remote=false):void {
-    if(this.context?.state!=='running'||this.cueStops.size>=16)return
+    const ui = !position && !remote && UI_CUES.has(cue)
+    const limit = ui ? (cue === 'tick' || cue === 'win' ? TRANSIENT_LIMIT : UI_TRANSIENT_LIMIT) : 16
+    if(this.context?.state!=='running'||this.cueStops.size>=limit)return
     if(cue==='tag')this.score?.combat(.5)
     else if(cue==='capture'||cue==='win')this.score?.accent(cue==='win'?1:.6)
     const external = audioAtmosphericAcoustics.value && position && (remote || AIR_CUES.has(cue)) && this.airMix
     const volume = external ? cuesVolume.value : 1
-    if (volume <= 0) return
+    if (volume <= 0 || (position && cuesVolume.value <= 0 && this.cueBus?.gain.value === 0)) return
     // Gear cues have several independently-shaped envelopes. Trim the completed one-shot,
     // rather than changing the splash's size or only one of a thunderclap's peaks.
     const trim = external ? this.context.createGain() : undefined
@@ -1053,20 +1073,52 @@ export class GameAudio implements System {
   private lastCamQx = NaN; private lastCamQy = NaN; private lastCamQz = NaN; private lastCamQw = NaN
   private lastSubmergeDepth = NaN
   private airMix?: AtmosphericMix
-  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false):MotionAudio {
+  private readRollingSurface(contact: Position | undefined, refresh: boolean): SurfaceKind | undefined {
+    const terrain = this.terrain
+    if (!contact || !terrain?.surfaceAt) {
+      this.rollingSample = undefined
+      return
+    }
+    const previous = this.rollingSample
+    if (refresh) {
+      const { x, y, z } = contact
+      const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y
+      // Heightfield colors do not describe a bridge deck or the surface inside a cave.
+      const ground = wet ? undefined : terrain.heightAt?.(x, z)
+      if (ground === undefined || !(Math.abs(y - ground) <= .35) || terrain.isInsideCavernAt?.(x, y, z)) {
+        this.rollingSample = undefined
+      } else if (!previous || previous.x !== x || previous.y !== y || previous.z !== z) {
+        const sample = previous ?? (this.rollingSample = { x, y, z })
+        sample.x = x; sample.y = y; sample.z = z
+        sample.surface = terrain.surfaceAt(x, z)
+      }
+    }
+    return this.rollingSample?.surface
+  }
+
+  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false, refreshRolling = false):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position
     // Only hovercraft engines (ground effect roar) and an airborne local vehicle (score lift) read clearance.
     const needsClearance=v.kind==='hovercraft'||(saveLocalVel&&v.wheelsGrounded===0)
     const ground=needsClearance?(this.terrain?.heightAt(p.x,p.z)??p.y):p.y
     if (saveLocalVel) { const lv = (this.localVel ??= { x: 0, y: 0, z: 0 }); lv.x = velocity.x; lv.y = velocity.y; lv.z = velocity.z }
     else if (saveRemoteVel) { const rv = (this.remoteVel ??= { x: 0, y: 0, z: 0 }); rv.x = velocity.x; rv.y = velocity.y; rv.z = velocity.z }
-    let groundedCount=0,slip=0
+    let groundedCount=0,slip=0,contactCount=0
+    let rollingPoint: Position | undefined
     if(v.wheelsGrounded>0){
       const allWheels=v.getWheelEffects?.()
       if(allWheels){
+        contactCount=allWheels.length
         for(let i=0;i<allWheels.length;i++){
           const w=allWheels[i]
-          if(w.grounded){groundedCount++;if(w.slip>slip)slip=w.slip}
+          if (w.grounded) {
+            groundedCount++
+            if (w.slip > slip) slip = w.slip
+            if (saveLocalVel && !rollingPoint) {
+              const p = w.point
+              if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) rollingPoint = p
+            }
+          }
         }
       }
     }
@@ -1127,6 +1179,16 @@ export class GameAudio implements System {
     out.slip=slip
     out.slide=slide
     out.surface=surface
+    const liquid = v.liquidState
+    const immersed = ('inLiquid' in v && v.inLiquid === true) || (out.submerged ?? 0) > 0 ||
+      (liquid?.hullWet ?? 0) > 0 || (liquid?.hull?.mean ?? 0) > 0 || (liquid?.lavaDepth ?? 0) > 0 || (liquid?.skipping ?? 0) > 0
+    out.rollingContact = !immersed && contactCount > 0 ? groundedCount / contactCount : 0
+    out.rollingSurface = undefined
+    if (saveLocalVel) {
+      const canRoll = this.enabled && !this.paused && !this.backgrounded && !this.loadingHolds &&
+        !out.airborne && !out.zorbed && out.speed > 2 && out.rollingContact > 0 && slide <= SLIP_ALLOW
+      out.rollingSurface = this.readRollingSurface(canRoll ? rollingPoint : undefined, refreshRolling)
+    }
     out.altitude=Math.max(0,p.y)
     out.clearance=Math.max(0,p.y-ground)
     return out
@@ -1150,7 +1212,7 @@ export class GameAudio implements System {
         const other = v !== this.local && audioAtmosphericAcoustics.value ? this.remote.get(v) : undefined
         if (!other) this.impact(v.landingImpact,p,kind,v.kind)
         else if (this.context?.state === 'running' && !this.paused && Number.isFinite(v.landingImpact) &&
-                 v.landingImpact > 2 && effectsVolume.value > 0 && this.cueStops.size < 32) {
+                 v.landingImpact > 2 && effectsVolume.value > 0 && this.cueStops.size < ACTION_TRANSIENT_LIMIT) {
           const stop = synthImpact(this.context, other.panner, {
             kind, hull: v.kind, strength: impactStrength(v.landingImpact), seed: ++this.impactSeed,
           }, () => this.cueStops.delete(stop), { level: effectsVolume.value })
@@ -1200,7 +1262,7 @@ export class GameAudio implements System {
       const advanced = jump.sequence !== undefined && seq > jump.sequence
       jump.sequence = seq
       if (advanced && hoverJumpFeedback.value && this.enabled && !this.paused && !v.zorbed &&
-          this.context?.state === 'running' && effectsVolume.value > 0 && this.cueStops.size < 32 &&
+          this.context?.state === 'running' && effectsVolume.value > 0 && this.cueStops.size < ACTION_TRANSIENT_LIMIT &&
           now - (jump.lastJumpAt ?? -Infinity) >= .25) {
         const remote = this.remote.get(v)?.panner
         const air = v === this.local ? this.airMix?.filter : remote
@@ -1303,8 +1365,10 @@ export class GameAudio implements System {
     this.eventsTicked = false
     const now = this.context.currentTime
     if (this.enabled !== this.mixedFor) this.syncMix()
+    const spatialDue = now >= this.nextSpatial
     const localAlive = !!(this.local && alive(this.local))
-    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
+    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true,false,spatialDue);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
+    else { this.rollingSample = undefined; this.motion.rollingSurface = undefined }
     // Skip matrixWorld.decompose() when the camera sits directly in the scene root.
     if (!this.camera.parent || this.camera.parent.type === 'Scene') {
       this.position.copy(this.camera.position)
@@ -1327,7 +1391,7 @@ export class GameAudio implements System {
       this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
       this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     }
-    if(now>=this.nextSpatial){
+    if(spatialDue){
       this.nextSpatial=now+.2
       const nearest=(this.nearestScratch??=[]);nearest.length=0
       if(this.enabled){
@@ -1479,6 +1543,8 @@ export class GameAudio implements System {
   }
   dispose(): void {
     this.loadingListeners.clear()
+    this.stopRollingTerrainWatch?.(); this.stopRollingTerrainWatch = undefined
+    this.rollingSample = undefined
     this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.bgTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
