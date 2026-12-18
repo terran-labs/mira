@@ -91,20 +91,44 @@ export const sierraLakeLook = {
       const shoreTilt = float(ray.y).add(grazingDelta).max(0.005)
       const tilt = mix(skyRayHeight.max(0.005), shoreTilt, shore).toVar()
       const bend = dot(ray.xz, ray.xz).mul(curveInverseRadius).mul(shore.mul(0.5)).toVar()
+      const refine = shore.mul(float(1).sub(smoothstep(0.045, 0.17, shoreTilt))).toVar()
+      const refineStep = depths.length - 2
+      const previous = vec2(0).toVar()
+      const bankProbe = vec2(0).toVar()
       const through = float(1).toVar()
       const range = float(0).toVar()
       const woods = float(0).toVar()
       const height = float(0).toVar()
       for (const [i, legacyDepth] of depths.entries()) {
         const shift = shoreDepths[i] - legacyDepth
-        const d = shift ? float(legacyDepth).add(shore.mul(shift)).toVar() : float(legacyDepth)
+        const base = shift ? float(legacyDepth).add(shore.mul(shift)) : float(legacyDepth)
+        // On phone, spread the two outer scouts before refining the bracket.
+        const fixed = mobile && i === refineStep - 1 ? base.add(refine.mul(40)) : base
+        // Reuse a middle-distance tap just inland of the first wet-to-dry bracket.
+        // It fills remaining sky through `through`, leaving earlier resolved hits in place.
+        const d = (i === refineStep ? mix(fixed, bankProbe.x, bankProbe.y.mul(refine)) : fixed).toVar()
         const point = p.xz.add(ray.xz.mul(d))
         const pair = vec2(sample(point)).toVar()
         const h = pair.x.sub(p.y).toVar()
+        if (i < refineStep) If(refine.greaterThan(0), () => {
+          if (i > 0) If(bankProbe.y.equal(0).and(previous.y.lessThan(0)).and(h.greaterThan(0)), () => {
+            const run = d.sub(previous.x)
+            const rise = h.sub(previous.y).max(0.1)
+            const edge = previous.y.negate().div(rise)
+            // Stay inside the bracket and away from the already sampled dry end.
+            const dryRun = run.mul(edge.oneMinus()).toVar()
+            const seat = previous.x.add(run.mul(edge)).add(dryRun.mul(0.5).min(6))
+            const confidence = smoothstep(0, 0.7, previous.y.negate()).mul(smoothstep(0, 1.2, h))
+              .mul(smoothstep(4, 12, dryRun))
+            bankProbe.assign(vec2(seat, confidence))
+          })
+          previous.assign(vec2(d, h))
+        })
         const dry = smoothstep(-0.38, 0.74, h)
         const clearance = h.sub(tilt.add(bend.mul(d)).mul(d)).toVar()
         const shoreFeather = 0.8 + shoreDepths[i] * 0.012 + Math.max(0, shoreDepths[i] - 200) * 0.024
-        const feather = mix(float(1.2 + legacyDepth * 0.022), float(shoreFeather), shore).toVar()
+        const bankFeather = i === refineStep ? mix(float(shoreFeather), d.mul(0.012).add(0.8), bankProbe.y.mul(refine)) : float(shoreFeather)
+        const feather = mix(float(1.2 + legacyDepth * 0.022), bankFeather, shore).toVar()
         const land = smoothstep(feather.negate(), feather, clearance).mul(dry).toVar()
         const crown = smoothstep(0.28, 3.3, pair.y)
           .mul(smoothstep(feather.negate(), feather, clearance.add(pair.y)))
