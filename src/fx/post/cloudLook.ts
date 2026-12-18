@@ -209,6 +209,18 @@ export function cloudPalette(
 const GLACIAL_CLOUD_LIT = [0.98, 0.94, 0.88] as const
 const GLACIAL_CLOUD_SHADE = [0.48, 0.57, 0.68] as const
 
+/** Shared daylight fill for the dome and volume. Thin vapour takes the surrounding sky;
+ * a thicker body scatters a soft cream light while keeping its original direct highlights. */
+export const SIERRA_CLOUD_FILL = {
+  bodyFrom: 0.05,
+  bodyTo: 0.40,
+  edgeShare: 0.94,
+  bodyShare: 0.64,
+  cream: [1.18, 1.12, 1.04] as const,
+  sunlight: 0.10,
+  midLayerShare: 0.45,
+}
+
 /** A planet's strata. An airless world has none, whatever its look. */
 export function strataFor(look: unknown, atmosphere: number): Readonly<CloudStrata> {
   if (!(atmosphere > 0)) return NO_CLOUDS

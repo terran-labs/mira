@@ -32,7 +32,7 @@ import {
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
-import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
+import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { cloudSolarExcessTrans } from '../../fx/post/sunGlare'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
@@ -998,6 +998,7 @@ export class AlienSkyMesh extends Mesh {
   /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
+  readonly cloudGlacialDaylight = uniform(0)
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
@@ -2001,7 +2002,19 @@ export class AlienSkyMesh extends Mesh {
                 return cOut
               })() as N).toVar()
 
-              texColor.subAssign(Fex.mul(0.004).mul(alpha).add(sundiscColor.mul(float(1.0).sub(cloudSolarExcessTrans(alpha)))))
+              const cloudAirShade = float(1).toVar()
+              If(this.cloudGlacialDaylight.greaterThan(0.001), () => {
+                const daylight = (this.cloudGlacialDaylight as N).mul(dayFactor)
+                const body = smoothstep(SIERRA_CLOUD_FILL.bodyFrom, SIERRA_CLOUD_FILL.bodyTo, alpha).toVar()
+                const fill = daylight.mul(mix(SIERRA_CLOUD_FILL.edgeShare, SIERRA_CLOUD_FILL.bodyShare, body))
+                const skyLight = dot(skyAmbient, vec3(0.2126, 0.7152, 0.0722))
+                const cream = vec3(...SIERRA_CLOUD_FILL.cream).mul(skyLight).add(rawSun.mul(SIERRA_CLOUD_FILL.sunlight))
+                // Use the diffuse sky, excluding the solar disc and celestial bodies.
+                const scattered = mix(skyAmbient, cream, body)
+                cloudColor.assign(mix(cloudColor, max(cloudColor, scattered), fill))
+                cloudAirShade.subAssign(fill)
+              })
+              texColor.subAssign(Fex.mul(0.004).mul(alpha).mul(cloudAirShade).add(sundiscColor.mul(float(1.0).sub(cloudSolarExcessTrans(alpha)))))
               texColor.addAssign(domeCloudDelta(texColor, cloudColor, Fex, alpha, celestial))
             })
           })

@@ -1702,6 +1702,7 @@ export function createEnvironment(
     // Sync biome-accented cloud palette onto the dome's flat cloud layer and Martian wisps (#677).
     cloudSky.glacialDaylight = air > 0 && worldData?.settings && isGlacialBasin(worldData)
       ? smoothstep(0.06, 0.40, sun[1]) : 0
+    sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
     cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette, cloudSky.glacialDaylight)
     ;(sky.cloudLitTint.value as THREE.Vector3).set(cachedCloudPalette.lit[0], cachedCloudPalette.lit[1], cachedCloudPalette.lit[2])
     ;(sky.cloudShadeTint.value as THREE.Vector3).set(cachedCloudPalette.shade[0], cachedCloudPalette.shade[1], cachedCloudPalette.shade[2])
