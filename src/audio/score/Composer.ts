@@ -18,6 +18,7 @@
 
 import type { SoundscapeProfile } from './soundscapes'
 import { worldThemeFor, type WorldTheme } from './WorldThemes'
+import type { TravelVoice } from './WorldArrangements'
 
 export interface Mood {
   /** 0 is ambient drift, 1 is full drive. Fed by speed and combat. */
@@ -76,8 +77,19 @@ export const STEPS_PER_CHORD = 32
 export const STEPS_PER_SECTION = 128
 const INV_STEPS_PER_SECTION = 1 / STEPS_PER_SECTION
 const WALK_STEPS = [-2, -1, 1, 1, 2] as const
+const TRAVEL_VOICES = ['pluck', 'arp', 'lead', 'brass', 'bell', 'bass'] as const satisfies readonly TravelVoice[]
 
-export interface Note { midi: number; velocity: number; /** Gate length in sixteenths. */ steps: number }
+export interface Note {
+  midi: number
+  velocity: number
+  /** Gate length in sixteenths. */
+  steps: number
+  articulation?: 'soft' | 'accent' | 'swell' | 'echo'
+  /** Stereo placement from -1 to 1. */
+  pan?: number
+  /** Delay as a fraction of a sixteenth. */
+  offset?: number
+}
 /** `pad` is root, third (or a suspended fourth), fifth and a colour tone, in that order. `root` is the bass and drone note. */
 export interface Chord { mode: ModeName; degree: number; pad: number[]; root: number; /** Pitch class of the key at this chord. */ tonic: number }
 /**
@@ -113,7 +125,7 @@ export interface Step {
   bell?: Note
   /** A short bowed chord from the string section: three notes, played together. */
   strings?: { midi: number[]; velocity: number }
-  /** The theme on brass, under the theremin. Only in a release. */
+  /** Brass phrases and release accents. */
   brass?: Note
   /** A tag beam turned into a note. Added by the conductor, not written by the composer. */
   tag?: Note
@@ -214,6 +226,7 @@ export class Composer {
   private profile: SoundscapeProfile | null = null
   private worldTheme: WorldTheme | null = null
   private worldSection = 0
+  private travelBar = -1
   private activeMode: ModeName | null = null
   private profileDirty = false
   private index = 0
@@ -247,6 +260,7 @@ export class Composer {
     this.profile = profile
     this.worldTheme = worldThemeFor(profile)
     this.worldSection = 0
+    this.travelBar = -1
     this.profileDirty = true
     if (!profile) {
       this.activeMode = null
@@ -381,6 +395,47 @@ export class Composer {
     return 'still'
   }
 
+  private playTravelBar(out: Step, theme: WorldTheme, s: number, degree: number, travel: number): void {
+    const bar = theme.arrangement[this.travelBar % theme.arrangement.length]
+    const pitch = this.pitch(degree)
+    const level = smooth(.23, .8, travel)
+    const shifted = Math.floor(this.travelBar / theme.arrangement.length) & 1
+    for (const voice of TRAVEL_VOICES) {
+      const hit = bar[voice]?.find(([at]) => at === s)
+      if (!hit) continue
+      const [, interval, steps, pan] = hit
+      const register = voice === 'bass' ? 31 : voice === 'brass' ? 43 :
+        voice === 'arp' ? theme.register - 12 : voice === 'bell' ? 60 : theme.register
+      // Alternate the inner answers across subsequent journeys. The foreground phrase keeps its
+      // intervals while the soundscape's mode and chord progression reharmonize it.
+      const answer = shifted && voice === 'arp' ? -7 : 0
+      const midi = fold(pitch, register) + this.pitch(degree + interval + answer) - pitch
+      const velocity = voice === 'bass' ? (.46 + .26 * theme.weight) * level :
+        (voice === 'arp' ? .34 : voice === 'bell' ? .53 : voice === 'pluck' ? .55 : .7) * (.48 + .52 * level)
+      const articulation = voice === 'lead' ? 'swell' : voice === 'brass' || voice === 'bass' ? 'accent' :
+        pan !== undefined && voice === 'pluck' ? 'echo' : 'soft'
+      const note: Note = { midi, steps, velocity, articulation }
+      if (pan !== undefined) {
+        note.pan = pan
+        if (voice === 'pluck') note.offset = .28
+      }
+      out[voice] = note
+    }
+    if (s === 0 && bar.strings) {
+      const base = fold(pitch, 53) - pitch
+      out.strings = { midi: bar.strings.map(interval => this.pitch(degree + interval) + base),
+        velocity: .46 + .17 * level }
+    }
+    if (s === 0 && bar.pad) {
+      const base = fold(pitch, 55) - pitch
+      const voicing = bar.pad.map(interval => this.pitch(degree + interval) + base)
+      if (out.chord) out.chord.pad = voicing
+      else out.resolve = voicing
+    }
+    if (bar.kick?.includes(s)) out.kick = (.2 + .48 * theme.weight) * level * (s === 0 ? 1 : .82)
+    if (bar.snare?.includes(s)) out.snare = .33 * theme.weight * level
+  }
+
   private arrangeWorld(out: Step, theme: WorldTheme, mood: Mood, pos: number, role: Role, degree: number): void {
     const bar = pos >> 4, s = pos & 15, inChord = pos & 31, chord = pos >> 5
     const travel = unit(mood.travel ?? 0)
@@ -391,6 +446,14 @@ export class Composer {
     const release = role === 'release'
     const road = theme.pulse === 'road'
     const orbit = theme.pulse === 'orbit'
+    // The performed form starts on a bar line after travel is earned. A brief coast can
+    // soften the same bar; a real stop or a new long-arc role releases the form.
+    if (role !== 'still' || travel < .23) this.travelBar = -1
+    if (role === 'still' && s === 0 && (this.travelBar >= 0 || travel >= .43)) this.travelBar++
+    if (this.travelBar >= 0) {
+      this.playTravelBar(out, theme, s, degree, travel)
+      return
+    }
     // One unadorned call opens each section, then an answer and a cadence. The third
     // chord can leave the melody out entirely so a long, still session can breathe.
     const repeat = (section + variation) % 3
@@ -465,7 +528,6 @@ export class Composer {
         out.kick = weight * (.25 + .46 * pulse) * accent
       }
       if (travel >= .46 && theme.snare.includes(s)) out.snare = weight * (.24 + .35 * pulse)
-      if (travel >= .58 && theme.hats.includes(s) && (!offBar || s >= 8)) out.hat = weight * (.12 + .2 * pulse)
     }
     if (moving && !orbit && role === 'climb' && bar === 7 && (s & 1) === 0) {
       out.snare = Math.max(out.snare ?? 0, weight * pulse * (.16 + .033 * s))
@@ -481,6 +543,7 @@ export class Composer {
     const modeStep = MODE_NAMES.indexOf((p ? p.combatMode : 'phrygian') as (typeof MODE_NAMES)[number])
     const fallbackIdx = modeStep >= 0 ? modeStep : 0
     if (this.jump) {
+      this.travelBar = -1
       this.newSection(modeFor(mood.darkness, Math.max(0, this.modeIndex)), this.jump.role, true, mood)
       // A release that is called for directly still lands with its drop.
       if (this.jump.role === 'release') this.risen = true

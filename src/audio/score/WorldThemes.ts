@@ -1,4 +1,5 @@
 import { SOUNDSCAPE_CATALOG, type SoundscapeProfile, type SoundscapeTarget } from './soundscapes'
+import { WORLD_ARRANGEMENTS, type TravelBar } from './WorldArrangements'
 
 /** Sixteenth-note offset, scale degree above the tonic (motif) or current root (bass), and gate. */
 export type ThemeHit = readonly [step: number, degree: number, gate: number]
@@ -23,10 +24,10 @@ export interface WorldTheme {
   readonly bass: readonly ThemeHit[]
   readonly kick: readonly number[]
   readonly snare: readonly number[]
-  readonly hats: readonly number[]
   readonly weight: number
   readonly tine: Tine
   readonly pulse?: 'road' | 'orbit'
+  readonly arrangement: readonly TravelBar[]
 }
 
 const THEMES = {
@@ -39,7 +40,7 @@ const THEMES = {
       [[0, 3, 6], [10, 1, 5], [18, 0, 11]],
     ],
     register: 56, bass: [[0, 0, 4], [6, 0, 3], [10, 7, 2], [14, 4, 2]],
-    kick: [0, 6, 11], snare: [8], hats: [3, 7, 13], weight: .92,
+    kick: [0, 6, 11], snare: [8], weight: .92,
     tine: { overtone: .24, texture: .16, ring: .82 },
   },
   desert: {
@@ -51,7 +52,7 @@ const THEMES = {
       [[0, 2, 5], [9, 1, 4], [16, 0, 12]],
     ],
     register: 62, bass: [[0, 0, 5], [7, 4, 2], [10, 0, 3], [14, 2, 2]],
-    kick: [0, 7, 12], snare: [6, 14], hats: [3, 10], weight: .72,
+    kick: [0, 7, 12], snare: [6, 14], weight: .72,
     tine: { overtone: .17, texture: .14, ring: .86 },
   },
   alpine: {
@@ -65,7 +66,7 @@ const THEMES = {
       [[0, 7, 6], [8, 6, 5], [14, 4, 5], [21, 1, 4], [26, 0, 6]],
     ],
     register: 60, bass: [[0, 0, 3], [3, 0, 3], [6, 7, 1], [8, 0, 3], [11, 4, 2], [14, 7, 1]],
-    kick: [0, 6, 10], snare: [4, 12], hats: [2, 7, 11, 15], weight: .92,
+    kick: [0, 6, 10], snare: [4, 12], weight: .92,
     tine: { overtone: .21, texture: .1, ring: .92 }, pulse: 'road',
   },
   archipelago: {
@@ -78,7 +79,7 @@ const THEMES = {
       [[0, 4, 5], [7, 2, 5], [14, 1, 5], [20, 0, 10]],
     ],
     register: 65, bass: [[0, 0, 6], [8, 4, 3], [13, 2, 2]],
-    kick: [0, 10], snare: [12], hats: [13], weight: .58,
+    kick: [0, 10], snare: [12], weight: .58,
     tine: { overtone: .13, texture: .065, ring: 1.04 },
   },
   ice: {
@@ -90,7 +91,7 @@ const THEMES = {
       [[0, 3, 7], [12, 1, 6], [21, 0, 10]],
     ],
     register: 68, bass: [[0, 0, 7], [9, 4, 4], [14, 7, 2]],
-    kick: [0, 9], snare: [8], hats: [7, 14], weight: .54,
+    kick: [0, 9], snare: [8], weight: .54,
     tine: { overtone: .28, texture: .065, ring: 1.16 },
   },
   obsidian: {
@@ -103,7 +104,7 @@ const THEMES = {
       [[0, 0, 5], [4, 4, 5], [8, 1, 7], [17, 0, 12]],
     ],
     register: 67, bass: [[0, 0, 8], [10, 4, 4], [15, 7, 1]],
-    kick: [0, 10], snare: [8], hats: [13], weight: .48,
+    kick: [0, 10], snare: [8], weight: .48,
     tine: { overtone: .19, texture: .055, ring: 1.13 },
   },
   badlands: {
@@ -115,7 +116,7 @@ const THEMES = {
       [[0, 6, 5], [8, 4, 4], [13, 2, 4], [20, 0, 11]],
     ],
     register: 57, bass: [[0, 0, 3], [4, 7, 2], [7, 0, 3], [12, 4, 3]],
-    kick: [0, 5, 11], snare: [8, 15], hats: [3, 7, 10, 14], weight: .9,
+    kick: [0, 5, 11], snare: [8, 15], weight: .9,
     tine: { overtone: .26, texture: .19, ring: .74 },
   },
   moon: {
@@ -128,7 +129,7 @@ const THEMES = {
       [[0, 4, 8], [11, 1, 8], [22, 0, 10]],
     ],
     register: 60, bass: [[0, 0, 13]],
-    kick: [0], snare: [], hats: [], weight: .38,
+    kick: [0], snare: [], weight: .38,
     tine: { overtone: .12, texture: .045, ring: 1.22 }, pulse: 'orbit',
   },
   swamp: {
@@ -140,7 +141,7 @@ const THEMES = {
       [[0, 5, 7], [10, 3, 4], [16, 1, 6], [25, 0, 6]],
     ],
     register: 55, bass: [[0, 0, 5], [7, 2, 3], [12, 4, 3]],
-    kick: [0, 7, 13], snare: [10], hats: [4, 12], weight: .62,
+    kick: [0, 7, 13], snare: [10], weight: .62,
     tine: { overtone: .11, texture: .12, ring: .94 },
   },
   ares: {
@@ -152,14 +153,15 @@ const THEMES = {
       [[0, 4, 6], [9, 3, 5], [17, 1, 5], [24, 0, 8]],
     ],
     register: 62, bass: [[0, 0, 5], [5, 4, 3], [10, 0, 3], [14, 7, 2]],
-    kick: [0, 5, 12], snare: [8, 14], hats: [3, 9, 15], weight: .73,
+    kick: [0, 5, 12], snare: [8, 14], weight: .73,
     tine: { overtone: .2, texture: .125, ring: .98 },
   },
-} as const satisfies Record<Exclude<SoundscapeTarget, 'lobby'>, WorldTheme>
+} as const satisfies Record<Exclude<SoundscapeTarget, 'lobby'>, Omit<WorldTheme, 'arrangement'>>
 
 const themeByProfile = new Map<string, WorldTheme>()
 for (const target of Object.keys(THEMES) as (keyof typeof THEMES)[]) {
-  for (const profile of SOUNDSCAPE_CATALOG[target]) themeByProfile.set(profile.id, THEMES[target])
+  const theme: WorldTheme = { ...THEMES[target], arrangement: WORLD_ARRANGEMENTS[target] }
+  for (const profile of SOUNDSCAPE_CATALOG[target]) themeByProfile.set(profile.id, theme)
 }
 
 /** The four soundscape profiles of a world share its composition and keep their own arrangements. */
