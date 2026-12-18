@@ -8,6 +8,10 @@
  * Active only when `data.settings.spaceBases >= 1` (`world.spaceBases`, default 0).
  * When 0, does nothing and leaves terrain untouched.
  */
+import { recipeIdForLook, type RecipeId } from '../../../shared/recipes'
+import { canonicalSeed } from '../../../shared/publicWorldIdentity'
+import { featured, type FeaturedDesign } from './featuredBase'
+import { fitFeaturedSite } from './fitFeaturedSite'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
@@ -31,6 +35,14 @@ export interface SpaceBasePlacement {
   readonly plinthRadius: number
   /** Fitted optional district, so rendering uses the same terrain-relative heights as placement. */
   readonly plan?: SpaceBasePlan
+  /** The approach belongs to the same grade as the visible ramp, in world coordinates. */
+  readonly featured?: {
+    readonly biome: RecipeId
+    readonly design: FeaturedDesign
+    readonly x: number
+    readonly z: number
+    readonly heading: number
+  }
   /** Farthest ground the site grading touched (m): later passes keep their things clear of it. */
   readonly gradeRadius?: number
 }
@@ -205,6 +217,44 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
     const half = size * 0.5
     const dry = data.settings.dry > 0
     const look = Math.max(0, Math.min(9, Math.round(data.settings.look)))
+    const groundFree = (x: number, z: number): boolean => {
+      if (sampleRoadDist(data, x, z) < 8) return false
+      if (!liquidClear(data, x, z, 4)) return false
+      const mon = data.monument
+      if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
+      for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
+      for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6) return false
+      for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8) return false
+      return true
+    }
+
+    if (data.settings.spaceBases === 2) {
+      const biome = recipeIdForLook(look)
+      data.spaceBases = []
+      if (!biome) return
+      const design = featured[biome]
+      // The lobby planets use the seven designs from the tour. Rerolled
+      // worlds keep the same family but give the architecture a new seed.
+      const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
+      const available = (x: number, z: number) => groundFree(x, z) && L.spawns.every(p =>
+        Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
+      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available)
+      if (!site) return
+      const { x, y, z, yaw, plan, grade } = site
+      const lane = grade.lanes[0]
+      // Face into the ramp from its graded approach, away from the guard tips.
+      const setback = 12
+      data.spaceBases.push({
+        x, y, z, yaw, plan, archetype: plan.archetype, look, seed,
+        footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius,
+        featured: {
+          biome, design, x: lane.x + lane.dx * setback, z: lane.z + lane.dz * setback,
+          heading: Math.atan2(lane.dx, lane.dz),
+        },
+      })
+      return
+    }
+
     const baseSeed = subSeed(data.seed, 310)
     const next = rng(baseSeed)
 
@@ -257,17 +307,6 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       // point by point (groundFree), since grading there would disturb what they were placed on.
       const gradeReach = maxGradeReach(plan, plinthRadius)
       const spawnClear = SPAWN_BLEND_RADIUS + Math.max(footprintRadius, gradeReach) + 24
-      const groundFree = (x: number, z: number): boolean => {
-        if (sampleRoadDist(data, x, z) < 8) return false
-        if (!liquidClear(data, x, z, 4)) return false
-        const mon = data.monument
-        if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
-        for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
-        for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6) return false
-        for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8) return false
-        return true
-      }
-
       let bestSite: { expanded?: SpaceBasePlan; x: number; y: number; z: number; score: number; ci: number; vistaAngle: number; yaw: number; grade: SiteGrade } | null = null
 
       for (const tier of tiers) {

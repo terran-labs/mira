@@ -1354,8 +1354,8 @@ export const skyMarsCirrusScale = defineParam<number>({
  * World-scoped so host and guest share identical placements and terrain plinth grading.
  */
 export const worldSpaceBases = defineParam<number>({
-  id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  id: 'world.spaceBases', label: 'Space bases (0 off, 1 overlooks, 2 planet arrival)',
+  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
 })
 
 /**

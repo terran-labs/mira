@@ -29,7 +29,7 @@ import { createLavaMaterial } from '../../fx/material'
 import { createWaterSurface } from '../../world/water/surface'
 import { stepSpaceBaseVehicle } from './spaceBasesSimulation'
 import { spaceBaseFramePoints, spaceBaseOrbitFrame } from './spaceBasesCamera'
-import { gardenDesign, gardenView } from './spaceBaseGardens'
+import { gardenDesign, gardenView } from '../../world/architecture/spaceBaseGardens'
 import { HeightSampler } from '../../world/terrain/sampler'
 import { spaceBaseRecipe, type SpaceBaseSite, type SpaceBaseSiteRequest, type SpaceBaseSiteResponse } from './spaceBasesTerrain'
 import {

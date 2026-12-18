@@ -1,20 +1,6 @@
 import { cleanRecipeId, type RecipeId } from '../../../shared/recipes'
 import { lobbyOrbitPlanets, PLANETS, type PlanetRecipe } from '../../world/planetRecipes'
-import type { SpaceBaseDesignId } from './spaceBasesState'
-
-// Curated starting views for the Lab only. A full world chooses its own stations.
-const featured: Readonly<Record<RecipeId, SpaceBaseDesignId>> = {
-  volcanic: 'geodesic-overpass',
-  desert: 'star-pavilion-biosphere',
-  alpine: 'arrival-court',
-  archipelago: 'geodesic-overpass',
-  ice: 'spiral-skydeck',
-  moon: 'pavilion-hangar',
-  swamp: 'mire-spire-atrium',
-  obsidian: 'geodesic-overpass',
-  badlands: 'pavilion-hangar',
-  ares: 'pavilion-hangar',
-}
+import { featured } from '../../world/architecture/featuredBase'
 
 function destination(recipe: PlanetRecipe) {
   const biome = cleanRecipeId(recipe.id)

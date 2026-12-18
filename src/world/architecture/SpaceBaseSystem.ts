@@ -21,6 +21,7 @@ import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { generateWorldSpaceBase } from './archetypes'
+import { gardenDesign } from './spaceBaseGardens'
 import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
 import {
   buildBiosphereButterflyGeometry,
@@ -38,6 +39,7 @@ import {
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
+  type BaseDetail,
   type BuiltSpaceBase,
   type ColliderMeshData,
   type SpaceBaseLod,
@@ -88,6 +90,7 @@ const BASE_MOVER_POLL_TICKS = 15
 
 interface PendingBaseBuild {
   readonly plan: SpaceBasePlan
+  readonly detail?: BaseDetail
   readonly acrossMode: 'auto' | 'above'
   readonly localGroundY?: (lx: number, lz: number) => number
 }
@@ -274,7 +277,7 @@ export class SpaceBaseSystem implements System {
     // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
     // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
     const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
-    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY)
+    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
     if (needCollider) entry.colliderData = built.collider
 
     const solidGeom = buildMergedSolidBuffer(built)
@@ -314,7 +317,7 @@ export class SpaceBaseSystem implements System {
     if (!entry.solidMeshes[1]) this.ensureLod(entry, 1)
     if (entry.colliderData) return entry.colliderData
     const ctx = entry.buildCtx!
-    const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY)
+    const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY, ctx.detail)
     entry.colliderData = built.collider
     this.maybeReleaseBuildCtx(entry)
     return entry.colliderData
@@ -353,7 +356,8 @@ export class SpaceBaseSystem implements System {
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
       const isArrival = p === arrival
-      const plan = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
+      const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
+      const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
@@ -381,7 +385,7 @@ export class SpaceBaseSystem implements System {
       if (deferDistant) {
         // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
         // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
         refBuilt = built3
         initLod = 3
         lodTris[3] = built3.triangleCount
@@ -412,9 +416,9 @@ export class SpaceBaseSystem implements System {
       } else {
         // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
         // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY)
-        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY)
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
+        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
         const builtByLod = [null, built1, built2, built3] as const
         refBuilt = built1
         initLod = Math.max(1, this.minLod) as SpaceBaseLod
@@ -496,7 +500,7 @@ export class SpaceBaseSystem implements System {
         solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
         glassMeshes: glassList,
         lodTris,
-        buildCtx: { plan, acrossMode, localGroundY },
+        buildCtx: { plan, acrossMode, localGroundY, detail },
         mistMesh,
         butterflyMesh,
         collider,

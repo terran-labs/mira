@@ -281,6 +281,11 @@ export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
       return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
     }
   }
+  const approach = sampler.data.spaceBases?.[0]?.featured
+  if (approach) {
+    const { x, z, heading } = approach
+    return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
+  }
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const v = L.volcano
