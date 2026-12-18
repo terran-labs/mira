@@ -62,30 +62,28 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   if (level !== 0) return
 
   const seat = (x: number, y: number) => chestFront(x, y) + .002
-  const corslet = (x: number, y: number) => chestFront(x, y) - .0035
   const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
+  add('shell', plate([[-.049, .254], [0, .246], [.049, .254], [.071, .221], [.060, .178],
+    [.037, .156], [0, .150], [-.037, .156], [-.060, .178], [-.071, .221]], seat, .006, .90))
   for (const side of [-1, 1]) {
     const wing: [number, number][] = [[.055, .443], [.087, .452], [.123, .445], [.158, .429],
       [.180, .409], [.191, .392], [.175, .378], [.146, .377], [.101, .387], [.064, .401]]
     const mirrored = (points: [number, number][]) => side === 1 ? points
       : points.map(([x, y]): [number, number] => [-x, y]).reverse()
     add('shell', plate(mirrored(wing), seat, .006))
+    const breast: [number, number][] = [[.065, .375], [.118, .378], [.157, .365], [.178, .340],
+      [.169, .300], [.143, .265], [.109, .256], [.080, .267], [.051, .285], [.062, .319]]
+    add('shell', plate(mirrored(breast), seat, .008, .9))
     const line = (color: Surface, points: readonly (readonly [number, number])[], width: number,
-      surface = corslet) => add(color, inlay(points.map(([x, y]) => [side * x, y]), width,
-      color === 'gold' ? surface : (x, y) => surface(x, y) - .0008))
+      surface: (x: number, y: number) => number) =>
+      add(color, inlay(points.map(([x, y]) => [side * x, y]), width, surface))
 
-    // The chest stays continuous between narrow panel joints. Light occupies only short stretches.
-    line('gold', [[.017, .296], [.030, .260], [.066, .246], [.108, .221], [.157, .244], [.173, .271]], .0032)
-    line('gold', [[.042, .332], [.071, .327], [.092, .305], [.123, .294], [.153, .314], [.180, .317]], .003)
-    line('gold', [[.017, .294], [.014, .260], [.026, .227], [.049, .202], [.085, .193], [.116, .164], [.123, .13]], .0028)
-    line('gold', [[.016, .260], [.037, .253], [.068, .243], [.1, .251]], .0026)
-    line('amber', [[.052, .36], [.068, .359], [.091, .348], [.111, .349]], .0028)
-    line('amber', [[.085, .31], [.095, .300], [.123, .290], [.136, .298]], .0030)
-    line('amber', [[.139, .238], [.151, .244], [.160, .252]], .0026)
-    line('cyan', [[.116, .344], [.122, .341], [.125, .331]], .0026)
-    line('cyan', [[.068, .232], [.076, .229], [.085, .229]], .0024)
-    line('gold', [[0, .473], [.035, .474], [.046, .484], [.080, .486], [.100, .491]], .0026, collarFront)
-    line('amber', [[.047, .452], [.056, .464], [.081, .470], [.097, .475]], .0028, collarFront)
+    // Two branches lead out from the hex before terminating on each ceramic plane.
+    const inset = (x: number, y: number) => chestFront(x, y) - .0085
+    line('amber', [[.051, .354], [.068, .354], [.086, .347], [.110, .347]], .0065, inset)
+    line('cyan', [[.116, .344], [.125, .340], [.129, .334]], .0042, inset)
+    line('amber', [[.052, .313], [.075, .313], [.096, .300], [.113, .297]], .006, inset)
+    line('gold', [[0, .473], [.035, .474], [.047, .483], [.073, .486], [.089, .489]], .0038, collarFront)
   }
 }
 
@@ -182,13 +180,11 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
     const [top, bottom, width] = limb === 'thigh' ? [-.081, -.323, .047]
       : limb === 'upperArm' ? [-.079, -.221, .032] : [-.038, -.206, .029]
     const span = top - bottom
-    const surface = (x: number, y: number) => frontOf(source, x, y) - .0028
-    add('gold', inlay([[-width, top], [-width * .77, top - span * .29],
-      [-width * .14, top - span * .41], [width * .49, top - span * .53],
-      [width * .7, bottom]], .0027, surface))
-    add('gold', inlay([[width, top], [width * .78, top - span * .28],
-      [width * .10, top - span * .445], [-width * .58, top - span * .61],
-      [-width * .72, bottom]], .0027, surface))
+    const surface = (x: number, y: number) => frontOf(source, x, y) + .0015
+    add('shell', plate([[-width * .59, top], [width * .45, top], [width * .92, top - span * .18],
+      [width, top - span * .45], [width * .66, top - span * .75], [width * .19, bottom],
+      [-width * .38, bottom + span * .05], [-width * .75, top - span * .70],
+      [-width * .90, top - span * .34]], surface, .0085, .88))
     return
   }
 

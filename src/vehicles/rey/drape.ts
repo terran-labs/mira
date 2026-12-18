@@ -107,7 +107,7 @@ export class ReyDrape {
       sample.copy(row === shoulder + drop ? binding : linen)
       // Gather shadow fades out at the shoulders. The moving folds below are lit by their normals.
       const gather = Math.max(0, 1 - row / (shoulder + 1))
-      const valley = 0.5 - 0.5 * Math.sin(u * 12 + 0.45)
+      const valley = 0.5 - 0.5 * Math.sin(u * 6 + 0.9)
       sample.multiplyScalar(1 - gather * (0.12 + folds * 0.13 * valley))
       sample.g *= 0.92
       sample.b *= 0.78
@@ -172,7 +172,7 @@ export class ReyDrape {
     const trail = Math.sin(pitch)
     const drift = clamp(this.drift + this.gravity.x * 0.16, -0.25, 0.25)
     const airflow = Math.min(1, speed / 22)
-    const flutter = folds * (0.002 + airflow * 0.036)
+    const flutter = folds * (0.008 + airflow * 0.049)
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
       const edge = u * u
@@ -182,7 +182,7 @@ export class ReyDrape {
       const shoulderX = 0.30 * u
       const shoulderY = 0.37 - 0.026 * edge
       const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow
-      const pleat = folds * Math.sin(u * 12 + 0.45) * 0.016
+      const pleat = folds * (Math.sin(u * 6 + 0.9) * 0.019 + Math.sin(u * 2.4 - 0.4) * 0.013)
       for (let row = 0; row <= shoulder; row++) {
         const t = row / shoulder
         this.write(row * (width + 1) + col, this.torsoMatrix,
@@ -191,21 +191,21 @@ export class ReyDrape {
           cubic(rootZ, rootZ + 0.045, shoulderZ - 0.055, shoulderZ, t) + pleat * t * t)
       }
       for (let row = 1; row <= drop; row++) {
-        const t = row / drop
+        // Spend the last strip on the binding without adding a row or a separate draw.
+        const t = row === drop ? 1 : 0.974 * row / (drop - 1)
         const slack = 1 - t
-        // The cloth widens through its body, then rounds inward and rises at both hem corners.
-        const length = (0.92 - edge * (0.085 + 0.15 * edge)) * t
+        const length = (0.91 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u) * t
         const fullness = 4 * t * slack
-        const widthChange = (0.027 + airflow * 0.022) * fullness - 0.040 * t * t
-        const gather = pleat * slack * slack * slack
-        // A broad fold moves from yoke to hem. Its amplitude softens at the free edges.
-        const wave = flutter * t * (1 - 0.30 * t) * (1 - 0.45 * edge)
-          * Math.sin(this.phase - 6.2 * t + u * 2.4 + u * edge)
-        const belly = (0.049 + 0.047 * airflow) * (1 - 0.52 * edge) * fullness
+        const widthChange = (0.016 + airflow * 0.030) * fullness + (0.034 + airflow * 0.03) * t
+        // The shoulder gathers open into a broader bias fold that still reaches the bound edge.
+        const fold = lerp(pleat, folds * Math.sin(u * 3.4 + 1.7 * t + 0.15) * 0.033, t)
+        const wave = flutter * t * (1 - 0.30 * t) * (1 - 0.30 * edge)
+          * Math.sin(this.phase - 5.6 * t + u * 3.1 + u * edge)
+        const belly = (0.049 + 0.047 * airflow) * (1 - 0.40 * edge) * fullness
         this.write((shoulder + row) * (width + 1) + col, this.torsoMatrix,
-          shoulderX + drift * t * t + u * widthChange,
-          shoulderY - length * fall + 0.55 * gather + (belly + wave) * trail - 0.060 * t * t * trail,
-          shoulderZ + length * trail + gather + (belly + wave) * fall)
+          shoulderX + (drift + 0.028) * t * t + u * widthChange,
+          shoulderY - length * fall + 0.55 * fold * slack + (belly + wave) * trail - 0.060 * t * t * trail,
+          shoulderZ + length * trail + fold + (belly + wave) * fall)
       }
     }
   }
