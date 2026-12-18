@@ -56,7 +56,12 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
   expect(ground.heightAt(layout.spawns[0].x, layout.spawns[0].z)).toBeGreaterThan(0)
 
   for (const [x, z] of [[9, 3], [-3, 6], [5, -8], [-13, 0], [4, -18]]) {
-    expect(ground.heightAt(x, z)).toBe(previousGround.heightAt(x, z))
+    expect(ground.heightAt(x, z), `protected corridor at (${x}, ${z})`).toBe(previousGround.heightAt(x, z))
+  }
+  for (let z = -32; z >= -56; z -= cell) {
+    const height = ground.heightAt(0, z)
+    expect(height, `wet inlet centre at (0, ${z})`).toBeLessThan(0)
+    expect(height, `protected inlet centre at (0, ${z})`).toBe(previousGround.heightAt(0, z))
   }
   // The redesigned rock must remain dry and separated from the mainland.
   expect(ground.heightAt(-41, -305)).toBeGreaterThan(0)
@@ -64,7 +69,9 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
     expect(ground.heightAt(x, z)).toBeLessThan(0)
   }
 
-  let shorelineDifference = false
+  const inletEdge = Math.max(20, 17 + cell * Math.SQRT2)
+  let westBankChanged = false
+  let eastBankChanged = false
   let changedInterior = false
   let westVaries = false
   let northVaries = false
@@ -73,12 +80,25 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
     for (let col = 0; col < n; col++) {
       const index = row * n + col
       const x = col * cell - size / 2
-      const exact = Math.abs(x) <= 170 && z >= -380 && z <= 85
-      if (heights[index] !== previous.heights[index]) {
-        // The only part of the protected basin being resculpted is the
-        // offshore rock and its submerged apron, inside this 30 m radius.
-        if (exact) shorelineDifference ||= (x + 43) ** 2 + (z + 304) ** 2 >= 30 ** 2
-        else changedInterior = true
+      const before = previous.heights[index], after = heights[index]
+      const basin = Math.abs(x) <= 170 && z >= -380 && z <= 85
+      const inletBank = Math.abs(x) >= inletEdge && Math.abs(x) < 36 && z > -38 && z < -9
+      if (inletBank) {
+        const vertex = `${x < 0 ? 'west' : 'east'} inlet vertex at (${x}, ${z})`
+        // The interpolated shoreline can move inside a cell even when the
+        // stored heights keep their sign.
+        if (before < 0) expect(after, vertex).toBeLessThan(0)
+        else expect(after, vertex).toBeGreaterThanOrEqual(Math.min(before, 0.5))
+        expect(Math.abs(after - before), vertex).toBeLessThanOrEqual(1.1 + 1e-6)
+        if (after !== before) {
+          if (x < 0) westBankChanged = true
+          else eastBankChanged = true
+        }
+      } else if (after !== before) {
+        if (!basin) changedInterior = true
+        else if ((x + 43) ** 2 + (z + 304) ** 2 >= 30 ** 2) {
+          throw Error(`Protected basin vertex at (${x}, ${z}) changed from ${before} to ${after}`)
+        }
       }
     }
     expect(heights[row]).toBe(heights[(n - 1) * n + row])
@@ -87,7 +107,8 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
     northVaries ||= heights[row] !== heights[0]
   }
   expect(heights.every(Number.isFinite)).toBe(true)
-  expect(shorelineDifference).toBe(false)
+  expect(westBankChanged, 'west inlet bank must change').toBe(true)
+  expect(eastBankChanged, 'east inlet bank must change').toBe(true)
   expect(changedInterior).toBe(true)
   expect(westVaries).toBe(true)
   expect(northVaries).toBe(true)
