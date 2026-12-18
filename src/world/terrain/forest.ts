@@ -89,7 +89,7 @@ export function compactAlpineGroves(plants: number[], size: number, islandRadius
   }
 
   const slots = new Uint16Array(plants.length / TREE_STRIDE)
-  let kept = 0, outermost = 0, farthest = -1
+  let kept = 0
   for (let i = 0; i < slots.length; i++) {
     const at = i * TREE_STRIDE
     const x = plants[at], z = plants[at + 2]
@@ -104,15 +104,9 @@ export function compactAlpineGroves(plants: number[], size: number, islandRadius
         const edge = 33 + 2 * Math.cos(3 * angle) + Math.sin(5 * angle)
         if (reach > edge) continue
       }
-      if (distance > farthest) { farthest = distance; outermost = kept }
       slots[kept++] = i
       break
     }
-  }
-  // A tiny, already-clumped forest may fit completely. Trim its outermost slot first.
-  if (kept > 0 && kept === slots.length) {
-    slots.copyWithin(outermost, outermost + 1)
-    kept--
   }
   for (let i = 0; i < kept; i++) {
     const at = slots[i] * TREE_STRIDE, to = i * TREE_STRIDE

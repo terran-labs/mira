@@ -8,6 +8,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { ALPINE_VALLEY_SEED, alpineAscentBranchRoute } from '../../src/world/terrain/alpineValley'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -46,6 +47,12 @@ it.each([1, 2])('keeps the valley lake open and the frozen shore road dry after 
   expect(reply.key).toBe(key)
   const data = reply.data
   expect(data.settings.alpineRelief).toBe(alpineRelief)
+  if (alpineRelief === 2) {
+    expect(data.treeOriginalSlots?.length).toBe(data.trees.length / TREE_STRIDE)
+    expect(data.treeOriginalSlots?.every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true)
+  } else {
+    expect(data.treeOriginalSlots).toBeUndefined()
+  }
   const ascent = data.alpineAscent
   const lake = ascent?.lake
   const frozen = ascent?.frozenShore
