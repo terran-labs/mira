@@ -6,6 +6,7 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'terrain.alpineAscent': 1,
   'terrain.alpineRelief': 4,
   'terrain.treeCover': 0.7,
+  'terrain.nightLife': 0,
   'world.grottos': 0,
   'water.thermalVents': 0,
   'terrain.snowLine': 0.64,
@@ -14,6 +15,9 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'sun.timeOfDay': 9.2,
   'sun.ambient': 0.48,
   'sky.exposure': 0.26,
+  // Keep the astronomical sky and the occasional aurora over the divide.
+  'weather.auroraFrequency': 0.06,
+  'sky.meteors': 0.2,
   'weather.cloudCoverage': 0.19,
   'weather.cloudDensity': 0.24,
   'weather.cloudElevation': 0.8,

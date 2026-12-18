@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { worldGravity } from '../../shared/params'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { PLANETS } from '../../src/world/planets'
 import { effectiveDayLength, formatDayLength, rotationHours } from '../../src/world/sky/dayCycle'
 import { EARTH_GRAVITY, PLANET_LORE, formatGravity, formatTemperature, planetCard, planetCardById, planetDaySeconds, planetGravity } from '../../src/world/planetFacts'
@@ -75,6 +76,8 @@ describe('planet cards', () => {
     expect(fact('ice', 'surface').value).toMatch(/frozen sea$/)
     expect(fact('archipelago', 'surface').value).toBe('70% sea')
     expect(fact('alpine', 'air').detail).toBe('Aurora 105%')
+    expect(fact('alpine', 'weather').detail).toContain(`${Math.round(100 * ALPINE_SIERRA_SETTINGS['weather.cloudCoverage'])}% cloud`)
+    expect(fact('alpine', 'surface').value).not.toMatch(/sea/)
     expect(fact('swamp', 'weather').detail).toMatch(/70% cloud$/)
     expect(fact('swamp', 'air').value).toMatch(/^Dense/)
   })

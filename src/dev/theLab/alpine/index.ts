@@ -111,7 +111,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   page.innerHTML = `
     <header class="alpine-head">
       <div><p class="alpine-label">Solar Laboratory · Field study</p><h2 id="alpine-title" tabindex="-1">Alpine</h2></div>
-      <p>Follow the fractures from the skyline to the shore. Try Traverse to inspect the rock under four wheels. This experiment runs separately from the Alpine drive.</p>
+      <p>Play Sierra Light to explore the glacial valley in morning light. New Alpine worlds use the same landscape and follow the sun through the day. The vista below is an earlier field study.</p>
     </header>
     <div class="alpine-viewer">
     <div class="alpine-vista" id="alpine-vista" tabindex="-1" aria-label="Alpine vista">
@@ -158,8 +158,8 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     <nav class="alpine-jumps" aria-label="Alpine study sections">
       <a data-sierra-drive>Play Sierra Light</a>
       <a data-sierra-seed-one>Play Sierra Light on seed 1</a>
-      <a data-alpine-drive>Drive Alpine Ascent</a>
-      <a data-alpine-seed-one>Drive Alpine Seed 1</a>
+      <a data-alpine-drive>Earlier Alpine Ascent</a>
+      <a data-alpine-seed-one>Earlier Ascent on seed 1</a>
       <a href="#alpine-looks-title">Looks</a>
       <a href="#alpine-terrain-title">Terrain</a>
       <a href="#alpine-field-title">References</a>
