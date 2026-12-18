@@ -53,6 +53,7 @@ import {
   wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import type { CloudBackdrop } from './CloudBackdrop'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -190,6 +191,7 @@ export class TAAUNode extends Node {
   static get type(): string { return 'TAAUNode' }
 
   readonly isTAAUNode = true
+  cloudBackdrop?: CloudBackdrop
   readonly updateBeforeType = NodeUpdateType.FRAME
 
   private readonly beautyNode: N
@@ -400,14 +402,14 @@ export class TAAUNode extends Node {
     const out = renderer.getDrawingBufferSize(_size)
     const outW = Math.max(1, out.width), outH = Math.max(1, out.height)
 
-    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
-
     if (this._targets[0].width !== outW || this._targets[0].height !== outH) {
       this.setSize(outW, outH)
     }
 
     const readTarget = this._targets[this._readIndex]
     const writeTarget = this._targets[1 - this._readIndex]
+    this.cloudBackdrop?.draw(frame, writeTarget)
+    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     // Mirror mipmap settings if a downstream consumer (such as GlassPost) enabled them on the initial output texture.
     if (this._targets[1].texture.generateMipmaps && !this._targets[0].texture.generateMipmaps) {
       this._targets[0].texture.generateMipmaps = true
@@ -434,6 +436,7 @@ export class TAAUNode extends Node {
     this.depthNode.build(builder)
     if (this.velocityNode) this.velocityNode.build(builder)
     this.beautyNode.build(builder)
+    this.cloudBackdrop?.setup(builder)
 
     if (builder.renderPipeline && !builder.context.renderPipelineState.viewOffsetOwner) {
       builder.context.renderPipelineState.viewOffsetOwner = this
@@ -662,6 +665,7 @@ export class TAAUNode extends Node {
   }
 
   dispose(): void {
+    this.cloudBackdrop?.dispose()
     this._targets[0].dispose()
     this._targets[1].dispose()
     this._resolveMaterial.dispose()
