@@ -1,6 +1,6 @@
 import { RECIPE_IDS } from '../../../shared/recipes'
 import { GAMEPLAY_STATES } from '../../audio/score/soundscapes'
-import { sections } from './routes'
+import { npcStudyFromQuery, sections } from './routes'
 import {
   SPACE_BASE_DESIGN_IDS,
   SPACE_BASE_LIGHTING_IDS,
@@ -83,6 +83,8 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         choice('env', ['surface', 'underwater']); number('morph', 0, 100)
         break
     }
+  } else if (section === 'npcs') {
+    result.set('item', npcStudyFromQuery(query).id)
   } else if (section !== 'in this build') {
     if (exhibit === 'water-splashes') {
       result.set('item', 'water-splashes')

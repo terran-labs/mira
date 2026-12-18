@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
-const views = vi.hoisted(() => ({ planet: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), collection: vi.fn() }))
+const views = vi.hoisted(() => ({ planet: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), npcs: vi.fn(), collection: vi.fn() }))
 vi.mock('../../src/dev/theLab/lifetime', () => ({ labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn() }))
 vi.mock('../../src/ui/scrollBoundaryFade', () => ({ mountScrollBoundaryFades: vi.fn() }))
 vi.mock('../../src/ui/cardClose', () => ({ CARD_CLOSE: '', trackFocusModality: vi.fn() }))
@@ -9,9 +9,11 @@ vi.mock('../../src/dev/theLab/showcaseView', () => ({ mountShowcase: vi.fn() }))
 vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.planet }))
 vi.mock('../../src/dev/theLab/spaceBasesWorkbench', () => ({ mountSpaceBases: views.spaceBases }))
 vi.mock('../../src/dev/theLab/audioWorkbench', () => ({ mountAudio: views.audio }))
+vi.mock('../../src/dev/theLab/npcs', () => ({ mountNpcs: views.npcs }))
 vi.mock('../../src/dev/theLab/page', () => ({ mountCollection: views.collection }))
 
 class Element extends EventTarget {
+  id = ''
   dataset: Record<string, string> = {}
   hidden = true
   href = ''
@@ -21,6 +23,9 @@ class Element extends EventTarget {
   attributes = new Map<string, string>()
   append(child: Element) {
     this.children.push(child)
+  }
+  prepend(child: Element) {
+    this.children.unshift(child)
   }
   setAttribute(key: string, value: string) {
     this.attributes.set(key, value)
@@ -36,6 +41,7 @@ afterEach(() => {
 it.each(sections)('mounts %s from its navigation link', async (section) => {
   vi.resetModules()
   const url = new URL('https://example.test/lab.html?section=' + section.toLowerCase())
+  if (section === 'NPCs') url.searchParams.set('item', 'omega-pilot')
   const nodes = new Map<string, Element>()
   const get = (id: string) => {
     if (!nodes.has(id)) nodes.set(id, new Element())
@@ -55,19 +61,26 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
   await vi.waitFor(() => {
     const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
     expect(current.map((link) => link.textContent)).toEqual([section])
-    const panel =
-      section === 'Vehicles' ? '#showroom'
-        : section === 'Planets' ? '#planet-panel'
-          : section === 'Space Bases' ? '#space-bases-panel'
-            : section === 'Audio' ? '#audio-panel'
-              : section === 'In This Build' ? '#showcase'
-                : '#collection'
-    expect(get(panel).hidden).toBe(false)
-    if (section === 'Planets') expect(views.planet).toHaveBeenCalledOnce()
-    else if (section === 'Space Bases') expect(views.spaceBases).toHaveBeenCalledOnce()
-    else if (section === 'Audio') expect(views.audio).toHaveBeenCalledOnce()
-    else if (section === 'Vehicles') expect(get(panel).children[0].src).toContain('/vehicle-lab.html?')
-    else if (section !== 'In This Build') expect(views.collection).toHaveBeenCalledWith(section === 'Effects' ? 'FX' : section, expect.any(AbortSignal))
+    if (section === 'NPCs') {
+      const panel = get('main').children[0]
+      expect(panel?.id).toBe('npc-panel')
+      expect(views.npcs).toHaveBeenCalledExactlyOnceWith(panel, url.searchParams, expect.any(AbortSignal))
+      expect(views.collection).not.toHaveBeenCalled()
+    } else {
+      const panel =
+        section === 'Vehicles' ? '#showroom'
+          : section === 'Planets' ? '#planet-panel'
+            : section === 'Space Bases' ? '#space-bases-panel'
+              : section === 'Audio' ? '#audio-panel'
+                : section === 'In This Build' ? '#showcase'
+                  : '#collection'
+      expect(get(panel).hidden).toBe(false)
+      if (section === 'Planets') expect(views.planet).toHaveBeenCalledOnce()
+      else if (section === 'Space Bases') expect(views.spaceBases).toHaveBeenCalledOnce()
+      else if (section === 'Audio') expect(views.audio).toHaveBeenCalledOnce()
+      else if (section === 'Vehicles') expect(get(panel).children[0].src).toContain('/vehicle-lab.html?')
+      else if (section !== 'In This Build') expect(views.collection).toHaveBeenCalledWith(section === 'Effects' ? 'FX' : section, expect.any(AbortSignal))
+    }
     expect(get('nav').children.map((link) => new URL(link.href, url).searchParams.get('section'))).toEqual(
       sections.map((s) => s.toLowerCase()),
     )

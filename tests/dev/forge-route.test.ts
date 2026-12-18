@@ -1,9 +1,19 @@
 import { expect, it } from 'vitest'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
-import { sections, sectionFromQuery } from '../../src/dev/theLab/routes'
+import { npcStudyFromQuery, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
 
 const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
+
+it('keeps the Omega pilot selection inside NPCs and falls back for unknown studies', () => {
+  const npc = { section: 'npcs', item: 'omega-pilot' }
+  expect(route('forge=npcs&item=omega-pilot')).toEqual(npc)
+  expect(route('forge=npcs&item=rey&vehicle=rey&lineup=1')).toEqual(npc)
+  expect(npcStudyFromQuery(new URLSearchParams('section=npcs&item=rey')).id).toBe(npc.item)
+  expect(route('forge=space-bases&mode=drive&vehicle=rey')).toEqual({
+    section: 'space bases', mode: 'drive', vehicle: 'rey',
+  })
+})
 
 it('opens each real section and defaults unknown routes to In This Build', () => {
   for (const section of sections) expect(sectionFromQuery(forgeRoute(new URLSearchParams({ forge: section })))).toBe(section)
