@@ -241,8 +241,8 @@ export const sierraBasinPass: TerrainPass = {
         const x = i*cell - half
         const wx = .5*smooth(.87,1,Math.abs(x)/half)
         const otherX = x - Math.sign(x)*size
-        // Preserve the original inlet, lake bed, launch and wildlife shelf
-        // before blending out into the new glacial structure.
+        // Keep the outer wall blend off the inlet, lake, launch and wildlife
+        // shelf. The isolated rock uses its own profile within the lake.
         const useRelief = relief ? smooth(0, 85, Math.max(Math.abs(x) - 170, -z - 380, z - 85)) : 0
         let y: number
         if (relief && useRelief === 1) {

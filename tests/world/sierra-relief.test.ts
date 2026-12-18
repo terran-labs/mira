@@ -41,8 +41,13 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
   expect(ground.heightAt(0, -150)).toBeLessThan(0)
   expect(ground.heightAt(layout.spawns[0].x, layout.spawns[0].z)).toBeGreaterThan(0)
 
-  for (const [x, z] of [[9, 3], [-3, 6], [5, -8], [-13, 0], [4, -18], [-41, -305]]) {
+  for (const [x, z] of [[9, 3], [-3, 6], [5, -8], [-13, 0], [4, -18]]) {
     expect(ground.heightAt(x, z)).toBe(previousGround.heightAt(x, z))
+  }
+  // The redesigned rock must remain dry and separated from the mainland.
+  expect(ground.heightAt(-41, -305)).toBeGreaterThan(0)
+  for (const [x, z] of [[-67, -304], [-19, -304], [-43, -328], [-43, -280]]) {
+    expect(ground.heightAt(x, z)).toBeLessThan(0)
   }
 
   let shorelineDifference = false
@@ -56,7 +61,9 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
       const x = col * cell - size / 2
       const exact = Math.abs(x) <= 170 && z >= -380 && z <= 85
       if (heights[index] !== previous.heights[index]) {
-        if (exact) shorelineDifference = true
+        // The only part of the protected basin being resculpted is the
+        // offshore rock and its submerged apron, inside this 30 m radius.
+        if (exact) shorelineDifference ||= (x + 43) ** 2 + (z + 304) ** 2 >= 30 ** 2
         else changedInterior = true
       }
     }

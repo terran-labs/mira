@@ -187,7 +187,7 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   }
   const scene=new THREE.Scene()
   const camera=new THREE.PerspectiveCamera()
-  const animals=createSierraFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04)
+  const animals=createSierraFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true)
   try {
     for (const seconds of [0,0.5,2,5]) animals.update(seconds)
     expect(scene.getObjectByName('Mule deer buck')?.position.y).toBeGreaterThan(0)
