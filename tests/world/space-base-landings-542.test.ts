@@ -6,7 +6,7 @@ import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, MAX_DRIVABLE_RAMP_TAN, type D
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { anchorRampPointsToTerrain } from '../../src/world/architecture/rampGrounding'
 import { resolveDeckLandings, resolveRoads } from '../../src/world/architecture/roadLanding'
-import { ribbonEdges, ribbonNormals, ribbonTriangles, skybridgeCenterline, type RoadPoint } from '../../src/world/architecture/roadRibbon'
+import { ribbonEdges, ribbonNormals, ribbonTriangles, skybridgeCenterline, type RoadPoint, type RoadVertex } from '../../src/world/architecture/roadRibbon'
 
 function surfaceHits(vertices: Float32Array, indices: Uint32Array, x: number, z: number, edges = false): number[] {
   const hits: number[] = []
@@ -78,6 +78,19 @@ describe('Space base road landings', () => {
     }
     expect(occurrences).toBeGreaterThan(1)
     expect(atStation.size).toBe(1)
+  })
+
+  it('lights coincident landing cuts continuously across separately clipped faces', () => {
+    const a: RoadVertex = [0, 8, 1]
+    const b: RoadVertex = [2, 8, 1]
+    const cutA: RoadVertex = [0, 8, 1 + 1e-12]
+    const cutB: RoadVertex = [2, 8, 1 + 1e-12]
+    const normals = ribbonNormals([[a, b, [0, 7, 0]], [cutB, cutA, [2, 8, 2]]])
+    expect(normals.get(cutA)).toEqual(normals.get(a))
+    expect(normals.get(cutB)).toEqual(normals.get(b))
+    const normal = normals.get(a)!
+    expect(normal[1]).toBeGreaterThan(0)
+    expect(Math.hypot(...normal)).toBeCloseTo(1)
   })
 
   it('joins a rotated hangar flank at roof height across both wheel tracks', () => {
