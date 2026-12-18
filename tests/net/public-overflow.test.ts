@@ -174,7 +174,7 @@ describe('public seat assignment', () => {
   it('an overflow room names itself when it refuses; every other refusal is unchanged on the wire', () => {
     const refusal = (name: string): string => {
       const room = new Room(name, { maxPlayers: 1 })
-      const hello = (n: string) => JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: n, params: {} })
+      const hello = (n: string) => JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, alpineRelief4: true, modes: 2, name: n, params: {} })
       const first = { send() {}, close() {} }
       room.connect(first); room.receive(first, hello('A'))
       const sent: string[] = []
@@ -451,7 +451,7 @@ describe('public overflow in the Worker', () => {
 
   it('refuses an exact overflow hello if the last player left in the meantime', () => {
     const room = new Room('public-alpine#834')
-    const hello = JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Driver', params: {} })
+    const hello = JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, alpineRelief4: true, modes: 2, name: 'Driver', params: {} })
     const host = { send() {}, close() {} }
     let code = 0
     const invitee = { send() {}, close(closed: number) { code = closed } }

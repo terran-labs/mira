@@ -509,7 +509,7 @@ export type ClientMessage =
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
       shareLocation?: boolean; deviceLabel?: string; deviceModel?: string
       aid?: string; build?: string; device?: string; backend?: string; quality?: number; ref?: string; creator?: string
@@ -645,6 +645,8 @@ export type ServerMessage =
       id: number
       slot: number
       room: string
+      /** This server does not clamp Alpine relief 4 to a different terrain. */
+      alpineRelief4?: true
       /** public, universe or private (shared/moderation.ts): who may moderate here. */
       roomKind?: 'public' | 'universe' | 'private'
       /** Bots' personality overrides set in this room, by bot id. */

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { applyStartWorld } from '../../src/core/startWorld'
+import { applyStartWorld, resumesLegacyAlpineHost } from '../../src/core/startWorld'
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
@@ -40,6 +40,11 @@ describe('ordinary Alpine world version', () => {
     expect(params.get('terrain.treeCover')?.value).toBe(0)
     expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
     expect(params.get('sun.timeOfDay')?.value).toBe(10)
+    expect(resumesLegacyAlpineHost('public-alpine#1', seed)).toBe(true)
+    expect(resumesLegacyAlpineHost('public-alpine#2', seed)).toBe(false)
+    expect(resumesLegacyAlpineHost('public-alpine', seed + 1)).toBe(false)
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    expect(resumesLegacyAlpineHost('public-alpine', seed)).toBe(false)
   })
 
   it.each([1, 373048, 82341])('selects Sierra for fresh seeded Alpine %i and writes an explicit share', seed => {
