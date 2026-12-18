@@ -9,7 +9,8 @@ const DETAIL = [
   { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6, folds: 0.55 },
 ] as const
 
-const { clamp, lerp } = T.MathUtils
+const { clamp, lerp, smoothstep } = T.MathUtils
+const foldAngle = (across: number, down: number) => across * (7.1 - 1.65 * down) + 1.3 * down + .55
 const bounded = (value: number, lo: number, hi: number) => clamp(Number.isFinite(value) ? value : 0, lo, hi)
 const cubic = (a: number, b: number, c: number, d: number, t: number) => {
   const s = 1 - t
@@ -105,10 +106,12 @@ export class ReyDrape {
       const row = Math.floor(i / (width + 1))
       const u = 2 * (i % (width + 1)) / width - 1
       sample.copy(row === shoulder + drop ? binding : linen)
-      // Gather shadow fades out at the shoulders. The moving folds below are lit by their normals.
       const gather = Math.max(0, 1 - row / (shoulder + 1))
-      const valley = 0.5 - 0.5 * Math.sin(u * 6 + 0.9)
-      sample.multiplyScalar(1 - gather * (0.12 + folds * 0.13 * valley))
+      const clothDown = Math.max(0, (row - shoulder) / drop)
+      const valley = 0.5 - 0.5 * Math.sin(foldAngle(u, clothDown))
+      // Keep a soft shadow in the base folds even under flat light. The traveling ripple
+      // still uses normals, so movement doesn't dirty or upload the color buffer.
+      sample.multiplyScalar(1 - .12 * gather - folds * (.14 + .09 * gather - .035 * clothDown) * valley * valley)
       sample.g *= 0.92
       sample.b *= 0.78
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
@@ -179,16 +182,22 @@ export class ReyDrape {
       const angle = u * COLLAR.halfArc
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
+      const wrap = smoothstep(Math.abs(u), .56, 1)
       const shoulderX = 0.30 * u
       const shoulderY = 0.37 - 0.026 * edge
       const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow
-      const pleat = folds * (Math.sin(u * 6 + 0.9) * 0.019 + Math.sin(u * 2.4 - 0.4) * 0.013)
+      const pleat = folds * Math.sin(foldAngle(u, 0)) * .027
       for (let row = 0; row <= shoulder; row++) {
         const t = row / shoulder
+        const roll = 4 * t * (1 - t)
+        const crest = .063 * wrap * roll * roll * smoothstep(t, .32, .66)
+        // The open edges turn forward onto the yoke, over the shoulder and then rearward.
+        // The back of the collar hangs rearward from its first row.
         this.write(row * (width + 1) + col, this.torsoMatrix,
-          cubic(rootX, rootX + 0.20 * u, shoulderX, shoulderX, t),
-          cubic(COLLAR.y, 0.507 - 0.018 * edge, shoulderY + 0.105, shoulderY, t) + pleat * t * t * 0.55,
-          cubic(rootZ, rootZ + 0.045, shoulderZ - 0.055, shoulderZ, t) + pleat * t * t)
+          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t),
+          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat * t * t,
+          cubic(rootZ, lerp(rootZ + .045, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+            + pleat * t * t * (1 - 1.45 * wrap * roll))
       }
       for (let row = 1; row <= drop; row++) {
         // Spend the last strip on the binding without adding a row or a separate draw.
@@ -198,7 +207,7 @@ export class ReyDrape {
         const fullness = 4 * t * slack
         const widthChange = (0.016 + airflow * 0.030) * fullness + (0.034 + airflow * 0.03) * t
         // The shoulder gathers open into a broader bias fold that still reaches the bound edge.
-        const fold = lerp(pleat, folds * Math.sin(u * 3.4 + 1.7 * t + 0.15) * 0.033, t)
+        const fold = folds * Math.sin(foldAngle(u, t)) * (.027 + .017 * t)
         const wave = flutter * t * (1 - 0.30 * t) * (1 - 0.30 * edge)
           * Math.sin(this.phase - 5.6 * t + u * 3.1 + u * edge)
         const belly = (0.049 + 0.047 * airflow) * (1 - 0.40 * edge) * fullness
