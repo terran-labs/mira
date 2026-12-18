@@ -107,7 +107,16 @@ export function sierraNeedleAtlas() {
   const rachis = (x: number) => 64 + 3.7 * Math.sin((x - 4) * Math.PI / 95) - 0.026 * (x - 4)
   for (let x = 4; x < 99; x += 9.5) {
     stroke(fine, x, rachis(x), x + 9.5, rachis(x + 9.5), 1.05)
-    stroke(body, x, rachis(x), x + 9.5, rachis(x + 9.5), 2.45)
+    stroke(body, x, rachis(x), x + 9.5, rachis(x + 9.5), 3.1)
+  }
+  // Younger needles fill the collar between the larger outgoing fans. Keep
+  // them short and bent forward so the center reads as foliage around wood.
+  for (let i = 0; i < 20; i++) {
+    const bits = hash2(i, 19, 4201), x = 7 + 4 * i + (bits & 7) * 0.36
+    const d = 4.5 + ((bits >>> 3) & 15) * 0.67
+    const side = i % 2 ? 1 : -1, y = rachis(x)
+    stroke(fine, x, y, x + 3 + d * 0.42, y + side * d, 0.79)
+    stroke(body, x, y, x + 3 + d * 0.42, y + side * d, 2.65)
   }
   // Stagger the branchlets so adjacent needles leave uneven lanes of daylight.
   // The far source reinforces the inner fans and keeps the outer gaps.
@@ -161,7 +170,7 @@ export function sierraNeedleAtlas() {
   const mips = []
   let fineLevel: Uint8Array = fine, bodyLevel: Uint8Array = body
   for (let width = SIZE; width >= 1; width /= 2) {
-    const blend = width <= 8 ? 1 : width === 16 ? 0.65 : width === 32 ? 0.24 : 0
+    const blend = width <= 8 ? 1 : width === 16 ? 0.72 : width === 32 ? 0.30 : 0
     const values = fineLevel.map((a, i) => Math.round(a + (bodyLevel[i] - a) * blend))
     const histogram = new Uint32Array(256)
     for (const value of values) histogram[value]++
@@ -171,10 +180,14 @@ export function sierraNeedleAtlas() {
     const scale = width === SIZE ? 1 : Math.max(0.80, Math.min(4, (cutoff + 3) / threshold))
     const rgba = new Uint8Array(values.length * 8)
     for (let i = 0; i < values.length; i++) {
-      const minAlpha = width <= 2 ? cutoff + 6 : 0
+      const x = i % width, y = Math.floor(i / width)
+      // A lobe's center ridge tracks v=0.5. Keep the two filter neighbours
+      // above cutoff through every mip so the twig never drops out at a tier change.
+      const spine = Math.abs(y + 0.5 - width * 0.5) <= Math.max(0.5, width / 90)
+        && x * SIZE / width <= SPRAY_WIDTH && (x + 1) * SIZE / width >= 2
+      const minAlpha = spine ? cutoff + 32 : width <= 2 ? cutoff + 6 : 0
       const alpha = Math.max(minAlpha, Math.min(255, Math.round(values[i] * scale)))
       const l = light[i] / 255
-      const x = i % width, y = Math.floor(i / width)
       const at = (y * width * 2 + x) * 4
       rgba.set([50 + 108 * l, 62 + 106 * l, 49 + 84 * l, alpha], at)
       rgba.set([barkR[i], barkG[i], barkB[i], 255], at + width * 4)

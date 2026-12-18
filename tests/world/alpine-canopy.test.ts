@@ -215,6 +215,12 @@ describe('Alpine canopy cutout', () => {
     try {
       const barkColors = new Set<number>()
       for (const { data, width, height } of texture.mipmaps) {
+        // Both texels sampled at v=0.5 must preserve the lobe's stem from root to tip.
+        const first = Math.max(0, Math.floor(sierraShootU(0) * width - 0.5))
+        const last = Math.min(width - 1, Math.ceil(sierraShootU(1) * width - 0.5))
+        for (let x = first; x <= last; x++) for (const y of [Math.floor((height - 1) / 2), Math.ceil((height - 1) / 2)]) {
+          expect(data[4 * (y * width + x) + 3]).toBeGreaterThanOrEqual(255 * SIERRA_NEEDLE_CUTOFF)
+        }
         for (const u of [0, 0.29, 0.66, 1]) for (const v of [0.04, 0.37, 0.71]) {
           const bark = (Math.floor(v * height) * width + Math.floor(sierraBarkU(u) * width)) * 4
           expect(data[bark + 3]).toBe(255)
@@ -258,6 +264,29 @@ describe('Alpine canopy cutout', () => {
           expect(last).toBeGreaterThanOrEqual(0)
           expect([p.getX(first), p.getY(first), p.getZ(first)]).toEqual([p.getX(last), p.getY(last), p.getZ(last)])
           expect([n.getX(first), n.getY(first), n.getZ(first)]).toEqual([n.getX(last), n.getY(last), n.getZ(last)])
+        } finally {
+          geometry.dispose()
+        }
+      }
+    }
+  })
+
+  it('anchors every Sierra foliage volume to a bark vertex in both tiers', () => {
+    for (const species of [SPECIES.alpineFir, SPECIES.alpineHemlock, SPECIES.alpineKrum]) {
+      for (const tier of ['near', 'far'] as const) {
+        const geometry = treeShape(species, tier, true)
+        try {
+          const p = geometry.getAttribute('position'), uv = geometry.getAttribute('uv')
+          const bark = new Set<string>(), roots: string[] = []
+          for (let i = 0; i < p.count; i++) {
+            const u = uv.getX(i)
+            if (u <= 0.5 && Math.abs(u - sierraShootU(0)) >= 1e-6) continue
+            const point = [p.getX(i), p.getY(i), p.getZ(i)].join(',')
+            if (u > 0.5) bark.add(point)
+            else roots.push(point)
+          }
+          expect(roots.length).toBeGreaterThan(0)
+          expect(roots.every(root => bark.has(root))).toBe(true)
         } finally {
           geometry.dispose()
         }

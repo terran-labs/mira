@@ -15,18 +15,24 @@ class SierraMesh {
   private readonly colors: number[] = []
   private readonly uv: number[] = []
   private readonly indices: number[] = []
+  private readonly foliageNormals: [number, Vector3][] = []
   readonly seams: [number, number][] = []
 
-  vertex(point: Vector3, color: Color, u: number, v: number): number {
+  vertex(point: Vector3, color: Color, u: number, v: number, normal?: Vector3): number {
     const index = this.positions.length / 3
     this.positions.push(point.x, point.y, point.z)
     this.colors.push(color.r, color.g, color.b)
     this.uv.push(u, v)
+    if (normal) this.foliageNormals.push([index, normal])
     return index
   }
 
   quad(a: number, b: number, c: number, d: number): void {
     this.indices.push(a, b, c, a, c, d)
+  }
+
+  triangle(a: number, b: number, c: number): void {
+    this.indices.push(a, b, c)
   }
 
   build(): BufferGeometry {
@@ -43,6 +49,7 @@ class SierraMesh {
       normals.setXYZ(a, n.x, n.y, n.z)
       normals.setXYZ(b, n.x, n.y, n.z)
     }
+    for (const [i, n] of this.foliageNormals) normals.setXYZ(i, n.x, n.y, n.z)
     return geometry
   }
 }
@@ -56,8 +63,9 @@ interface Ring {
   tangent?: Vector3
 }
 
-function wood(mesh: SierraMesh, rings: readonly Ring[], sides: number, phase: number, upright = false): void {
+function wood(mesh: SierraMesh, rings: readonly Ring[], sides: number, phase: number, upright = false): Vector3[] {
   const first = mesh.positions.length / 3, stride = sides + 1
+  const anchors: Vector3[] = []
   for (let i = 0; i < rings.length; i++) {
     const { center, radius, v, tint, flare = 0 } = rings[i]
     const tangent = rings[i].tangent ?? rings[Math.min(i + 1, rings.length - 1)].center.clone().sub(rings[Math.max(i - 1, 0)].center).normalize()
@@ -71,7 +79,9 @@ function wood(mesh: SierraMesh, rings: readonly Ring[], sides: number, phase: nu
       const grain = 0.041 * Math.sin(7 * a + v * 6.1) + 0.026 * Math.sin(4 * a - v * 12)
       const r = radius * (1 + ribs + grain)
       const color = tint.clone().multiplyScalar(0.94 + 0.06 * Math.cos(3 * a + v * 3.6))
-      mesh.vertex(center.clone().addScaledVector(across, Math.cos(a) * r).addScaledVector(cross, Math.sin(a) * r), color, sierraBarkU(u), v)
+      const p = center.clone().addScaledVector(across, Math.cos(a) * r).addScaledVector(cross, Math.sin(a) * r)
+      mesh.vertex(p, color, sierraBarkU(u), v)
+      if (j === 0) anchors.push(p)
     }
     mesh.seams.push([start, start + sides])
     if (i > 0) for (let j = 0; j < sides; j++) {
@@ -79,28 +89,35 @@ function wood(mesh: SierraMesh, rings: readonly Ring[], sides: number, phase: nu
       mesh.quad(lo, hi, hi + 1, lo + 1)
     }
   }
+  return anchors
 }
 
-function needles(mesh: SierraMesh, from: Vector3, to: Vector3, width: number, roll: number, tint: Color, near: boolean): void {
+/** A tapered foliage volume. Its longitudinal ridges carry the solid atlas stem. */
+function spray(mesh: SierraMesh, from: Vector3, center: Vector3, to: Vector3, width: number, depth: number, roll: number,
+  shade: Color, tint: Color, sides: number, interior = false): void {
   const direction = to.clone().sub(from).normalize()
-  const normal = vector(-direction.z, 0, direction.x).normalize().applyAxisAngle(direction, roll)
-  const first = mesh.positions.length / 3
-  const rows = near ? [0, 0.47, 1] : [0, 1]
-  for (let i = 0; i < rows.length; i++) {
-    const t = rows[i]
-    const center = from.clone().lerp(to, t)
-    center.y -= width * 0.48 * Math.sin(Math.PI * t)
-    const across = normal.clone().applyAxisAngle(direction, (t - 0.4) * roll * 0.64)
-    const span = width * (near ? [0.72, 1, 0.43][i] : 1 - t * 0.38)
-    const color = tint.clone().multiplyScalar(0.65 + t * 0.35)
-    const u = sierraShootU(t)
-    const v = roll > 0 ? 0.045 : 0.955
-    mesh.vertex(center.clone().addScaledVector(across, -span), color, u, v)
-    mesh.vertex(center.addScaledVector(across, span), color, u, 1 - v)
-    if (i > 0) {
-      const a = first + (i - 1) * 2
-      mesh.quad(a, a + 1, a + 3, a + 2)
-    }
+  const across = vector(-direction.z, 0, direction.x)
+  if (across.lengthSq() < 1e-6) across.set(1, 0, 0)
+  across.normalize().applyAxisAngle(direction, roll)
+  const up = across.clone().cross(direction).normalize()
+  const rim: Vector3[] = [], tones: Color[] = [], normals: Vector3[] = []
+  for (let i = 0; i < sides; i++) {
+    const angle = TAU * i / sides + 0.18
+    const wave = 0.87 + 0.13 * Math.cos(i * 3.7 + roll * 4)
+    rim.push(center.clone().addScaledVector(across, Math.cos(angle) * width * wave)
+      .addScaledVector(up, Math.sin(angle) * depth * wave))
+    tones.push(shade.clone().lerp(tint, smoothstep(-0.65, 0.9, Math.sin(angle)) * 0.83))
+    normals.push(across.clone().multiplyScalar(Math.cos(angle) / width).addScaledVector(up, Math.sin(angle) / depth).normalize())
+  }
+  const root = sierraShootU(0), middle = sierraShootU(0.47), tip = sierraShootU(1)
+  const a = mesh.vertex(from, shade, root, 0.5, direction.clone().negate())
+  const d = mesh.vertex(to, tint, tip, 0.5, direction)
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides, side = (i % 2 ? -1 : 1) * (interior ? 0.27 : 0.45)
+    const b = mesh.vertex(rim[i], tones[i], middle, i % 2 ? 0.5 + side : 0.5, normals[i])
+    const c = mesh.vertex(rim[j], tones[j], middle, i % 2 ? 0.5 : 0.5 + side, normals[j])
+    mesh.triangle(a, b, c)
+    mesh.triangle(b, d, c)
   }
 }
 
@@ -111,7 +128,7 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
   const spread = windswept ? 3.10 : fir ? 4.52 : 4.12
   const bend = windswept ? 1.64 : fir ? 0.42 : 0.85
   const bark = new Color(fir ? 0xd4c9bd : 0xcdc8bb), roots = new Color(0xa49c87)
-  const foliage = new Color(fir ? 0xc1ceab : 0xaebfac), inner = new Color(0x7e9081)
+  const foliage = new Color(fir ? 0xc3d0a4 : 0xaec4aa), inner = new Color(0x80947d)
   const mesh = new SierraMesh()
   const axis = (t: number) => {
     const sway = Math.sin(t * Math.PI) * t
@@ -135,72 +152,76 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
   for (const t of near ? [0.28, 0.52, 0.76, 0.92, 1] : [0.48, 0.79, 1]) {
     rings.push({ center: axis(t), radius: Math.max(0.004, stem.tip * (1 - t) ** 0.88), v: 0.556 + 0.41 * t, tint: bark })
   }
-  wood(mesh, rings, near ? (windswept ? 10 : 12) : 7, 0.18, true)
+  const bole = wood(mesh, rings, near ? (windswept ? 10 : 12) : 7, 0.18, true)
 
   const roll = (i: number, salt: number) => (hash2(i, salt, identity * 1999) & 65535) / 65535
-  const boughs = windswept ? 16 : 28
+  const boughs = windswept ? 12 : 18
   for (let i = 0; i < boughs; i++) {
-    if (!near && i % 4 === 2) continue
-    const t = 0.024 + 0.91 * (i + 0.85 * roll(i, 2)) / boughs
+    const secondary = i % 3 === 2
+    if (!near && secondary) continue
+    const t = 0.014 + 0.914 * (i + 0.66 * roll(i, 2)) / boughs
     const angle = i * GOLDEN_ANGLE + (roll(i, 3) - 0.5) * 0.96
     const dx = Math.cos(angle), dz = Math.sin(angle)
     const bias = windswept ? 0.83 + 0.35 * dx : 0.96 + 0.14 * dx
-    const gap = 0.72 + 0.28 * Math.sin(t * 29 + identity) ** 2
-    const reach = spread * (1 - t) ** 0.61 * bias * gap * lerp(0.79, 1.22, roll(i, 4))
-    const droop = reach * lerp(0.24, 0.42, roll(i, 5)) * (1 - t * 0.62)
+    const length = secondary ? 0.73 : 1
+    const reach = spread * length * (1 - t) ** 0.68 * bias * lerp(0.77, 1.17, roll(i, 4))
+    const droop = reach * lerp(0.23, 0.42, roll(i, 5)) * (1 - t * 0.55)
     const sweep = (roll(i, 6) - 0.5) * 0.9 + (windswept ? -0.24 : 0)
     const root = axis(t)
-    const shoulder = vector(dx * reach * 0.27, droop * 0.22, dz * reach * 0.27)
-    const curve = vector(Math.cos(angle + sweep * 0.36) * reach * 0.71, -droop * 0.21, Math.sin(angle + sweep * 0.36) * reach * 0.71)
-    const tipOffset = vector(Math.cos(angle + sweep) * reach, -droop, Math.sin(angle + sweep) * reach)
+    const shoulder = vector(dx * reach * 0.27, droop * 0.28, dz * reach * 0.27)
+    const curveAzimuth = angle + sweep * 0.43
+    const curve = vector(Math.cos(curveAzimuth) * reach * 0.71, -droop * 0.22, Math.sin(curveAzimuth) * reach * 0.71)
+    const tip = vector(Math.cos(angle + sweep) * reach, -droop, Math.sin(angle + sweep) * reach)
     const onBough = (s: number) => {
       const u = 1 - s
       return root.clone().addScaledVector(shoulder, 3 * u * u * s)
-        .addScaledVector(curve, 3 * u * s * s).addScaledVector(tipOffset, s ** 3)
+        .addScaledVector(curve, 3 * u * s * s).addScaledVector(tip, s ** 3)
     }
+    const start = Math.min(0.17, 0.59 * stem.tip * (1 - t) ** 0.88 / reach)
+    const width = Math.max(0.006, reach * 0.0185)
+    const lowerFork = i < (windswept ? 2 : 4) && !secondary
+    const knots = near ? [start, 0.28, 0.59, 0.97] : lowerFork ? [start, 0.59, 0.97] : [start, 0.97]
+    const limb = knots.map(s => {
+      const u = 1 - s
+      const tangent = shoulder.clone().multiplyScalar(u * u)
+        .addScaledVector(curve.clone().sub(shoulder), 2 * u * s)
+        .addScaledVector(tip.clone().sub(curve), s * s).normalize()
+      return { center: onBough(s), tangent, radius: width * (0.06 + 1.06 * u ** 1.5), v: 0.14 + 0.67 * s, tint: bark }
+    })
+    const anchors = wood(mesh, limb, near && lowerFork ? 4 : 3, angle)
+    const branchStart = anchors[0], branchEnd = anchors[anchors.length - 1]
+    const tone = inner.clone().lerp(foliage, 0.55 + 0.41 * roll(i, 12))
+    // Both tiers keep the solid shaft under the same irregular foliage volume.
+    const mid = onBough(0.46).add(vector(0, Math.min(0.29, reach * 0.09), 0))
+    const bowl = Math.min(windswept ? 0.99 : 1.30, reach * lerp(0.37, 0.50, roll(i, 13)))
+    const thickness = Math.min(0.89, reach * lerp(0.23, 0.30, roll(i, 14)))
+    spray(mesh, branchStart, mid, branchEnd, bowl, thickness, (roll(i, 18) - 0.5) * 1.28, inner, tone, windswept ? 3 : 4, true)
 
-    if (near ? i % 4 !== 2 : i === 0) {
-      const w = Math.max(0.006, reach * 0.018)
-      const boleRadius = stem.tip * (1 - t) ** 0.88
-      const start = Math.min(0.18, 0.66 * boleRadius / reach)
-      const primary = near && i % 4 === 0 && t < 0.47
-      const knots = primary ? [0, 0.19, 0.43, 0.68, 1] : (near || !windswept) ? [0, 0.27, 0.60, 1] : [0, 0.44, 1]
-      const limb = knots.map(s => {
-        const at = lerp(start, 0.95, s), u = 1 - at
-        const tangent = shoulder.clone().multiplyScalar(u * u)
-          .addScaledVector(curve.clone().sub(shoulder), 2 * u * at)
-          .addScaledVector(tipOffset.clone().sub(curve), at * at).normalize()
-        return { center: onBough(at), tangent, radius: w * (0.05 + 1.08 * (1 - s) ** 1.55), v: 0.20 + 0.55 * s, tint: bark }
-      })
-      wood(mesh, limb, primary ? 4 : 3, angle)
+    if (near) for (const side of [-1, 1]) {
+      const upper = side === 1
+      const socket = anchors[upper ? 1 : 2]
+      const heading = angle + sweep * (upper ? 0.33 : 0.64) + side * lerp(0.61, 1.22, roll(i, 20 + side))
+      const length = Math.min(1.34, reach * lerp(0.38, 0.58, roll(i, 26 + side)))
+      const end = socket.clone().add(vector(Math.cos(heading) * length, length * (upper ? 0.34 : -0.56), Math.sin(heading) * length))
+      const fork = wood(mesh, [
+        { center: socket, radius: width * 0.32, v: 0.33, tint: bark },
+        { center: end, radius: width * 0.065, v: 0.79, tint: bark },
+      ], 3, heading)
+      const at = socket.clone().lerp(end, 0.48)
+      at.y -= length * (upper ? 0.05 : 0.12)
+      spray(mesh, fork[0], at, fork[1], length * 0.49, length * 0.26, side * lerp(0.34, 0.92, roll(i, 29 + side)),
+        inner, tone, windswept ? 3 : 4)
     }
-
-    const clusters = near ? 3 : 2
-    for (let j = 0; j < clusters; j++) {
-      const along = 0.08 + (j + 0.28 * roll(i, 15 + j)) * (near ? 0.28 : 0.48)
-      const attach = onBough(along)
-      const twig = angle + sweep * along
-      const length = Math.min(near ? 1.08 : 1.61, reach * (near ? 0.43 : 0.61) * lerp(0.86, 1.17, roll(i, 31 + j)))
-      for (const side of [-1, 1]) {
-        const a = twig + side * lerp(0.43, 1.48, roll(i, 41 + j * 2 + side))
-        const tilt = (i + j) % 2 ? side : -side
-        const tip = attach.clone().add(vector(Math.cos(a) * length, length * (tilt > 0 ? 0.32 : -0.53), Math.sin(a) * length))
-        const tint = inner.clone().lerp(foliage, 0.15 + 0.16 * j + 0.30 * roll(i, 61 + j + side))
-        const spread = j === 0 ? 0.40 : 0.32
-        needles(mesh, attach, tip, length * lerp(spread, near ? 0.49 : 0.59, roll(i, 75 + j + side)), tilt * lerp(0.48, 1.24, roll(i, 83 + j)), tint, near)
-      }
-    }
-    if (near && i % 4 !== 2) {
-      const start = onBough(0.73), tip = onBough(1).add(vector(0, -reach * 0.04, 0))
-      needles(mesh, start, tip, reach * 0.083, (roll(i, 93) - 0.5) * 1.8, foliage, true)
+    if (near && !windswept && !secondary) {
+      const shoulder = anchors[2], end = branchEnd.clone().add(vector(0, -reach * 0.21, 0))
+      spray(mesh, shoulder, shoulder.clone().lerp(end, 0.48), end, reach * 0.23, reach * 0.13,
+        (roll(i, 33) - 0.5) * 1.8, inner, foliage, 3)
     }
   }
-  for (let i = 0; i < 6; i++) {
-    const a = i * GOLDEN_ANGLE
-    const t = 1 - i * 0.021
-    const length = 0.19 + i * 0.085
-    const tip = axis(t).add(vector(Math.cos(a) * length, -0.11 - 0.05 * i, Math.sin(a) * length))
-    needles(mesh, axis(t - 0.054), tip, length * 0.55, Math.sin(a) * 1.14, i < 3 ? foliage : inner, near)
+  const leader = bole[bole.length - 1]
+  for (const a of [0.8, 3.85]) {
+    const tip = leader.clone().add(vector(Math.cos(a) * 0.52, -0.96, Math.sin(a) * 0.52))
+    spray(mesh, leader, leader.clone().lerp(tip, 0.42), tip, 0.21, 0.18, a, inner, foliage, 3)
   }
   const limit = ALPINE_CROWN_RADIUS / 1.15
   for (let i = 0; i < mesh.positions.length; i += 3) {
