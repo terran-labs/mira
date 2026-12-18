@@ -34,7 +34,7 @@
  */
 import { defineParam, params, type LobbySettingsGroup, type Param, type ParamValue } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
-import { Composer, levels, seeded, unit, type Mood, type Role } from './Composer'
+import { Composer, levels, seeded, unit, type Mood, type Role, type WorldPhrase } from './Composer'
 import { ScoreSynth, type Arc, type LobbyMix } from './ScoreSynth'
 import { deviceClassSync } from '../../core/device'
 import { OPENS, Travel, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
@@ -184,6 +184,9 @@ export class Score {
   private composer: Composer
   private seed: number
   private nextTime = 0
+  private readonly phraseTimes?: { time: number; phrase: WorldPhrase | null }[]
+  private queuedPhrase: WorldPhrase | null = null
+  private audiblePhrase: WorldPhrase | null = null
   private last = 0
   private bpm = 88
   private active = false
@@ -230,6 +233,7 @@ export class Score {
     /** Live, per-instance registry values for Forge. Gameplay uses the shared settings. */
     private readonly settings?: Partial<Record<string, ParamValue>>) {
     this.seed = seed
+    if (settings) this.phraseTimes = []
     this.composer = this.compose(seed)
     const lite = this.setting(scoreLite)
     this.synth = new ScoreSynth(context, output, lite, lite || this.setting(scoreNetworkHall))
@@ -254,7 +258,7 @@ export class Score {
     return !this.settings && steppedDown ? ', stepped down this session under audio strain' : this.setting(scoreLite) ? ', by setting' : ''
   }
   private compose(seed: number): Composer {
-    const composer = new Composer(seed)
+    const composer = new Composer(seed, this.settings !== undefined)
     composer.allow = role => roleOpen(role, this.growth, this.presence, this.lobby)
     return composer
   }
@@ -266,6 +270,18 @@ export class Score {
   get tempo(): number { return this.bpm }
   get mode(): string { return this.composer.mode }
   get soundscape(): SoundscapeProfile | null { return this.activeProfile }
+  /** The Lab's last phrase boundary reached on the audio clock, excluding lookahead. */
+  get worldPhrase(): WorldPhrase | null {
+    if (!this.active || this.synth.descending || this.context.state !== 'running') return null
+    this.advanceWorldPhrase(this.context.currentTime)
+    return this.audiblePhrase
+  }
+
+  private advanceWorldPhrase(now: number): void {
+    const events = this.phraseTimes
+    if (!events) return
+    while (events.length && events[0].time <= now) this.audiblePhrase = events.shift()!.phrase
+  }
   /** Where the music is in its theme, still, build, release arc. */
   get role(): Role { return this.composer.role }
   /** Jump the arc: `climb` starts the swell toward a release eight bars away, `surge` toward one two bars away. */
@@ -275,7 +291,13 @@ export class Score {
   setActive(active: boolean, seconds = 2): void {
     if (active === this.active) return
     this.active = active
-    if (!active) this.resetTravel()
+    if (!active) {
+      this.resetTravel()
+      if (this.phraseTimes) {
+        this.phraseTimes.length = 0
+        this.queuedPhrase = this.audiblePhrase = null
+      }
+    }
     this.synth.setLevel(active ? 1 : 0, seconds)
     // The piece opens bare: pads and drone, and the rest arrives over minutes (arc.ts).
     if (active && !this.opened) { this.opened = true; this.composer.cue('still') }
@@ -556,6 +578,14 @@ export class Score {
         step.tag = { midi: this.composer.tone(this.tagIndex++, 72), velocity: unit(0.45 + tag * 1.4), steps: 1 }
       }
       this.synth.play(step, this.nextTime, duration)
+      if (this.phraseTimes) {
+        const phrase = theme && !this.synth.descending ? this.composer.worldPhrase : null
+        if (phrase !== this.queuedPhrase) {
+          this.advanceWorldPhrase(now)
+          this.phraseTimes.push({ time: this.nextTime, phrase })
+          this.queuedPhrase = phrase
+        }
+      }
       this.nextTime += duration
     }
   }

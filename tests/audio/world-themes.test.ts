@@ -1,8 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { Composer, STEPS_PER_BAR, STEPS_PER_CHORD, STEPS_PER_SECTION, type Mood } from '../../src/audio/score/Composer'
 import { SOUNDSCAPE_CATALOG, type SoundscapeProfile } from '../../src/audio/score/soundscapes'
 import { worldThemeFor } from '../../src/audio/score/WorldThemes'
+import { Score, type ScoreInput } from '../../src/audio/score/Score'
+
+vi.mock('../../src/audio/score/ScoreSynth', () => ({
+  ScoreSynth: class {
+    play = vi.fn()
+    setLevel = vi.fn()
+    setLevels = vi.fn()
+    constructor(_context: unknown, _output: unknown, readonly lite: boolean, readonly network: boolean) {}
+  },
+}))
 
 const calm: Mood = { intensity: .06, lift: 0, darkness: .1, triumph: 0, travel: 0 }
 const cruise: Mood = { ...calm, travel: 1 }
@@ -20,6 +30,51 @@ function render(score: Composer, mood: Mood, steps = STEPS_PER_SECTION) {
 }
 
 describe('world composition', () => {
+  it('repeats the audition opening after a release and identifies written travel breaks and the second pass', () => {
+    const profile = SOUNDSCAPE_CATALOG.alpine[0]
+    const composer = new Composer(1234, true)
+    composer.setProfile(profile)
+    composer.cue('still')
+    const original = render(composer, calm, STEPS_PER_BAR).map(({ index: _index, ...step }) => step)
+    composer.cue('release')
+    composer.step(calm)
+    composer.cue('still')
+    expect(render(composer, calm, STEPS_PER_BAR).map(({ index: _index, ...step }) => step)).toEqual(original)
+    expect(composer.worldPhrase).toMatchObject({ form: 'opening', bar: 1, pass: null })
+    composer.cue('still')
+    const length = worldThemeFor(profile)!.arrangement.length
+    const phrases = Array.from({ length: length + 1 }, () => {
+      render(composer, cruise, STEPS_PER_BAR)
+      return composer.worldPhrase
+    })
+    expect(phrases[0]).toMatchObject({ form: 'travel', bar: 1, length, pass: 1 })
+    expect(phrases.some(phrase => phrase?.break)).toBe(true)
+    expect(phrases.at(-1)).toMatchObject({ form: 'travel', bar: 1, length, pass: 2 })
+  })
+
+  it('keeps the scheduled phrase hidden until its first step reaches the audio clock', () => {
+    const clock = { currentTime: 5, state: 'running' }
+    const score = new Score(clock as unknown as BaseAudioContext, {} as AudioNode, 1234, {})
+    const input: ScoreInput = { playing: true, profile: SOUNDSCAPE_CATALOG.alpine[0],
+      speed: 0, throttle: 0, airborne: false, clearance: 0, altitude: 0, submerged: 0, lava: 0 }
+    score.setActive(true)
+    score.update(input)
+    const play = vi.mocked(score.synth.play)
+    expect(score.worldPhrase).toBeNull()
+    clock.currentTime = play.mock.calls[0][1]
+    const opening = score.worldPhrase
+    expect(opening).toMatchObject({ title: 'High Pass', form: 'opening', bar: 1 })
+    play.mockClear()
+    score.cue('still')
+    clock.currentTime += .2
+    score.update({ ...input, travelOverride: 1 })
+    expect(score.worldPhrase).toBe(opening)
+    clock.currentTime = play.mock.calls[0][1]
+    expect(score.worldPhrase).toMatchObject({ form: 'travel', bar: 1 })
+    score.setActive(false)
+    expect(score.worldPhrase).toBeNull()
+  })
+
   it('opens each world with a recognizable phrase at rest in all four profiles', () => {
     const openings = new Set<string>()
     for (const recipe of RECIPE_IDS) {

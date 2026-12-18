@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { auditionPresetGrowth } from '../../src/dev/theLab/audioWorkbench'
+import { auditionPresetGrowth, continuousDriveInput, CONTINUOUS_DRIVE_SECONDS } from '../../src/dev/theLab/audioWorkbench'
 import {
   AUDIO_VARIATION_STORAGE_KEY,
   GAMEPLAY_STATES,
@@ -27,6 +27,24 @@ function stubStorage() {
 describe('Solar Audio Lab state presets & variation persistence', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('parks, accelerates, cruises, coasts and stops during Continuous Drive', () => {
+    const parked = continuousDriveInput(2)
+    const accelerating = continuousDriveInput(5)
+    const cruising = continuousDriveInput(7)
+    const coasting = continuousDriveInput(61)
+    const stopped = continuousDriveInput(62)
+    expect(parked).toEqual({ speed: 0, throttle: 0 })
+    expect(accelerating.speed).toBeGreaterThan(parked.speed)
+    expect(accelerating.throttle).toBeGreaterThan(parked.throttle)
+    expect(cruising.speed).toBeGreaterThan(accelerating.speed)
+    expect(continuousDriveInput(59)).toEqual(cruising)
+    expect(coasting.speed).toBeGreaterThan(stopped.speed)
+    expect(coasting.speed).toBeLessThan(cruising.speed)
+    expect(coasting.throttle).toBeLessThan(cruising.throttle)
+    expect(stopped).toEqual(parked)
+    expect(continuousDriveInput(CONTINUOUS_DRIVE_SECONDS)).toEqual(stopped)
   })
 
   it('opens Parked and Underway at the start of their score and keeps the other preset arcs', () => {
