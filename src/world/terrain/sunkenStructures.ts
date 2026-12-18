@@ -18,6 +18,7 @@
 import { defineParam } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from './generate'
+import { isGlacialBasin } from './sierraBasin'
 import { nearCavern } from './caves/cavernLayout'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import { hash2, rng, smoothstep, subSeed } from './noise'
@@ -121,7 +122,7 @@ const ringGatesByLayout = new WeakMap<readonly SunkenSite[], { gates: SunkenSite
  * worlds get none.
  */
 export function buildSunkenLayout(data: TerrainData, sea: number): readonly SunkenSite[] {
-  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || !Number.isFinite(sea)) return []
+  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || isGlacialBasin(data) || !Number.isFinite(sea)) return []
   let bySea = layouts.get(data)
   if (!bySea) layouts.set(data, (bySea = new Map()))
   const cached = bySea.get(sea)

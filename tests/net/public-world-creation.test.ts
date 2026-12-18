@@ -79,6 +79,14 @@ describe('player-created public worlds', () => {
     expect(first.snapshot().params['sun.dayLength']).not.toBe(0)
   })
 
+  it('starts the new basin when the first public visitor sends no world settings', () => {
+    const room = new Room('public-alpine')
+    const visitor = peer()
+    room.connect(visitor)
+    room.receive(visitor, JSON.stringify({ ...JSON.parse(hello('Visitor')), params: undefined }))
+    expect(room.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
+  })
+
   it('keeps a previously established sparse Alpine room when a Sierra client arrives', () => {
     const address = 'public-alpine'
     const legacy = new Room(address), snapshot = legacy.snapshot()

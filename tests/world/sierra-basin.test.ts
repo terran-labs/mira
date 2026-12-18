@@ -5,10 +5,19 @@ import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyWorldLink } from '../../src/world/planets'
 import { isParallelRoom } from '../../src/net/parallel'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { SPECIES } from '../../src/world/terrain/forest'
+import { SIERRA_CROWN_HEIGHT } from '../../src/world/terrain/sierraForest'
+import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
+import { buildBedTexture } from '../../src/world/water/bed'
+import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { isSierra } from '../../src/world/terrain/sierraBasin'
+import { alpineAscentActive, alpineValleyActive } from '../../src/world/terrain/alpineValley'
+import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
+import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
+import { buildSpaceCrabColonies } from '../../src/world/terrain/SpaceCrabs'
 import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
@@ -18,6 +27,35 @@ import { validateShaderMesh } from '../lib/shaderScope'
 
 const previous = params.snapshot('world')
 afterEach(() => params.applySnapshot(previous,'preset'))
+
+it('reflects the planted tree species without changing the underwater relief or leaving trees after a rebuild', () => {
+  const size = 32
+  const bed = buildBedTexture({ size, resolution: 9, heights: Float32Array.from({ length: 81 }, (_, i) => i - 40) }, 0)
+  let bound = bed.texture
+  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const original = new Uint16Array(bed.texture.image.data as Uint16Array)
+  const trees = new Float32Array([
+    -8, 2, 0, 1, SPECIES.alpineFir,
+    8, 3, 0, 0.75, SPECIES.alpineKrum,
+  ])
+  const settings = { ...currentTerrainSettings(), treeCover: 1 }
+  try {
+    canopy.setBed(bed)
+    canopy.setCanopy({ size, trees, settings })
+    const packed = bound.image.data as Uint16Array
+    expect(packed.filter((_, i) => i % 2 === 0)).toEqual(original)
+    const crownAt = (column: number) => THREE.DataUtils.fromHalfFloat(packed[2 * (4 * 8 + column) + 1])
+    expect(crownAt(2)).toBeCloseTo(SIERRA_CROWN_HEIGHT.fir, 1)
+    expect(crownAt(6)).toBeCloseTo(SIERRA_CROWN_HEIGHT.krum * 0.75, 1)
+    expect(crownAt(4)).toBe(0)
+    canopy.setCanopy({ size, trees, settings: { ...settings, treeCover: 0 } })
+    expect(bound).toBe(bed.texture)
+    expect(bound.image.data).toEqual(original)
+  } finally {
+    canopy.dispose()
+    bed.texture.dispose()
+  }
+})
 
 it.each([1, 2])('builds lake shading for graphics profile %i without affecting open ocean', profile => {
   const previousProfile = qualityProfile.value
@@ -40,7 +78,8 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   const link = sierraPlaytestURL(new URL('https://example.test/lab.html'),seed)
   expect(isParallelRoom(link.searchParams.get('room')!)).toBe(true)
   const shared = applyWorldLink(link.searchParams.get('world')!)
-  expect(shared?.['terrain.alpineRelief']).toBe(3)
+  expect(shared?.['terrain.alpineRelief']).toBe(4)
+  expect(shared?.['world.grottos']).toBe(0)
   expect(worldSeed.value).toBe(seed)
   const settings = currentTerrainSettings()
   expect(settings.kind).toBe(KIND_ALPINE)
@@ -49,7 +88,16 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
     expect(isSierra({settings:{...settings, alpineRelief:version}})).toBe(false)
   }
   const data = generateTerrain(seed,settings)
+  expect(alpineAscentActive(data)).toBe(false)
+  expect(alpineValleyActive(data)).toBe(false)
+  // Even a full-density manual setting must leave both the scenery and its contacts out.
+  for (const treatment of [1, 2, 3, 4]) {
+    expect(buildGrottoLayout(data, () => 8, () => 0, () => 0, () => false, treatment, 0, 1)).toEqual([])
+  }
+  expect(buildSunkenLayout(data, 0)).toEqual([])
+  expect(buildSpaceCrabColonies(data, 0, 1).seeds).toEqual([])
   const sampler = new HeightSampler(data)
+  expect(plantSierraErratics(data, sampler).length).toBeGreaterThan(0)
   const {resolution:n,heights,layout} = data
   expect(heights.every(Number.isFinite)).toBe(true)
   expect(data.trees.length).toBeGreaterThan(0)
@@ -84,7 +132,12 @@ it('can compile the Sierra terrain graph then return to legacy Alpine', () => {
     const sierra=surface.material.colorNode
     const mesh=new THREE.Mesh(geo,surface.material)
     expect(validateShaderMesh(mesh)).toEqual([])
+    surface.setLook(2,false,false,230,false,true,4)
+    const glacial = surface.material.colorNode
+    expect(glacial).not.toBe(sierra)
+    expect(validateShaderMesh(mesh)).toEqual([])
     surface.setLook(2,false,false,230,false,true,2)
+    expect(surface.material.colorNode).not.toBe(glacial)
     expect(surface.material.colorNode).not.toBe(sierra)
     expect(validateShaderMesh(mesh)).toEqual([])
     surface.setLook(2,false,false,230,false,true,3)

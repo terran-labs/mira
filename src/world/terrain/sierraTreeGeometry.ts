@@ -1,5 +1,6 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
+import { SIERRA_CROWN_HEIGHT } from './sierraForest'
 import { sierraBarkU, sierraShootU } from './alpineNeedleAtlas'
 import { hash2, lerp, smoothstep } from './noise'
 
@@ -105,7 +106,7 @@ function needles(mesh: SierraMesh, from: Vector3, to: Vector3, width: number, ro
 /** Both tiers use the same stem axis, overhang limit and branch scaffold. */
 export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, near: boolean): BufferGeometry {
   const fir = form === 'fir', windswept = form === 'krum'
-  const height = windswept ? 9.3 : fir ? 19.4 : 16.8
+  const height = SIERRA_CROWN_HEIGHT[form]
   const spread = windswept ? 3.10 : fir ? 4.52 : 4.12
   const bend = windswept ? 1.64 : fir ? 0.42 : 0.85
   const bark = new Color(fir ? 0xeeddd0 : 0xe6ddd6), roots = new Color(0xa49c87)

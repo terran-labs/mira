@@ -55,9 +55,9 @@ it.each([[0, 0, KIND_ALPINE], [2, 1, KIND_ALPINE], [3, 1, KIND_ALPINE], [4, 0, K
 )
 
 it('clears live abyssal draws on basin entry and restores ocean eligibility on return', () => {
-  const ocean = lakeBed(3)
+  let fresh = false
   const water = {
-    data: ocean,
+    isFreshwaterSea: () => fresh,
     heightAt: () => -30,
     liquidBodyAt: () => ({ kind: 'sea', liquid: 'water', frozen: false }),
     liquidLevelAt: () => 0,
@@ -69,7 +69,7 @@ it('clears live abyssal draws on basin entry and restores ocean eligibility on r
       mesh.geometry.instanceCount = 1
       mesh.visible = true
     }
-    water.data = lakeBed(4)
+    fresh = true
     expect(waterDepthAt(water, 0, 0)).toBe(0)
     expect(fauna.needsStimuli()).toBe(false)
     fauna.update(0, [])
@@ -77,7 +77,7 @@ it('clears live abyssal draws on basin entry and restores ocean eligibility on r
       expect(mesh.geometry.instanceCount).toBe(0)
       expect(mesh.visible).toBe(false)
     }
-    water.data = ocean
+    fresh = false
     expect(waterDepthAt(water, 0, 0)).toBeGreaterThan(0)
   } finally {
     fauna.dispose()

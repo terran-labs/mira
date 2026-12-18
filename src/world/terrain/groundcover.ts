@@ -944,7 +944,7 @@ class Layer {
     private readonly rootCover?: (ground: Ground, hash: number, plant: Plant) => number,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
-    this.sierra = sierraForestActive(sampler.data) || isGlacialBasin(sampler.data)
+    this.sierra = sierraForestActive(sampler.data)
     const count = spec.n * spec.n
     this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
     this.slotOrigin = new Float32Array(count * 3)
@@ -2936,7 +2936,7 @@ export class GroundCover implements System {
     const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
     const ascent = alpineAscentActive(data)
     const glacial = isGlacialBasin(data)
-    const sierra = sierraForestActive(data) || glacial
+    const sierra = sierraForestActive(data)
     this.treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
     shadeTint.value.setHex(flora.shade)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night

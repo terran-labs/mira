@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { SPECIES, TREE_STRIDE } from '../terrain/forest'
+import { SIERRA_CROWN_HEIGHT } from '../terrain/sierraForest'
 import type { TerrainData } from '../terrain/generate'
 import type { WaterBed } from './bed'
 
@@ -31,7 +32,10 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void
       const wrap = (i: number) => ((i % width) + width) % width
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
         const species = data.trees[i + 4]
-        if (species !== SPECIES.conifer && species !== SPECIES.alpineFir && species !== SPECIES.alpineHemlock) continue
+        const height = species === SPECIES.alpineKrum ? SIERRA_CROWN_HEIGHT.krum
+          : species === SPECIES.alpineHemlock || species === SPECIES.broadleaf ? SIERRA_CROWN_HEIGHT.hemlock
+          : species === SPECIES.conifer || species === SPECIES.alpineFir ? SIERRA_CROWN_HEIGHT.fir : 0
+        if (!height) continue
         const scale = data.trees[i + 3]
         const x = data.trees[i] * metre + width * 0.5
         const z = data.trees[i + 2] * metre + width * 0.5
@@ -41,7 +45,7 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void
             const r = Math.hypot(ix - x, iz - z) / radius
             if (r >= 1) continue
             const index = 2 * (wrap(iz) * width + wrap(ix)) + 1
-            values[index] = Math.max(values[index], toHalf(scale * 11 * (1 - r * r)))
+            values[index] = Math.max(values[index], toHalf(scale * height * (1 - r * r)))
           }
         }
       }

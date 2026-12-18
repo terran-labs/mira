@@ -77,7 +77,7 @@ import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
-import { isSierra } from './sierraBasin'
+import { isGlacialBasin, isSierra } from './sierraBasin'
 import { createSierraFauna } from './sierraFauna'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
@@ -240,7 +240,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly cascadeFerns: ArchipelagoFerns
   /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
   private readonly caveRock: CaveRock
-  /** Mushroom grottos on land (#37). Off unless world.grottos is set: it builds nothing at 0. */
+  /** Mushroom grottos on eligible land. */
   private readonly grottos: Grottos
   /** Giant Mire succulent groves: mixed jade paddles and spiral rosettes (#568). */
   /** The bodies whose hulls part the land's foliage this step (issue 710). */
@@ -669,6 +669,10 @@ export class ProceduralTerrain implements Terrain {
   /** Index of this world's look into the ground palettes (palettes.ts). */
   lookIndex(): number {
     return this.data.settings.look
+  }
+
+  isFreshwaterSea(): boolean {
+    return isGlacialBasin(this.data)
   }
 
   /**

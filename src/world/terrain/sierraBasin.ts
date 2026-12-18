@@ -7,6 +7,11 @@ export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
     && (settings.alpineRelief === 3 || settings.alpineRelief === 4)
 }
 
+/** Only the new lake has freshwater ecology. Earlier worlds keep their solid scenery. */
+export function isGlacialBasin(data: Pick<TerrainData, 'settings'>): boolean {
+  return data.settings.alpineRelief === 4 && isSierra(data)
+}
+
 const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const smooth = (lo: number, hi: number, x: number) => {

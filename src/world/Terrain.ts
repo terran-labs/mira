@@ -181,6 +181,8 @@ export interface Terrain {
    * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /** A lake can use the ocean wave surface without supporting marine life. */
+  isFreshwaterSea?(): boolean
   /**
    * What the ground is made of at a world position (see terrain/surface.ts): mud, sand, snow,
    * rock, a road and so on. Tyre marks choose their look from it. Cheap enough to call per

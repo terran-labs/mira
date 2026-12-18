@@ -35,6 +35,7 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_ALPINE, KIND_DESERT } from './settings'
 import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraStandField } from './sierraForest'
+import { isGlacialBasin } from './sierraBasin'
 
 /** Metres between plant candidates. */
 const SPACING = 9
@@ -268,7 +269,8 @@ export const forestPass: TerrainPass = {
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
-    const sierraStand = sierra ? sierraStandField(data.size, maskSeed) : undefined
+    const glacial = isGlacialBasin(data)
+    const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial) : undefined
     const worldSize = data.size
     const half = worldSize * 0.5
     const invCell = 1 / data.cell
@@ -326,7 +328,8 @@ export const forestPass: TerrainPass = {
         const h = hash2(cx, cz, seed)
         const x = -half + (cx + 0.15 + 0.7 * unit(h)) * spacing
         const z = -half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * spacing
-        if (x * x + z * z > reachSq) continue
+        // The glacial valley continues through the wrap, beyond the old island radius.
+        if (!glacial && x * x + z * z > reachSq) continue
         // Check stateless roll/pick gates before heightAt, monument, cavern, cave, and archPier
         // tests: rejects ~64% of Volcanic and ~44% of Desert cells with zero RNG state change.
         const roll = unit(h >>> 20)

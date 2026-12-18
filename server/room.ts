@@ -1364,7 +1364,7 @@ export class Room {
     const freshSierra = alpinePublic && !this.establishedWorld
       && (requestedRelief === undefined || requestedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
       && (!this.createdWorld || typeof msg.claim === 'string')
-    if (bringsWorld && (incoming || freshChannel || this.createdWorld)) {
+    if (bringsWorld && (incoming || freshChannel || this.createdWorld || freshSierra)) {
       this.worldChannel = peerChannel
       const alpine = establishedAlpine ? this.alpinePublicSettings() : null
       if (freshChannel || msg.sparseWorld === true) {
