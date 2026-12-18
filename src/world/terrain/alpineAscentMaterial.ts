@@ -1,4 +1,4 @@
-import { Fn, If, color, float, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, float, max, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 /** Scoured stone and sheltered drift on either side of a snowbound road. */
