@@ -469,7 +469,13 @@ export const alpineValleyPilot = defineParam<number>({
 })
 
 export const alpineAscent = defineParam<number>({
-  id: 'terrain.alpineAscent', label: 'Alpine Ascent on seed 373048',
+  id: 'terrain.alpineAscent', label: 'Alpine Ascent landscape',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
+/** Older Ascent rooms must retain the ground height under saved vehicles. */
+export const alpineRelief = defineParam<number>({
+  id: 'terrain.alpineRelief', label: 'Sculpted Alpine valley',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
