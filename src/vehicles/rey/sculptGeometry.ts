@@ -69,6 +69,36 @@ export function plate(outline: readonly [number, number][], surface: (x: number,
   return g
 }
 
+/** Separate the bevel's finish without interpolating palette IDs across a triangle. */
+export function splitPlate(geometry: T.BufferGeometry): T.BufferGeometry {
+  const bevel = geometry.clone()
+  const bevelIndices: number[] = [], faceIndices: number[] = []
+  const index = geometry.index!
+  for (let i = 0; i < index.count; i += 9) {
+    for (let j = 0; j < 6; j++) bevelIndices.push(index.getX(i + j))
+    for (let j = 6; j < 9; j++) faceIndices.push(index.getX(i + j))
+  }
+  bevel.setIndex(bevelIndices)
+  geometry.setIndex(faceIndices)
+  return bevel
+}
+
+/** Sample the authored triangles rather than the underlying body when seating an inlay. */
+export function plateDepth(geometry: T.BufferGeometry, x: number, y: number): number | undefined {
+  const p = geometry.attributes.position, index = geometry.index!
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2)
+    const ax = p.getX(a), ay = p.getY(a)
+    const bx = p.getX(b) - ax, by = p.getY(b) - ay
+    const cx = p.getX(c) - ax, cy = p.getY(c) - ay
+    const area = bx * cy - by * cx
+    if (Math.abs(area) < 1e-8) continue
+    const u = ((x - ax) * cy - (y - ay) * cx) / area
+    const v = (bx * (y - ay) - by * (x - ax)) / area
+    if (u >= 0 && v >= 0 && u + v <= 1) return p.getZ(a) * (1 - u - v) + p.getZ(b) * u + p.getZ(c) * v
+  }
+}
+
 /** Front-only cap or band. Rings run outside in with no hidden back faces. */
 export function frontPatch(center: readonly [number, number], rings: readonly (readonly [number, number, number])[],
   surface: (x: number, y: number) => number, sides: number, phase = 0): T.BufferGeometry {
