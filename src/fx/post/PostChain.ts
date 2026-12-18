@@ -62,7 +62,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { cloudCompositeHdr, cloudHdrBackgroundScale, sunProbeCloudOpen } from './sunGlare'
+import { CLOUD_SUN_HDR_CEIL, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -2320,6 +2320,7 @@ export class PostChain {
       p: N
       pw: N
       d0: N
+      hasDepth: N
       vis: N
       view: N
       invDist: N
@@ -2418,7 +2419,22 @@ export class PostChain {
     // one skyBankFactor expansion instead of duplicating the fog-bank shader in two passes.
     const skyBanks = (this.sun as SunSource).fogLayers
     const cloudStages: Array<(inHdr: N, ctx: HdrPixelCtx, opacity?: N) => N> = backdrop ? [] : hdrStages
-    const compositeAtmosphere = (inHdr: N, cloud: N, bankShare: N, opacity?: N): N => {
+    const edgeSky = backdrop && inlineCloud ? this.sky : null
+    const compositeAtmosphere = (inHdr: N, rawCloud: N, bankShare: N, ctx: HdrPixelCtx, opacity?: N): N => {
+      const cloud = edgeSky ? vec4(rawCloud).toVar() : rawCloud
+      if (edgeSky) {
+        const daylight = edgeSky.cloudGlacialDaylight
+        // The backdrop still has the scene colour before cloud composition. Reuse the
+        // already-read clear depth and keep out of near-sun or other bright HDR pixels.
+        If(daylight.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
+          .and(ctx.hasDepth.greaterThan(0.5)).and(ctx.d0.equal(1)), () => {
+          ctx.ensureRay()
+          const diffuse = max(inHdr.r, max(inHdr.g, inHdr.b)).lessThanEqual(CLOUD_SUN_HDR_CEIL)
+          If(diffuse.and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
+            cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, inHdr.mul(cloud.a), cloud.a, daylight))
+          })
+        })
+      }
       const bankColor = skyBanks?.bankColor ?? vec3(0)
       if (!opacity) return mix(cloudCompositeHdr(inHdr, cloud), bankColor, bankShare)
       // Store a premultiplied layer for the native MSAA blit. The GPU applies it over each
@@ -2477,7 +2493,7 @@ export class PostChain {
             })
           })
         })
-        return compositeAtmosphere(inHdr, cloud, bankShare, opacity)
+        return compositeAtmosphere(inHdr, cloud, bankShare, ctx, opacity)
       }
       cloudStages.push(compositeCloudAndSkyBanks)
     } else if (inlineCloud) {
@@ -2488,7 +2504,7 @@ export class PostChain {
           const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           const cloud = layers.mul(vis).toVar()
-          result.assign(compositeAtmosphere(inHdr, cloud, float(0), opacity))
+          result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })
         return result
       }
@@ -3432,7 +3448,7 @@ export class PostChain {
           hasRay.assign(1)
         })
       }
-      return { p, pw, d0, vis, view, invDist, dist, ray, builder, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
+      return { p, pw, d0, hasDepth, vis, view, invDist, dist, ray, builder, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
     }
     if (backdrop) {
       const opaque = texture(scenePass.getTexture('output'))

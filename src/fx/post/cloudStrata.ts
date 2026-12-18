@@ -1056,9 +1056,13 @@ export function cloudVolumeStrata(
   }
 
   // Work in premultiplied radiance, once per layer. Preserve its transmittance and lit detail.
-  const glacialFill = (light: N, alpha: N, haze: N, sunlight: N, localNight: N, direction: N, frontShare: N): N => {
+  const glacialFill = (light: N, alpha: N, haze: N, sunlight: N, localNight: N, direction: N, frontShare: N, layer: 'deck' | 'mid' | 'cirrus'): N => {
     const sky = mix(haze, skyZenith, smoothstep(0.08, 0.8, direction.y)).mul(frontShare).toVar()
-    const body = smoothstep(SIERRA_CLOUD_FILL.bodyFrom, SIERRA_CLOUD_FILL.bodyTo, alpha)
+    // Fine cirrus fibres take cream light early. The mid sheet stays closer to the sky.
+    const look = SIERRA_CLOUD_FILL
+    const body = layer === 'cirrus' ? smoothstep(look.cirrusBodyFrom, look.cirrusBodyTo, alpha)
+      : layer === 'mid' ? smoothstep(look.midBodyFrom, look.midBodyTo, alpha)
+        : smoothstep(look.bodyFrom, look.bodyTo, alpha)
     const blend = glacialDaylight.mul(float(1).sub(localNight))
       .mul(mix(SIERRA_CLOUD_FILL.edgeShare, SIERRA_CLOUD_FILL.bodyShare, body))
     const skyLight = dot(sky, vec3(0.2126, 0.7152, 0.0722))
@@ -1144,7 +1148,8 @@ export function cloudVolumeStrata(
         const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)))
         out.assign(vec4(colour.mul(alpha), alpha))
         If(glacialDaylight.greaterThan(0.001), () => {
-          out.assign(vec4(glacialFill(out.rgb, alpha, hazeColour, lightHere, shellNight, direction, float(1)), alpha))
+          const layer = field === cirrusField ? 'cirrus' : 'mid'
+          out.assign(vec4(glacialFill(out.rgb, alpha, hazeColour, lightHere, shellNight, direction, float(1), layer), alpha))
         })
       })
     })
@@ -1598,7 +1603,7 @@ export function cloudVolumeStrata(
             const deckAlpha = float(1).sub(transmission.div(frontTransmission).clamp(0, 1)).toVar()
             const deckLight = radiance.sub(frontRadiance).toVar()
             // The marcher stored the deck after any thinner layers already in front of it.
-            const filled = glacialFill(deckLight, deckAlpha, hazeColour, deckSun, deckNight, direction, frontTransmission)
+            const filled = glacialFill(deckLight, deckAlpha, hazeColour, deckSun, deckNight, direction, frontTransmission, 'deck')
             radiance.assign(frontRadiance.add(filled))
           })
           // Apply the limb weight to the deck's premultiplied contribution, including transmission.

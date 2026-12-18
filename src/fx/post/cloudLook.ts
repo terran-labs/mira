@@ -214,6 +214,10 @@ const GLACIAL_CLOUD_SHADE = [0.48, 0.57, 0.68] as const
 export const SIERRA_CLOUD_FILL = {
   bodyFrom: 0.05,
   bodyTo: 0.40,
+  cirrusBodyFrom: 0.012,
+  cirrusBodyTo: 0.20,
+  midBodyFrom: 0.12,
+  midBodyTo: 0.55,
   edgeShare: 0.94,
   bodyShare: 0.64,
   cream: [1.18, 1.12, 1.04] as const,

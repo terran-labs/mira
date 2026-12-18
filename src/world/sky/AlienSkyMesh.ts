@@ -33,7 +33,7 @@ import {
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
-import { cloudSolarExcessTrans } from '../../fx/post/sunGlare'
+import { cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
@@ -2012,6 +2012,7 @@ export class AlienSkyMesh extends Mesh {
                 // Use the diffuse sky, excluding the solar disc and celestial bodies.
                 const scattered = mix(skyAmbient, cream, body)
                 cloudColor.assign(mix(cloudColor, max(cloudColor, scattered), fill))
+                cloudColor.assign(sierraCloudEdgeRadiance(cloudColor, skyAmbient, alpha, daylight))
                 cloudAirShade.subAssign(fill)
               })
               texColor.subAssign(Fex.mul(0.004).mul(alpha).mul(cloudAirShade).add(sundiscColor.mul(float(1.0).sub(cloudSolarExcessTrans(alpha)))))
