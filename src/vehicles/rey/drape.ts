@@ -66,12 +66,14 @@ export class ReyDrape {
     for (let side = 1; side < sides - 1; side++) {
       indices.push(this.tailStart, this.tailStart + side + 1, this.tailStart + side)
     }
-    this.position = new T.BufferAttribute(new Float32Array((tip + 1) * 3), 3).setUsage(T.DynamicDrawUsage)
-    this.color = new T.BufferAttribute(new Float32Array((tip + 1) * 3), 3).setUsage(T.DynamicDrawUsage)
+    // Position and normals change once per pose. Colors change only on palette edits.
+    // Keep versioned uploads so all shadow passes reuse the same data.
+    this.position = new T.BufferAttribute(new Float32Array((tip + 1) * 3), 3)
+    this.color = new T.BufferAttribute(new Float32Array((tip + 1) * 3), 3)
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', this.position)
     geometry.setAttribute('color', this.color)
-    geometry.setAttribute('normal', new T.BufferAttribute(new Float32Array((tip + 1) * 3), 3).setUsage(T.DynamicDrawUsage))
+    geometry.setAttribute('normal', new T.BufferAttribute(new Float32Array((tip + 1) * 3), 3))
     geometry.setIndex(indices)
     // Bounds cover the permitted rig poses and maximum billow without scanning the mesh every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), 1.7)
