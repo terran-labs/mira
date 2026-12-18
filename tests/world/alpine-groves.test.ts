@@ -71,7 +71,7 @@ function surveyGrid(data: TerrainData) {
     // Native river surfaces also exclude potentially wet ground along a raised or seated bank.
     const inland = lavaSurfaceAt(data.lava, x, z, sea)
     const spring = springCavePoolSurfaceAt(data.caves, x, z, inland)
-    return ground > cavernMagmaPoolSurfaceAt(data.caverns, x, z, spring)
+    return ground > cavernMagmaPoolSurfaceAt(data.caverns ?? [], x, z, spring)
   }
   const offsets = [[0, 0], [-.5, 0], [.5, 0], [0, -.5], [0, .5]] as const
   let viableCells = 0
