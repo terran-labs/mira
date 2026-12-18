@@ -103,7 +103,7 @@ import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityPro
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { type Grade, type Look, gradeFor, lookForScene } from './looks'
-import { RideHullOverlayPass, buildRideOverlayCompositeNode } from './rideHullOverlay'
+import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
 import * as P from './params'
 
 type N = any // TSL node
@@ -3345,17 +3345,41 @@ export class PostChain {
       hdrStages.push((inHdr, ctx) => applySunEffects(inHdr, ctx))
     }
 
-    // Isolated Ride-view outer hull & screen-space outer silhouette contour (#653):
-    // The contour stays at display resolution, with its visibility evaluated at hull depth.
+    // Keep hull depth, water and atmospheric textures in the Ride pass. The final HDR
+    // shader needs only its premultiplied layer and stays within the WebGPU binding limit.
     const reversedDepthRide = Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer)
-    hdrStages.push((inHdr, ctx) => buildRideOverlayCompositeNode(inHdr, ctx.p, this.rideOverlay.uniforms, {
-      sampleSceneDepth: ctx.sampleDepth,
+    const ride = this.rideOverlay.uniforms
+    const rideSceneDepth = texture(scenePass.getTexture('depth'))
+    const rideLayer = rtt(buildRideOverlayLayerNode(uv(), ride, {
+      sampleSceneDepth: at => rideSceneDepth.sample(at).level(float(0)).r,
       projInv: u.projInv,
       invExposure: u.invExposure,
       cloudAtHull: atmosphereAtSurface,
       waterAtHull: view => waterHalfWeight(u.camWorld.mul(vec4(view, 1)).xyz, 'near'),
       reversedDepth: reversedDepthRide,
-    }))
+    }), null, null, { depthBuffer: false })
+    rideLayer.name = 'Ride hull, atmosphere and contour'
+    const setupRideLayer = rideLayer.setup.bind(rideLayer)
+    rideLayer.setup = builder => {
+      // Schedule the live scene depth before the overlay samples its plain texture.
+      depth.build(builder)
+      froxelFog?.build(builder)
+      return setupRideLayer(builder)
+    }
+    const updateRideLayer = rideLayer.updateBefore.bind(rideLayer)
+    rideLayer.updateBefore = frame => {
+      if (ride.active.value > 0.5) return updateRideLayer(frame)
+      return undefined
+    }
+    disposables.push(rideLayer)
+    hdrStages.push((inHdr, ctx) => Fn(() => {
+      const out = vec3(inHdr).toVar()
+      If(ride.active.greaterThan(0.5), () => {
+        const layer = rideLayer.sample(ctx.p).level(float(0)).toVar()
+        out.assign(compositeRideOverlayLayer(out, layer))
+      })
+      return out
+    })())
 
     // Evaluate the drawn-surface waterline state, center depth, and lazy shared view/ray/distance
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.

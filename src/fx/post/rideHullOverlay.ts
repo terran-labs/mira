@@ -135,6 +135,22 @@ export function buildRideOverlayCompositeNode(
   u: RideOverlayUniforms,
   opts: RideCompositeOptions,
 ): N {
+  return Fn(() => {
+    const layer = buildRideOverlayLayerNode(p, u, opts).toVar()
+    return compositeRideOverlayLayer(inHdr, layer)
+  })()
+}
+
+export function compositeRideOverlayLayer(background: N, layer: N): N {
+  return vec3(background).mul(float(layer.a).oneMinus()).add(layer.rgb)
+}
+
+/** Premultiplied hull and contour RGB with the fraction of background they replace. */
+export function buildRideOverlayLayerNode(
+  p: N,
+  u: RideOverlayUniforms,
+  opts: RideCompositeOptions,
+): N {
   const projInv = opts.projInv ?? u.projInv
   const invExposure = float(opts.invExposure ?? 1)
   // Both ride-hull-color and ride-hull-depth use ClampToEdgeWrapping (and WebGPU depth textureLoad
@@ -162,7 +178,8 @@ export function buildRideOverlayCompositeNode(
   }, { curD: 'float', aNbr: 'float', pNbr: 'vec2', return: 'float' })
 
   return Fn(() => {
-    const out = vec3(inHdr).toVar()
+    const out = vec3(0).toVar()
+    const coverage = float(0).toVar()
     If(u.active.greaterThan(0.5), () => {
       const rideC = sampleCol(p).toVar()
 
@@ -184,7 +201,8 @@ export function buildRideOverlayCompositeNode(
           const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
           If(hullAlpha.greaterThan(0.001), () => {
             const { cloud, water } = atHull(rideD)
-            out.assign(mix(out, rideC.rgb.mul(cloud.a.oneMinus()).add(cloud.rgb), hullAlpha.mul(water)))
+            coverage.assign(hullAlpha.mul(float(water)))
+            out.assign(rideC.rgb.mul(float(cloud.a).oneMinus()).add(cloud.rgb).mul(coverage))
           })
         })
       }).Else(() => {
@@ -301,11 +319,14 @@ export function buildRideOverlayCompositeNode(
           If(unoccluded.greaterThan(0.001), () => {
             const { cloud, water } = atHull(hullD)
             const air = float(cloud.a).oneMinus().toVar()
-            out.assign(mix(out, rideC.rgb.mul(air).add(cloud.rgb), hullAlpha.mul(water)))
+            coverage.assign(hullAlpha.mul(float(water)))
+            out.assign(rideC.rgb.mul(air).add(cloud.rgb).mul(coverage))
 
             const outlineVisibility = unoccluded.mul(float(water)).mul(air)
             const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(outlineVisibility)
-            out.assign(mix(out, out.mul(0.18), haloAmt))
+            const haloKeep = float(1).sub(haloAmt.mul(0.82)).toVar()
+            out.mulAssign(haloKeep)
+            coverage.assign(float(1).sub(coverage.oneMinus().mul(haloKeep)))
 
             const contourVis = contourMask.mul(u.contour).mul(outlineVisibility)
             out.addAssign(u.contourColor.mul(contourVis).mul(invExposure))
@@ -313,7 +334,7 @@ export function buildRideOverlayCompositeNode(
         })
       })
     })
-    return out
+    return vec4(out, coverage)
   })()
 }
 
