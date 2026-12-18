@@ -562,6 +562,7 @@ function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
   const radius = cornerWidth - bend
   const sideStart = bend + radius * Math.PI / 2
   const rearFace = gate - 0.020
+  const shoulderCrease = 0.40
   const browProfile = [
     [0.70, 0.009], [0.75, 0.018], [bend, 0.020],
     [sideStart - 0.034, 0.002], [sideStart + 0.023, -0.037],
@@ -577,8 +578,8 @@ function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
     // The rear shell cage joins the .40 crease directly to the .53 belt.
     // Its straight section stands outboard of the smooth dIn profile between
     // them. Clear both, including the subdivided return around the shoulder.
-    const shoulderInset = z > 0.4 && z < 0.53
-      ? Math.min(dIn(z), mix(dIn(0.4), dIn(0.53), (z - 0.4) / 0.13))
+    const shoulderInset = z > shoulderCrease && z < 0.53
+      ? Math.min(dIn(z), mix(dIn(shoulderCrease), dIn(0.53), (z - shoulderCrease) / 0.13))
       : dIn(z)
     const width = xPlan(y) + quarterBulge(y) + 0.009
     const wrap = Math.min(1, Math.max(0, (y - gate + 0.022) / 0.015))
@@ -589,12 +590,24 @@ function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
     const join = Math.max(0, gap) + transition ** 2 / 0.048
     // Leave the existing optical guide and side reflector on their datum.
     const brow = Math.min(1, Math.max(0, (u - 0.868) / 0.016))
-      * Math.min(1, Math.max(0, (z - 0.40) / 0.026))
+      * Math.min(1, Math.max(0, (z - shoulderCrease) / 0.026))
     const clearance = mix(Math.max(0, width - dIn(z) - x) * wrap, join * wrap * wrap * (3 - 2 * wrap), brow)
     return [side * (x + clearance + depth * sin), y - depth * cos, z]
   }
   // The outer moulding seats against the painted quarter and rolls into the
   // black pillar. The top and bottom of the optical pocket stay dark.
+  const unit = (t: number) => Math.max(0, Math.min(1, t))
+  const quarterPaintX = (y: number, z: number) => {
+    // The subdivided quarter has two plan slopes through the .40 crease.
+    // Use its measured crease stations, relative to the tailgate so the
+    // envelope follows the shared rear module on the longer wheelbase.
+    const fromGate = y - gate
+    const creaseX = fromGate < 0.069
+      ? mix(0.907, 0.9145, unit((fromGate - 0.031) / 0.038))
+      : mix(0.9145, 0.9325, unit((fromGate - 0.069) / 0.050))
+    const height = z - shoulderCrease
+    return creaseX - height * (height > 0 ? 0.77 : 0.27)
+  }
   const stations = [
     0, 0.025, 0.06, 0.12, 0.28, 0.42, 0.49, 0.54, 0.60,
     0.66, 0.72, 0.78, 0.84, 0.9, 0.945, 0.98, 1,
@@ -608,13 +621,27 @@ function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
     [0.731, sideStart + 0.031, 0.050, 0.464, 0.019, 0.018],
     [0.738, sideStart + 0.018, 0.059, 0.451, 0.013, 0.002],
   ] as const
-  const levels = [0.2, 0.43, 0.65, 0.84]
+  const upperRow = 0.84
+  const levels = [0.2, 0.43, 0.65, upperRow]
   const grids = rims.map(([left, right, bottom, top, radius, depth]) =>
     [0, ...levels, 1].map(height => stations.map(t => {
       const u = mix(left, right, t)
       const fromEdge = Math.min(radius, u - left, right - u)
       const round = radius - Math.sqrt(Math.max(0, radius ** 2 - (radius - fromEdge) ** 2))
-      return map(u, mix(bottom + round, top + browRise(u) - round, height), depth)
+      const low = bottom + round, high = top + browRise(u) - round
+      const flank = unit((u - sideStart + 0.035) / 0.041)
+      const z = mix(low, high, height)
+      if (flank === 0 || (height !== upperRow && height !== 1)) return map(u, z, depth)
+      // Break the tall corner face at the painted quarter's crease. Keep
+      // room for the rolled rim. Seat both ends of the face above the
+      // crease against the paint envelope, keeping the moulding depths.
+      const seatedZ = height === upperRow ? mix(z, Math.min(shoulderCrease, high - 0.008), flank) : z
+      const [datumX, datumY] = map(u, seatedZ, 0)
+      const shoulder = Math.min(unit((seatedZ - 0.375) / 0.025), unit((0.465 - seatedZ) / 0.030))
+      const fit = (quarterPaintX(datumY, seatedZ) + 0.005 - Math.abs(datumX)) * shoulder
+      const point = map(u, seatedZ, depth)
+      point[0] += side * Math.max(height === upperRow ? 0.004 : 0, fit) * flank
+      return point
     }))
   )
   const points = grids.flatMap(grid => {
