@@ -1858,7 +1858,7 @@ export class Shell implements System {
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
       if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
-      if (id !== currentPlanet().id || this.isFreshAlpineCopy(galaxyId)) this.applyGalaxyWorld(galaxyId, timeOfDay)
+      if (id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)) this.applyGalaxyWorld(galaxyId, timeOfDay)
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
     })
     return true
@@ -1866,7 +1866,7 @@ export class Shell implements System {
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
     if (this.dropping) return
     const id = galaxyId.split('~')[0]
-    const changed = id !== currentPlanet().id || this.isFreshAlpineCopy(galaxyId)
+    const changed = id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
@@ -4557,10 +4557,10 @@ export class Shell implements System {
     const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
-    if (targetId === currentPlanet().id && targetSeed === worldSeed.value) return
+    const sierra = this.isFreshAlpineSelection(galaxyId)
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) return
     const recipe = planetById(targetId)
     if (!recipe) return
-    const sierra = targetId === 'alpine' && !this.started && !this.invited && !this.savedEntering
     const leavingSierra = params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     const target = { ...currentTerrainSettings() } as Record<keyof TerrainSettings, number>
     for (const [field, param] of Object.entries(TERRAIN_PARAMS) as [keyof TerrainSettings, Param<number>][]) {
@@ -4573,8 +4573,8 @@ export class Shell implements System {
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
   }
 
-  private isFreshAlpineCopy(galaxyId: string): boolean {
-    return galaxyId.startsWith('alpine~') && !this.started && !this.invited && !this.savedEntering
+  private isFreshAlpineSelection(galaxyId: string): boolean {
+    return galaxyId.split('~')[0] === 'alpine' && !this.started && !this.invited && !this.savedEntering && isDefaultRoom(this.room)
   }
 
   /**
@@ -4584,7 +4584,7 @@ export class Shell implements System {
   private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): void {
     const world = this.galaxyWorlds.find(w => w.id === galaxyId)
     applyPlanet(galaxyId.split('~')[0], world?.seed, {
-      fresh: !this.started && !this.invited && !this.savedEntering,
+      fresh: this.isFreshAlpineSelection(galaxyId),
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
       ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     })

@@ -12,7 +12,7 @@
  */
 import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { applyPlanet, applyWorldLink, currentPlanet, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
+import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
 import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, joinRoom, publicRecipeOf } from './publicWorlds'
@@ -37,6 +37,7 @@ export function applyStartWorld(
   const shared = query.get('world')
   const roomRecipe = publicRecipeOf(query.get('room'))
   const created = createdPublicRoom(query.get('room'))
+  const ordinaryAlpine = !shared && !query.has('room') && query.get('planet')?.toLowerCase() === 'alpine'
   const linkedPreviewValues = shared ? applyWorldLink(shared) : null
   const linkedGravity = linkedPreviewValues && {
     value: worldGravity.value, recipe: currentPlanet().id, seed: worldSeed.value,
@@ -44,6 +45,9 @@ export function applyStartWorld(
   if (linkedPreviewValues) { /* applied */ }
   else if (created && publicWorld) {
     applyPlanet(created.recipeId, publicWorld.seed, { nameSeed: publicWorld.nameSeed, source: 'preset' })
+  }
+  else if (ordinaryAlpine && !query.has('seed')) {
+    applyPlanet('alpine', canonicalSeed('alpine'), { nameSeed: canonicalNameSeed('alpine'), source: 'preset' })
   }
   else if (query.has('planet')) applyPlanet(query.get('planet')!, query.has('seed') ? Number(query.get('seed')) : random(), { source: 'preset' })
   else if (query.has('seed')) params.set(worldSeed.def.id, query.get('seed'), 'preset')
@@ -67,10 +71,16 @@ export function applyStartWorld(
   const recipe = publicRecipeOf(saved?.room ?? exact)
   if (recipe && !createdPublicRoom(saved?.room ?? exact)) {
     applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
-    if (recipe === 'alpine' && saved?.wasHost && saved.seed === worldSeed.value) {
-      for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
-        if (saved.world[id] !== undefined) params.set(id, saved.world[id], 'preset')
-      }
+  }
+  const resumeRecipe = currentPlanet()
+  if (resumeRecipe.id === 'alpine' && saved?.wasHost && saved.seed === worldSeed.value) {
+    // Sparse host saves predate these launch settings. Resolve omissions against the
+    // old recipe and registry, never against a previously previewed Sierra world.
+    for (const id of [...Object.keys(ALPINE_SIERRA_SETTINGS), 'sun.dayLength']) {
+      const def = params.get(id)?.def
+      if (def?.scope !== 'world') continue
+      const value = id === 'sun.timeOfDay' ? saved.timeOfDay : saved.world[id] ?? resumeRecipe.values[id] ?? def.default
+      params.set(id, value, 'preset')
     }
   }
   // A link's explicit preview settings win even when its seed matches a saved session.
@@ -86,9 +96,10 @@ export function applyStartWorld(
   }
   // The unversioned world-link format is historical. Explicit seeded planet creation and
   // this tab's pending public claim are fresh only when no matching session was restored.
-  const seededAlpine = !shared && !query.has('room') && query.get('planet')?.toLowerCase() === 'alpine' && query.has('seed')
-  const newClaim = claimingPublicWorld && created?.recipeId === 'alpine' && linkedPreviewValues?.['terrain.alpineRelief'] === undefined
-  if (!saved && (seededAlpine || newClaim)) params.applySnapshot(ALPINE_SIERRA_SETTINGS, 'preset')
+  const linkedRelief = linkedPreviewValues?.['terrain.alpineRelief']
+  const newClaim = claimingPublicWorld && created?.recipeId === 'alpine'
+    && (linkedRelief === undefined || linkedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
+  if (!saved && (ordinaryAlpine || newClaim)) params.applySnapshot(freshAlpineSettings(), 'preset')
   // Public recipe selection happens after prepareResume. Restore gravity only when this
   // is still the host's saved world. A room welcome remains authoritative over the preview.
   const gravityId = worldGravity.def.id
