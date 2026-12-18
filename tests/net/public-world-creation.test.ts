@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { createdPublicRoom, exactPublicRoom, MAX_PUBLIC_ROOMS, publicRoomAddress, type CreatedPublicWorld } from '../../shared/publicRooms'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import { PublicWorldClaims, publicWorldReservation, type PublicWorldClaim } from '../../server/publicWorldCreation'
@@ -47,6 +48,40 @@ function fixture() {
 }
 
 describe('player-created public worlds', () => {
+  it('uses the server Sierra recipe for a new claim and keeps its version on sparse rejoin', async () => {
+    const now = 100_000, { wake } = fixture()
+    const claims = wake()
+    const created = worldOf(await claims.reserve(proposal, now))
+    expect(await claims.consume(created.room, proposal.attempt, now)).toBe(true)
+    const room = new Room(created.room, { now: () => now, createdWorld: created })
+    const creator = peer()
+    room.connect(creator)
+    room.receive(creator, JSON.stringify({ ...JSON.parse(hello('Creator')), claim: proposal.attempt }))
+    expect(room.snapshot().params).toMatchObject({ ...ALPINE_SIERRA_SETTINGS,
+      'world.seed': proposal.seed, 'world.nameSeed': proposal.nameSeed, 'terrain.look': 2 })
+    const restored = new Room(created.room, { now: () => now, createdWorld: created })
+    restored.restore(room.snapshot())
+    const guest = peer()
+    restored.connect(guest); restored.receive(guest, hello('Guest'))
+    expect(restored.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
+  })
+
+  it('distinguishes an unused canonical Alpine address from a legacy sparse room', () => {
+    const address = 'public-alpine', creator = peer()
+    const first = new Room(address)
+    first.connect(creator); first.receive(creator, hello('Creator'))
+    expect(first.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
+
+    const legacy = new Room(address), snapshot = legacy.snapshot()
+    delete snapshot.params['terrain.alpineRelief']
+    legacy.restore(snapshot)
+    const guest = peer()
+    legacy.connect(guest)
+    legacy.receive(guest, JSON.stringify({ ...JSON.parse(hello('Guest')), params: ALPINE_SIERRA_SETTINGS }))
+    expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
+    expect(legacy.snapshot().params['terrain.treeCover']).toBe(0)
+  })
+
   it('arbitrates competing creators, replays the same attempt and admits one bootstrap', async () => {
     const { registry, wake } = fixture()
     const now = 100_000

@@ -19,7 +19,8 @@ import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
-import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
+import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
+import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
@@ -145,7 +146,7 @@ async function main(): Promise<void> {
     }
   }
   const { saved } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
-    navigator.webdriver ? () => 1 : randomSeed, publicWorld)
+    navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
@@ -636,11 +637,16 @@ async function main(): Promise<void> {
     // So does a link that names its world by seed with no room (a link shared before planets had
     // public worlds): it still shows the world it names.
     if (!joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)) asked = parallelRoomName()
+    const rolledAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
+      && !query.has('planet') && !query.has('seed') && currentPlanet().id === 'alpine'
+      && worldSeed.value !== canonicalSeed('alpine')
+      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+    if (rolledAlpine) asked = parallelRoomName()
     const playRoom = joinedRoom ?? asked
     const created = createdPublicRoom(playRoom)
-    lobbyAddress.showPlay(playRoom, created && !joined
-      ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value)
-      : undefined)
+    const claiming = created && !joined && Boolean(publicWorldClaim(playRoom))
+    const createdCode = created && !joined ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value) : undefined
+    lobbyAddress.showPlay(playRoom, rolledAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     if (joined) return
     const player = slot.current
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
@@ -663,7 +669,10 @@ async function main(): Promise<void> {
     joined = true
     // A public join goes to this planet's own public room, which starts as the planet's canonical
     // world (core/publicWorlds.ts); an occupied room's own world still replaces it on welcome.
-    const freshTime = !(entry?.automatic && saved) && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
+    const sierraHour = currentPlanet().id === 'alpine' && ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] !== undefined
+      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+    const freshTime = !(entry?.automatic && saved) && !claiming && !sierraHour
+      && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
     const target = joinRoom(asked, currentPlanet().id)
     joinedRoom = target.room
     let appliedPreset = false
@@ -723,7 +732,13 @@ async function main(): Promise<void> {
           shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
-      onWelcome: () => universes.onWelcome(),
+      onWelcome: () => {
+        if (joinedRoom && createdPublicRoom(joinedRoom)?.recipeId === 'alpine') {
+          // Welcome carries the established room's version, even when an old invite omitted it.
+          lobbyAddress.showPlay(joinedRoom, encodeWorld())
+        }
+        universes.onWelcome()
+      },
       restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
@@ -883,10 +898,13 @@ async function main(): Promise<void> {
     const nameSeed = preset?.nameSeed ?? canonicalNameSeed(recipe)
     ufoSession?.cancel()
     joinedRoom = next.room
-    lobbyAddress.showPlay(joinedRoom, created ? twinWorldCode(created.recipeId, seed, nameSeed) : undefined)
+    const claiming = Boolean(created && publicWorldClaim(next.room))
+    const createdCode = created ? twinWorldCode(created.recipeId, seed, nameSeed) : undefined
+    lobbyAddress.showPlay(joinedRoom, claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     sessionNetwork.switchRoom(next.room, () => {
       applyPlanet(recipe, seed, {
         nameSeed, source: 'preset',
+        fresh: claiming,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
       if (!created && !worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')

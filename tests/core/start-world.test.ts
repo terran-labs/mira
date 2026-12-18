@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
-import { currentPlanet } from '../../src/world/planets'
+import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -12,6 +13,43 @@ const session = (seed: number, extra: Partial<ResumeSnapshot> = {}): Pick<Storag
     colors: { body: '#123456', accent: '#abcdef' }, p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
     wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10, ...extra,
   }),
+})
+
+describe('ordinary Alpine world version', () => {
+  const defaults = params.snapshot('world')
+  afterEach(() => params.applySnapshot(defaults, 'preset'))
+
+  it.each([1, 373048, 82341])('selects Sierra for fresh seeded Alpine %i and writes an explicit share', seed => {
+    applyStartWorld(new URLSearchParams({ planet: 'alpine', seed: String(seed) }), none)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)
+    expect(worldSeed.value).toBe(seed)
+    const world = encodeWorld()
+    expect(world).toContain('terrain.alpineRelief=4')
+    applyPlanet('desert', 81, { source: 'preset' })
+    const desert = planetById('desert')!
+    for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
+      const p = params.get(id)!
+      expect(p.value).toBe(desert.values[id] ?? p.def.default)
+    }
+    applyStartWorld(new URLSearchParams({ world }), none)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    expect(worldSeed.value).toBe(seed)
+  })
+
+  it('keeps matching sparse legacy saves and every explicit Ascent version', () => {
+    const room = 'p-abcdefghijklmnopqrstuv', seed = 82341
+    for (const version of [undefined, 0, 1, 2, 3]) {
+      applyPlanet('alpine', seed, { fresh: true, source: 'preset' })
+      const world = `alpine.${seed}${version === undefined ? '' : `~terrain.alpineRelief=${version}`}`
+      const storage = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2 } })
+      expect(applyStartWorld(new URLSearchParams({ room, world }), storage).source).toBe('resume')
+      expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
+    }
+    const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
+    applyStartWorld(new URLSearchParams({ room, world: twin }), none)
+    expect(worldNameSeed.value).toBe(91)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+  })
 })
 const none: Pick<Storage, 'getItem'> = { getItem: () => null }
 afterEach(() => { params.set(worldSeed.def.id, 1); params.set(worldNameSeed.def.id, 0) })
