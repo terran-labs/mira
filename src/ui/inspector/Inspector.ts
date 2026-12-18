@@ -37,6 +37,7 @@ import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
 import { gravityPresets } from './gravity'
+import { phoneHome } from '../../world/ufo/phoneHome'
 /** The master volume's parameter, whose row carries the mute button (#747). */
 const MASTER_VOLUME_ID = 'audio.master'
 
@@ -95,6 +96,42 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
   + `<button type="button" class="panel-action wi-json-btn" data-wi="copy-section" aria-label="Copy these settings as JSON" data-tip="Copy settings as JSON">${jsonGlyph(COPY_PATH)}</button>`
   + `<button type="button" class="panel-action wi-json-btn" data-wi="paste-section" aria-label="Paste settings from JSON" data-tip="Paste settings from JSON">${jsonGlyph(APPLY_PATH)}</button>`
   + `</div></div>`
+
+const PHONE_HOME_READY = 'Phone home'
+const PHONE_HOME_BUSY = 'Friends are on their way.'
+
+export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElement, signal: AbortSignal): void {
+  const sync = () => {
+    const { busy, available } = phoneHome
+    const hidden = !busy && !available, disabled = busy || !available
+    if (button.hidden !== hidden) button.hidden = hidden
+    if (button.disabled !== disabled) button.disabled = disabled
+    setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+  }
+  signal.addEventListener('abort', phoneHome.subscribe(sync), { once: true })
+  button.addEventListener('click', () => {
+    if (button.disabled || !phoneHome.available || phoneHome.busy) return
+    phoneHome.call()
+    sync()
+  }, { signal })
+  button.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+  }, { signal })
+  sync()
+}
+
+function makePhoneHomeButton(signal: AbortSignal): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'; button.className = 'panel-action wi-phone-home'
+  button.dataset.search = 'phone home summon ufo friends settings'
+  button.innerHTML = GLYPH('M2 7.5 8 2.5l6 5M4 6v7h8V6M6.5 13V9h3v4')
+  const label = document.createElement('span'); label.className = 'wi-phone-home-label'
+  const size = document.createElement('span'); size.className = 'wi-phone-home-size'
+  size.setAttribute('aria-hidden', 'true'); size.textContent = PHONE_HOME_BUSY
+  button.append(size, label)
+  bindPhoneHomeButton(button, label, signal)
+  return button
+}
 
 export interface InspectorOptions {
   /** One line for a closed card, for example "Alpine · Harimos". Empty hides it. */
@@ -526,6 +563,7 @@ export class Inspector {
   private clockRow: { sync(value: ParamValue): void } | undefined
   private readonly dayPause = createDayPause()
   private pauseSwitch: Switch | undefined
+  private phoneHomeButton?: HTMLButtonElement
 
   private ensureBuilt(): void {
     if (this.dirty || params.count !== this.known) {
@@ -820,6 +858,7 @@ export class Inspector {
     const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
     head.innerHTML = CARD_HEAD; head.querySelector('h3')!.textContent = title
     body.classList.add('wi-body'); body.hidden = true; body.inert = true
+    if (id === 'performance') body.prepend(this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
     card.append(head, this.panelClose(), body)
     this.extras.set(id, { ...options, id, card, summary })
     // Rebuild so the ids it owns leave their old cards, then place and fill it.
@@ -1957,7 +1996,7 @@ export class Inspector {
           if (control.closest('.wi-group.is-absent')) { hide(control, true); continue }
           const hit = headingHit || matches(haystack(control, () => `${control.dataset.search} ${control.textContent}`))
           hide(control, words.length > 0 && !hit)
-          if (hit) cardHits++
+          if (hit && !control.hidden) cardHits++
         }
         for (const fold of card.querySelectorAll<HTMLDetailsElement>('.wi-group:not(.is-absent)')) {
           let hits = 0
