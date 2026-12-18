@@ -178,6 +178,7 @@ export function createPersonalShieldMaterial(initialTint: T.ColorRepresentation 
 
   const material = new T.MeshBasicNodeMaterial()
   material.name = 'rey-personal-shield'
+  material.userData.cloudedTransparency = true
   material.colorNode = colorNode
   material.opacityNode = alpha
   material.transparent = true

@@ -368,6 +368,7 @@ export function cloudVolumeStrata(
   options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean },
   inlineDeck?: N,
   sharedView?: CloudSharedView,
+  surfaceView?: N,
 ): N {
   const marchSteps = options.steps
   // Uniform step count and temporal jitter selector let full and shed cloud passes share one
@@ -1256,9 +1257,8 @@ export function cloudVolumeStrata(
         })
         return
       }
-      const p = uv()
-      const depthUV = cloudDepthUV(p, screenSize, depth, smoothing)
-      const view = getViewPosition(p, depth.sample(depthUV).level(float(0)).r, camera.projInv).toVar()
+      const view = surfaceView ?? getViewPosition(uv(),
+        depth.sample(cloudDepthUV(uv(), screenSize, depth, smoothing)).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
       const viewLen = viewLenSq.mul(invViewLen)
@@ -1628,6 +1628,7 @@ export function cloudVolumeStrata(
     return out
   }
   if (inlineDeck) return sharedView ? buildVolume() : Fn(buildVolume)()
+  if (surfaceView) return Fn(buildVolume)()
   const target = rtt(Fn(buildVolume)(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target

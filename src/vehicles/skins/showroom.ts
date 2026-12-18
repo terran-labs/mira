@@ -1921,6 +1921,7 @@ fn canopyStrengthF16(
 function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null): T.Material {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   material.name = `${source.name || 'canopy'} force field`
+  material.userData.cloudedTransparency = true
   material.fog = false
   // Additive light does not depend on draw order, so both faces go in one pass.
   material.forceSinglePass = true
@@ -2023,6 +2024,7 @@ function buildGlass(source: Standard): T.Material {
   material.transparent = true
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  material.userData.cloudedTransparency = true
   material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   const fresnel = float(.9).sub(facing.mul(.5))
@@ -2493,6 +2495,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           } else {
             const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
             tint.name = 'plain force field'
+            tint.userData.cloudedTransparency = true
             tint.colorNode = accentOf(e.source, accent)
             tint.forceSinglePass = true
             // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.

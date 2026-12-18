@@ -57,8 +57,8 @@ export function cloudSolarExcessTrans(opacity: N): N {
   return cloudSolarExcessTransFn(opacity)
 }
 
-const cloudCompositeHdrFn = Fn(([bg, cloud]: [N, N]) => {
-  const a = clamp(cloud.a, 0, 1).toVar()
+export const cloudHdrBackgroundScale = Fn(([bg, opacity]: [N, N]) => {
+  const a = clamp(opacity, 0, 1).toVar()
   const t = float(1).sub(a).toVar()
   const scale = t.toVar()
   const peak = max(bg.r, max(bg.g, bg.b)).toVar()
@@ -68,8 +68,8 @@ const cloudCompositeHdrFn = Fn(([bg, cloud]: [N, N]) => {
     const baseShare = float(CLOUD_SUN_HDR_CEIL).div(peak)
     scale.assign(baseShare.mul(t).add(float(1).sub(baseShare).mul(solarTrans)))
   })
-  return bg.mul(scale).add(cloud.rgb)
-}, { bg: 'vec3', cloud: 'vec4', return: 'vec3' })
+  return scale
+}, { bg: 'vec3', opacity: 'float', return: 'float' })
 
 /**
  * Composite premultiplied volumetric `cloud` over HDR background `bg` with physical dense-cloud
@@ -77,7 +77,7 @@ const cloudCompositeHdrFn = Fn(([bg, cloud]: [N, N]) => {
  * ordinary sky/terrain/aurora/stars (`peak <= CLOUD_SUN_HDR_CEIL`) use exact linear `1 - cloud.a`.
  */
 export function cloudCompositeHdr(bg: N, cloud: N): N {
-  return cloudCompositeHdrFn(bg, cloud)
+  return bg.mul(cloudHdrBackgroundScale(bg, cloud.a)).add(cloud.rgb)
 }
 
 const smooth = (e0: number, e1: number, x: number): number => {

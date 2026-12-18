@@ -1,5 +1,10 @@
-import { Box2, NodeMaterial, QuadMesh, RendererUtils, Vector4, type Object3D, type Renderer, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
-import { texture, type pass } from 'three/tsl'
+import {
+  Box2, CustomBlending, HalfFloatType, Node, NodeMaterial, NodeUpdateType, OneFactor,
+  OneMinusSrcAlphaFactor, QuadMesh, RenderTarget, RendererUtils, Vector4,
+  type Object3D, type Renderer, type WebGPURenderer,
+} from 'three/webgpu'
+import { context, output, passTexture, texture, type pass } from 'three/tsl'
+import { fogSource } from '../../world/weather/fog'
 import { FALL_OVER_RIVER, WATER_RENDER_ORDER } from '../../world/terrain/volcanics'
 
 type N = any
@@ -18,14 +23,20 @@ function afterWater(object: Object3D, material: N): boolean {
 }
 
 /**
- * #737. Opaque surfaces, sky and the transparent list through water draw first. Once cloud filtering is done,
- * borrow the next temporal output until the resolve needs to write history.
- * Transparent objects load cloudy color and the original depth and velocity.
+ * Draw sky and the scene through water first, then composite the background's atmosphere.
+ * Later transparency loads that cloudy color and the original depth. Selected materials
+ * also integrate the atmosphere between the eye and their own geometry.
  */
-export class CloudBackdrop {
+export class CloudBackdrop extends Node {
   readonly material = new NodeMaterial()
   readonly volume: N
+  readonly outputTexture: N
+  readonly updateBeforeType: NodeUpdateType
+  private readonly scratch?: RenderTarget
   private readonly quad = new QuadMesh(this.material)
+  private readonly msaaBlit?: QuadMesh
+  private readonly msaaLayer?: N
+  private readonly surfaceContexts = new WeakMap<object, N>()
   private readonly viewport = new Vector4()
   private readonly region = new Box2()
   private state = {}
@@ -36,14 +47,62 @@ export class CloudBackdrop {
   private readonly drawPart: DrawObject = (object, scene, camera, geometry, material, group, lights, clipping, id) => {
     const pass = this.scenePass
     const renderer = this.renderer!
-    if (scene === pass.scene && camera === pass.camera && renderer.getRenderTarget() === pass.renderTarget
-        && afterWater(object, material) === pass.opaque) return
+    const sceneDraw = scene === pass.scene && camera === pass.camera && renderer.getRenderTarget() === pass.renderTarget
+    if (sceneDraw && afterWater(object, material) === pass.opaque) return
     const draw = this.previousDraw ?? renderer.renderObject
-    draw.call(renderer, object, scene, camera, geometry, material, group, lights, clipping, id)
+    if (!sceneDraw || pass.opaque || !material.userData.cloudedTransparency || !this.surfaceCloud) {
+      draw.call(renderer, object, scene, camera, geometry, material, group, lights, clipping, id)
+      return
+    }
+    const previous = renderer.contextNode
+    let scoped = this.surfaceContexts.get(previous)
+    if (!scoped) {
+      const flow = (previous as N).getFlowContextData()
+      scoped = context({
+        ...flow,
+        getOutput: (source: N, builder: N) => {
+          const color = flow.getOutput?.(source, builder) ?? source
+          const cloud = this.surfaceCloud.toVar()
+          const composed = fogSource(color.toVar(), { transmit: cloud.a.oneMinus(), inscatter: cloud.rgb }, builder.material)
+          output.assign(composed)
+          return composed
+        },
+      })
+      this.surfaceContexts.set(previous, scoped)
+    }
+    renderer.contextNode = scoped
+    try {
+      draw.call(renderer, object, scene, camera, geometry, material, group, lights, clipping, id)
+    } finally {
+      renderer.contextNode = previous
+    }
   }
   private renderer?: Renderer
 
-  constructor(private readonly scenePass: ReturnType<typeof pass>, private readonly filtered: N, private readonly webgpu: boolean) {
+  constructor(
+    private readonly scenePass: ReturnType<typeof pass>,
+    private readonly filtered: N,
+    private readonly webgpu: boolean,
+    private readonly surfaceCloud: N = null,
+    temporal = true,
+    msaa = false,
+  ) {
+    super('vec4')
+    this.updateBeforeType = temporal ? NodeUpdateType.NONE : NodeUpdateType.FRAME
+    this.outputTexture = passTexture(this as never, scenePass.getTexture('output'))
+    if (!temporal) this.scratch = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false })
+    if (msaa) {
+      this.msaaLayer = texture(this.scratch!.texture)
+      const material = new NodeMaterial()
+      material.name = 'Cloud layer on multisample scene'
+      material.depthWrite = material.depthTest = false
+      material.transparent = true
+      material.blending = CustomBlending
+      material.blendSrc = material.blendSrcAlpha = OneFactor
+      material.blendDst = material.blendDstAlpha = OneMinusSrcAlphaFactor
+      material.outputNode = this.msaaLayer
+      this.msaaBlit = new QuadMesh(material)
+    }
     const render = scenePass.updateBefore.bind(scenePass)
     scenePass.updateBefore = frame => {
       const renderer = frame.renderer!
@@ -65,14 +124,22 @@ export class CloudBackdrop {
     this.volume = texture(filtered.value)
   }
 
-  setup(builder: N): void {
+  setup(builder: N): N {
+    const beauty = this.scenePass.getTextureNode('output')
+    beauty.build(builder)
     this.filtered.build(builder)
+    return beauty
+  }
+
+  override updateBefore(frame: N): void {
+    this.draw(frame, this.scratch!)
   }
 
   draw(frame: N, scratch: RenderTarget): void {
     const renderer: WebGPURenderer = frame.renderer
     const pass = this.scenePass
     const { width, height, texture: color } = pass.renderTarget
+    if (scratch === this.scratch) scratch.setSize(width, height)
     this.volume.value = this.filtered.value
     this.viewport.copy(scratch.viewport)
     this.state = RendererUtils.resetRendererState(renderer, this.state as never)
@@ -80,19 +147,26 @@ export class CloudBackdrop {
       scratch.viewport.set(0, 0, width, height)
       renderer.setRenderTarget(scratch)
       this.quad.render(renderer)
-      renderer.setRenderTarget(null)
-      // Viewport zero is at the top on both backends. Texture copies take
-      // native coordinates, bottom left on WebGL.
-      const y = this.webgpu ? 0 : scratch.height - height
-      this.region.min.set(0, y)
-      this.region.max.set(width, y + height)
-      renderer.copyTextureToTexture(scratch.texture, color, this.region)
+      if (this.msaaBlit) {
+        renderer.autoClear = false
+        renderer.setRenderTarget(pass.renderTarget)
+        this.msaaBlit.render(renderer)
+      } else {
+        renderer.setRenderTarget(null)
+        // Viewport zero is at the top on both backends. Texture copies take
+        // native coordinates, bottom left on WebGL.
+        const y = this.webgpu ? 0 : scratch.height - height
+        this.region.min.set(0, y)
+        this.region.max.set(width, y + height)
+        renderer.copyTextureToTexture(scratch.texture, color, this.region)
+      }
     } finally {
       scratch.viewport.copy(this.viewport)
       RendererUtils.restoreRendererState(renderer, this.state as never)
     }
 
     // Reuse the lighting context, MRT, camera and transparent water sort.
+    const opaque = pass.opaque
     const clear = pass.autoClear, clearColor = pass.autoClearColor
     const clearDepth = pass.autoClearDepth, clearStencil = pass.autoClearStencil
     try {
@@ -100,7 +174,7 @@ export class CloudBackdrop {
       pass.opaque = false
       pass.updateBefore(frame)
     } finally {
-      pass.opaque = true
+      pass.opaque = opaque
       pass.autoClear = clear
       pass.autoClearColor = clearColor
       pass.autoClearDepth = clearDepth
@@ -110,5 +184,8 @@ export class CloudBackdrop {
 
   dispose(): void {
     this.material.dispose()
+    this.msaaBlit?.material.dispose()
+    this.scratch?.dispose()
+    super.dispose()
   }
 }

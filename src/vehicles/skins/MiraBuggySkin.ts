@@ -514,6 +514,7 @@ function getSharedWingMaterial(
   const res = wingEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
   wing.colorNode = wingTintCol.mul(res.w).add(wingEnergyCol.mul(res.x).add(wingExp.mul(res.y)).mul(res.z))
   wing.opacityNode = res.w
+  wing.userData.cloudedTransparency = true
   fadeGlowWithWater(wing, 'premultiplied')
   applyInlineRideFade(wing, 'premultiplied')
   wing.userData.sharedWingMaterial = true
