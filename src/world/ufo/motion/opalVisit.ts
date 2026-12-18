@@ -33,7 +33,7 @@ const GREETING_SEEN_S = 0.3
 const MISSED_GREETING_S = 0.45
 const MAX_SETTLED_VIEW_RATE = 0.4
 const HIDDEN_APPROACH_S = 5
-const REFRAME_DISTANCES = [112, 144] as const
+const REFRAME_DISTANCE = 112
 const NO_REACTION = { x: 0, z: 0, speed: 0 }
 
 export interface OpalVisitOptions {
@@ -93,6 +93,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   const previousView = new THREE.Vector3()
   const plannedView = new THREE.Vector3()
   const bendOffset = new THREE.Vector3()
+  const crossView = new THREE.Vector3()
   const projected = new THREE.Vector3()
   const playerImage = new THREE.Vector3()
   const velocity = new THREE.Vector2(), frameVelocity = new THREE.Vector2()
@@ -154,19 +155,93 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     return { dx, dz, speed }
   }
 
+  function greetingOcclusion(pose: { x: number; z: number }, leadX: number, leadZ: number, slope: number): number {
+    let occlusion = 0
+    for (let i = 1; i < 9; i++) {
+      const u = i / 9
+      const x = eye.x + (pose.x - leadX - eye.x) * u
+      const z = eye.z + (pose.z - leadZ - eye.z) * u
+      const ground = o.terrain.heightAt(x + leadX, z + leadZ)
+      const rendered = o.terrain.renderHeightAt?.(x + leadX, z + leadZ)
+      const y = rendered !== undefined && Number.isFinite(rendered) ? Math.max(ground, rendered) : ground
+      if (!Number.isFinite(y)) continue
+      curveOffset(x, y, z, bendOffset)
+      const range = Math.hypot(x - eye.x + bendOffset.x, z - eye.z + bendOffset.z)
+      occlusion = Math.max(occlusion, y + bendOffset.y - eye.y - slope * range)
+    }
+    return occlusion > 0 ? 1 + occlusion / 24 : 0
+  }
+
+  function greetingFraming(flight: OpalVisitPlan, lead: { x: number; z: number }): number {
+    const camera = o.game.camera
+    const projection = camera.projectionMatrix.elements
+    // Score the solid hull, while route certification uses the larger bound
+    // that also includes banks, halo and other effects.
+    const envelope = craft?.anchors?.hullEnvelope
+    const halfWidth = o.choice.shape.visitScale / 2
+    const halfHeight = Math.max(Math.abs(envelope?.bottomY ?? 0), Math.abs(envelope?.topY ?? 0)) + 0.2 * halfWidth
+    let score = 0
+    for (const fraction of [0.2, 0.5, 0.8]) {
+      const time = flight.approach + flight.pause * fraction
+      const pose = sampleVisitFlight(flight, time, NO_REACTION)
+      const relative = bentRelativeToEye({ x: pose.x - lead.x * time, y: pose.y, z: pose.z - lead.z * time })
+      const depth = relative.dot(cameraForward)
+      if (depth <= halfWidth) return Infinity
+      projected.copy(relative).add(eye).project(camera)
+      const horizontal = (Math.abs(projected.x) + halfWidth * projection[0] / depth) / 0.86
+      const vertical = (Math.abs(projected.y - 0.08) + halfHeight * projection[5] / depth) / 0.7
+      const range = Math.hypot(relative.x, relative.z)
+      const lowerHullSlope = (relative.y - halfHeight) / range
+      score = Math.max(score, horizontal, vertical, greetingOcclusion(pose, lead.x * time, lead.z * time, lowerHullSlope))
+    }
+    return score
+  }
+
+  function chooseGreeting(
+    anchor: THREE.Vector3, distance: number, lead: { x: number; z: number }, side: number,
+    build: (hover: ReturnType<typeof visitHover>, side: number) => OpalVisitPlan | null,
+  ): OpalVisitPlan | null {
+    const heightAt = (x: number, z: number) => o.terrain.heightAt(x, z)
+    crossView.set(-view.z, 0, view.x)
+    const nearX = anchor.x + view.x * distance, nearZ = anchor.z + view.z * distance
+    const offset = 24
+    const left = heightAt(nearX + crossView.x * offset, nearZ + crossView.z * offset)
+    const right = heightAt(nearX - crossView.x * offset, nearZ - crossView.z * offset)
+    const openSide = left === right ? side : left < right ? 1 : -1
+    const candidates = [[distance, 0], [78, 0], [distance, offset * openSide], [144, 0]]
+    let best: OpalVisitPlan | null = null, bestScore = Infinity
+    for (const [forward, lateral] of candidates) {
+      const origin = lateral ? anchor.clone().addScaledVector(crossView, lateral) : anchor
+      const hover = visitHover(origin, view, heightAt, radius, forward)
+      hover.yaw = headingOf(anchor.x - hover.x, anchor.z - hover.z)
+      const candidate = build(hover, lateral === 0 ? side : Math.sign(lateral))
+      if (!candidate) continue
+      const score = greetingFraming(candidate, lead)
+      if (score <= 1) return candidate
+      if (!best || score < bestScore) { best = candidate; bestScore = score }
+    }
+    return best
+  }
+
   function beginFlight(approach?: number) {
     try {
       drift.copy(velocity).clampLength(0, MAX_LEAD_SPEED)
-      o.game.camera.getWorldDirection(view)
-      previousView.copy(view).setY(0).normalize()
-      plannedView.copy(previousView)
+      o.game.camera.getWorldDirection(cameraForward)
+      view.copy(cameraForward).setY(0).normalize()
+      previousView.copy(view)
+      plannedView.copy(view)
       settledViewFor = 0
-      const hover = visitHover(previousPlayer, view, (x, z) => o.terrain.heightAt(x, z), radius)
+      const lead = { x: drift.x, z: drift.y }
+      const side = o.choice.shape.seed % 2 ? -1 : 1
       const ground = o.terrain.heightAt(previousPlayer.x, previousPlayer.z)
       const flightHeight = Number.isFinite(ground) ? Math.max(0, previousPlayer.y - ground - 4) : 0
-      plan = planVisitFlight(o.terrain, hover, radius, o.choice.shape.seed % 2 ? -1 : 1,
-        { x: drift.x, z: drift.y }, visitObstacles(o.game.scene), approach ?? (drift.length() > 120 ? REACQUIRE_APPROACH_S : undefined),
-        flightHeight)
+      const obstacles = visitObstacles(o.game.scene)
+      const duration = approach ?? (drift.length() > 120 ? REACQUIRE_APPROACH_S : undefined)
+      const build = (hover: ReturnType<typeof visitHover>, direction: number) =>
+        planVisitFlight(o.terrain, hover, radius, direction, lead, obstacles, duration, flightHeight)
+      plan = drift.length() <= COAST_SPEED && view.lengthSq() > 0.9
+        ? chooseGreeting(previousPlayer, VISIT_HOVER_DISTANCE, lead, side, build)
+        : build(visitHover(previousPlayer, view, (x, z) => o.terrain.heightAt(x, z), radius), side)
       displacement.set(0, 0)
       followX.at = followX.velocity = followZ.at = followZ.velocity = 0
       t = 0
@@ -247,34 +322,24 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     if (!recover && forward > 0 && lateral < 0.13 * forward && meeting.y - playerImage.y < 0.5 * forward) return
 
     reframed = true
-    // Inspect two points on the live centerline. A more distant point is useful
-    // when the near footprint is backed by a cliff, even with identical heading.
     const ground = o.terrain.heightAt(playerImage.x, playerImage.z)
     const altitude = Number.isFinite(ground) ? Math.max(0, playerImage.y - ground - 4) : 0
     const obstacles = visitObstacles(o.game.scene)
-    const heightAt = (x: number, z: number) => o.terrain.heightAt(x, z)
-    const targets = REFRAME_DISTANCES.map(distance => {
-      const hover = visitHover(playerImage, view, heightAt, radius, distance)
-      const top = terrainCeiling(o.terrain, {
-        minX: hover.x - 18, maxX: hover.x + 18, minZ: hover.z - 18, maxZ: hover.z + 18,
-      }, radius, hover.y - radius, 195, obstacles)
-      return { hover, grade: (top + radius + altitude - playerImage.y) / distance }
-    })
-    const chosen = targets[1].grade + 0.04 < targets[0].grade ? targets[1] : targets[0]
     const lead = { x: velocity.x * 0.25, z: velocity.y * 0.25 }
     const side = o.choice.shape.seed % 2 ? -1 : 1
     let next: OpalVisitPlan | null
     if (recover) {
       recovered = true
-      next = planVisitFlight(o.terrain, chosen.hover, radius, side, lead, obstacles, HIDDEN_APPROACH_S, altitude)
+      next = chooseGreeting(playerImage, REFRAME_DISTANCE, lead, side, (hover, direction) =>
+        planVisitFlight(o.terrain, hover, radius, direction, lead, obstacles, HIDDEN_APPROACH_S, altitude))
       yaw = undefined
     } else {
       const before = sampleVisitFlight(flight, t - 0.01, NO_REACTION)
       const after = sampleVisitFlight(flight, t + 0.01, NO_REACTION)
-      next = continueVisitFlight(o.terrain, chosen.hover, radius, side, lead, obstacles, altitude, {
-        ...current, vx: (after.x - before.x) / 0.02, vy: (after.y - before.y) / 0.02,
-        vz: (after.z - before.z) / 0.02,
-      })
+      const join = { ...current, vx: (after.x - before.x) / 0.02, vy: (after.y - before.y) / 0.02,
+        vz: (after.z - before.z) / 0.02 }
+      next = chooseGreeting(playerImage, REFRAME_DISTANCE, lead, side, (hover, direction) =>
+        continueVisitFlight(o.terrain, hover, radius, direction, lead, obstacles, altitude, join))
     }
     if (!next) return
     drift.set(lead.x, lead.z)

@@ -7,7 +7,9 @@ export const VISIT_DEPART_SLOWER = 1.3
 const FOLLOW_METRES = 18
 const BOB_METRES = 0.7
 const SAFE_GAP = 9
-const CLIMB_PER_SPAN = 13
+// Monotone interpolation can reach twice the secant speed between nodes.
+export const VISIT_PROFILE_CLIMB_MPS = 36
+export const VISIT_PROFILE_DESCENT_MPS = 38
 const NEAR_REACH = 195
 const FAR_REACH = 420
 
@@ -159,9 +161,19 @@ export function planVisitFlight(
     ...greeting.heights.slice(1, greetingEnd), Math.max(greeting.heights[greetingEnd], outbound.heights[0]),
     ...outbound.heights.slice(1),
   ]
+  const timeAt = (i: number) => {
+    if (i <= arrivalEnd) return approach * i / arrivalEnd
+    if (i <= arrivalEnd + greetingEnd) return approach + pause * (i - arrivalEnd) / greetingEnd
+    return approach + pause + depart * (i - arrivalEnd - greetingEnd) / (outbound.heights.length - 1)
+  }
+  if (join) profile[0] = Math.max(profile[0], join.y)
   profile[profile.length - 1] += 28
-  for (let i = 1; i < profile.length; i++) profile[i] = Math.max(profile[i], profile[i - 1] - CLIMB_PER_SPAN)
-  for (let i = profile.length - 2; i >= 0; i--) profile[i] = Math.max(profile[i], profile[i + 1] - CLIMB_PER_SPAN)
+  for (let i = 1; i < profile.length; i++) {
+    profile[i] = Math.max(profile[i], profile[i - 1] - VISIT_PROFILE_DESCENT_MPS * (timeAt(i) - timeAt(i - 1)))
+  }
+  for (let i = profile.length - 2; i >= 0; i--) {
+    profile[i] = Math.max(profile[i], profile[i + 1] - VISIT_PROFILE_CLIMB_MPS * (timeAt(i + 1) - timeAt(i)))
+  }
   inbound.heights = profile.slice(0, arrivalEnd + 1)
   greeting.heights = profile.slice(arrivalEnd, arrivalEnd + greetingEnd + 1)
   outbound.heights = profile.slice(arrivalEnd + greetingEnd)
@@ -177,10 +189,17 @@ export function continueVisitFlight(
   const leg = plan.inbound
   // The first Hermite handle must clear the certified first span even when the
   // old leg was descending. Reject the join rather than moving the shown craft.
-  const slope = join.vy * leg.duration / (leg.heights.length - 1)
+  const seconds = leg.duration / (leg.heights.length - 1)
+  const slope = join.vy * seconds
   const floor = leg.entryFloor ?? Infinity
-  if (Math.min(join.y, join.y + slope / 3) < floor) return null
-  leg.heights[0] = join.y
+  if (leg.heights[0] > join.y || Math.min(join.y, join.y + slope / 3) < floor) return null
+  // Derivative of the first Hermite span is a quadratic Bézier. Its three
+  // control speeds bound the entire span, including an incoming nonzero speed.
+  const endSlope = profileSlope(leg.heights, 1)
+  const middleSpeed = (3 * (leg.heights[1] - join.y) - slope - endSlope) / seconds
+  if ([join.vy, middleSpeed, endSlope / seconds].some(speed =>
+    speed < -2 * VISIT_PROFILE_DESCENT_MPS || speed > 2 * VISIT_PROFILE_CLIMB_MPS,
+  )) return null
   leg.entrySlope = slope
   return { ...plan, continued: true }
 }
