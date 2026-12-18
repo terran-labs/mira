@@ -2033,7 +2033,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return vec3(sheets, joint, variation)
   }, { pos: 'vec3', return: 'vec3' })
   const graniteStructure = () => graniteStructureFn(p)
-  const makeGeologyNodes = (curSnow: GroundNode | null, withAlpine = false, pavedNode: GroundNode = curRoadPad.paved, withTier2 = true) => {
+  const makeGeologyNodes = (curSnow: GroundNode | null, withAlpine = false, pavedNode: GroundNode = curRoadPad.paved,
+    withTier2 = true, ascentCoverage?: GroundNode) => {
     const bedWidth = withAlpine ? geologyRock.x.mul(mix(1, 1.55, granite)) : geologyRock.x
     const bedPixelOf = () => worldFoot.div(bedWidth).mul(1.3)
     const bed: GroundNode = Fn(() => {
@@ -2046,7 +2047,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           : null
         const maskTest = ribBand ? max(cliff, ribBand).greaterThan(0.01) : cliff.greaterThan(0.01)
         If(maskTest, () => {
-          const seen = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE))).toVar()
+          const visibleBeds = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE)))
+          const seen = (ascentCoverage ? visibleBeds.mul(float(1).sub(ascentCoverage)) : visibleBeds).toVar()
           If(seen.greaterThan(0.001), () => {
             const height = p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).toVar()
             const weight = float(seen).toVar()
@@ -2293,14 +2295,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       col = Fn(() => {
         const baseC = vec3(before).toVar()
         const c = vec3(baseC).toVar()
-        If(granite.greaterThan(0.5).and(cliff.greaterThan(0.05)), () => {
+        const classicRock = ascentStone ? float(1).sub(ascentStone.w) : float(1)
+        If(granite.greaterThan(0.5).and(cliff.greaterThan(0.05)).and(classicRock.greaterThan(0.002)), () => {
           // Broad mineral faces with irregular diagonal joints. Reuse the terrain's existing
           // noise at both scales and leave the snow on the benches and the road surface alone.
           const grain = big.mul(0.62).add(mid.mul(0.38)).toVar()
           const rock = mix(color(0x817b82), color(0xc6baaa), smoothstep(-0.65, 0.65, grain))
           const structure = graniteStructure().toVar()
           const fracture = structure.y.mul(smoothstep(-0.44, 0.30, mid)).mul(invHermite(camDist, 980, 1 / 540))
-          const face = cliff.mul(float(1).sub(curSnow)).mul(float(1).sub(paved)).mul(0.83)
+          const face = cliff.mul(float(1).sub(curSnow)).mul(float(1).sub(paved)).mul(0.83).mul(classicRock)
           c.assign(mix(baseC, rock.mul(float(1).sub(fracture.mul(0.51))), face))
           If(valleyPilot.greaterThan(0.5), () => {
             const foothill = invHermite(p.xz.sub(vec2(177, 58)).length(), 90, 1 / 140)
@@ -3018,7 +3021,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign((withSparkle ? close.add(ripple).add(roadMicro) : close.add(roadMicro)).mul(closeFade).mul(uDetail))
       })
     }
-    const cliffAmount = cliff.mul(uCliffRelief).toVar()
+    // Granite height supplies the relief on these faces. Keep the original
+    // normal bands in the uncovered surface, with a gradual handoff at its edges.
+    const legacyCliff = ascentStone ? cliff.mul(float(1).sub(ascentStone.w)) : cliff
+    const cliffAmount = legacyCliff.mul(uCliffRelief).toVar()
     const bigN = big.toVar()
     const midN = mid.toVar()
     If(cliffAmount.greaterThan(0.01).and(dist.lessThan(380)), () => {
@@ -3076,7 +3082,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
     const bedRelief = glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
     let terrainHeight = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
-    if (ascentStone && richSurface) terrainHeight = terrainHeight.add(ascentStone.z.mul(uRelief))
+    if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
     const totalH = (glacial
       ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87))).add(glacial.relief)
       : terrainHeight
@@ -3195,8 +3201,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
       curAscentGranite = biomeAscent ? ascentGranite(
         p, uInvWorldSize, base.cliff,
-        float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1),
-        base.snow, big, mid, curCloseGrain.y, worldFoot, rich && geoTier2 && !leanMobile,
+        smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)),
+        base.snow, big, mid, fine, worldFoot, rich && geoTier2 && !leanMobile,
       ) : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
@@ -3212,7 +3218,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
       curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0, 0, 0, 0)
       curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
-      curGeo = geologyOn ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2) : curGeo
+      curGeo = geologyOn ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
       curKalraithObs = biomeKalraith ? makeKalraithObsidian() : float(0)
       curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
