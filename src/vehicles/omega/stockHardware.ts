@@ -298,7 +298,7 @@ function pillarTrim(p: StockParts, side: number) {
   for (const t of [0.119, 0.149, 0.179]) panel('cabin', t, t + 0.009, 0.4, 0.61, 0.006, 0.011)
 }
 
-function interior(p: StockParts) {
+function interior(p: StockParts, dashboard: StockParts) {
   const floor = -0.525,
     top = 0.457,
     inner = top - ((top - floor) * 0.5 * 1.45 - 0.055)
@@ -342,7 +342,7 @@ function interior(p: StockParts) {
       [0.58, 0.418], [0.54, 0.387], [0.54, 0.347]]
     return section.map(([y, z]): Point => [x, y + taper, z - taper])
   }), 38)
-  p.box('trimlight', [1.25, 0.13, 0.013], [0, 0.74, 0.437], 0.004)
+  dashboard.box('trimlight', [1.25, 0.13, 0.013], [0, 0.74, 0.437], 0.004)
   // Back the shelf just inside its bevel and rake the return into the pad.
   p.rings('matte', [-0.6215, 0.6215].map((x): Point[] => [
     [x, 0.691, 0.406],
@@ -372,12 +372,12 @@ function interior(p: StockParts) {
   for (const [x, w, h, z] of [[-0.45, 0.296, 0.129, 0.426], [0, 0.36, 0.18, 0.415]]) {
     const tilt: Point = [-0.20, 0, 0]
     p.box('matte', [w, 0.041, h], [x, 0.526, z], 0.01, tilt)
-    p.box('seat', [w - 0.018, 0.015, h - 0.015], [x, 0.503, z], 0.006, tilt)
-    p.box('screen', [w - 0.047, 0.005, h - 0.043], [x, 0.493, z], 0, tilt)
+    dashboard.box('seat', [w - 0.018, 0.015, h - 0.015], [x, 0.503, z], 0.006, tilt)
+    dashboard.box('screen', [w - 0.047, 0.005, h - 0.043], [x, 0.493, z], 0, tilt)
   }
   p.box('matte', [0.33, 0.05, 0.049], [0, 0.518, 0.299], 0.009)
   for (const x of [-0.11, -0.055, 0, 0.055, 0.11]) {
-    p.box('bronze', [0.033, 0.018, 0.014], [x, 0.486, 0.301], 0.004)
+    dashboard.box('bronze', [0.033, 0.018, 0.014], [x, 0.486, 0.301], 0.004)
   }
   p.box('cabin', [0.3, 1.1, 0.42], [0, 0, -0.08], 0.03)
   p.box('trimlight', [0.2, 0.42, 0.012], [0, 0.2, 0.134])
@@ -410,14 +410,17 @@ function interior(p: StockParts) {
   }
 }
 
-export function buildStockFront() {
+function buildStockFront() {
   const parts = new StockParts(true)
+  const dashboard = new StockParts(true)
   lights(parts)
   greenhouse(parts)
-  interior(parts)
+  interior(parts, dashboard)
   const group = parts.build()
   group.name = 'omega-shared-front'
-  return group
+  const fascia = dashboard.build()
+  fascia.name = 'omega-dashboard-fascia'
+  return [group, fascia]
 }
 
 function buildStockRear() {
@@ -772,5 +775,5 @@ function rearReceiver(p: StockParts, rear: number) {
 }
 
 export function buildStockHardware() {
-  return [buildStockFront(), buildStockRear()]
+  return [...buildStockFront(), buildStockRear()]
 }
