@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { InstancedMesh } from 'three/webgpu'
+import { validateShaderMesh } from '../lib/shaderScope'
 import { computeLayout, type TerrainData } from '../../src/world/terrain/generate'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -6,7 +8,7 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConst
 import type { Road } from '../../src/world/terrain/roads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, KIND_DESERT } from '../../src/world/terrain/settings'
-import { buildSierraErraticGeometry, plantSierraErratics, SIERRA_ERRATIC_CAP, SIERRA_ERRATIC_REACH, SIERRA_SOLID_ERRATIC_CAP } from '../../src/world/terrain/sierraErratics'
+import { buildSierraErraticGeometry, createSierraErraticMaterial, plantSierraErratics, SIERRA_ERRATIC_CAP, SIERRA_ERRATIC_REACH, SIERRA_SOLID_ERRATIC_CAP } from '../../src/world/terrain/sierraErratics'
 
 function inlet(seed: number): TerrainData {
   const size = 1024, cell = 4, resolution = 1 + size / cell
@@ -68,6 +70,19 @@ describe('Sierra glacial erratics', () => {
     ]) {
       const other = { ...data, settings }
       expect(plantSierraErratics(other, new HeightSampler(other))).toEqual([])
+    }
+  })
+
+  it('builds the instanced wet granite shader on both rendering backends', () => {
+    const geometry = buildSierraErraticGeometry(0, 1)
+    const material = createSierraErraticMaterial()
+    const rocks = new InstancedMesh(geometry, material, 2)
+    try {
+      expect(validateShaderMesh(rocks)).toEqual([])
+    } finally {
+      rocks.dispose()
+      geometry.dispose()
+      material.dispose()
     }
   })
 
