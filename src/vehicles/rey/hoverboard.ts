@@ -93,13 +93,20 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const endDistance = float(1).sub(edgeY).mul(REY_BOARD_LENGTH * 0.5)
   const rimDistance = sideDistance.min(endDistance)
   // Keep a colored outline at grazing angles and filter the bright inner line separately.
-  const rimFootprint = rimDistance.fwidth().mul(0.65)
+  const metresPerPixel = rimDistance.fwidth().max(0.0001)
+  const rimFootprint = metresPerPixel.mul(0.65)
   const rimWidth = float(0.034).add(rimFootprint)
   const rim = float(1).sub(smoothstep(float(0.005), rimWidth, rimDistance))
   const rimCoverage = float(0.034).div(rimWidth).max(0.45)
   const lineWidth = float(0.009).add(rimFootprint)
   const line = float(1).sub(smoothstep(float(0.002), lineWidth, abs(rimDistance.sub(0.016))))
     .mul(float(0.009).div(lineWidth))
+  // Keep a roughly one-pixel color band when the authored rim becomes subpixel.
+  // Bound it in board space so an edge-on deck does not fill with the rail color.
+  const undersampled = smoothstep(float(0.024), float(0.054), metresPerPixel)
+  const pixelBand = float(1).sub(smoothstep(metresPerPixel.mul(0.65), metresPerPixel.mul(1.4), rimDistance))
+  const edgeLimit = float(1).sub(smoothstep(float(0.048), float(0.095), rimDistance))
+  const rimFloor = pixelBand.mul(edgeLimit).mul(undersampled)
   const carveSide = across.mul(carve).max(0)
   const charge = speed.mul(0.035).min(1)
 
@@ -108,10 +115,11 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const fieldAA = float(1).sub(smoothstep(float(0.9), float(2.8), fieldPhase.fwidth()))
   const fieldFlow = sin(fieldPhase).mul(fieldAA).mul(0.5).add(0.5)
   const membrane = float(0.028).add(fieldFlow.mul(float(0.035).add(charge.mul(0.025))))
-  const edgeCover = rim.mul(rimCoverage).mul(float(0.82).add(carveSide.mul(0.10)).add(cushion.mul(0.10)))
+  const edgeCover = rim.mul(rimCoverage).max(rimFloor.mul(0.82))
+    .mul(float(0.82).add(carveSide.mul(0.10)).add(cushion.mul(0.10)))
   const fieldColor = tint.mul(float(0.62).sub(rim.mul(0.28)))
   const lineColor = tint.mul(float(1.65).add(carveSide.mul(0.35)).add(cushion.mul(0.55)))
-  const deckColor = mix(fieldColor, lineColor, line)
+  const deckColor = mix(mix(fieldColor, lineColor, line), tint.mul(0.88), rimFloor)
 
   const deckMaterial = new T.MeshBasicNodeMaterial()
   deckMaterial.name = 'rey-hoverboard-deck'
