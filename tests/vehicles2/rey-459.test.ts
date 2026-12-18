@@ -311,9 +311,12 @@ describe('Rey (#459) TSL shaders & WATER_RENDER_ORDER compliance', () => {
         const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${mesh.name} GLSL`).toEqual([])
       }
+      // An additive rim disappears against bright reflections. Only the wave adds light.
+      expect(board.bundle.deckMaterial.blending).toBe(THREE.NormalBlending)
+      expect(board.bundle.waveMaterial.blending).toBe(THREE.AdditiveBlending)
       for (const material of [board.bundle.deckMaterial, board.bundle.waveMaterial]) {
         expect(material.userData.cloudedTransparency).toBe(true)
-        expect(material.blending).toBe(THREE.AdditiveBlending)
+        expect(material.transparent).toBe(true)
         expect(material.depthWrite).toBe(false)
       }
 
