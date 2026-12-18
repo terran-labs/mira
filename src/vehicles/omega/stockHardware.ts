@@ -1,3 +1,4 @@
+import { ShapeUtils, Vector2 } from 'three/webgpu'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, xPlan } from './stockShell'
 import { glassX, planSweep, stockCrown } from './stockTrim'
@@ -436,40 +437,7 @@ function buildStockRear() {
   for (const z of [0.02, 0.4]) p.box('gloss', [0.1, 0.036, 0.05], [0.64, gate - 0.018, z], 0.012)
 
   for (const side of sides) {
-    const width = xPlan(end) + quarterBulge(end),
-      xs = width - dIn(0.25),
-      cx = width - 0.06,
-      cy = gate + 0.06
-    const rx = Math.max(0.03, xs - cx),
-      ry = 0.06
-    const path = [
-      [xs, end, 1, 0],
-      ...steps(7).map((t) => {
-        const c = Math.cos((t * Math.PI) / 2),
-          s = Math.sin((t * Math.PI) / 2)
-        const length = Math.hypot(c / rx, s / ry)
-        return [cx + rx * c, cy - ry * s, c / rx / length, -s / ry / length]
-      }),
-      [(cx + 0.72) / 2, gate, 0, -1],
-      [0.72, gate, 0, -1],
-    ]
-    const section = [
-      [-0.008, 0.02],
-      [-0.008, 0.034],
-      [0.032, 0.034],
-      [0.032, 0.476],
-      [-0.008, 0.476],
-      [-0.008, 0.49],
-      [0.067, 0.49],
-      [0.067, 0.02],
-    ]
-    p.rings(
-      'gloss',
-      path.map(([x, y, nx, ny]) => section.map(([u, z]): Point => [side * (x - nx * u), y - ny * u, z])),
-      28,
-    )
-    tailLens(p, side * 0.805, gate)
-    p.box('tail', [0.016, 0.028, 0.3], [side * (xs + 0.006), end - 0.015, 0.252])
+    tailAssembly(p, side, gate, end)
     p.rings(
       'gloss',
       steps(7).map((t) => {
@@ -499,19 +467,21 @@ function buildStockRear() {
     )
   }
   p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
-  p.box('matte', [1.04, 0.18, 0.025], [0, rear + 0.1, -0.174], 0.006)
+  rearTread(p, rear)
   for (const side of sides) {
-    // The moulded step wraps back into the bumper with one changing section.
-    p.rings('gloss', [0.55, 0.65, 0.81, 0.93].map((x) => {
-      const tuck = Math.max(0, x - 0.67) * 0.31
-      return [[0.01, -0.238], [0.003, -0.198], [0.034, -0.181], [0.125, -0.186],
-        [0.132, -0.243]].map(([y, z]): Point => [side * x, rear + tuck + y, z])
+    // Roll the outboard end forward and down into the corner skin before
+    // their outer faces cross.
+    p.rings('gloss', [0.55, 0.65, 0.81, 0.85, 0.875].map((x) => {
+      const roll = Math.max(0, (x - 0.81) / 0.065)
+      const tuck = Math.max(0, x - 0.67) * 0.31 + 0.022 * roll
+      return [[0.01, -0.238], [0.003, -0.198], [0.034 + 0.011 * roll, -0.181],
+        [0.125, -0.186], [0.132, -0.243]].map(([y, z]): Point => [side * x, rear + tuck + y, z - 0.018 * roll])
     }), 35)
-    for (const x of [0.62, 0.69, 0.76, 0.83, 0.9]) {
+    for (const x of [0.62, 0.69, 0.75, 0.80]) {
       p.box('matte', [0.027, 0.064, 0.008], [side * x, rear + 0.071 + Math.max(0, x - 0.67) * 0.31, -0.18], 0, [0, 0, side * 0.2])
     }
   }
-  p.box('gloss', [0.075, 0.08, 0.075], [0, rear + 0.02, -0.36], 0.008)
+  rearReceiver(p, rear)
   p.box('gloss', [0.03, 0.06, 0.06], [0.32, rear + 0.01, -0.36], 0.008)
   p.box('silver', [1.02, 0.05, 0.12], [0, rear + 0.05, -0.44], 0.018, [0.35, 0, 0])
   for (const k of [-1, 0, 1]) p.box('tail', [0.085, 0.035, 0.022], [k * 0.2, spoiler + 0.04, stockCrown(spoiler + 0.04) - 0.004], 0.006)
@@ -540,17 +510,24 @@ function spareCover(p: StockParts, gate: number) {
   const profile = [
     [0.38, 0.008], [0.42, -0.017], [0.447, -0.066], [0.447, -0.232],
     [0.441, -0.265], [0.421, -0.298], [0.405, -0.302], [0.396, -0.299],
-    [0.377, -0.322], [0.342, -0.345], [0.295, -0.348], [0.24, -0.33], [0.16, -0.322],
+    [0.377, -0.322], [0.342, -0.343], [0.295, -0.347], [0.24, -0.339], [0.16, -0.331], [0.088, -0.33],
   ] as const
   const segments = 32
   const ring = Array.from({ length: segments }, (_, i) => i)
-  const points = profile.flatMap(([r, y]) => ring.map((i): Point => {
+  const roll = (value: number) => {
+    const t = Math.max(0, Math.min(1, value))
+    return t * t * (3 - 2 * t)
+  }
+  const points = profile.flatMap(([r, y], row) => ring.map((i): Point => {
     const angle = i * 2 * Math.PI / segments
-    return [r * Math.sin(angle), gate + y, 0.285 + r * Math.cos(angle)]
+    const x = r * Math.sin(angle), z = r * Math.cos(angle)
+    // A broad, shallow grip pressed into the painted face below centre.
+    const relief = row < 9 ? 0 : 0.025 * roll((0.26 - Math.abs(x)) / 0.095) * roll((0.083 - Math.abs(z + 0.074)) / 0.043)
+    return [x, gate + y + relief, 0.285 + z]
   }))
   const faces = [ring, ring.map(i => i + (profile.length - 1) * segments).reverse()]
   const roles = ['matte', 'paint']
-  const bandRoles = ['matte', 'matte', 'matte', 'gloss', 'gloss', 'gloss', 'matte', 'paint', 'paint', 'paint', 'paint', 'paint']
+  const bandRoles = ['matte', 'matte', 'matte', 'gloss', 'gloss', 'gloss', 'matte', 'paint', 'paint', 'paint', 'paint', 'paint', 'paint']
   for (const [row, role] of bandRoles.entries()) {
     for (const i of ring) {
       const start = row * segments, next = (i + 1) % segments
@@ -561,31 +538,179 @@ function spareCover(p: StockParts, gate: number) {
   p.surface(roles, points, faces, 48)
 }
 
-/** Recess the light guide between the black face and its chamfered outer frame. */
-function tailLens(p: StockParts, x: number, gate: number) {
-  const frame = [
-    [0.091, 0.208, 0.021, 0.047],
-    [0.095, 0.212, 0.022, -0.009], [0.082, 0.200, 0.019, -0.026],
-    [0.064, 0.174, 0.014, -0.026], [0.061, 0.171, 0.013, -0.015],
-    [0.047, 0.157, 0.01, -0.015],
+type LensPoint = readonly [u: number, z: number]
+type LensSurface = (u: number, z: number, depth: number) => Point
+
+/** Rounded housing contours across the rear face, corner and side reflector. */
+function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
+  const bend = 0.856
+  const cornerWidth = xPlan(end) + quarterBulge(end) - dIn(0.252)
+  const radius = cornerWidth - bend
+  const sideStart = bend + radius * Math.PI / 2
+  const rearFace = gate - 0.018
+  const map: LensSurface = (u, z, depth) => {
+    const angle = Math.max(0, Math.min(Math.PI / 2, (u - bend) / radius))
+    const land = Math.max(0, u - sideStart)
+    const tuck = (dIn(z) - dIn(0.252)) * mix(0.4, 0.96, Math.min(1, Math.max(0, (u - 0.72) / 0.23)))
+    const x = Math.min(u, bend) + (radius + depth) * Math.sin(angle) + 0.46 * land - tuck
+    const y = rearFace + radius * (1 - Math.cos(angle)) - depth * Math.cos(angle) + land
+    return [side * x, y, z]
+  }
+  // The outer moulding seats against the painted quarter and rolls into the
+  // black pillar. The top and bottom of the optical pocket stay dark.
+  const stations = [
+    0, 0.025, 0.06, 0.12, 0.28, 0.42, 0.49, 0.54, 0.60,
+    0.66, 0.72, 0.78, 0.84, 0.9, 0.945, 0.98, 1,
   ]
-  const points = frame.flatMap(([w, h, cut, y]) => [
+  const rims = [
+    // Inboard back, painted-seam roll, polished crest, sunken optical bed.
+    [0.712, sideStart + 0.062, 0.026, 0.504, 0.021, -0.055],
+    [0.704, sideStart + 0.059, 0.023, 0.500, 0.025, -0.013],
+    [0.718, sideStart + 0.050, 0.033, 0.484, 0.024, 0.017],
+    [0.733, sideStart + 0.034, 0.052, 0.460, 0.019, 0.023],
+    [0.741, sideStart + 0.026, 0.063, 0.449, 0.013, 0.002],
+  ] as const
+  const points = rims.flatMap(([left, right, bottom, top, radius, depth]) => {
+    const row = stations.map(t => {
+      const u = mix(left, right, t)
+      const fromEdge = Math.min(radius, u - left, right - u)
+      const round = radius - Math.sqrt(Math.max(0, radius ** 2 - (radius - fromEdge) ** 2))
+      return { u, round }
+    })
+    return [
+      ...row.map(({ u, round }) => map(u, bottom + round, depth)),
+      ...row.reverse().map(({ u, round }) => map(u, top - round, depth)),
+    ]
+  })
+  const rowSize = 2 * stations.length
+  const faces: number[][] = [], roles: string[] = []
+  const face = (role: string, ids: number[]) => {
+    faces.push(side > 0 ? ids : ids.reverse())
+    roles.push(role)
+  }
+  for (const [row, role] of ['matte', 'gloss', 'gloss', 'matte'].entries()) {
+    for (let i = 0; i < rowSize; i++) {
+      const a = row * rowSize + i, b = row * rowSize + (i + 1) % rowSize
+      face(role, [a, b, b + rowSize, a + rowSize])
+    }
+  }
+  // Use strips through the bend so the bed follows the wrap, even from the
+  // side. The unexposed back of the housing is buried in the shell.
+  const bed = (rims.length - 1) * rowSize
+  for (let i = 0; i < stations.length - 1; i++) {
+    face(i < 10 ? 'matte' : 'gloss', [bed + i, bed + i + 1, bed + rowSize - 2 - i, bed + rowSize - 1 - i])
+  }
+  p.surface(roles, points, faces, 55)
+
+  // One joined light guide. The uprights have bevelled tips and narrow
+  // slightly at the bridge. Open dark pockets carry the H at a glance.
+  const h: LensPoint[] = [
+    [0.751, 0.079], [0.778, 0.079], [0.788, 0.088], [0.788, 0.199],
+    [0.792, 0.221], [0.817, 0.221], [0.821, 0.199], [0.821, 0.089],
+    [0.829, 0.079], [0.855, 0.079], [0.866, 0.090], [0.863, 0.196],
+    [0.868, 0.221], [0.868, 0.291], [0.863, 0.314], [0.866, 0.417],
+    [0.856, 0.429], [0.830, 0.429], [0.821, 0.420], [0.821, 0.315],
+    [0.817, 0.288], [0.792, 0.288], [0.788, 0.315], [0.788, 0.419],
+    [0.779, 0.429], [0.752, 0.429], [0.744, 0.417], [0.747, 0.314],
+    [0.743, 0.291], [0.743, 0.221], [0.747, 0.196], [0.743, 0.090],
+  ]
+  opticalGuide(p, side, map, h, 0.014, 0.004)
+  // The narrow side lens lives in the same pocket, around the corner from
+  // the H. Its short ends follow the outer moulding rather than the paint.
+  const u = sideStart - 0.035
+  const reflector: LensPoint[] = [
+    [u + 0.004, 0.141], [u + 0.026, 0.151], [u + 0.030, 0.161],
+    [u + 0.030, 0.348], [u + 0.026, 0.357], [u + 0.004, 0.369],
+    [u, 0.363], [u, 0.149],
+  ]
+  opticalGuide(p, side, map, reflector, 0.012, 0.003)
+}
+
+/** Inset the diffuser face to expose the polished edge of the moulded guide. */
+function opticalGuide(p: StockParts, side: number, map: LensSurface, outline: LensPoint[], depth: number, bevel: number) {
+  const count = outline.length
+  const inset = outline.map(([u, z], i): LensPoint => {
+    const [up, zp] = outline[(i + count - 1) % count]
+    const [un, zn] = outline[(i + 1) % count]
+    const before = Math.hypot(u - up, z - zp), after = Math.hypot(un - u, zn - z)
+    const a = [(zp - z) / before, (u - up) / before]
+    const b = [(z - zn) / after, (un - u) / after]
+    const miter = bevel / (1 + a[0] * b[0] + a[1] * b[1])
+    return [u + (a[0] + b[0]) * miter, z + (a[1] + b[1]) * miter]
+  })
+  const points = [
+    ...outline.map(([u, z]) => map(u, z, -0.002)),
+    ...outline.map(([u, z]) => map(u, z, depth - 0.005)),
+    ...inset.map(([u, z]) => map(u, z, depth)),
+  ]
+  const faces: number[][] = [], roles: string[] = []
+  const face = (role: string, ids: number[]) => {
+    faces.push(side > 0 ? ids : ids.reverse())
+    roles.push(role)
+  }
+  for (let i = 0; i < count; i++) {
+    const j = (i + 1) % count
+    face('gloss', [i, j, j + count, i + count])
+    // End bevels catch daylight without putting a metal stripe down the lamp.
+    const edgeRole = Math.abs(outline[i][1] - outline[j][1]) < 0.014 ? 'silver' : 'tail'
+    face(edgeRole, [i + count, j + count, j + 2 * count, i + 2 * count])
+  }
+  // Triangulate the concave H in its flat moulding plane. Projecting the
+  // wrapped cap first can put a triangle across one of its dark pockets.
+  const contour = inset.map(([u, z]) => new Vector2(u, z))
+  for (const [i, j, k] of ShapeUtils.triangulateShape(contour, [])) {
+    const a = contour[i], b = contour[j], c = contour[k]
+    const winding = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    const triangle = winding > 0 ? [i, j, k] : [i, k, j]
+    face('tail', triangle.map(index => index + 2 * count))
+  }
+  p.surface(roles, points, faces, 40)
+}
+
+/** Centre tread seated between the existing corner steps. */
+function rearTread(p: StockParts, rear: number) {
+  const endRoll = (x: number) => Math.max(0, Math.abs(x) - 0.49) * 0.5
+  p.rings('matte', [-0.54, -0.49, 0, 0.49, 0.54].map(x => {
+    const trim = endRoll(x)
+    return [[0.014 + trim, -0.208], [0.011 + trim, -0.185], [0.035 + trim, -0.165],
+      [0.161 - trim, -0.166], [0.188 - trim, -0.190], [0.185 - trim, -0.208]]
+      .map(([y, z]): Point => [x, rear + y, z])
+  }), 35)
+  for (const side of sides) {
+    for (const x of [0.08, 0.15, 0.22, 0.29, 0.36, 0.43, 0.49]) {
+      // Follow the changing top face at each tip, including the outboard roll.
+      const rib = [[x - 0.017, 0.89], [x, 0.89], [x + 0.041, 0.15], [x + 0.030, 0.07]]
+        .map(([u, t]): Point => {
+          const trim = endRoll(u)
+          return [side * u, rear + mix(0.035 + trim, 0.161 - trim, t), mix(-0.165, -0.166, t) + 0.0015]
+        })
+      p.polygon('gloss', side < 0 ? rib : rib.reverse())
+    }
+  }
+}
+
+/** Hollow the receiver on its existing tow axis. The lip is flush with the hitch anchor. */
+function rearReceiver(p: StockParts, rear: number) {
+  const sections = [
+    [0.064, 0.058, 0.008, 0.026], [0.057, 0.054, 0.006, -0.032],
+    [0.051, 0.049, 0.005, -0.045], [0.034, 0.033, 0.003, -0.045],
+    [0.031, 0.030, 0.002, -0.037], [0.031, 0.030, 0.002, 0.002],
+  ] as const
+  const points = sections.flatMap(([w, h, cut, y]) => [
     [-w + cut, -h], [w - cut, -h], [w, -h + cut], [w, h - cut],
     [w - cut, h], [-w + cut, h], [-w, h - cut], [-w, -h + cut],
-  ].map(([dx, z]): Point => [x + dx, gate + y, 0.252 + z]))
-  const faces = [Array.from({ length: 8 }, (_, i) => 7 - i)]
-  const roles = ['matte']
-  for (const [row, role] of ['matte', 'gloss', 'matte', 'gloss', 'tail'].entries()) {
+  ].map(([x, z]): Point => [x, rear + y, -0.34 + z]))
+  const faces: number[][] = [], roles: string[] = []
+  for (const [row, role] of ['matte', 'gloss', 'gloss', 'silver', 'matte'].entries()) {
     for (let i = 0; i < 8; i++) {
-      const start = row * 8, next = (i + 1) % 8
-      faces.push([start + i, start + next, start + next + 8, start + i + 8])
+      const a = row * 8 + i, b = row * 8 + (i + 1) % 8
+      faces.push([a, b, b + 8, a + 8])
       roles.push(role)
     }
   }
-  faces.push(Array.from({ length: 8 }, (_, i) => (frame.length - 1) * 8 + i))
-  roles.push('gloss')
-  p.surface(roles, points, faces, 35)
-  p.box('silver', [0.008, 0.005, 0.189], [x, gate - 0.018, 0.252], 0.001)
+  faces.push([40, 41, 42, 43, 44, 45, 46, 47])
+  roles.push('matte')
+  p.surface(roles, points, faces, 30)
 }
 
 export function buildStockHardware() {
