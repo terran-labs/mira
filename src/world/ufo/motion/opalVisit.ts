@@ -156,11 +156,13 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   }
 
   function greetingOcclusion(pose: { x: number; z: number }, leadX: number, leadZ: number, slope: number): number {
+    const targetX = visitImage(pose.x - leadX, eye.x, o.terrain.wrapSize)
+    const targetZ = visitImage(pose.z - leadZ, eye.z, o.terrain.wrapSize)
     let occlusion = 0
     for (let i = 1; i < 9; i++) {
       const u = i / 9
-      const x = eye.x + (pose.x - leadX - eye.x) * u
-      const z = eye.z + (pose.z - leadZ - eye.z) * u
+      const x = eye.x + (targetX - eye.x) * u
+      const z = eye.z + (targetZ - eye.z) * u
       const ground = o.terrain.heightAt(x + leadX, z + leadZ)
       const rendered = o.terrain.renderHeightAt?.(x + leadX, z + leadZ)
       const y = rendered !== undefined && Number.isFinite(rendered) ? Math.max(ground, rendered) : ground
