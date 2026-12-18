@@ -69,7 +69,7 @@ export function plate(outline: readonly [number, number][], surface: (x: number,
   return g
 }
 
-/** Separate the bevel's finish without interpolating palette IDs across a triangle. */
+/** Give the bevel its own finish and normals, independent of the plate face. */
 export function splitPlate(geometry: T.BufferGeometry): T.BufferGeometry {
   const bevel = geometry.clone()
   const bevelIndices: number[] = [], faceIndices: number[] = []
@@ -80,6 +80,8 @@ export function splitPlate(geometry: T.BufferGeometry): T.BufferGeometry {
   }
   bevel.setIndex(bevelIndices)
   geometry.setIndex(faceIndices)
+  bevel.computeVertexNormals()
+  geometry.computeVertexNormals()
   return bevel
 }
 
