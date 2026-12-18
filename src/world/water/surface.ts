@@ -1810,7 +1810,21 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // The sun's (or the night key's) glint and crest light are drawn as emission but are reflected
   // light: deep in a cave the water cannot see the sky they come from (#715). 1 outside a cave.
   const glint = lakeLook ? sunPathGlow.mul(lakeLook.glint) : sunPathGlow
-  material.emissiveNode = select(faceDirection.greaterThan(0), glint.add(crestLight).mul(caveSkyAccess(positionWorld)), below)
+  let aboveLight = glint.add(crestLight)
+  let ambientAccess = float(1)
+  if (lakeLook && mode === 'sea') {
+    const cosine = upNormal.dot(toEye).clamp(0, 1).toVar()
+    const ray = upNormal.mul(cosine.mul(2)).sub(toEye).toVar()
+    const land = lakeLook.landscape(p, ray, bedAt, sunDir, sunLightCol, false)
+    // Replace the masked sky reflection with the light returned by the valley.
+    // The reflected component is independent of the water column's extinction.
+    const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
+    const fresnel = float(1).sub(cosine).pow(5).mul(0.98).add(0.02)
+    const gain = strength.mul(fresnel).mul(float(1).sub(foamOpacity)).mul(daylightAt(p, float(1)))
+    aboveLight = aboveLight.add(land.rgb.mul(gain).mul(liquidDaylightNode))
+    ambientAccess = land.w.mul(0.85).add(0.15)
+  }
+  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
@@ -1862,10 +1876,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // Roughness alone still lets the capture light the underside as a blurred blue sky. Under
   // water the surface outside Snell's window reflects the dark water below, so occlude nearly
   // all ambient and reflected light there and leave the top exactly as it is.
-  const ambientAccess = lakeLook && mode === 'sea' ? Fn(() => {
-    const ray = upNormal.mul(upNormal.dot(toEye).mul(2)).sub(toEye).toVar()
-    return lakeLook.skyAccess(p, ray, bedAt, false)
-  })() : float(1)
   material.aoNode = select(faceDirection.greaterThan(0), ambientAccess, float(0.1))
 
   configureWaterFog(material)

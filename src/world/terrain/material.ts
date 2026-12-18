@@ -2600,7 +2600,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (biomeSierra && ascentStone) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
-          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine, withSnow)
+          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine, worldFoot, withSnow ? snowLine : null)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {

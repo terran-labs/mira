@@ -340,7 +340,7 @@ function sierraConifer(species: number, near: boolean): THREE.BufferGeometry {
   const height = windswept ? 9.3 : fir ? 19.4 : 16.8
   const spread = windswept ? 3.10 : fir ? 4.52 : 4.12
   const bark = C(fir ? 0x6e503b : 0x654e40), tipBark = C(0x715948)
-  const coolShade = C(0x304d42), sunlight = C(fir ? 0x65866d : 0x658071)
+  const coolShade = C(0x2d4639), sunlight = C(fir ? 0x8aa569 : 0x82976c)
   const tree = near ? rooted(species, bark) : new Builder()
     .tube(V(-stem.lean * 0.11, -0.67, 0), V(0, 0.48, 0), stem.radius * 1.51, stem.radius, 6, bark, bark)
     .tube(V(0, 0.48, 0), V(stem.lean, stem.height, 0), stem.radius, stem.tip, 6, bark, bark)
@@ -355,12 +355,15 @@ function sierraConifer(species: number, near: boolean): THREE.BufferGeometry {
   function shoot(start: THREE.Vector3, end: THREE.Vector3, width: number, pitch: number, tint: THREE.Color): void {
     const d = end.clone().sub(start)
     const lateral = V(-d.z, pitch * Math.hypot(d.x, d.z), d.x).normalize().multiplyScalar(width)
-    const a = start.clone().addScaledVector(lateral, 0.66), b = start.clone().addScaledVector(lateral, -0.66)
-    const c = end.clone().addScaledVector(lateral, 0.52), e = end.clone().addScaledVector(lateral, -0.52)
+    // Twisted sprays catch light on one side and show a sliver of underside
+    // on the other. The simplified tree needs this fold as much as the near one.
+    const twist = lateral.clone().applyAxisAngle(d.normalize(), Math.atan(pitch) * 0.75)
+    const a = start.clone().addScaledVector(lateral, 0.71), b = start.clone().addScaledVector(lateral, -0.71)
+    const c = end.clone().addScaledVector(twist, 0.34), e = end.clone().addScaledVector(twist, -0.34)
     shoots.push({ vertex: tree.pos.length / 3, folded: near, mirror: pitch < 0 })
     const shade = tint.clone().lerp(coolShade, 0.41)
     if (near) {
-      const m = start.clone().lerp(end, 0.49).add(V(0, -width * 0.19, 0))
+      const m = start.clone().lerp(end, 0.49).add(V(0, -width * 0.31, 0))
       const l = m.clone().add(lateral), r = m.clone().sub(lateral)
       tree.tri(a, l, r, shade, tint, true).tri(a, r, b, shade, tint, true)
       tree.tri(l, c, e, tint, shade, true).tri(l, e, r, tint, shade, true)
@@ -376,7 +379,7 @@ function sierraConifer(species: number, near: boolean): THREE.BufferGeometry {
     const dx = Math.cos(angle), dz = Math.sin(angle)
     const bias = windswept ? 0.82 + 0.35 * dx : 0.95 + 0.13 * dx
     const reach = spread * (1 - t) ** 0.55 * bias * (0.72 + 0.51 * roll(i, 3))
-    const dip = reach * (0.17 + 0.28 * roll(i, 4))
+    const dip = reach * (0.13 + 0.35 * roll(i, 4) - t * 0.22)
     const root = axis(t), elbow = root.clone().add(V(dx * reach * 0.38, -dip * 0.22, dz * reach * 0.38))
     const end = root.clone().add(V(dx * reach, -dip * 0.67, dz * reach))
     if (near) {
@@ -389,7 +392,7 @@ function sierraConifer(species: number, near: boolean): THREE.BufferGeometry {
     // A hanging inner skirt closes the gap between the stem and the sunlit tips.
     const skirt = root.clone().lerp(end, 0.65)
     skirt.y -= reach * (0.22 + 0.19 * roll(i, 97))
-    shoot(root, skirt, reach * 0.37, 0.4 + roll(i, 98), coolShade)
+    shoot(root, skirt, reach * 0.34, 0.4 + roll(i, 98), coolShade)
     const clumps = near ? 8 : 4
     for (let j = 0; j < clumps; j++) {
       const along = 0.15 + (Math.floor(j / 2) + 0.38 * roll(i, 12 + j)) * 1.55 / clumps
@@ -397,10 +400,12 @@ function sierraConifer(species: number, near: boolean): THREE.BufferGeometry {
       const sign = (i + j) % 2 ? -1 : 1
       const heading = angle + sign * (j >= clumps - 2 ? 0.26 : 0.62 + 0.48 * roll(i, 22 + j))
       const length = Math.min(near ? 1.82 : 2.24, reach * (0.52 + 0.21 * roll(i, 31 + j)))
-      const sink = j % 4 < 2 ? 0.08 - 0.35 * roll(i, 48 + j) : -0.86 + 0.31 * roll(i, 48 + j)
+      const outer = j >= clumps - 2
+      const sink = outer ? 0.26 * t - 0.18 * roll(i, 48 + j)
+        : j % 4 < 2 ? 0.08 - 0.48 * roll(i, 48 + j) : -0.93 + 0.36 * roll(i, 48 + j)
       const tip = base.clone().add(V(Math.cos(heading) * length, length * sink, Math.sin(heading) * length))
       const tint = coolShade.clone().lerp(sunlight, 0.42 + 0.52 * roll(i, 55 + j))
-      shoot(base, tip, length * (0.49 + 0.18 * roll(i, 68 + j)), sign * (0.53 + 1.14 * roll(i, 77 + j)), tint)
+      shoot(base, tip, length * (0.43 + 0.22 * roll(i, 68 + j)), sign * (0.32 + 1.24 * roll(i, 77 + j)), tint)
     }
   }
   for (let i = 0; i < 4; i++) {
@@ -673,7 +678,8 @@ export class Trees implements System {
     if (!this.needleMaterial) {
       const material = new THREE.MeshStandardNodeMaterial({
         vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide,
-        alphaMap: sierra ? sierraNeedleAtlas() : alpineNeedleAtlas(), alphaTest: sierra ? SIERRA_NEEDLE_CUTOFF : 0.42,
+        map: sierra ? sierraNeedleAtlas() : null,
+        alphaMap: sierra ? null : alpineNeedleAtlas(), alphaTest: sierra ? SIERRA_NEEDLE_CUTOFF : 0.42,
       })
       material.name = sierra ? 'Sierra needle shoots' : 'Alpine close needles'
       const leaf = vertexColor()
@@ -1174,6 +1180,7 @@ export class Trees implements System {
       this.canopyWarmMeshes = undefined
     }
     if (this.needleMaterial) {
+      this.needleMaterial.map?.dispose()
       this.needleMaterial.alphaMap?.dispose()
       this.needleMaterial.dispose()
       this.needleMaterial = undefined

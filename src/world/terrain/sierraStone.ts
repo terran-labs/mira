@@ -1,4 +1,4 @@
-import { Fn, If, color, float, max, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, float, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 /**
@@ -44,8 +44,15 @@ export function sierraStone(
       const mottle = smoothstep(-0.59, 0.59, slow.mul(0.66).add(flecks.mul(0.48)).add(block.mul(0.28)))
       const crystals = rich ? float(grain).mul(inside).mul(float(1).sub(smoothstep(0.22, 0.76, float(footprint)))).mul(0.16)
         : float(0)
-      const tone = mottle.mul(0.68).add(ledge.mul(0.23)).add(0.11).add(crystals).clamp(0, 1)
-      const shadow = max(fracture, wash.mul(0.44)).toVar()
+      // Runoff stains follow vertical cracks over tens of metres. Stretch in
+      // height only, so walls facing different bearings have the same grain.
+      const runoff = mx_noise_float(vec3(p).mul(vec3(0.071, 0.009, 0.071))
+        .add(slow.mul(0.81))).mul(inside).toVar()
+      const rib = smoothstep(-0.33, 0.33, runoff.add(flecks.mul(0.27))).toVar()
+      const stain = float(1).sub(smoothstep(0.009, 0.08, runoff.add(flecks.mul(0.09)).abs()))
+        .mul(smoothstep(0.18, 0.55, slope)).mul(resolved)
+      const tone = mottle.mul(0.39).add(ledge.mul(0.21)).add(rib.mul(0.42)).add(0.035).add(crystals).clamp(0, 1)
+      const shadow = max(max(fracture, wash.mul(0.56)), stain.mul(0.74)).toVar()
       const relief = ledge.mul(rich ? 0.53 : 0.38).sub(fracture.mul(rich ? 0.65 : 0.42))
         .sub(wash.mul(0.15)).mul(exposure).mul(float(1).sub(float(snowpack).mul(0.86)))
       out.assign(vec4(tone, shadow, relief, exposure))
@@ -57,7 +64,7 @@ export function sierraStone(
 /** Dry meadow, granular moraine gravel and shadowed granite under windblown snow. */
 export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
-  broad: GroundNode, mid: GroundNode, fine: GroundNode, snow: boolean,
+  broad: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode, snowLine: GroundNode | null,
 ): GroundNode {
   const y = float(p.y)
   const up = vec3(normal)
@@ -65,10 +72,16 @@ export function sierraLandColour(
   const hollow = float(cavity).max(0).toVar()
   const mottled = smoothstep(-0.48, 0.51, float(broad).mul(0.65).add(float(mid).mul(0.35)))
   const chips = smoothstep(-0.39, 0.48, float(mid).mul(0.38).add(float(fine).mul(0.73))).toVar()
-  const meadow = mix(color(0x354527), color(0x6f7440), mottled)
-    .mul(float(0.87).add(chips.mul(0.21)))
-  const granite = mix(color(0x54595f), color(0xa5a7a4), stone.x)
-    .mul(mix(vec3(1), vec3(0.34, 0.39, 0.48), stone.y))
+  // A handspan of duff or grit. Fade before the highest octave aliases.
+  const near = float(1).sub(smoothstep(0.035, 0.21, footprint)).toVar()
+  const grit = float(0).toVar()
+  If(near.greaterThan(0.001), () => {
+    grit.assign(mx_noise_float(vec3(p).mul(5.7)).mul(near))
+  })
+  const meadow = mix(color(0x273d1e), color(0x838347), mottled)
+    .mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
+  const granite = mix(color(0x464a50), color(0xcabfae), stone.x)
+    .mul(mix(vec3(1), vec3(0.21, 0.26, 0.32), stone.y))
   const alpine = smoothstep(float(summit).mul(0.43), float(summit).mul(0.69),
     y.add(float(broad).mul(36)))
   const rock = max(float(stone.w), alpine.mul(0.79)).toVar()
@@ -78,14 +91,17 @@ export function sierraLandColour(
   // The glacial basin has a physical water surface at world y=0.
   const bank = float(1).sub(smoothstep(0.25, 2.45, y.add(float(mid).mul(1.9))))
   const wet = float(1).sub(smoothstep(-0.32, 0.90, y.add(float(mid).mul(0.48))))
-  const gravel = mix(color(0x4c473d), color(0x929184), chips)
-    .mul(mix(float(1), float(0.64), wet))
+  const gravel = mix(color(0x534c40), color(0xa59b87), chips)
+    .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
   const ground = mix(hillside, gravel, bank).toVar()
-  if (!snow) return ground.mul(float(1).sub(hollow.mul(0.22)))
-  const lee = up.x.mul(0.49).sub(up.z.mul(0.87)).mul(42)
-  const drift = y.add(float(mid).mul(41)).add(float(broad).mul(75)).add(lee).add(hollow.mul(40))
-  const snowLand = smoothstep(float(summit).mul(0.61), float(summit).mul(0.82), drift)
-    .mul(smoothstep(0.42, 0.89, up.y.add(float(mid).mul(0.14))))
-  const powder = mix(color(0xb1c3d0), color(0xe5e7e3), mottled)
+  if (snowLine === null) return ground.mul(float(1).sub(hollow.mul(0.22)))
+  // The same snow line as the landscape settings. Flurries rest on ledges
+  // below the line, leaving windward ribs and sheer walls exposed.
+  const lee = up.x.mul(0.49).sub(up.z.mul(0.87))
+  const drift = y.sub(snowLine).div(summit).add(lee.mul(0.075)).add(hollow.mul(0.13))
+    .add(float(broad).mul(0.15)).add(float(mid).mul(0.072)).add(float(fine).mul(0.012))
+  const shelf = up.y.add(float(mid).mul(0.19)).add(lee.mul(0.09)).sub(stone.y.mul(0.14))
+  const snowLand = smoothstep(-0.088, 0.028, drift).mul(smoothstep(0.32, 0.69, shelf))
+  const powder = mix(color(0xb9cfdf), color(0xfffdf4), mottled)
   return mix(ground, powder, snowLand).mul(float(1).sub(hollow.mul(0.22)))
 }

@@ -692,7 +692,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       })
 
       if (lakeLook && mode === 'sea') {
-        envSpec.mulAssign(lakeLook.skyAccess(p, reflectDir, bedAt, true))
+        const land = lakeLook.landscape(p, reflectDir, bedAt, sunDir, sunLightCol, true)
+        envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU).mul(liquidDaylightNode)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toVar()

@@ -17,16 +17,16 @@ export function sierraPlaytestURL(entry: URL, seed: 1 | typeof ALPINE_VALLEY_SEE
       'sun.timeOfDay': 9.2,
       'sun.dayLength': 0,
       'sky.exposure': 0.26,
-      'weather.cloudCoverage': 0.08,
-      'weather.cloudDensity': 0.14,
-      'weather.cloudScale': 0.00009,
+      'weather.cloudCoverage': 0.05,
+      'weather.cloudDensity': 0.08,
+      'weather.cloudScale': 0.00016,
       // The atmospheric sky supplies both aerial extinction and the horizon veil.
       // Keep most of the visible moisture down on the lake instead.
       'weather.aerialRayleigh': 0.05,
       'weather.aerialMie': 0.05,
       'weather.fogDensity': 0.00012,
-      'weather.hazeDensity': 0.00062,
-      'weather.hazeHeight': 11,
+      'weather.hazeDensity': 0.00051,
+      'weather.hazeHeight': 15,
       'weather.fogBanks': 0.05,
       'weather.fogBankHeight': 8,
       'weather.fogAllDay': 0.1,
@@ -38,7 +38,7 @@ export function sierraPlaytestURL(entry: URL, seed: 1 | typeof ALPINE_VALLEY_SEE
       'water.shoreFoam': 0.04,
       'water.shoreFade': 0.45,
       'water.clarity': 19,
-      'water.scatter': 0.16,
+      'water.scatter': 0.21,
     },
   }, entry)
 }
