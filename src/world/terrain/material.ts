@@ -2292,6 +2292,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const sierra = biomeSierra
     const granitic = biomeGranitic
     const shelfSnow = granitic ? base.snow : undefined
+    const sierraCloseGrain = granitic ? curCloseGrain.y : undefined
     const shadeCover = coverShade
     let col = base.col
     const curZone = withAlpine ? base.zone : float(0)
@@ -2451,6 +2452,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .add(roadSignals.x)
         .add(paved)
         .add(roadAlongWave.x)
+      // Anchor the shared grain before the natural-ground branch so colour
+      // and the other material outputs can reference it in the same scope.
+      if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
       if (withWetShore) anchorNode = anchorNode.add(shoreWet)
       if (withSnow) anchorNode = anchorNode.add(curSnow)
       if (withRouteLook) {
@@ -2606,7 +2610,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(natural.greaterThan(0.002), () => {
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
-            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward)
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {
@@ -2616,13 +2620,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (withWetShore) {
-        If(shoreWet.greaterThan(0.001), () => {
+        // Sierra's natural bank already darkens toward the water. Keep the
+        // shared wet colour where the underlying pad and road still show.
+        const wetColour = granitic ? shoreWet.mul(max(paved, max(padMask, padShoulder))).toVar() : shoreWet
+        If(wetColour.greaterThan(0.001), () => {
           out.assign(Fn((_: unknown[], builder: GroundNode) => {
             if (useShaderF16(builder)) {
               enableF16(builder)
-              return terrainShoreWetF16({ col: out, shoreWet })
+              return terrainShoreWetF16({ col: out, shoreWet: wetColour })
             }
-            return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet)
+            return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), wetColour)
           })())
         })
       }
