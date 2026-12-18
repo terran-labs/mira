@@ -133,9 +133,9 @@ export class Sculpt {
       const b = profile[j], c = profile[j+1], d = profile[j+2] ?? c
       for (let k = 0; k < subdivisions; k++) rows.push(section(a,b,c,d,k / subdivisions))
     }
-    const last = profile.at(-1)
-    if (!last || !rows.length) throw new Error('A wildlife loft needs at least two sections')
-    rows.push(last)
+    const lastSection = profile.at(-1)
+    if (!lastSection || !rows.length) throw new Error('A wildlife loft needs at least two sections')
+    rows.push(lastSection)
     const centers = rows.map(row => new V().fromArray(row))
     const shadeAt: Paint = typeof paint === 'function' ? paint : solid(paint)
     const first = this.positions.length / 3
