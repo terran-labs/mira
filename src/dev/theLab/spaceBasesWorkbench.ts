@@ -29,6 +29,7 @@ import { createLavaMaterial } from '../../fx/material'
 import { createWaterSurface } from '../../world/water/surface'
 import { stepSpaceBaseVehicle } from './spaceBasesSimulation'
 import { spaceBaseFramePoints, spaceBaseOrbitFrame } from './spaceBasesCamera'
+import { gardenDesign, gardenView } from './spaceBaseGardens'
 import { HeightSampler } from '../../world/terrain/sampler'
 import { spaceBaseRecipe, type SpaceBaseSite, type SpaceBaseSiteRequest, type SpaceBaseSiteResponse } from './spaceBasesTerrain'
 import {
@@ -108,6 +109,7 @@ export async function mountSpaceBases(
     q.set('mode', 'preview')
   }
   let selectedView = studyView(q.get('pose')) ?? (studying ? 'turn' : undefined)
+  let visitGarden = !selectedView && q.get('garden') === '1'
   const studyPose = selectedView ? (await import('./spaceBaseStudies/poses')).studyPose : undefined
   const mountStudies = studying ? (await import('./spaceBaseStudies')).mountStudies : undefined
   if (signal.aborted) return
@@ -155,6 +157,7 @@ export async function mountSpaceBases(
         </div>
         <label class="check"><input type="checkbox" id="sb-keep-design">Keep this design</label>
         <button type="button" id="sb-featured"></button>
+        <button type="button" id="sb-garden" hidden aria-pressed="false"></button>
       </fieldset>
       <a class="follow-up" id="sb-studies-link" data-specimen href="${studyLink(q, 'design', selectedView)}">Explore Design Studies →</a>
       <fieldset>
@@ -209,6 +212,7 @@ export async function mountSpaceBases(
   const nextPlanet = find<HTMLButtonElement>('sb-next-planet')
   const keepDesign = find<HTMLInputElement>('sb-keep-design')
   const featuredBtn = find<HTMLButtonElement>('sb-featured')
+  const gardenBtn = find<HTMLButtonElement>('sb-garden')
   const worldBtn = find<HTMLButtonElement>('sb-world')
   const seedInput = find<HTMLInputElement>('sb-seed')
   const randSeedBtn = find<HTMLButtonElement>('sb-rand-seed')
@@ -277,6 +281,8 @@ export async function mountSpaceBases(
     q.set('mode', state.mode)
     q.set('lod', String(state.lod))
     q.set('lighting', state.lighting)
+    if (visitGarden && state.mode === 'preview') q.set('garden', '1')
+    else q.delete('garden')
     if (selectedView) q.set('pose', selectedView)
     else q.delete('pose')
     studiesLink.href = studyLink(q, 'design', selectedView)
@@ -501,8 +507,15 @@ export async function mountSpaceBases(
 
   function frameOrbitCamera(): void {
     if (!currentBase) return
-    const pose = selectedView && studyPose?.(currentBase.plan, selectedView)
-    camera.fov = pose && camera.aspect < 1.3 ? 56 : 48
+    const pose = visitGarden ? gardenView(currentBase.plan, state.biome, camera.aspect)
+      : selectedView && studyPose?.(currentBase.plan, selectedView)
+    gardenBtn.setAttribute('aria-pressed', String(visitGarden))
+    gardenBtn.textContent = visitGarden ? 'Show entire base' : gardenBtn.dataset.title ?? ''
+    statsEl.hidden = visitGarden && camera.aspect < 1
+    find('sb-eyebrow').textContent = visitGarden
+      ? `${biome.recipe.label} · ${gardenBtn.dataset.garden}`
+      : `${biome.recipe.label} · Seed ${state.seed}`
+    camera.fov = selectedView && pose && camera.aspect < 1.3 ? 56 : 48
     camera.updateProjectionMatrix()
     const points = currentBase.framePoints
     const radius = site.core.footprintRadius
@@ -520,8 +533,8 @@ export async function mountSpaceBases(
       orbit.update()
       orbit.enableDamping = true
       const model = currentBase.root.matrix
-      camera.position.set(...pose.eye).applyMatrix4(model)
-      orbit.target.set(...pose.target).applyMatrix4(model)
+      camera.position.fromArray(pose.eye).applyMatrix4(model)
+      orbit.target.fromArray(pose.target).applyMatrix4(model)
       camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 0.8)
       orbit.maxPolarAngle = Math.PI * 0.62
     }
@@ -641,6 +654,7 @@ export async function mountSpaceBases(
     modeDriveBtn.disabled = !ready
     modePreviewBtn.disabled = !ready
     detailBtn.disabled = !ready
+    gardenBtn.disabled = !ready
     resetBtn.disabled = !ready
   }
 
@@ -686,15 +700,21 @@ export async function mountSpaceBases(
     find('sb-summary').textContent = designById(state.archetype).summary
     site = next
     rebuildGround()
-    const { plan, yaw } = site
+    const { yaw } = site
+    const { plan, detail, name } = gardenDesign(state.biome, site.plan)
+    gardenBtn.hidden = !name || studying
+    gardenBtn.dataset.garden = name ?? ''
+    gardenBtn.dataset.title = name ? `View ${name}` : ''
+    gardenBtn.textContent = gardenBtn.dataset.title
+    if (!name) visitGarden = false
     const cos = Math.cos(yaw), sin = Math.sin(yaw)
     glassTint.value.set(plan.palette.glass)
 
     const labGroundY = (x: number, z: number) => heightAt(x * cos + z * sin, -x * sin + z * cos) - site.y
-    const built1 = buildSpaceBaseGeometry(plan, 1, true, labGroundY)
-    const built0 = buildSpaceBaseGeometry(plan, 0, false, labGroundY)
-    const built2 = buildSpaceBaseGeometry(plan, 2, false, labGroundY)
-    const built3 = buildSpaceBaseGeometry(plan, 3, false, labGroundY)
+    const built1 = buildSpaceBaseGeometry(plan, 1, true, labGroundY, detail)
+    const built0 = buildSpaceBaseGeometry(plan, 0, false, labGroundY, detail)
+    const built2 = buildSpaceBaseGeometry(plan, 2, false, labGroundY, detail)
+    const built3 = buildSpaceBaseGeometry(plan, 3, false, labGroundY, detail)
     const builtByLod = [built0, built1, built2, built3] as const
 
     const root = new T.Group()
@@ -794,6 +814,11 @@ export async function mountSpaceBases(
     modeDriveBtn.setAttribute('aria-pressed', String(driving))
     resetBtn.textContent = driving ? 'Reset Vehicle' : 'Reset View'
     detailBtn.hidden = driving
+    if (driving) {
+      statsEl.hidden = false
+      find('sb-eyebrow').textContent = `${biome.recipe.label} · Seed ${state.seed}`
+    }
+    gardenBtn.disabled = driving
     flipBtn.hidden = !driving
     touchControls.hidden = !driving
     speedEl.hidden = !driving
@@ -898,11 +923,18 @@ export async function mountSpaceBases(
   modeDriveBtn.addEventListener('click', () => {
     if (state.mode !== 'drive') setMode('drive', Boolean(selectedView))
   }, { signal })
+  gardenBtn.addEventListener('click', () => {
+    selectedView = undefined
+    visitGarden = !visitGarden
+    coreDetail = false
+    detailBtn.setAttribute('aria-pressed', 'false')
+    frameOrbitCamera()
+    syncUrl()
+  }, { signal })
   detailBtn.addEventListener('click', () => {
-    if (!studying && selectedView) {
-      selectedView = undefined
-      syncUrl()
-    }
+    visitGarden = false
+    if (!studying) selectedView = undefined
+    syncUrl()
     coreDetail = !coreDetail
     detailBtn.setAttribute('aria-pressed', String(coreDetail))
     frameOrbitCamera()
