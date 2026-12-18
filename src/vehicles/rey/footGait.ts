@@ -26,21 +26,28 @@ export class ReyGaitFoot {
   takeoffFront = 0
   planted = false
   stance = false
+  private idleTakeoff = false
   constructor(readonly side: -1 | 1) {}
+
+  get blendingFromIdle(): boolean {
+    return this.idleTakeoff && this.takeoffDistance < TOE_OFF_BLEND_TRAVEL
+  }
 
   release(): void {
     if (this.stance && this.takeoffPhase === undefined) this.beginSwing()
     else this.planted = false
   }
 
-  beginSwing(): void {
+  beginSwing(fromIdle = false): void {
     this.planted = false
+    this.idleTakeoff = fromIdle
     this.takeoffPhase = this.phase
     this.takeoffDistance = 0
     this.takeoff.copy(this.sole.point)
   }
 
   resetTakeoff(): void {
+    this.idleTakeoff = false
     this.takeoffPhase = undefined
     this.takeoffDistance = 0
   }
@@ -155,7 +162,7 @@ export class ReyFootGait {
 
     // The first swing begins at its idle sole and joins the same distance-driven swing as toe-off.
     swing.phase = 0.5
-    swing.beginSwing()
+    swing.beginSwing(true)
     const neutral = this.soleOffset(swing, rotation).add(root)
     swing.takeoffRear = -neutral.sub(swing.sole.point).dot(this.direction)
     swing.takeoffFront = span * 0.5

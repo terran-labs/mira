@@ -58,7 +58,7 @@ function uphillFixture() {
 
 describe('Rey’s planted gait', () => {
   it.each([1, -1])('keeps the first uphill step continuous from idle with facing %i', facing => {
-    const { rey, walk, ankles, height, step } = uphillFixture()
+    const { rey, walk, ankles, contacts, height, step } = uphillFixture()
     if (facing < 0) rey.object.rotation.y = Math.PI
     step(0, { reset: true })
     const idle = ankles.map(sole)
@@ -74,7 +74,7 @@ describe('Rey’s planted gait', () => {
         expect(gap).toBeGreaterThan(-0.015)
         if (frame <= 4) {
           expect(foot.distanceTo(previous[i])).toBeLessThan(0.045)
-          held[i] = held[i] && foot.distanceTo(idle[i]) < 0.003
+          held[i] = held[i] && contacts[i].planted && foot.distanceTo(idle[i]) < 0.003
         }
         lifted ||= gap > 0.02 && foot.z < idle[i].z - 0.02
       }
