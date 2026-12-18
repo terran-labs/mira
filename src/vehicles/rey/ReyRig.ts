@@ -70,6 +70,7 @@ export class ReyRig {
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
   private transferGather = 0
+  private transferTail = 0
   private readonly transferPose = {
     dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
@@ -109,7 +110,7 @@ export class ReyRig {
     sculpt.update(this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail)
     }
   }
 
@@ -150,22 +151,26 @@ export class ReyRig {
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     sculpt.update(p.boardBlend)
-    if (this.transferGather > 0) {
-      // An interrupted exit returns to the live rig. Ease the cloth out of the gather there.
-      this.transferGather *= Math.exp(-10 * Math.max(0, p.dt))
+    if (this.transferGather > 0 || this.transferTail > 0) {
+      // Ease the cloth and tail back to their live shapes after an interrupted exit.
+      const decay = Math.exp(-10 * Math.max(0, p.dt))
+      this.transferGather *= decay
+      this.transferTail *= decay
       if (this.transferGather < .005) this.transferGather = 0
+      if (this.transferTail < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather)
+    drape?.update(p, this.transferGather, this.transferTail)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0): void {
+  syncPose(dt: number, gather = 0, tailDeflection = 0): void {
     const { sculpt, drape } = this.views[this.level]
     sculpt.update(0)
     this.transferGather = gather
+    this.transferTail = tailDeflection
     this.transferPose.dt = dt
     this.transferPose.reset = dt === 0
-    drape?.update(this.transferPose, gather)
+    drape?.update(this.transferPose, gather, tailDeflection)
   }
 
   get triangles(): number {

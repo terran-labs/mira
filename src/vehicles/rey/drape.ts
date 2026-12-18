@@ -62,6 +62,7 @@ export class ReyDrape {
   private readonly tailStart: number
   private readonly material: T.MeshStandardMaterial
   private readonly pelvisMatrix = new T.Matrix4()
+  private readonly tailMatrix = new T.Matrix4()
   private readonly torsoMatrix = new T.Matrix4()
   private readonly gravity = new T.Vector3()
   private readonly orientation = new T.Quaternion()
@@ -167,7 +168,7 @@ export class ReyDrape {
     this.tailTurn = source.tailTurn
   }
 
-  update(p: ReyPoseInput, gather = 0): void {
+  update(p: ReyPoseInput, gather = 0, tailDeflection = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -198,7 +199,7 @@ export class ReyDrape {
     this.rig.torso.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     this.writeCape(speed, gather)
-    this.writeTail(speed, board, glide)
+    this.writeTail(speed, board, glide, tailDeflection)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }
@@ -267,18 +268,26 @@ export class ReyDrape {
     }
   }
 
-  private writeTail(speed: number, board: number, glide: number): void {
+  private writeTail(speed: number, board: number, glide: number, deflection: number): void {
     const { rings, sides } = this.detail
     const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
     const tipY = -0.565 + 0.14 * glide
     const tipZ = 0.455 + 0.09 * board + 0.10 * glide
+    const rootY = -0.043
+    let frame = this.pelvisMatrix
+    if (deflection !== 0) {
+      // Rotate the entire sweep about its first ring. This keeps the root pinned
+      // and preserves the length, radius and perpendicular frame of every ring.
+      frame = this.tailMatrix.makeRotationZ(deflection)
+      frame.setPosition(rootY * frame.elements[1], rootY * (1 - frame.elements[0]), 0).premultiply(this.pelvisMatrix)
+    }
     // Per-ring perpendicular frame keeps a round cross-section through turns.
     for (let ring = 0; ring < rings; ring++) {
       const t = ring / rings
       const s = 1 - t
       const x = cubic(0, 0, midX, tipX, t)
-      const y = cubic(-0.043, -0.27, tipY - 0.047, tipY, t)
+      const y = cubic(rootY, -0.27, tipY - 0.047, tipY, t)
       const z = cubic(0.115, 0.174, tipZ - 0.17, tipZ, t)
       this.tangent.set(
         2 * s * t * midX + t * t * (tipX - midX),
@@ -292,13 +301,13 @@ export class ReyDrape {
         const a = side * Math.PI * 2 / sides
         const across = radius * Math.cos(a)
         const above = 0.89 * radius * Math.sin(a)
-        this.write(this.tailStart + ring * sides + side, this.pelvisMatrix,
+        this.write(this.tailStart + ring * sides + side, frame,
           x + this.cross.x * across + this.up.x * above,
           y + this.cross.y * across + this.up.y * above,
           z + this.cross.z * across + this.up.z * above)
       }
     }
-    this.write(this.position.count - 1, this.pelvisMatrix, tipX, tipY, tipZ)
+    this.write(this.position.count - 1, frame, tipX, tipY, tipZ)
   }
 
   private write(index: number, matrix: T.Matrix4, x: number, y: number, z: number): void {

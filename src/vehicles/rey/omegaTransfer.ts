@@ -47,7 +47,7 @@ const RIGHT_LIFT: Point = [-1.06, .06, -.13]
 const RIGHT_INBOARD: Point = [-.54, .15, -.09]
 const RIGHT_LOWERED: Point = [-.35, -.31, -.29]
 
-type BootBeat = { time: number; sole: Point; toeDown?: number; lowerInboard?: boolean }
+type BootBeat = { time: number; sole: Point; toeDown?: number }
 // Lift outside the sill, carry the whole boot over the moulding, then lower
 // it inboard and below the cape. The same track is sampled in reverse on exit.
 const LEFT_SILL: readonly BootBeat[] = [
@@ -62,8 +62,8 @@ const RIGHT_SILL: readonly BootBeat[] = [
   { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
   { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
   { time: 1.19, sole: RIGHT_INBOARD },
-  // Lead with the drop into the footwell before the toe swings forward past the tail.
-  { time: 1.44, sole: RIGHT_LOWERED, lowerInboard: true },
+  // Once inside, keep lowering into the footwell as the body turns.
+  { time: 1.44, sole: RIGHT_LOWERED },
   { time: DURATION, sole: FLOOR_RIGHT },
 ]
 
@@ -163,6 +163,7 @@ export class OmegaTransfer {
   private readonly bootRotation = new T.Quaternion()
   private readonly bootPitch = new T.Quaternion()
   private capeGather = 0
+  private tailDeflection = 0
   private exitRootHeight = 0
   private walkTime = 0
   private settleTime = 0
@@ -342,7 +343,7 @@ export class OmegaTransfer {
     this.rig.boardAnchor.visible = this.boardVisible
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
-    this.rig.syncPose(0, this.entering ? 0 : this.capeGather)
+    this.rig.syncPose(0, this.entering ? 0 : this.capeGather, this.entering ? 0 : this.tailDeflection)
   }
 
   private groundAt(x: number, z: number): number {
@@ -395,11 +396,15 @@ export class OmegaTransfer {
     // Gather before the sill swing and leave room while the legs turn into the seat.
     // The free drop settles again at either end of the reversible clip.
     this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
-    rig.syncPose(dt, this.capeGather)
+    // With the rider still sideways, a positive pelvis-local roll carries the
+    // hanging tail rearward in the cab as the trailing toe turns inboard.
+    this.tailDeflection = .38 * T.MathUtils.smoothstep(time, 1.14, 1.23)
+      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44))
+    rig.syncPose(dt, this.capeGather, this.tailDeflection)
   }
 
-  private target(from: Point, to: Point, blend: number, lift = 0, inboardBlend = blend): void {
-    this.point.set(T.MathUtils.lerp(from[0], to[0], inboardBlend), T.MathUtils.lerp(from[1], to[1], inboardBlend) + lift,
+  private target(from: Point, to: Point, blend: number, lift = 0): void {
+    this.point.set(T.MathUtils.lerp(from[0], to[0], blend), T.MathUtils.lerp(from[1], to[1], blend) + lift,
       T.MathUtils.lerp(from[2], to[2], blend))
     this.omega.object.localToWorld(this.point)
   }
@@ -410,16 +415,13 @@ export class OmegaTransfer {
     while (end < beats.length - 1 && time > beats[end].time) end++
     const from = beats[end - 1], to = beats[end]
     const t = T.MathUtils.smoothstep(time, from.time, to.time)
-    // Both axes still ease to the same endpoints. Lead the inboard and down
-    // components while the toe follows the original fore-aft sweep.
-    const inboardBlend = to.lowerInboard ? 1 - (1 - t) ** 3 : t
-    this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0, inboardBlend)
+    this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0)
     return true
   }
 
-  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11, inboardBlend = t): void {
+  private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11): void {
     const swing = from === to ? 0 : swingHeight * Math.sin(Math.PI * t)
-    this.target(from, to, t, swing, inboardBlend)
+    this.target(from, to, t, swing)
     // Pitch about the sole target so the tuck does not move established contacts.
     this.bootRotation.copy(this.rig.object.quaternion).multiply(this.bootPitch.setFromAxisAngle(RIGHT, -toeDown))
     this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
