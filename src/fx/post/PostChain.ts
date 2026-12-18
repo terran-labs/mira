@@ -2901,6 +2901,7 @@ export class PostChain {
       const skyCloud = skyClouds ? {
         coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value > 0) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
         scale: cloudNode(0, () => skyClouds.scale), elevation: cloudNode(0, () => skyClouds.elevation), speed: cloudNode(0, () => skyClouds.speed),
+        glacialSheets: cloudNode(0, () => skyClouds.sky?.glacialSheets ?? 0),
         offset: uniform(new THREE.Vector2()).setGroup(renderGroup).onRenderUpdate((_f, self) => { self.value.set(skyClouds.offset.x, skyClouds.offset.y) }),
         invFadeTop: cloudNode(1 / (0.03 + 0.06 * 0.5), () => 1 / (0.03 + 0.06 * skyClouds.elevation)),
         scaleOverElev: cloudNode(0.0002 / 0.55, () => skyClouds.scale / (1 - 0.9 * skyClouds.elevation)),

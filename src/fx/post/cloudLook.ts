@@ -4,7 +4,7 @@
  * a cloud as it sets. No renderer imports, so tests and tools can read it; the shader in
  * cloudStrata.ts builds the same formulas as nodes and takes the per-frame colours from here.
  */
-import { moonAmount, nightAmount, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
+import { moonAmount, nightAmount, smoothstep, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
 
 /** What one planet's sky carries. Every amount is 0 for none. */
 export interface CloudStrata {
@@ -54,6 +54,8 @@ export interface CloudSky {
   sunPathTint?: RGB
   /** Daylight palette weight from the adopted Sierra V4 terrain and actual sun height. */
   glacialDaylight?: number
+  /** Share of the fair Sierra sky carried by thin sheets instead of the low deck. */
+  glacialSheets?: number
 }
 
 /** Overhead light incident on a cloud top, including the diffuse auroral tint. */
@@ -223,6 +225,21 @@ export const SIERRA_CLOUD_FILL = {
   cream: [1.18, 1.12, 1.04] as const,
   sunlight: 0.10,
   midLayerShare: 0.45,
+  sheetWhiteFrom: 0.015,
+  sheetWhiteTo: 0.25,
+  sheetWhiteScale: 1.32,
+  sheetWhiteShare: 0.85,
+}
+
+/** Overcast or storm settings restore the normal deck. All consumers use the same fade. */
+export function sierraCloudSheets(daylight: number, coverage: number, density: number, storminess: number): number {
+  if (!(daylight > 0)) return 0
+  const storm = Math.max(
+    smoothstep(0.20, 0.48, coverage),
+    smoothstep(0.22, 0.48, density),
+    smoothstep(0.55, 0.84, storminess),
+  )
+  return daylight * (1 - storm)
 }
 
 /** A planet's strata. An airless world has none, whatever its look. */

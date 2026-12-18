@@ -388,8 +388,8 @@ export function cloudVolumeStrata(
     dir: [new Vector3(0, 1, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 0)], sun: [new Vector3(), new Vector3(), new Vector3()],
     zenith: new Vector3(), horizon: new Vector3(), horizonShade: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), starlight: new Vector3(), cells: 1, invCells: 1,
     skyZenith: new Vector3(),
-    planetCover: 0, cover: 0, density: 0, threshold: 0.85, frequency: 1, invTileSize: 1, speed: 0, invR: 0, radius: 1e6,
-    ambient: 1, moon: 1, night: 0, glacialDaylight: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0, lightK: 0, glow: 1,
+    planetCover: 0, cover: 0, density: 0, deckDensity: 0, threshold: 0.85, frequency: 1, invTileSize: 1, speed: 0, invR: 0, radius: 1e6,
+    ambient: 1, moon: 1, night: 0, glacialDaylight: 0, glacialSheets: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0, lightK: 0, glow: 1,
     roundness: 0.3, anvil: 0, midAmount: 0, cirrusAmount: 0, lastCells: -1,
     cirrusPatch: 2, invCirrusPatch: 0.5, warpCells: 2, invWarpCells: 0.5,
     cirrusLong: 3, invCirrusLong: 1 / 3, cirrusAcross: 6, invCirrusAcross: 1 / 6,
@@ -498,8 +498,14 @@ export function cloudVolumeStrata(
     const lamp = source.sunColor, horizon = source.horizonColor
     cloudNightScattering(sunDirection.y, nightClouds.value, s)
     s.glacialDaylight = atmoCap > 0 ? sky?.glacialDaylight ?? 0 : 0
-    // Keep the high cirrus and the ground-shadowing deck. Let the lenses between them thin out.
-    s.midAmount *= 1 - s.glacialDaylight * (1 - SIERRA_CLOUD_FILL.midLayerShare)
+    s.glacialSheets = atmoCap > 0 ? sky?.glacialSheets ?? 0 : 0
+    // The low deck alone casts ground shadows. Let the same deck disappear in clear daylight
+    // in both the reduced march and the unsplit march, leaving the optically thin upper sheets.
+    s.deckDensity = s.density * (1 - s.glacialSheets)
+    const lensShare = 1 - s.glacialDaylight * (1 - SIERRA_CLOUD_FILL.midLayerShare)
+    const fairDensity = Math.min(1, clouds.density / 0.16)
+    s.midAmount *= lensShare + (0.92 * fairDensity - lensShare) * s.glacialSheets
+    s.cirrusAmount *= 1 + (1.22 * fairDensity - 1) * s.glacialSheets
     sunVec[0] = sunDirection.x; sunVec[1] = sunDirection.y; sunVec[2] = sunDirection.z
     // The owner's sunrise glow (post.cloudSunriseGlow, issue 646): 1 unless the sun is low, set below by the deck's share of sunlight.
     s.glow = 1
@@ -576,6 +582,7 @@ export function cloudVolumeStrata(
   const planetCover = frameNumber(f => f.planetCover)
   const cover = frameNumber(f => f.cover)
   const density = frameNumber(f => f.density)
+  const deckDensity = frameNumber(f => f.deckDensity)
   const base = frameNumber(f => f.base)
   const thickness = frameNumber(f => f.thickness)
   const invThickness = frameNumber(f => f.invThickness)
@@ -590,13 +597,14 @@ export function cloudVolumeStrata(
   const lightKUniform = frameNumber(f => f.lightK)
   const night = frameNumber(f => f.night)
   const glacialDaylight = frameNumber(f => f.glacialDaylight)
+  const glacialSheets = frameNumber(f => f.glacialSheets)
   const fullNightMoon = live(() => fullNightMoonShare(nightClouds.value))
   const roundness = frameNumber(f => f.roundness)
   const anvil = frameNumber(f => f.anvil)
   // The shells thin with the planet's coverage, cirrus less than the mid layer.
   const midAmount = frameNumber(f => f.midAmount)
   const cirrusAmount = frameNumber(f => f.cirrusAmount)
-  const lens = frameNumber(f => f.strata.lens)
+  const lens = frameNumber(f => f.strata.lens * (1 - f.glacialSheets))
   const midShell: N = uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).midShell) })
   const cirrusShell: N = uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).cirrusShell) })
   const midAltitude = midShell.x
@@ -741,7 +749,7 @@ export function cloudVolumeStrata(
           // defer vertical envelope curves until the coarse field clears the threshold.
           const approx = oct1.add(0.25).toVar()
           If(approx.greaterThan(need), () => {
-            const envelope = hermite(h, 0, 1 / 0.07).mul(invHermite(h, 0.88, 1 / 0.12)).mul(density)
+            const envelope = hermite(h, 0, 1 / 0.07).mul(invHermite(h, 0.88, 1 / 0.12)).mul(deckDensity)
             result.assign(hermite(approx, need, 10).mul(envelope))
           })
         } else {
@@ -754,7 +762,7 @@ export function cloudVolumeStrata(
             If(oct12.add(0.2 + FOLD_LIFT).greaterThan(need), () => {
               const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), square4, invSquare4)).mul(0.2)).toVar()
               If(field.greaterThan(need), () => {
-                const envelope = hermite(h, 0, 1 / 0.07).mul(invHermite(h, 0.88, 1 / 0.12)).mul(density)
+                const envelope = hermite(h, 0, 1 / 0.07).mul(invHermite(h, 0.88, 1 / 0.12)).mul(deckDensity)
                 // Edges soften with height into wisps; tops are denser than bases.
                 result.assign(smoothstep(need, need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)), field).mul(envelope).mul(h.mul(0.6).add(0.7)))
               })
@@ -853,7 +861,7 @@ export function cloudVolumeStrata(
           }) as N).toVar()
           If(dense.greaterThan(0), () => {
             if (coarse) {
-              result.assign(dense.mul(density))
+              result.assign(dense.mul(deckDensity))
             } else {
               const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
               const kept = dense.toVar()
@@ -861,7 +869,7 @@ export function cloudVolumeStrata(
                 const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb
                 kept.assign(cloudAtlasDetailF16({ wisps, denseIn: dense, hbIn: hb, detailWeightIn: detailWeight }))
               })
-              result.assign(kept.mul(density).mul(hb.min(1).mul(0.6).add(0.7)))
+              result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)))
             }
           })
         } else {
@@ -873,7 +881,7 @@ export function cloudVolumeStrata(
               const edge = coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
               const dense = smoothstep(need, need.add(edge), body).toVar()
               if (coarse) {
-                result.assign(dense.mul(density))
+                result.assign(dense.mul(deckDensity))
               } else {
                 const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
                 const kept = dense.toVar()
@@ -885,7 +893,7 @@ export function cloudVolumeStrata(
                   // Eats most where the cloud is thin (its edge) and leaves the core whole.
                   kept.assign(clamp(dense.sub(eaten.mul(float(1).sub(dense))).div(float(1).sub(eaten.mul(0.6))), 0, 1))
                 })
-                result.assign(kept.mul(density).mul(hb.min(1).mul(0.6).add(0.7)))
+                result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)))
               }
             })
           })
@@ -1001,15 +1009,17 @@ export function cloudVolumeStrata(
     const ev = evolve.toVar()
     const patch = layerNoise(g, cirrusPatch, cirrusPatch, invCirrusPatch, invCirrusPatch, ev.mul(0.05).add(3.1))
     const patchScale = patch.mul(1.4).add(0.25).toVar()
-    // Exact upper bound: streak*0.62 + fibre*0.38 <= 1, so skip warp/streak/fibre where patchScale <= 0.5.
-    If(patchScale.greaterThan(0.5), () => {
+    const edge = mix(float(0.5), float(0.43), glacialSheets).toVar()
+    const streakShare = mix(float(0.62), float(0.78), glacialSheets).toVar()
+    const fibreShare = float(1).sub(streakShare).toVar()
+    // The two shares sum to one. The patch and streak bounds still skip empty sky.
+    If(patchScale.greaterThan(edge), () => {
       const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 7.7).sub(0.5)
       const bent = vec2(g.x, g.y.add(warp.mul(1.3).mul(invCirrusAcross))).toVar()
       const streak = layerNoise(bent, cirrusLong, cirrusAcross, invCirrusLong, invCirrusAcross, ev.mul(0.1).add(1.3)).toVar()
-      // Exact upper bound: fibre <= 1, so skip fibre noise where streak*0.62 + 0.38 cannot clear 0.5.
-      If(streak.mul(0.62).add(0.38).mul(patchScale).greaterThan(0.5), () => {
+      If(streak.mul(streakShare).add(fibreShare).mul(patchScale).greaterThan(edge), () => {
         const fibre = layerNoise(bent, cirrusLong.mul(3), cirrusAcross.mul(3), invCirrusLong.mul(1 / 3), invCirrusAcross.mul(1 / 3), 5.9)
-        const d = hermite(streak.mul(0.62).add(fibre.mul(0.38)).mul(patchScale), 0.5, 1 / 0.42).toVar()
+        const d = hermite(streak.mul(streakShare).add(fibre.mul(fibreShare)).mul(patchScale), edge, mix(float(1 / 0.42), float(1 / 0.52), glacialSheets)).toVar()
         out.assign(d.mul(d).mul(0.5).add(d.mul(0.08)))
       })
     })
@@ -1021,18 +1031,20 @@ export function cloudVolumeStrata(
     const out = float(0).toVar()
     const ev = evolve.toVar()
     const patch = layerNoise(g, midPatch, midPatch, invMidPatch, invMidPatch, ev.mul(0.05).add(11.3)).toVar()
-    const ripScale = patch.mul(1.2).add(0.4).toVar()
+    const ripScale = mix(patch.mul(1.2).add(0.4), patch.mul(0.65).add(0.65), glacialSheets).toVar()
+    const edge = mix(float(0.58), float(0.43), glacialSheets).toVar()
     const hasLens = lens.greaterThan(0.001).toVar()
-    const hasRip = float(1).sub(lens).greaterThan(0.001).and(ripScale.greaterThan(0.58)).toVar()
+    const hasRip = float(1).sub(lens).greaterThan(0.001).and(ripScale.greaterThan(edge)).toVar()
     If(hasLens.or(hasRip), () => {
       const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 9.1).sub(0.5)
       const bent = vec2(g.x.add(warp.mul(invMidAcross)), g.y)
       const rows = layerNoise(bent, midAcross, midLong, invMidAcross, invMidLong, 2.7).toVar()
       const rippled = float(0).toVar()
-      // Exact upper bound: lumps <= 1, so skip lumps noise where rows*0.55 + 0.45 cannot clear 0.58.
-      If(hasRip.and(rows.mul(0.55).add(0.45).mul(ripScale).greaterThan(0.58)), () => {
+      const rowShare = mix(float(0.55), float(0.40), glacialSheets).toVar()
+      const lumpShare = float(1).sub(rowShare).toVar()
+      If(hasRip.and(rows.mul(rowShare).add(lumpShare).mul(ripScale).greaterThan(edge)), () => {
         const lumps = layerNoise(g, midLumps, midLumps, invMidLumps, invMidLumps, ev.mul(0.1).add(6.1))
-        rippled.assign(hermite(rows.mul(0.55).add(lumps.mul(0.45)).mul(ripScale), 0.58, 1 / 0.28))
+        rippled.assign(hermite(rows.mul(rowShare).add(lumps.mul(lumpShare)).mul(ripScale), edge, mix(float(1 / 0.28), float(1 / 0.54), glacialSheets)))
       })
       const lensShape = float(0).toVar()
       If(hasLens, () => {
@@ -1067,7 +1079,12 @@ export function cloudVolumeStrata(
       .mul(mix(SIERRA_CLOUD_FILL.edgeShare, SIERRA_CLOUD_FILL.bodyShare, body))
     const skyLight = dot(sky, vec3(0.2126, 0.7152, 0.0722))
     const cream = vec3(...SIERRA_CLOUD_FILL.cream).mul(skyLight).add(sunlight.mul(frontShare.mul(SIERRA_CLOUD_FILL.sunlight)))
-    return mix(light, max(light, mix(sky, cream, body).mul(alpha)), blend)
+    const filled = mix(light, max(light, mix(sky, cream, body).mul(alpha)), blend)
+    if (layer === 'deck') return filled
+    const white = vec3(...look.cream).mul(max(sky.r, max(sky.g, sky.b)).mul(look.sheetWhiteScale)).mul(alpha)
+    const softWhite = glacialSheets.mul(float(1).sub(localNight))
+      .mul(smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, alpha)).mul(look.sheetWhiteShare)
+    return mix(filled, max(filled, white), softWhite)
   }
 
   /** One thin layer where the sight line crosses its shell: premultiplied colour and opacity. */
@@ -1321,7 +1338,7 @@ export function cloudVolumeStrata(
       const maxReachY = origin.y.add(stop).toVar()
       // A stretch of clear air inside the march's range that the steps skip: where it starts, how long it is.
       const gapStart = float(1e9).toVar(), gap = float(0).toVar()
-      if (!inlineDeck) If(cover.greaterThan(0.001).and(deckVisibility.greaterThan(0)).and(origin.y.add(deckStop).greaterThan(deckLow)), () => {
+      if (!inlineDeck) If(cover.greaterThan(0.001).and(deckDensity.greaterThan(0.001)).and(deckVisibility.greaterThan(0)).and(origin.y.add(deckStop).greaterThan(deckLow)), () => {
         If(invR.greaterThan(0), () => {
           const outer = sphereHitsFrom(b, relSq, radius.add(deckTop)).toVar()
           const s0 = max(0, outer.x).toVar()

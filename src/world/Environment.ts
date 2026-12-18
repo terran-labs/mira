@@ -55,7 +55,7 @@ import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut, writeAtmoSunL
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
-import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
+import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
@@ -71,7 +71,7 @@ import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
-import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sunDogFrequency } from './weather/params'
+import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, storminess, sunDogFrequency } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
@@ -891,7 +891,7 @@ export function createEnvironment(
   const syncCloudShadow = () => {
     weatherMap.ensureResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
-    f.setting = weatherCloudShadows.value
+    f.setting = weatherCloudShadows.value * (1 - (cloudSky.glacialSheets ?? 0))
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
@@ -1080,6 +1080,11 @@ export function createEnvironment(
     // the camera is below height 0 (curve.viewFloor). Read from the world's own height grid,
     // once per grid; the curve takes it from the next frame's horizon on.
     const worldData = (_terrain as Terrain & { data?: Pick<TerrainData, 'heights' | 'settings'> }).data
+    cloudSky.glacialDaylight = clouds.atmosphere > 0 && worldData?.settings && isGlacialBasin(worldData)
+      ? smoothstep(0.06, 0.40, sun[1]) : 0
+    cloudSky.glacialSheets = sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
+    sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
+    sky.cloudGlacialSheets.value = cloudSky.glacialSheets
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
     setWorldLowest(worldLowest)
     atmoLive.groundRadius = atmoLive.radius
@@ -1154,7 +1159,7 @@ export function createEnvironment(
       atmoShade.landTop = terrainShade.maxCeiling
       // No land shadow or cloud stands higher than this: steps above it are not asked.
       atmoShade.top = Math.max(atmoLive.cloudHeight, terrainShade.maxCeiling) + 60
-      atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5))
+      atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * (1 - cloudSky.glacialSheets)
     }
     // The space sun: sharper the less air there is at the camera. With the planet's air off it is the shipped sun.
     atmoShade.crisp = planetary ? spaceSunCrisp(skySpaceSun.value, atmoLive.air) : 0
@@ -1700,9 +1705,6 @@ export function createEnvironment(
       fillNight[2] * flatShare + cachedStarFlat[2] * FLAT_CLOUD_FILL,
     )
     // Sync biome-accented cloud palette onto the dome's flat cloud layer and Martian wisps (#677).
-    cloudSky.glacialDaylight = air > 0 && worldData?.settings && isGlacialBasin(worldData)
-      ? smoothstep(0.06, 0.40, sun[1]) : 0
-    sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
     cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette, cloudSky.glacialDaylight)
     ;(sky.cloudLitTint.value as THREE.Vector3).set(cachedCloudPalette.lit[0], cachedCloudPalette.lit[1], cachedCloudPalette.lit[2])
     ;(sky.cloudShadeTint.value as THREE.Vector3).set(cachedCloudPalette.shade[0], cachedCloudPalette.shade[1], cachedCloudPalette.shade[2])
