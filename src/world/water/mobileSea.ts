@@ -651,7 +651,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         If(uIsSea.and(depth.lessThan(2.6)).and(breakup.greaterThan(0.35)), () => {
           const lines = smoothstep(0.76, 0.98, sin(depth.add(breakup.mul(1.2)).mul(1.7).add(seaFoamPhase.y)))
           const roll = lines.mul(invHermite(depth, 0.5, 1 / 2.1)).mul(hermite(depth, 0.12, 1 / 0.35)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
-          foam.assign(max(foam, roll))
+          // Sierra V4's shallow roll obeys the same shore foam control as its shore band.
+          foam.assign(max(foam, glacialGravel ? roll.mul(mix(float(1), shoreFoam, glacialGravel)) : roll))
         })
         foam.mulAssign(detailShare)
       })

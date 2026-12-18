@@ -1588,7 +1588,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
             const lines = hermite(sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)), 0.76, 1 / 0.22).toVar()
             If(lines.greaterThan(0.001), () => {
               const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(hermite(toShore, 0, invShoreRoll)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
-              sFoam.assign(max(sFoam, roll))
+              // Sierra V4's shallow roll obeys the same shore foam control as its shore band.
+              sFoam.assign(max(sFoam, glacialGravel ? roll.mul(mix(float(1), shoreFoam, glacialGravel)) : roll))
             })
           })
         })
