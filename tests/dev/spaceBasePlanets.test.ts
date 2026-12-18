@@ -7,7 +7,7 @@ import { spaceBaseBiome, spaceBaseSite } from '../../src/dev/theLab/spaceBasesTe
 import { standaloneForgeURL } from '../../src/dev/theLab/standaloneRoute'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { BUGGY_CHASSIS, BUGGY_WHEELS } from '../../src/vehicles/MiraBuggy'
-import { gardenDesign, gardenView } from '../../src/dev/theLab/spaceBaseGardens'
+import { gardenDesign, gardenView } from '../../src/world/architecture/spaceBaseGardens'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 
 describe('Space Bases planet visits', () => {

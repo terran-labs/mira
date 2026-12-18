@@ -1,6 +1,6 @@
 import type { RecipeId } from '../../../shared/recipes'
-import { archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from '../../world/architecture/grammar'
-import type { BaseDetail, SpaceBaseLod } from '../../world/architecture/meshBuilder'
+import { archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from './grammar'
+import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 
 type Point = [number, number, number]
 type Builder = Parameters<BaseDetail>[0]

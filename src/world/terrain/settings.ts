@@ -242,7 +242,7 @@ export interface TerrainSettings {
   fords: number
   /** 0 off, 1 default, up to 2 denser scenic roads through hills and canyons. */
   hillRoads: number
-  /** 1: seed-driven procedural sci-fi space bases & biosphere domes (previewParams.ts worldSpaceBases). */
+  /** 1 places overlook stations. 2 fits the planet's featured district and arrival lane. */
   spaceBases?: number
   /** The connected complex at the primary arrival pad, independent of secondary bases. */
   arrivalCourt?: number
