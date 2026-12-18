@@ -259,6 +259,7 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
     if (close) {
       const [, shoulder, outer] = anchors
       const hand = i % 2 ? 1 : -1
+      const woodSpan = Math.min(1.18, reach * lerp(0.30, 0.38, roll(i, 39)))
       const span = Math.min(1.22, reach * lerp(0.35, 0.43, roll(i, 39)))
       const offset = (heading: number, length: number, rise: number) => vector(Math.cos(heading) * length, rise, Math.sin(heading) * length)
       const twist = (roll(i, 40) - 0.5) * 0.62
@@ -284,7 +285,7 @@ export function sierraTreeGeometry(stem: Stem, form: Form, identity: number, nea
         const side = j === 1 ? -hand : hand
         const from = j === 0 ? shoulder : outer
         const heading = angle + side * lerp(j === 2 ? 0.28 : 0.78, j === 2 ? 0.55 : 1.24, roll(i, 52 + j))
-        const length = span * lerp(0.34, 0.54, roll(i, 56 + j))
+        const length = woodSpan * lerp(0.34, 0.54, roll(i, 56 + j))
         const to = from.clone().add(offset(heading, length, length * (j === 0 ? 0.17 : -0.27)))
         const [socket, twig] = branchlet(mesh, from, to, width * 0.28, twigBark)
         const lower = twig.clone().addScaledVector(twig.clone().sub(socket), 0.65)
