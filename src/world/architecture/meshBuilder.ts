@@ -2056,7 +2056,7 @@ function emitBasePrimitives(
   }
 }
 
-export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3 } as const
+export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3, asphalt: 4 } as const
 
 const ROLE_FINISH: Partial<Record<ArchMaterialRole, number>> = {
   deck: SPACE_BASE_FINISH.concrete,
@@ -2128,7 +2128,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
         pavementColor.toArray(colors, v * 3)
         surfaces[v * 4] = 0.94
         surfaces[v * 4 + 1] = 0.0
-        finishes[v] = SPACE_BASE_FINISH.plain
+        finishes[v] = SPACE_BASE_FINISH.asphalt
       }
     }
     for (let k = 0; k < d.indices.length; k++) {
