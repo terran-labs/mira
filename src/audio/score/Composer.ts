@@ -106,6 +106,17 @@ export interface Chord { mode: ModeName; degree: number; pad: number[]; root: nu
  */
 export const ROLES = ['theme', 'still', 'build', 'climb', 'release', 'afterglow'] as const
 export type Role = (typeof ROLES)[number]
+export interface WorldPhrase {
+  readonly title: string
+  readonly form: 'opening' | 'travel' | 'still' | 'arc'
+  /** One-based bar and form length where the score is playing a written form. */
+  readonly bar: number | null
+  readonly length: number | null
+  readonly pass: 1 | 2 | null
+  /** The written travel bar leaves out bass and percussion. */
+  readonly break: boolean
+  readonly role: Role
+}
 export interface Step {
   index: number
   /** Present on the step where the harmony changes. */
@@ -227,6 +238,7 @@ export class Composer {
   private worldTheme: WorldTheme | null = null
   private worldSection = 0
   private travelBar = -1
+  private phrase: WorldPhrase | null = null
   private activeMode: ModeName | null = null
   private profileDirty = false
   private index = 0
@@ -249,7 +261,7 @@ export class Composer {
    */
   allow: (role: Role) => boolean = () => true
 
-  constructor(seed: number) {
+  constructor(seed: number, private readonly audition = false) {
     this.random = seeded(seed)
     this.key = this.baseKey = Math.floor(this.random() * 12)
     this.theme = this.writeTheme()
@@ -261,13 +273,27 @@ export class Composer {
     this.worldTheme = worldThemeFor(profile)
     this.worldSection = 0
     this.travelBar = -1
+    this.phrase = null
     this.profileDirty = true
     if (!profile) {
       this.activeMode = null
       this.key = this.baseKey
     } else {
-      this.key = (this.baseKey + ((profile.seedSalt % 12) + 12) % 12) % 12
+      this.key = this.profileKey(profile)
     }
+  }
+  private profileKey(profile: SoundscapeProfile): number {
+    return (this.baseKey + ((profile.seedSalt % 12) + 12) % 12) % 12
+  }
+  /** Last composed phrase. Score schedules its display against the audio clock. */
+  get worldPhrase(): WorldPhrase | null { return this.phrase }
+
+  private describeWorldPhrase(title: string, role: Role, form: WorldPhrase['form'],
+    bar: number | null = null, length: number | null = null, pass: WorldPhrase['pass'] = null, pulseBreak = false): void {
+    const prev = this.phrase
+    if (prev?.title === title && prev.role === role && prev.form === form &&
+      prev.bar === bar && prev.length === length && prev.pass === pass && prev.break === pulseBreak) return
+    this.phrase = Object.freeze({ title, role, form, bar, length, pass, break: pulseBreak })
   }
   /** Pitch class of the home note. It lifts a minor third at every release. */
   get tonic(): number { return this.key }
@@ -449,13 +475,17 @@ export class Composer {
       const index = this.travelBar % theme.arrangement.length
       const secondPass = Math.floor(this.travelBar / theme.arrangement.length) % 2 === 1
       const bar = (secondPass ? theme.reprise[index] : undefined) ?? theme.arrangement[index]
+      if (this.audition) this.describeWorldPhrase(theme.title, role, 'travel', index + 1, theme.arrangement.length,
+        secondPass ? 2 : 1, !bar.bass?.length && !bar.kick?.length && !bar.snare?.length)
       this.playWorldBar(out, theme, bar, s, degree, travel)
       return
     }
     if (role === 'still' && (bar === 0 || bar === 1) && travel < .23) {
+      if (this.audition) this.describeWorldPhrase(theme.title, role, 'opening', bar + 1, theme.opening.length)
       this.playWorldBar(out, theme, theme.opening[bar], s, degree)
       return
     }
+    if (this.audition) this.describeWorldPhrase(theme.title, role, role === 'still' ? 'still' : 'arc')
     // One unadorned call opens each section, then an answer and a cadence. The third
     // chord can leave the melody out entirely so a long, still session can breathe.
     const repeat = (section + variation) % 3
@@ -542,6 +572,14 @@ export class Composer {
     const fallbackIdx = modeStep >= 0 ? modeStep : 0
     if (this.jump) {
       this.travelBar = -1
+      // Forge's Parked and Underway cues replay the selected seed and harmonic route.
+      // In play, a cue keeps the tonal history of the session.
+      if (this.audition && this.worldTheme && p && this.jump.role === 'still') {
+        this.key = this.profileKey(p)
+        this.worldSection = 0
+        this.activeMode = null
+        this.risen = false
+      }
       this.newSection(modeFor(mood.darkness, Math.max(0, this.modeIndex)), this.jump.role, true, mood)
       // A release that is called for directly still lands with its drop.
       if (this.jump.role === 'release') this.risen = true

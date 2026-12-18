@@ -17,7 +17,7 @@ import { airGain, atmoDensity } from '../../audio/atmoAcoustics'
 import { BiomeAmbience } from '../../audio/BiomeAmbience'
 import { synthCue } from '../../audio/Cues'
 import { cuesVolume, effectsVolume, masterVolume, musicMuted, musicVolume, muted, worldVolume } from '../../audio/params'
-import { noiseBuffer, unit } from '../../audio/Engine'
+import { Engine, noiseBuffer, unit, type MotionAudio } from '../../audio/Engine'
 import { LandmarkVoice } from '../../audio/landmarkVoice'
 import { UnderwaterAmbience } from '../../audio/UnderwaterAmbience'
 import { landmarkResonance } from '../../world/terrain/landmarkResonance'
@@ -103,6 +103,17 @@ export function auditionPresetGrowth(preset: Pick<ReturnType<typeof gameplayStat
   return isOpeningAudition(preset.id) ? 0 : preset.growth
 }
 
+export const CONTINUOUS_DRIVE_SECONDS = 70
+
+/** The fixed parked, acceleration, cruise and coast input for the Lab drive. */
+export function continuousDriveInput(seconds: number): { speed: number; throttle: number } {
+  const time = Math.max(0, seconds)
+  return {
+    speed: 36 * (time < 60 ? unit((time - 3) / 4) : unit(1 - (time - 60) / 2)),
+    throttle: time >= 3 && time < 60 ? 0.72 : 0,
+  }
+}
+
 function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile, air: number): ScoreInput {
   const playing = state.target !== 'lobby'
   return {
@@ -134,7 +145,7 @@ export async function mountAudio(
   portal: boolean,
 ): Promise<void> {
   const auditionPicks = { ...readSavedVariations(), lobby: cleanVariationIndex(lobbyStyle.value) }
-  const initialTarget = cleanSoundscapeTarget(q.get('world'))
+  const initialTarget = cleanSoundscapeTarget(q.get('world') ?? 'alpine')
   const initialVar: VariationIndex = q.has('variation')
     ? cleanVariationIndex(q.get('variation'))
     : auditionPicks[initialTarget] ?? cleanVariationIndex(biomeVariation.value)
@@ -197,6 +208,9 @@ export async function mountAudio(
 
       <div class="audio-transport">
         <button type="button" class="audio-play-btn" id="audio-play">Play Soundscape</button>
+        <button type="button" id="audio-restart">Restart</button>
+        <button type="button" id="audio-continuous-drive" aria-pressed="false">Continuous Drive</button>
+        <label class="check"><input type="checkbox" id="audio-buggy-motor">Buggy motor</label>
         <div class="audio-cycle">
           <button type="button" id="audio-prev-var" title="Previous variation">Prev</button>
           <button type="button" id="audio-next-var" title="Next variation">Next Variation</button>
@@ -204,6 +218,21 @@ export async function mountAudio(
         <button type="button" id="audio-save-pick">Save &amp; Apply Variation</button>
         <button type="button" id="audio-copy-picks">Copy Saved Picks</button>
       </div>
+
+      <fieldset id="audio-primary-states" class="audio-primary-states">
+        <legend>Quick Auditions</legend>
+        <div class="state-radios" id="audio-opening-states"></div>
+      </fieldset>
+      <div class="audio-form">
+        <p id="audio-form-progress" role="status" aria-live="off">Ready to play</p>
+        <progress id="audio-drive-progress" max="70" value="0" aria-label="Continuous drive elapsed time" hidden></progress>
+      </div>
+
+      <section class="audio-section" aria-labelledby="audio-world-heading">
+        <div class="audio-section-head"><h3 id="audio-world-heading">World Scores</h3></div>
+        <button type="button" class="audio-lobby-btn" id="audio-pick-lobby">Galaxy Lobby (Home Screen)</button>
+        <div class="audio-world-grid" id="audio-world-grid" role="group" aria-label="Choose a world score"></div>
+      </section>
 
       <div class="audio-viz-wrap">
         <canvas id="audio-viz" width="720" height="170" aria-label="Live frequency and waveform monitor"></canvas>
@@ -259,13 +288,6 @@ export async function mountAudio(
     <aside class="bench audio-bench">
       <h2>Audio Console</h2>
 
-      <fieldset>
-        <legend>Environment</legend>
-        <button type="button" class="audio-lobby-btn" id="audio-pick-lobby">Galaxy Lobby (Home Screen)</button>
-        <div class="planet-picker audio-world-grid" id="audio-world-grid" role="group" aria-label="Choose a biome"></div>
-        <select id="audio-world-select" class="planet-select" aria-label="Choose environment"></select>
-      </fieldset>
-
       <fieldset id="audio-state-fieldset">
         <legend>Gameplay State Mode</legend>
         <p class="audio-hint" id="audio-state-hint"></p>
@@ -288,13 +310,19 @@ export async function mountAudio(
 
   const find = <T extends HTMLElement>(id: string) => panel.querySelector<T>('#' + id)!
   const playBtn = find<HTMLButtonElement>('audio-play')
+  const driveBtn = find<HTMLButtonElement>('audio-continuous-drive')
+  const primaryStates = find<HTMLFieldSetElement>('audio-primary-states')
+  const openingStates = find('audio-opening-states')
+  const formProgress = find('audio-form-progress')
+  const driveProgress = find<HTMLProgressElement>('audio-drive-progress')
+  const motorCheck = find<HTMLInputElement>('audio-buggy-motor')
+  const drive = { active: false, elapsed: 0, last: 0 }
   const readout = find<HTMLElement>('audio-readout')
   const viz = find<HTMLCanvasElement>('audio-viz')
   const vctx = viz.getContext('2d')!
   const variationsBox = find<HTMLElement>('audio-variations')
   const statesBox = find<HTMLElement>('audio-states')
   const worldGrid = find<HTMLElement>('audio-world-grid')
-  const worldSelect = find<HTMLSelectElement>('audio-world-select')
   const lobbyPickBtn = find<HTMLButtonElement>('audio-pick-lobby')
   const stateFieldset = find<HTMLFieldSetElement>('audio-state-fieldset')
   const worldSlidersFieldset = find<HTMLFieldSetElement>('audio-world-sliders')
@@ -329,20 +357,21 @@ export async function mountAudio(
     return PLANETS.find(p => p.id === state.target)?.label ?? state.target
   }
 
-  // Build world selector buttons + mobile select
-  worldSelect.add(new Option('Galaxy Lobby (Home)', 'lobby'))
+  // Keep all ten scores directly selectable on desktop and phone.
   for (const recipe of PLANETS) {
-    worldSelect.add(new Option(recipe.label, recipe.id))
+    const title = worldThemeFor(getSoundscapeVariation(recipe.id as RecipeId, 0))?.title ?? recipe.label
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.textContent = recipe.label
+    const track = document.createElement('strong'), planet = document.createElement('span')
+    track.textContent = title
+    planet.textContent = recipe.label
+    btn.append(track, planet)
     btn.dataset.world = recipe.id
     btn.style.setProperty('--planet-ink', '#' + recipe.swatch[0].toString(16).padStart(6, '0'))
     btn.addEventListener('click', () => selectTarget(recipe.id as RecipeId), { signal })
     worldGrid.append(btn)
   }
   lobbyPickBtn.addEventListener('click', () => selectTarget('lobby'), { signal })
-  worldSelect.addEventListener('change', () => selectTarget(cleanSoundscapeTarget(worldSelect.value)), { signal })
 
   // Build gameplay state radio cards
   const stateRadios = new Map<GameplayStateId, HTMLInputElement>()
@@ -361,7 +390,8 @@ export async function mountAudio(
     const text = document.createElement('span')
     text.textContent = preset.id === 'calm' ? 'Parked' : preset.id === 'cruise' ? 'Underway' : preset.label
     label.append(input, text)
-    statesBox.append(label)
+    const group = isOpeningAudition(preset.id) ? openingStates : statesBox
+    group.append(label)
     stateRadios.set(preset.id, input)
   }
 
@@ -553,6 +583,9 @@ export async function mountAudio(
   let analyser: AnalyserNode | undefined
   let noiseBuf: AudioBuffer | undefined
   let score: Score | undefined
+  let buggyMotor: Engine | undefined
+  const buggyMotion: MotionAudio = { kind: 'buggy', speed: 0, throttle: 0, airborne: false,
+    grounded: true, rollingContact: 1, rollingSurface: 'road' }
   let biomeAmbience: BiomeAmbience | undefined
   let underwaterAmbience: UnderwaterAmbience | undefined
   let landmarkVoice: LandmarkVoice | undefined
@@ -613,7 +646,8 @@ export async function mountAudio(
     underwaterAmbience = new UnderwaterAmbience(ctx, masterGain, noiseBuf, state.seed)
     landmarkVoice = new LandmarkVoice(ctx, submergeFilter)
     startedAt = performance.now()
-    Object.assign(window, { audioLab: { score, context: ctx, biomeAmbience, underwaterAmbience, landmarkVoice, state } })
+    Object.assign(window, { audioLab: { score, context: ctx, biomeAmbience, underwaterAmbience, landmarkVoice, state, drive,
+      get buggyMotor() { return buggyMotor } } })
   }
 
   function fireBeam(hit: boolean): void {
@@ -684,15 +718,17 @@ export async function mountAudio(
     for (const btn of worldGrid.querySelectorAll<HTMLButtonElement>('button')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.world === state.target))
     }
-    worldSelect.value = state.target
     stateFieldset.disabled = inLobby
+    primaryStates.disabled = inLobby
+    driveBtn.disabled = inLobby
+    motorCheck.disabled = inLobby
     worldSlidersFieldset.disabled = inLobby
     lobbyDialsBox.hidden = !inLobby
     stateHint.textContent = inLobby
       ? 'Lobby stays serene at rest. Pick any planet above to audition flight, battle, water, and lava.'
       : 'Parked and Underway start at the opening. Use Arc Build Progress to hear later sections.'
 
-    for (const [id, radio] of stateRadios) radio.checked = id === state.gameplayState
+    for (const [id, radio] of stateRadios) radio.checked = !drive.active && id === state.gameplayState
     syncSaveStatus()
     renderVariations()
     refreshDials()
@@ -715,13 +751,39 @@ export async function mountAudio(
     if (state.target !== 'lobby' && isOpeningAudition(state.gameplayState)) score?.cue('still')
   }
 
+  function leaveDrive(): void {
+    if (!drive.active) return
+    drive.active = false
+    stateRadios.get(state.gameplayState)!.checked = true
+    driveProgress.hidden = true
+    driveBtn.setAttribute('aria-pressed', 'false')
+  }
+
+  function restartSoundscape(): void {
+    if (drive.active) {
+      drive.elapsed = 0
+      drive.last = ctx?.currentTime ?? 0
+      driveProgress.value = 0
+      if (score) {
+        score.growth = 0
+        score.mood.heat = 0
+      }
+    }
+    score?.resetTravel()
+    score?.cue('still')
+  }
+
   function selectTarget(next: SoundscapeTarget): void {
     const changed = next !== state.target
     state.target = next
     state.variation = auditionPicks[next] ?? cleanVariationIndex(biomeVariation.value)
     const p = currentProfile()
     applyVariationMix(p)
-    if (changed) cueWorldOpening()
+    if (changed) {
+      if (next === 'lobby') leaveDrive()
+      if (drive.active) restartSoundscape()
+      else cueWorldOpening()
+    }
     if (score && state.heat > 0) score.mood.heat = state.heat
     syncUI()
   }
@@ -732,13 +794,17 @@ export async function mountAudio(
     auditionPicks[state.target] = idx
     const p = currentProfile()
     applyVariationMix(p)
-    if (changed) cueWorldOpening()
+    if (changed) {
+      if (drive.active) restartSoundscape()
+      else cueWorldOpening()
+    }
     syncUI()
   }
 
   function applyGameplayPreset(id: GameplayStateId): void {
     const preset = gameplayStateById(id)
-    const changed = preset.id !== state.gameplayState
+    const changed = preset.id !== state.gameplayState || drive.active
+    leaveDrive()
     state.gameplayState = preset.id
     state.speed = id === 'calm' ? 0 : preset.speed
     state.throttle = id === 'calm' ? 0 : preset.throttle
@@ -776,6 +842,7 @@ export async function mountAudio(
       if (signal.aborted) return
     }
     isPlaying = !isPlaying
+    drive.last = ctx!.currentTime
     if (isPlaying) {
       if (state.target === 'lobby') score!.cue('still')
       nextAutoShot = ctx!.currentTime + 0.4
@@ -787,6 +854,18 @@ export async function mountAudio(
   }
 
   playBtn.addEventListener('click', () => void togglePlay(), { signal })
+  find('audio-restart').addEventListener('click', restartSoundscape, { signal })
+  driveBtn.addEventListener('click', async () => {
+    if (state.target === 'lobby' || resuming) return
+    drive.active = true
+    for (const radio of stateRadios.values()) radio.checked = false
+    driveProgress.hidden = false
+    driveBtn.setAttribute('aria-pressed', 'true')
+    restartSoundscape()
+    if (!isPlaying) await togglePlay()
+  }, { signal })
+  worldSlidersFieldset.addEventListener('input', leaveDrive, { signal, capture: true })
+  find('audio-dayparts').addEventListener('click', leaveDrive, { signal, capture: true })
   find('audio-prev-var').addEventListener('click', () => selectVariation(((state.variation + 3) % 4) as VariationIndex), { signal })
   find('audio-next-var').addEventListener('click', () => selectVariation(((state.variation + 1) % 4) as VariationIndex), { signal })
 
@@ -876,7 +955,8 @@ export async function mountAudio(
       const playingWorld = state.target !== 'lobby'
       const profile = currentProfile()
       const surfaceAir = recipe?.values['world.atmosphere']
-      const density = playingWorld ? atmoDensity(Math.max(0, state.altitude), typeof surfaceAir === 'number' ? surfaceAir : 1) : 1
+      const altitude = drive.active ? 140 : state.altitude
+      const density = playingWorld ? atmoDensity(Math.max(0, altitude), typeof surfaceAir === 'number' ? surfaceAir : 1) : 1
       const transmission = airGain(density)
 
       const scoreAudible = isPlaying && state.enableScore && !musicMuted.value && !muted.value
@@ -886,35 +966,62 @@ export async function mountAudio(
       setGainTarget(worldBus, worldVolume.value, now, 0.03)
       if (scoreAudible !== score.playing) score.setActive(scoreAudible, 0.25)
 
-      score.setMatch(playingWorld ? { holding: state.holding, contested: state.contested, progress: state.progress } : null)
+      if (drive.active && isPlaying && !muted.value) {
+        drive.elapsed = Math.min(CONTINUOUS_DRIVE_SECONDS, drive.elapsed + Math.max(0, now - drive.last))
+        driveProgress.value = drive.elapsed
+      }
+      drive.last = now
+      score.setMatch(playingWorld && !drive.active ? { holding: state.holding, contested: state.contested, progress: state.progress } : null)
       const scoreInput = buildScoreInput(state, profile, transmission)
+      if (drive.active) {
+        Object.assign(scoreInput, continuousDriveInput(drive.elapsed), {
+          airborne: false, altitude, clearance: 0, submerged: 0, lava: 0, wind: transmission > 0 ? 0.15 : 0,
+          hourOverride: 14, growthOverride: undefined, travelOverride: undefined, relief: undefined,
+        })
+      }
       score.update(scoreInput, now)
+      if (!motorCheck.checked || !playingWorld) {
+        buggyMotor?.dispose()
+        buggyMotor = undefined
+      } else {
+        const motorAudible = isPlaying && !muted.value
+        if (motorAudible && noiseBuf) buggyMotor ??= new Engine(ctx, submergeFilter, noiseBuf)
+        if (buggyMotor) {
+          buggyMotion.speed = scoreInput.speed
+          buggyMotion.throttle = scoreInput.throttle
+          buggyMotion.airborne = scoreInput.airborne
+          buggyMotion.grounded = !scoreInput.airborne
+          buggyMotion.altitude = scoreInput.altitude
+          buggyMotion.wheelSpeed = scoreInput.speed
+          buggyMotor.update(buggyMotion, motorAudible, now, transmission)
+        }
+      }
       const depth = playingWorld ? score.mood.depth : 0
       if (!(Math.abs(depth - lastDepth) <= 1e-4)) {
         applySubmerge(submergeFilter, depth, now)
         lastDepth = depth
       }
 
-      atmoMix?.update(playingWorld && state.submerged <= 0 ? density : undefined, now)
+      atmoMix?.update(playingWorld && scoreInput.submerged <= 0 ? density : undefined, now)
 
       biomeAmbience?.update(
         isPlaying && playingWorld && state.enableBiome ? state.target : 'lobby',
-        state.altitude,
-        state.submerged,
-        state.wind,
+        scoreInput.altitude,
+        scoreInput.submerged,
+        scoreInput.wind ?? 0,
         isPlaying && playingWorld && state.enableBiome,
         state.ambienceLevel,
         now,
       )
 
       underwaterAmbience?.update(
-        isPlaying && playingWorld && state.enableUnderwater ? state.submerged : 0,
-        Math.max(0.5, 14 - state.submerged * 0.4),
+        isPlaying && playingWorld && state.enableUnderwater ? scoreInput.submerged : 0,
+        Math.max(0.5, 14 - scoreInput.submerged * 0.4),
         isPlaying && playingWorld && state.enableUnderwater ? underwaterVolume.value * worldVolume.value : 0,
       )
 
       const biomeIdx = playingWorld ? Math.max(0, RECIPE_IDS.indexOf(state.target as RecipeId)) : 0
-      lmState.active = isPlaying && playingWorld && state.enableLandmark
+      lmState.active = isPlaying && playingWorld && state.enableLandmark && !drive.active
       lmState.kind = biomeIdx
       lmState.seed = state.seed
       lmState.z = -state.landmarkDist
@@ -922,15 +1029,28 @@ export async function mountAudio(
       lmState.clock = elapsed
       landmarkVoice?.update(lmState, lisPos, lisRot, lmState.active, now, worldVolume.value, transmission)
 
-      if (isPlaying && playingWorld && state.autoBattle && now >= nextAutoShot) {
+      if (isPlaying && playingWorld && !drive.active && state.autoBattle && now >= nextAutoShot) {
         fireBeam(Math.floor(elapsed * 2) % 4 === 3)
         nextAutoShot = now + 0.55 + (Math.sin(elapsed * 3.1) * 0.5 + 0.5) * 0.65
       }
 
       const m = score.mood
       const pct = (v: number) => `${Math.round(v * 100)}%`.padStart(4)
+      const phrase = score.worldPhrase
+      let form = !isPlaying ? 'Score paused' : scoreAudible ? 'Waiting for the opening' : 'Score off'
+      if (phrase) {
+        if (phrase.form === 'travel') {
+          const pass = phrase.pass === 2 ? 'Second pass' : 'First pass'
+          form = (phrase.break ? 'Pulse break · ' : '') + pass + ' · Bar ' + phrase.bar + ' of ' + phrase.length
+        } else if (phrase.form === 'opening') form = 'Opening · Bar ' + phrase.bar + ' of ' + phrase.length
+        else if (phrase.form === 'arc') form = 'Later arc · ' + phrase.role
+        else form = 'Resting theme'
+      } else if (scoreAudible && !playingWorld) form = 'Lobby soundscape'
+      if (phrase) form = phrase.title + ' · ' + form
+      if (drive.active && drive.elapsed >= CONTINUOUS_DRIVE_SECONDS) form += ' · Drive complete'
+      if (formProgress.textContent !== form) formProgress.textContent = form
       readout.textContent = [
-        `${isPlaying ? 'PLAYING' : 'PAUSED'}  mode ${score.mode.padEnd(10)}  section ${score.role.padEnd(9)}  ${Math.round(score.tempo)} bpm`,
+        `${isPlaying ? 'PLAYING' : 'PAUSED'}  mode ${score.mode.padEnd(10)}  ${Math.round(score.tempo)} bpm`,
         `travel ${pct(m.travel ?? 0)}   intensity ${pct(m.intensity)}   heat ${pct(m.heat)}   lift ${pct(m.lift)}   darkness ${pct(m.darkness)}   submerged ${pct(m.depth)}`,
       ].join('\n')
 
@@ -986,6 +1106,7 @@ export async function mountAudio(
     underwaterAmbience?.dispose()
     landmarkVoice?.dispose()
     atmoMix?.dispose()
+    buggyMotor?.dispose(true)
     score?.dispose()
     if (ctx) void ctx.close().catch(() => {})
   }, { once: true })
