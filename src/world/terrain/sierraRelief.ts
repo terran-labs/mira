@@ -131,18 +131,25 @@ function sculptCirqueWall(
   return mix(original, remnant, cragWeight)
 }
 
-/** Recess the lower face around inherited ribs and leave debris fans between the cuts. */
+/** Shape connected lower faces and leave debris fans between the cuts. */
 function makeWallCuts(line: readonly Crest[], frontWidth: number, seed: number) {
-  const count = 10
+  const count = 9
   const joints = Array.from({ length: count + 1 }, (_, i) => {
     if (i === 0 || i === count) return i
-    return i + (random(i, 201, seed) - .5) * .58
+    return i + (random(i, 201, seed) - .5) * .76
   })
+  // Adjacent faces share the setback and cleft at their join. The final
+  // joint uses the first joint's controls across the tile seam.
+  const seams = Array.from({ length: count }, (_, i) => ({
+    shelf: .53 + random(i, 207, seed) * .22,
+    retreat: 8 + random(i, 211, seed) * 17,
+    cleft: 13 + random(i, 221, seed) * 22,
+    width: .18 + random(i, 223, seed) * .13,
+  }))
+  const rake = (random(0, 227, seed) - .5) * .22
   const panels = Array.from({ length: count }, (_, i) => ({
     offset: (random(i, 203, seed) - .5) * .26,
     strike: (random(i, 205, seed) - .5) * .48,
-    breakAt: .47 + random(i, 207, seed) * .20,
-    cut: 15 + random(i, 211, seed) * 17,
     apron: 11 + random(i, 213, seed) * 16,
     spread: .10 + random(i, 217, seed) * .16,
     toe: 1.02 + random(i, 219, seed) * .15,
@@ -159,20 +166,27 @@ function makeWallCuts(line: readonly Crest[], frontWidth: number, seed: number) 
     const flank = Math.abs(cross) / width
     if (flank < .40 || flank >= 1.22) return 0
 
-    const position = phase * count
+    // Follow the fall line, with a seeded lean. On the west and east walls
+    // the stations run along world Z, and on the rear wall along world X.
+    const position = (wrap(station - rake * (flank - .74)) + 1) * .5 * count
     let i = Math.min(count - 1, Math.floor(position))
     if (position < joints[i]) i--
     else if (i + 1 < count && position >= joints[i + 1]) i++
     const panel = panels[i]
     const t = (position - joints[i]) / (joints[i + 1] - joints[i])
-    const edge = smooth(0, .24, t) * (1 - smooth(.76, 1, t))
     const axis = t - .5 - panel.offset - (flank - .70) * panel.strike
 
-    // The ledge breaks across the fall line. Bend the scar and let it die
-    // against the remaining rock instead of drawing it along the whole wall.
-    const step = panel.breakAt + axis * panel.strike
-    const head = smooth(step, step + .16, flank) * (1 - smooth(step + .18, step + .36, flank))
-    const face = head * (1 - smooth(.12, .43, Math.abs(axis))) * panel.cut
+    const left = seams[i], right = seams[(i + 1) % count]
+    const shelf = mix(left.shelf, right.shelf, t)
+    // Broad, tilted planes between offset shelves. The linear middle of
+    // each ramp carries across the gap between the local talus fans.
+    const rise = clamp((flank - shelf + .09) / .17)
+    const runout = clamp((shelf + .38 - flank) / .23)
+    const face = Math.min(rise, runout) * mix(left.retreat, right.retreat, t)
+    const cleft = Math.max(
+      (1 - smooth(.035, left.width, t)) * left.cleft,
+      (1 - smooth(.035, right.width, 1 - t)) * right.cleft,
+    ) * smooth(.43, .60, flank) * (1 - smooth(.92, 1.16, flank))
 
     // Preserve a broad, tapering core of debris. Unequal channels carve the
     // edges and break the otherwise continuous foot of the wall.
@@ -181,9 +195,10 @@ function makeWallCuts(line: readonly Crest[], frontWidth: number, seed: number) 
     const fan = clamp(1 - Math.abs(axis - panel.strike * .40 * fall) / fanWidth)
     const toe = panel.toe - .10 * (1 - fan)
     const skirt = smooth(.72, .91, flank) * (1 - smooth(toe - .14, toe + .06, flank))
-    const apron = skirt * (1 - .88 * fan) * panel.apron
+    const edge = smooth(0, .24, t) * (1 - smooth(.76, 1, t))
+    const apron = skirt * (1 - .88 * fan) * panel.apron * edge
     const lowerFace = smooth(.40, .52, flank) * (1 - smooth(1.13, 1.22, flank))
-    return (face + apron) * edge * lowerFace * weight * mix(1, .58, smooth(.035, .16, cross))
+    return Math.min(59, face + cleft + apron) * lowerFace * weight * mix(1, .76, smooth(.035, .16, cross))
   }
 }
 
