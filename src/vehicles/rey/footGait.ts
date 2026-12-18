@@ -29,8 +29,12 @@ export class ReyGaitFoot {
   constructor(readonly side: -1 | 1) {}
 
   release(): void {
+    if (this.stance && this.takeoffPhase === undefined) this.beginSwing()
+    else this.planted = false
+  }
+
+  beginSwing(): void {
     this.planted = false
-    if (!this.stance || this.takeoffPhase !== undefined) return
     this.takeoffPhase = this.phase
     this.takeoffDistance = 0
     this.takeoff.copy(this.sole.point)
@@ -71,10 +75,14 @@ export class ReyFootGait {
     this.right.resetTakeoff()
   }
 
+  private soleOffset(foot: ReyGaitFoot, rotation: Quaternion): Vector3 {
+    return this.offset.set(foot.side * (0.145 + this.sideways * 0.035), 0, -0.039).applyQuaternion(rotation)
+  }
+
   private sample(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, along: number, probe?: ReyTerrainProbe): boolean {
-    this.offset.set(foot.side * (0.145 + this.sideways * 0.035), 0, -0.039).applyQuaternion(rotation)
-    const x = root.x + this.offset.x + this.direction.x * along
-    const z = root.z + this.offset.z + this.direction.z * along
+    const offset = this.soleOffset(foot, rotation)
+    const x = root.x + offset.x + this.direction.x * along
+    const z = root.z + offset.z + this.direction.z * along
     if (probe?.(x, z, root.y, this.terrain)) return true
     this.terrain.point.set(x, root.y - REY_REST_HEIGHT, z)
     this.terrain.normal.set(0, 1, 0)
@@ -135,6 +143,24 @@ export class ReyFootGait {
     if (foot.planted) foot.sole.point.copy(this.terrain.point)
   }
 
+  private startFromIdle(root: Vector3, rotation: Quaternion, span: number): void {
+    // Keep the leading contact in the direction of travel when both boots are planted.
+    const leftAhead = this.offset.subVectors(this.left.sole.point, this.right.sole.point).dot(this.direction) >= 0
+    const keepLeft = this.left.planted && (!this.right.planted || leftAhead)
+    const support = keepLeft ? this.left : this.right
+    const swing = keepLeft ? this.right : this.left
+    this.cycle = keepLeft ? 0 : 0.5
+    support.phase = 0
+    support.stance = true
+
+    // The first swing begins at its idle sole and joins the same distance-driven swing as toe-off.
+    swing.phase = 0.5
+    swing.beginSwing()
+    const neutral = this.soleOffset(swing, rotation).add(root)
+    swing.takeoffRear = -neutral.sub(swing.sole.point).dot(this.direction)
+    swing.takeoffFront = span * 0.5
+  }
+
   update(dt: number, speed: number, root: Vector3, rotation: Quaternion, probe: ReyTerrainProbe | undefined,
     forwardSpeed: number, lateralSpeed: number): void {
     this.forward.set(0, 0, -1).applyQuaternion(rotation).setY(0).normalize()
@@ -163,23 +189,27 @@ export class ReyFootGait {
       this.settle(this.right, root, rotation, dt, reseat, probe)
       return
     }
-    if (!this.moving) {
-      this.cycle = 0
-      this.left.planted = this.right.planted = false
-      this.left.stance = this.right.stance = false
-      this.moving = true
-    }
-
     const run = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
     const maxCadence = 5.8 - run * 1.5
     const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
     this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
     const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * 0.54)
     const duty = span / cycleLength
-    this.cycle = (this.cycle + travel / cycleLength) % 1
+    const startingFromIdle = !this.moving && (this.left.planted || this.right.planted)
+    if (!this.moving) {
+      if (startingFromIdle) this.startFromIdle(root, rotation, span)
+      else {
+        this.cycle = 0
+        this.left.stance = this.right.stance = false
+      }
+      this.moving = true
+    }
+    // The displacement leading into this sample still belongs to the idle stance.
+    const stepTravel = startingFromIdle ? 0 : travel
+    this.cycle = (this.cycle + stepTravel / cycleLength) % 1
     this.phase = this.cycle * TAU
     const lift = reyGaitLift.value * (0.7 + 0.75 * run)
-    this.stepFoot(this.left, this.cycle, duty, span, travel, lift, root, rotation, probe)
-    this.stepFoot(this.right, (this.cycle + 0.5) % 1, duty, span, travel, lift, root, rotation, probe)
+    this.stepFoot(this.left, this.cycle, duty, span, stepTravel, lift, root, rotation, probe)
+    this.stepFoot(this.right, (this.cycle + 0.5) % 1, duty, span, stepTravel, lift, root, rotation, probe)
   }
 }
