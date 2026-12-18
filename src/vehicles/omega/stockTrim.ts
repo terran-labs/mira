@@ -212,6 +212,62 @@ function trimSweep(parts: StockParts, rings: Point[][], roles: readonly string[]
   return rim
 }
 
+const nominalHubHeight = (spec: OmegaShapeSpec, front: boolean) => {
+  const build = OMEGA_BUILDS[spec.build]
+  return Math.min(stockSpec.restHub - build.lift + build.travel / 2,
+    build.archTop[front ? 0 : 1] - spec.wheelRadius - 0.002)
+}
+
+/** Support of a yawed cylindrical tyre along a unit direction in the side plane. */
+function tyreSupport(radius: number, halfWidth: number, fore: number, yaw: number) {
+  const sine = Math.min(Math.abs(fore) * Math.sin(yaw), halfWidth / Math.hypot(radius, halfWidth))
+  return radius * Math.sqrt(1 - sine * sine) + halfWidth * sine
+}
+
+// The mounted belt in stockTrackPod.ts runs round unequal idlers. The mount
+// scales its full length and seats its bottom, leaving the pivot uncentred.
+const mountedBeltCircles = [
+  [0, 0, 0.15], [0.603, -0.245, 0.125], [-0.499, -0.3, 0.115],
+  [-0.30, -0.354, 0.075], [-0.06, -0.354, 0.075],
+  [0.12, -0.354, 0.075], [0.36, -0.354, 0.075],
+] as const
+const beltThickness = 0.03
+const mountedBeltScale = TRACK_POD_TARGET_LENGTH / (0.603 + 0.125 + 0.499 + 0.115 + 2 * beltThickness)
+
+/** Side support of the rocking belt, with the larger idler on either side. */
+function podSupport(fore: number, up: number, front: boolean) {
+  const scale = TRACK_POD_TARGET_LENGTH / 1.3
+  const beltCorner = 0.15 * scale
+  // As in the mounted pod, put the belt's lowest point 0.49 m below the pivot.
+  const centres: Section = [[0, 0.51 * scale - 0.49], [-0.5 * scale, beltCorner - 0.49],
+    [0.5 * scale, beltCorner - 0.49]]
+  let support = -Infinity
+  for (const steer of [0, TRACK_POD_MAX_STEER_DEG / 2, TRACK_POD_MAX_STEER_DEG]) {
+    const yaw = steer * Math.PI / 180
+    const along = fore * Math.cos(yaw)
+    for (const rock of [-0.5, -0.25, 0, 0.25, 0.5]) {
+      const ny = along * Math.cos(rock) + up * Math.sin(rock)
+      const nz = up * Math.cos(rock) - along * Math.sin(rock)
+      const sideReach = TRACK_POD_HALF_WIDTH * Math.abs(fore) * Math.sin(yaw)
+      const radialReach = Math.hypot(ny, nz)
+      if (front) {
+        // The left pod is mounted half a turn around. Bound both flares
+        // by the longer end, including the rolled belt's thickness.
+        for (const [y, z, r] of mountedBeltCircles) {
+          const foreReach = Math.abs(y * ny) * mountedBeltScale
+          const height = (z + 0.459) * mountedBeltScale - 0.49
+          const round = (r + beltThickness) * mountedBeltScale * radialReach
+          support = Math.max(support, foreReach + height * nz + round + sideReach)
+        }
+      } else {
+        const edge = beltCorner * radialReach + sideReach
+        for (const [y, z] of centres) support = Math.max(support, y * ny + z * nz + edge)
+      }
+    }
+  }
+  return support
+}
+
 function moldedFlare(parts: StockParts, spec: OmegaShapeSpec, arch: readonly ArchPoint[],
   side: number, front: boolean, lip: number) {
   // Keep the original opening polyline. Short stations around a bend round
@@ -237,7 +293,12 @@ function moldedFlare(parts: StockParts, spec: OmegaShapeSpec, arch: readonly Arc
   const [start] = arch[0], [end] = arch[arch.length - 1]
   const top = Math.max(...arch.map(([, z]) => z))
   const span = end - start
-  const profiles = stations.map(({ y, z }) => {
+  const relief = spec.build !== 0
+  const tracks = spec.build === 2
+  const bump = nominalHubHeight(spec, front)
+  // Default yaw envelopes used by the mounted probe, including precision creep and crab.
+  const yaw = (spec.build === 3 ? (front ? 29 : 11) : (front ? 48 : 22)) * Math.PI / 180
+  const profiles = stations.map(({ y, z, ny, nz }) => {
     const t = (y - start) / span
     const lead = smooth(t, 0, 0.17), trail = smooth(1 - t, 0, 0.17)
     const fullness = lead * trail, crown = smooth(z, top - 0.22, top - 0.045)
@@ -245,8 +306,24 @@ function moldedFlare(parts: StockParts, spec: OmegaShapeSpec, arch: readonly Arc
     const xs = spec.xPlan(y) - dIn(z) + fenderBulge(y) + quarterBulge(y)
     const width = Math.max(0.05, lip - xs)
     const stand = width * (0.62 + fullness * 0.22 + crown * 0.15)
-    return { xs, stand, offsets: [-0.024, -0.021, -0.015, -0.002, reach * 0.23,
-      reach * 0.50, reach * 0.76, reach * 0.94, reach, reach * 0.66] }
+    const authored = [-0.024, -0.021, -0.015, -0.002, reach * 0.23,
+      reach * 0.50, reach * 0.76, reach * 0.94, reach, reach * 0.66]
+    if (!relief) return { xs, stand, offsets: authored }
+
+    // On the shared tandem arch use the nearest axle. The gap between axles
+    // stays a single sculpted span, as it does in the shell opening.
+    const axle = front || spec.axles.length === 2 || y >= (spec.axles[1] + spec.axles[2]) / 2
+      ? spec.axles[front ? 0 : 1] : spec.axles[2]
+    const support = tracks ? podSupport(ny, nz, front) : tyreSupport(spec.wheelRadius, spec.wheelHalfWidth, ny, yaw)
+    const required = Math.max(authored[0], support - (y - axle) * ny - (z - bump) * nz + 0.012)
+    // Pod crossings are at the ends facing the other axle. Leave the
+    // bumper-side ends seated and blend the relief in along the opening.
+    const opening = tracks ? mix(authored[0], required, smooth((y - axle) * (front ? -1 : 1), 0.35, 0.55)) : required
+    // Share the relief across the liner and rolled edge. Keep enough profile
+    // depth for the highlight and seat the outer rail into the painted shell.
+    const shoulder = Math.max(reach, opening + (reach - authored[0]) * 0.68)
+    const offsets = authored.map(offset => mix(opening, shoulder, (offset - authored[0]) / (reach - authored[0])))
+    return { xs, stand, offsets }
   })
   // Keep each offset rail moving forward through the tight miter stations.
   // Averaging limits from both directions shares the correction around the bend.
@@ -272,7 +349,7 @@ function moldedFlare(parts: StockParts, spec: OmegaShapeSpec, arch: readonly Arc
     }
     const point = (column: number, x: number): Point => [side * x, rails[column][i], height(column)]
     return [
-      point(0, xs - 0.28),                  // tucked liner, within the former return
+      point(0, xs - (relief ? 0.12 : 0.28)), // shallow return on the relieved opening
       point(1, xs + stand * 0.69),
       point(2, xs + stand * 0.9),           // rolled inner edge
       point(3, xs + stand),
@@ -282,24 +359,27 @@ function moldedFlare(parts: StockParts, spec: OmegaShapeSpec, arch: readonly Arc
       point(7, onShell(7) + 0.009),
       point(8, onShell(8) + 0.003),         // narrow shadow seam into painted shoulder
       point(8, onShell(8) - 0.032),
-      point(9, xs - 0.13),
+      point(9, xs - (relief ? 0.08 : 0.13)),
     ]
   })
   trimSweep(parts, sections, ['matte', 'matte', 'gloss', 'gloss', 'gloss', 'gloss',
     'gloss', 'matte', 'matte', 'matte', 'matte'])
 }
 
-function mudguard(parts: StockParts, foot: ArchPoint, side: number, lip: number, width: number, height: number) {
+function mudguard(parts: StockParts, foot: ArchPoint, side: number, lip: number, width: number, height: number,
+  rearAtHeight?: (z: number) => number) {
   const [y, z] = foot
   const outline: Section = [[-0.42, -0.5], [0.36, -0.5], [0.50, -0.18], [0.5, 0.25],
     [0.38, 0.5], [-0.37, 0.5], [-0.5, 0.22], [-0.5, -0.23]]
   parts.rings('matte', [0, 0.14, 0.53, 0.88, 1].map(t => {
     const w = width * mix(0.86, 0.96, t) * (1 - 0.23 * smooth(t, 0.82, 1))
     const depth = mix(0.017, 0.009, t)
+    const heightAtRing = z + (0.08 - t) * height
+    const foreAtRing = Math.min(y - 0.028 - 0.040 * t, rearAtHeight?.(heightAtRing) ?? Infinity)
     return outline.map(([x, fore]): Point => [
       side * (lip - width * 0.53 + x * w - smooth(t, 0.58, 1) * 0.014),
-      y - 0.028 - 0.040 * t + fore * depth,
-      z + (0.08 - t) * height,
+      foreAtRing + fore * depth,
+      heightAtRing,
     ])
   }), 52)
 }
@@ -435,6 +515,14 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
     35,
   )
   const lip = Math.max(1.115, spec.hubX + 0.185)
+  const rearFlapLimit = offroad ? (z: number) => {
+    // The rear flap slopes back from its high attachment as it approaches
+    // the swept section of the tyre. Allow for the fore edge of its thickness.
+    const aboveHub = Math.max(0, z - nominalHubHeight(spec, false))
+    if (aboveHub >= spec.wheelRadius) return Infinity
+    const radiusAtHeight = Math.sqrt(spec.wheelRadius ** 2 - aboveHub ** 2)
+    return axles[1] - tyreSupport(radiusAtHeight, spec.wheelHalfWidth, 1, 22 * Math.PI / 180) - 0.020
+  } : undefined
   for (const side of [-1, 1]) {
     rearBumperCorner(parts, spec, side)
     for (const [i, arch] of arches.entries()) {
@@ -442,7 +530,8 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
       // The front bumper owns the last section ahead of the opening.
       const exposed = front ? arch.filter(([y]) => y < 2.09) : arch
       moldedFlare(parts, spec, exposed, side, front, lip)
-      if (!tracks) mudguard(parts, arch[0], side, lip, offroad ? 0.3 : 0.25, front ? 0.22 : 0.25)
+      if (!tracks) mudguard(parts, arch[0], side, lip, offroad ? 0.3 : 0.25, front ? 0.22 : 0.25,
+        front ? undefined : rearFlapLimit)
     }
     const margin = tracks || offroad ? 0.24 : 0.08
     const y0 = arches[0][0][0] - margin,
