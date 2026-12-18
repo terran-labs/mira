@@ -1,68 +1,82 @@
 import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
-// Each strip has its own longitudinal phase. Adjacent cuts can therefore
-// end on separate ledges or meet a cross joint without forming a common row.
-function splitFace(across: GroundNode, along: GroundNode, acrossPixel: GroundNode, alongPixel: GroundNode, salt: number) {
-  const phase = float(across).add(0.5).toVar()
-  const strip = phase.floor().div(16).fract().mul(16)
-  const block = hash(strip.add(salt * 17).toUint()).toVar()
-  const run = float(along).add(block.mul(0.93)).toVar()
-  const row = run.floor().div(16).fract().mul(16)
-  const t = run.fract().toVar()
-  const piece = hash(row.mul(16).add(strip).add(salt * 31).toUint()).toVar()
-  const opening = piece.mul(0.24).add(0.045)
-  const closing = piece.mul(7.13).fract().mul(0.26).add(0.70)
-  const endFade = float(alongPixel).mul(0.5).min(0.09).add(0.075)
-  const ends = smoothstep(opening, opening.add(endFade), t)
-    .mul(float(1).sub(smoothstep(closing.sub(endFade), closing, t)))
-  const elbow = piece.mul(5.37).fract().mul(0.37).add(0.34)
-  const tilt = piece.mul(11.91).fract().sub(0.5).mul(0.20)
-  const jog = t.sub(elbow).max(0).mul(block.sub(0.5).mul(0.20))
-  const edge = phase.fract().sub(0.5).sub(block.sub(0.5).mul(0.32))
-    .sub(tilt.mul(t.sub(0.40))).sub(jog).toVar()
-
-  // Filter the core against its projected pixel coverage. Keep the shallow
-  // discoloration visible a little longer, with no wide bump underneath it.
-  const pixel = float(acrossPixel).add(float(alongPixel).mul(0.20)).toVar()
-  const aa = pixel.mul(0.45).min(0.060).toVar()
-  const coreWidth = piece.mul(0.018).add(0.015)
-  const core = float(1).sub(smoothstep(0.005, coreWidth.add(aa), edge.abs()))
-    .mul(coreWidth.div(max(coreWidth, pixel)))
-  const shoulder = smoothstep(aa.add(0.014).negate(), 0.024, edge)
-    .mul(float(1).sub(smoothstep(0.041, block.mul(0.038).add(0.075).add(aa), edge)))
-    .mul(float(1).sub(smoothstep(0.20, 0.44, pixel)))
-  return vec2(core, shoulder).mul(ends).mul(smoothstep(0.10, 0.59, piece))
+function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
+  const aa = float(pixel).mul(0.5).min(0.095)
+  return float(1).sub(smoothstep(float(width).mul(0.31), float(width).add(aa), distance))
+    .mul(float(width).div(max(float(width), float(pixel))))
 }
 
-// The derivatives passed in measure metres per internal scene pixel. The
-// joint filter projects those vectors across each fracture plane, in cycles.
-export function sierraJointInputs(p: GroundNode, inverseTile: GroundNode, dx: GroundNode, dy: GroundNode): GroundNode {
+// The two ends of a reach share hash values with their neighbours. Strong
+// ends carry the fracture onto the next block; quiet ends leave unbroken rock.
+function jointGroup(joint: GroundNode, salt: number) {
+  const phase = float(joint.x).add(0.5).toVar()
+  const strip = phase.floor().div(8).fract().mul(8).toVar()
+  const block = hash(strip.add(salt).toUint()).toVar()
+  const height = float(joint.y).add(block.mul(0.96)).toVar()
+  const row = height.floor().div(8).fract().mul(8).toVar()
+  const next = row.add(1).div(8).fract().mul(8)
+  const foot = hash(row.mul(8).add(strip).add(salt * 31).toUint()).toVar()
+  const head = hash(next.mul(8).add(strip).add(salt * 31).toUint()).toVar()
+  const t = height.fract().toVar()
+  const drift = mix(foot, head, t).toVar()
+  const reach = smoothstep(0.13, 0.63, drift).toVar()
+  const edge = phase.fract().sub(0.5).sub(block.sub(0.5).mul(0.38))
+    .sub(drift.sub(0.5).mul(0.24)).toVar()
+  const pixel = float(joint.z).add(float(joint.w).mul(0.24)).toVar()
+  const core = jointInk(edge.abs(), pixel, block.mul(0.012).add(0.012)).mul(reach)
+
+  // A small offset chip shadows the broken edge at range. This broader
+  // weathering stays in albedo and never displaces the normal.
+  const shoulder = smoothstep(-0.046, 0.026, edge)
+    .mul(float(1).sub(smoothstep(0.042, 0.143, edge)))
+    .mul(float(1).sub(smoothstep(0.16, 0.39, pixel))).mul(reach)
+  const splinters = float(0).toVar()
+  If(pixel.lessThan(0.16).and(reach.greaterThan(0.08)), () => {
+    const meeting = t.sub(block.mul(0.24).add(0.33)).toVar()
+    const arm = edge.mul(block.mul(1.2).sub(0.6)).add(meeting).toVar()
+    const transverse = jointInk(arm.abs(), float(joint.w).add(pixel.mul(0.60)), float(0.009))
+      .mul(smoothstep(-0.19, -0.038, edge)).mul(float(1).sub(smoothstep(0.02, 0.19, edge)))
+    const fork = edge.sub(meeting.max(0).mul(block.mul(0.21).add(0.12)))
+    const branch = jointInk(fork.abs(), pixel, float(0.008))
+      .mul(smoothstep(0.03, 0.12, meeting)).mul(float(1).sub(smoothstep(0.29, 0.45, meeting)))
+    splinters.assign(max(transverse, branch.mul(0.73)).mul(smoothstep(0.08, 0.40, reach))
+      .mul(float(1).sub(smoothstep(0.08, 0.16, pixel))))
+  })
+  return vec3(core, shoulder, splinters)
+}
+
+interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
+
+// Fixed projections keep the phase in world space. Use the native surface
+// normal to blend the results, so turning a face never drags a crack across it.
+export function sierraJointInputs(p: GroundNode, inverseTile: GroundNode, dx: GroundNode, dy: GroundNode, normal: GroundNode): SierraJointInputs {
   const tile = float(inverseTile)
-  const a = vec3(tile.mul(48), -0.0055, tile.mul(32))
-  const b = vec3(tile.mul(-32), 0.0125, tile.mul(48))
   const width = (axis: GroundNode) => max(vec3(dx).dot(axis).abs(), vec3(dy).dot(axis).abs())
-  return vec4(vec3(p).dot(a), vec3(p).dot(b), width(a), width(b)).toVar()
+  const pack = (a: GroundNode, b: GroundNode) => vec4(vec3(p).dot(a), vec3(p).dot(b), width(a), width(b)).toVar()
+  const nx = float(normal.x).mul(float(normal.x)), nz = float(normal.z).mul(float(normal.z))
+  return {
+    side: pack(vec3(tile.mul(8), -0.0035, tile.mul(32)), vec3(tile.mul(-8), 0.0068, tile.mul(8))),
+    rear: pack(vec3(tile.mul(32), -0.0045, tile.mul(-8)), vec3(tile.mul(8), 0.0073, tile.mul(8))),
+    sideShare: smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar(),
+  }
 }
 
-function weatheredStone(inside: GroundNode, joint: GroundNode, slow: GroundNode,
+function weatheredStone(inside: GroundNode, joint: SierraJointInputs, slow: GroundNode,
   flecks: GroundNode, grain: GroundNode, footprint: GroundNode,
   exposure: GroundNode, snowpack: GroundNode, rich: boolean): GroundNode {
-  const a = float(joint.x).add(slow.mul(0.045))
-  const b = float(joint.y).add(slow.mul(0.044))
-  const primary = splitFace(a, b, joint.z, joint.w, 13).toVar()
-  const secondary = float(0).toVar()
-  // A sparser fine family can reach the leading joint. Reuse the footprint
-  // and the slow terrain field to keep it off clean slabs and distant pixels.
-  const crossZone = smoothstep(-0.18, 0.27, slow.negate()).toVar()
-  If(crossZone.greaterThan(0.02).and(float(joint.w).lessThan(0.16)), () => {
-    const cross = splitFace(b.mul(2), a.mul(2), float(joint.w).mul(2), float(joint.z).mul(2), 57).toVar()
-    secondary.assign(cross.x.mul(crossZone).mul(float(1).sub(smoothstep(0.10, 0.16, joint.w))))
+  const joints = vec3(0).toVar()
+  If(joint.sideShare.greaterThan(0), () => {
+    joints.addAssign(jointGroup(joint.side, 13).mul(joint.sideShare))
+  })
+  If(joint.sideShare.lessThan(1), () => {
+    joints.addAssign(jointGroup(joint.rear, 29).mul(float(1).sub(joint.sideShare)))
   })
   const speckles = float(grain).mul(float(inside)).mul(float(1).sub(smoothstep(0.22, 0.69, footprint)))
   const tone = float(0.74).add(slow.mul(0.075)).add(flecks.mul(0.027)).add(speckles.mul(rich ? 0.07 : 0.045))
-  const shadow = max(max(primary.x.mul(0.63), primary.y.mul(0.095)), secondary.mul(0.27)).clamp(0, 1)
-  const relief = primary.x.mul(rich ? -0.30 : -0.20)
+    .sub(joints.y.mul(0.043))
+  const shadow = max(max(joints.x.mul(0.56), joints.y.mul(0.068)), joints.z.mul(0.34)).clamp(0, 1)
+  const relief = max(joints.x, joints.z.mul(0.27)).mul(rich ? -0.29 : -0.18)
     .mul(float(exposure)).mul(float(1).sub(float(snowpack).mul(0.86)))
   return vec4(tone, shadow, relief, exposure)
 }
@@ -75,12 +89,14 @@ function weatheredStone(inside: GroundNode, joint: GroundNode, slow: GroundNode,
 export function sierraStone(
   p: GroundNode, inverseTile: GroundNode, slope: GroundNode, backdrop: GroundNode, snowpack: GroundNode,
   broad: GroundNode, mid: GroundNode, grain: GroundNode, footprint: GroundNode, rich: boolean,
-  granitic = false, joint?: GroundNode,
+  granitic = false, joint?: SierraJointInputs,
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0.5, 0, 0, 0).toVar()
     // Evaluate scene derivatives before the exposure branch on both backends.
-    const projected = granitic && joint ? vec4(joint).toVar() : null
+    const projected = granitic && joint ? {
+      side: vec4(joint.side).toVar(), rear: vec4(joint.rear).toVar(), sideShare: float(joint.sideShare).toVar(),
+    } : null
     const sceneFootprint = projected ? float(footprint).toVar() : footprint
     const tile = float(inverseTile)
     const map = vec2(p.x, p.z).mul(tile).toVar()

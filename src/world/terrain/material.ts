@@ -3261,7 +3261,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const richGranite = rich && geoTier2 && !leanMobile
       curAscentGranite = biomeSierra
         ? sierraStone(p, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite,
-          biomeGranitic, biomeGranitic ? sierraJointInputs(p, uInvWorldSize, pDx, pDy) : undefined)
+          biomeGranitic, biomeGranitic ? sierraJointInputs(p, uInvWorldSize, pDx, pDy, surfaceNormal) : undefined)
         : biomeAscent
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
