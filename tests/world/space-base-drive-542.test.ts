@@ -180,12 +180,29 @@ describe('every vehicle drives every route of every space base (#542)', () => {
             // own length (the route held level beyond its ends, as the ground or deck it meets) and
             // raised until it clears every surface point beneath it. A ramp passing under a bridge
             // is judged by the roof a climbing vehicle really has.
-            const n = Math.round(HALF_L)
-            const yAt = (k: number) => pts[Math.max(0, Math.min(pts.length - 1, k))][1]
-            const slope = (yAt(i + n) - yAt(i - n)) / (2 * n)
-            let base = -Infinity
-            for (let k = -n; k <= n; k++) base = Math.max(base, yAt(i + k) - k * slope)
             const yaw = Math.atan2(b[0] - a[0], b[2] - a[2])
+            const forwardX = Math.sin(yaw), forwardZ = Math.cos(yaw)
+            const along = (p: P) => (p[0] - a[0]) * forwardX + (p[2] - a[2]) * forwardZ
+            const support: [number, number][] = [[0, a[1]]]
+            const endHeight = (direction: number) => {
+              let last = 0, y = a[1]
+              const end = direction * HALF_L
+              for (let k = i + direction; k >= 0 && k < pts.length; k += direction) {
+                const at = along(pts[k])
+                if (at * direction >= HALF_L) {
+                  y += (pts[k][1] - y) * ((end - last) / (at - last))
+                  break
+                }
+                support.push([at, pts[k][1]])
+                last = at
+                y = pts[k][1]
+              }
+              support.push([end, y])
+              return y
+            }
+            const rear = endHeight(-1), front = endHeight(1)
+            const slope = (front - rear) / (2 * HALF_L)
+            const base = Math.max(...support.map(([distance, y]) => y - distance * slope))
             const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.atan(slope), yaw, 0, 'YXZ'))
             const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
             const rot = { x: q.x, y: q.y, z: q.z, w: q.w }

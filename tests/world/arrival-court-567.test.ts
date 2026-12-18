@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { Scene } from 'three/webgpu'
 import { worldArrivalCourt } from '../../shared/previewParams'
 import { wrapDistance } from '../../shared/wrap'
-import { RAPIER } from '../../src/core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../src/core/physics'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { ARRIVAL_COURT_RADIUS } from '../../src/world/architecture/arrivalCourt'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -52,12 +52,22 @@ describe('connected arrival court', () => {
       for (const station of stations) {
         expect(wrapDistance(pad.x, pad.z, station.x, station.z, on.size)).toBeGreaterThan(ARRIVAL_COURT_RADIUS + station.footprintRadius)
       }
-      expect(world.colliders.len()).toBe(stations.length + 1)
+      const countSurfaces = () => {
+        let count = 0
+        world.forEachCollider(collider => {
+          if (collider.collisionGroups() === groups(GROUP_TERRAIN, GROUP_ALL)) count++
+        })
+        return count
+      }
+      expect(countSurfaces()).toBe(stations.length + 1)
+      const withArrival = world.colliders.len()
 
       sampler.data.settings.arrivalCourt = 0
       bases.rebuild()
       expect(scene.getObjectByName('arrival-court')).toBeUndefined()
-      expect(world.colliders.len()).toBe(stations.length)
+      expect(countSurfaces()).toBe(stations.length)
+      // The court owns a driving surface and a separate physical guard.
+      expect(world.colliders.len()).toBe(withArrival - 2)
     } finally {
       bases.dispose()
       world.free()
