@@ -3,10 +3,11 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { ALPINE_CROWN_RADIUS } from '../../src/world/terrain/alpineCanopy'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
-import { forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+import { alpineForestFloorSampler, forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_DESERT } from '../../src/world/terrain/settings'
 import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
 
@@ -14,7 +15,7 @@ describe('Alpine ascent forest', () => {
   it('plants solid trunks beyond drivable shoulders and keeps the arrival and crest clear', () => {
     const alpine = PLANETS.find(({ id }) => id === 'alpine')!
     const data = generateTerrain(ALPINE_VALLEY_SEED, {
-      ...settingsForRecipe(alpine), alpineGranite: 1, alpineValleyPilot: 1, alpineAscent: 1, treeCover: 0.7,
+      ...settingsForRecipe(alpine), alpineGranite: 1, alpineValleyPilot: 1, alpineAscent: 1, alpineRelief: 1, treeCover: 0.7,
     })
     expect(data.trees.length).toBeGreaterThan(0)
     expect(data.alpineAscent?.crest).toBeDefined()
@@ -42,11 +43,25 @@ describe('Alpine ascent forest', () => {
 describe('Detailed canopy on other Alpine seeds', () => {
   it('keeps seed 1 placements and collision species while opting into detailed tree meshes', () => {
     const alpine = PLANETS.find(({ id }) => id === 'alpine')!
-    const data = generateTerrain(1, { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 })
+    const data = generateTerrain(1, { ...settingsForRecipe(alpine), alpineAscent: 1, alpineRelief: 1, treeCover: 0.7 })
     const off = { ...data, settings: { ...data.settings, alpineAscent: 0 } }
     const desert = { settings: { ...data.settings, kind: KIND_DESERT } }
     forestPass.run(off)
     expect(data.trees).toEqual(off.trees)
+    expect(alpineForestFloorSampler(new HeightSampler(off))).toBeUndefined()
+    expect(alpineForestFloorSampler(new HeightSampler({ ...data, settings: desert.settings }))).toBeUndefined()
+    const x = data.trees[0], y = data.trees[1], z = data.trees[2]
+    const isolated = { ...data, trees: new Float32Array([x, y, z, 1, SPECIES.conifer]) }
+    const floor = alpineForestFloorSampler(new HeightSampler(isolated))!
+    const grove = { shelter: 0, meadow: 0, soil: 0 }
+    const clearing = { ...grove }, wrapped = { ...grove }
+    floor(x, z, grove)
+    floor(x + 48, z, clearing)
+    floor(x + data.size, z, wrapped)
+    expect(grove.shelter).toBeGreaterThan(clearing.shelter)
+    expect(wrapped.shelter).toBeCloseTo(grove.shelter)
+    expect(wrapped.meadow).toBeCloseTo(grove.meadow)
+    expect(wrapped.soil).toBeCloseTo(grove.soil)
     expect(data.alpineAscent).toBeUndefined()
     expect(alpineAscentActive(data)).toBe(false)
     const planted = new Set<number>()

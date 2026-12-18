@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Quaternion, Vector3 } from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
-import { alpineAscent } from '../../shared/previewParams'
+import { alpineAscent, alpineRelief } from '../../shared/previewParams'
 import { joinRoom } from '../../src/core/publicWorlds'
 import { parseResume, ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { roomFromQuery } from '../../src/core/roomAddress'
@@ -32,7 +32,7 @@ describe('Alpine Ascent entry', () => {
     const [world, flags] = query.get('world')!.split('~')
     expect(world).toBe('alpine.373048')
     const overrides = new URLSearchParams(flags.replaceAll(',', '&'))
-    expect([...overrides.keys()].sort()).toEqual(['terrain.alpineAscent', 'terrain.treeCover', 'weather.fogAllDay'])
+    expect([...overrides.keys()].sort()).toEqual(['terrain.alpineAscent', 'terrain.alpineRelief', 'terrain.treeCover', 'weather.fogAllDay'])
     expect(Number(overrides.get('weather.fogAllDay'))).toBeGreaterThan(0)
     const cover = Number(overrides.get('terrain.treeCover'))
     expect(cover).toBeGreaterThan(0)
@@ -48,6 +48,7 @@ describe('Alpine Ascent entry', () => {
     expect(currentTerrainSettings()).toMatchObject({
       kind: KIND_ALPINE,
       alpineAscent: 1,
+      alpineRelief: 1,
       treeCover: cover,
       alpineValleyPilot: 1,
       alpineIceLine: 1,
@@ -56,14 +57,29 @@ describe('Alpine Ascent entry', () => {
     })
   })
 
+  it.each([1, 373048] as const)('keeps the old seed %i ground when returning from a fresh landscape', seed => {
+    const fresh = alpineAscentPlaytestURL(lab, seed)
+    applyStartWorld(fresh.searchParams, null)
+    expect(worldSeed.value).toBe(seed)
+    expect(currentTerrainSettings()).toMatchObject({ kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 1 })
+
+    const old = new URLSearchParams({ world: `alpine.${seed}~terrain.alpineAscent=1,terrain.treeCover=0.7` })
+    applyStartWorld(old, null)
+    expect(worldSeed.value).toBe(seed)
+    expect(currentTerrainSettings()).toMatchObject({ alpineAscent: 1, alpineRelief: 0 })
+  })
+
   it('keeps the original Alpine drive treeless and off when its link omits the opt-in', () => {
     expect(alpineAscent.def.scope).toBe('world')
     expect(TERRAIN_PARAM_IDS.has(alpineAscent.def.id)).toBe(true)
     expect(defaultTerrainSettings().alpineAscent).toBe(0)
+    expect(alpineRelief.def.scope).toBe('world')
+    expect(TERRAIN_PARAM_IDS.has(alpineRelief.def.id)).toBe(true)
+    expect(defaultTerrainSettings().alpineRelief).toBe(0)
 
     applyStartWorld(alpineAscentPlaytestURL(lab).searchParams, null)
     applyStartWorld(new URLSearchParams({ world: 'alpine.373048' }), null)
-    expect(currentTerrainSettings()).toMatchObject({ alpineAscent: 0, alpineValleyPilot: 1, treeCover: 0 })
+    expect(currentTerrainSettings()).toMatchObject({ alpineAscent: 0, alpineRelief: 0, alpineValleyPilot: 1, treeCover: 0 })
   })
 
   it('starts at the playtest arrival even with a saved pose on the same seed in another room', () => {
@@ -82,15 +98,16 @@ describe('Alpine Ascent entry', () => {
     expect(currentTerrainSettings().treeCover).toBeGreaterThan(0)
   })
 
-  it('restores a submerged pose on reload in the same private Ascent room', () => {
+  it.each([false, true])('restores a submerged pose in its private room with sculpted relief %s', sculpted => {
     const entry = alpineAscentPlaytestURL(lab)
+    if (!sculpted) entry.searchParams.set('world', 'alpine.373048~terrain.alpineAscent=1,terrain.treeCover=0.7')
     const query = visiblePlayURL(entry).searchParams
     const room = roomFromQuery(query)
     expect(isParallelRoom(room)).toBe(true)
     expect(query.get('world')).toBe(entry.searchParams.get('world'))
     const previous: ResumeSnapshot = {
       version: 1, savedAt: Date.now(), room, seed: 373048, entrySeed: 373048, wasHost: true,
-      world: { 'terrain.alpineAscent': 1 }, kind: 'buggy',
+      world: sculpted ? { 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 1 } : { 'terrain.alpineAscent': 1 }, kind: 'buggy',
       colors: { body: '#123456', accent: '#abcdef' },
       p: [250, 12, 30], q: [0, Math.SQRT1_2, 0, Math.SQRT1_2], v: [1, 0, 0], w: [0, 0, 0],
       wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
@@ -98,7 +115,7 @@ describe('Alpine Ascent entry', () => {
     const { saved, source } = applyStartWorld(query, { getItem: () => JSON.stringify(previous) })
     expect(source).toBe('resume')
     expect(saved).toEqual(previous)
-    expect(currentTerrainSettings()).toMatchObject({ kind: KIND_ALPINE, alpineAscent: 1 })
+    expect(currentTerrainSettings()).toMatchObject({ kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: sculpted ? 1 : 0 })
 
     const teleport = vi.fn<(position: Vector3) => void>()
     const setRotation = vi.fn<(rotation: Quaternion, wake: boolean) => void>()

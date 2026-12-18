@@ -63,7 +63,7 @@ import { requestTerrain } from './terrainWorkerClient'
 import { type TerrainMaterial, createTerrainMaterial } from './material'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
-import { alpineAscentActive, alpineAscentRoute, alpineValleyActive, alpineValleyRoute } from './alpineValley'
+import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
 import { paletteFor } from './palettes'
@@ -636,9 +636,9 @@ export class ProceduralTerrain implements Terrain {
     }
     // Keep the near clipmap and the distant terrain on the same snow and rock profile.
     const valley = alpineValleyActive(this.data)
-    const ascent = alpineAscentActive(this.data)
+    const landscape = alpineLandscapeEnabled(this.data)
     if (this.clip) {
-      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, ascent)
+      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape)
       if (lake && hot) this.clip.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
       else this.clip.look.setLake(0, 0, 0, -1000)
     }
@@ -646,7 +646,7 @@ export class ProceduralTerrain implements Terrain {
     else this.look.setLake(0, 0, 0, -1000)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
     // it from a third of the way up, an ice moon from the shore, most worlds not at all.
-    this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, ascent)
+    this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape)
   }
 
   /** Height where snow starts, or a huge number on a world with none. */

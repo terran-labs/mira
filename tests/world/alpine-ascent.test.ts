@@ -4,7 +4,7 @@ import { PLANETS } from '../../src/world/planets'
 import { ALPINE_LOOKOUT_RUNOUT, alpineLakeSightlines, alpineLookoutLine, type AlpineAscentRegion } from '../../src/world/terrain/alpineAscent'
 import {
   ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive, alpineAscentBranchRoute, alpineAscentRoute,
-  alpineValleyActive, sampleAlpineAscentRoute,
+  alpineLandscapeEnabled, alpineValleyActive, sampleAlpineAscentRoute,
 } from '../../src/world/terrain/alpineValley'
 import { alpineIceLine, terrainSnowHeight } from '../../src/world/terrain/alpineIce'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -20,8 +20,15 @@ describe('Alpine ascent playtest', () => {
   let data: ReturnType<typeof generateTerrain>
   beforeAll(() => { data = generateTerrain(ALPINE_VALLEY_SEED, settings) })
 
-  it('activates only on the opted-in Alpine seed and also activates the valley contract', () => {
+  it('uses the Alpine landscape on seed 1 while keeping the surveyed route in its own valley', () => {
     const enabled = { seed: ALPINE_VALLEY_SEED, settings }
+    const first = { seed: 1, settings }
+    expect(alpineLandscapeEnabled(first)).toBe(true)
+    expect(alpineAscentActive(first)).toBe(false)
+    expect(alpineValleyActive(first)).toBe(false)
+    expect(alpineLandscapeEnabled({ settings: { ...settings, kind: 0 } })).toBe(false)
+    expect(alpineLandscapeEnabled({ settings: { ...settings, alpineAscent: 0 } })).toBe(false)
+    expect(alpineLandscapeEnabled(enabled)).toBe(true)
     expect(alpineAscentActive(enabled)).toBe(true)
     expect(alpineValleyActive(enabled)).toBe(true)
     expect(alpineAscentActive({ ...enabled, seed: enabled.seed + 1 })).toBe(false)

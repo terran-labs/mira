@@ -24,8 +24,7 @@ import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { shadowQuality } from '../sky/skyParams'
-import { alpineAscentActive } from './alpineValley'
-import { alpineCanopyEnabled } from './alpineCanopy'
+import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import type { TerrainData } from './generate'
 import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from './alpineNeedleAtlas'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -149,7 +148,7 @@ export function treeShape(species: number, canopy?: 'near' | 'far'): THREE.Buffe
 /** Select the draw style without translating the saved species or its collision shape. */
 export function treeUsesCanopy(data: Pick<TerrainData, 'settings'>, species: number): boolean {
   return species >= SPECIES.alpineFir
-    || (alpineCanopyEnabled(data) && (species === SPECIES.conifer || species === SPECIES.broadleaf))
+    || (alpineLandscapeEnabled(data) && (species === SPECIES.conifer || species === SPECIES.broadleaf))
 }
 
 /** Species that are stone, not plants: the owner's rule on vegetation (issue 533) is not theirs. */
@@ -576,7 +575,7 @@ export class Trees implements System {
     const half = data.size * 0.5
     const invCell = PATCHES / data.size
     const ascent = alpineAscentActive(data)
-    const detailed = alpineCanopyEnabled(data)
+    const detailed = alpineLandscapeEnabled(data)
     const renderPatches = detailed ? PATCHES * 4 : PATCHES
     const speciesCount = ascent ? SPECIES_COUNT : SPECIES.alpineFir
     const renderCell = renderPatches / data.size

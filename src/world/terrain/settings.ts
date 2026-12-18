@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGranite, alpineIceLine, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGranite, alpineIceLine, alpineRelief, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -189,8 +189,10 @@ export interface TerrainSettings {
   alpineGranite?: number
   /** 1: Treeless Alpine valley and raised bedrock lookout on seed 373048 (#572). */
   alpineValleyPilot?: number
-  /** 1: Enable the Alpine Ascent prototype on Alpine seed 373048 (#762). */
+  /** Enable the landscape on Alpine worlds and the surveyed route on seed 373048. */
   alpineAscent?: number
+  /** Fresh Ascent playtests can reshape the valley without changing older rooms. */
+  alpineRelief?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -252,6 +254,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineGranite,
   alpineValleyPilot,
   alpineAscent,
+  alpineRelief,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -309,6 +312,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineGranite: alpineGranite.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
     alpineAscent: alpineAscent.def.default,
+    alpineRelief: alpineRelief.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -351,6 +355,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineGranite: alpineGranite.value,
     alpineValleyPilot: alpineValleyPilot.value,
     alpineAscent: alpineAscent.value,
+    alpineRelief: alpineRelief.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,
