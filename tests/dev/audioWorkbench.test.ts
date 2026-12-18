@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { auditionPresetGrowth, continuousDriveInput, CONTINUOUS_DRIVE_SECONDS } from '../../src/dev/theLab/audioWorkbench'
+import { auditionPresetGrowth, continuousDriveInput, CONTINUOUS_DRIVE_SECONDS, createAuditionMix } from '../../src/dev/theLab/audioWorkbench'
+import { masterVolume, musicMuted, musicVolume, muted } from '../../src/audio/params'
 import {
   AUDIO_VARIATION_STORAGE_KEY,
   GAMEPLAY_STATES,
@@ -27,6 +28,35 @@ function stubStorage() {
 describe('Solar Audio Lab state presets & variation persistence', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('gives a muted game profile audible Lab levels without changing its preferences', () => {
+    const saved = { muted: muted.value, musicMuted: musicMuted.value, master: masterVolume.value, music: musicVolume.value }
+    try {
+      muted.value = musicMuted.value = true
+      masterVolume.value = musicVolume.value = 0
+      const mix = createAuditionMix()
+      expect(mix.master).toBeGreaterThan(0)
+      expect(mix.music).toBeGreaterThan(0)
+      expect(mix.scoreSettings).toMatchObject({
+        [muted.def.id]: false,
+        [musicMuted.def.id]: false,
+        [masterVolume.def.id]: mix.master,
+        [musicVolume.def.id]: mix.music,
+      })
+      expect(muted.value).toBe(true)
+      expect(musicMuted.value).toBe(true)
+      expect(masterVolume.value).toBe(0)
+      expect(musicVolume.value).toBe(0)
+      masterVolume.value = 0.3
+      musicVolume.value = 0.4
+      expect(createAuditionMix()).toMatchObject({ master: 0.3, music: 0.4 })
+    } finally {
+      muted.value = saved.muted
+      musicMuted.value = saved.musicMuted
+      masterVolume.value = saved.master
+      musicVolume.value = saved.music
+    }
   })
 
   it('parks, accelerates, cruises, coasts and stops during Continuous Drive', () => {

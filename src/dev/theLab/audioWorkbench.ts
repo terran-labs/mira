@@ -8,7 +8,7 @@
  * `UnderwaterAmbience`, `LandmarkVoice`, `synthCue`). AudioContext initializes lazily inside the
  * first Play click to satisfy Safari and iPadOS autoplay rules.
  */
-import { params, worldSeed } from '../../../shared/params'
+import { params, worldSeed, type Param } from '../../../shared/params'
 import { underwaterAmbience as underwaterVolume } from '../../../shared/previewParams'
 import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import { PLANETS, planetById, type PlanetRecipe } from '../../world/planets'
@@ -103,6 +103,20 @@ export function auditionPresetGrowth(preset: Pick<ReturnType<typeof gameplayStat
   return isOpeningAudition(preset.id) ? 0 : preset.growth
 }
 
+/** Snapshot the game levels for an explicit Lab audition without inheriting its mute switches. */
+export function createAuditionMix() {
+  const positiveLevel = (param: Param<number>) => param.value > 0 ? param.value : param.def.default
+  const master = positiveLevel(masterVolume)
+  const music = positiveLevel(musicVolume)
+  const scoreSettings: Partial<Record<string, number | boolean>> = {
+    [muted.def.id]: false,
+    [musicMuted.def.id]: false,
+    [masterVolume.def.id]: master,
+    [musicVolume.def.id]: music,
+  }
+  return { master, music, scoreSettings }
+}
+
 export const CONTINUOUS_DRIVE_SECONDS = 70
 
 /** The fixed parked, acceleration, cruise and coast input for the Lab drive. */
@@ -157,7 +171,8 @@ export async function mountAudio(
 
   // Keep per-audition controls off the shared client registry. Score reads this
   // object every update, including when it switches instrument or hall tiers.
-  const scoreSettings: Partial<Record<string, number | boolean>> = {}
+  const mix = createAuditionMix()
+  const { scoreSettings } = mix
   const scoreDials = [scoreEnergy, scoreTempo, scoreReverb, lobbyPad, lobbyGlass, lobbyShimmer, lobbyHall, lobbyPluck]
   for (const dial of scoreDials) scoreSettings[dial.def.id] = dial.value
   const dialValue = (dial: (typeof scoreDials)[number]) => Number(scoreSettings[dial.def.id] ?? dial.value)
@@ -185,7 +200,7 @@ export async function mountAudio(
     growth: auditionPresetGrowth(initialPreset),
     autoBattle: initialPreset.autoBattle,
     ground: 1,
-    masterVolume: masterVolume.value,
+    masterVolume: mix.master,
     warmth: 0.5,
     ambienceLevel: initialProfile.ambienceGain,
     enableScore: true,
@@ -211,6 +226,7 @@ export async function mountAudio(
         <button type="button" id="audio-restart">Restart</button>
         <button type="button" id="audio-continuous-drive" aria-pressed="false">Continuous Drive</button>
         <label class="check"><input type="checkbox" id="audio-buggy-motor">Buggy motor</label>
+        <label class="check"><input type="checkbox" data-bus="enableScore" checked>Adaptive Score</label>
         <div class="audio-cycle">
           <button type="button" id="audio-prev-var" title="Previous variation">Prev</button>
           <button type="button" id="audio-next-var" title="Next variation">Next Variation</button>
@@ -267,7 +283,6 @@ export async function mountAudio(
         <summary>Instrument Layers &amp; Engine Options</summary>
         <div class="audio-mixer-body">
           <div class="audio-bus-toggles" id="audio-buses">
-            <label class="check"><input type="checkbox" data-bus="enableScore" checked>Adaptive Score</label>
             <label class="check"><input type="checkbox" data-bus="enableBiome" checked>Biome Ambience Bed</label>
             <label class="check"><input type="checkbox" data-bus="enableUnderwater" checked>Underwater Reef / Creak</label>
             <label class="check"><input type="checkbox" data-bus="enableLandmark" checked>Landmark Chord</label>
@@ -503,6 +518,7 @@ export async function mountAudio(
   // Soundscape Mix dials
   addDial(mixDialsBox, 'dial-master', 'Master Volume', 0, 1, 0.01, () => state.masterVolume, v => {
     state.masterVolume = v
+    scoreSettings[masterVolume.def.id] = v
   }, pctFmt)
   addDial(mixDialsBox, 'dial-energy', 'Score Intensity', 0, 2, 0.02, () => dialValue(scoreEnergy), v => {
     scoreSettings[scoreEnergy.def.id] = v
@@ -591,6 +607,7 @@ export async function mountAudio(
   let landmarkVoice: LandmarkVoice | undefined
   let atmoMix: AtmosphericMix | undefined
   let isPlaying = false
+  let playbackFailed = false
   let resuming = false
   let lastDepth = NaN
   const gainTargets = new WeakMap<GainNode, number>()
@@ -620,7 +637,7 @@ export async function mountAudio(
     analyser = ctx.createAnalyser()
     analyser.fftSize = 2048
     masterGain = ctx.createGain()
-    masterGain.gain.value = muted.value ? 0 : state.masterVolume
+    masterGain.gain.value = state.masterVolume
 
     submergeFilter = ctx.createBiquadFilter()
     submergeFilter.type = 'lowpass'
@@ -838,8 +855,11 @@ export async function mountAudio(
       resuming = true
       try {
         await ctx!.resume()
+        playbackFailed = ctx!.state !== 'running'
+      } catch {
+        playbackFailed = true
       } finally { resuming = false }
-      if (signal.aborted) return
+      if (signal.aborted || playbackFailed) return
     }
     isPlaying = !isPlaying
     drive.last = ctx!.currentTime
@@ -847,7 +867,7 @@ export async function mountAudio(
       if (state.target === 'lobby') score!.cue('still')
       nextAutoShot = ctx!.currentTime + 0.4
     }
-    score!.setActive(isPlaying && state.enableScore && !musicMuted.value && !muted.value, 0.8)
+    score!.setActive(isPlaying && state.enableScore, 0.8)
     playBtn.textContent = isPlaying ? 'Pause Soundscape' : 'Play Soundscape'
     playBtn.setAttribute('aria-pressed', String(isPlaying))
     notifyPortalAudio(isPlaying)
@@ -959,14 +979,14 @@ export async function mountAudio(
       const density = playingWorld ? atmoDensity(Math.max(0, altitude), typeof surfaceAir === 'number' ? surfaceAir : 1) : 1
       const transmission = airGain(density)
 
-      const scoreAudible = isPlaying && state.enableScore && !musicMuted.value && !muted.value
-      setGainTarget(masterGain, muted.value ? 0 : state.masterVolume, now, 0.03)
-      setGainTarget(musicGain, scoreAudible ? musicVolume.value * (playingWorld ? 1 : 2.5) : 0, now, 0.08)
+      const scoreEnabled = isPlaying && state.enableScore
+      setGainTarget(masterGain, state.masterVolume, now, 0.03)
+      setGainTarget(musicGain, scoreEnabled ? mix.music * (playingWorld ? 1 : 2.5) : 0, now, 0.08)
       setGainTarget(cueBus, effectsVolume.value, now, 0.03)
       setGainTarget(worldBus, worldVolume.value, now, 0.03)
-      if (scoreAudible !== score.playing) score.setActive(scoreAudible, 0.25)
+      if (scoreEnabled !== score.playing) score.setActive(scoreEnabled, 0.25)
 
-      if (drive.active && isPlaying && !muted.value) {
+      if (drive.active && isPlaying) {
         drive.elapsed = Math.min(CONTINUOUS_DRIVE_SECONDS, drive.elapsed + Math.max(0, now - drive.last))
         driveProgress.value = drive.elapsed
       }
@@ -984,7 +1004,7 @@ export async function mountAudio(
         buggyMotor?.dispose()
         buggyMotor = undefined
       } else {
-        const motorAudible = isPlaying && !muted.value
+        const motorAudible = isPlaying && state.masterVolume > 0
         if (motorAudible && noiseBuf) buggyMotor ??= new Engine(ctx, submergeFilter, noiseBuf)
         if (buggyMotor) {
           buggyMotion.speed = scoreInput.speed
@@ -1036,21 +1056,29 @@ export async function mountAudio(
 
       const m = score.mood
       const pct = (v: number) => `${Math.round(v * 100)}%`.padStart(4)
-      const phrase = score.worldPhrase
-      let form = !isPlaying ? 'Score paused' : scoreAudible ? 'Waiting for the opening' : 'Score off'
-      if (phrase) {
+      const audioSuspended = playbackFailed || (isPlaying && ctx.state !== 'running')
+      const labMuted = state.masterVolume <= 0
+      const phrase = scoreEnabled && !labMuted && !audioSuspended ? score.worldPhrase : null
+      let form = 'Waiting for the opening'
+      if (audioSuspended) form = isPlaying ? 'Audio suspended. Pause, then press Play to retry.' : 'Audio could not start. Press Play to retry.'
+      else if (!isPlaying) form = 'Score paused'
+      else if (labMuted) form = 'Lab muted. Raise Master Volume in the Audio Console.'
+      else if (!state.enableScore) form = 'Score disabled. Turn on Adaptive Score to hear music.'
+      else if (phrase) {
         if (phrase.form === 'travel') {
           const pass = phrase.pass === 2 ? 'Second pass' : 'First pass'
           form = (phrase.break ? 'Pulse break · ' : '') + pass + ' · Bar ' + phrase.bar + ' of ' + phrase.length
         } else if (phrase.form === 'opening') form = 'Opening · Bar ' + phrase.bar + ' of ' + phrase.length
         else if (phrase.form === 'arc') form = 'Later arc · ' + phrase.role
         else form = 'Resting theme'
-      } else if (scoreAudible && !playingWorld) form = 'Lobby soundscape'
+      } else if (!playingWorld) form = 'Lobby soundscape'
       if (phrase) form = phrase.title + ' · ' + form
       if (drive.active && drive.elapsed >= CONTINUOUS_DRIVE_SECONDS) form += ' · Drive complete'
       if (formProgress.textContent !== form) formProgress.textContent = form
+      const playbackStatus = audioSuspended ? 'AUDIO SUSPENDED' : !isPlaying ? 'PAUSED'
+        : labMuted ? 'LAB MUTED' : !state.enableScore ? 'SCORE DISABLED' : 'PLAYING'
       readout.textContent = [
-        `${isPlaying ? 'PLAYING' : 'PAUSED'}  mode ${score.mode.padEnd(10)}  ${Math.round(score.tempo)} bpm`,
+        `${playbackStatus}  mode ${score.mode.padEnd(10)}  ${Math.round(score.tempo)} bpm`,
         `travel ${pct(m.travel ?? 0)}   intensity ${pct(m.intensity)}   heat ${pct(m.heat)}   lift ${pct(m.lift)}   darkness ${pct(m.darkness)}   submerged ${pct(m.depth)}`,
       ].join('\n')
 
