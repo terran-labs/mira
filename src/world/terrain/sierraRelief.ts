@@ -55,13 +55,36 @@ const cirqueRear: readonly Crest[] = [
   [.31, .86, 403], [.44, .90, 343], [.59, .87, 309], [1, .85, 227],
 ]
 
+function rearCragRim(seed: number): readonly Crest[] {
+  const rim: readonly Crest[] = [
+    cirqueRear[5], cirqueRear[6],
+    [.155, .846, 433], [.195, .825, 475], cirqueRear[7],
+    [.275, .850, 421], cirqueRear[8], cirqueRear[9],
+  ]
+  return rim.map<Crest>(([station, offset, height], i) => {
+    if (i === 0 || i === rim.length - 1) return rim[i]
+    const gap = Math.min(station - rim[i - 1][0], rim[i + 1][0] - station)
+    // Move each secondary station by less than a fifth of its closer gap.
+    // The inherited main crown and both ends anchor the silhouette.
+    const stagger = station === .23 ? 0 : gap * .36 * (random(i, 73, seed) - .5)
+    const setback = .032 * (random(i, 127, seed) - .5)
+    return [station + stagger, offset + setback, height]
+  })
+}
+
+function crestSegment(line: readonly Crest[], station: number): number {
+  let i = 0
+  while (i < line.length - 2 && station > line[i + 1][0]) i++
+  return i
+}
+
 function sculptCirqueWall(
   across: number, along: number, seed: number, line: readonly Crest[], frontWidth: number, wall: number,
+  rim?: readonly Crest[],
 ) {
   const station = wrap(along)
   const phase = (station + 1) * .5
-  let i = 0
-  while (i < line.length - 2 && station > line[i + 1][0]) i++
+  const i = crestSegment(line, station)
   const [a, offsetA, heightA] = line[i], [b, offsetB, heightB] = line[i + 1]
   const t = smooth(a, b, station)
   const crestBend = noise(phase * 7, 13, seed, 7) - .5
@@ -81,7 +104,31 @@ function sculptCirqueWall(
   const talus = .36 * (1 - smooth(.65, 1.21, flank + crestBend * .028))
   const lip = smooth(.27, .42, flank) * (1 - smooth(.83, 1.11, flank))
   const height = mix(heightA, heightB, t) * (1 + crestBend * .11)
-  return Math.max(0, height * (crown + cap + ledge + talus) - recess * lip * 38)
+  const original = Math.max(0, height * (crown + cap + ledge + talus) - recess * lip * 38)
+  if (!rim || station <= .055 || station >= .44 || flank >= .90) return original
+
+  // Sculpt the upper eastern buttress only. Blend into the original talus,
+  // rear flank and saddle before any change reaches their edges.
+  const cragWeight = smooth(.055, .092, station) * (1 - smooth(.33, .44, station)) *
+    (1 - smooth(.69, .90, flank)) * (1 - smooth(.12, .28, cross))
+  const j = crestSegment(rim, station)
+  const [ra, oa, ha] = rim[j], [rb, ob, hb] = rim[j + 1]
+  const rt = smooth(ra, rb, station)
+  const cragCross = wrap(across - mix(oa, ob, rt) - crestBend * .070)
+  const cragFlank = Math.abs(cragCross) / mix(frontWidth, .36, smooth(-.055, .055, cragCross))
+  const panel = noise(phase * 13, 27, seed + 107, 13) - .5
+  const face = cragFlank + recess * .11 * smooth(.14, .40, cragFlank)
+  const upper = .24 * (1 - smooth(.105 + panel * .09, .29 + panel * .11, face))
+  const wallBreak = .49 + panel * .11
+  const upright = (wall + .12) * (1 - smooth(wallBreak - .024, wallBreak + .052, face))
+  const shelfBreak = .72 + panel * .09 + .075 * recess
+  const stepped = 1 - smooth(shelfBreak - .032, shelfBreak + .058, face)
+  const apron = 1 - smooth(.55, .91, face)
+  const shoulder = (.28 - wall) * mix(apron, stepped, smooth(.28, .72, ribs))
+  const cragTalus = .36 * (1 - smooth(.66, 1.21, cragFlank + crestBend * .028))
+  const rimHeight = Math.min(height, mix(ha, hb, rt) * (1 + crestBend * .11))
+  const remnant = Math.max(0, rimHeight * (upper + upright + shoulder + cragTalus) - recess * lip * 31)
+  return mix(original, remnant, cragWeight)
 }
 
 /** The glacial relief at the native collision spacing. The basin pass
@@ -92,11 +139,12 @@ export function makeGraniticRelief(seed: number, half: number) {
   const heightScale = .84 + .16 * Math.sqrt(half / 1024)
   const westHeight = .92 + .18 * random(11, 19, seed)
   const eastHeight = .89 + .22 * random(11, 21, seed)
+  const rim = rearCragRim(seed + 419)
   return (x: number, z: number): number => {
     const u = wrap(x / half), v = wrap(z / half)
     const west = sculptCirqueWall(-u + shift, v + bend, seed, cirqueWest, .35, .26) * westHeight
     const east = sculptCirqueWall(u - shift, v - bend * .76, seed + 173, cirqueEast, .29, .14) * eastHeight
-    const rear = sculptCirqueWall(-v, u - bend, seed + 419, cirqueRear, .25, .17)
+    const rear = sculptCirqueWall(-v, u - bend, seed + 419, cirqueRear, .25, .17, rim)
     // Keep the connecting valley open where the side-wall toes and their
     // wrapped copies meet. The rear range supplies the lower skyline here.
     const alongSaddle = 1 - smooth(.27, .51, Math.abs(wrap(v + .80)))

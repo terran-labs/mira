@@ -14,6 +14,17 @@ it.each([1, 373048])('keeps a recessed saddle and matching wrapped terrain on se
   expect(heightAt(-0.42 * half, -0.62 * half)).toBeGreaterThan(saddle)
   expect(heightAt(0, -0.94 * half)).toBeGreaterThan(saddle)
 
+  // The right skyline remains a buttress beside the saddle as the crown moves
+  // by seed. Find the crest on the native lattice rather than pinning one peak.
+  let eastButtress = -Infinity
+  for (let x = 112; x <= 360; x += 4) {
+    for (let z = -952; z <= -720; z += 4) {
+      eastButtress = Math.max(eastButtress, heightAt(x, z))
+    }
+  }
+  expect(eastButtress).toBeGreaterThan(saddle)
+  expect(eastButtress).toBeGreaterThan(heightAt(0.21 * half, -0.55 * half))
+
   for (let along = -half; along <= half; along += 32) {
     for (const step of [-4, 0, 4]) {
       expect(heightAt(-half + step, along)).toBe(heightAt(half + step, along))
@@ -36,6 +47,9 @@ it.each([1, 373048])('retains the shoreline and safe arrival in the rebuilt basi
   const previousGround = new HeightSampler(previous)
   const { heights, resolution: n, size, cell, layout } = relief
 
+  expect(n).toBe(previous.resolution)
+  expect(size).toBe(previous.size)
+  expect(cell).toBe(previous.cell)
   expect(layout.spawns).toEqual(previous.layout.spawns)
   expect(layout.routeAnchors).toEqual(previous.layout.routeAnchors)
   expect(ground.heightAt(0, -150)).toBeLessThan(0)
