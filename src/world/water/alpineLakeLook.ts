@@ -1,4 +1,4 @@
-import { Fn, If, color, dot, float, fract, mix, smoothstep, vec2, vec3 } from 'three/tsl'
+import { Fn, If, color, dot, float, fract, mix, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL nodes
@@ -8,19 +8,46 @@ export const alpineLakeLook = {
   // Clearer water retains more of the existing bed along the same optical path.
   extinction: 0.67,
   glint: 1.18,
-  // The environment cube contains sky even below the surrounding ridges. Estimate the
-  // sky visible to a water facet from the existing height texture, without a mirror pass.
-  skyAccess(p: N, ray: N, bedAt: (xz: N) => N, mobile: boolean): N {
-    const distances = mobile ? [110, 320, 540, 725] : [48, 125, 230, 345, 475, 590, 710, 850]
-    const tilt = float(ray.y).max(0)
-    let horizon: import('three/webgpu').Node<'float'> = float(0)
-    for (const d of distances) {
-      const height = bedAt(p.xz.add(ray.xz.mul(d)))
-      horizon = horizon.max(height.sub(p.y).div(d))
-    }
-    // A wider penumbra softens distant ridges and keeps the ripple edges stable.
-    const ridge = smoothstep(-0.025, 0.075, horizon.sub(tilt))
-    return float(1).sub(ridge.mul(0.89))
+  // The sky cube omits the shore. Trace the reflected direction through the existing
+  // wrapping height field. Return the incident land radiance and remaining sky fraction.
+  landscape(p: N, ray: N, bedAt: (xz: N) => N, sun: N, light: N, mobile: boolean): N {
+    return Fn(() => {
+      const distances = mobile ? [95, 295, 520, 712] : [36, 105, 205, 320, 435, 536, 645, 765]
+      const tilt = float(ray.y).max(0).toVar()
+      const transmittance = float(1).toVar()
+      const range = float(0).toVar()
+      // Blend adjacent hits over a small angular interval. A ripple crossing a
+      // moraine should reveal the face behind it without jumping between samples.
+      for (const d of distances) {
+        const height = bedAt(p.xz.add(ray.xz.mul(d))).sub(p.y)
+        const cover = smoothstep(-0.019, 0.047, height.div(d).sub(tilt)).toVar()
+        range.addAssign(transmittance.mul(cover).mul(d))
+        transmittance.mulAssign(float(1).sub(cover))
+      }
+      const coverage = float(1).sub(transmittance).toVar()
+      const depth = range.div(coverage.max(0.01)).toVar()
+      const altitude = depth.mul(tilt).toVar()
+      const rock = smoothstep(14, 115, altitude)
+      const ice = smoothstep(205, 352, altitude)
+      const base = mix(vec3(0.055, 0.118, 0.094), vec3(0.29, 0.30, 0.305), rock)
+      const albedo = mix(base, vec3(0.74, 0.82, 0.87), ice)
+      const inward = ray.xz.negate().toVar()
+      const normal = vec3(inward.x, 0.54, inward.y).normalize().toVar()
+      if (!mobile) {
+        // Two lateral taps resolve sun-facing ribs across the broad reflection.
+        const hit = p.xz.add(ray.xz.mul(depth))
+        const across = vec2(ray.z, ray.x.negate())
+        const offset = across.mul(9)
+        const grade = bedAt(hit.add(offset)).sub(bedAt(hit.sub(offset))).div(18).clamp(-2, 2)
+        const n = inward.sub(across.mul(grade))
+        normal.assign(vec3(n.x, 0.54, n.y).normalize())
+      }
+      const diffuse = light.mul(normal.dot(sun).max(0).mul(1 / Math.PI))
+      const skylight = vec3(0.54, 0.73, 0.94)
+      const haze = smoothstep(90, 760, depth).mul(0.29)
+      const radiance = mix(albedo.mul(diffuse.add(skylight)), skylight, haze)
+      return vec4(radiance.mul(coverage), transmittance)
+    })().toVar()
   },
   grazing(flatGrazing: N, normal: N, toEye: N): N {
     // Keep the planet curvature term and let wave facets modulate its grazing angle.

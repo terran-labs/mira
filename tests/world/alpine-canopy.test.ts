@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
-import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from '../../src/world/terrain/alpineNeedleAtlas'
+import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, sierraNeedleAtlas, SIERRA_NEEDLE_CUTOFF } from '../../src/world/terrain/alpineNeedleAtlas'
 import { ALPINE_CROWN_RADIUS, alpineCanopyLine, alpineFloorTerrain } from '../../src/world/terrain/alpineCanopy'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
 import { ALPINE_GROVE_GAP, alpineForestFloorSampler, compactAlpineGroves, forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
@@ -166,6 +166,25 @@ describe('Detailed canopy on other Alpine seeds', () => {
 })
 
 describe('Alpine canopy cutout', () => {
+  it('keeps Sierra bark solid and preserves needles and gaps when the canopy shrinks', () => {
+    const texture = sierraNeedleAtlas()
+    try {
+      for (const { data, width } of texture.mipmaps) {
+        const bark = (Math.floor(0.5 * width) * width + Math.floor(NEEDLE_BARK_U * width)) * 4
+        expect(Array.from(data.slice(bark, bark + 4))).toEqual([255, 255, 255, 255])
+        if (width < 8) continue
+        let needles = false, holes = false
+        for (let y = 0; y < width; y++) for (let x = 0; x < Math.floor(needleSprayU(1) * width); x++) {
+          if (data[4 * (y * width + x) + 3] >= 255 * SIERRA_NEEDLE_CUTOFF) needles = true
+          else holes = true
+        }
+        expect(needles && holes).toBe(true)
+      }
+    } finally {
+      texture.dispose()
+    }
+  })
+
   it('keeps bark opaque through mips and fills both sides of the near fan', () => {
     const texture = alpineNeedleAtlas()
     const coverage = (mip: { data: ArrayLike<number>; width: number; height: number }, u: number, v: number) =>
