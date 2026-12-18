@@ -52,7 +52,7 @@ import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
-import { hash2, phash2, pperlin } from './noise'
+import { hash2, phash2, pperlin, smoothstep } from './noise'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
 import { distanceToPolylineCapped } from './raster'
@@ -936,7 +936,7 @@ class Layer {
     private readonly mushrooms?: SceneryOccupancy,
     /** Dirty 16x16 tile flags for `cover` (11x11 tiles), set only when a cover byte changes. */
     private readonly coverDirtyTiles: Uint8Array | null = null,
-    /** Optional root shade for an accepted grass cell, in the existing cover byte. */
+    /** Optional root shade for an eligible cell, even when no grass is planted. */
     private readonly rootCover?: (ground: Ground, hash: number, plant: Plant) => number,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
@@ -1686,9 +1686,10 @@ class Layer {
     sea: number,
     rivers: ReturnType<typeof waterRiverLines> | undefined,
   ): void {
-    if (!this.tryPlantCell(s, cx, cz, amount, treeLine, sea, rivers)) {
+    const planted = this.tryPlantCell(s, cx, cz, amount, treeLine, sea, rivers)
+    if (planted !== true) {
       this.setActive(s, false)
-      this.writeCover(s, 0)
+      this.writeCover(s, planted === false ? 0 : planted)
     }
   }
 
@@ -1700,7 +1701,7 @@ class Layer {
     treeLine: number,
     sea: number,
     rivers: ReturnType<typeof waterRiverLines> | undefined,
-  ): boolean {
+  ): boolean | number {
     const cells = this.cells
     // Early-reject sparse cells (flowers, motes) before hashing position/yaw or sampling terrain.
     if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return false
@@ -1831,7 +1832,7 @@ class Layer {
     let rootCover = 0
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
-    if (!(p.scale > 0)) return false
+    if (!(p.scale > 0)) return Math.round(rootCover)
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
@@ -2944,6 +2945,8 @@ export class GroundCover implements System {
     const valley = ascent || alpineValleyActive(data)
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
+    const islandPeriod = Math.max(1, Math.round(data.size / 22))
+    const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
@@ -2957,23 +2960,55 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n < SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const growForestFloor = forestFloor && !spec.motes && spec.forestFloor !== 'stone'
+      const growForestFloor = forestFloor && !spec.motes
         ? (ground: Ground, hash: number, plant: Plant): number => {
             forestFloor(ground.x, ground.z, floor)
+            const rootShade = shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
             const low = spec.forestFloor === 'low'
-            const cover = low ? floor.soil * (0.28 + 0.62 * floor.shelter)
-              : floor.soil * (0.28 + 0.72 * floor.meadow + (shading ? 0.16 : 0) * floor.shelter)
-            if (unit(hash, 11) > cover) return 0
+            const stone = spec.forestFloor === 'stone'
+            if (low || stone) {
+              // Share patches across the two layer grids so rocks and low plants read
+              // as one island at stand edges. Use periodic noise across the tile seam.
+              const patch = pperlin(ground.x * islandScale, ground.z * islandScale, data.seed + 723, islandPeriod, islandPeriod)
+              const edge = smoothstep(0.07, 0.37, floor.shelter) * smoothstep(0.91, 0.58, floor.shelter)
+              const island = smoothstep(-0.18, 0.26, patch) * edge
+              const rocky = smoothstep(0.28, 0.73, ground.rock)
+              // Thin the old distributions. A clearing never gains a plant or stone
+              // that the same cell would have rejected before grouping.
+              const underTrees = stone && canopy?.overlaps(ground.x, ground.z, 3)
+              const previousCover = stone
+                ? (valley ? alpineValleyCover(ground.x, ground.y, ground.z, true) * (underTrees ? 0.22 : 1) : 1)
+                : floor.soil * (0.28 + 0.62 * floor.shelter)
+              if (unit(hash, 11) > previousCover) return 0
+              const group = stone ? Math.max(island, rocky * smoothstep(-0.28, 0.16, patch)) : island
+              if (unit(hash, 17) >= group) return 0
+              spec.grow(ground, hash, plant)
+              if (plant.scale > 0 && stone) {
+                // Retain the original buried skirt and cap while mixing smaller chips
+                // into the group. No stone grows beyond its previous scale.
+                plant.scale *= 0.72 + 0.28 * Math.max(group, unit(hash, 2))
+                plant.r *= 0.91 + 0.12 * floor.dry
+                plant.g *= 0.91
+                plant.b *= 0.89 + 0.08 * rocky
+              } else if (plant.scale > 0) {
+                plant.scale *= (1 - 0.42 * floor.shelter - 0.25 * floor.dry) * (0.75 + 0.25 * group)
+                plant.r *= 0.86 + 0.24 * floor.dry - 0.10 * floor.shelter
+                plant.g *= 0.88 - 0.13 * floor.dry - 0.13 * floor.shelter
+                plant.b *= 0.89 - 0.19 * floor.dry
+              }
+              return 0
+            }
+
+            const cover = floor.soil * (0.28 + 0.72 * floor.meadow + (shading ? 0.16 : 0) * floor.shelter)
+            if (unit(hash, 11) > cover) return rootShade
             spec.grow(ground, hash, plant)
-            if (!(plant.scale > 0)) return 0
-            if (shading || low) {
-              // Low mossy turf in the grove and short, warmer tussocks on exposed ground.
+            if (shading && plant.scale > 0) {
               plant.scale *= 1 - 0.42 * floor.shelter - 0.25 * floor.dry
               plant.r *= 0.86 + 0.24 * floor.dry - 0.10 * floor.shelter
               plant.g *= 0.88 - 0.13 * floor.dry - 0.13 * floor.shelter
               plant.b *= 0.89 - 0.19 * floor.dry
             }
-            return shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
+            return rootShade
           }
         : undefined
       const plantedSpec: LayerSpec = growForestFloor || !valley || spec.motes ? spec : {
