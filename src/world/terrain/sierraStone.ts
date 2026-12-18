@@ -12,33 +12,43 @@ function brokenJoint(across: GroundNode, along: GroundNode, pixel: GroundNode, s
   const distance = shifted.add(0.5).fract().sub(0.5).abs()
   const ends = smoothstep(0.07, 0.22, t).mul(float(1).sub(smoothstep(chance.mul(0.22).add(0.62), 0.97, t)))
   const enabled = smoothstep(0.24, 0.62, chance).mul(ends)
-  return vec2(
-    float(1).sub(smoothstep(0.012, float(pixel).mul(0.43).add(0.072), distance)).mul(enabled),
-    float(1).sub(smoothstep(0.048, 0.23, distance)).mul(enabled),
-  ).toVar()
+  const spread = float(pixel).mul(0.52)
+  const ink = float(0.048).div(max(0.048, float(pixel)))
+  return float(1).sub(smoothstep(0.012, spread.add(0.053), distance)).mul(enabled).mul(ink)
 }
 
-function weatheredStone(p: GroundNode, map: GroundNode, tile: GroundNode, inside: GroundNode,
-  slow: GroundNode, flecks: GroundNode, grain: GroundNode, footprint: GroundNode,
+// The derivatives passed in measure metres per internal scene pixel. The
+// joint filter projects those vectors across each fracture plane, in cycles.
+export function sierraJointInputs(p: GroundNode, inverseTile: GroundNode, dx: GroundNode, dy: GroundNode): GroundNode {
+  const tile = float(inverseTile)
+  const a = vec3(tile.mul(72), 0.012, tile.mul(40))
+  const b = vec3(tile.mul(-32), 0.023, tile.mul(56))
+  const width = (axis: GroundNode) => max(vec3(dx).dot(axis).abs(), vec3(dy).dot(axis).abs())
+  return vec4(vec3(p).dot(a), vec3(p).dot(b), width(a), width(b)).toVar()
+}
+
+function weatheredStone(p: GroundNode, inside: GroundNode, joint: GroundNode, slow: GroundNode,
+  flecks: GroundNode, grain: GroundNode, footprint: GroundNode,
   exposure: GroundNode, snowpack: GroundNode, rich: boolean): GroundNode {
-  const y = float(p.y)
-  const pixel = float(footprint).mul(float(tile).mul(58).add(0.020)).toVar()
-  const a = map.dot(vec2(48, 32)).add(y.mul(0.004)).add(slow.mul(0.16))
-  const b = map.dot(vec2(-16, 24)).add(y.mul(0.026)).add(flecks.mul(0.13))
-  const steep = brokenJoint(a, b, pixel, 13)
-  const cross = brokenJoint(b, a, pixel, 57)
-  const fineJoint = max(steep.x, cross.x.mul(0.57)).mul(float(1).sub(smoothstep(0.075, 0.34, pixel))).toVar()
-  const recess = max(steep.y, cross.y.mul(0.51))
-    .mul(float(1).sub(smoothstep(0.24, 0.65, pixel))).toVar()
-  // One stretched noise field gives diffuse streaking between faults.
-  const runoff = mx_noise_float(vec3(p).mul(vec3(0.067, 0.009, 0.067))
-    .add(slow.mul(0.39))).mul(float(inside))
-  const wash = smoothstep(0.13, 0.54, runoff.add(flecks.mul(0.12)))
-  const patina = smoothstep(-0.52, 0.52, slow.mul(0.82).add(flecks.mul(0.29)))
-  const grit = rich ? float(grain).mul(float(inside)).mul(float(1).sub(smoothstep(0.22, 0.76, footprint))).mul(0.08) : float(0)
-  const tone = patina.mul(0.43).add(0.54).sub(wash.mul(0.16)).add(grit).clamp(0, 1)
-  const shadow = max(fineJoint.mul(0.84), recess.mul(0.45)).add(wash.mul(0.15)).clamp(0, 1)
-  const relief = fineJoint.mul(rich ? -0.27 : -0.18).mul(float(exposure)).mul(float(1).sub(float(snowpack).mul(0.86)))
+  const a = float(joint.x).add(slow.mul(0.12)), b = float(joint.y).add(flecks.mul(0.10))
+  const seam = max(brokenJoint(a, b, joint.z, 13), brokenJoint(b, a, joint.w, 57).mul(0.73)).toVar()
+  // Spend the former runoff sample on metre-scale mineral patches stretched
+  // only mildly up the rock. A directional mask breaks up individual seams.
+  const readable = float(1).sub(smoothstep(0.19, 0.52, float(footprint).mul(0.19))).toVar()
+  const mineral = float(0).toVar()
+  If(readable.greaterThan(0.001), () => {
+    mineral.assign(mx_noise_float(vec3(p).mul(vec3(0.19, 0.13, 0.19))
+      .add(slow.mul(0.31))).mul(readable).mul(float(inside)))
+  })
+  const feldspar = smoothstep(0.10, 0.39, mineral.add(flecks.mul(0.24)))
+  const darkGrain = smoothstep(0.19, 0.46, mineral.negate().add(slow.mul(0.29)))
+  const slab = smoothstep(-0.46, 0.46, slow.mul(0.70).add(flecks.mul(0.42)))
+  const speckles = float(grain).mul(float(inside)).mul(float(1).sub(smoothstep(0.22, 0.69, footprint)))
+  const tone = slab.mul(0.38).add(0.44).add(feldspar.mul(0.24)).add(speckles.mul(rich ? 0.21 : 0.15))
+    .sub(darkGrain.mul(0.15)).clamp(0, 1)
+  const shadow = seam.mul(mineral.mul(0.53).add(0.70)).add(darkGrain.mul(0.20)).clamp(0, 1)
+  const relief = seam.mul(rich ? -0.22 : -0.14).add(mineral.mul(rich ? 0.12 : 0.055))
+    .mul(float(exposure)).mul(float(1).sub(float(snowpack).mul(0.86)))
   return vec4(tone, shadow, relief, exposure)
 }
 
@@ -49,10 +59,14 @@ function weatheredStone(p: GroundNode, map: GroundNode, tile: GroundNode, inside
  */
 export function sierraStone(
   p: GroundNode, inverseTile: GroundNode, slope: GroundNode, backdrop: GroundNode, snowpack: GroundNode,
-  broad: GroundNode, mid: GroundNode, grain: GroundNode, footprint: GroundNode, rich: boolean, granitic = false,
+  broad: GroundNode, mid: GroundNode, grain: GroundNode, footprint: GroundNode, rich: boolean,
+  granitic = false, joint?: GroundNode,
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0.5, 0, 0, 0).toVar()
+    // Evaluate scene derivatives before the exposure branch on both backends.
+    const projected = granitic && joint ? vec4(joint).toVar() : null
+    const sceneFootprint = projected ? float(footprint).toVar() : footprint
     const tile = float(inverseTile)
     const map = vec2(p.x, p.z).mul(tile).toVar()
     const seam = vec2(0.5).sub(map.add(0.5).fract().sub(0.5).abs())
@@ -62,8 +76,8 @@ export function sierraStone(
     const exposure = smoothstep(0.029, 0.29, float(slope).add(slow.mul(0.07).add(flecks.mul(0.055))
       .mul(smoothstep(0.018, 0.12, float(slope))))).mul(float(backdrop)).toVar()
     If(exposure.greaterThan(0.001), () => {
-      if (granitic) {
-        out.assign(weatheredStone(p, map, tile, inside, slow, flecks, grain, footprint, exposure, snowpack, rich))
+      if (projected) {
+        out.assign(weatheredStone(p, inside, projected, slow, flecks, grain, sceneFootprint, exposure, snowpack, rich))
         return
       }
       const y = float(p.y)
@@ -119,36 +133,43 @@ export function sierraShelfSnow(p: GroundNode, normal: GroundNode, summit: Groun
 export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode, snowLine: GroundNode | null,
-  granitic = false, shelfSnow?: GroundNode,
+  granitic = false, shelfSnow?: GroundNode, sunward?: GroundNode,
 ): GroundNode {
   const y = float(p.y)
   const up = vec3(normal)
   const slope = float(1).sub(up.y).toVar()
   const hollow = float(cavity).max(0).toVar()
   const mottled = smoothstep(-0.48, 0.51, float(broad).mul(0.65).add(float(mid).mul(0.35)))
-  const chips = smoothstep(-0.39, 0.48, float(mid).mul(0.38).add(float(fine).mul(0.73))).toVar()
+  const chips = (granitic
+    ? smoothstep(-0.24, 0.25, float(fine)).sub(0.5)
+      .mul(float(1).sub(smoothstep(0.19, 0.53, float(footprint).mul(0.7))))
+      .add(smoothstep(-0.45, 0.45, float(mid)).sub(0.5).mul(0.22)).add(0.5)
+    : smoothstep(-0.39, 0.48, float(mid).mul(0.38).add(float(fine).mul(0.73)))).toVar()
   // Match duff/gravel filtering to the scene pixel footprint. The larger
   // grains fade as a pixel covers roughly half of one noise cell.
-  const gritScale = granitic ? 1.85 : 5.7
+  const gritScale = granitic ? 2.65 : 5.7
   const near = float(1).sub(granitic
     ? smoothstep(0.20, 0.50, float(footprint).mul(gritScale))
     : smoothstep(0.035, 0.21, footprint)).toVar()
   const grit = float(0).toVar()
   If(near.greaterThan(0.001), () => {
     const noise = mx_noise_float(vec3(p).mul(gritScale))
-    grit.assign((granitic ? smoothstep(-0.25, 0.31, noise).sub(0.5) : noise).mul(near))
+    grit.assign((granitic ? smoothstep(0.07, 0.34, noise).sub(0.24) : noise).mul(near))
   })
-  const meadow = mix(color(0x273d1e), color(0x838347), mottled)
-    .mul(float(0.79).add(chips.mul(granitic ? 0.24 : 0.39)).add(grit.mul(granitic ? 0.40 : 0.57)))
+  const meadow = mix(color(granitic ? 0x3f4d2c : 0x273d1e), color(granitic ? 0x72764a : 0x838347), mottled)
+    .mul(float(granitic ? 0.73 : 0.79).add(chips.mul(granitic ? 0.43 : 0.39)).add(grit.mul(granitic ? 0.46 : 0.57)))
   const granite = mix(color(granitic ? 0x888274 : 0x464a50), color(granitic ? 0xd5c8b0 : 0xcabfae), stone.x)
     .mul(mix(vec3(1), granitic ? vec3(0.43, 0.42, 0.41) : vec3(0.21, 0.26, 0.32), stone.y))
+  const dryGranite = granitic && sunward
+    ? granite.mul(mix(vec3(1), vec3(1.16, 1.05, 0.88), sunward))
+    : granite
   const alpine = smoothstep(float(summit).mul(0.43), float(summit).mul(0.69),
     y.add(float(broad).mul(36)))
   const rock = max(float(stone.w), alpine.mul(0.79)).toVar()
   const talus = smoothstep(0.055, 0.25, slope).mul(float(1).sub(smoothstep(0.30, 0.53, slope)))
     .mul(granitic ? max(chips, hollow.mul(0.85)) : chips)
-  const scree = mix(color(0x776f61), granite, float(0.39).add(chips.mul(0.44)))
-  const hillside = mix(mix(meadow, granite, rock), scree, talus.mul(0.58))
+  const scree = mix(color(0x776f61), dryGranite, float(0.39).add(chips.mul(0.44)))
+  const hillside = mix(mix(meadow, dryGranite, rock), scree, talus.mul(0.58))
   // The glacial basin has a physical water surface at world y=0.
   const bank = float(1).sub(smoothstep(0.25, 2.45, y.add(float(mid).mul(1.9))))
   const wet = float(1).sub(smoothstep(-0.32, 0.90, y.add(float(mid).mul(0.48))))
