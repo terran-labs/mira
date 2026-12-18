@@ -38,9 +38,9 @@ function makePalette(level: SculptLevel): Record<Surface, T.MeshStandardMaterial
   return {
     ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
     suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
-    // The far cape slot is available to the near ceramic shell.
-    shell: level === 0 ? craftMaterial('trim', 0xe4ceaf, { roughness: .48, metalness: .12 })
-      : craftMaterial('trim', 0xe6d6bc, { roughness: .82 }),
+    // Both articulated tiers share the shell finish. The far cape uses this slot for linen.
+    shell: level === 2 ? craftMaterial('trim', 0xe6d6bc, { roughness: .82 })
+      : craftMaterial('trim', 0xe4ceaf, { roughness: .48, metalness: .12 }),
     metal: craftMaterial('trim', 0xb1a89a, { roughness: .39, metalness: .48 }),
     tread: craftMaterial('trim', 0x53493f, { roughness: .83 }),
     gold: level === 0 ? craftMaterial('trim', 0xad9170, { roughness: .49, metalness: .36 })
@@ -284,8 +284,8 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const setColors = (bodyHex: string, accent: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
     palette.suit.color.copy(colour).multiplyScalar(.62)
-    if (level === 0) palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
-    else palette.shell.color.copy(colour).lerp(ivory, .2)
+    if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
+    else palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
     palette.skin.color.set(accent)
     palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)

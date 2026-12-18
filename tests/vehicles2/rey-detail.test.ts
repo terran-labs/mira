@@ -1,20 +1,31 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { Mesh, PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { vehicleDetail } from '../../src/vehicles/Vehicle'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { reyDetailLevel, type ReyDetail } from '../../src/vehicles/rey/detail'
 import { reyNearPixels } from '../../src/vehicles/rey/params'
-import { detailLevel, vehicleDetailNear } from '../../src/vehicles/skins/mergeStatic'
+import { DETAIL_FAR_RATIO, detailLevel, vehicleDetailNear } from '../../src/vehicles/skins/mergeStatic'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
 
-afterEach(() => {
-  params.set(reyNearPixels.def.id, reyNearPixels.def.default)
-  params.set(vehicleDetailNear.def.id, vehicleDetailNear.def.default)
+const NEAR_DISTANCE = 30
+const FAR_DISTANCE = NEAR_DISTANCE * DETAIL_FAR_RATIO
+
+beforeEach(() => {
+  const previousPixels = reyNearPixels.value
+  const previousNear = vehicleDetailNear.value
+  const previousHoldNear = vehicleDetail.holdNear
+  params.set(reyNearPixels.def.id, 39)
+  params.set(vehicleDetailNear.def.id, NEAR_DISTANCE)
   vehicleDetail.holdNear = false
+  return () => {
+    params.set(reyNearPixels.def.id, previousPixels)
+    params.set(vehicleDetailNear.def.id, previousNear)
+    vehicleDetail.holdNear = previousHoldNear
+  }
 })
 
 describe('Rey’s detail selection', () => {
@@ -57,7 +68,7 @@ describe('Rey’s detail selection', () => {
     const band = new Vector3(0, 0, -10)
     expect(reyDetailLevel(10, true, 0, band, camera, 348)).toBe(0)
     expect(reyDetailLevel(10, true, 1, band, camera, 348)).toBe(1)
-    for (const distance of [0, 35, 160]) {
+    for (const distance of [0, (NEAR_DISTANCE + FAR_DISTANCE) / 2, FAR_DISTANCE * 2]) {
       for (const last of [0, 1, 2] as const) {
         const expected = detailLevel(distance, true, last)
         expect(reyDetailLevel(distance, true, last, band, undefined, 348)).toBe(expected)
@@ -78,8 +89,14 @@ describe('Rey’s detail selection', () => {
     function expectTier(level: ReyDetail) {
       expect(rey.rig.detail).toBe(level)
       expect(rey.hoverboard.detail).toBe(level)
-      expect(rey.hoverboard.deckMesh.visible).toBe(level < 2)
+      const deck = rey.hoverboard.deckMesh
+      expect(deck.visible).toBe(level < 2)
       expect(rey.hoverboard.waveMesh.visible).toBe(level === 0)
+      const farHalf = deck.children.find(child => child.userData.waterFarHalf === true)
+      if (farHalf) {
+        expect(farHalf).toBeInstanceOf(Mesh)
+        if (farHalf instanceof Mesh) expect(farHalf.geometry).toBe(deck.geometry)
+      }
     }
     try {
       rey.update(1 / 60, 1)
@@ -106,7 +123,7 @@ describe('Rey’s detail selection', () => {
       canvas.height = 348
       rey.update(1 / 60, 1)
       expectTier(1)
-      camera.position.z = 200
+      camera.position.z = FAR_DISTANCE * 2
       rey.update(1 / 60, 1)
       expectTier(2)
     } finally {

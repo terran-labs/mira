@@ -39,7 +39,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   const profile = level === 0 ? chest
     : level === 1 ? chest.filter((_, i) => i !== 1 && i !== 4 && i !== 8)
       : [chest[0], chest[2], chest[5], chest[7], chest[9]]
-  add(level === 0 ? 'shell' : 'suit', loft(profile, level === 0 ? 20 : level === 1 ? 10 : 4))
+  add(level === 2 ? 'suit' : 'shell', loft(profile, level === 0 ? 20 : level === 1 ? 10 : 4))
   if (level === 2) return
 
   const start = level === 0 ? 24 : 12
@@ -48,7 +48,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
     [.501, .112, .105, .005], [.504, .103, .095, .005],
   ]
-  add(level === 0 ? 'shell' : 'ceramic', loft(collar, start))
+  add('shell', loft(collar, start))
   add('cyan', loft([[.497, .112, .105, .005], [.505, .114, .108, .005],
     [.511, .109, .103, .005], [.508, .101, .095, .005]], start))
 
@@ -169,7 +169,7 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
   const near = level === 0
   const middle = source[Math.floor(source.length / 2)]
   const sections = near ? source : [source[0], source[1], middle, source[source.length - 1]]
-  const armored = near && limb !== 'shin'
+  const armored = level !== 2 && limb !== 'shin'
   add(armored ? 'shell' : 'suit', loft(sections, near ? 12 : level === 1 ? 6 : 4))
   if (!near) return
 
