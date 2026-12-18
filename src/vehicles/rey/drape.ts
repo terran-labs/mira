@@ -20,7 +20,9 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
   const waveCos = new Float32Array(depth.length)
   for (let row = 0; row <= shoulder + drop; row++) {
     const down = dropProgress(Math.max(0, row - shoulder), drop)
-    const gather = Math.max(0, 1 - row / (shoulder + 1))
+    const yoke = Math.min(1, row / shoulder)
+    // Shade the pinched folds as they cross the yoke, then let them open into the drop.
+    const gather = smoothstep(yoke, 0, .72) * (1 - smoothstep(down, 0, .34))
     const opening = 1 / (1 + .56 * down)
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
@@ -30,7 +32,8 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
       const fold = ridge * (.68 + .32 * Math.abs(ridge))
       depth[i] = fold * (.034 + .031 * smoothstep(down, 0, .7))
       const valley = .5 - .5 * fold
-      shade[i] = 1 - .12 * gather - (.22 + .07 * gather - .035 * down) * valley * valley
+      const trough = valley * valley
+      shade[i] = 1 - .10 * (1 - yoke) - trough * (.10 + .24 * gather * (.55 + .45 * valley))
       // Shorten the outer corners and lift the binding where the folds draw it up.
       hemRise[i] = down * down * down * (.014 + .052 * u * u + .038 * valley * valley + .012 * u)
       const wavePhase = -5.6 * down + u * (3.1 + u * u)
