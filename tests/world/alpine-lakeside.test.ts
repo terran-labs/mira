@@ -6,7 +6,7 @@ import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START } from '../../src/world/terrain
 import { computeLayout, type TerrainData } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
-import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
+import { MAX_GRADE, PAD_SURFACE_RADIUS, ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import type { Road } from '../../src/world/terrain/roads'
 import { defaultTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
@@ -53,8 +53,13 @@ describe('Alpine lakeside approach', () => {
       const run = Math.hypot(a.x - b.x, a.z - b.z)
       expect(Math.abs(a.y - b.y) / run).toBeLessThanOrEqual(MAX_GRADE + 0.001)
     }
-    const touchedProtectedGround = data.heights.some((height, i) =>
-      (originalDist[i] <= ROAD_FLAT_HALF || before[i] < lake.surface) && height !== before[i])
+    const touchedProtectedGround = data.heights.some((height, i) => {
+      if (height === before[i]) return false
+      const x = i % data.resolution * data.cell - data.size * 0.5
+      const z = Math.floor(i / data.resolution) * data.cell - data.size * 0.5
+      const onPad = Math.hypot(x - ALPINE_VALLEY_START.x, z - ALPINE_VALLEY_START.z) <= PAD_SURFACE_RADIUS
+      return onPad || originalDist[i] <= ROAD_FLAT_HALF || before[i] < lake.surface
+    })
     expect(touchedProtectedGround).toBe(false)
   })
 

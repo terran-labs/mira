@@ -10,16 +10,24 @@ import { HeightSampler } from './sampler'
 
 type Point = Pick<RoadPoint, 'x' | 'z'>
 type Edit = { index: number; before: number; height: number; distance: number }
+type Profile = { entryEase: number; exitEase: number; joinTangent: number }
+
+const PROFILES: readonly Profile[] = [
+  { entryEase: 4, exitEase: 22, joinTangent: 0.50 },
+  { entryEase: 4, exitEase: 4, joinTangent: 0.32 },
+  { entryEase: 8, exitEase: 8, joinTangent: 0.32 },
+]
 
 const VERGE = ROAD_FLAT_HALF + ROAD_SHOULDER
 const LAKE_APRON = 14
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 
-function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction: number, taper: number): RoadPoint[] {
+function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction: number, profile: Profile): RoadPoint[] {
   const run = distance(start, end)
   const tangent = distance(end, next)
   const a = { x: start.x + Math.sin(direction) * run * 0.36, z: start.z - Math.cos(direction) * run * 0.36 }
-  const b = { x: end.x - (next.x - end.x) / tangent * run * 0.32, z: end.z - (next.z - end.z) / tangent * run * 0.32 }
+  const joinRun = run * profile.joinTangent
+  const b = { x: end.x - (next.x - end.x) / tangent * joinRun, z: end.z - (next.z - end.z) / tangent * joinRun }
   const n = Math.ceil(run / 1.5)
   const points: RoadPoint[] = [start]
   const stations = [0]
@@ -34,15 +42,26 @@ function connector(start: RoadPoint, end: RoadPoint, next: RoadPoint, direction:
     points.push(p)
   }
 
-  // Keep the staging apron level. Ease into the descent and back onto the foot road.
-  const length = stations[n] - PAD_SURFACE_RADIUS
-  const slope = (end.y - start.y) / (length - taper)
-  if (length <= taper * 2 || Math.abs(slope) > MAX_GRADE) return []
-  for (let i = 1; i <= n; i++) {
-    const d = Math.max(0, stations[i] - PAD_SURFACE_RADIUS)
-    const fall = d < taper ? d * d / (2 * taper)
-      : d > length - taper ? length - taper - (length - d) ** 2 / (2 * taper)
-        : d - taper * 0.5
+  const padExit = points.findIndex(point => distance(start, point) >= PAD_SURFACE_RADIUS)
+  if (padExit < 0) return []
+  const inside = distance(start, points[padExit - 1])
+  const outside = distance(start, points[padExit])
+  const padStation = stations[padExit - 1] + (stations[padExit] - stations[padExit - 1])
+    * (PAD_SURFACE_RADIUS - inside) / (outside - inside)
+  const length = stations[n] - padStation
+  const rise = end.y - start.y
+  const entryEase = profile.entryEase
+  // Use as much of the long runout as fits below the design grade. A longer
+  // runout puts more of the descent above the low bench and reduces fill there.
+  const exitEase = Math.min(profile.exitEase, 2 * (length - Math.abs(rise) / MAX_GRADE) - entryEase)
+  if (exitEase < profile.entryEase || length <= entryEase + exitEase) return []
+  const activeRun = length - (entryEase + exitEase) * 0.5
+  const slope = rise / activeRun
+  for (let i = padExit; i <= n; i++) {
+    const d = stations[i] - padStation
+    const fall = d < entryEase ? d * d / (2 * entryEase)
+      : d > length - exitEase ? activeRun - (length - d) ** 2 / (2 * exitEase)
+        : d - entryEase * 0.5
     points[i].y = start.y + fall * slope
   }
   return points
@@ -102,7 +121,8 @@ function grade(data: TerrainData, points: RoadPoint[], lake: LavaPool): Edit[] |
     const shoulderBlend = Math.min(ROAD_SHOULDER, Math.SQRT2 * cell)
     const oldBlendEnd = VERGE - (ROAD_SHOULDER - shoulderBlend) * stripWeight
     const oldWeight = smoothstep(ROAD_FLAT_HALF, oldBlendEnd, roadDist[index])
-    const weight = stripWeight * oldWeight
+    const onPad = Math.hypot(x - points[0].x, z - points[0].z) <= PAD_SURFACE_RADIUS
+    const weight = onPad ? 0 : stripWeight * oldWeight
     const height = before + weight * (target - before)
     if (Math.abs(height - before) > 8) return undefined
     edits.push({ index, before, height, distance: Math.min(d, roadDist[index]) })
@@ -169,13 +189,11 @@ export function alpineLakesideApproach(data: TerrainData, stock: readonly RoadPo
   let best: { points: RoadPoint[]; edits: Edit[]; index: number; score: number } | undefined
   for (let index = 1; index < stock.length - 1; index++) {
     station += distance(stock[index - 1], stock[index])
-    if (station > 155) break
+    if (station > 185) break
     if (station < 100 || distance(stock[index], stock[index + 1]) < 1) continue
     const end = { ...stock[index], y: sampler.heightAt(stock[index].x, stock[index].z) }
-    // Try a shorter entry/exit easing where the longer profile needs too much
-    // fill. Both profiles start beyond the level pad and use the same grade cap.
-    for (const offset of [-0.30, -0.44, -0.16, 0]) for (const taper of [8, 4]) {
-      const points = connector(start, end, stock[index + 1], heading + offset, taper)
+    for (const offset of [-0.30, -0.44, -0.16, 0]) for (const profile of PROFILES) {
+      const points = connector(start, end, stock[index + 1], heading + offset, profile)
       if (!points.length || distanceToPolylineCapped(points, false, lake.x, lake.z, lake.radius + LAKE_APRON + VERGE) < Infinity) continue
       const edits = grade(data, points, lake)
       if (!edits) continue
