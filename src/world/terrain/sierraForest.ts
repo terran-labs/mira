@@ -9,6 +9,7 @@ export const SIERRA_CROWN_HEIGHT = { fir: 19.4, hemlock: 16.8, krum: 9.3 } as co
 /** The rendered lake crests 0.075 m above its zero datum. */
 export const SIERRA_PLANT_HEIGHT = 0.42
 export const SIERRA_ROOT_DRY_HEIGHT = 0.21
+export const SIERRA_WILLOW_RADIUS = 2.2
 
 export function sierraForestActive(data: Pick<TerrainData, 'settings'>): boolean {
   return isSierra(data)
@@ -78,4 +79,78 @@ export function sierraLaunchClear(x: number, z: number, crown: number): boolean 
 export function sierraBankCover(x: number, y: number, z: number): number {
   if (y > 20 || Math.abs(x) > 167 || z > 13 || z < -397) return 0
   return smoothstep(0.37, 2.6, y) * (1 - smoothstep(9, 20, y))
+}
+
+const ANIMAL_PADS = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2.8], [-13, 0, 2]] as const
+const D = Math.SQRT1_2
+const BANK_DIRECTIONS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
+const ISLET_TREES = [[-45, -306], [-38, -301]] as const
+const WILLOW_BANKS = [[-20, -22], [20, -16], [-68, -121], [79, -248], [-49, -308], [-32, -302]] as const
+
+export function sierraIsletFootprint(x: number, z: number): boolean {
+  return Math.hypot((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24) < 1
+}
+
+export function sierraShorePlantClear(x: number, z: number, crown: number): boolean {
+  if (!sierraLaunchClear(x, z, crown)) return false
+  const approachEnd = Math.max(-65 - z, z - SIERRA_PAD.z, 0)
+  if (Math.hypot(x, approachEnd) < 3.8 + crown) return false
+  if (ANIMAL_PADS.some(([ax, az, r]) => Math.hypot(x - ax, z - az) < r + crown + 1)) return false
+  // Includes fallback swim lanes, travel during each stroke and the wake.
+  const dx = Math.max(-15.6 - x, x - 14.6, 0)
+  const dz = Math.max(-65 - z, z + 12, 0)
+  return Math.hypot(dx, dz) >= crown + 1
+}
+
+interface ShorePlantSite {
+  slot: number
+  x: number
+  z: number
+  scale: number
+  tree: boolean
+}
+
+/** Candidates in preference order within each slot. Forest placement still checks the rooted footprint. */
+export function sierraShorePlantSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  ISLET_TREES.forEach(([x, z], slot) => {
+    if (slot > 0 && cover < 0.5) return
+    const scale = (slot === 0 ? 0.77 : 0.61) + 0.09 * ((hash2(slot, 41, seed) & 255) / 255)
+    for (const [dx, dz] of [[0, 0], ...BANK_DIRECTIONS]) {
+      const sx = x + dx * 2.5, sz = z + dz * 2.5
+      if (sierraIsletFootprint(sx, sz)) sites.push({ slot, x: sx, z: sz, scale, tree: true })
+    }
+  })
+  WILLOW_BANKS.forEach(([x, z], bank) => {
+    const candidates: { x: number; z: number; shelter: number; y: number }[] = []
+    const phase = 2 * Math.PI * ((hash2(bank, 43, seed) & 1023) / 1024)
+    for (let i = 0; i < 44; i++) {
+      const angle = phase + i * 2.39996323, reach = 2.2 * Math.sqrt(i)
+      const sx = x + reach * Math.cos(angle), sz = z + reach * Math.sin(angle)
+      if (bank >= 4 && !sierraIsletFootprint(sx, sz)) continue
+      const y = heightAt(sx, sz)
+      if (!(y >= SIERRA_PLANT_HEIGHT && y <= 5.6)) continue
+      let wet = false, open = 0, shelter = 0
+      for (const [dx, dz] of BANK_DIRECTIONS) {
+        const edge = heightAt(sx + 8 * dx, sz + 8 * dz)
+        const horizon = heightAt(sx + 24 * dx, sz + 24 * dz)
+        wet ||= edge < -0.1 || heightAt(sx + 12 * dx, sz + 12 * dz) < -0.1
+        if (edge <= y + 3 && horizon <= y + 11) open++
+        shelter = Math.max(shelter, edge - y)
+      }
+      if (wet && open >= 4) candidates.push({ x: sx, z: sz, y, shelter: smoothstep(0.3, 4, shelter) })
+    }
+    const layers = Math.min(3, Math.ceil(cover * 4))
+    for (let layer = layers - 1; layer >= 0; layer--) {
+      // Favor low exposed cushions at the lip and taller stems against a bank.
+      const score = (c: typeof candidates[number]) => layer === 0 ? -c.y : c.shelter + 0.11 * c.y
+      candidates.sort((a, b) => score(b) - score(a))
+      for (const c of candidates) {
+        const scale = 0.62 + 0.27 * layer + 0.19 * c.shelter
+        sites.push({ slot: 2 + bank * 3 + layer, x: c.x, z: c.z, scale, tree: false })
+      }
+    }
+  })
+  return sites
 }

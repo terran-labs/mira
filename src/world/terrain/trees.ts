@@ -32,6 +32,7 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { sierraForestActive } from './sierraForest'
+import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 
 /** Patches per side of the world. */
@@ -630,6 +631,7 @@ export class Trees implements System {
     const invCell = PATCHES / data.size
     const ascent = alpineAscentActive(data)
     const sierra = sierraForestActive(data)
+    const glacial = isGlacialBasin(data)
     const detailed = alpineLandscapeEnabled(data)
     const renderPatches = detailed ? PATCHES * 4 : PATCHES
     const speciesCount = ascent || sierra ? SPECIES_COUNT : SPECIES.alpineFir
@@ -670,6 +672,10 @@ export class Trees implements System {
       const material = species === SPECIES.crystal ? this.glow : this.material
       const isCanopy = treeUsesCanopy(data, species)
       const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush)), material, list.length)
+      const glacialWillow = glacial && species === SPECIES.bush
+      if (glacialWillow) {
+        mesh.userData.willowShadowTriangles = mesh.geometry.index!.count / 3 * list.length
+      }
       const near = isCanopy ? this.geometryFor(species, 'near', sierra) : null
       let canopyBounds: THREE.Box3 | undefined
       let instanceBounds: THREE.Box3 | undefined
@@ -734,7 +740,10 @@ export class Trees implements System {
         if (canopyBounds && instanceBounds) box.union(instanceBounds.copy(canopyBounds).applyMatrix4(m))
         else box.expandByPoint(p.set(x, y, z))
       }
-      if (!isCanopy) box.expandByScalar(20)
+      if (glacialWillow) {
+        box.expandByScalar(3) // Crown, root sink and spring lean at the allowed planting scales.
+        mesh.frustumCulled = false
+      } else if (!isCanopy) box.expandByScalar(20)
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
       mesh.boundingBox = box
@@ -907,10 +916,11 @@ export class Trees implements System {
     const camInv = this.camera.matrixWorldInverse.elements
     const canopyView = this.canopyView
     const sierra = canopyView ? sierraForestActive(this.sampler.data) : false
-    const profile = canopyView ? resolvedQualityProfile() : undefined
+    const glacial = isGlacialBasin(this.sampler.data)
+    const profile = canopyView || glacial ? resolvedQualityProfile() : undefined
     const mobile = profile === 'mobile'
     const canopyDetail = profile ? qualityBudget(profile).detail : 0
-    const canopyShadow = canopyView ? shadowQuality.value : 0
+    const canopyShadow = canopyView || glacial ? shadowQuality.value : 0
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
       || canopyShadow !== this.lastCanopyShadow || mobile !== this.lastCanopyMobile
       || proj0 !== this.lastProj0
@@ -963,9 +973,14 @@ export class Trees implements System {
     const canopyReach = Math.min(drawDist, (mobile ? 760 : 1050) * canopyDetail)
     const detailReach = (mobile ? 52 : 76) * canopyDetail * canopyDetail
     const shadowReach = canopyShadow > 0 ? Math.min(detailReach + 15, 26 + 24 * canopyShadow) : 0
+    const willowReach = Math.min(shadowReach, mobile ? 48 : 64)
+    let willowBudget = (mobile ? 2_800 : 4_500) * canopyDetail
+    let triangles = (mobile ? 36_000 : 90_000) * canopyDetail
     if (canopyView) canopyView.nearby.length = 0
     for (let i = 0; i < nPatches; i++) {
       const p = patches[i]
+      const willowCost: number | undefined = glacial ? p.userData.willowShadowTriangles : undefined
+      if (willowCost) p.castShadow = false
       const scx = patchCX[i], scy = patchCY[i], scz = patchCZ[i]
       const relX = camX - scx, relZ = camZ - scz
       const ox = relX > -half && relX < half ? 0 : size * Math.round(relX * invSize)
@@ -1033,11 +1048,20 @@ export class Trees implements System {
       } else {
         p.visible = true
       }
+      if (willowCost && p.visible && willowReach > 0 && willowCost <= willowBudget) {
+        const box = p.boundingBox!
+        const ex = Math.max(box.min.x + ox - camX, camX - box.max.x - ox, 0)
+        const ey = Math.max(box.min.y - camY, camY - box.max.y, 0)
+        const ez = Math.max(box.min.z + oz - camZ, camZ - box.max.z - oz, 0)
+        if (ex * ex + ey * ey + ez * ez >= willowReach * willowReach) continue
+        p.castShadow = true
+        willowBudget -= willowCost
+        triangles -= willowCost
+      }
     }
     if (canopyView) {
       // Admit the closest visible patches first. Charge near shadow casters twice so dense woods
       // cannot spend the whole detail allowance once on colour and again on shadow geometry.
-      let triangles = (mobile ? 36_000 : 90_000) * canopyDetail
       canopyView.nearby.sort(nearestCanopyPatch)
       for (const patch of canopyView.nearby) {
         const cost = patch.extraTriangles * (patch.mesh.castShadow ? 2 : 1)

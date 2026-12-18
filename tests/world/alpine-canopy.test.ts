@@ -11,7 +11,35 @@ import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_DESERT } from '../../src/world/terrain/settings'
+import { sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites } from '../../src/world/terrain/sierraForest'
 import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
+
+describe('Glacial shore planting', () => {
+  it('surveys willows only on dry ground near water with an open horizon', () => {
+    const shore = (x: number) => x <= -20 ? 1.1 : -0.5
+    const sites = sierraShorePlantSites(shore, 1, 0.7)
+    const willows = sites.filter(site => !site.tree)
+    expect(willows.length).toBeGreaterThan(0)
+    expect(willows.every(site => shore(site.x) > 0)).toBe(true)
+    expect(sierraShorePlantSites(shore, 1, 0.7)).toEqual(sites)
+    expect(sierraShorePlantSites(() => 1.1, 1, 0.7).every(site => site.tree)).toBe(true)
+    expect(sierraShorePlantSites(() => -0.5, 1, 0.7).every(site => site.tree)).toBe(true)
+    const boxedBank = (x: number, z: number) => Math.hypot(x + 20, z + 22) < 15 ? shore(x) : 40
+    expect(sierraShorePlantSites(boxedBank, 1, 0.7).every(site => site.tree)).toBe(true)
+  })
+
+  it('confines the solid tree trials to two island slots and protects arrival and wildlife footprints', () => {
+    const trees = sierraShorePlantSites(() => 1, 373048, 0.7).filter(site => site.tree)
+    expect(new Set(trees.map(site => site.slot)).size).toBe(2)
+    expect(trees.every(site => sierraIsletFootprint(site.x, site.z))).toBe(true)
+    expect(sierraShorePlantClear(0, 24, 1)).toBe(false)
+    expect(sierraShorePlantClear(0, -12, 1)).toBe(false)
+    expect(sierraShorePlantClear(17, -28, 3)).toBe(false)
+    expect(sierraShorePlantClear(-16.5, 0, 1)).toBe(false)
+    expect(sierraShorePlantClear(-22, -25, 2)).toBe(true)
+    expect(treeContact(SPECIES.bush, 1, true)).toBe('spring')
+  })
+})
 
 describe('Fresh Alpine groves', () => {
   it('keeps dense pockets across the seam and clears scattered trunks and spring bushes', () => {
