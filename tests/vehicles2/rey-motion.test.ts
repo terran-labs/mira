@@ -57,6 +57,45 @@ function uphillFixture() {
 }
 
 describe('Rey’s planted gait', () => {
+  it.each([1, -1])('keeps the first uphill step continuous from idle with facing %i', facing => {
+    const { rey, walk, ankles, height, step } = uphillFixture()
+    if (facing < 0) rey.object.rotation.y = Math.PI
+    step(0, { reset: true })
+    const idle = ankles.map(sole)
+    let previous = idle
+    const held = [true, true]
+    let lifted = false
+    for (let frame = 1; frame <= 24; frame++) {
+      const speed = walk * Math.min(1, frame / 10)
+      step(speed, { forwardSpeed: facing * speed })
+      const feet = ankles.map(sole)
+      for (const [i, foot] of feet.entries()) {
+        const gap = foot.y - height(foot.z)
+        expect(gap).toBeGreaterThan(-0.015)
+        if (frame <= 4) {
+          expect(foot.distanceTo(previous[i])).toBeLessThan(0.045)
+          held[i] = held[i] && foot.distanceTo(idle[i]) < 0.003
+        }
+        lifted ||= gap > 0.02 && foot.z < idle[i].z - 0.02
+      }
+      previous = feet
+    }
+    expect(held.some(Boolean)).toBe(true)
+    expect(lifted).toBe(true)
+  })
+
+  it('seeds fresh soles when a moving reset follows an idle plant', () => {
+    const { rey, walk, ankles, height, step } = uphillFixture()
+    step(0, { reset: true })
+    const idle = ankles.map(sole)
+    rey.object.position.z -= 0.6
+    step(walk, { reset: true })
+    for (const [i, foot] of ankles.map(sole).entries()) {
+      expect(foot.z).toBeLessThan(idle[i].z - 0.2)
+      expect(foot.y - height(foot.z)).toBeGreaterThan(-0.015)
+    }
+  })
+
   it('keeps a world-space support foot during forward, backward and sideways steps on a slope', () => {
     for (const [dx, dz] of [[0, -1], [0, 1], [1, 0]]) {
       const { rig, motion } = rigFixture()
