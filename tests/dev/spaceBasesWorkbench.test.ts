@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Scene, Vector3 } from 'three/webgpu'
 import { worldArrivalCourt, worldSpaceBases } from '../../shared/previewParams'
-import { RAPIER } from '../../src/core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { stepSpaceBaseVehicle } from '../../src/dev/theLab/spaceBasesSimulation'
 import { harness } from '../vehicles2/harness'
@@ -21,13 +21,16 @@ import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS } from '../../src/world/architecture/grammar'
-import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { materializationPointOf, SPAWN_CLEARANCE } from '../../src/world/terrain/spawn'
 
 beforeAll(() => RAPIER.init())
+
+const GROUP_BASE_GUARD = 0x0010
 
 describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
   it('defaults Space Bases and Arrival Court OFF in active worlds (both production and beta) and restores them when opted in', () => {
@@ -59,10 +62,53 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
       const onBases = new SpaceBaseSystem(new Scene(), world, onSampler)
       try {
         expect(onBases.drawCallCount()).toBeGreaterThan(0)
-        expect(world.colliders.len()).toBe((onData.spaceBases ?? []).length + 1)
+        const pad = materializationPointOf(onSampler)
+        const arrival = { ...pad, y: pad.y - SPAWN_CLEARANCE, yaw: pad.heading }
+        const expected = [
+          ...(onData.spaceBases ?? []).map(base => ({ ...base, isArrival: false })),
+          { ...arrival, look: onData.settings.look, seed: onData.seed, archetype: 'geodesic-overpass' as const, plan: undefined, isArrival: true },
+        ]
+        const collidersAt = (x: number, y: number, z: number) => {
+          const colliders: RAPIER.Collider[] = []
+          world.forEachCollider(collider => {
+            const pos = collider.translation()
+            if (Math.hypot(pos.x - x, pos.y - y, pos.z - z) < 0.01) colliders.push(collider)
+          })
+          return colliders
+        }
+        let expectedCount = 0
+        for (const base of expected) {
+          const cos = Math.cos(base.yaw), sin = Math.sin(base.yaw)
+          const ground = (x: number, z: number) =>
+            onSampler.heightAt(base.x + x * cos + z * sin, base.z - x * sin + z * cos) - base.y
+          const plan = base.isArrival ? buildArrivalCourtPlan(base.look, base.seed, ground)
+            : base.plan ?? generateWorldSpaceBase(base.archetype, base.look, base.seed)
+          const guards = Boolean(buildSpaceBaseGeometry(plan, 1, true, base.isArrival ? undefined : ground).collider.guards)
+          const memberships = collidersAt(base.x, base.y, base.z).map(collider => collider.collisionGroups())
+          const layers = [groups(GROUP_TERRAIN, GROUP_ALL)]
+          if (guards) layers.push(groups(GROUP_BASE_GUARD, GROUP_ALL))
+          expect(memberships.sort(), base.isArrival ? 'arrival-court' : base.archetype).toEqual(layers.sort())
+          expectedCount += layers.length
+        }
+        expect(world.colliders.len()).toBe(expectedCount)
+        const { x, y, z } = arrival
+        const handlesAt = (wx: number, wz: number) => collidersAt(wx, y, wz).map(collider => collider.handle).sort()
+        const handles = handlesAt(x, z)
+        expect(handles).toHaveLength(2)
+        for (const [wx, wz] of [[x + onData.size, z], [x, z - onData.size]]) {
+          onBases.syncColliders(wx, wz)
+          world.step()
+          expect(handlesAt(wx, wz)).toEqual(handles)
+          expect(handlesAt(x, z)).toEqual([])
+          onBases.syncColliders(x, z)
+          world.step()
+          expect(handlesAt(x, z)).toEqual(handles)
+          expect(handlesAt(wx, wz)).toEqual([])
+        }
       } finally {
         onBases.dispose()
       }
+      expect(world.colliders.len()).toBe(0)
     } finally {
       bases.dispose()
       world.free()
@@ -87,7 +133,8 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
         expect(built.triangleCount, design.id).toBeGreaterThan(0)
         const collider = attachSpaceBaseCollider(world, built, { x: 0, y: 0, z: 0 }, 0)
         expect(collider.isValid(), design.id).toBe(true)
-        world.removeCollider(collider, true)
+        removeSpaceBaseCollider(world, collider)
+        expect(world.colliders.len(), design.id).toBe(0)
 
         const spawn = spaceBaseSpawnPose(plan, design.id)
         expect(Number.isFinite(spawn.x) && Number.isFinite(spawn.z) && Number.isFinite(spawn.heading), design.id).toBe(true)

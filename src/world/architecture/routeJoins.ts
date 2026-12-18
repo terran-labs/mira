@@ -1,141 +1,128 @@
-/**
- * Open the rails wherever a drivable route meets another railed surface at its own height (#542).
- *
- * Bases are composed of decks, ramps, overpasses and skybridges, each railed along its own edges.
- * Where one route runs onto another (a ramp onto a deck, a skybridge onto an overpass), the second
- * one's rail stood across the first one's lane: a measured drive found railings closing routes on
- * the Geodesic Overpass and the Spiral Skydeck for every vehicle. Rather than placing gaps by hand
- * per design, this pass finds every such join from the plan itself and adds a rail gap there.
- */
-import { type ArchPrimitive, type RailGap, type SpaceBasePlan } from './grammar'
+/** Clip guards to the exterior of the drivable surfaces at their own elevation. */
+type Point = [number, number, number]
+type Triangle = readonly [Point, Point, Point]
+type Interval = [number, number]
 
-type V3 = readonly [number, number, number]
-
-/** How close (m) a route's centre line must come to a rail line to count as crossing it. */
-const CROSS = 1.2
-/** Height difference (m) under which a route and a surface meet rather than pass over each other. */
-const SAME_LEVEL = 1.5
-/** Extra gap radius (m) beyond the route's half width, so the rail ends clear of a turning vehicle. */
-const GAP_MARGIN = 1.5
-
-interface Route { index: number; points: V3[]; halfWidth: number }
-
-function sampleLine(points: readonly V3[], step: number, closed = false): V3[] {
-  const out: V3[] = []
-  const n = points.length
-  const count = closed ? n : n - 1
-  for (let i = 0; i < count; i++) {
-    const a = points[i], b = points[(i + 1) % n]
-    const len = Math.hypot(b[0] - a[0], b[2] - a[2])
-    const k = Math.max(1, Math.ceil(len / step))
-    for (let j = 0; j < k; j++) { const t = j / k; out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]) }
-  }
-  if (!closed) out.push(points[n - 1])
-  return out
+export interface GuardEdge {
+  readonly from: Point
+  readonly to: Point
+  readonly owner: number
+  readonly height: number
+  readonly curb: number
+  readonly glow: boolean
+  /** Ribbon station and its immediate neighbors, which share this same shoulder. */
+  readonly section?: readonly [number, number, number]
+  /** Offset toward the drop, used only to classify coincident road boundaries. */
+  readonly outward: readonly [number, number]
 }
 
-/** Drivable routes in a plan, as centre lines with their half widths. */
-function routesOf(plan: SpaceBasePlan): Route[] {
-  const out: Route[] = []
-  plan.primitives.forEach((p, index) => {
-    if (p.kind === 'ramp') out.push({ index, points: sampleLine(p.points as V3[], 1), halfWidth: p.halfWidth })
-    else if (p.kind === 'overpass') out.push({ index, points: sampleLine(p.points as V3[], 1, p.closed), halfWidth: p.halfWidth })
-    else if (p.kind === 'skybridge') out.push({ index, points: sampleLine([p.from as V3, p.to as V3], 1), halfWidth: p.halfWidth })
-  })
-  return out
+interface RoadFace {
+  readonly owner: number
+  readonly corners: Triangle
+  readonly area: number
+  readonly section?: number
 }
 
-/** Nearest point of a polyline in plan: its lateral distance and the surface height there. */
-function nearestOnLine(points: readonly V3[], x: number, z: number, closed = false): { d: number; y: number } {
-  let best = { d: Infinity, y: 0 }
-  const n = points.length
-  const count = closed ? n : n - 1
-  for (let i = 0; i < count; i++) {
-    const a = points[i], b = points[(i + 1) % n]
-    const dx = b[0] - a[0], dz = b[2] - a[2], len2 = dx * dx + dz * dz
-    const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / len2)) : 0
-    const d = Math.hypot(x - a[0] - t * dx, z - a[2] - t * dz)
-    if (d < best.d) best = { d, y: a[1] + (b[1] - a[1]) * t }
-  }
-  return best
+const CELL = 16
+const LEVEL_REACH = 0.55
+const EDGE_EPSILON = 0.0001
+
+function cross(a: Point, b: Point, x: number, z: number): number {
+  return (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])
 }
 
-/**
- * Where a railed primitive's rail line passes (x, z): the distance from it in plan and the surface
- * height there, or null for a primitive without rails.
- */
-function railAt(p: ArchPrimitive, x: number, z: number): { e: number; y: number } | null {
-  if (p.kind === 'deck') {
-    if (!p.guardRails) return null
-    const r = Math.hypot(x - p.x, z - p.z)
-    const outer = Math.abs(r - p.radius)
-    const inner = p.innerRadius && p.innerRadius > 0 ? Math.abs(r - p.innerRadius) : Infinity
-    return { e: Math.min(outer, inner), y: p.y }
+function cells(points: readonly Point[], visit: (key: string) => void): void {
+  const xs = points.map(p => p[0]), zs = points.map(p => p[2])
+  const minX = Math.floor((Math.min(...xs) - EDGE_EPSILON) / CELL)
+  const maxX = Math.floor((Math.max(...xs) + EDGE_EPSILON) / CELL)
+  const minZ = Math.floor((Math.min(...zs) - EDGE_EPSILON) / CELL)
+  const maxZ = Math.floor((Math.max(...zs) + EDGE_EPSILON) / CELL)
+  for (let x = minX; x <= maxX; x++) {
+    for (let z = minZ; z <= maxZ; z++) visit(`${x},${z}`)
   }
-  if (p.kind === 'ramp' || p.kind === 'overpass') {
-    if (!p.guardRails) return null
-    const n = nearestOnLine(p.points as V3[], x, z, p.kind === 'overpass' && p.closed)
-    return { e: Math.abs(n.d - p.halfWidth), y: n.y }
-  }
-  if (p.kind === 'skybridge') {
-    if (p.guardRails === false) return null
-    const n = nearestOnLine([p.from as V3, p.to as V3], x, z)
-    return { e: Math.abs(n.d - p.halfWidth), y: n.y }
-  }
-  return null
 }
 
-/** The plan with a rail gap added to every railed primitive wherever another route meets it level. */
-export function withRouteRailGaps(plan: SpaceBasePlan): SpaceBasePlan {
-  const routes = routesOf(plan)
-  const added = new Map<number, RailGap[]>()
-  plan.primitives.forEach((p, k) => {
-    for (const route of routes) {
-      if (route.index === k) continue
-      let last: V3 | null = null
-      for (const q of route.points) {
-        const rail = railAt(p, q[0], q[2])
-        if (!rail || rail.e > CROSS || Math.abs(rail.y - q[1]) > SAME_LEVEL) continue
-        // One gap per crossing: skip samples within the gap already placed.
-        if (last && Math.hypot(q[0] - last[0], q[2] - last[2]) < route.halfWidth) continue
-        last = q
-        const gaps = added.get(k) ?? []
-        gaps.push({ x: q[0], z: q[2], radius: route.halfWidth + GAP_MARGIN })
-        added.set(k, gaps)
-      }
-    }
-  })
-  // A ribbon's rail that stands on another route's surface at its own level (a ramp landing laid
-  // over an overpass) opens too: it stood across the overpass, and the Rey caught it (#542).
-  plan.primitives.forEach((p, k) => {
-    if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'skybridge') return
-    if (p.kind === 'skybridge' ? p.guardRails === false : !p.guardRails) return
-    const line = p.kind === 'skybridge' ? sampleLine([p.from as V3, p.to as V3], 1) : sampleLine(p.points as V3[], 1, p.kind === 'overpass' && p.closed)
-    for (let i = 0; i < line.length; i++) {
-      const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)]
-      const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1
-      const rx = -(b[2] - a[2]) / l, rz = (b[0] - a[0]) / l
-      for (const side of [-1, 1]) {
-        const x = line[i][0] + rx * side * p.halfWidth, z = line[i][2] + rz * side * p.halfWidth
-        for (const route of routes) {
-          if (route.index === k) continue
-          const n = nearestOnLine(route.points, x, z)
-          if (n.d < route.halfWidth - 0.3 && Math.abs(n.y - line[i][1]) < 0.6) {
-            const gaps = added.get(k) ?? []
-            gaps.push({ x, z, radius: 1.2 })
-            added.set(k, gaps)
-            break
+/** Intersect the parameter interval with the half-space whose endpoint values are a and b. */
+function clip(interval: Interval, a: number, b: number): boolean {
+  if (a < 0 && b < 0) return false
+  if (a < 0) interval[0] = Math.max(interval[0], a / (a - b))
+  if (b < 0) interval[1] = Math.min(interval[1], a / (a - b))
+  return interval[0] < interval[1]
+}
+
+function coveredInterval(edge: GuardEdge, face: RoadFace): Interval | undefined {
+  const [a, b, c] = face.corners
+  const sign = Math.sign(face.area)
+  const [dx, dz] = edge.outward
+  const value = (p: Point, u: Point, v: Point) => cross(u, v, p[0], p[2])
+  const interval: Interval = [0, 1]
+  for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+    const start = sign * value(edge.from, u, v), end = sign * value(edge.to, u, v)
+    if (Math.abs(start) < EDGE_EPSILON && Math.abs(end) < EDGE_EPSILON) {
+      // Contact with the same side of a coincident boundary leaves an exposed guard.
+      const outside = sign * ((v[0] - u[0]) * dz - (v[2] - u[2]) * dx)
+      if (outside < 0) return undefined
+    } else if (!clip(interval, start, end)) return undefined
+  }
+  const rise = (p: Point) => a[1] + ((b[1] - a[1]) * value(p, c, a) + (c[1] - a[1]) * value(p, a, b)) / face.area - p[1]
+  const start = rise(edge.from), end = rise(edge.to)
+  return clip(interval, LEVEL_REACH - start, LEVEL_REACH - end) &&
+    clip(interval, LEVEL_REACH + start, LEVEL_REACH + end) ? interval : undefined
+}
+
+function at(from: Point, to: Point, t: number): Point {
+  if (t === 0) return from
+  if (t === 1) return to
+  return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t]
+}
+
+/** Uses the LOD's exact drivable footprints. At landings the donor retains its approach
+ * footprint as a rail opening, even where the receiving surface supplies the floor. */
+export class RouteGuards {
+  readonly edges: GuardEdge[] = []
+  private readonly road = new Map<string, RoadFace[]>()
+
+  addSurface(owner: number, a: Point, b: Point, c: Point, section?: number): void {
+    const area = cross(a, b, c[0], c[2])
+    if (Math.abs(area) < EDGE_EPSILON) return
+    const face: RoadFace = { owner, corners: [a, b, c], area, section }
+    cells(face.corners, key => {
+      const bucket = this.road.get(key)
+      if (bucket) bucket.push(face)
+      else this.road.set(key, [face])
+    })
+  }
+
+  exposedEdges(): GuardEdge[] {
+    const exposed: GuardEdge[] = []
+    for (const edge of this.edges) {
+      const neighbors = new Set<RoadFace>()
+      cells([edge.from, edge.to], key => {
+        for (const face of this.road.get(key) ?? []) {
+          // A folded ribbon can meet itself at road level. Its own local sections only
+          // define the shoulder and cannot open it; an independent span can.
+          if (face.owner !== edge.owner || (face.section !== undefined && edge.section && !edge.section.includes(face.section))) {
+            neighbors.add(face)
           }
         }
+      })
+      const covered: Interval[] = []
+      for (const face of neighbors) {
+        const interval = coveredInterval(edge, face)
+        if (interval) covered.push(interval)
       }
+      covered.sort((a, b) => a[0] - b[0])
+      let cursor = 0
+      const retain = (end: number) => {
+        const from = at(edge.from, edge.to, cursor), to = at(edge.from, edge.to, end)
+        if (Math.hypot(to[0] - from[0], to[2] - from[2]) > 2 * EDGE_EPSILON) exposed.push({ ...edge, from, to })
+      }
+      for (const [start, end] of covered) {
+        if (start > cursor) retain(start)
+        cursor = Math.max(cursor, end)
+      }
+      if (cursor < 1) retain(1)
     }
-  })
-  if (added.size === 0) return plan
-  const primitives = plan.primitives.map((p, k) => {
-    const gaps = added.get(k)
-    if (!gaps || !('railGaps' in p || p.kind === 'deck' || p.kind === 'ramp' || p.kind === 'overpass' || p.kind === 'skybridge')) return p
-    const old = (p as { railGaps?: readonly RailGap[] }).railGaps ?? []
-    return { ...p, railGaps: [...old, ...gaps] } as ArchPrimitive
-  })
-  return { ...plan, primitives }
+    return exposed
+  }
 }

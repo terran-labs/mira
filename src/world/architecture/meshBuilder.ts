@@ -14,10 +14,11 @@
  */
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { withRouteRailGaps } from './routeJoins'
-import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
-import { anchorRampPointsToTerrain } from './rampGrounding'
-import { terrainAvenueSurface } from './avenueSurface'
+import { RouteGuards } from './routeJoins'
+import { guardChains, type GuardChain } from './guardChains'
+import { ribbonEdges, ribbonNormals } from './roadRibbon'
+import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
+import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import {
   RAMP_APPROACH,
@@ -35,7 +36,6 @@ import {
   type OnionDomeSpec,
   type OverpassSpec,
   type PlinthSkirtSpec,
-  type RailGap,
   type RampSpec,
   type RoomSpec,
   type SkybridgeSpec,
@@ -50,13 +50,18 @@ export interface RoleMeshData {
   readonly positions: Float32Array
   readonly normals: Float32Array
   readonly indices: Uint32Array
+  readonly avenueRanges?: ReadonlyArray<{ start: number; end: number }>
 }
 
 export { anchorRampPointsToTerrain } from './rampGrounding'
 
-export interface ColliderMeshData {
+interface TriangleMeshData {
   readonly vertices: Float32Array
   readonly indices: Uint32Array
+}
+
+export interface ColliderMeshData extends TriangleMeshData {
+  readonly guards?: TriangleMeshData
 }
 
 export interface BiosphereDomeAnchor {
@@ -75,7 +80,7 @@ export interface BuiltSpaceBase {
   readonly plan: SpaceBasePlan
   readonly lod: SpaceBaseLod
   readonly meshes: Readonly<Record<ArchMaterialRole, RoleMeshData>>
-  /** Combined drivable decks, ramps, skybridges, railings, pool floors, and solid dome/wall colliders. */
+  /** Drivable surfaces and structures, with guard contact triangles in their own query group. */
   readonly collider: ColliderMeshData
   /** Living Biosphere greenhouse dome centers/radii for swirling interior mist & fluttering butterflies. */
   readonly biosphereDomes: readonly BiosphereDomeAnchor[]
@@ -92,34 +97,8 @@ export const OPAQUE_ARCH_ROLES: readonly ArchMaterialRole[] = [
 ]
 
 type V3 = [number, number, number]
+const GUARD_HALF_THICKNESS = 0.26
 type RailSection = { left: V3; right: V3 }
-
-function normAngle(a: number): number {
-  let r = a % (Math.PI * 2)
-  if (r < -Math.PI) r += Math.PI * 2
-  if (r > Math.PI) r -= Math.PI * 2
-  return r
-}
-
-function inOpening(angle: number, openings?: readonly { readonly angle: number; readonly halfArc: number }[]): boolean {
-  if (!openings || openings.length === 0) return false
-  for (let i = 0; i < openings.length; i++) {
-    const o = openings[i]
-    if (Math.abs(normAngle(angle - o.angle)) <= o.halfArc) return true
-  }
-  return false
-}
-
-function inRailGap(x: number, z: number, gaps?: readonly RailGap[]): boolean {
-  if (!gaps || gaps.length === 0) return false
-  for (let i = 0; i < gaps.length; i++) {
-    const g = gaps[i]
-    const dx = x - g.x
-    const dz = z - g.z
-    if (dx * dx + dz * dz <= g.radius * g.radius) return true
-  }
-  return false
-}
 
 function footingBottomY(
   x: number,
@@ -141,8 +120,15 @@ class MeshCollector {
   private readonly idx: Record<ArchMaterialRole, number[]> = {
     shell: [], deck: [], glass: [], glow: [], trim: [], accent: [], foliage: [], soil: [], blossom: [],
   }
+  private readonly normalOverrides: Partial<Record<ArchMaterialRole, Map<number, V3>>> = {}
+  private readonly avenueRanges: Partial<Record<ArchMaterialRole, Array<{ start: number; end: number }>>> = {}
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
+  private readonly guardPos: number[] = []
+  private readonly guardIdx: number[] = []
+  private readonly guardVertex = new Map<string, number>()
+  readonly guards = new RouteGuards()
+  routeSurface = false
   readonly biosphereDomes: BiosphereDomeAnchor[] = []
   readonly clearance = new SupportClearance()
   readonly supports: Array<{ owner: number; emit: () => void }> = []
@@ -176,54 +162,49 @@ class MeshCollector {
     })
   }
 
-  constructor(readonly buildCollider = true, private readonly clearanceOnly = false) {}
+  constructor(readonly buildCollider = true, readonly clearanceOnly = false) {}
 
-  addColliderTri(a: V3, b: V3, c: V3): void {
-    if (!this.buildCollider) return
-    const cb = this.colPos.length / 3
-    this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-    this.colIdx.push(cb, cb + 1, cb + 2)
+  addGuard(
+    from: V3, to: V3, height: number, curb: number, glow: boolean, outwardX: number, outwardZ: number,
+    section?: readonly [number, number, number],
+  ): void {
+    if (this.clearanceOnly) return
+    const magnitude = Math.hypot(outwardX, outwardZ)
+    if (magnitude < 1e-6) return
+    this.guards.edges.push({ from, to, owner: this.clearance.owner, height: Math.max(1.8, height), curb, glow, section,
+      outward: [outwardX / magnitude, outwardZ / magnitude] })
   }
 
-  addColliderQuad(a: V3, b: V3, c: V3, d: V3): void {
-    this.addColliderTri(a, b, c)
-    this.addColliderTri(a, c, d)
+  addGuardApproach(section: number, triangles: readonly (readonly V3[])[]): void {
+    if (this.clearanceOnly) return
+    for (const [a, b, c] of triangles) this.guards.addSurface(this.clearance.owner, a, b, c, section)
   }
 
-  /**
-   * Emit a closed vertical full-height barrier wall collider (invisible; collider-only) between
-   * `p0` and `p1` rising by `height` metres so vehicles cannot clip through guard railings from
-   * either side while keeping the open futuristic stanchion + handrail silhouette visually crisp.
-   */
-  addColliderBarrier(p0: V3, p1: V3, height: number, halfThick = 0.14): void {
-    if (!this.buildCollider) return
-    const dx = p1[0] - p0[0], dz = p1[2] - p0[2]
-    const len = Math.hypot(dx, dz)
-    if (len < 1e-4) return
-    const rx = (-dz / len) * halfThick
-    const rz = (dx / len) * halfThick
-    const lB0: V3 = [p0[0] - rx, p0[1], p0[2] - rz]
-    const rB0: V3 = [p0[0] + rx, p0[1], p0[2] + rz]
-    const lB1: V3 = [p1[0] - rx, p1[1], p1[2] - rz]
-    const rB1: V3 = [p1[0] + rx, p1[1], p1[2] + rz]
-    const lT0: V3 = [lB0[0], lB0[1] + height, lB0[2]]
-    const rT0: V3 = [rB0[0], rB0[1] + height, rB0[2]]
-    const lT1: V3 = [lB1[0], lB1[1] + height, lB1[2]]
-    const rT1: V3 = [rB1[0], rB1[1] + height, rB1[2]]
-    // Outward-facing faces on all sides (left side, right side, top cap, and end caps).
-    this.addColliderQuad(lB0, lT0, lT1, lB1)
-    this.addColliderQuad(rB1, rT1, rT0, rB0)
-    this.addColliderQuad(lT0, rT0, rT1, lT1)
-    this.addColliderQuad(rB0, rT0, lT0, lB0)
-    this.addColliderQuad(lB1, lT1, rT1, rB1)
+  emitGuards(lod: SpaceBaseLod): void {
+    for (const chain of guardChains(this.guards.exposedEdges())) this.emitGuardChain(chain, lod)
   }
 
-  /** Join the collision faces of consecutive ribbon rails, capping only actual ends. */
-  addColliderRibbonRail(points: readonly V3[], enabled: Uint8Array, height: number): void {
+  private addGuardTri(a: V3, b: V3, c: V3): void {
     if (!this.buildCollider) return
-    const halfThick = 0.16
-    const segments = Array.from(enabled, (active, i) => {
-      if (!active) return undefined
+    const indices = [a, b, c].map(p => {
+      const key = p.join(',')
+      const existing = this.guardVertex.get(key)
+      if (existing !== undefined) return existing
+      const index = this.guardPos.length / 3
+      this.guardPos.push(...p)
+      this.guardVertex.set(key, index)
+      return index
+    })
+    if (new Set(indices).size === 3) this.guardIdx.push(...indices)
+  }
+
+  /** Derive the crash beam, handrail and welded contact slab from common mitered sections. */
+  private emitGuardChain({ points: chain, edges }: GuardChain, lod: SpaceBaseLod): void {
+    const halfThick = GUARD_HALF_THICKNESS
+    const closed = chain[0] === chain[chain.length - 1]
+    const points = closed ? chain.slice(0, -1) : chain
+    const height = Math.max(...edges.map(edge => edge.height))
+    const segments = Array.from(edges, (_, i) => {
       const a = points[i], b = points[(i + 1) % points.length]
       const dx = b[0] - a[0], dz = b[2] - a[2]
       const length = Math.hypot(dx, dz)
@@ -233,22 +214,83 @@ class MeshCollector {
       left: [p[0] - x, p[1], p[2] - z],
       right: [p[0] + x, p[1], p[2] + z],
     })
-    const top = (p: V3): V3 => [p[0], p[1] + height, p[2]]
-    const emit = (a: RailSection, b: RailSection): void => {
-      const aLeftTop = top(a.left), aRightTop = top(a.right)
-      const bLeftTop = top(b.left), bRightTop = top(b.right)
-      if (a.left !== b.left) this.addColliderQuad(a.left, aLeftTop, bLeftTop, b.left)
-      if (a.right !== b.right) this.addColliderQuad(b.right, bRightTop, aRightTop, a.right)
-      if (a.left === b.left) this.addColliderTri(aLeftTop, aRightTop, bRightTop)
-      else if (a.right === b.right) this.addColliderTri(aLeftTop, aRightTop, bLeftTop)
-      else this.addColliderQuad(aLeftTop, aRightTop, bRightTop, bLeftTop)
+    const above = (p: V3, dy: number): V3 => [p[0], p[1] + dy, p[2]]
+    const handrailHeight = 0.11
+    const beamHeight = 0.56
+    const mix = (a: V3, b: V3, t: number): V3 => [
+      a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+    ]
+    const inset = (s: RailSection, fraction: number): RailSection => ({
+      left: mix(s.left, s.right, fraction), right: mix(s.right, s.left, fraction),
+    })
+    const bands = (s: RailSection) => ({
+      beam: s,
+      handrail: inset(s, 0.34),
+    })
+    const contactQuad = (a: V3, b: V3, c: V3, d: V3): void => {
+      this.addGuardTri(a, b, c)
+      this.addGuardTri(a, c, d)
+    }
+    const skin = (a: V3, b: V3): void => {
+      if (a !== b) contactQuad(a, above(a, height), above(b, height), b)
+    }
+    const span = (
+      a: RailSection, b: RailSection, low: number, high: number,
+      sides: ArchMaterialRole, crown: ArchMaterialRole, marker = false,
+    ): void => {
+      const al = above(a.left, high), ar = above(a.right, high)
+      const bl = above(b.left, high), br = above(b.right, high)
+      this.addQuad(sides, above(a.left, low), al, bl, above(b.left, low))
+      this.addQuad(sides, above(b.right, low), br, ar, above(a.right, low))
+      if (marker) {
+        const sa = inset({ left: al, right: ar }, 0.44)
+        const sb = inset({ left: bl, right: br }, 0.44)
+        this.addQuad(crown, al, sa.left, sb.left, bl)
+        this.addQuad('glow', sa.left, sa.right, sb.right, sb.left)
+        this.addQuad(crown, sa.right, ar, br, sb.right)
+      } else this.addQuad(crown, al, ar, br, bl)
+      this.addQuad(sides, above(a.right, low), above(a.left, low), above(b.left, low), above(b.right, low))
+    }
+    const visibleEnd = (
+      s: RailSection, low: number, high: number, start: boolean, role: ArchMaterialRole,
+    ): void => {
+      const a = start ? s.right : s.left
+      const b = start ? s.left : s.right
+      this.addQuad(role, above(a, low), above(a, high), above(b, high), above(b, low))
+    }
+    const emit = (a: RailSection, b: RailSection, edge: GuardChain['edges'][number]): void => {
+      skin(a.left, b.left)
+      skin(b.right, a.right)
+      const aLeftTop = above(a.left, height), aRightTop = above(a.right, height)
+      const bLeftTop = above(b.left, height), bRightTop = above(b.right, height)
+      if (a.left === b.left) this.addGuardTri(aLeftTop, aRightTop, bRightTop)
+      else if (a.right === b.right) this.addGuardTri(aLeftTop, aRightTop, bLeftTop)
+      else contactQuad(aLeftTop, aRightTop, bRightTop, bLeftTop)
+
+      const visualA = bands(a), visualB = bands(b)
+      span(visualA.beam, visualB.beam, 0, beamHeight, 'trim', 'trim')
+      span(visualA.handrail, visualB.handrail, height - handrailHeight, height, 'trim', 'shell', edge.glow && lod === 0)
     }
     const cap = (s: RailSection, start: boolean): void => {
       const a = start ? s.right : s.left
       const b = start ? s.left : s.right
-      this.addColliderQuad(a, top(a), top(b), b)
+      contactQuad(a, above(a, height), above(b, height), b)
+      const { beam, handrail } = bands(s)
+      visibleEnd(beam, 0, beamHeight, start, 'trim')
+      visibleEnd(handrail, height - handrailHeight, height, start, 'trim')
     }
-    const closed = enabled.length === points.length
+    // Recess the posts within the crash beam's plan footprint and space them by metres.
+    // A tighter tessellation through a curve need not add a forest of stanchions.
+    const post = (a: RailSection, b: RailSection, start: number, end: number): void => {
+      const at = (t: number) => inset({ left: mix(a.left, b.left, t), right: mix(a.right, b.right, t) }, 0.36)
+      const from = at(start), to = at(end)
+      const low = beamHeight - 0.01, high = height - handrailHeight + 0.01
+      // The post top and bottom sit inside the solid rails.
+      this.addQuad('trim', above(from.left, low), above(from.left, high), above(to.left, high), above(to.left, low))
+      this.addQuad('trim', above(to.right, low), above(to.right, high), above(from.right, high), above(from.right, low))
+      visibleEnd(from, low, high, true, 'trim')
+      visibleEnd(to, low, high, false, 'trim')
+    }
     const startSections: Array<RailSection | undefined> = []
     const endSections: Array<RailSection | undefined> = []
     for (let i = 0; i < points.length; i++) {
@@ -279,7 +321,7 @@ class MeshCollector {
           // Bevel the outside of a sharp turn. The shared inside point keeps both walls joined.
           if (turn >= 0) a.right = b.right = p
           else a.left = b.left = p
-          emit(a, b)
+          emit(a, b, edges[i])
         }
       } else if (prev) {
         const end = section(p, prev.x * halfThick, prev.z * halfThick)
@@ -291,15 +333,45 @@ class MeshCollector {
         cap(start, true)
       }
     }
+    const spacing = lod <= 1 ? 4.2 : 8.4
+    const length = segments.reduce((sum, segment) => sum + (segment?.length ?? 0), 0)
+    const endInset = 0.1
+    const count = closed ? Math.max(1, Math.ceil(length / spacing))
+      : length < 1.2 ? 1 : Math.ceil((length - 2 * endInset) / spacing) + 1
+    const pitch = closed ? length / count : count === 1 ? 0 : (length - 2 * endInset) / (count - 1)
+    let nextPost = closed ? pitch * 0.5 : count === 1 ? length * 0.5 : endInset
+    let distance = 0
+    let postIndex = 0
     for (let i = 0; i < segments.length; i++) {
-      const a = startSections[i], b = endSections[i]
-      if (a && b) emit(a, b)
+      const a = startSections[i], b = endSections[i], segment = segments[i]
+      if (!a || !b || !segment) continue
+      emit(a, b, edges[i])
+
+      const end = distance + segment.length
+      while (postIndex < count && nextPost <= end + 1e-6) {
+        // A schedule over the whole chain gives a junction one post position.
+        // Move the post wholly onto the owning span so its corners stay recessed.
+        const width = Math.min(0.16 / segment.length, 0.9)
+        const middle = (nextPost - distance) / segment.length
+        const from = Math.max(0, Math.min(middle - width * 0.5, 1 - width))
+        if (segment.length >= 0.08) post(a, b, from, from + width)
+        postIndex++
+        nextPost += pitch
+      }
+      distance = end
     }
   }
 
-  addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false): void {
+  addTri(
+    role: ArchMaterialRole, a: V3, b: V3, c: V3, collide = false,
+    normals?: readonly [V3, V3, V3], avenuePavement = false,
+  ): void {
     // A quad with a held (shared) corner is one triangle; skip the empty one.
     if (a === b || b === c || a === c) return
+    if (this.routeSurface && collide && (role === 'deck' || role === 'glass') && !this.clearanceOnly
+      && (b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])) {
+      this.guards.addSurface(this.clearance.owner, a, b, c)
+    }
     if (this.collectFaces && (collide || role === 'glass')) {
       const upward = (b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])
       const road = upward && (role === 'deck' || this.elevatedFloor) && collide
@@ -310,6 +382,16 @@ class MeshCollector {
     const base = p.length / 3
     p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
     id.push(base, base + 1, base + 2)
+    if (normals) {
+      const overrides = this.normalOverrides[role] ??= new Map()
+      for (let i = 0; i < normals.length; i++) overrides.set(base + i, normals[i])
+    }
+    if (avenuePavement) {
+      const ranges = this.avenueRanges[role] ??= []
+      const last = ranges.at(-1)
+      if (last?.end === base) last.end += 3
+      else ranges.push({ start: base, end: base + 3 })
+    }
     if (collide && this.buildCollider) {
       const cb = this.colPos.length / 3
       this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
@@ -459,14 +541,19 @@ class MeshCollector {
         nArr[b] = nx; nArr[b + 1] = ny; nArr[b + 2] = nz
         nArr[c] = nx; nArr[c + 1] = ny; nArr[c + 2] = nz
       }
+      for (const [vertex, normal] of this.normalOverrides[role] ?? []) nArr.set(normal, vertex * 3)
       triCount += iArr.length / 3
-      meshes[role] = { positions: pArr, normals: nArr, indices: iArr }
+      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role] }
     }
     return {
       plan,
       lod,
       meshes,
-      collider: { vertices: new Float32Array(this.colPos), indices: new Uint32Array(this.colIdx) },
+      collider: {
+        vertices: new Float32Array(this.colPos),
+        indices: new Uint32Array(this.colIdx),
+        guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
+      },
       biosphereDomes: this.biosphereDomes,
       triangleCount: triCount,
       bounds: { min, max },
@@ -511,17 +598,15 @@ function emitDeck(
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15, railOpenings, railGaps } = d
+  const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15 } = d
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
-  const sides = lod <= 1 ? d.sides : lod === 2 ? Math.max(10, Math.round(d.sides * 0.6)) : Math.max(8, Math.round(d.sides * 0.45))
+  const sides = deckSideCount(d, lod)
   const yTop = y, yBot = y - thickness
-  const effRailH = Math.max(1.15, railHeight)
   const isGroundPlaza = innerRadius <= 0.2 && y > 0.08 && y <= 0.65
   const apronR = radius + 2.0
   for (let i = 0; i < sides; i++) {
     const a0 = yaw + (i / sides) * Math.PI * 2
     const a1 = yaw + ((i + 1) / sides) * Math.PI * 2
-    const aMid = (a0 + a1) * 0.5
     const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1)
     const oT0: V3 = [x + c0 * radius, yTop, z + s0 * radius]
     const oT1: V3 = [x + c1 * radius, yTop, z + s1 * radius]
@@ -554,42 +639,13 @@ function emitDeck(
       }
     }
 
-    // Sleek futuristic guard railings along exposed elevated deck rim segments (leaving ramp & skybridge openings clear!).
-    const rr = radius - 0.16
-    const p0: V3 = [x + c0 * rr, yTop, z + s0 * rr]
-    const p1: V3 = [x + c1 * rr, yTop, z + s1 * rr]
-    const railMidX = (p0[0] + p1[0]) * 0.5
-    const railMidZ = (p0[2] + p1[2]) * 0.5
-    if (guardRails && y > 1.5 && !inOpening(aMid, railOpenings) && !inRailGap(railMidX, railMidZ, railGaps)) {
-      if (lod <= 1) {
-        m.addBeam('trim', p0, [p0[0], yTop + effRailH, p0[2]], 0.08, false)
-        m.addBeam('glow', [p0[0], yTop + effRailH, p0[2]], [p1[0], yTop + effRailH, p1[2]], 0.065, false)
-        m.addBeam('trim', [p0[0], yTop + effRailH * 0.5, p0[2]], [p1[0], yTop + effRailH * 0.5, p1[2]], 0.055, false)
-        if (lod === 0) {
-          m.addBeam('accent', [p0[0], yTop + effRailH * 0.22, p0[2]], [p1[0], yTop + effRailH * 0.22, p1[2]], 0.04, false)
-        }
-        m.addQuad('trim', p0, [p0[0], yTop + 0.34, p0[2]], [p1[0], yTop + 0.34, p1[2]], p1, false)
-      } else if (lod === 2) {
-        m.addBeam('glow', [p0[0], yTop + effRailH, p0[2]], [p1[0], yTop + effRailH, p1[2]], 0.075, false)
+    if (guardRails && y > 1.5) {
+      m.addGuard(oT0, oT1, railHeight, 0.34, true, c0 + c1, s0 + s1)
+      if (innerRadius > 0.2) {
+        const q0: V3 = [x + c0 * innerRadius, yTop, z + s0 * innerRadius]
+        const q1: V3 = [x + c1 * innerRadius, yTop, z + s1 * innerRadius]
+        m.addGuard(q0, q1, railHeight, 0.34, true, -c0 - c1, -s0 - s1)
       }
-      // Full-height solid barrier collider (#552) so large vehicles never climb over deck railings.
-      m.addColliderBarrier(p0, p1, effRailH, 0.16)
-    }
-    if (guardRails && innerRadius > 1.2 && y > 1.5) {
-      const ir = innerRadius + 0.16
-      const q0: V3 = [x + c0 * ir, yTop, z + s0 * ir]
-      const q1: V3 = [x + c1 * ir, yTop, z + s1 * ir]
-      if (lod <= 1) {
-        m.addBeam('trim', q0, [q0[0], yTop + effRailH, q0[2]], 0.08, false)
-        m.addBeam('glow', [q0[0], yTop + effRailH, q0[2]], [q1[0], yTop + effRailH, q1[2]], 0.06, false)
-        if (lod === 0) {
-          m.addBeam('trim', [q0[0], yTop + effRailH * 0.5, q0[2]], [q1[0], yTop + effRailH * 0.5, q1[2]], 0.05, false)
-        }
-        m.addQuad('trim', q1, [q1[0], yTop + 0.34, q1[2]], [q0[0], yTop + 0.34, q0[2]], q0, false)
-      } else if (lod === 2) {
-        m.addBeam('glow', [q0[0], yTop + effRailH, q0[2]], [q1[0], yTop + effRailH, q1[2]], 0.07, false)
-      }
-      m.addColliderBarrier(q0, q1, effRailH, 0.16)
     }
   }
   if (d.glowRim && lod <= 2) {
@@ -627,8 +683,7 @@ function emitDeck(
 
 function emitRibbon(
   m: MeshCollector,
-  pts: readonly (readonly [number, number, number])[],
-  halfWidth: number,
+  road: ResolvedRoad,
   thickness: number,
   closed: boolean,
   curbHeight: number,
@@ -639,28 +694,50 @@ function emitRibbon(
   openTip: boolean,
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
-  railGaps?: readonly RailGap[],
 ): void {
+  const pts = road.points
   const n = pts.length
   if (n < 2) return
   const count = closed ? n : n - 1
-  const effRailH = Math.max(1.15, railHeight)
-  const { left: edgeL, right: edgeR, rightVecs } = ribbonEdges(pts, halfWidth, closed)
-  const railedSegments = guardRails && m.buildCollider ? [new Uint8Array(count), new Uint8Array(count)] : undefined
-  const railPoint = (i: number, side: number): V3 => {
-    const p = pts[i], r = rightVecs[i]
-    const offset = side * (halfWidth - 0.1)
-    return [p[0] + r[0] * offset, p[1], p[2] + r[1] * offset]
+  const { left: edgeL, right: edgeR, rightVecs } = road.edges
+  // The two Geodesic climbs meet on a level bend before either starts to
+  // rise. Guard the curve all the way to the adjoining road, but leave the
+  // straight approach apron open. The join solver trims both at the crossing.
+  const firstTurn = !closed && guardRails && !openTip
+    ? rightVecs.findIndex(([x, z], i) => i > 0 && x * rightVecs[i - 1][0] + z * rightVecs[i - 1][1] < 1 - 1e-6)
+    : -1
+  // A low spot in the centreline can be surrounded by exposed shoulders.
+  // Keep each side continuous from its first drop to its last. RouteGuards
+  // cuts the actual intersections afterwards, including the landing mouths.
+  const guardSpan = (side: V3[], sign: number): [number, number] => {
+    let first = count, last = -1
+    if (!guardRails) return [first, last]
+    for (let i = 0; i < n; i++) {
+      const [x, y, z] = side[i]
+      const [nx, nz] = rightVecs[i]
+      const p = pts[i]
+      const exposed = localGroundY
+        ? p[1] - localGroundY(p[0], p[2]) > 0.45 ||
+          y - localGroundY(x + sign * nx * GUARD_HALF_THICKNESS, z + sign * nz * GUARD_HALF_THICKNESS) > 0.45
+        : y > 0.35
+      if (!exposed) continue
+      if (closed) return [0, count - 1]
+      first = Math.min(first, i - 1)
+      last = i
+    }
+    if (last >= 0 && firstTurn >= 0) first = Math.min(first, firstTurn)
+    return [first, last]
   }
+  const [firstL, lastL] = guardSpan(edgeL, -1)
+  const [firstR, lastR] = guardSpan(edgeR, 1)
+  const up: V3 = [0, 1, 0]
+  const normals = m.clearanceOnly ? new Map<V3, V3>() : ribbonNormals(road.sections.flat())
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % n
     const p0 = pts[i], p1 = pts[j]
     const r0 = rightVecs[i], r1 = rightVecs[j]
-    const lT0: V3 = [p0[0] - r0[0] * halfWidth, p0[1], p0[2] - r0[1] * halfWidth]
-    const rT0: V3 = [p0[0] + r0[0] * halfWidth, p0[1], p0[2] + r0[1] * halfWidth]
-    const lT1: V3 = [p1[0] - r1[0] * halfWidth, p1[1], p1[2] - r1[1] * halfWidth]
-    const rT1: V3 = [p1[0] + r1[0] * halfWidth, p1[1], p1[2] + r1[1] * halfWidth]
-    const subW = halfWidth * 0.88
+    const lT0 = edgeL[i], rT0 = edgeR[i]
+    const lT1 = edgeL[j], rT1 = edgeR[j]
     // Ground-entry ramp segments extend their foundation skirt below actual local terrain so
     // side-slopes never show a floating gap beneath the ramp edges (#552).
     let botY0 = p0[1] - thickness
@@ -671,68 +748,29 @@ function emitRibbon(
       botY0 = Math.min(botY0, g0 - 0.8)
       botY1 = Math.min(botY1, g1 - 0.8)
     }
-    const lB0: V3 = [p0[0] - r0[0] * subW, botY0, p0[2] - r0[1] * subW]
-    const rB0: V3 = [p0[0] + r0[0] * subW, botY0, p0[2] + r0[1] * subW]
-    const lB1: V3 = [p1[0] - r1[0] * subW, botY1, p1[2] - r1[1] * subW]
-    const rB1: V3 = [p1[0] + r1[0] * subW, botY1, p1[2] + r1[1] * subW]
+    const base = (edge: V3, center: readonly [number, number, number], y: number): V3 => [
+      center[0] + (edge[0] - center[0]) * 0.88, y, center[2] + (edge[2] - center[2]) * 0.88,
+    ]
+    const lB0 = base(lT0, p0, botY0), rB0 = base(rT0, p0, botY0)
+    const lB1 = base(lT1, p1, botY1), rB1 = base(rT1, p1, botY1)
 
-    m.addQuad('deck', edgeL[i], edgeR[i], edgeR[j], edgeL[j], true)
+    for (const [a, b, c] of road.sections[i]) {
+      m.addTri('deck', a, b, c, true, [normals.get(a) ?? up, normals.get(b) ?? up, normals.get(c) ?? up])
+    }
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
 
+    // Keep the fitted footprint through a join where the deck replaces the ribbon top.
+    // The donor approach still defines the opening in the recipient's guard.
+    m.addGuardApproach(i, road.approach[i])
     const groundEntryFlare = !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
-    const railedHere = guardRails && !groundEntryFlare && !(openTip && i === count - 1) && (
-      localGroundY ? (p0[1] - localGroundY(p0[0], p0[2]) > 0.45 || p1[1] - localGroundY(p1[0], p1[2]) > 0.45) : (p0[1] > 0.35 || p1[1] > 0.35)
-    )
-    if (curbHeight > 0 && lod <= 1) {
-      const cw = 0.34
-      for (const s of [-1, 1]) {
-        const inner = halfWidth - cw
-        const outer = halfWidth + 0.08
-        const cmx = ((p0[0] + r0[0] * s * halfWidth) + (p1[0] + r1[0] * s * halfWidth)) * 0.5
-        const cmz = ((p0[2] + r0[1] * s * halfWidth) + (p1[2] + r1[1] * s * halfWidth)) * 0.5
-        if (inRailGap(cmx, cmz, railGaps)) continue
-        const a0: V3 = [p0[0] + r0[0] * s * inner, p0[1] + curbHeight, p0[2] + r0[1] * s * inner]
-        const b0: V3 = [p0[0] + r0[0] * s * outer, p0[1] + curbHeight, p0[2] + r0[1] * s * outer]
-        const a1: V3 = [p1[0] + r1[0] * s * inner, p1[1] + curbHeight, p1[2] + r1[1] * s * inner]
-        const b1: V3 = [p1[0] + r1[0] * s * outer, p1[1] + curbHeight, p1[2] + r1[1] * s * outer]
-        const role: ArchMaterialRole = glowRails ? 'glow' : 'trim'
-        m.addQuad(role, a0, b0, b1, a1, false)
-        const base0: V3 = [p0[0] + r0[0] * s * outer, p0[1], p0[2] + r0[1] * s * outer]
-        const base1: V3 = [p1[0] + r1[0] * s * outer, p1[1], p1[2] + r1[1] * s * outer]
-        const inBase0: V3 = [p0[0] + r0[0] * s * inner, p0[1], p0[2] + r0[1] * s * inner]
-        const inBase1: V3 = [p1[0] + r1[0] * s * inner, p1[1], p1[2] + r1[1] * s * inner]
-        m.addQuad(role, base0, b0, b1, base1, false)
-        m.addQuad('trim', inBase0, a0, a1, inBase1, false)
-      }
+    if (guardRails && !groundEntryFlare && !(openTip && i === count - 1)) {
+      const outwardX = r0[0] + r1[0], outwardZ = r0[1] + r1[1]
+      const adjacent: [number, number, number] = [i, closed ? (i + count - 1) % count : i - 1, closed ? (i + 1) % count : i + 1]
+      if (i >= firstL && i <= lastL) m.addGuard(edgeL[i], edgeL[j], railHeight, curbHeight, glowRails, -outwardX, -outwardZ, adjacent)
+      if (i >= firstR && i <= lastR) m.addGuard(edgeR[i], edgeR[j], railHeight, curbHeight, glowRails, outwardX, outwardZ, adjacent)
     }
-
-    // Futuristic stanchion + glowing top handrail + full-height solid barrier collider (#552, #542 rail gaps).
-    if (railedHere) {
-      for (const s of [-1, 1]) {
-        const b0 = railPoint(i, s), b1 = railPoint(j, s)
-        if (inRailGap((b0[0] + b1[0]) * 0.5, (b0[2] + b1[2]) * 0.5, railGaps)) continue
-        if (railedSegments) railedSegments[(s + 1) / 2][i] = 1
-        const t0: V3 = [b0[0], b0[1] + effRailH, b0[2]]
-        const t1: V3 = [b1[0], b1[1] + effRailH, b1[2]]
-        const mid0: V3 = [b0[0], b0[1] + effRailH * 0.55, b0[2]]
-        const mid1: V3 = [b1[0], b1[1] + effRailH * 0.55, b1[2]]
-        if (lod <= 1) {
-          if (lod === 0 || i % 2 === 0 || i === count - 1) {
-            m.addBeam('trim', b0, t0, 0.075, false)
-          }
-          m.addBeam(glowRails ? 'glow' : 'accent', t0, t1, 0.06, false)
-          m.addBeam('trim', mid0, mid1, 0.048, false)
-          if (lod === 0) {
-            m.addBeam('accent', [b0[0], b0[1] + effRailH * 0.25, b0[2]], [b1[0], b1[1] + effRailH * 0.25, b1[2]], 0.036, false)
-          }
-        } else if (lod === 2) {
-          m.addBeam(glowRails ? 'glow' : 'accent', t0, t1, 0.07, false)
-        }
-      }
-    }
-
   }
   if (supportEvery > 0) {
     const sides = lod === 0 ? 12 : lod === 1 ? 8 : lod === 2 ? 6 : 5
@@ -756,9 +794,6 @@ function emitRibbon(
         }
       })
     }
-  }
-  if (railedSegments) {
-    for (const side of [-1, 1]) m.addColliderRibbonRail(pts.map((_, i) => railPoint(i, side)), railedSegments[(side + 1) / 2], effRailH)
   }
 }
 
@@ -793,8 +828,10 @@ function emitAvenue(
   const { left, right } = ribbonEdges(points, halfWidth, false)
   const bands = [0, 0.025, 0.037, 0.07, 0.28, 0.496, 0.504, 0.72, 0.93, 0.963, 0.975, 1]
   let role: ArchMaterialRole = 'trim'
+  const normalAt = ground && !m.clearanceOnly ? avenueNormalSampler(ground, grid) : undefined
   const emit = (a: V3, b: V3, c: V3) => {
-    m.addTri(role, a, b, c, false)
+    const normals = normalAt ? [normalAt(a), normalAt(b), normalAt(c)] as const : undefined
+    m.addTri(role, a, b, c, false, normals, role === 'deck' || role === 'trim')
     if (m.collectFaces) m.clearance.addFace(a, b, c, 0, true)
   }
   const triangle = ground && grid ? terrainAvenueSurface(grid, ground, emit) : emit
@@ -822,13 +859,13 @@ function emitRamp(
   m: MeshCollector,
   r: RampSpec,
   lod: SpaceBaseLod,
+  road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const anchoredPts = r.terrainSeated ? r.points : anchorRampPointsToTerrain(r.points, r.halfWidth, localGroundY, r.groundEntry)
   emitRibbon(
-    m, anchoredPts, r.halfWidth, r.thickness, false,
+    m, road, r.thickness, false,
     r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, r.railGaps,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
   )
 }
 
@@ -836,13 +873,14 @@ function emitOverpass(
   m: MeshCollector,
   o: OverpassSpec,
   lod: SpaceBaseLod,
+  road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
   const step = o.pylons && o.pylons > 0 ? Math.max(2, Math.floor(o.points.length / o.pylons)) : 4
   emitRibbon(
-    m, o.points, o.halfWidth, o.thickness, Boolean(o.closed),
+    m, road, o.thickness, Boolean(o.closed),
     0.42, step, Boolean(o.glowRails),
-    Boolean(o.guardRails), o.railHeight ?? 1.15, false, lod, localGroundY, o.railGaps,
+    Boolean(o.guardRails), o.railHeight ?? 1.15, false, lod, localGroundY,
   )
 }
 
@@ -850,15 +888,15 @@ function emitSkybridge(
   m: MeshCollector,
   s: SkybridgeSpec,
   lod: SpaceBaseLod,
+  road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const pts = skybridgeCenterline(s.from, s.to)
-  const steps = pts.length - 1
+  const steps = road.points.length - 1
   const supportStep = s.pylons && s.pylons > 0 ? Math.max(2, Math.floor(steps / (s.pylons + 1))) : 0
   emitRibbon(
-    m, pts, s.halfWidth, s.thickness, false,
+    m, road, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
-    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY, s.railGaps,
+    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY,
   )
 }
 
@@ -937,30 +975,14 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
       true,
     )
   }
-  const railSegs = 12
   for (const side of [-1, 1]) {
-    const [bx, by, bz] = pt(side * (halfWidth * 0.62), ceilingHeight + 0.65, 0)
-    m.addBox('deck', bx, by, bz, halfWidth * 0.36, 0.35, halfL * 0.94, yaw, true)
-    const railX = side * (halfWidth * 0.96)
-    const rY = ceilingHeight + 1.0
-    const zStart = -halfL * 0.9, zEnd = halfL * 0.9
-    for (let is = 0; is < railSegs; is++) {
-      const zs0 = zStart + (is / railSegs) * (zEnd - zStart)
-      const zs1 = zStart + ((is + 1) / railSegs) * (zEnd - zStart)
-      const p0 = pt(railX, rY, zs0)
-      const p1 = pt(railX, rY, zs1)
-      if (inRailGap((p0[0] + p1[0]) * 0.5, (p0[2] + p1[2]) * 0.5, r.railGaps)) continue
-      if (lod <= 1) {
-        m.addBeam('glow', [p0[0], p0[1] + 1.15, p0[2]], [p1[0], p1[1] + 1.15, p1[2]], 0.06, false)
-        m.addBeam('trim', [p0[0], p0[1] + 0.55, p0[2]], [p1[0], p1[1] + 0.55, p1[2]], 0.05, false)
-        if (lod === 0 || is % 2 === 0) {
-          m.addBeam('trim', p0, [p0[0], p0[1] + 1.15, p0[2]], 0.075, false)
-        }
-      } else if (lod === 2) {
-        m.addBeam('glow', [p0[0], p0[1] + 1.15, p0[2]], [p1[0], p1[1] + 1.15, p1[2]], 0.07, false)
-      }
-      m.addColliderBarrier(p0, p1, 1.18, 0.16)
-    }
+    const flank = roomRoofFlank(r, side)
+    const [bx, by, bz] = pt(flank.center, flank.height - 0.35, 0)
+    m.addBox('deck', bx, by, bz, flank.halfWidth, 0.35, flank.halfLength, yaw, true)
+    const railX = flank.center + side * flank.halfWidth
+    const p0 = pt(railX, flank.height, -flank.halfLength), p1 = pt(railX, flank.height, flank.halfLength)
+    const inside = pt(flank.center, flank.height, -flank.halfLength)
+    m.addGuard(p0, p1, 1.18, 0.34, true, p0[0] - inside[0], p0[2] - inside[2])
   }
 
   for (const end of [-1, 1]) {
@@ -1978,8 +2000,7 @@ export function buildSpaceBaseGeometry(
   buildCollider = true,
   localGroundY?: (lx: number, lz: number) => number,
 ): BuiltSpaceBase {
-  const joined = withRouteRailGaps(plan)
-  const hasSupports = joined.primitives.some(p =>
+  const hasSupports = plan.primitives.some(p =>
     p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||
     (p.kind === 'deck' && (p.columns ?? 0) > 0) || (p.kind === 'skybridge' && (p.pylons ?? 0) > 0),
   )
@@ -1989,23 +2010,27 @@ export function buildSpaceBaseGeometry(
     // Use the collider tier even when the horizon mesh is requested first. Cache only station
     // choices, so a later tier needs neither the temporary faces nor another placement pass.
     const clearance = new MeshCollector(false, true)
-    emitBasePrimitives(clearance, joined, 1, true, localGroundY)
+    emitBasePrimitives(clearance, plan, 1, true, localGroundY)
     choices = clearance.emitSupports()
   }
   const m = new MeshCollector(buildCollider)
-  emitBasePrimitives(m, joined, lod, hasSupports && !choices, localGroundY)
+  emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
+  m.routeSurface = false
   const supportChoices = m.emitSupports(choices)
   if (hasSupports && (!cached || cached.ground !== localGroundY)) {
     baseSupports.set(plan, { ground: localGroundY, choices: supportChoices })
   }
+  m.emitGuards(lod)
   return m.finish(plan, lod)
 }
 
 function emitBasePrimitives(
-  m: MeshCollector, joined: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
+  m: MeshCollector, plan: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
 ): void {
-  for (const [index, prim] of joined.primitives.entries()) {
+  const roads = resolveRoads(plan.primitives, lod, localGroundY)
+  for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
+    m.routeSurface = prim.kind === 'deck' || prim.kind === 'room'
     m.collectFaces = collectFaces && prim.kind !== 'plinth'
     m.roadDepth = prim.kind === 'room' ? 0.7 : 'thickness' in prim ? prim.thickness : 0
     m.elevatedFloor = prim.kind === 'girih-rosette' && prim.orientation === 'horizontal' ||
@@ -2014,10 +2039,10 @@ function emitBasePrimitives(
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY); break
-      case 'avenue': emitAvenue(m, prim, localGroundY, joined.avenueTerrainGrid); break
-      case 'ramp': emitRamp(m, prim, lod, localGroundY); break
-      case 'overpass': emitOverpass(m, prim, lod, localGroundY); break
-      case 'skybridge': emitSkybridge(m, prim, lod, localGroundY); break
+      case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
+      case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
+      case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break
+      case 'skybridge': emitSkybridge(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'room': emitRoom(m, prim, lod); break
       case 'dome': emitDome(m, prim, lod); break
       case 'spire': emitSpire(m, prim, lod, localGroundY); break
@@ -2031,13 +2056,21 @@ function emitBasePrimitives(
   }
 }
 
+export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3 } as const
+
+const ROLE_FINISH: Partial<Record<ArchMaterialRole, number>> = {
+  deck: SPACE_BASE_FINISH.concrete,
+  shell: SPACE_BASE_FINISH.shell,
+  trim: SPACE_BASE_FINISH.trim,
+}
+
 /** Surface PBR + emissive metadata per opaque role: [roughness, metalness, emissiveBoost, pulseAmount]. */
 const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly [number, number, number, number]>> = {
-  shell: [0.38, 0.22, 0.0, 0.0],
-  deck: [0.64, 0.14, 0.0, 0.0],
-  trim: [0.34, 0.56, 0.0, 0.0],
-  accent: [0.40, 0.28, 0.12, 0.0],
-  glow: [0.20, 0.08, 2.25, 0.18],
+  shell: [0.54, 0.16, 0.0, 0.0],
+  deck: [0.83, 0.0, 0.0, 0.0],
+  trim: [0.57, 0.28, 0.0, 0.0],
+  accent: [0.46, 0.32, 0.06, 0.0],
+  glow: [0.36, 0.0, 1.05, 0.10],
   soil: [0.90, 0.02, 0.0, 0.0],
   foliage: [0.58, 0.04, 0.14, 0.0],
   blossom: [0.32, 0.06, 1.35, 0.22],
@@ -2045,8 +2078,8 @@ const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly
 
 /**
  * Merge all opaque architectural + botanical roles into 1 vertex-coloured `BufferGeometry`
- * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) so a whole
- * multi-structure space base draws in ONE opaque draw call.
+ * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) and the
+ * `aFinish` selector so a whole multi-structure space base draws in one opaque draw call.
  */
 export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeometry {
   let totalVerts = 0
@@ -2060,8 +2093,10 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   const normals = new Float32Array(totalVerts * 3)
   const colors = new Float32Array(totalVerts * 3)
   const surfaces = new Float32Array(totalVerts * 4)
+  const finishes = new Float32Array(totalVerts)
   const indices = new Uint32Array(totalIdx)
   const tmpColor = new THREE.Color()
+  const pavementColor = new THREE.Color()
 
   let vCursor = 0
   let iCursor = 0
@@ -2074,6 +2109,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
     normals.set(d.normals, vCursor * 3)
     tmpColor.set(pal[role])
     const [rough, metal, emis, pulse] = ROLE_SURFACE[role as Exclude<ArchMaterialRole, 'glass'>]
+    finishes.fill(ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain, vCursor, vCursor + vCount)
     for (let v = 0; v < vCount; v++) {
       const cOff = (vCursor + v) * 3
       colors[cOff] = tmpColor.r
@@ -2084,6 +2120,16 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
       surfaces[sOff + 1] = metal
       surfaces[sOff + 2] = emis
       surfaces[sOff + 3] = pulse
+    }
+    for (const { start, end } of d.avenueRanges ?? []) {
+      // The shoulder stays lighter than the lane. Both are rough pavement, not architectural trim.
+      pavementColor.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
+      for (let v = vCursor + start; v < vCursor + end; v++) {
+        pavementColor.toArray(colors, v * 3)
+        surfaces[v * 4] = 0.94
+        surfaces[v * 4 + 1] = 0.0
+        finishes[v] = SPACE_BASE_FINISH.plain
+      }
     }
     for (let k = 0; k < d.indices.length; k++) {
       indices[iCursor + k] = d.indices[k] + vCursor
@@ -2097,6 +2143,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geom.setAttribute('aSurface', new THREE.BufferAttribute(surfaces, 4))
+  geom.setAttribute('aFinish', new THREE.BufferAttribute(finishes, 1))
   geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.computeBoundingBox()
   geom.computeBoundingSphere()
@@ -2151,7 +2198,11 @@ export function buildSpaceBaseThreeGroup(built: BuiltSpaceBase): THREE.Group {
   return group
 }
 
-/** Attach Rapier static trimesh collider for all drivable decks, ramps, skybridges, curbs, and domes. */
+// Guard surfaces collide with chassis but do not supply ground to suspension rays.
+const GROUP_BASE_GUARD = 0x0010
+const attachedGuards = new WeakMap<RAPIER.Collider, RAPIER.Collider>()
+
+/** Attach the road/structure collider and its optional separate guard contact surface. */
 export function attachSpaceBaseCollider(
   world: RAPIER.World,
   built: BuiltSpaceBase,
@@ -2159,16 +2210,43 @@ export function attachSpaceBaseCollider(
   yaw = 0,
 ): RAPIER.Collider {
   const halfYaw = yaw * 0.5
-  const desc = RAPIER.ColliderDesc.trimesh(
-    built.collider.vertices,
-    built.collider.indices,
-    RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+  const desc = (mesh: TriangleMeshData) => RAPIER.ColliderDesc.trimesh(
+    mesh.vertices, mesh.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
   )
-    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-    .setFriction(0.9)
     .setTranslation(origin.x, origin.y, origin.z)
     .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
-  return world.createCollider(desc)
+  const surface = world.createCollider(desc(built.collider)
+    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+    .setFriction(0.9))
+  const guards = built.collider.guards
+  if (guards) {
+    const rail = world.createCollider(desc(guards)
+      .setCollisionGroups(groups(GROUP_BASE_GUARD, GROUP_ALL))
+      .setFriction(0.08)
+      .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
+      .setRestitution(0)
+      .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
+    attachedGuards.set(surface, rail)
+  }
+  return surface
+}
+
+/** A world wrap moves the road and its guard to the same tile without recreating either. */
+export function translateSpaceBaseCollider(
+  surface: RAPIER.Collider,
+  position: { readonly x: number; readonly y: number; readonly z: number },
+): void {
+  surface.setTranslation(position)
+  const rail = attachedGuards.get(surface)
+  if (rail?.isValid()) rail.setTranslation(position)
+}
+
+/** Remove both fixed colliders while keeping the primary handle as the base identity. */
+export function removeSpaceBaseCollider(world: RAPIER.World, surface: RAPIER.Collider): void {
+  const rail = attachedGuards.get(surface)
+  if (rail?.isValid()) world.removeCollider(rail, true)
+  attachedGuards.delete(surface)
+  if (surface.isValid()) world.removeCollider(surface, true)
 }
 
 /** Export a `BuiltSpaceBase` (plus an optional Omega Leviathan scale silhouette) to OBJ text for Blender renders. */

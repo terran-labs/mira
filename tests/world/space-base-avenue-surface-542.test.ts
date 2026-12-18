@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
 import { RAPIER } from '../../src/core/physics'
+import { avenueNormalSampler } from '../../src/world/architecture/avenueSurface'
 import { ARCH_PALETTES, type SpaceBasePlan } from '../../src/world/architecture/grammar'
-import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { buildMergedSolidBuffer, buildSpaceBaseGeometry, OPAQUE_ARCH_ROLES, SPACE_BASE_FINISH } from '../../src/world/architecture/meshBuilder'
 import { heightfieldDesc } from '../../src/world/terrain/collider'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -32,6 +33,43 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
   }
   const built = buildSpaceBaseGeometry(plan, 1, true, ground)
   expect(built.collider.indices).toHaveLength(0)
+  const solid = buildMergedSolidBuffer(built)
+  const colors = solid.getAttribute('color')
+  const finishes = solid.getAttribute('aFinish')
+  const surfaces = solid.getAttribute('aSurface')
+  const concrete = new THREE.Color(plan.palette.deck)
+  const vertexNormals = new Map<string, { role: string; normal: THREE.Vector3 }>()
+  let offset = 0, sharedRoles = 0, pavementVertices = 0
+  try {
+    for (const role of OPAQUE_ARCH_ROLES) {
+      const { positions, normals, avenueRanges } = built.meshes[role]
+      for (let i = 0; i < positions.length; i += 3) {
+        const key = Array.from(positions.subarray(i, i + 3), value => Math.round(value * 1e5)).join(',')
+        const normal = new THREE.Vector3().fromArray(normals, i)
+        const shared = vertexNormals.get(key)
+        if (shared) {
+          expect(normal.distanceTo(shared.normal)).toBeLessThan(1e-5)
+          if (role !== shared.role) sharedRoles++
+        } else {
+          vertexNormals.set(key, { role, normal })
+        }
+      }
+      for (const { start, end } of avenueRanges ?? []) {
+        for (let i = offset + start; i < offset + end; i++) {
+          expect(surfaces.getX(i)).toBeGreaterThan(0.85)
+          expect(surfaces.getY(i)).toBeLessThan(0.05)
+          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.plain)
+          expect(colors.getX(i) + colors.getY(i) + colors.getZ(i)).toBeLessThan(concrete.r + concrete.g + concrete.b)
+          pavementVertices++
+        }
+      }
+      offset += positions.length / 3
+    }
+    expect(sharedRoles).toBeGreaterThan(0)
+    expect(pavementVertices).toBeGreaterThan(0)
+  } finally {
+    solid.dispose()
+  }
 
   // Use the same PlaneGeometry indices as the Lab.
   const groundGeometry = new THREE.PlaneGeometry(size, size, resolution - 1, resolution - 1).rotateX(-Math.PI / 2)
@@ -88,5 +126,14 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
     world.free()
     material.dispose()
     groundGeometry.dispose()
+  }
+})
+
+it('keeps the same terrain normal on both sides of a rotated grid boundary', () => {
+  const ground = (x: number, z: number) => x * 0.37 - z * 0.23
+  const normalAt = avenueNormalSampler(ground, { baseX: 3, baseZ: 7, yaw: 0.72, cell: 4 })
+  const expected = new THREE.Vector3(-0.37, 1, 0.23).normalize()
+  for (const point of [[0, 0, 0], [2.1, 8, -3.2], [-8, -3, 6]] as const) {
+    expect(new THREE.Vector3(...normalAt([...point])).distanceTo(expected)).toBeLessThan(1e-8)
   }
 })

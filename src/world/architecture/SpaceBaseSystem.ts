@@ -33,6 +33,8 @@ import {
 import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
+  removeSpaceBaseCollider,
+  translateSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
@@ -244,7 +246,7 @@ export class SpaceBaseSystem implements System {
       }
       this.group.remove(entry.root)
       retire(entry.root)
-      if (entry.collider?.isValid()) this.world.removeCollider(entry.collider, true)
+      if (entry.collider) removeSpaceBaseCollider(this.world, entry.collider)
       entry.collider = null
     }
     this.entries.length = 0
@@ -555,7 +557,7 @@ export class SpaceBaseSystem implements System {
         entry.colTileZ = wz
         if (entry.collider?.isValid()) {
           pos.x = wx; pos.y = p.y; pos.z = wz
-          entry.collider.setTranslation(pos)
+          translateSpaceBaseCollider(entry.collider, pos)
         }
       }
       return
@@ -613,7 +615,7 @@ export class SpaceBaseSystem implements System {
         entry.colTileZ = wz
         if (entry.collider?.isValid()) {
           pos.x = wx; pos.y = p.y; pos.z = wz
-          entry.collider.setTranslation(pos)
+          translateSpaceBaseCollider(entry.collider, pos)
         }
         continue
       }
@@ -650,7 +652,7 @@ export class SpaceBaseSystem implements System {
           }
         }
         if (!keep) {
-          if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+          removeSpaceBaseCollider(this.world, entry.collider)
           entry.collider = null
           entry.colTileX = NaN
           entry.colTileZ = NaN
@@ -661,7 +663,7 @@ export class SpaceBaseSystem implements System {
           entry.colTileZ = tz
           if (entry.collider.isValid()) {
             pos.x = tx; pos.y = p.y; pos.z = tz
-            entry.collider.setTranslation(pos)
+            translateSpaceBaseCollider(entry.collider, pos)
           }
         }
         continue

@@ -38,6 +38,8 @@ import { archRng, range } from './grammar'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
+import { SPACE_BASE_FINISH } from './meshBuilder'
+import { spaceBaseFinish } from './spaceBaseFinish'
 
 const _sampleFloatUniform = () => uniform(0)
 const _sampleColorUniform = () => uniform(new THREE.Color())
@@ -64,10 +66,18 @@ export function createSpaceBaseSolidMaterial(
   useAdaptiveRoughEnvironment(mat, 0.84)
   const baseCol = attribute('color', 'vec3')
   const surfAttr = attribute('aSurface', 'vec4')
+  const finish = spaceBaseFinish().toVar()
+  const pearl = dot(baseCol, vec3(0.2126, 0.7152, 0.0722))
+  const role = attribute('aFinish', 'float')
+  const architecture = role.greaterThan(0.5)
+  const concrete = role.equal(SPACE_BASE_FINISH.concrete)
+  const mineral = vec3(pearl).mul(vec3(1.05, 1.02, 0.97))
+  const weathered = mix(baseCol, mineral, concrete.select(0.48, architecture.select(0.17, 0.0))).mul(finish.x.add(1))
   const pulse = sin(clock.mul(1.45)).mul(surfAttr.w).add(1.0)
   const gain = emissiveScale ?? float(1.0)
-  mat.colorNode = skipInNormalsPrePass(baseCol, vec3(0.5))
-  mat.roughnessNode = skipInNormalsPrePass(clamp(surfAttr.x, 0.08, 0.96), float(0.5))
+  mat.colorNode = skipInNormalsPrePass(weathered, vec3(0.5))
+  const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
+  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
   mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
   mat.emissiveNode = skipInNormalsPrePass(baseCol.mul(surfAttr.z).mul(pulse).mul(gain), vec3(0.0))
   return mat
@@ -102,11 +112,11 @@ export function createGeodesicGlassMaterial(
   mat.colorNode = mix(
     glassTint.mul(0.85),
     vec3(0.95, 0.99, 1.0),
-    clamp(fresnel.mul(0.55).add(poolShimmer.mul(0.32)), 0.0, 1.0),
+    clamp(fresnel.mul(0.35).add(poolShimmer.mul(0.25)), 0.0, 1.0),
   )
-  mat.roughnessNode = mix(float(0.12), float(0.06), poolMask)
-  mat.metalnessNode = float(0.18)
-  mat.emissiveNode = glassTint.mul(fresnel.mul(0.65).add(0.10).add(poolShimmer.mul(0.38)))
+  mat.roughnessNode = mix(float(0.20), float(0.12), poolMask)
+  mat.metalnessNode = float(0.0)
+  mat.emissiveNode = glassTint.mul(fresnel.mul(0.16).add(0.035).add(poolShimmer.mul(0.16)))
   mat.opacityNode = clamp(fresnel.mul(0.46).add(0.14).add(poolMask.mul(0.32)), 0.12, 0.78)
   return mat
 }

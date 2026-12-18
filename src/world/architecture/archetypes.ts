@@ -380,6 +380,7 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
 
   // Sweeping elevated 360-degree drivable overpass loop with open junction rail gaps.
   const loopSteps = 32
+  const loopHalfWidth = 4.9, rampHalfWidth = 4.6
   const loopPts: [number, number, number][] = []
   for (let i = 0; i < loopSteps; i++) {
     const a = baseYaw + (i / loopSteps) * Math.PI * 2
@@ -390,7 +391,7 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
     kind: 'overpass',
     points: loopPts,
     closed: true,
-    halfWidth: 4.9,
+    halfWidth: loopHalfWidth,
     thickness: 1.05,
     underClearance: loopY - 2.2,
     pylons: 8,
@@ -418,18 +419,32 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
     // held flat at the join height it stood up to 0.3 m proud of the loop beside it, a ledge
     // across the overpass lane (#542).
     const build = (from: number): [number, number, number][] => {
+      // Keep the surveyed toe and quarter turn fixed. As the ramp rises, its
+      // inside rail must clear the outside of the ring until the level landing.
+      const turnRadius = loopR + 7.2
+      const landingRadius = loopR + 1.2
+      const shoulderClearance = loopR + loopHalfWidth + rampHalfWidth + 1
+      const blendStart = loopR + 16
       const climb = buildLandingArcRampPoints({
         cx: 0, cz: 0,
         rStart: loopR + 17.5,
-        rClear: loopR + 7.2,
-        rLand: loopR + 1.2,
+        rClear: turnRadius,
+        rLand: landingRadius,
         yStart: 0.15,
         yEnd: joinY + 0.02,
         aStart: from,
         aEnd: aJoin,
         steps: 18,
-      }).map(([x, y, z]): [number, number, number] =>
-        y >= joinY + 0.02 - 1e-6 ? [x, loopY + Math.sin(Math.atan2(z, x) * 2) * 1.05 + 0.02, z] : [x, y, z])
+      }).map(([x, y, z]): [number, number, number] => {
+        const r = Math.hypot(x, z)
+        if (r >= blendStart) return [x, y, z]
+        const landed = y >= joinY + 0.02 - 1e-6
+        const t = (blendStart - r) / (blendStart - turnRadius)
+        const weight = landed ? (r - landingRadius) / (turnRadius - landingRadius) : t * t * (3 - 2 * t)
+        const scale = 1 + (shoulderClearance - turnRadius) * weight / r
+        const height = landed ? loopY + Math.sin(Math.atan2(z, x) * 2) * 1.05 + 0.02 : y
+        return [x * scale, height, z * scale]
+      })
       // A level lead-in, a quarter turn of LEAD_R, so the toe faces straight out from the base:
       // the climb starts along the ring, and a toe facing along it sent each ramp's approach
       // across its neighbour's low end on three-ramp rings (#542).
@@ -453,7 +468,7 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
     // Clear too of the ramps already placed, approach lanes included: one ramp's straight approach
     // crossed its neighbour's low end on real terrain and stopped every vehicle (#542).
     const clear = (f: number) => arcAvoids(f, aJoin, satAngles, 0.5) && arcAvoids(f, aJoin, taken, 0.3)
-      && !rampsConflict({ points: build(f), halfWidth: 4.6 }, placedRamps)
+      && !rampsConflict({ points: build(f), halfWidth: rampHalfWidth }, placedRamps)
     let aStart = aJoin - 0.96
     for (const span of [0.96, 0.85, 0.75, 0.65]) {
       if (clear(aJoin - span)) { aStart = aJoin - span; break }
@@ -461,11 +476,11 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
     }
     usedArcs.push([aStart, aJoin])
     const landed = build(aStart)
-    placedRamps.push({ points: landed, halfWidth: 4.6 })
+    placedRamps.push({ points: landed, halfWidth: rampHalfWidth })
     primitives.push({
       kind: 'ramp',
       points: landed,
-      halfWidth: 4.6,
+      halfWidth: rampHalfWidth,
       thickness: 0.9,
       curbHeight: 0.38,
       supportEvery: 4,
