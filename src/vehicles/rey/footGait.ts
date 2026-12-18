@@ -13,6 +13,8 @@ const smooth = (u: number) => u * u * (3 - 2 * u)
 /** Horizontal distance that a planted boot can travel relative to the hip before toe-off. */
 const SUPPORT_TRAVEL = 0.56
 const TOE_OFF_BLEND_TRAVEL = 0.20
+const UPHILL_SWING_REACH = 2.15
+const MAX_UPHILL_HANDOFFS = 2
 const TAU = Math.PI * 2
 
 /** Ease off the plant, cruise through the swing, and brake into touchdown. */
@@ -82,7 +84,11 @@ export class ReyFootGait {
   private uphillSwing: ReyGaitFoot | undefined
   private readonly uphillLanding = new Vector3()
   private readonly uphillDirection = new Vector3()
+  private readonly handoffRoot = new Vector3()
   private uphillTravel = 0
+  private uphillGrade = 0
+  private uphillCarry = 0
+  private recoveringUphill = false
   private uphillLift = 0
   private uphillEaseIn = 0.27
 
@@ -93,6 +99,8 @@ export class ReyFootGait {
     this.rootStep.set(0, 0, 0)
     this.moving = false
     this.uphillSwing = undefined
+    this.uphillCarry = 0
+    this.recoveringUphill = false
     this.hadTerrainProbe = false
     this.cycle = 0
     this.sideways = 0
@@ -208,24 +216,33 @@ export class ReyFootGait {
     return -normal.dot(this.direction) / Math.max(0.2, normal.y)
   }
 
+  private uphillReach(point: Vector3, root: Vector3, advance = 0): boolean {
+    const offset = this.offset.subVectors(point, root).addScaledVector(this.direction, -advance)
+    const drop = root.y + advance * this.uphillGrade - point.y
+    return offset.dot(this.direction) >= -Math.min(0.16, 0.09 / this.uphillGrade)
+      && offset.x * offset.x + offset.z * offset.z <= SUPPORT_TRAVEL * SUPPORT_TRAVEL
+      && drop <= REY_REST_HEIGHT + 0.17
+  }
+
   private startUphillSwing(support: ReyGaitFoot, root: Vector3, rotation: Quaternion,
     probe: ReyTerrainProbe, fromIdle: boolean, lift: number): boolean {
     const swing = support === this.left ? this.right : this.left
+    this.uphillGrade = this.climbGrade(support)
     const lead = this.offset.subVectors(support.sole.point, root).dot(this.direction)
     // Give a foot near the hip a shorter support interval than one already placed up the ramp.
-    const travel = Math.min(0.38, Math.max(fromIdle ? 0.14 : 0.10, lead + Math.min(0.16, 0.09 / this.climbGrade(support))))
+    const travel = Math.min(0.38, Math.max(fromIdle ? 0.14 : 0.10, lead + Math.min(0.16, 0.09 / this.uphillGrade)))
     const from = swing.sole.point
     const target = this.soleOffset(swing, rotation).add(root).addScaledVector(this.direction, travel * 1.65)
     const dx = target.x - from.x, dz = target.z - from.z
     // Shorten a long catch-up step instead of asking the lifted boot to accelerate across it.
-    const reach = Math.min(1, travel * 2.15 / Math.max(0.001, Math.hypot(dx, dz)))
-    if (!this.sampleAt(from.x + dx * reach, from.z + dz * reach, root.y, probe)
-      || this.terrain.point.y < support.sole.point.y) return false
+    const reach = Math.min(1, travel * UPHILL_SWING_REACH / Math.max(0.001, Math.hypot(dx, dz)))
+    if (!this.sampleAt(from.x + dx * reach, from.z + dz * reach, root.y, probe)) return false
 
     this.uphillSwing = swing
     this.uphillLanding.copy(this.terrain.point)
     this.uphillDirection.copy(this.direction)
     this.uphillTravel = travel
+    this.recoveringUphill = this.uphillLanding.y < support.sole.point.y || !this.uphillReach(this.uphillLanding, root, travel)
     this.uphillLift = lift * (fromIdle ? 0.42 : 0.50)
     this.uphillEaseIn = fromIdle ? 0.37 : 0.27
     support.stance = true
@@ -239,13 +256,10 @@ export class ReyFootGait {
     return true
   }
 
-  private advanceUphillSwing(foot: ReyGaitFoot, travel: number, nextLift: number, root: Vector3, rotation: Quaternion,
-    probe: ReyTerrainProbe | undefined, continueWalking: boolean, span: number): void {
-    foot.takeoffDistance += travel
-    const progress = Math.min(1, foot.takeoffDistance / this.uphillTravel)
+  private poseUphillSwing(foot: ReyGaitFoot, progress: number, referenceY: number, probe?: ReyTerrainProbe): boolean {
     const eased = walkingSwing(progress, this.uphillEaseIn)
     const point = foot.sole.point.lerpVectors(foot.takeoff, this.uphillLanding, eased)
-    const hit = probe?.(point.x, point.z, root.y, this.terrain) ?? false
+    const hit = probe?.(point.x, point.z, referenceY, this.terrain) ?? false
     // Follow the real surface under the swing. Keep the planned arc if terrain detail drops or a probe misses.
     if (hit) {
       point.y = Math.max(point.y, this.terrain.point.y)
@@ -258,17 +272,93 @@ export class ReyFootGait {
     foot.phase = 0.5 + support.phase
     this.cycle = (foot === this.left ? foot.phase : support.phase) % 1
     this.phase = this.cycle * TAU
-    if (progress < 1) return
+    if (hit && progress === 1) point.y = this.terrain.point.y
+    return hit || !probe
+  }
 
-    this.uphillSwing = undefined
-    foot.resetTakeoff()
-    foot.planted = hit || !probe
-    if (foot.planted) {
-      if (hit) point.y = this.terrain.point.y
-      if (continueWalking && probe && this.climbGrade(foot) > 0.25
-        && this.startUphillSwing(foot, root, rotation, probe, false, nextLift)) return
+  private recoverUphillSwing(foot: ReyGaitFoot, travel: number, root: Vector3, rotation: Quaternion,
+    probe?: ReyTerrainProbe): boolean {
+    const point = foot.sole.point
+    const target = this.soleOffset(foot, rotation).add(root).addScaledVector(this.direction, 0.08)
+    const dx = target.x - point.x, dz = target.z - point.z
+    const limit = travel * UPHILL_SWING_REACH
+    const reach = Math.min(1, limit / Math.max(0.001, Math.hypot(dx, dz)))
+    const x = point.x + dx * reach, z = point.z + dz * reach
+    if (!this.sampleAt(x, z, root.y, probe)) return false
+    if (this.terrain.point.y > point.y + limit) {
+      // Lift before advancing onto a taller surface encountered during recovery.
+      point.y += limit
+      return false
     }
+    point.x = x
+    point.z = z
+    // Follow the surface without dropping an already lifted sole suddenly onto it.
+    point.y = Math.max(this.terrain.point.y, point.y - travel)
+    foot.sole.normal.copy(this.terrain.normal)
+    foot.facing.copy(this.forward)
+    return point.y === this.terrain.point.y && this.uphillReach(point, root)
+  }
+
+  private advanceUphillSwing(travel: number, nextLift: number, root: Vector3, rotation: Quaternion,
+    probe: ReyTerrainProbe | undefined, continueWalking: boolean, span: number): void {
+    // Bound the number of terrain queries per pose, and keep anything we could not spend.
+    const carry = Math.min(this.uphillCarry, travel * 0.5)
+    this.uphillCarry -= carry
+    let remaining = travel + carry
+    if (remaining <= 0) return
+    for (let handoff = 0; handoff < MAX_UPHILL_HANDOFFS && this.uphillSwing; handoff++) {
+      const foot = this.uphillSwing
+      if (this.recoveringUphill) {
+        foot.takeoffDistance += remaining
+        if (this.recoverUphillSwing(foot, remaining, root, rotation, probe)) {
+          this.finishUphillSwing(foot, root, rotation, probe, continueWalking, span, nextLift, true)
+        }
+        return
+      }
+
+      const untilTouchdown = this.uphillTravel - foot.takeoffDistance
+      const reachedTouchdown = remaining >= untilTouchdown
+      const used = Math.min(remaining, untilTouchdown)
+      foot.takeoffDistance += used
+      remaining -= used
+      const progress = reachedTouchdown ? 1 : foot.takeoffDistance / this.uphillTravel
+      const fraction = travel > 0 ? Math.min(1, remaining / travel) : 0
+      const atContact = this.handoffRoot.copy(root).addScaledVector(this.rootStep, -fraction)
+      const hit = this.poseUphillSwing(foot, progress, atContact.y, probe)
+      if (!reachedTouchdown) {
+        if (!this.uphillReach(this.uphillLanding, root, this.uphillTravel - foot.takeoffDistance)) {
+          this.recoveringUphill = true
+        }
+        return
+      }
+
+      // A contact crossed within the update can be valid there but already behind the live root.
+      // Keep the swing alive until its touchdown can support the current pose.
+      if (hit && !this.uphillReach(foot.sole.point, root)) {
+        this.recoveringUphill = true
+        continue
+      }
+      this.finishUphillSwing(foot, atContact, rotation, probe, continueWalking, span, nextLift, hit)
+      if (remaining <= 0) return
+    }
+    if (this.uphillSwing) this.uphillCarry += remaining
+  }
+
+  private finishUphillSwing(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, probe: ReyTerrainProbe | undefined,
+    continueWalking: boolean, span: number, nextLift: number, landed: boolean): void {
+    if (!landed && continueWalking && probe) {
+      // No contact here. Bring this same foot forward while keeping any reachable support.
+      this.recoveringUphill = true
+      return
+    }
+    this.uphillSwing = undefined
+    this.recoveringUphill = false
+    foot.resetTakeoff()
+    foot.planted = landed
+    if (landed && continueWalking && probe && this.climbGrade(foot) > 0.25
+      && this.startUphillSwing(foot, root, rotation, probe, false, nextLift)) return
     // Use the contacts we still have when the slope ends or the planned touchdown misses.
+    this.uphillCarry = 0
     if (this.left.planted || this.right.planted) this.startFromIdle(root, rotation, span)
     else this.moving = false
     this.phase = this.cycle * TAU
@@ -306,6 +396,7 @@ export class ReyFootGait {
     if (speed < 0.22 && travel <= dt * 0.22) {
       this.moving = false
       this.uphillSwing = undefined
+      this.uphillCarry = 0
       this.settle(this.left, root, rotation, dt, reseat, probe)
       this.settle(this.right, root, rotation, dt, reseat, probe)
       return
@@ -321,10 +412,11 @@ export class ReyFootGait {
     if (this.uphillSwing) {
       if (this.uphillDirection.dot(this.direction) < 0 && (this.left.planted || this.right.planted)) {
         this.uphillSwing = undefined
+        this.uphillCarry = 0
         this.startFromIdle(root, rotation, span)
         this.phase = this.cycle * TAU
       } else {
-        this.advanceUphillSwing(this.uphillSwing, travel, lift, root, rotation, probe, slowWalk, span)
+        this.advanceUphillSwing(travel, lift, root, rotation, probe, slowWalk, span)
       }
       return
     }
