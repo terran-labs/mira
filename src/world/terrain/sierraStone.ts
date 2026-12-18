@@ -1,66 +1,56 @@
 import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
-// Adjacent reaches share their fault offset, giving the joint angular bends
-// instead of parallel slots. The narrow core and broad stain filter separately.
+// Adjacent reaches share their offsets. Each slab has its own joint width
+// and displacement, with a dark core and a broader, one-sided weathered lip.
 function splitFace(across: GroundNode, along: GroundNode, pixel: GroundNode, salt: number) {
   const row = float(along).floor().div(8).fract().mul(8).toVar()
   const t = float(along).fract().toVar()
   const next = row.add(1).div(8).fract().mul(8)
-  const offset = mix(hash(row.add(salt).toUint()), hash(next.add(salt).toUint()), t).mul(0.76)
-  const shifted = float(across).add(offset).toVar()
-  const strip = shifted.add(0.5).floor().div(8).fract().mul(8)
+  const offset = mix(hash(row.add(salt).toUint()), hash(next.add(salt).toUint()), t).sub(0.5).mul(0.37)
+  const phase = float(across).add(offset).add(0.5).toVar()
+  const strip = phase.floor().div(8).fract().mul(8)
   const block = hash(strip.add(salt * 17).toUint()).toVar()
-  const distance = shifted.add(0.5).fract().sub(0.5).abs()
-  const spread = float(pixel).mul(0.43)
-  const core = float(1).sub(smoothstep(0.022, spread.add(0.059), distance))
-    .mul(float(0.063).div(max(0.063, float(pixel))))
-  const stain = float(1).sub(smoothstep(0.036, block.mul(0.16).add(0.11).add(spread), distance))
-  const resolved = float(1).sub(smoothstep(0.22, 0.48, pixel))
-  return max(core.mul(0.86), stain.mul(0.70)).mul(resolved).mul(block.mul(0.62).add(0.38))
+  const edge = phase.fract().sub(0.5).sub(block.sub(0.5).mul(0.30)).toVar()
+  const aa = float(pixel).mul(0.48).min(0.09).toVar()
+  const coreWidth = block.mul(0.017).add(0.022)
+  const core = float(1).sub(smoothstep(0.009, coreWidth.add(aa), edge.abs()))
+    .mul(coreWidth.div(max(coreWidth, float(pixel))))
+  const shoulder = smoothstep(aa.add(0.025).negate(), 0.012, edge)
+    .mul(float(1).sub(smoothstep(0.028, block.mul(0.085).add(0.095).add(aa), edge)))
+    .mul(float(1).sub(smoothstep(0.22, 0.56, pixel)))
+  return vec2(core, shoulder).mul(block.mul(0.38).add(0.62))
 }
 
 // The derivatives passed in measure metres per internal scene pixel. The
 // joint filter projects those vectors across each fracture plane, in cycles.
 export function sierraJointInputs(p: GroundNode, inverseTile: GroundNode, dx: GroundNode, dy: GroundNode): GroundNode {
   const tile = float(inverseTile)
-  const a = vec3(tile.mul(32), 0.0032, tile.mul(16))
-  const b = vec3(tile.mul(-16), 0.015, tile.mul(32))
+  const a = vec3(tile.mul(24), -0.0014, tile.mul(16))
+  const b = vec3(tile.mul(-16), 0.0105, tile.mul(24))
   const width = (axis: GroundNode) => max(vec3(dx).dot(axis).abs(), vec3(dy).dot(axis).abs())
   return vec4(vec3(p).dot(a), vec3(p).dot(b), width(a), width(b)).toVar()
 }
 
-function weatheredStone(p: GroundNode, inside: GroundNode, joint: GroundNode, slow: GroundNode,
+function weatheredStone(inside: GroundNode, joint: GroundNode, slow: GroundNode,
   flecks: GroundNode, grain: GroundNode, footprint: GroundNode,
   exposure: GroundNode, snowpack: GroundNode, rich: boolean): GroundNode {
-  // Reuse the single mineral sample at a scale that survives across the lake.
-  const readable = float(1).sub(smoothstep(0.22, 0.60, float(footprint).mul(0.075))).toVar()
-  const mineral = float(0).toVar()
-  If(readable.greaterThan(0.001), () => {
-    mineral.assign(mx_noise_float(vec3(p).mul(vec3(0.075, 0.036, 0.075))
-      .add(slow.mul(0.31))).mul(readable).mul(float(inside)))
+  const a = float(joint.x).add(slow.mul(0.17))
+  const b = float(joint.y).add(slow.mul(0.12))
+  const jointFoot = max(float(joint.z), float(joint.w).mul(0.37)).toVar()
+  const primary = splitFace(a, b, jointFoot, 13).toVar()
+  const secondary = float(0).toVar()
+  // Short, subdued cross seams, with room between them for the long split.
+  const crossZone = smoothstep(0.10, 0.38, slow.negate()).toVar()
+  If(crossZone.greaterThan(0.002).and(primary.y.lessThan(0.18)), () => {
+    const cross = splitFace(b, a, max(float(joint.w), float(joint.z).mul(0.37)), 57).toVar()
+    secondary.assign(max(cross.x, cross.y.mul(0.63)).mul(crossZone)
+      .mul(float(1).sub(smoothstep(0.02, 0.18, primary.y))))
   })
-  const zone = slow.mul(0.71).add(mineral.mul(0.32)).toVar()
-  const a = float(joint.x).add(slow.mul(0.35)).add(flecks.mul(0.14))
-  const b = float(joint.y).add(slow.mul(0.23))
-  const seam = float(0).toVar()
-  const jointFoot = max(float(joint.z), float(joint.w).mul(0.76)).toVar()
-  // A face shows one fracture family at a time. The shorter cross fractures
-  // occupy separate pockets, separated from the main splits by clean granite.
-  If(zone.greaterThan(-0.035), () => {
-    seam.assign(splitFace(a, b, jointFoot, 13).mul(smoothstep(-0.035, 0.24, zone)))
-  }).ElseIf(zone.lessThan(-0.12), () => {
-    seam.assign(splitFace(b, a.mul(2), max(float(joint.w), float(joint.z).mul(1.52)), 57)
-      .mul(smoothstep(0.12, 0.39, zone.negate())).mul(0.66))
-  })
-  const feldspar = smoothstep(0.10, 0.39, mineral.add(flecks.mul(0.24)))
-  const darkGrain = smoothstep(0.19, 0.46, mineral.negate().add(slow.mul(0.29)))
-  const slab = smoothstep(-0.44, 0.44, mineral.mul(0.82).add(slow.mul(0.52)).add(flecks.mul(0.19)))
   const speckles = float(grain).mul(float(inside)).mul(float(1).sub(smoothstep(0.22, 0.69, footprint)))
-  const tone = slab.mul(0.51).add(0.35).add(feldspar.mul(0.15)).add(speckles.mul(rich ? 0.19 : 0.13))
-    .sub(darkGrain.mul(0.19)).clamp(0, 1)
-  const shadow = seam.mul(0.94).add(darkGrain.mul(0.32)).clamp(0, 1)
-  const relief = seam.mul(rich ? -0.73 : -0.47).add(mineral.mul(rich ? 0.57 : 0.35))
+  const tone = float(0.72).add(slow.mul(0.055)).add(flecks.mul(0.034)).add(speckles.mul(rich ? 0.07 : 0.045))
+  const shadow = max(max(primary.x, primary.y.mul(0.73)), secondary.mul(0.36)).clamp(0, 1)
+  const relief = max(primary.x, primary.y.mul(0.43)).mul(rich ? -0.61 : -0.40)
     .mul(float(exposure)).mul(float(1).sub(float(snowpack).mul(0.86)))
   return vec4(tone, shadow, relief, exposure)
 }
@@ -86,11 +76,13 @@ export function sierraStone(
     const inside = smoothstep(0, tile.mul(38), min(seam.x, seam.y))
     const slow = float(broad).mul(inside).toVar()
     const flecks = float(mid).mul(inside).toVar()
-    const exposure = smoothstep(granitic ? 0.024 : 0.029, granitic ? 0.22 : 0.29, float(slope).add(slow.mul(0.07).add(flecks.mul(0.055))
-      .mul(smoothstep(0.018, 0.12, float(slope))))).mul(float(backdrop)).toVar()
+    const exposedSlope = granitic ? smoothstep(0.05, 0.17, slope)
+      : smoothstep(0.029, 0.29, float(slope).add(slow.mul(0.07).add(flecks.mul(0.055))
+        .mul(smoothstep(0.018, 0.12, float(slope)))))
+    const exposure = exposedSlope.mul(float(backdrop)).toVar()
     If(exposure.greaterThan(0.001), () => {
       if (projected) {
-        out.assign(weatheredStone(p, inside, projected, slow, flecks, grain, sceneFootprint, exposure, snowpack, rich))
+        out.assign(weatheredStone(inside, projected, slow, flecks, grain, sceneFootprint, exposure, snowpack, rich))
         return
       }
       const y = float(p.y)
@@ -171,8 +163,8 @@ export function sierraLandColour(
     ? mix(mix(color(0x50573e), color(0x5a6048), mottled), color(0x777363), pale.mul(0.67))
       .mul(float(1).sub(dark.mul(0.34)))
     : mix(color(0x273d1e), color(0x838347), mottled).mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
-  const granite = mix(color(granitic ? 0x73695d : 0x464a50), color(granitic ? 0xd9c9ae : 0xcabfae), stone.x)
-    .mul(mix(vec3(1), granitic ? vec3(0.31, 0.34, 0.37) : vec3(0.21, 0.26, 0.32), stone.y))
+  const granite = mix(color(granitic ? 0x90867a : 0x464a50), color(granitic ? 0xcfc1aa : 0xcabfae), stone.x)
+    .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
   const dryGranite = granitic && sunward
     ? granite.mul(mix(vec3(1), vec3(1.16, 1.05, 0.88), sunward))
     : granite
