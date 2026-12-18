@@ -189,18 +189,42 @@ describe('local Rey / Omega transfer', () => {
       const truckInverse = new T.Matrix4()
       const triangle = new T.Triangle()
       const palm = new T.Vector3()
-      const failures: string[] = []
+      const groups = [
+        'right boot vs cape', 'right boot vs tail', 'left boot vs sill', 'right boot vs sill',
+        'windshield header', 'B-pillar bow', 'dash', 'left B-pillar',
+        'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
+      ] as const
+      type Group = typeof groups[number]
+      type Direction = 'entry' | 'exit'
+      type Finding = { count: number; lastStep: number; minClip?: number; maxClip?: number; witness: string }
+      const findings = { entry: new Map<Group, Finding>(), exit: new Map<Group, Finding>() }
+      const checked = { entry: 0, exit: 0 }
+      const record = (direction: Direction, group: Group, step: number, clip: number | undefined, detail: () => string) => {
+        const finding = findings[direction].get(group)
+        if (finding) {
+          if (finding.lastStep !== step) finding.count++
+          finding.lastStep = step
+          if (clip !== undefined) {
+            finding.minClip = Math.min(finding.minClip ?? clip, clip)
+            finding.maxClip = Math.max(finding.maxClip ?? clip, clip)
+          }
+          return
+        }
+        const sample = clip === undefined ? 'post-sweep' : `step ${step} (clip ${clip.toFixed(3)}s)`
+        findings[direction].set(group, { count: 1, lastStep: step, minClip: clip, maxClip: clip, witness: `${sample}: ${detail()}` })
+      }
       const coordinates = (point: T.Vector3) => point.toArray().map(value => Number(value.toFixed(4)))
-      const sweep = (direction: 'entry' | 'exit') => {
+      const sweep = (direction: Direction) => {
         for (let i = 0; i < 90; i++) {
           frame(FIXED_DT)
           const elapsed = (i + 1) * FIXED_DT
           const climbTime = direction === 'entry' ? elapsed : 1.85 - elapsed
-          const sample = `${direction} step ${i + 1} (clip ${climbTime.toFixed(3)}s)`
+          const fail = (group: Group, detail: () => string) => record(direction, group, i + 1, climbTime, detail)
           if (rey.rig.object.parent !== game.scene) {
-            failures.push(`${sample}: transfer ended early`)
+            fail('transfer ended early', () => 'rider detached before the sweep finished')
             break
           }
+          checked[direction]++
           omega.object.updateWorldMatrix(true, false)
           truckInverse.copy(omega.object.matrixWorld).invert()
 
@@ -209,19 +233,19 @@ describe('local Rey / Omega transfer', () => {
             poseBoot(boot)
             if (boot.name === 'right') {
               const contact = capeContact(boot)
-              if (contact) {
+              if (contact) fail(contact.part === 'cape' ? 'right boot vs cape' : 'right boot vs tail', () => {
                 const anklePoint = rey.rig.rightLeg.ankle.worldToLocal(hit.clone())
                 const truckPoint = hit.clone().applyMatrix4(truckInverse)
-                failures.push(`${sample}: right boot face ${contact.bootFace} crosses ${contact.part} face ${contact.cloth}; ankle-local ${coordinates(anklePoint)}, truck-local ${coordinates(truckPoint)}`)
-              }
+                return `boot face ${contact.bootFace}, ${contact.part} face ${contact.cloth}, ankle-local ${coordinates(anklePoint)}, truck-local ${coordinates(truckPoint)}`
+              })
             }
             for (const [j, face] of boot.faces.entries()) {
               triangle.a.copy(face.a).applyMatrix4(truckInverse)
               triangle.b.copy(face.b).applyMatrix4(truckInverse)
               triangle.c.copy(face.c).applyMatrix4(truckInverse)
               if (sill.intersectsTriangle(triangle)) {
-                const center = triangle.getMidpoint(new T.Vector3())
-                failures.push(`${sample}: ${boot.name} boot face ${boot.indices[j]} crosses sill; triangle center in truck frame ${coordinates(center)}`)
+                fail(boot.name === 'left' ? 'left boot vs sill' : 'right boot vs sill', () =>
+                  `boot face ${boot.indices[j]}, truck-local triangle center ${coordinates(triangle.getMidpoint(new T.Vector3()))}`)
                 break
               }
             }
@@ -231,7 +255,7 @@ describe('local Rey / Omega transfer', () => {
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
             const vertices = mesh.geometry.getAttribute('position')
             const index = mesh.geometry.getIndex()!
-            let structure: string | undefined
+            let structure: Group | undefined
             for (let j = 0; j < index.count && !structure; j += 3) {
               triangle.a.fromBufferAttribute(vertices, index.getX(j)).applyMatrix4(transform)
               triangle.b.fromBufferAttribute(vertices, index.getX(j + 1)).applyMatrix4(transform)
@@ -243,12 +267,17 @@ describe('local Rey / Omega transfer', () => {
               triangle.b.x += glassX(triangle.b.y)
               triangle.c.x += glassX(triangle.c.y)
               if (pillar.intersectsTriangle(triangle)) structure = 'left B-pillar'
+              if (structure) fail(structure, () => {
+                const center = triangle.getMidpoint(new T.Vector3())
+                center.x -= (glassX(triangle.a.y) + glassX(triangle.b.y) + glassX(triangle.c.y)) / 3
+                return `${mesh.name} face ${index.getX(j)},${index.getX(j + 1)},${index.getX(j + 2)}, truck-local triangle center ${coordinates(center)}`
+              })
             }
-            if (structure) failures.push(`${sample}: ${mesh.name} crosses ${structure}`)
           }
-          for (const { elbow } of [rey.rig.leftArm, rey.rig.rightArm]) {
+          for (const [side, { elbow }] of [rey.rig.leftArm, rey.rig.rightArm].entries()) {
             elbow.localToWorld(palm.set(0, -.263, -.003)).applyMatrix4(truckInverse)
-            if (!(dash.distanceToPoint(palm) > .025)) failures.push(`${sample}: palm near dash at ${coordinates(palm)}`)
+            if (!(dash.distanceToPoint(palm) > .025)) fail(side === 0 ? 'left palm near dash' : 'right palm near dash', () =>
+              `truck-local palm ${coordinates(palm)}`)
           }
         }
       }
@@ -258,11 +287,32 @@ describe('local Rey / Omega transfer', () => {
       for (let i = 0; i < 4; i++) frame(.05)
       sweep('entry')
       frame(.1)
-      if (!omega.craft.driver.object.visible) failures.push('entry did not hand off to the seated driver')
+      if (!omega.craft.driver.object.visible) record('entry', 'seated driver handoff', 0, undefined, () => 'seated driver remained hidden')
 
       swapper.swap('rey', 0, capturePlayerSwap(omega, world), presentation)
       sweep('exit')
-      expect(failures, failures.join('\n')).toEqual([])
+      const affectedGroups = findings.entry.size + findings.exit.size
+      if (affectedGroups > 0) {
+        const stats = (finding: Finding | undefined) => {
+          if (!finding) return '0'
+          const { count, minClip, maxClip } = finding
+          if (minClip === undefined || maxClip === undefined) return `${count} (post-sweep)`
+          return `${count} (${minClip.toFixed(3)} to ${maxClip.toFixed(3)}s)`
+        }
+        const lines = [
+          'Affected poses and clip ranges per guard, using the first matching contact at each pose.',
+          `Contact | Entry (${checked.entry}/90 poses) | Exit (${checked.exit}/90 poses)`,
+          ...groups.map(group => `${group} | ${stats(findings.entry.get(group))} | ${group === 'seated driver handoff' ? 'n/a' : stats(findings.exit.get(group))}`),
+          'First witness per affected group',
+        ]
+        for (const direction of ['entry', 'exit'] as const) {
+          for (const group of groups) {
+            const finding = findings[direction].get(group)
+            if (finding) lines.push(`${direction}, ${group}, ${finding.witness}`)
+          }
+        }
+        throw new Error(lines.join('\n'))
+      }
     } finally { dispose() }
   })
 
