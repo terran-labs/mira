@@ -5,6 +5,8 @@ import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
+import { SPECIES } from '../../src/world/terrain/forest'
+import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { apronGeometry } from '../../src/world/terrain/volcanics'
 import { buildBedTexture, createWaterSurface } from '../../src/world/water/surface'
 import { Underwater } from '../../src/world/water/underwater'
@@ -159,4 +161,41 @@ describe('compile-time mobile water shader tier (#445, #151)', () => {
       mobileStill.material.dispose()
     }
   }, 60_000)
+})
+
+it.each([['Mobile', 1], ['Desktop', 2]] as const)('builds %s Sierra water with a packed canopy and scene fog', (tier, profile) => {
+  params.set(qualityProfile.def.id, profile)
+  const lake = createWaterSurface('sea', true)
+  const size = 32, resolution = 9
+  const heightAt = (_x: number, z: number) => z / 4
+  const heights = Float32Array.from({ length: resolution ** 2 }, (_, i) => Math.floor(i / resolution) - 4)
+  const bed = buildBedTexture({ heights, resolution, size }, 0)
+  const geometry = apronGeometry({ size, heightAt }, 16)
+  try {
+    if (!lake.setSierraCanopy) throw new Error('The Sierra water material did not expose its canopy binding')
+    lake.setBed(bed)
+    lake.setSierraCanopy({
+      size,
+      settings: { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 },
+      trees: new Float32Array([
+        0, 2, 8, 1, SPECIES.alpineFir,
+        8, 1, 4, 1, SPECIES.bush,
+      ]),
+    })
+    const mesh = new THREE.Mesh(geometry, lake.material)
+    const encoder = new TextEncoder()
+    for (const [label, language, Builder, f16] of [
+      ['WGSL f16', 'wgsl', THREE.WGSLNodeBuilder, true],
+      ['WGSL f32', 'wgsl', THREE.WGSLNodeBuilder, false],
+      ['GLSL', 'glsl', THREE.GLSLNodeBuilder, false],
+    ] as const) {
+      const { vertex, fragment } = buildWithFog(mesh, Builder, f16)
+      console.log(`[sierra-water] ${tier} ${label}: vertex=${encoder.encode(vertex).byteLength} B, fragment=${encoder.encode(fragment).byteLength} B`)
+      expect(shaderScopeErrors(vertex, fragment, language), `${tier} Sierra ${label}`).toEqual([])
+    }
+  } finally {
+    geometry.dispose()
+    lake.material.dispose()
+    bed.texture.dispose()
+  }
 })
