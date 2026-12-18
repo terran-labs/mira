@@ -67,7 +67,6 @@ import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { createMobileSeaSurface } from './mobileSea'
 import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
 import { createSierraCanopyBed, type SierraCanopy } from './sierraCanopyBed'
-import { isGlacialBasin } from '../terrain/sierraBasin'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -799,9 +798,11 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   useWaterLighting(material)
   const p = positionWorld
   const bedMap = texture(NO_BED)
-  const sierraBed = alpineAscentLake && mode === 'sea' ? createSierraCanopyBed(texture => { bedMap.value = texture }) : null
-  const glacialGravel = sierraBed ? uniform(0).setGroup(renderGroup) : null
-  let sierraBedSize: number | undefined
+  const glacialGravel = alpineAscentLake && mode === 'sea' ? uniform(0).setGroup(renderGroup) : null
+  const sierraBed = glacialGravel ? createSierraCanopyBed((texture, glacial) => {
+    bedMap.value = texture
+    glacialGravel.value = Number(glacial)
+  }) : null
   if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
@@ -1974,22 +1975,14 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
 
   return {
     material,
-    ...(sierraBed && glacialGravel ? {
-      setSierraCanopy(data: SierraCanopy) {
-        sierraBed.setCanopy(data)
-        glacialGravel.value = Number(sierraBedSize === data.size && isGlacialBasin(data))
-      },
-    } : {}),
+    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      if (sierraBed && glacialGravel) {
-        glacialGravel.value = 0
-        sierraBedSize = bed.size
-        sierraBed.setBed(bed)
-      } else bedMap.value = bed.texture
+      if (sierraBed) sierraBed.setBed(bed)
+      else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },

@@ -57,6 +57,30 @@ it('reflects the planted tree species without changing the underwater relief or 
   }
 })
 
+it('uses glacial gravel on a treeless shore and clears it when the bed or terrain changes', () => {
+  const size = 32
+  const bed = buildBedTexture({ size, resolution: 9, heights: new Float32Array(81) }, 0)
+  let glacial = false
+  const canopy = createSierraCanopyBed((_, active) => { glacial = active })
+  const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 0 }
+  const data = { size, trees: new Float32Array(), settings }
+  try {
+    canopy.setBed(bed)
+    canopy.setCanopy(data)
+    expect(glacial).toBe(true)
+    canopy.setBed(bed)
+    expect(glacial).toBe(false)
+    canopy.setCanopy({ ...data, size: size * 2 })
+    expect(glacial).toBe(false)
+    canopy.setCanopy(data)
+    canopy.setCanopy({ ...data, settings: { ...settings, alpineRelief: 3 } })
+    expect(glacial).toBe(false)
+  } finally {
+    canopy.dispose()
+    bed.texture.dispose()
+  }
+})
+
 it('keeps a small reflected crown at a cell centre and leaves the gaps between plants open', () => {
   const size = 32
   const bed = buildBedTexture({ size, resolution: 9, heights: new Float32Array(81) }, 0)

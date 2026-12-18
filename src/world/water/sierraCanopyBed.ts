@@ -21,7 +21,7 @@ function filteredPeak(x: number, z: number, inverseRadius2: number): number {
 }
 
 /** R is the untouched bed. G is the tapered crown height from the actual generated trees. */
-export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void) {
+export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial: boolean) => void) {
   let bed: WaterBed | undefined
   let packed: THREE.DataTexture | undefined
   const release = () => { packed?.dispose(); packed = undefined }
@@ -30,19 +30,21 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void
     setBed(next: WaterBed) {
       release()
       bed = next
-      bind(next.texture)
+      bind(next.texture, false)
     },
     setCanopy(data: SierraCanopy) {
       release()
       if (!bed) return
-      bind(bed.texture)
+      // Bed style follows the adopted terrain even on a treeless shore.
+      const glacial = data.size === bed.size && isGlacialBasin(data)
+      bind(bed.texture, glacial)
       if (data.size !== bed.size || !data.settings.treeCover || !data.trees.length) return
       const { width, height, data: native } = bed.texture.image
       if (!(native instanceof Uint16Array) || width !== height || native.length !== width * height) return
       const values = new Uint16Array(native.length * 2)
       for (let i = 0; i < native.length; i++) values[i * 2] = native[i]
       const metre = width / bed.size
-      const willowHeight = isGlacialBasin(data) ? SIERRA_CROWN_HEIGHT.willow : 0
+      const willowHeight = glacial ? SIERRA_CROWN_HEIGHT.willow : 0
       const toHalf = THREE.DataUtils.toHalfFloat
       const wrap = (i: number) => ((i % width) + width) % width
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
@@ -77,7 +79,7 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture) => void
       packed.wrapS = packed.wrapT = THREE.RepeatWrapping
       packed.minFilter = packed.magFilter = THREE.LinearFilter
       packed.needsUpdate = true
-      bind(packed)
+      bind(packed, glacial)
     },
   }
 }
