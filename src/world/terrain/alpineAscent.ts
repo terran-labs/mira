@@ -45,6 +45,7 @@ type RoadJoin = {
   parent: readonly RoadPoint[]
   origin: Point
   sharedRoads?: readonly { road: Road; points: readonly RoadPoint[] }[]
+  wheelCells?: ReadonlySet<number>
 }
 
 /** Final approach from the upper-road junction, in driving order. */
@@ -387,6 +388,47 @@ function sampledGrade(sampler: HeightSampler, points: readonly Point[]): number 
   return peak
 }
 
+/** Keep every native triangle that supports an existing centre or tyre line.
+ * A full-width mask would also lock the steep verge the new lane must cross. */
+function preserveWheelCells(data: TerrainData, paths: readonly (readonly RoadPoint[])[]): Set<number> {
+  const cells = new Set<number>()
+  const half = data.size / 2, n = data.resolution
+  const mark = (x: number, z: number) => {
+    const col = Math.floor(x), row = Math.floor(z)
+    if (col < 0 || row < 0 || col >= n - 1 || row >= n - 1) return
+    const i = row * n + col
+    cells.add(i + 1)
+    cells.add(i + n)
+    cells.add(i + (x - col + z - row <= 1 ? 0 : n + 1))
+  }
+  for (const path of paths) for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], span = distance(a, b)
+    if (span < .01) continue
+    for (const side of [-1.1, 0, 1.1]) {
+      const x = (a.x + (b.z - a.z) * side / span + half) / data.cell
+      const z = (a.z - (b.x - a.x) * side / span + half) / data.cell
+      const dx = (b.x - a.x) / data.cell, dz = (b.z - a.z) / data.cell
+      const cuts = [0, 1]
+      for (const [start, delta] of [[x, dx], [z, dz], [x + z, dx + dz]]) {
+        if (Math.abs(delta) < 1e-8) continue
+        const end = start + delta
+        for (let edge = Math.ceil(Math.min(start, end)); edge <= Math.max(start, end); edge++) {
+          const t = (edge - start) / delta
+          if (t > 0 && t < 1) cuts.push(t)
+        }
+      }
+      cuts.sort((a, b) => a - b)
+      for (let j = 1; j < cuts.length; j++) {
+        const t = (cuts[j] + cuts[j - 1]) / 2
+        mark(x + dx * t, z + dz * t)
+      }
+      mark(x, z)
+      mark(x + dx, z + dz)
+    }
+  }
+  return cells
+}
+
 function conflictsWithRoad(data: TerrainData, p: Point, clearance: number, join?: RoadJoin): boolean {
   // The raster stores the closest shoulder of *any* graded road. Test the actual
   // segments and exempt only the parent segment within the junction footprint.
@@ -439,7 +481,7 @@ function cutCrest(
       ? join.sharedRoads.reduce((d, s) => Math.min(d, roadSample(s.points, x, z).distance), Infinity) : Infinity
     const junction = Math.min(parentDistance, sharedDistance)
     const joinsParent = junction < ROAD_FLAT_HALF + data.cell && join && !conflictsWithRoad(data, p, ROAD_FLAT_HALF, join)
-    if (flat >= bankReach || (data.roadDist[i] <= ROAD_FLAT_HALF && !joinsParent) || preserve?.(p)
+    if (flat >= bankReach || join?.wheelCells?.has(i) || (data.roadDist[i] <= ROAD_FLAT_HALF && !joinsParent) || preserve?.(p)
         || protectedSite(data, x, z, 6) || wet(data, x, z)) return
     const lakeward = lookout ? -(x - crest.x) * Math.sin(lookout.heading) - (z - crest.z) * Math.cos(lookout.heading) : 0
     const roll = .60 * smoothstep(4, crest.turnRadius - 3, lakeward)
@@ -462,9 +504,10 @@ function cutCrest(
     if (joinsParent) {
       // Keep the parent centre undisturbed and blend across the shared lane over
       // several cells. An on/off road mask here left a steep step at the fork.
-      // Keep a native cell around the existing tyre lines in the shared fork.
-      const protectedHalfWidth = sharedDistance < ROAD_FLAT_HALF + data.cell ? 7 : 2
-      height = data.heights[i] + (height - data.heights[i]) * smoothstep(protectedHalfWidth, ROAD_FLAT_HALF + data.cell, junction)
+      const weight = join?.wheelCells
+        ? smoothstep(ROAD_FLAT_HALF + data.cell, 7, ramp.distance)
+        : smoothstep(2, ROAD_FLAT_HALF + data.cell, junction)
+      height = data.heights[i] + (height - data.heights[i]) * weight
     }
     if (brakesHere) {
       const dx = x - last.x, dz = z - last.z
@@ -503,12 +546,15 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
       || distance(junction, region.road.points[0]) > .6 || region.stations[index] >= spine.junctionStation) return
 
   const nearbyRim = rim.points.slice(Math.max(0, rimIndex - 8), rimIndex + 10)
+  const nearbySpur = region.road.points.slice(0, 15)
+  const rimProfile = nearbyRim.map(p => ({ ...p, y: sampler.heightAt(p.x, p.z) }))
   const join: RoadJoin = {
     ...stockJoin(region.route, index),
     sharedRoads: [
       { road: rim, points: nearbyRim },
-      { road: region.road, points: region.road.points.slice(0, 15) },
+      { road: region.road, points: nearbySpur },
     ],
+    wheelCells: preserveWheelCells(data, [nearbyRim, nearbySpur]),
   }
   const controlA = { x: 60, z: -427 }
   const controlB = { x: 6, z: -454 }
@@ -521,7 +567,10 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
     const a = u ** 3, b = 3 * u * u * t, c = 3 * u * t * t, d = t ** 3
     const x = junction.x * a + controlA.x * b + controlB.x * c + shoreBend.x * d
     const z = junction.z * a + controlA.z * b + controlB.z * c + shoreBend.z * d
-    const y = junction.y + (end.y - junction.y) * smoothstep(.12, .9, t)
+    const shelf = junction.y + (end.y - junction.y) * smoothstep(.12, .9, t)
+    const native = roadSample(rimProfile, x, z).height
+    const departure = smoothstep(5, 31, distance(junction, { x, z }))
+    const y = i === 0 ? junction.y : native + (shelf - native) * departure
     points.push({ x, y, z })
   }
   // Continue east along the uphill bank, then curve away onto the turning pad.
@@ -556,8 +605,8 @@ function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: 
 
   const road: Road = { kind: 'hill', surface: 'granite', closed: false, width: ROAD_WIDTH, points, fords: [] }
   const rimTyres: RoadPoint[] = []
-  for (let i = 1; i < nearbyRim.length; i++) {
-    const a = nearbyRim[i - 1], b = nearbyRim[i], span = distance(a, b)
+  for (const path of [nearbyRim, nearbySpur]) for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], span = distance(a, b)
     if (span < .01) continue
     const steps = Math.ceil(span / data.cell)
     for (let j = 0; j <= steps; j++) for (const side of [-1.1, 1.1]) {
