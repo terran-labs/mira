@@ -49,7 +49,7 @@ import {
   BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
 } from './cloudColumns'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SIERRA_FILAMENTS, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudMid, postCloudUpsample,
@@ -1003,24 +1003,40 @@ export function cloudVolumeStrata(
   const layerNoise = (g: N, nx: N, nz: N, invNx: N, invNz: N, y: N | number): N =>
     noise(vec3(g.x.mul(nx), y, g.y.mul(nz)), vec2(nx, nz), vec2(invNx, invNz))
 
+  const filaments = SIERRA_FILAMENTS
+  const filamentDepth = (patch: N, strand: N, fine: N, strength: number): N => {
+    const envelope = smoothstep(filaments.envelopeFrom, filaments.envelopeTo, patch)
+    // Draw a ribbon around a contour of the stretched noise. Fine noise moves the
+    // contour and textures its core. It never cuts the broad envelope into cells.
+    const centre = fine.sub(0.5).mul(filaments.fineBend).add(filaments.centre)
+    const span = abs(strand.sub(centre)).toVar()
+    const veil = float(1).sub(smoothstep(0.02, filaments.veilWidth, span))
+    const thread = float(1).sub(smoothstep(0, filaments.threadWidth, span))
+    return veil.mul(0.52).add(thread.mul(fine.mul(0.35).add(0.13))).mul(envelope).mul(strength)
+  }
+
   /** Cirrus: long streaks drawn out along x, bent by a slow warp, with finer fibres in them. Optical depth. */
   const cirrusField = Fn(([g]: N[]) => {
     const out = float(0).toVar()
     const ev = evolve.toVar()
-    const patch = layerNoise(g, cirrusPatch, cirrusPatch, invCirrusPatch, invCirrusPatch, ev.mul(0.05).add(3.1))
+    const patch = layerNoise(g, cirrusPatch, cirrusPatch, invCirrusPatch, invCirrusPatch, ev.mul(0.05).add(3.1)).toVar()
     const patchScale = patch.mul(1.4).add(0.25).toVar()
-    const edge = mix(float(0.5), float(0.43), glacialSheets).toVar()
-    const streakShare = mix(float(0.62), float(0.78), glacialSheets).toVar()
-    const fibreShare = float(1).sub(streakShare).toVar()
-    // The two shares sum to one. The patch and streak bounds still skip empty sky.
-    If(patchScale.greaterThan(edge), () => {
+    const hasFilaments = glacialSheets.greaterThan(0.001).and(patch.greaterThan(filaments.envelopeFrom)).toVar()
+    const hasCloud = glacialSheets.lessThan(0.999).and(patchScale.greaterThan(0.5)).toVar()
+    If(hasCloud.or(hasFilaments), () => {
       const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 7.7).sub(0.5)
       const bent = vec2(g.x, g.y.add(warp.mul(1.3).mul(invCirrusAcross))).toVar()
       const streak = layerNoise(bent, cirrusLong, cirrusAcross, invCirrusLong, invCirrusAcross, ev.mul(0.1).add(1.3)).toVar()
-      If(streak.mul(streakShare).add(fibreShare).mul(patchScale).greaterThan(edge), () => {
-        const fibre = layerNoise(bent, cirrusLong.mul(3), cirrusAcross.mul(3), invCirrusLong.mul(1 / 3), invCirrusAcross.mul(1 / 3), 5.9)
-        const d = hermite(streak.mul(streakShare).add(fibre.mul(fibreShare)).mul(patchScale), edge, mix(float(1 / 0.42), float(1 / 0.52), glacialSheets)).toVar()
-        out.assign(d.mul(d).mul(0.5).add(d.mul(0.08)))
+      const hasBody = hasCloud.and(streak.mul(0.62).add(0.38).mul(patchScale).greaterThan(0.5))
+      If(hasBody.or(hasFilaments), () => {
+        const fibre = layerNoise(bent, cirrusLong.mul(3), cirrusAcross.mul(3), invCirrusLong.mul(1 / 3), invCirrusAcross.mul(1 / 3), 5.9).toVar()
+        If(hasBody, () => {
+          const d = hermite(streak.mul(0.62).add(fibre.mul(0.38)).mul(patchScale), 0.5, 1 / 0.42).toVar()
+          out.assign(d.mul(d).mul(0.5).add(d.mul(0.08)))
+        })
+        If(glacialSheets.greaterThan(0.001), () => {
+          out.assign(mix(out, filamentDepth(patch, streak, fibre, filaments.cirrusDepth), glacialSheets))
+        })
       })
     })
     return out
@@ -1031,27 +1047,30 @@ export function cloudVolumeStrata(
     const out = float(0).toVar()
     const ev = evolve.toVar()
     const patch = layerNoise(g, midPatch, midPatch, invMidPatch, invMidPatch, ev.mul(0.05).add(11.3)).toVar()
-    const ripScale = mix(patch.mul(1.2).add(0.4), patch.mul(0.65).add(0.65), glacialSheets).toVar()
-    const edge = mix(float(0.58), float(0.43), glacialSheets).toVar()
+    const ripScale = patch.mul(1.2).add(0.4).toVar()
+    const hasFilaments = glacialSheets.greaterThan(0.001).and(patch.greaterThan(filaments.envelopeFrom)).toVar()
     const hasLens = lens.greaterThan(0.001).toVar()
-    const hasRip = float(1).sub(lens).greaterThan(0.001).and(ripScale.greaterThan(edge)).toVar()
-    If(hasLens.or(hasRip), () => {
-      const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 9.1).sub(0.5)
+    const hasRip = glacialSheets.lessThan(0.999).and(float(1).sub(lens).greaterThan(0.001)).and(ripScale.greaterThan(0.58)).toVar()
+    If(hasLens.or(hasRip).or(hasFilaments), () => {
+      const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 9.1).sub(0.5).toVar()
       const bent = vec2(g.x.add(warp.mul(invMidAcross)), g.y)
       const rows = layerNoise(bent, midAcross, midLong, invMidAcross, invMidLong, 2.7).toVar()
       const rippled = float(0).toVar()
-      const rowShare = mix(float(0.55), float(0.40), glacialSheets).toVar()
-      const lumpShare = float(1).sub(rowShare).toVar()
-      If(hasRip.and(rows.mul(rowShare).add(lumpShare).mul(ripScale).greaterThan(edge)), () => {
+      If(hasRip.and(rows.mul(0.55).add(0.45).mul(ripScale).greaterThan(0.58)), () => {
         const lumps = layerNoise(g, midLumps, midLumps, invMidLumps, invMidLumps, ev.mul(0.1).add(6.1))
-        rippled.assign(hermite(rows.mul(rowShare).add(lumps.mul(lumpShare)).mul(ripScale), edge, mix(float(1 / 0.28), float(1 / 0.54), glacialSheets)))
+        rippled.assign(hermite(rows.mul(0.55).add(lumps.mul(0.45)).mul(ripScale), 0.58, 1 / 0.28))
       })
       const lensShape = float(0).toVar()
-      If(hasLens, () => {
-        // A lens is smooth inside and soft at its rim, drawn out along x, with a trace of the rows in it.
-        lensShape.assign(hermite(layerNoise(g, lensLong, lensAcross, invLensLong, invLensAcross, 4.4).mul(patch.mul(0.5).add(0.75)), 0.62, 1 / 0.18).mul(rows.mul(0.2).add(0.8)))
+      const fairShape = float(0).toVar()
+      If(hasLens.or(hasFilaments), () => {
+        const swept = vec2(g.x, g.y.add(warp.mul(invLensAcross).mul(glacialSheets)))
+        const strand = layerNoise(swept, lensLong, lensAcross, invLensLong, invLensAcross, 4.4).toVar()
+        If(hasLens, () => {
+          lensShape.assign(hermite(strand.mul(patch.mul(0.5).add(0.75)), 0.62, 1 / 0.18).mul(rows.mul(0.2).add(0.8)))
+        })
+        If(hasFilaments, () => { fairShape.assign(filamentDepth(patch, strand, rows, filaments.midDepth)) })
       })
-      out.assign(mix(rippled, lensShape, lens))
+      out.assign(mix(mix(rippled, lensShape, lens), fairShape, glacialSheets))
     })
     return out
   })
@@ -1081,10 +1100,10 @@ export function cloudVolumeStrata(
     const cream = vec3(...SIERRA_CLOUD_FILL.cream).mul(skyLight).add(sunlight.mul(frontShare.mul(SIERRA_CLOUD_FILL.sunlight)))
     const filled = mix(light, max(light, mix(sky, cream, body).mul(alpha)), blend)
     if (layer === 'deck') return filled
-    const white = vec3(...look.cream).mul(max(sky.r, max(sky.g, sky.b)).mul(look.sheetWhiteScale)).mul(alpha)
-    const softWhite = glacialSheets.mul(float(1).sub(localNight))
-      .mul(smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, alpha)).mul(look.sheetWhiteShare)
-    return mix(filled, max(filled, white), softWhite)
+    const white = vec3(...look.cream).mul(max(sky.r, max(sky.g, sky.b)).mul(look.sheetWhiteScale))
+      .add(sunlight.mul(frontShare.mul(look.sunlight)))
+    const scattered = mix(sky, white, smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, alpha)).mul(alpha)
+    return mix(filled, max(filled, scattered), glacialSheets.mul(float(1).sub(localNight)))
   }
 
   /** One thin layer where the sight line crosses its shell: premultiplied colour and opacity. */
@@ -1112,7 +1131,12 @@ export function cloudVolumeStrata(
       }
     })
     const envelope = field(g).mul(amount).mul(share)
-    const tau = (inlineDeck ? envelope.mul(shellDetail(g, field === cirrusField, lens)) : envelope).toVar()
+    const tau = envelope.toVar()
+    if (inlineDeck) {
+      If(glacialSheets.lessThan(0.999), () => {
+        tau.mulAssign(mix(shellDetail(g, field === cirrusField, lens), float(1), glacialSheets))
+      })
+    }
     If(tau.greaterThan(0.002), () => {
       // A grazing sight line crosses more of a thin layer, and at the shell's own limb the
       // layer is edge on: it thins out there rather than ending in a hard arc.

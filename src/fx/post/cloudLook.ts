@@ -231,6 +231,18 @@ export const SIERRA_CLOUD_FILL = {
   sheetWhiteShare: 0.85,
 }
 
+/** Fair Sierra vapour separates the slow density envelope from its wind-stretched strands. */
+export const SIERRA_FILAMENTS = {
+  envelopeFrom: 0.32,
+  envelopeTo: 0.78,
+  centre: 0.52,
+  fineBend: 0.19,
+  veilWidth: 0.29,
+  threadWidth: 0.085,
+  midDepth: 0.70,
+  cirrusDepth: 0.55,
+}
+
 /** Overcast or storm settings restore the normal deck. All consumers use the same fade. */
 export function sierraCloudSheets(daylight: number, coverage: number, density: number, storminess: number): number {
   if (!(daylight > 0)) return 0

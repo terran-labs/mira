@@ -62,6 +62,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
+import { SIERRA_CLOUD_FILL } from './cloudLook'
 import { CLOUD_SUN_HDR_CEIL, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -2419,19 +2420,29 @@ export class PostChain {
     // one skyBankFactor expansion instead of duplicating the fog-bank shader in two passes.
     const skyBanks = (this.sun as SunSource).fogLayers
     const cloudStages: Array<(inHdr: N, ctx: HdrPixelCtx, opacity?: N) => N> = backdrop ? [] : hdrStages
-    const edgeSky = backdrop && inlineCloud ? this.sky : null
+    const edgeSky = inlineCloud ? this.sky : null
     const compositeAtmosphere = (inHdr: N, rawCloud: N, bankShare: N, ctx: HdrPixelCtx, opacity?: N): N => {
       const cloud = edgeSky ? vec4(rawCloud).toVar() : rawCloud
       if (edgeSky) {
         const daylight = edgeSky.cloudGlacialDaylight
-        // The backdrop still has the scene colour before cloud composition. Reuse the
-        // already-read clear depth and keep out of near-sun or other bright HDR pixels.
-        If(daylight.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
+        const sheets = edgeSky.cloudGlacialSheets
+        const enabled = backdrop ? daylight : sheets
+        // Reuse clear depth on both composites. The cloud keeps its original alpha,
+        // so the sun and silhouettes still attenuate through the same path.
+        If(enabled.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
           .and(ctx.hasDepth.greaterThan(0.5)).and(ctx.d0.equal(1)), () => {
           ctx.ensureRay()
-          const diffuse = max(inHdr.r, max(inHdr.g, inHdr.b)).lessThanEqual(CLOUD_SUN_HDR_CEIL)
-          If(diffuse.and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
-            cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, inHdr.mul(cloud.a), cloud.a, daylight))
+          const peak = max(inHdr.r, max(inHdr.g, inHdr.b)).toVar()
+          If(peak.lessThanEqual(CLOUD_SUN_HDR_CEIL).and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
+            const diffuse = inHdr.mul(cloud.a).toVar()
+            if (backdrop) cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, diffuse, cloud.a, daylight))
+            If(sheets.greaterThan(0.001), () => {
+              const look = SIERRA_CLOUD_FILL
+              const core = smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, cloud.a)
+              const lit = vec3(...look.cream).mul(peak.mul(look.sheetWhiteScale)).mul(cloud.a)
+              const scattered = mix(diffuse, max(diffuse, lit), core)
+              cloud.rgb.assign(mix(cloud.rgb, max(cloud.rgb, scattered), sheets))
+            })
           })
         })
       }
