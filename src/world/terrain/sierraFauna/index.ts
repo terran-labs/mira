@@ -1,0 +1,299 @@
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../../core/Game'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { worldSeed } from '../../../../shared/params'
+import { markStaticCurveTree } from '../../curve'
+import { freezeMatrix } from '../../staticMatrix'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
+import { muleDeer } from './deer'
+import { beaver, chipmunk, cottontail } from './small'
+
+// Pocket locations are in Sierra terrain metres. Keep the visitors' pad at
+// (0, 22) open. Each resting animal faces local +X, feet on the sampled ground.
+const residents = [
+  { name:'Mule deer buck', kind:'buck', x:9, z:3, yaw:-.28, scale:1.01,  length:.66, width:.24, search:.62 },
+  { name:'Mule deer doe', kind:'doe', x:6.56, z:2.18, yaw:-2.57, scale:.91,  length:.62, width:.24, search:.56 },
+  { name:'Spotted fawn', kind:'fawn', x:7.03, z:4.01, yaw:-.45, scale:.57,  length:.42, width:.15, search:.37 },
+  { name:'Cottontail', kind:'rabbit', x:-3, z:6, yaw:-.22, scale:1,  length:.2, width:.095, search:.39 },
+  { name:'Young cottontail', kind:'kit', x:-3.76, z:6.34, yaw:-1.06, scale:.71,  length:.15, width:.07, search:.21 },
+  { name:'Beaver on the bank', kind:'beaver', x:5, z:-8, yaw:-.28, scale:1,  length:.59, width:.21, search:1.24 },
+  { name:'Chipmunk with a seed', kind:'chipmunk', x:-13, z:0, yaw:-.35, scale:1,  length:.125, width:.04, search:.38 },
+]
+
+function fitPatch(land: Ground, pose: typeof residents[number], random: () => number) {
+  let best: { x: number; y: number; z: number; height: Ground; cost: number } | undefined
+  const start = random()*Math.PI*2
+  for (let i = 0; i < 28; i++) {
+    const distance = pose.search*Math.sqrt(i/27)
+    const angle = start + i*2.399963
+    const x = pose.x + Math.cos(angle)*distance
+    const z = pose.z + Math.sin(angle)*distance
+    const y = land(x,z)
+    if (!(y > .025)) continue
+    const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw)
+    const height: Ground = (dx,dz) => land(x + dx*c + dz*s, z - dx*s + dz*c)
+    let spread = 0
+    for (const a of [-1,0,1]) {
+      for (const b of [-1,1]) {
+        const h = height(a*pose.length,b*pose.width)
+        if (!(h > .015)) spread = Infinity
+        spread = Math.max(spread,Math.abs(h-y))
+      }
+    }
+    const cost = spread / pose.scale + distance*.017
+    if (Number.isFinite(cost) && (!best || cost < best.cost)) best = {x,y,z,height,cost}
+    if (cost < .008) break
+  }
+  return best
+}
+
+// The moving beaver and its two diverging ripples need a clear, submerged lane.
+function swimLane(land: Ground) {
+  for (const z of [-18,-21,-24,-28,-33,-40,-48,-60]) {
+    for (const x of [4,0,-4,9,-10]) {
+      let deep = true
+      for (let i = -4; i <= 4 && deep; i++) {
+        for (const dz of [-1.55,0,1.55,2.85]) {
+          if (!(land(x+i,z+dz) < -.5)) deep = false
+        }
+      }
+      if (deep) return {x,z}
+    }
+  }
+}
+
+function wake(root: THREE.Group, mobile: boolean) {
+  const points: number[] = [], indices: number[] = [], colors: number[] = []
+  for (const side of [-1,1]) {
+    for (let ridge = 0; ridge < 3; ridge++) {
+      for (let i = 0; i <= 24; i++) {
+        const t = i/24
+        const x = .43 - t*1.55 - ridge*.18
+        const width = .037 + .49*Math.sqrt(t) + ridge*.06
+        const alpha = .27*(1-t)**1.4 * (1-ridge*.23)
+        for (const k of [-1,0,1]) {
+          points.push(x,.009 + ridge*.002,side*(width + k*(.012+.022*t)))
+          colors.push(.88,.98,1,k===0 ? alpha : 0)
+        }
+        const j = points.length/3 - 3
+        if (i) for (const k of [j,j+1]) indices.push(k-3,k-2,k,k,k-2,k+1)
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
+  geometry.setIndex(indices)
+  const ripple = new THREE.Mesh(geometry,scenery(new THREE.MeshBasicNodeMaterial({
+    transparent:true, depthWrite:false, vertexColors:true, side:THREE.DoubleSide,
+  }),mobile))
+  ripple.material.forceSinglePass = true
+  ripple.renderOrder = 3
+  registerAcrossWater(ripple, 'above')
+  root.add(ripple)
+  return ripple
+}
+
+// Ground-hugging occlusion fades to zero before the perimeter, even on sloping
+// patches. All seven residents and their hoof shadows share one draw.
+function contactBatch(land: Ground, parent: THREE.Group, mobile: boolean) {
+  const points: number[] = [], colors: number[] = [], indices: number[] = []
+  function shadow(x: number,z: number,yaw: number,rx: number,rz: number,opacity: number) {
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const offset = points.length/3
+    const segments = rx < .15 ? 8 : 16
+    const rings = rx < .15 ? 2 : 4
+    for (let i = 0; i <= rings; i++) {
+      const r = i/rings
+      for (let j = 0; j < segments; j++) {
+        const a = j * Math.PI*2/segments
+        const dx = rx*r*Math.cos(a), dz = rz*r*Math.sin(a)
+        const px = x + dx*c + dz*s, pz = z - dx*s + dz*c
+        points.push(px,land(px,pz)+.0035,pz)
+        colors.push(.037,.023,.013,opacity*(1-r*r)**3)
+        if (i) {
+          const n = offset + segments*i + j
+          const next = offset + segments*i + (j+1)%segments
+          indices.push(n-segments,next,n,next,n-segments,next-segments)
+        }
+      }
+    }
+  }
+  function finish() {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
+    geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
+    geometry.setIndex(indices)
+    const material = scenery(new THREE.MeshBasicNodeMaterial({
+      vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
+    }),mobile)
+    const mesh = new THREE.Mesh(geometry,material)
+    mesh.name = 'Wildlife ground occlusion'
+    freezeMatrix(mesh)
+    parent.add(mesh)
+    registerAcrossWater(mesh, 'above')
+    return mesh
+  }
+  return {shadow,finish}
+}
+
+type Pose = (phase: number, curiosity: number, turn: number, seconds: number, depth: number) => void
+interface Actor {
+  root: THREE.Group
+  animate: Pose
+  phase: number
+  range: number
+  radius: number
+  swimmer?: boolean
+  quietSince?: number
+  visit?: number
+  dive?: number
+  resume?: number
+  crowdedSince?: number
+}
+
+/** Local scenery only. No bodies, interaction targets, or separate animation loop. */
+export function createSierraFauna(game: Game, ground: Ground): {
+  update(seconds: number): void
+  dispose(): void
+} {
+  const { scene, camera } = game
+  const land = ground
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const seed = worldSeed.value
+  const group = joint(scene,'Sierra wildlife')
+  freezeMatrix(group)
+  const palette = materials(mobile)
+  const ctx = { mobile, palette, random:randomStream(seed ^ 0x72beaf) }
+  const contacts = contactBatch(land,group,mobile)
+  const actors: Actor[] = []
+  const poses = randomStream(seed ^ 0x7139)
+  for (const pose of residents) {
+    const fit = fitPatch(land,pose,poses)
+    if (!fit) continue
+    const {x,y,z,height} = fit
+    const {kind,scale,name,yaw} = pose
+    const root = joint(group,name,x,y,z)
+    root.rotation.y = yaw
+    root.scale.setScalar(scale)
+    freezeMatrix(root)
+    const ground: Ground = (dx,dz) => (height(dx*scale,dz*scale)-y)/scale
+    const deer = kind === 'buck' || kind === 'doe' || kind === 'fawn'
+    contacts.shadow(x,z,yaw,pose.length*1.35,pose.width*1.94,deer ? .19 : .52)
+    function feet(dx: number,dz: number) {
+      const px = x + scale*(dx*Math.cos(yaw)+dz*Math.sin(yaw))
+      const pz = z + scale*(dz*Math.cos(yaw)-dx*Math.sin(yaw))
+      const radius = deer ? .114 : kind==='chipmunk' ? .044 : kind==='beaver' ? .136 : .082
+      contacts.shadow(px,pz,yaw,radius*scale,radius*scale*.61,.68)
+      return ground(dx,dz)
+    }
+    let animate: Pose
+    if (deer) animate = muleDeer(ctx,root,kind,feet,ground(.624,0))
+    else if (kind === 'beaver') animate = beaver(ctx,root,false,feet)
+    else if (kind === 'chipmunk') animate = chipmunk(ctx,root,feet)
+    else animate = cottontail(ctx,root,kind==='kit',feet)
+    const phase = poses()*36
+    const range = Math.max(24, (mobile ? 86 : 156)*pose.length)
+    actors.push({root,animate,phase,range,radius:deer ? 13 : 8})
+  }
+  const shadows = contacts.finish()
+  const lane = swimLane(land)
+  let ripple: ReturnType<typeof wake> | undefined
+  if (lane) {
+    const name = 'Swimming beaver'
+    const root = joint(group,name,lane.x,0,lane.z)
+    const swimmer = joint(root,'Swimming pose',0,-.293,0)
+    swimmer.rotation.z = .19
+    const swim = beaver(ctx,swimmer,true,ground)
+    const trail = wake(root,mobile)
+    ripple = trail
+    const animate: Pose = (t,curiosity,turn,seconds,depth) => {
+      const a = t*.186
+      root.position.x = lane.x + 2.32*Math.sin(a)
+      root.position.z = lane.z + .79*(1-Math.cos(a))
+      root.rotation.y = -Math.atan2(.79*Math.sin(a),2.32*Math.cos(a))
+      swimmer.position.y = -.293 + .007*Math.sin(3.17*t) + curiosity*.018 - .27*depth
+      swimmer.rotation.z = .19 - .18*Math.sin(depth*Math.PI)
+      swimmer.visible = depth < 1
+      swimmer.rotation.x = .05*Math.sin(t*3.68)
+      trail.scale.z = .97 + .075*Math.sin(t*3.17)
+      trail.material.opacity = 1-depth
+      swim(t,curiosity,turn)
+    }
+    actors.push({root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10})
+  }
+  markStaticCurveTree(group)
+  const previous = camera.position.clone()
+  let last = 0
+  function update(seconds: number) {
+    const dt = seconds-last
+    last = seconds
+    const eye = camera.position
+    const gentle = dt>0 && dt<.6 && eye.distanceToSquared(previous)<(1.4*dt)**2
+    previous.copy(eye)
+    group.visible = eye.lengthSq() < 150*150
+    shadows.visible = eye.lengthSq() < 58*58
+    if (!group.visible) {
+      for (const actor of actors) actor.quietSince = undefined
+      return
+    }
+    for (const actor of actors) {
+      const { root, radius, range, phase, animate } = actor
+      const distance = eye.distanceToSquared(root.position)
+      root.visible = distance < range*range
+      if (!root.visible) {
+        actor.quietSince = undefined
+        if (!actor.swimmer) continue
+      }
+      // Stay a respectful distance. Passing at speed or closing right in
+      // earns no attention. Each visit ends in a long stretch of ordinary life.
+      const crowded = distance < 2.5*2.5
+      if (!gentle || distance >= radius*radius || crowded) {
+        actor.quietSince = undefined
+      } else {
+        actor.quietSince ??= seconds
+        if (seconds-actor.quietSince > 2.5+.65*Math.sin(phase) &&
+            seconds-(actor.visit ?? -Infinity)>18 && actor.dive == null) {
+          actor.visit = seconds
+        }
+      }
+      let depth = 0
+      if (actor.swimmer) {
+        if (crowded) {
+          actor.crowdedSince ??= seconds
+          if (seconds-actor.crowdedSince > .75) actor.dive ??= seconds
+        } else actor.crowdedSince = undefined
+        if (actor.dive != null) {
+          if (distance < radius*radius) actor.resume = undefined
+          else actor.resume ??= Math.max(actor.dive+12,seconds+3)
+          depth = THREE.MathUtils.smoothstep(seconds-actor.dive,0,1.7)
+          if (actor.resume != null) {
+            depth *= 1-THREE.MathUtils.smoothstep(seconds-actor.resume,0,2.3)
+            if (seconds>=actor.resume+2.3) actor.resume = actor.dive = undefined
+          }
+        }
+      }
+      const age = seconds-(actor.visit ?? -Infinity)
+      const curiosity = THREE.MathUtils.smoothstep(age,0,1.4)*(1-THREE.MathUtils.smoothstep(age,2.6,4.8))
+      const direction = Math.atan2(root.position.z-eye.z,eye.x-root.position.x)-root.rotation.y
+      const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
+      animate(seconds+phase,curiosity,turn,seconds,depth)
+    }
+  }
+  function dispose() {
+    group.removeFromParent()
+    unregisterAcrossWater(shadows)
+    if (ripple) unregisterAcrossWater(ripple)
+    retire(group)
+    group.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
+    palette.dispose()
+    shadows.material.dispose()
+    ripple?.material.dispose()
+    actors.length = 0
+    group.clear()
+  }
+  update(0)
+  return { update, dispose }
+}
