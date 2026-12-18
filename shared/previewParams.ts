@@ -473,10 +473,11 @@ export const alpineAscent = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
-/** Older Ascent rooms must retain the ground height under saved vehicles. */
+/** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
+ * 1 keeps the first sculpted valley and 2 selects the wider drainage folds. */
 export const alpineRelief = defineParam<number>({
   id: 'terrain.alpineRelief', label: 'Sculpted Alpine valley',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
 })
 
 /**

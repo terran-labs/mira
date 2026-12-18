@@ -48,7 +48,7 @@ describe('Alpine Ascent entry', () => {
     expect(currentTerrainSettings()).toMatchObject({
       kind: KIND_ALPINE,
       alpineAscent: 1,
-      alpineRelief: 1,
+      alpineRelief: 2,
       treeCover: cover,
       alpineValleyPilot: 1,
       alpineIceLine: 1,
@@ -60,6 +60,11 @@ describe('Alpine Ascent entry', () => {
   it.each([1, 373048] as const)('keeps the old seed %i ground when returning from a fresh landscape', seed => {
     const fresh = alpineAscentPlaytestURL(lab, seed)
     applyStartWorld(fresh.searchParams, null)
+    expect(worldSeed.value).toBe(seed)
+    expect(currentTerrainSettings()).toMatchObject({ kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 2 })
+
+    const firstValley = new URLSearchParams({ world: `alpine.${seed}~terrain.alpineAscent=1,terrain.alpineRelief=1,terrain.treeCover=0.7` })
+    applyStartWorld(firstValley, null)
     expect(worldSeed.value).toBe(seed)
     expect(currentTerrainSettings()).toMatchObject({ kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 1 })
 
@@ -98,16 +103,17 @@ describe('Alpine Ascent entry', () => {
     expect(currentTerrainSettings().treeCover).toBeGreaterThan(0)
   })
 
-  it.each([false, true])('restores a submerged pose in its private room with sculpted relief %s', sculpted => {
+  it.each([0, 1, 2])('restores a submerged pose in its private room with relief version %i', relief => {
     const entry = alpineAscentPlaytestURL(lab)
-    if (!sculpted) entry.searchParams.set('world', 'alpine.373048~terrain.alpineAscent=1,terrain.treeCover=0.7')
+    if (relief === 0) entry.searchParams.set('world', 'alpine.373048~terrain.alpineAscent=1,terrain.treeCover=0.7')
+    if (relief === 1) entry.searchParams.set('world', 'alpine.373048~terrain.alpineAscent=1,terrain.alpineRelief=1,terrain.treeCover=0.7')
     const query = visiblePlayURL(entry).searchParams
     const room = roomFromQuery(query)
     expect(isParallelRoom(room)).toBe(true)
     expect(query.get('world')).toBe(entry.searchParams.get('world'))
     const previous: ResumeSnapshot = {
       version: 1, savedAt: Date.now(), room, seed: 373048, entrySeed: 373048, wasHost: true,
-      world: sculpted ? { 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 1 } : { 'terrain.alpineAscent': 1 }, kind: 'buggy',
+      world: relief ? { 'terrain.alpineAscent': 1, 'terrain.alpineRelief': relief } : { 'terrain.alpineAscent': 1 }, kind: 'buggy',
       colors: { body: '#123456', accent: '#abcdef' },
       p: [250, 12, 30], q: [0, Math.SQRT1_2, 0, Math.SQRT1_2], v: [1, 0, 0], w: [0, 0, 0],
       wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
@@ -115,7 +121,7 @@ describe('Alpine Ascent entry', () => {
     const { saved, source } = applyStartWorld(query, { getItem: () => JSON.stringify(previous) })
     expect(source).toBe('resume')
     expect(saved).toEqual(previous)
-    expect(currentTerrainSettings()).toMatchObject({ kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: sculpted ? 1 : 0 })
+    expect(currentTerrainSettings()).toMatchObject({ kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: relief })
 
     const teleport = vi.fn<(position: Vector3) => void>()
     const setRotation = vi.fn<(rotation: Quaternion, wake: boolean) => void>()
