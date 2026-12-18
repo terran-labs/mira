@@ -435,16 +435,29 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
         aStart: from,
         aEnd: aJoin,
         steps: 18,
-      }).map(([x, y, z]): [number, number, number] => {
-        const r = Math.hypot(x, z)
-        if (r >= blendStart) return [x, y, z]
-        const landed = y >= joinY + 0.02 - 1e-6
-        const t = (blendStart - r) / (blendStart - turnRadius)
-        const weight = landed ? (r - landingRadius) / (turnRadius - landingRadius) : t * t * (3 - 2 * t)
-        const scale = 1 + (shoulderClearance - turnRadius) * weight / r
-        const height = landed ? loopY + Math.sin(Math.atan2(z, x) * 2) * 1.05 + 0.02 : y
-        return [x * scale, height, z * scale]
       })
+      const end = climb.length - 1, bend = end - 5
+      for (let k = 0; k <= bend; k++) {
+        const [x, y, z] = climb[k]
+        const r = Math.hypot(x, z)
+        if (r >= blendStart) continue
+        const t = (blendStart - r) / (blendStart - turnRadius)
+        const weight = t * t * (3 - 2 * t)
+        const scale = 1 + (shoulderClearance - turnRadius) * weight / r
+        climb[k] = [x * scale, y, z * scale]
+      }
+      // Ease into the radial landing before the climb ends. A tight turn at
+      // the crest folded the inside shoulder and its guard back into the lane.
+      const [sx, , sz] = climb[bend], [ex, , ez] = climb[end]
+      const cx = shoulderClearance * Math.cos(aJoin), cz = shoulderClearance * Math.sin(aJoin)
+      for (let k = bend + 1; k <= end; k++) {
+        const t = (k - bend) / (end - bend), u = 1 - t
+        const x = u * u * sx + 2 * u * t * cx + t * t * ex
+        const z = u * u * sz + 2 * u * t * cz + t * t * ez
+        const y = climb[k][1]
+        const height = y >= joinY + 0.02 - 1e-6 ? loopY + Math.sin(Math.atan2(z, x) * 2) * 1.05 + 0.02 : y
+        climb[k] = [x, height, z]
+      }
       // A level lead-in, a quarter turn of LEAD_R, so the toe faces straight out from the base:
       // the climb starts along the ring, and a toe facing along it sent each ramp's approach
       // across its neighbour's low end on three-ramp rings (#542).
