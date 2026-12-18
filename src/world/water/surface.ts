@@ -67,6 +67,7 @@ import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { createMobileSeaSurface } from './mobileSea'
 import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
 import { createSierraCanopyBed, type SierraCanopy } from './sierraCanopyBed'
+import { isGlacialBasin } from '../terrain/sierraBasin'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -799,6 +800,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   const p = positionWorld
   const bedMap = texture(NO_BED)
   const sierraBed = alpineAscentLake && mode === 'sea' ? createSierraCanopyBed(texture => { bedMap.value = texture }) : null
+  const glacialGravel = sierraBed ? uniform(0).setGroup(renderGroup) : null
+  let sierraBedSize: number | undefined
   if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
@@ -1665,7 +1668,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     return mix(lifted, color(FOAM), foam.mul(0.9))
   })() as N
   const lakeBody = sierra ? sierra.body(aboveBody, depth, foam) : aboveBody
-  const above = lakeLook ? (sierra ?? lakeLook).gravel(lakeBody, p.xz, depth, path, toEye, dist, foam) : aboveBody
+  const above = sierra && glacialGravel ? sierra.gravel(lakeBody, p.xz, depth, path, toEye, dist, foam, glacialGravel)
+    : lakeLook ? lakeLook.gravel(lakeBody, p.xz, depth, path, toEye, dist, foam) : aboveBody
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
@@ -1970,14 +1974,22 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
 
   return {
     material,
-    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
+    ...(sierraBed && glacialGravel ? {
+      setSierraCanopy(data: SierraCanopy) {
+        sierraBed.setCanopy(data)
+        glacialGravel.value = Number(sierraBedSize === data.size && isGlacialBasin(data))
+      },
+    } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      if (sierraBed) sierraBed.setBed(bed)
-      else bedMap.value = bed.texture
+      if (sierraBed && glacialGravel) {
+        glacialGravel.value = 0
+        sierraBedSize = bed.size
+        sierraBed.setBed(bed)
+      } else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },

@@ -1,11 +1,53 @@
 import { Fn, If, color, dot, float, fract, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
-import type { NodeBuilder } from 'three/webgpu'
+import type { Node, NodeBuilder } from 'three/webgpu'
 import { fogLayersOf } from '../weather/fog'
 import { airFogOf } from './underwater'
 import { liquidDaylightNode } from './daylight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL nodes
+
+/** Weight and tone of one stone, with compact support so both go to zero at its edge. */
+const glacialStone = Fn(([cell, point, patch]: [Node<'vec2'>, Node<'vec2'>, Node<'float'>]) => {
+  const hash = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar()
+  hash.addAssign(dot(hash, hash.yxz.add(33.33)))
+  const random = fract(hash.xxy.add(hash.yzz).mul(hash.zyx)).toVar()
+  const offset = random.xy.sub(0.5).mul(0.8)
+  const delta = point.sub(cell.add(0.5).add(offset)).toVar()
+  const longAxis = dot(delta, offset.yx.mul(vec2(-1, 1)).mul(2.4)).toVar()
+  const size = mix(float(0.20), float(0.56), random.z.mul(random.z).mul(patch).add(random.z.mul(0.34))).toVar()
+  const radius2 = dot(delta, delta).add(longAxis.mul(longAxis)).div(size.mul(size)).toVar()
+  const weight = float(1).sub(smoothstep(0.65, 1, radius2)).toVar()
+  // The dark seat and gently rounded crown keep the scatter in the bed's palette.
+  const crown = float(1).sub(smoothstep(0.06, 0.85, radius2))
+  const tone = random.z.mul(0.34).add(crown.mul(0.42)).add(0.12)
+  return vec2(weight, tone.mul(weight))
+}, { cell: 'vec2', point: 'vec2', patch: 'float', return: 'vec2' })
+
+function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: Node<'float'>): N {
+  // Shift and bend the lattice in world space. Its finer grit fades before it can shimmer.
+  const bend = vec2(sin(bed.y.mul(2.8).add(bed.x.mul(0.58))), sin(bed.x.mul(2.1).sub(bed.y.mul(0.72)))).toVar()
+  const warped = bed.add(bend.mul(0.16)).toVar()
+  const point = vec2(warped.x.mul(0.88).sub(warped.y.mul(0.47)), warped.x.mul(0.47).add(warped.y.mul(0.88))).mul(9.4).toVar()
+  const base = point.sub(0.5).floor().toVar()
+  const patch = bend.x.mul(bend.y).mul(0.22).add(0.40).toVar()
+  // Candidate changes happen at half-cell lines. With 0.4 jitter and 0.56 maximum radius,
+  // an omitted centre is at least 0.6 cells away and contributes zero on either side.
+  const stones = glacialStone(base, point, patch)
+    .add(glacialStone(base.add(vec2(1, 0)), point, patch))
+    .add(glacialStone(base.add(vec2(0, 1)), point, patch))
+    .add(glacialStone(base.add(vec2(1, 1)), point, patch)).toVar()
+  const matrix = mix(color(0x343a33), color(0x4a463a), patch)
+  const slate = vec3(color(0x3e413b))
+  const granite = vec3(color(0x777062))
+  const cover = stones.x.min(1).toVar()
+  const mineral = mix(matrix, slate, cover).add(granite.sub(slate).mul(stones.y.div(stones.x.max(1))))
+  const grit = sin(dot(warped, vec2(97, 61))).mul(sin(dot(warped, vec2(-72, 113)).add(bend.x.mul(3))))
+  const gritShare = float(1).sub(smoothstep(2.5, 8, distance)).mul(0.10)
+  const detail = float(1).sub(smoothstep(5, 15, distance))
+    .mul(mix(float(0.35), float(1), smoothstep(0.08, 0.28, viewHeight)))
+  return mix(matrix, mineral.mul(grit.mul(gritShare).add(1)), detail)
+}
 
 export const sierraLakeLook = {
   extinction: 0.49,
@@ -93,7 +135,7 @@ export const sierraLakeLook = {
       return vec4(radiance.mul(mask), float(1).sub(mask))
     })().toVar()
   },
-  gravel(body: N, xz: N, depth: N, path: N, toEye: N, distance: N, foam: N): N {
+  gravel(body: N, xz: N, depth: N, path: N, toEye: N, distance: N, foam: N, glacial: Node<'float'>): N {
     return Fn(() => {
       const out = vec3(body).toVar()
       If(depth.greaterThan(0.035).and(depth.lessThan(2.8)).and(path.lessThan(5.5)).and(distance.lessThan(25)), () => {
@@ -101,21 +143,26 @@ export const sierraLakeLook = {
         // A water/air IOR of 1.333 bends the bedwards ray even when the view grazes the surface.
         const slope = eye.xz.mul(0.75).div(eye.y.mul(eye.y).mul(0.5625).add(0.4375).sqrt())
         const bed = vec2(xz).sub(slope.mul(depth)).toVar()
-        const warp = vec2(sin(bed.y.mul(1.9)), sin(bed.x.mul(1.47))).mul(0.18)
-        const lattice = bed.add(warp).mul(vec2(4.3, 3.4)).toVar()
-        const cell = lattice.floor().toVar()
-        const hash = fract(cell.mul(vec2(0.1031, 0.11369))).toVar()
-        const stone = fract(dot(hash, hash.yx.add(19.19)).mul(7.31)).toVar()
-        const size = mix(float(0.22), float(0.64), fract(stone.mul(17.6))).toVar()
-        const centre = vec2(stone, fract(stone.mul(23.1))).sub(0.5).mul(0.52)
-        const delta = fract(lattice).sub(0.5).sub(centre).toVar()
-        const shape = vec2(delta.x.add(delta.y.mul(stone.sub(0.5))), delta.y.mul(1.32)).div(size).toVar()
-        const edge = float(1).sub(smoothstep(0.35, 0.91, dot(shape, shape)))
-        const mineral = mix(color(0x3b4640), color(0xa49a79), stone.mul(stone)).mul(edge.mul(0.22).add(0.78))
         const share = smoothstep(0.035, 0.18, depth).mul(float(1).sub(smoothstep(1.0, 2.8, depth)))
           .mul(float(1).sub(smoothstep(1.7, 5.5, path))).mul(float(1).sub(smoothstep(8, 25, distance)))
           .mul(float(1).sub(foam))
-        out.assign(mix(body, mineral, edge.mul(share).mul(0.44)))
+        If(glacial.greaterThan(0.5), () => {
+          const mineral = glacialGravel(bed, distance, eye.y)
+          out.assign(mix(body, mineral, share.mul(0.43)))
+        }).Else(() => {
+          const warp = vec2(sin(bed.y.mul(1.9)), sin(bed.x.mul(1.47))).mul(0.18)
+          const lattice = bed.add(warp).mul(vec2(4.3, 3.4)).toVar()
+          const cell = lattice.floor().toVar()
+          const hash = fract(cell.mul(vec2(0.1031, 0.11369))).toVar()
+          const stone = fract(dot(hash, hash.yx.add(19.19)).mul(7.31)).toVar()
+          const size = mix(float(0.22), float(0.64), fract(stone.mul(17.6))).toVar()
+          const centre = vec2(stone, fract(stone.mul(23.1))).sub(0.5).mul(0.52)
+          const delta = fract(lattice).sub(0.5).sub(centre).toVar()
+          const shape = vec2(delta.x.add(delta.y.mul(stone.sub(0.5))), delta.y.mul(1.32)).div(size).toVar()
+          const edge = float(1).sub(smoothstep(0.35, 0.91, dot(shape, shape)))
+          const mineral = mix(color(0x3b4640), color(0xa49a79), stone.mul(stone)).mul(edge.mul(0.22).add(0.78))
+          out.assign(mix(body, mineral, edge.mul(share).mul(0.44)))
+        })
       })
       return out
     })()

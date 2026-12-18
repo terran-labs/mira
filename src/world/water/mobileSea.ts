@@ -40,7 +40,8 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
-import { createSierraCanopyBed } from './sierraCanopyBed'
+import { createSierraCanopyBed, type SierraCanopy } from './sierraCanopyBed'
+import { isGlacialBasin } from '../terrain/sierraBasin'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -238,6 +239,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const p = positionWorld
   const bedMap = texture(NO_BED)
   const sierraBed = alpineAscentLake && mode === 'sea' ? createSierraCanopyBed(texture => { bedMap.value = texture }) : null
+  const glacialGravel = sierraBed ? uniform(0).setGroup(renderGroup) : null
+  let sierraBedSize: number | undefined
   if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
@@ -749,7 +752,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
       const lakeBody = sierra ? sierra.body(aboveCol, depth, foam) : aboveCol
-      const bodyWithGravel = lakeLook ? (sierra ?? lakeLook).gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
+      const bodyWithGravel = sierra && glacialGravel ? sierra.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam, glacialGravel)
+        : lakeLook ? lakeLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
       let sunSpec: N
@@ -855,14 +859,22 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
   return {
     material,
-    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
+    ...(sierraBed && glacialGravel ? {
+      setSierraCanopy(data: SierraCanopy) {
+        sierraBed.setCanopy(data)
+        glacialGravel.value = Number(sierraBedSize === data.size && isGlacialBasin(data))
+      },
+    } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      if (sierraBed) sierraBed.setBed(bed)
-      else bedMap.value = bed.texture
+      if (sierraBed && glacialGravel) {
+        glacialGravel.value = 0
+        sierraBedSize = bed.size
+        sierraBed.setBed(bed)
+      } else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },
