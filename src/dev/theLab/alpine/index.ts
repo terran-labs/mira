@@ -1,6 +1,6 @@
 import './alpine.css'
 import { waitForLabRelease } from '../lifetime'
-import { alpineAscentPlaytestURL, sierraPlaytestURL } from './entry'
+import { ALPINE_PLAYABLE_ENTRIES, alpinePlayableURL } from './entry'
 import { mountCalculator, mountWildlife } from './models'
 import references from './references.json'
 import systems from './systems.json'
@@ -156,9 +156,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
     </div>
     <p class="alpine-vista-help">Drag or use the arrow keys to look around. Zoom with Shift + wheel or the + and − keys. Compare the high ridges at 55% and 100% of each look’s haze.</p>
     <nav class="alpine-jumps" aria-label="Alpine study sections">
-      <a data-sierra-drive>Play Sierra Light</a>
-      <a data-sierra-seed-one>Play Sierra Light on seed 1</a>
-      <a data-alpine-seed-one>Earlier Ascent on seed 1</a>
+      ${ALPINE_PLAYABLE_ENTRIES.map(launch => `<a ${launch.attribute}>${launch.label}</a>`).join('')}
       <a href="#alpine-looks-title">Looks</a>
       <a href="#alpine-terrain-title">Terrain</a>
       <a href="#alpine-field-title">References</a>
@@ -271,12 +269,11 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   `
   panel.append(page)
   const entry = new URL(location.href)
-  for (const drive of page.querySelectorAll<HTMLAnchorElement>('[data-alpine-seed-one], [data-sierra-drive], [data-sierra-seed-one]')) {
-    const seed = drive.matches('[data-alpine-seed-one], [data-sierra-seed-one]') ? 1 : undefined
-    const address = drive.matches('[data-sierra-drive], [data-sierra-seed-one]') ? sierraPlaytestURL : alpineAscentPlaytestURL
-    drive.href = address(entry, seed).href
+  for (const launch of ALPINE_PLAYABLE_ENTRIES) {
+    const drive = page.querySelector<HTMLAnchorElement>(`[${launch.attribute}]`)!
+    drive.href = alpinePlayableURL(entry, launch).href
     drive.addEventListener('click', event => {
-      drive.href = address(entry, seed).href
+      drive.href = alpinePlayableURL(entry, launch).href
       if (entry.searchParams.get('portal') !== '1' || window.parent === window) return
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
       event.preventDefault()

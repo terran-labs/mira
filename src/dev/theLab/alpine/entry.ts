@@ -29,3 +29,22 @@ export function alpineAscentPlaytestURL(entry: URL, seed: 1 | typeof ALPINE_VALL
     },
   }, entry)
 }
+
+type AlpinePlayableEntry = {
+  kind: 'sierra' | 'ascent'
+  seed: 1 | typeof ALPINE_VALLEY_SEED
+  attribute: string
+  label: string
+}
+
+/** The surveyed Ascent stays reachable by its existing links while its lake approach is deferred. */
+export const ALPINE_PLAYABLE_ENTRIES: readonly AlpinePlayableEntry[] = [
+  { kind: 'sierra', seed: ALPINE_VALLEY_SEED, attribute: 'data-sierra-drive', label: 'Play Sierra Light' },
+  { kind: 'sierra', seed: 1, attribute: 'data-sierra-seed-one', label: 'Play Sierra Light on seed 1' },
+  { kind: 'ascent', seed: 1, attribute: 'data-alpine-seed-one', label: 'Earlier Ascent on seed 1' },
+]
+
+export function alpinePlayableURL(entry: URL, launch: AlpinePlayableEntry): URL {
+  const address = launch.kind === 'sierra' ? sierraPlaytestURL : alpineAscentPlaytestURL
+  return address(entry, launch.seed)
+}
