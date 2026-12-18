@@ -47,9 +47,12 @@ const cirqueEast: readonly Crest[] = [
   [-.37, .73, 158], [-.11, .73, 190], [.14, .68, 267], [.36, .60, 337],
   [.55, .49, 493], [.72, .59, 362], [.86, .65, 220], [1, .64, 270],
 ]
+// Bring the eastern buttress forward for the narrow lake view, leaving
+// the drainage west of its broad crown recessed.
 const cirqueRear: readonly Crest[] = [
   [-1, .85, 227], [-.66, .86, 402], [-.45, .85, 491], [-.25, .91, 347],
-  [-.04, .94, 195], [.20, .91, 287], [.38, .88, 354], [.59, .87, 309], [1, .85, 227],
+  [-.07, .94, 195], [.015, .90, 258], [.105, .82, 466], [.23, .81, 494],
+  [.31, .86, 403], [.44, .90, 343], [.59, .87, 309], [1, .85, 227],
 ]
 
 function sculptCirqueWall(
