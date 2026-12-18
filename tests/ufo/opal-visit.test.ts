@@ -225,6 +225,50 @@ describe('the flyby', () => {
     expect(closestLitBearing).toBeGreaterThan(0.96)
   })
 
+  it.each([
+    {
+      title: 'the Alpine phone chase reversal',
+      // Replay headings in degrees, unwrapped through each chase turn.
+      headings: [[0, 150], [8, 166], [10.86, 339.6], [12.5, 338.5], [13.08, 451.1], [13.96, 514.6], [15, 517.6]],
+    },
+    {
+      title: 'the Alpine desktop chase reversal',
+      headings: [[0, 150], [8, 163], [10.9, 334.2], [13.14, 333.5], [13.9, 186.4], [14.78, 154.7], [16, 153]],
+    },
+    {
+      title: 'a late reversal after the craft has already committed to its approach',
+      headings: [[0, 150], [14, 150], [14.6, 330]],
+    },
+  ])('greets a coasting driver through $title', ({ headings }) => {
+    const w = world(), fake = fakeCraft()
+    const dt = 0.1
+    const direction = new THREE.Vector3(), toCraft = new THREE.Vector3()
+    let litInFront = false
+    const visit = createOpalVisit({
+      game: w, terrain: { heightAt: () => 0 }, player: () => w.player, ready: () => true,
+      choice, signal: new AbortController().signal, build: () => fake.craft,
+    })
+    for (let elapsed = dt; elapsed < 60 && !fake.disposed; elapsed += dt) {
+      const age = Math.max(0, elapsed - VISIT_SETTLE_S)
+      const i = headings.findIndex(([time]) => time > age)
+      const [at, end] = i < 0 ? headings[headings.length - 1] : headings[i]
+      const [from, start] = i < 0 ? [at - 1, end] : headings[Math.max(0, i - 1)]
+      const bearing = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(start, end, (age - from) / (at - from)))
+      direction.set(Math.cos(bearing), 0, Math.sin(bearing))
+      const travel = 29 * (1 - Math.exp(-Math.max(0, age - 4) / 7))
+      w.player.position.set(travel, 0, -travel * 0.28)
+      w.camera.position.copy(w.player.position).addScaledVector(direction, -8).setY(5)
+      w.camera.lookAt(w.player.position.clone().addScaledVector(direction, 100).setY(5))
+      visit.update!(dt, 0)
+      if (age > headings[headings.length - 1][0] && fake.glow > 0.05 && fake.presence > 0.8) {
+        toCraft.copy(fake.object.position).sub(w.camera.position).setY(0).normalize()
+        litInFront ||= direction.dot(toCraft) > 0.94
+      }
+    }
+    expect(litInFront).toBe(true)
+    expect(fake.disposed).toBe(true)
+  })
+
   it('plans an approach, a pause and a departure, pausing in front of the player above the ground', () => {
     const hover = visitHover(new THREE.Vector3(10, 3, 20), new THREE.Vector3(0, 0, -1), () => 7, 21)
     expect(Math.hypot(hover.x - 10, hover.z - 20)).toBeCloseTo(VISIT_HOVER_DISTANCE, 5)
