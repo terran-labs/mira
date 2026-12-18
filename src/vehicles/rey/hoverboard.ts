@@ -85,23 +85,35 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const tint = uniform(new T.Color(initialTint))
 
   const coord = uv()
-  // Distance from board center along width (0..1) and length (0..1) for crisp glowing perimeter rim.
-  const edgeX = abs(coord.x.sub(0.5)).mul(2.0)
-  const edgeY = abs(coord.y.sub(0.5)).mul(2.0)
-  const rim = smoothstep(float(0.68), float(0.98), edgeX.max(edgeY))
-  const carveEdge = smoothstep(float(0.52), float(0.96), coord.x).mul(carve.max(float(0)))
-    .add(smoothstep(float(0.52), float(0.96), float(1).sub(coord.x)).mul(carve.negate().max(float(0))))
+  // Use board-space distances so the short ends and long rails carry the same thin rim.
+  const across = coord.x.sub(0.5).mul(2)
+  const edgeX = abs(across)
+  const edgeY = abs(coord.y.sub(0.5)).mul(2)
+  const tipTaper = float(1).sub(smoothstep(float(0.72), float(1), edgeY).mul(0.8))
+  const sideDistance = float(1).sub(edgeX).mul(tipTaper).mul(REY_BOARD_WIDTH * 0.43)
+  const endDistance = float(1).sub(edgeY).mul(REY_BOARD_LENGTH * 0.5)
+  const rimDistance = sideDistance.min(endDistance)
+  // Soften a subpixel rim and lower its peak as it spreads over the pixel footprint.
+  const rimFootprint = rimDistance.fwidth().mul(0.65)
+  const rimWidth = float(0.014).add(rimFootprint)
+  const rim = float(1).sub(smoothstep(float(0.004), rimWidth, rimDistance))
+    .mul(float(0.014).div(rimWidth).max(0.18))
+  const carveSide = across.mul(carve).max(0)
+  const charge = speed.mul(0.035).min(1)
 
-  // Subtle flowing force-field shimmer lines across the translucent deck.
-  const fieldFlow = sin(coord.y.mul(24.0).sub(time.mul(float(5.5).add(speed.mul(0.28))))).mul(0.5).add(0.5)
-  const deckBody = float(0.26).add(fieldFlow.mul(0.16)).add(rim.mul(0.95)).add(carveEdge.mul(0.55))
-  const deckColor = mix(tint, vec3(0.95, 0.99, 1.0), rim.mul(0.65).add(cushion.mul(0.35)).clamp(0, 0.9))
-    .mul(float(1.5).add(cushion.mul(1.4)))
+  // Constant phase velocity keeps the stream continuous as speed and cushion change.
+  const fieldPhase = coord.y.mul(17).add(edgeX.mul(1.5)).sub(time.mul(5.5))
+  const fieldAA = float(1).sub(smoothstep(float(0.9), float(2.8), fieldPhase.fwidth()))
+  const fieldFlow = sin(fieldPhase).mul(fieldAA).mul(0.5).add(0.5)
+  const membrane = float(0.028).add(fieldFlow.mul(float(0.035).add(charge.mul(0.025))))
+  const edgeGlow = rim.mul(float(0.63).add(carveSide.mul(0.23)).add(cushion.mul(0.16)))
+  const deckColor = mix(tint, vec3(0.72, 0.96, 1), rim.mul(0.25).add(cushion.mul(0.08)))
+    .mul(float(1.08).add(rim.mul(0.68)).add(cushion.mul(0.58)))
 
   const deckMaterial = new T.MeshBasicNodeMaterial()
   deckMaterial.name = 'rey-hoverboard-deck'
   deckMaterial.colorNode = deckColor
-  deckMaterial.opacityNode = deckBody.mul(deploy).clamp(0, 0.94)
+  deckMaterial.opacityNode = membrane.add(edgeGlow).mul(deploy).clamp(0, 0.94)
   deckMaterial.transparent = true
   deckMaterial.depthWrite = false
   deckMaterial.fog = false
@@ -110,16 +122,15 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   deckMaterial.forceSinglePass = true
   fadeGlowWithWater(deckMaterial, 'additive')
 
-  // Continuous unbroken travelling maglev glow wave underneath the entire board length.
-  const waveSpeed = float(7.5).add(speed.mul(0.45)).add(cushion.mul(9.0))
-  const wave1 = sin(coord.y.mul(14.0).sub(time.mul(waveSpeed))).mul(0.5).add(0.5)
-  const wave2 = sin(coord.y.mul(28.0).sub(time.mul(waveSpeed.mul(1.35)))).mul(0.5).add(0.5)
-  const centerFocus = pow(float(1).sub(edgeX).clamp(0, 1), float(0.65))
-  const endFade = smoothstep(float(0.0), float(0.12), coord.y).mul(smoothstep(float(1.0), float(0.88), coord.y))
-  const waveBand = wave1.mul(0.65).add(wave2.mul(0.35)).mul(0.65).add(0.35)
-  const maglevStrength = centerFocus.mul(endFade).mul(waveBand).mul(float(0.75).add(cushion.mul(1.1)))
-  const waveColor = mix(tint, vec3(0.82, 0.98, 1.0), wave1.mul(0.42).add(cushion.mul(0.45)).clamp(0, 0.9))
-    .mul(float(2.0).add(cushion.mul(2.2)))
+  // One soft underside ribbon. A positive floor keeps the wave joined between crests.
+  const wave = sin(coord.y.mul(8.5).add(edgeX.mul(0.9)).sub(time.mul(7.5))).mul(0.5).add(0.5)
+  const centerFocus = pow(float(1).sub(edgeX.mul(edgeX)).max(0), float(2))
+  const nearestEnd = coord.y.min(float(1).sub(coord.y))
+  const endFade = smoothstep(float(0), float(0.16), nearestEnd)
+  const waveBand = float(0.085).add(wave.mul(0.12)).add(charge.mul(0.035))
+  const maglevStrength = centerFocus.mul(endFade).mul(waveBand).mul(float(1).add(cushion.mul(1.1)))
+  const waveColor = mix(tint, vec3(0.82, 0.98, 1), cushion.mul(0.22))
+    .mul(float(1.1).add(cushion.mul(0.65)))
 
   const waveMaterial = new T.MeshBasicNodeMaterial()
   waveMaterial.name = 'rey-hoverboard-wave'
