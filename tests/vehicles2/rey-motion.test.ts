@@ -47,8 +47,8 @@ function uphillFixture(grade = 0.8) {
     out.normal.copy(normal)
     return true
   }
-  function step(speed: number, override: Partial<ReyPoseInput> = {}, lift = 0) {
-    const z = rey.object.position.z - speed * basePose.dt
+  function step(speed: number, override: Partial<ReyPoseInput> = {}, lift = 0, distance = speed * basePose.dt) {
+    const z = rey.object.position.z - distance
     rey.object.position.set(0, height(z) + restingY + lift, z)
     motion.update({ ...basePose, terrain, speed: Math.abs(speed), forwardSpeed: speed, verticalSpeed: grade * speed, ...override }, rig)
   }
@@ -154,6 +154,46 @@ describe('Rey’s planted gait', () => {
     }
     expect(touchdowns[0]).toBeGreaterThan(2)
     expect(touchdowns[1]).toBeGreaterThan(2)
+  })
+
+  it('carries uneven uphill travel across touchdowns and recovers continuously from a missed plant', () => {
+    const { walk, ankles, contacts, height, step } = uphillFixture(0.547)
+    const speed = walk * 0.53
+    // Horizontal travel from the gentle uphill capture, rounded to millimetres.
+    const travel = [0.013, 0.073, 0.014, 0.057, 0.111, 0.024, 0.124, 0.076, 0.025, 0.104,
+      0.140, 0.163, 0.136, 0.136, 0.153, 0.027, 0.027, 0.082, 0.137, 0.055, 0.109,
+      0.136, 0.027, 0.153, 0.164, 0.027, 0.027, 0.142, 0.054, 0.027, 0.147, 0.164, 0.164, 0.164, 0.055]
+    step(0, { reset: true })
+    let previous = ankles.map(sole)
+    let held = contacts.map(foot => foot.planted)
+    let anchors = contacts.map(foot => foot.sole.point.clone())
+    const supports = [0, 0]
+    const advance = (distance: number, miss = false) => {
+      const dt = Math.min(0.1, distance / speed)
+      step(speed, miss ? { dt, terrain: () => false } : { dt }, 0, distance)
+      const feet = ankles.map(sole)
+      const planted = contacts.map((contact, side) => contact.planted && Math.abs(feet[side].y - height(feet[side].z)) < 0.01)
+      for (const [side, point] of feet.entries()) {
+        expect(point.y - height(point.z)).toBeGreaterThan(-0.015)
+        const moved = point.distanceTo(previous[side])
+        expect(moved).toBeLessThan(3.6 * distance + 0.02)
+        if (held[side] && planted[side] && anchors[side].equals(contacts[side].sole.point)) expect(moved).toBeLessThan(0.003)
+        if (!held[side] && planted[side]) supports[side]++
+      }
+      previous = feet
+      held = planted
+      anchors = contacts.map(foot => foot.sole.point.clone())
+      return planted.some(Boolean)
+    }
+    for (const distance of travel) expect(advance(distance)).toBe(true)
+    expect(supports[0]).toBeGreaterThan(1)
+    expect(supports[1]).toBeGreaterThan(1)
+
+    // Remove the incoming contact long enough to put the old support outside reach.
+    expect(advance(0.50, true)).toBe(false)
+    let stable = 0
+    for (let i = 0; i < 25; i++) stable = advance(travel[i % travel.length]) ? stable + 1 : 0
+    expect(stable).toBeGreaterThan(4)
   })
 
   it('keeps the rendered soles continuous when reversing out of an uphill swing', () => {
