@@ -48,6 +48,57 @@ function fixture() {
 }
 
 describe('player-created public worlds', () => {
+  it('accepts stale relief on non-Alpine terrain but blocks live edits that would activate Sierra around an older guest', () => {
+    const room = new Room('p-abcdefghijklmnopqrstuv'), driver = peer()
+    const { alpineRelief4: _capability, ...old } = JSON.parse(hello('Frozen driver'))
+    room.connect(driver)
+    room.receive(driver, JSON.stringify({ ...old, params: {
+      'terrain.kind': 1, 'terrain.look': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'world.seed': 82341,
+    } }))
+    expect(driver.sent.some(message => message.type === 'welcome')).toBe(true)
+    const change = (id: string, value: number) => room.receive(driver, JSON.stringify({ type: 'param', id, value }))
+    change('terrain.kind', 2)
+    expect(room.snapshot().params['terrain.kind']).toBe(1)
+    change('terrain.alpineAscent', 0)
+    change('terrain.kind', 2)
+    change('terrain.alpineAscent', 1)
+    expect(room.snapshot().params).toMatchObject({ 'terrain.kind': 2, 'terrain.alpineAscent': 0, 'terrain.alpineRelief': 4 })
+    room.receive(driver, JSON.stringify({ type: 'reset' }))
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(0)
+  })
+
+  it.each([5, '4'])('checks normalized Sierra relief %j before admitting an older client', raw => {
+    function connect(room: Room, capability?: true) {
+      const guest = peer()
+      room.connect(guest)
+      room.receive(guest, JSON.stringify({ ...JSON.parse(hello('Driver')), alpineRelief4: capability,
+        params: { 'terrain.kind': '2', 'terrain.alpineAscent': '1', 'terrain.alpineRelief': raw } }))
+      return guest
+    }
+    const old = connect(new Room('p-abcdefghijklmnopqrstuv'))
+    expect(old.closed).toEqual([4000])
+    expect(old.sent.some(message => message.type === 'welcome')).toBe(false)
+    const canonical = connect(new Room('public-alpine'), true)
+    expect(canonical.sent.find(message => message.type === 'welcome')).toMatchObject({
+      params: { ...ALPINE_SIERRA_SETTINGS, 'terrain.kind': 2 },
+    })
+  })
+
+  it.each([1, 2, 3])('preserves legacy Ascent terrain %i while resetting edited weather', version => {
+    const room = new Room('p-abcdefghijklmnopqrstuv'), driver = peer()
+    room.connect(driver)
+    room.receive(driver, JSON.stringify({ ...JSON.parse(hello('Legacy driver')), params: {
+      'terrain.kind': 2, 'terrain.look': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': version,
+      'terrain.snowLine': .52, 'weather.hazeDensity': .002, 'sun.dayLength': 0, 'world.seed': 82341,
+    } }))
+    room.receive(driver, JSON.stringify({ type: 'reset' }))
+    const values = room.snapshot().params
+    expect(values).toMatchObject({ 'terrain.alpineRelief': version, 'terrain.alpineAscent': 1,
+      'terrain.kind': 2, 'terrain.snowLine': .52, 'world.seed': 82341 })
+    expect(values['weather.hazeDensity']).not.toBe(.002)
+    expect(values['sun.dayLength']).not.toBe(0)
+  })
+
   it('allows frozen clients in legacy Alpine and sends the upgrade path for a Sierra room', () => {
     const { alpineRelief4: _capability, ...old } = JSON.parse(hello('Frozen client'))
     const legacy = new Room('public-alpine'), host = peer()
