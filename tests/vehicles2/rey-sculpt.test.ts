@@ -64,7 +64,7 @@ describe('Rey sculpt', () => {
       expect(head.material).not.toBe(near.body.material)
       for (const [language, Builder] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
         const { vertex, fragment } = buildStages(head, Builder)
-        expect(vertex).toMatch(/vShowPackedBaseColors*=/)
+        expect(vertex).toMatch(/vShowPackedBaseColor\s*=/)
         expect(fragment).toContain('vShowPackedBaseColor')
         expect(shaderScopeErrors(vertex, fragment, language)).toEqual([])
       }
