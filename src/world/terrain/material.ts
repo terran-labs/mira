@@ -1971,6 +1971,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   const worldFoot = worldFootprintSq.sqrt().toVar()
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
+  // A stretched grain in the ground plane. Use the same transform for its
+  // position and derivatives so grazing pixels filter across the short axis.
+  const duffCoordinates = (at: GroundNode) => vec3(
+    float(at.x).mul(0.60).add(float(at.z).mul(0.34)), at.y,
+    float(at.z).mul(1.13).sub(float(at.x).mul(0.64)),
+  )
 
   /**
    * The close octaves of grain (primary, 8.7 and 23 to the metre; 23/m omitted on lean mobile),
@@ -1981,11 +1987,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = vec2(0).toVar()
     const near = camDist.lessThan(60)
     const detail = uDetail.greaterThan(0)
+    const primaryFrequency = sierra ? (withMicro23 ? 2.55 : 1.45) : 3.1
+    const sierraPrimary = sierra ? Fn(() => {
+      const dx = duffCoordinates(pDx).toVar(), dy = duffCoordinates(pDy).toVar()
+      const cycles = max(dx.dot(dx), dy.dot(dy)).sqrt().mul(primaryFrequency)
+      return float(1).sub(smoothstep(0.28, 0.78, cycles))
+    })().toVar() : undefined
     If(sierra ? near : near.and(detail), () => {
-      const primaryFrequency = sierra ? (withMicro23 ? 2.55 : 1.45) : 3.1
-      const primary = resolved(primaryFrequency).toVar()
+      const primary = sierraPrimary ?? resolved(primaryFrequency).toVar()
       If(primary.greaterThan(0.001), () => {
-        const g0 = mx_noise_float(p.mul(primaryFrequency)).mul(primary).toVar()
+        const g0 = mx_noise_float((sierra ? duffCoordinates(p) : p).mul(primaryFrequency)).mul(primary).toVar()
         const sum = g0.mul(0.05).toVar()
         const mixSum = g0.mul(0.5).toVar()
         const r87 = resolved(8.7).toVar()

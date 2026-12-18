@@ -151,17 +151,16 @@ export function sierraLandColour(
     const near = float(1).sub(smoothstep(0.035, 0.21, footprint)).toVar()
     If(near.greaterThan(0.001), () => { grit.assign(mx_noise_float(vec3(p).mul(5.7)).mul(near)) })
   }
-  const duff = granitic
-    ? float(fine).mul(float(1).sub(smoothstep(0.28, 0.67, float(footprint).mul(0.7)))).mul(0.14)
-      .add(float(closeGrain ?? 0).mul(0.79)).toVar()
-    : float(0)
-  // Keep the rough ground tone centred through the resolution fade. Strong
-  // sigmoid cutoffs give filtered noise large, flat patches of exposed duff.
-  const pale = duff.max(0).min(0.42)
-  const dark = duff.negate().max(0).min(0.42)
+  // Separate low-contrast soil variation from the resolved fragment layer.
+  // Fragment coverage approaches zero smoothly with the filtered sample.
+  const duff = granitic ? float(closeGrain ?? 0).toVar() : float(0)
+  const pale = duff.sub(0.025).max(0).min(0.28)
+  const dark = duff.negate().sub(0.018).max(0).min(0.28)
+  const litterBed = float(fine).mul(float(1).sub(smoothstep(0.28, 0.67, float(footprint).mul(0.7))))
+  const warmLight = float(sunward ?? 0)
   const meadow = granitic
-    ? mix(mix(color(0x50573e), color(0x5a6048), mottled), color(0x777363), pale.mul(0.67))
-      .mul(float(1).sub(dark.mul(0.34)))
+    ? mix(mix(color(0x50583c), color(0x5c6245), mottled), color(0x9c8965), pale.mul(warmLight.mul(0.40).add(0.70)))
+      .mul(float(1).add(litterBed.mul(0.066)).sub(dark.mul(0.58)))
     : mix(color(0x273d1e), color(0x838347), mottled).mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
   const granite = mix(color(granitic ? 0x90867a : 0x464a50), color(granitic ? 0xcfc1aa : 0xcabfae), stone.x)
     .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
@@ -180,8 +179,9 @@ export function sierraLandColour(
     : smoothstep(0.25, 2.45, y.add(float(mid).mul(1.9))))
   const wet = float(1).sub(smoothstep(-0.32, 0.90, y.add(float(mid).mul(granitic ? 0.17 : 0.48))))
   const gravel = granitic
-    ? mix(color(0x77746b), color(0x969286), pale.mul(0.77)).mul(float(1).sub(dark.mul(0.47)))
-      .mul(mix(float(1), float(0.79), wet))
+    ? mix(color(0x77746c), color(0xa7a18f), pale.mul(1.15))
+      .mul(float(1).add(litterBed.mul(0.053)).sub(dark.mul(0.68)))
+      .mul(mix(vec3(1), vec3(0.76, 0.78, 0.75), wet))
     : mix(color(0x534c40), color(0xa59b87), chips)
       .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
   const ground = mix(hillside, gravel, bank).toVar()
