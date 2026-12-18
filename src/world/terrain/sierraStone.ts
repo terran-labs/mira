@@ -163,16 +163,19 @@ export function sierraLandColour(
     const near = float(1).sub(smoothstep(0.035, 0.21, footprint)).toVar()
     If(near.greaterThan(0.001), () => { grit.assign(mx_noise_float(vec3(p).mul(5.7)).mul(near)) })
   }
-  // Separate low-contrast soil variation from the resolved fragment layer.
-  // Fragment coverage approaches zero smoothly with the filtered sample.
+  // The finer fragments go quiet with the raster. Keep the existing 1.4 m
+  // and 11 m fields as independent, low-contrast mid-distance soil cues.
   const duff = granitic ? float(closeGrain ?? 0).toVar() : float(0)
-  const pale = duff.sub(0.025).max(0).min(0.28)
-  const dark = duff.negate().sub(0.018).max(0).min(0.28)
+  const pale = duff.sub(0.018).max(0).min(0.24)
+  const dark = duff.negate().sub(0.015).max(0).min(0.24)
   const litterBed = float(fine).mul(float(1).sub(smoothstep(0.28, 0.67, float(footprint).mul(0.7))))
+  const leanSoil = float(mid).mul(float(1).sub(smoothstep(0.24, 0.65, float(footprint).mul(0.09))))
+    .clamp(-0.52, 0.52)
+  const soilTone = leanSoil.mul(0.15).add(litterBed.mul(0.12)).clamp(-0.14, 0.14)
   const warmLight = float(sunward ?? 0)
   const meadow = granitic
-    ? mix(mix(color(0x50583c), color(0x5c6245), mottled), color(0x9c8965), pale.mul(warmLight.mul(0.40).add(0.70)))
-      .mul(float(1).add(litterBed.mul(0.066)).sub(dark.mul(0.58)))
+    ? mix(mix(color(0x50583d), color(0x5a6046), mottled), color(0x86795d), pale.mul(warmLight.mul(0.31).add(0.66)))
+      .mul(float(1).add(soilTone).sub(dark.mul(0.48)))
     : mix(color(0x273d1e), color(0x838347), mottled).mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
   const granite = mix(color(granitic ? 0x90867a : 0x464a50), color(granitic ? 0xcfc1aa : 0xcabfae), stone.x)
     .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
@@ -190,10 +193,15 @@ export function sierraLandColour(
   const bank = float(1).sub(granitic ? smoothstep(0.08, 2.75, y.add(float(mid).mul(0.53)))
     : smoothstep(0.25, 2.45, y.add(float(mid).mul(1.9))))
   const wet = float(1).sub(smoothstep(-0.32, 0.90, y.add(float(mid).mul(granitic ? 0.17 : 0.48))))
+  // Pale exposed silt belongs to the narrow capillary band above the lake.
+  // Recesses stay damp and the rest of the bank resolves as muted mineral soil.
+  const strandY = y.add(leanSoil.mul(0.095))
+  const silt = smoothstep(-0.04, 0.14, strandY).mul(float(1).sub(smoothstep(0.22, 0.62, strandY)))
+    .mul(float(1).sub(hollow.mul(0.68).clamp(0, 0.68))).mul(litterBed.mul(0.13).add(0.27))
   const gravel = granitic
-    ? mix(color(0x77746c), color(0xa7a18f), pale.mul(1.15))
-      .mul(float(1).add(litterBed.mul(0.053)).sub(dark.mul(0.68)))
-      .mul(mix(vec3(1), vec3(0.76, 0.78, 0.75), wet))
+    ? mix(mix(color(0x747168), color(0x918775), silt), color(0x979489), pale.mul(0.69))
+      .mul(float(1).add(soilTone.mul(0.76)).sub(dark.mul(0.54)))
+      .mul(float(1).sub(wet.mul(hollow.mul(0.16).add(0.21)).clamp(0, 0.40)))
     : mix(color(0x534c40), color(0xa59b87), chips)
       .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
   const ground = mix(hillside, gravel, bank).toVar()

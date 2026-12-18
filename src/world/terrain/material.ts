@@ -1981,10 +1981,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /**
    * The close octaves of grain (primary, 8.7 and 23 to the metre; 23/m omitted on lean mobile),
    * packed as `vec2(closeSum, grainMix)` once inside `camDist < 60` so normal, colour, and roughness
-   * share one evaluation without carrying separate octaves or recomputing the fade.
+   * share one evaluation. Sierra also packs a ground colour channel weighted
+   * toward the isotropic octaves, without changing the existing two outputs.
    */
   const makeCloseGrain = (withMicro23: boolean, sierra = false): GroundNode => Fn(() => {
-    const out = vec2(0).toVar()
+    const out = sierra ? null : vec2(0).toVar()
+    const sierraOut = sierra ? vec3(0).toVar() : null
     const near = camDist.lessThan(60)
     const detail = uDetail.greaterThan(0)
     const primaryFrequency = sierra ? (withMicro23 ? 2.55 : 1.45) : 3.1
@@ -1999,25 +2001,34 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const g0 = mx_noise_float((sierra ? duffCoordinates(p) : p).mul(primaryFrequency)).mul(primary).toVar()
         const sum = g0.mul(0.05).toVar()
         const mixSum = g0.mul(0.5).toVar()
+        // The duff's long axis can still resolve on a grazing pixel while
+        // its short axis is lost. Fade that colour separately; roughness
+        // and the close normal retain their existing filtered signals.
+        const fragments = sierra ? g0.mul(0.19)
+          .mul(float(1).sub(smoothstep(0.095, 0.27, worldFoot))).toVar() : null
         const r87 = resolved(8.7).toVar()
         const secondary = r87.greaterThan(0.001)
         If(sierra ? secondary.and(detail) : secondary, () => {
           const g1 = mx_noise_float(p.mul(8.7)).mul(r87).toVar()
           sum.addAssign(g1.mul(0.02))
           mixSum.addAssign(g1.mul(0.3))
+          if (fragments) fragments.addAssign(g1.mul(0.78))
           if (withMicro23) {
             const r23 = resolved(23).toVar()
             If(r23.greaterThan(0.001), () => {
               const g2 = mx_noise_float(p.mul(23)).mul(r23).toVar()
               sum.addAssign(g2.mul(0.008))
               mixSum.addAssign(g2.mul(0.2))
+              if (fragments) fragments.addAssign(g2.mul(0.28))
             })
           }
         })
-        out.assign(vec2(sum, mixSum.mul(invHermite(camDist, 6, 1 / 54))))
+        const fade = invHermite(camDist, 6, 1 / 54)
+        if (sierraOut && fragments) sierraOut.assign(vec3(sum, mixSum.mul(fade), fragments.mul(fade)))
+        else if (out) out.assign(vec2(sum, mixSum.mul(fade)))
       })
     })
-    return out
+    return sierraOut ?? out ?? vec2(0)
   })().toVar()
   const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
   let leanMobile = wantLeanMobile()
@@ -2307,7 +2318,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const sierra = biomeSierra
     const granitic = biomeGranitic
     const shelfSnow = granitic ? base.snow : undefined
-    const sierraCloseGrain = granitic ? curCloseGrain.y : undefined
+    const sierraCloseGrain = granitic ? curCloseGrain.z : undefined
     const shadeCover = coverShade
     let col = base.col
     const curZone = withAlpine ? base.zone : float(0)
