@@ -24,7 +24,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine } from './core/publicWorlds'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -64,7 +64,7 @@ import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
 import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
-import { canonicalRoom, DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
+import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } from './ui/VehicleChoice'
@@ -145,7 +145,7 @@ async function main(): Promise<void> {
       return
     }
   }
-  const { saved, namedAlpineCreation } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
+  const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
@@ -643,9 +643,8 @@ async function main(): Promise<void> {
       && worldSeed.value !== canonicalSeed('alpine')
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     if (rolledAlpine) asked = parallelRoomName()
-    const alpineCreationRoom = shell.alpineCreationRoom ?? (namedAlpineCreation ? roomFromQuery(query) : undefined)
-    const proposeAlpineCreation = !joined && !saved && !shell.enteringSavedWorld && currentPlanet().id === 'alpine'
-      && isNamedWorldRoom(asked) && alpineCreationRoom !== undefined && canonicalRoom(asked) === canonicalRoom(alpineCreationRoom)
+    const proposeAlpineCreation = !joined && !saved && !shell.enteringSavedWorld
+      && proposesNamedAlpine(asked, currentPlanet().id, freshAlpineSelection || shell.selectedFreshAlpine)
     const playRoom = joinedRoom ?? asked
     const created = createdPublicRoom(playRoom)
     const claiming = created && !joined && Boolean(publicWorldClaim(playRoom))

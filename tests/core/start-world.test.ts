@@ -5,6 +5,7 @@ import type { ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { proposesNamedAlpine } from '../../src/core/publicWorlds'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -69,14 +70,23 @@ describe('ordinary Alpine world version', () => {
   it('proposes Sierra for an unversioned named entry and keeps explicit world links historical', () => {
     const room = 'snowline-friends'
     const query = new URLSearchParams({ room, planet: 'alpine' })
-    expect(applyStartWorld(query, none, () => 82341).namedAlpineCreation).toBe(true)
+    expect(applyStartWorld(query, none, () => 82341).freshAlpineSelection).toBe(true)
     expect(worldSeed.value).toBe(82341)
     expect(params.snapshot('world')).toMatchObject(ALPINE_SIERRA_SETTINGS)
 
     query.set('world', 'alpine.82341')
-    expect(applyStartWorld(query, none).namedAlpineCreation).toBe(false)
+    expect(applyStartWorld(query, none).freshAlpineSelection).toBe(false)
     expect(params.get('terrain.alpineRelief')?.value).toBe(0)
     expect(worldSeed.value).toBe(82341)
+  })
+
+  it.each(['planet=alpine', 'planet=alpine&room=snowline-friends', 'planet=alpine&seed=82341'])('proposes Alpine for the final named Room after %s', entry => {
+    const { freshAlpineSelection } = applyStartWorld(new URLSearchParams(entry), none, () => 82341)
+    expect(proposesNamedAlpine('ridge-friends', currentPlanet().id, freshAlpineSelection)).toBe(true)
+    expect(proposesNamedAlpine('lobby', currentPlanet().id, freshAlpineSelection)).toBe(false)
+    expect(proposesNamedAlpine('p-abcdefghijklmnopqrstuv', currentPlanet().id, freshAlpineSelection)).toBe(false)
+    expect(proposesNamedAlpine('public-alpine#1', currentPlanet().id, freshAlpineSelection)).toBe(false)
+    expect(proposesNamedAlpine('ridge-friends', 'ice', freshAlpineSelection)).toBe(false)
   })
 
   it('resumes a named room before considering its Alpine proposal and restores sparse values', () => {
@@ -84,12 +94,12 @@ describe('ordinary Alpine world version', () => {
     applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), none, () => seed)
     const legacy = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.look': 2 } })
     expect(applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), legacy)).toMatchObject({
-      source: 'resume', namedAlpineCreation: false,
+      source: 'resume', freshAlpineSelection: false,
     })
     expect(params.snapshot('world')).toMatchObject({ 'terrain.kind': 2, 'terrain.alpineRelief': 0, 'world.seed': seed })
     expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
     const otherBiome = session(seed, { room, world: { 'world.seed': seed } })
-    expect(applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), otherBiome).namedAlpineCreation).toBe(false)
+    expect(applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), otherBiome).freshAlpineSelection).toBe(false)
     expect(currentPlanet().id).not.toBe('alpine')
   })
 

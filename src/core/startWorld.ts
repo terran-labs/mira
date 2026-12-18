@@ -37,7 +37,7 @@ export function applyStartWorld(
   query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore(), random: () => number = randomSeed,
   publicWorld?: PublicWorldPreset,
   claimingPublicWorld = false,
-): { saved: ResumeSnapshot | null; source: StartSource; namedAlpineCreation: boolean } {
+): { saved: ResumeSnapshot | null; source: StartSource; freshAlpineSelection: boolean } {
   legacyAlpineHost = undefined
   let source: StartSource = 'link'
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
@@ -123,8 +123,8 @@ export function applyStartWorld(
   const linkedRelief = linkedPreviewValues?.['terrain.alpineRelief']
   const newClaim = claimingPublicWorld && created?.recipeId === 'alpine'
     && (linkedRelief === undefined || linkedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
-  const namedAlpineCreation = namedAlpine && !saved
-  if (!saved && (ordinaryAlpine || namedAlpineCreation || newClaim)) params.applySnapshot(freshAlpineSettings(), 'preset')
+  const freshAlpineSelection = !saved && (ordinaryAlpine || namedAlpine)
+  if (freshAlpineSelection || (!saved && newClaim)) params.applySnapshot(freshAlpineSettings(), 'preset')
   // Public recipe selection happens after prepareResume. Restore gravity only when this
   // is still the host's saved world. A room welcome remains authoritative over the preview.
   const gravityId = worldGravity.def.id
@@ -142,5 +142,5 @@ export function applyStartWorld(
       && params.get('terrain.alpineRelief')?.value === 0) {
     legacyAlpineHost = { room: exactPublicRoom(saved.room) ?? canonicalRoom(saved.room), seed: saved.seed }
   }
-  return { saved, source, namedAlpineCreation }
+  return { saved, source, freshAlpineSelection }
 }

@@ -354,7 +354,7 @@ export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
   hasWorldToResume = false
-  alpineCreationRoom?: string
+  selectedFreshAlpine = false
   onPreconnect?: (galaxyId: string) => void
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
@@ -4589,7 +4589,7 @@ export class Shell implements System {
   private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): void {
     const world = this.galaxyWorlds.find(w => w.id === galaxyId)
     const fresh = this.isFreshAlpineSelection(galaxyId)
-    this.alpineCreationRoom = fresh && isNamedWorldRoom(this.room) ? this.room : undefined
+    this.selectedFreshAlpine = fresh
     applyPlanet(galaxyId.split('~')[0], world?.seed, {
       fresh,
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
