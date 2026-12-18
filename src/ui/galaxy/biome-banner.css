@@ -89,6 +89,20 @@
 .biome-pane-content > .card-close { position: absolute; inset: 4px 6px auto auto; z-index: 1; }
 .biome-pane .pc-name { margin: 0 0 9px; }
 .biome-pane .biome-banner-facts { position: relative; min-width: 0; }
+.biome-pane .biome-banner-facts .biome-banner-title {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+:root .mira-shell .biome-pane.planet-card button.panel-action.biome-banner-base {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 13px;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+}
 .biome-pane .pc-history { display: block; margin: 0 0 12px; }
 .biome-pane .pc-facts { gap: 14px 18px; }
 .biome-pane .pc-fact small { display: block; margin-top: 3px; }
@@ -197,7 +211,7 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
     padding: 14px 16px;
   }
   .biome-pane .biome-banner-facts { min-height: 0; overflow-y: auto; }
-  .biome-pane .pc-name { padding-inline-end: 50px; }
+  .biome-pane .biome-banner-title { padding-inline-end: 40px; }
   .biome-pane .pc-fact small { display: none; }
   .biome-pane .pc-facts { padding-top: 6px; }
   .biome-pane .pc-history { margin-bottom: 8px; }
@@ -258,7 +272,12 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
   .biome-pane .pc-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .biome-pane .pc-fact { grid-template-columns: minmax(0, 1fr); }
   .biome-pane .pc-icon, .biome-pane .pc-fact small { display: none; }
-  .biome-pane .pc-name { padding-inline-end: 0; }
+  .biome-pane .biome-banner-facts .biome-banner-title {
+    padding-inline-end: 0;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 6px;
+  }
+  .biome-banner-base { grid-column: 1 / -1; }
   .biome-banner-worlds { grid-area: 2 / 1; padding: 0; border: 0; }
   .biome-banner-scroll { max-height: none; overflow: visible; }
   .biome-banner-entry-notice {
