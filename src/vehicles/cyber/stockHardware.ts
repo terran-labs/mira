@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { box, carve, intersect, offset, solidGroup, type Solid } from './cyberSolid'
-import { stockCyberEnvelope } from './stockHull'
+import { lightBarClip, stockCyberEnvelope } from './stockHull'
 import { buildCyberWindowCutters } from './stockGlassCuts'
 import { StockParts, type Point } from '../omega/stockGeometry'
 
@@ -23,30 +23,8 @@ function cabin() {
     screen = new StockParts()
   const box = (parts: StockParts, role: string, size: Point, at: Point, turn: Point = [0, 0, 0]) =>
     parts.box(role, size, at, 0, turn, 0)
-  const slab = (parts: StockParts, role: string, width: number, profile: Pair[]) =>
-    parts.rings(
-      role,
-      [-width, width].map((x) => profile.map(([y, z]): Point => [x, y, z])),
-      0,
-    )
-
   box(interior, 'CyberInterior', [1.76, 2.28, 0.06], [0, 0.3, 0.48])
-  slab(interior, 'CyberInterior', 0.88, [
-    [1.9, 1.1],
-    [1.9, 1.128],
-    [1.32, 1.062],
-    [1.26, 1.05],
-    [1.28, 1.03],
-    [1.6, 1.045],
-  ])
-  slab(trim, 'CyberInteriorLight', 0.86, [
-    [1.32, 1.062],
-    [1.26, 1.05],
-    [1.262, 1.064],
-    [1.322, 1.073],
-  ])
-  box(interior, 'CyberInterior', [0.8, 0.36, 0.22], [0, 1.42, 0.9])
-  box(interior, 'CyberHeadLamp', [1.5, 0.01, 0.01], [0, 1.262, 1.04])
+  dashboard(interior, screen)
   box(interior, 'CyberInterior', [0.3, 1.3, 0.22], [0, 0.62, 0.61])
   box(seats, 'CyberSeat', [0.26, 0.42, 0.05], [0, 0.42, 0.745])
   box(interior, 'CyberLiner', [1.1, 0.012, 0.3], [0, -0.948, 1.22])
@@ -54,10 +32,6 @@ function cabin() {
   for (const side of [-1, 1]) {
     box(trim, 'CyberInteriorLight', [0.024, 0.014, 0.33], [side * 0.57, -0.946, 1.22])
     box(trim, 'CyberInteriorLight', [0.03, 0.1, 0.44], [side * 0.86, -0.075, 1.3], [0, side * 0.36, 0])
-    box(interior, 'CyberInterior', [0.03, 1.1, 0.4], [side * 0.9, 0.26, 0.83])
-    box(trim, 'CyberInteriorLight', [0.03, 1.6, 0.05], [side * 0.91, 0.3, 1.055])
-    box(screen, 'CyberScreen', [0.008, 1, 0.008], [side * 0.884, 0.26, 0.99])
-    box(screen, 'CyberScreen', [0.008, 1.1, 0.008], [side * 0.152, 0.66, 0.705])
     const x = side * 0.42
     box(seats, 'CyberSeat', [0.5, 0.5, 0.13], [x, 0.54, 0.62])
     const dst = side < 0 ? driver : seats,
@@ -65,7 +39,6 @@ function cabin() {
     box(dst, role, [0.48, 0.12, 0.62], [x, 0.25, 0.96], [-0.16, 0, 0])
     box(dst, role, [0.24, 0.09, 0.16], [x, 0.185, 1.33], [-0.16, 0, 0])
   }
-  box(screen, 'CyberScreen', [0.4, 0.02, 0.24], [0.02, 1.215, 1.12], [-0.3, 0, 0])
   for (const [size, at] of [
     [
       [0.34, 0.03, 0.035],
@@ -96,6 +69,130 @@ function cabin() {
     named('Shared_DriverSeat', driver),
     named('Shared_Screen', screen),
   ]
+}
+
+/** Where the inside of the body closes across a cabin trim section. */
+function cabinWallX(y: number, z: number): number {
+  return Math.min(...stockCyberEnvelope().cabin.flatMap(({ plane }) => {
+    const { x, y: ny, z: nz } = plane.normal
+    return x > 1e-6 ? [-(ny * y + nz * z + plane.constant) / x] : []
+  })) + 0.003
+}
+
+function dashboard(interior: StockParts, screen: StockParts) {
+  const matte = 'CyberInterior'
+  const satin = 'CyberInteriorLight'
+  // The strip sits on the back of a formed channel, with the top lip and lower
+  // return sharing their edges.
+  const profile: readonly Pair[] = [
+    [1.91, 1.124], [1.50, 1.085], [1.27, 1.062], [1.245, 1.047],
+    [1.26, 1.039], [1.259, 1.031], [1.24, 1.025], [1.26, 0.998],
+    [1.46, 0.981], [1.86, 1.068],
+  ]
+  const stations = [-0.86, -0.68, 0.68, 0.86]
+  const endReturn = 0.11
+  const strip = 4
+  const count = profile.length
+  const sections = stations.map((x, i) => profile.map(([y, z]): Point => {
+    // Return the brow into the door at each end, following the glazing taper.
+    const sideReturn = i === 0 || i === stations.length - 1 ? endReturn : 0
+    return [x, y - sideReturn, z]
+  }))
+  // The windshield-side shoulder needs to pass in front of the upper cladding
+  // from the driver's eye. The deeper underside seats into the door cap.
+  const corner = (side: number, section: Point[]): Point[] => section.map(([, y, z], i) => {
+    const shoulder = 1.085 + (y - 1.39) * (1.124 - 1.085) / (1.80 - 1.39)
+    const height = i < 2 ? Math.max(z, shoulder) + 0.014 : z + (i < 4 ? 0.014 : i < 7 ? 0 : -0.020)
+    const station = i >= 7 ? y + 0.052 : y
+    return [side * cabinWallX(station, height), station, height]
+  })
+  sections.unshift(corner(-1, sections[0]))
+  sections.push(corner(1, sections.at(-1)!))
+  const points = sections.flat()
+  const liner = 'CyberLiner'
+  const faces: number[][] = [profile.map((_, i) => count - 1 - i)]
+  const materials = [liner]
+  for (let station = 0; station < sections.length - 1; station++) {
+    const offset = station * count
+    const returnFace = station === 0 || station === sections.length - 2
+    for (let i = 0; i < count; i++) {
+      const next = (i + 1) % count
+      faces.push([offset + i, offset + next, offset + next + count, offset + i + count])
+      materials.push(returnFace ? liner : i === strip ? satin : matte)
+    }
+  }
+  faces.push(profile.map((_, i) => (sections.length - 1) * count + i))
+  materials.push(liner)
+  interior.surface(materials, points, faces, 0)
+
+  const [topY, topZ] = profile[strip]
+  const [bottomY, bottomZ] = profile[strip + 1]
+  doorCards(interior, matte, satin, stations.at(-1)!, [topY - endReturn, topZ], [bottomY - endReturn, bottomZ])
+  interior.box(matte, [0.46, 0.036, 0.238], [0.02, 1.220, 1.124], 0.012, [-0.3, 0, 0], 0)
+  // Sink the display into the chamfered housing. A taper flares into the shelf
+  // behind it, leaving the offset display visibly supported when viewed sideways.
+  displayFace(screen, [0.426, 0.012, 0.206], [0.02, 1.202, 1.130], -0.3)
+  interior.rings(matte, [
+    [[-0.074, 1.25, 1.04], [0.114, 1.25, 1.04], [0.114, 1.39, 1.04], [-0.074, 1.39, 1.04]],
+    [[-0.046, 1.228, 1.105], [0.086, 1.228, 1.105], [0.086, 1.266, 1.105], [-0.046, 1.266, 1.105]],
+  ], 0)
+}
+
+/** A narrow bevel around the display glass, using its existing
+ * material so the driver sees an edge highlight as the viewing angle changes. */
+function displayFace(parts: StockParts, size: Point, at: Point, pitch: number) {
+  const [width, thickness, height] = size
+  const turn = new T.Euler(pitch, 0, 0)
+  const centre = new T.Vector3(...at)
+  const sections = [[thickness / 2, 0], [-thickness / 2 + 0.002, 0], [-thickness / 2, 0.003]]
+  const rings = sections.map(([y, inset]) => {
+    const w = width / 2 - inset, h = height / 2 - inset, corner = 0.009 - inset
+    return [
+      [-w + corner, -h], [w - corner, -h], [w, -h + corner], [w, h - corner],
+      [w - corner, h], [-w + corner, h], [-w, h - corner], [-w, -h + corner],
+    ].map(([x, z]): Point => new T.Vector3(x, y, z).applyEuler(turn).add(centre).toArray())
+  })
+  parts.rings('CyberScreen', rings, 0)
+}
+
+/** The satin face is inset into the same door card that forms its cap and
+ * lower return. Follow the height and rake of the brow at the A-pillar. */
+function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: number, top: Pair, bottom: Pair) {
+  for (const side of [-1, 1]) {
+    const back = (y: number): Point[] => section(0.885, y, y)
+    const points = [...back(-0.29), ...back(0.38), ...section(dashEdge - 0.002, top[0], bottom[0], 0.076)]
+    const count = points.length / 3
+    const faces = [Array.from({ length: count }, (_, i) => i)]
+    const roles = [matte]
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < count; i++) {
+        const a = row * count + i
+        const b = row * count + (i + 1) % count
+        faces.push([a, a + count, b + count, b])
+        roles.push(row === 1 && i === 4 ? satin : i === 2 ? 'CyberLiner' : matte)
+      }
+    }
+    faces.push(Array.from({ length: count }, (_, i) => points.length - 1 - i))
+    if (side < 0) for (const face of faces) face.reverse()
+    roles.push(matte)
+    parts.surface(roles, points, faces, 0)
+
+    function section(x: number, topY: number, bottomY: number, overlap = 0): Point[] {
+      const [zTop, zBottom] = [top[1], bottom[1]]
+      // Back the dash seam with the door cap itself. Only the outer edge
+      // extends under the brow, so the inset strip still meets its original end.
+      const wallY0 = bottomY + overlap, wallY1 = topY + overlap
+      return [
+        [side * x, bottomY, 0.63],
+        [side * cabinWallX(wallY0, 0.63), wallY0, 0.63],
+        [side * cabinWallX(wallY1, zTop + 0.016), wallY1, zTop + 0.016],
+        [side * x, topY, zTop + 0.009],
+        [side * (x + 0.002), topY, zTop],
+        [side * (x + 0.002), bottomY, zBottom],
+        [side * x, bottomY, zBottom - 0.008],
+      ]
+    }
+  }
 }
 
 function thrusters() {
@@ -277,8 +374,10 @@ function lightsAndGlass() {
     const clipBox = box(high.clone().sub(low), high.clone().add(low).multiplyScalar(0.5), role)
     return material(offset(intersect(hull, clipBox), grow), role)
   }
-  const front = slice([-0.97, 2.4, 0.968], [0.97, 2.9, 0.992], 0.0045, 'CyberHeadLamp')
-  const rear = slice([-0.99, -2.94, 1.286], [0.99, -2.76, 1.343], 0.0045, 'CyberTailLamp')
+  const bar = (end: 'front' | 'rear', role: string) =>
+    material(offset(intersect(hull, lightBarClip(end, role)), 0.0045), role)
+  const front = bar('front', 'CyberHeadLamp')
+  const rear = bar('rear', 'CyberTailLamp')
   const bumper = slice([-1.3, 2.25, 0.36], [1.3, 3.0, 0.665], 0.014, 'CyberCladding')
   function noseY(x: number, z: number) {
     const ray = new T.Ray(new T.Vector3(x, 3.8, z), new T.Vector3(0, -1, 0))

@@ -115,6 +115,13 @@ function buildEnvelope() {
 }
 export const stockCyberEnvelope = () => (envelope ??= buildEnvelope())
 
+export function lightBarClip(end: 'front' | 'rear', role: string, border = 0): Solid {
+  const [low, high] = end === 'front'
+    ? [v(-0.97, 2.4, 0.968), v(0.97, 2.9, 0.992)]
+    : [v(-0.99, -2.94, 1.286), v(0.99, -2.76, 1.343)]
+  return box(high.clone().sub(low).addScalar(2 * border), low.add(high).multiplyScalar(0.5), role)
+}
+
 function shutlines() {
   const cuts: Solid[] = []
   for (const side of [-1, 1]) {
@@ -128,9 +135,17 @@ function shutlines() {
     cuts.push(box(v(0.0055, 0.055, 0.54), v(side * 0.895, -2.825, 1.01), liner))
     const dy = 1.88 - 2.58,
       dz = frontZ(1.88) - frontZ(2.58),
-      pitch = Math.atan2(dz, dy)
+      pitch = Math.atan2(dz, dy),
+      halfLength = Math.hypot(dy, dz) / 2
+    // The close hood gap opens at the surface and pinches into a dark
+    // channel. The sloped walls catch light on both folded panel edges.
+    const hoodCut = convex([-halfLength, halfLength].flatMap((y) =>
+      [[-0.006, -0.012], [0.006, -0.012], [-0.00275, 0.012], [0.00275, 0.012]]
+        .map(([x, z]) => v(x, y, z))), liner).map((face) => ({
+      ...face, mat: Math.abs(face.plane.normal.x) > 0.5 ? steel : liner,
+    }))
     cuts.push(
-      transform(box(v(0.0055, Math.hypot(dy, dz), 0.024), v(0, 0, 0), liner), (p) =>
+      transform(hoodCut, (p) =>
         p
           .clone()
           .applyAxisAngle(v(1, 0, 0), pitch)
@@ -154,24 +169,56 @@ function bellyCuts(sides: number) {
     )
   )
 }
-function tonneau(s: Solid) {
-  const cover = convex(
-    [0, 2].flatMap((z) => [-1, 1].flatMap((sign) => [v(sign * 0.8, -0.858, z), v(sign * 0.93, -2.84, z)])),
-    steel
+function tonneau(s: Solid, finished: boolean) {
+  const coverClip = (border: number) => convex(
+    [0, 2].flatMap((z) => [-1, 1].flatMap((sign) => [
+      v(sign * (0.8 + border), -0.858 + border, z),
+      v(sign * (0.93 + border), -2.84, z),
+    ])), steel
   )
+  const cover = coverClip(0)
+  const seal = finished ? coverClip(0.013) : undefined
   return s.flatMap((f) => {
     if (f.mat !== steel || f.plane.normal.dot(v(0, -0.433 / 3.215, 1).normalize()) < 0.9998) return [f]
     const pts = inside(f.pts, cover)
-    return pts.length < 3 ? [f] : [...outside(f, cover), { ...f, pts, mat: 'CyberTonneau' }]
+    if (pts.length < 3) return [f]
+    const coverFace = { ...f, pts, mat: 'CyberTonneau' }
+    if (!seal) return [...outside(f, cover), coverFace]
+    const rim = { ...f, pts: inside(f.pts, seal), mat: liner }
+    return [...outside(f, seal), ...outside(rim, cover), coverFace]
   })
 }
+
+function dressApertures(outer: Solid, windows: Solid[]): Solid {
+  // Split the existing steel faces into seal and lens-return bands. No second
+  // skin over the metal, and the actual glass and lamp surfaces stay in place.
+  const surrounds = [
+    ...windows.map((window) => window.map((face) => {
+      const plane = face.plane.clone()
+      plane.constant -= 0.014
+      return { ...face, plane }
+    })),
+    lightBarClip('front', liner, 0.018),
+    lightBarClip('rear', liner, 0.018),
+  ]
+  let panels = outer
+  for (const surround of surrounds) {
+    panels = panels.flatMap((f) => {
+      if (f.mat !== steel) return [f]
+      const pts = inside(f.pts, surround)
+      return pts.length < 3 ? [f] : [...outside(f, surround), { ...f, pts, mat: liner }]
+    })
+  }
+  return panels
+}
+
 export function steelShell(
   hull: Solid,
   cabin: Solid,
   wells: Solid[],
   detail: boolean,
   tubGuards = wells.length ? wellCutters(0.03) : [],
-  bells = true
+  bells = true,
 ) {
   const windows = buildCyberWindowCutters(),
     cuts = [...windows, ...wells]
@@ -208,7 +255,7 @@ export function steelShell(
     for (const cut of cuts) fs = fs.flatMap((q) => outside(q, cut))
     return fs
   })
-  return tonneau([...outer, ...inner])
+  return tonneau([...(detail ? dressApertures(outer, windows) : outer), ...inner], detail)
 }
 
 function surface(hull: Solid, axis: 'x' | 'z', at: T.Vector3, positive: boolean) {
