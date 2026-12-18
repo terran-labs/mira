@@ -10,6 +10,7 @@
  * The server consumes the recipe data separately from client slider registration.
  */
 import { recipeIdForLook } from '../../shared/recipes'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
@@ -28,6 +29,13 @@ import '../fx/params'
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
 const RECIPE_KEYS: readonly string[] = [...recipeKeys]
 
+/** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
+export function freshAlpineWorldCode(code: string): string {
+  if (!code.startsWith('alpine.')) return code
+  const overrides = Object.entries(ALPINE_SIERRA_SETTINGS).map(([id, value]) => `${id}=${value}`)
+  return `${code}${code.includes('~') ? ',' : '~'}${overrides.join(',')}`
+}
+
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
 export function randomSeed(): number {
   return 1 + Math.floor(Math.random() * 999998)
@@ -38,7 +46,7 @@ export function randomSeed(): number {
  * registry, so sliders, the terrain and the network all see it. Returns the seed used.
  */
 export function applyPlanet(
-  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number } = {},
+  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean } = {},
 ): number {
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
@@ -53,8 +61,19 @@ export function applyPlanet(
     const def = params.get(k)?.def
     if (def) values[k] = def.default as ParamValue
   }
+  // A selection leaving Sierra resets only Sierra-owned options alongside the normal recipe keys.
+  // Keep the old recipe as the baseline for sparse links and old worlds.
+  if (params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) {
+    for (const k of Object.keys(ALPINE_SIERRA_SETTINGS)) {
+      const def = params.get(k)?.def
+      if (def?.scope === 'world') values[k] = def.default as ParamValue
+    }
+  }
   Object.assign(values, recipe.values)
-  if (options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
+  const sierra = options.fresh && recipe.id === 'alpine'
+  if (sierra) Object.assign(values, ALPINE_SIERRA_SETTINGS)
+  if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)
+      && options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
     values['sun.timeOfDay'] = wrapHour(options.timeOfDay)
   }
   params.applySnapshot(values, source)

@@ -15,6 +15,7 @@ import {
 } from './analytics'
 import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
+import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../shared/publicWorldIdentity'
 import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRecipes'
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
@@ -468,6 +469,8 @@ export class Room {
   private activeLeft = false
   /** Reset for idleness: the next hello brings its world, as into an empty room. */
   private vacant = false
+  /** Once established, a vacant Alpine address still denotes the same world version. */
+  private establishedWorld = false
   private readonly publicPlanet: PlanetRecipe | undefined
   private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
@@ -1126,6 +1129,7 @@ export class Room {
   }
 
   restore(s: RoomSnapshot): void {
+    this.establishedWorld = true
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
     this.resetParamValues()
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
@@ -1354,8 +1358,15 @@ export class Room {
     const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
     const freshChannel = bringsWorld && peerChannel !== this.worldChannel
     const incoming = msg.params && typeof msg.params === 'object' ? msg.params : null
+    const alpinePublic = this.publicPlanet?.id === 'alpine'
+    const establishedAlpine = alpinePublic && this.establishedWorld
+    const requestedRelief = incoming?.['terrain.alpineRelief']
+    const freshSierra = alpinePublic && !this.establishedWorld
+      && (requestedRelief === undefined || (this.createdWorld && requestedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']))
+      && (!this.createdWorld || typeof msg.claim === 'string')
     if (bringsWorld && (incoming || freshChannel || this.createdWorld)) {
       this.worldChannel = peerChannel
+      const alpine = establishedAlpine ? this.alpinePublicSettings() : null
       if (freshChannel || msg.sparseWorld === true) {
         // A created address retains the room's gravity when a first socket joins after restore.
         const gravity = this.createdWorld ? this.values.get(worldGravity.def.id) : undefined
@@ -1371,6 +1382,7 @@ export class Room {
       )
       for (const id in incoming ?? {}) {
         if (this.createdWorld && (id === 'world.seed' || id === 'world.nameSeed' || id === 'terrain.look' || recipeKeys.has(id))) continue
+        if (alpine && Object.hasOwn(alpine, id)) continue
         if (wrongPlanet && (recipeKeys.has(id) || id === 'world.seed' || id === 'world.nameSeed')) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
@@ -1379,6 +1391,7 @@ export class Room {
         if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
         this.storeParam(id, value)
       }
+      if (alpine || freshSierra) for (const [id, value] of Object.entries(alpine ?? ALPINE_SIERRA_SETTINGS)) this.storeParam(id, value)
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
         this.mode = mode
@@ -1388,6 +1401,7 @@ export class Room {
       this.vacant = false
       if (this.players.size > 0) this.broadcast({ type: 'reset', reason: 'join', from: 0, params: Object.fromEntries(this.values), game: this.gameState() })
     }
+    this.establishedWorld = true
 
     const used = new Set([...this.players.values()].map((p) => p.info.slot))
     let slot = 0
@@ -2777,6 +2791,10 @@ export class Room {
     this.storeParam('world.nameSeed', this.createdWorld?.nameSeed ?? canonicalNameSeed(recipe.id))
   }
 
+  private alpinePublicSettings(): Record<string, unknown> {
+    return Object.fromEntries(Object.keys(ALPINE_SIERRA_SETTINGS).map(id => [id, this.values.get(id)]))
+  }
+
   private resetParamValues(): void {
     // World resets are available to guests in unlocked rooms. Voice stays the host's choice.
     const roomVoice = this.players.size > 0 ? this.paramBool(voiceOn.def) : defaultForChannel(voiceOn.def, this.worldChannel)
@@ -2800,7 +2818,9 @@ export class Room {
           return value === undefined ? [] : [[id, value] as const]
         })
       : []
+    const alpine = this.publicPlanet?.id === 'alpine' && this.establishedWorld ? this.alpinePublicSettings() : null
     this.setDefaults()
+    if (alpine) for (const [id, value] of Object.entries(alpine)) this.storeParam(id, value)
     for (const [id, value] of keepHostParams) this.storeParam(id, value)
     this.resetRound()
     this.koth.zone = null
