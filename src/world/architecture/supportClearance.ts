@@ -45,6 +45,14 @@ function overlapsDisk(points: readonly Point[], x: number, z: number, radius: nu
   return positive !== negative && points.length >= 3
 }
 
+/** Clip first so an inclined surface outside the height interval cannot block the disc. */
+export function overlapsCylinder(points: readonly Point[], x: number, z: number, radius: number,
+  bottom: number, top: number, minY = -Infinity, maxY = Infinity): boolean {
+  const lower = bottom > minY ? clipHeight(points, bottom, true) : points
+  if (!lower.length) return false
+  return overlapsDisk(top < maxY ? clipHeight(lower, top, false) : lower, x, z, radius)
+}
+
 /** Support checks use the same faces as the road mesh, including its slope, camber and corner cuts. */
 export class SupportClearance {
   private readonly faces: Face[] = []
@@ -80,10 +88,7 @@ export class SupportClearance {
       const high = top + (face.owner === this.owner ? 0 : face.depth)
       const low = bottom - face.headroom
       if (high < face.min[1] || low > face.max[1]) continue
-      const lower = low > face.min[1] ? clipHeight(face.points, low, true) : face.points
-      if (!lower.length) continue
-      const overlap = high < face.max[1] ? clipHeight(lower, high, false) : lower
-      if (overlapsDisk(overlap, x, z, reach)) return false
+      if (overlapsCylinder(face.points, x, z, reach, low, high, face.min[1], face.max[1])) return false
     }
     return true
   }

@@ -22,6 +22,7 @@ import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import {
   RAMP_APPROACH,
+  LEVIATHAN_MIN_CEILING,
   LEVIATHAN_ENVELOPE,
   type ArchMaterialRole,
   type AvenueSpec,
@@ -2034,6 +2035,12 @@ function emitBasePrimitives(
   m: MeshCollector, plan: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
 ): void {
   const roads = resolveRoads(plan.primitives, lod, localGroundY)
+  // The arrival disc extends beyond both shoulders of the normal ramp lane.
+  // Reserve it before choosing columns so all visual tiers and physics agree.
+  if (collectFaces && plan.arrivalDisc) {
+    const { x, y, z, radius } = plan.arrivalDisc
+    m.clearance.reserve(x, z, radius, y, y + LEVIATHAN_MIN_CEILING)
+  }
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
     m.routeSurface = prim.kind === 'deck' || prim.kind === 'room'

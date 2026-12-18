@@ -1,6 +1,6 @@
 import type { HeightSampler } from '../terrain/sampler'
 import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
-import { gradeFitsFeatures, planSiteGrade, sampleSiteGrade, type SiteGrade } from './siteGrading'
+import { gradeFitsFeatures, planSiteGrade, sampleSiteGrade, withLanding, type SiteGrade } from './siteGrading'
 
 import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
 import { resolveRoads, type ResolvedRoad } from './roadLanding'
@@ -117,14 +117,17 @@ export function planDistrictSite(
   sampler: HeightSampler, core: SpaceBasePlan, expand: ExpandSpaceBase,
   cx: number, cz: number, targetY: number, yaw: number, plinthRadius: number,
   groundFree: (x: number, z: number) => boolean = () => true,
+  fitLanding = false,
 ): { plan: SpaceBasePlan; grade: SiteGrade } | null {
   const c = Math.cos(yaw), sn = Math.sin(yaw)
   const toWorld = (x: number, z: number): [number, number] => [cx + x * c + z * sn, cz - x * sn + z * c]
   const plan = expand(core, (x, z) => sampler.heightAt(...toWorld(x, z)) - targetY)
   if (!plan) return null
   if (!districtFootprintClear(plan, core.primitives.length, (x, z) => groundFree(...toWorld(x, z)))) return null
-  const grade = planSiteGrade(sampler, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
-  if (!grade || !gradeFitsFeatures(grade, groundFree)) return null
+  const site = planSiteGrade(sampler, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
+  if (!site || !gradeFitsFeatures(site, groundFree)) return null
+  const grade = fitLanding ? withLanding(sampler, site, groundFree) : site
+  if (!grade) return null
   const gradeHeight = sampleSiteGrade(sampler, grade)
   const localGrade = (x: number, z: number): number => gradeHeight(...toWorld(x, z)) - targetY
   if (plan.primitives.some(p => p.kind === 'avenue' && !avenueFitsTerrain(p, localGrade))) return null

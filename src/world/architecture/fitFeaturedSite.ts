@@ -109,12 +109,12 @@ export function fitFeaturedSite(
       if (available && !planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
       if (available && !districtFootprintClear(core, 0, (u, v) =>
         clear(x + u * cos + v * sin, z - u * sin + v * cos))) continue
-      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear)
+      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, !!available)
       if (placed && (!available || placed.grade.lanes.length)) return seat(core, placed, yaw)
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
       if (available && !compact) {
-        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear)
+        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, true)
         if (site?.grade.lanes.length) compact = [core, site, yaw]
       }
     }
