@@ -25,6 +25,8 @@ import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { shadowQuality } from '../sky/skyParams'
 import { alpineAscentActive } from './alpineValley'
+import { alpineCanopyEnabled } from './alpineCanopy'
+import type { TerrainData } from './generate'
 import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU } from './alpineNeedleAtlas'
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
@@ -140,7 +142,15 @@ export function treeContact(species: number, scale: number, springs: boolean): '
 }
 
 /** A species' drawn shape at unit scale, for tests that measure it. */
-export const treeShape = (species: number): THREE.BufferGeometry => GEOMETRY[species]()
+export function treeShape(species: number, canopy?: 'near' | 'far'): THREE.BufferGeometry {
+  return canopy ? alpineConifer(species, canopy === 'near') : GEOMETRY[species]()
+}
+
+/** Select the draw style without translating the saved species or its collision shape. */
+export function treeUsesCanopy(data: Pick<TerrainData, 'settings'>, species: number): boolean {
+  return species >= SPECIES.alpineFir
+    || (alpineCanopyEnabled(data) && (species === SPECIES.conifer || species === SPECIES.broadleaf))
+}
 
 /** Species that are stone, not plants: the owner's rule on vegetation (issue 533) is not theirs. */
 export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
@@ -209,10 +219,11 @@ function conifer(): THREE.BufferGeometry {
 /** Open, irregular whorls of layered needle sprays. Both detail levels share the same leaders,
  * trunk bases and outer branch tips. The near mesh resolves the sprays between those tips. */
 function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
-  const fir = species === SPECIES.alpineFir
+  const fir = species === SPECIES.alpineFir || species === SPECIES.conifer
   const stunted = species === SPECIES.alpineKrum
-  const height = stunted ? 7.6 : fir ? 15.8 : 13.8
-  const spread = stunted ? 3.45 : fir ? 3.85 : 4.25
+  const legacyCrown = species === SPECIES.conifer ? 2.9 : species === SPECIES.broadleaf ? 3.3 : 0
+  const height = legacyCrown ? (fir ? 11.2 : 8.2) : stunted ? 7.6 : fir ? 15.8 : 13.8
+  const spread = legacyCrown ? legacyCrown * 0.75 : stunted ? 3.45 : fir ? 3.85 : 4.25
   const bend = stunted ? 1.9 : fir ? 0.48 : 0.98
   const stem = stems[species]
   const bark = C(fir ? 0x594938 : 0x55453b)
@@ -221,6 +232,7 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   const tree = near ? rooted(species, bark) : new Builder()
     .tube(V(-stem.lean * 0.12, -0.5, 0), V(0, 0.55, 0), stem.radius * 1.56, stem.radius, 6, bark, bark)
     .tube(V(0, 0.55, 0), V(stem.lean, stem.height, 0), stem.radius, stem.tip, 6, bark, bark)
+  const crownStart = tree.pos.length
   const sprayStarts: number[] | undefined = near ? [] : undefined
   const roll = (i: number, salt: number) => (hash2(i, salt, species * 1193) & 65535) / 65535
   const axis = (t: number) => V(stem.lean + bend * t ** 2, stem.height + (height - stem.height) * t, 0.45 * t ** 3)
@@ -274,6 +286,15 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   spray(axis(0.82), leader, spread * 0.12, 0.2, needles)
   const fork = axis(fir ? 0.79 : 0.72)
   spray(fork, fork.clone().add(V(-spread * 0.32, height * 0.14, spread * 0.16)), spread * 0.13, -0.6, needles)
+  if (legacyCrown) {
+    // Preserve the old slot's crown radius and leave the trunk geometry in place.
+    for (let at = crownStart; at < tree.pos.length; at += 3) {
+      const radius = Math.hypot(tree.pos[at], tree.pos[at + 2])
+      if (radius <= legacyCrown) continue
+      tree.pos[at] *= legacyCrown / radius
+      tree.pos[at + 2] *= legacyCrown / radius
+    }
+  }
   const geometry = tree.build()
   if (sprayStarts) {
     const uv = new Float32Array(geometry.getAttribute('position').count * 2)
@@ -495,11 +516,11 @@ export class Trees implements System {
     this.drawDistance = metres
   }
 
-  private geometryFor(species: number, far = false): THREE.BufferGeometry {
-    const key = far ? species + SPECIES_COUNT : species
+  private geometryFor(species: number, canopy?: 'near' | 'far'): THREE.BufferGeometry {
+    const key = species + (canopy === 'near' ? SPECIES_COUNT : canopy === 'far' ? 2 * SPECIES_COUNT : 0)
     let g = this.geometries.get(key)
     if (!g) {
-      g = far ? alpineConifer(species, false) : (GEOMETRY[species] ?? conifer)()
+      g = treeShape(species, canopy)
       this.geometries.set(key, g)
     }
     return g
@@ -555,11 +576,13 @@ export class Trees implements System {
     const half = data.size * 0.5
     const invCell = PATCHES / data.size
     const ascent = alpineAscentActive(data)
-    const renderPatches = ascent ? PATCHES * 4 : PATCHES
+    const detailed = alpineCanopyEnabled(data)
+    const renderPatches = detailed ? PATCHES * 4 : PATCHES
     const speciesCount = ascent ? SPECIES_COUNT : SPECIES.alpineFir
     const renderCell = renderPatches / data.size
-    // One bucket per patch per species, plus a spatial stem-only index for fast collider syncing.
-    const buckets = new Array<number[] | undefined>(renderPatches * renderPatches * speciesCount)
+    // Keep legacy shrub batches on the original grid when only the two tree slots get new meshes.
+    const legacySlots = detailed && !ascent ? PATCHES * PATCHES * speciesCount : 0
+    const buckets = new Array<number[] | undefined>(legacySlots + renderPatches * renderPatches * speciesCount)
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (let i = 0; i < this.count; i++) {
       const base = i * TREE_STRIDE
@@ -569,9 +592,12 @@ export class Trees implements System {
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) * invCell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
-      const rx = ascent ? Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell))) : px
-      const rz = ascent ? Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell))) : pz
-      const slot = (rz * renderPatches + rx) * speciesCount + sp
+      let slot = pIdx * speciesCount + sp
+      if (ascent || treeUsesCanopy(data, sp)) {
+        const rx = Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell)))
+        const rz = Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell)))
+        slot = legacySlots + (rz * renderPatches + rx) * speciesCount + sp
+      }
       ;(buckets[slot] ??= []).push(i)
       if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
     }
@@ -588,9 +614,9 @@ export class Trees implements System {
       if (!list) continue
       const species = b % speciesCount
       const material = species === SPECIES.crystal ? this.glow : this.material
-      const isCanopy = species >= SPECIES.alpineFir
-      const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy), material, list.length)
-      const near = isCanopy ? this.geometryFor(species) : null
+      const isCanopy = treeUsesCanopy(data, species)
+      const mesh = new THREE.InstancedMesh(this.geometryFor(species, isCanopy ? 'far' : undefined), material, list.length)
+      const near = isCanopy ? this.geometryFor(species, 'near') : null
       let canopyBounds: THREE.Box3 | undefined
       let instanceBounds: THREE.Box3 | undefined
       if (near) {

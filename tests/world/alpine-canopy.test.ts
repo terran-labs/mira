@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { ALPINE_CROWN_RADIUS } from '../../src/world/terrain/alpineCanopy'
-import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START } from '../../src/world/terrain/alpineValley'
-import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
+import { forestPass, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
-import { treeContact } from '../../src/world/terrain/trees'
+import { KIND_DESERT } from '../../src/world/terrain/settings'
+import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
 
 describe('Alpine ascent forest', () => {
   it('plants solid trunks beyond drivable shoulders and keeps the arrival and crest clear', () => {
@@ -35,5 +36,41 @@ describe('Alpine ascent forest', () => {
     expect({ blockedRoad, blockedArrival, blockedCrest, blockedWater }).toEqual({
       blockedRoad: false, blockedArrival: false, blockedCrest: false, blockedWater: false,
     })
+  })
+})
+
+describe('Detailed canopy on other Alpine seeds', () => {
+  it('keeps seed 1 placements and collision species while opting into detailed tree meshes', () => {
+    const alpine = PLANETS.find(({ id }) => id === 'alpine')!
+    const data = generateTerrain(1, { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 })
+    const off = { ...data, settings: { ...data.settings, alpineAscent: 0 } }
+    const desert = { settings: { ...data.settings, kind: KIND_DESERT } }
+    forestPass.run(off)
+    expect(data.trees).toEqual(off.trees)
+    expect(data.alpineAscent).toBeUndefined()
+    expect(alpineAscentActive(data)).toBe(false)
+    const planted = new Set<number>()
+    for (let i = 4; i < data.trees.length; i += TREE_STRIDE) planted.add(data.trees[i])
+    for (const species of [SPECIES.conifer, SPECIES.broadleaf]) {
+      expect(planted.has(species)).toBe(true)
+      expect(treeUsesCanopy(data, species)).toBe(true)
+      expect(treeUsesCanopy(off, species)).toBe(false)
+      expect(treeUsesCanopy(desert, species)).toBe(false)
+      expect(treeContact(species, 1, true)).toBe('solid')
+      const standard = treeShape(species)
+      const near = treeShape(species, 'near')
+      const far = treeShape(species, 'far')
+      try {
+        expect(near.hasAttribute('uv')).toBe(true)
+        expect(near.index!.count).toBeGreaterThan(far.index!.count)
+        expect(far.getAttribute('position').array).not.toEqual(standard.getAttribute('position').array)
+      } finally {
+        standard.dispose()
+        near.dispose()
+        far.dispose()
+      }
+    }
+    expect(treeUsesCanopy(data, SPECIES.bush)).toBe(false)
+    expect(treeContact(SPECIES.bush, 1, true)).toBe('spring')
   })
 })
