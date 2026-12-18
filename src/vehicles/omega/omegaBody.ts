@@ -110,6 +110,7 @@ export interface OmegaSculptedParts {
 export class OmegaBody {
   readonly object = new T.Group()
   readonly driver: GeckoDriver
+  private transferDriverHidden = false
   readonly roof: OmegaRoof
   readonly is6x6: boolean
   /** The lit letters, one mesh, for tests and for a lamp switch. */
@@ -384,12 +385,19 @@ export class OmegaBody {
   setLevel(level: 0 | 1 | 2): void {
     this.current = level
     for (const part of this.near) part.visible = level === 0 && part.userData.rideSuppressed !== true
+    if (this.transferDriverHidden) this.driver.object.visible = false
     this.far[0].visible = level === 1
     this.far[1].visible = level === 2
     if (level !== 0) this.poseDistantRoof?.[level - 1](this.roof.open)
     this.farRoof.visible = this.roof.open < 0.5
   }
   get level(): 0 | 1 | 2 { return this.current }
+
+  setTransferDriverHidden(hidden: boolean): void {
+    this.transferDriverHidden = hidden
+    const driver = this.driver.object
+    driver.visible = !hidden && this.current === 0 && driver.userData.rideSuppressed !== true
+  }
 
   /**
    * The showroom material a sculpted mesh's material name is drawn in. The player's paint and

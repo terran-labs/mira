@@ -1,0 +1,283 @@
+
+import { Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
+import type { ReyPoseInput } from './ReyRig'
+import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
+import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
+import { REY_REST_HEIGHT } from './params'
+
+export type { ReyGroundContact, ReyTerrainProbe } from './footGait'
+
+export interface ReyMotionInput {
+  readonly terrain?: ReyTerrainProbe
+  readonly root?: Object3D
+  readonly boardActive?: boolean
+  /** True when the interpolated root already carries Rapier's board bank. */
+  readonly physicalBank?: boolean
+  readonly reset?: boolean
+  /** The lower body is buoyant and cannot hold a terrain plant. */
+  readonly swimming?: boolean
+  /** World-space direction from the rider toward the grapple anchor. */
+  readonly towDirection?: Readonly<Vector3>
+}
+
+interface Leg {
+  readonly hip: Object3D
+  readonly knee: Object3D
+  readonly ankle: Object3D
+}
+
+interface Arm {
+  readonly shoulder: Object3D
+  readonly elbow: Object3D
+}
+
+export interface ReyMotionRig {
+  readonly object: Object3D
+  readonly pelvis: Object3D
+  readonly head: Object3D
+  readonly boardAnchor: Object3D
+  readonly leftLeg: Leg
+  readonly rightLeg: Leg
+  readonly leftArm: Arm
+  readonly rightArm: Arm
+}
+
+export interface ReyMotionPose {
+  gaitPhase: number
+  boardBlend: number
+  bankRad: number
+  crouch: number
+  grounded: boolean
+}
+
+const SOLE_Y = -0.109
+const SOLE_Z = -0.039
+const DOWN = new Vector3(0, -1, 0)
+const UP = new Vector3(0, 1, 0)
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+
+class FootPose {
+  readonly point = new Vector3()
+  readonly up = new Vector3(0, 1, 0)
+  readonly facing = new Vector3(0, 0, -1)
+}
+
+/** Procedural poses for the existing two-joint legs. The rig retains mesh and secondary motion ownership. */
+export class ReyMotion {
+  private readonly gait = new ReyFootGait()
+  private readonly pose: ReyMotionPose = { gaitPhase: 0, boardBlend: 0, bankRad: 0, crouch: 0, grounded: false }
+  private readonly leftFoot = new FootPose()
+  private readonly rightFoot = new FootPose()
+  private groundWeight = 0
+  private strideWeight = 0
+  private headYaw = 0
+  private readonly rootPosition = new Vector3()
+  private readonly rootScale = new Vector3()
+  private readonly rootRotation = new Quaternion()
+  private readonly inverseRoot = new Quaternion()
+  private readonly sole = new Vector3()
+  private readonly deck = new Vector3()
+  private readonly up = new Vector3()
+  private readonly forward = new Vector3()
+  private readonly right = new Vector3()
+  private readonly target = new Vector3()
+  private readonly inversePelvis = new Quaternion()
+  private readonly bend = new Vector3()
+  private readonly knee = new Vector3()
+  private readonly jointDirection = new Vector3()
+  private readonly upper = new Quaternion()
+  private readonly lower = new Quaternion()
+  private readonly ankle = new Quaternion()
+  private readonly basis = new Matrix4()
+  private readonly aim = new Vector3()
+  private readonly aimRotation = new Quaternion()
+  private readonly parentFrame = new Quaternion()
+  private readonly riderToParent = new Quaternion()
+
+  update(p: ReyPoseInput & ReyMotionInput, rig: ReyMotionRig): Readonly<ReyMotionPose> {
+    const dt = Number.isFinite(p.dt) ? Math.max(0, Math.min(p.dt, 0.1)) : 0
+    const board = Math.max(0, Math.min(1, p.boardBlend))
+    const blend = board * board * (3 - 2 * board)
+    const grounded = p.grounded && !p.swimming && (p.boardActive || p.verticalSpeed < 3)
+    const onFoot = grounded && board < 0.98
+    const root = p.root ?? rig.object
+    root.updateWorldMatrix(true, false)
+    root.matrixWorld.decompose(this.rootPosition, this.rootRotation, this.rootScale)
+    this.inverseRoot.copy(this.rootRotation).invert()
+    if (p.reset) this.gait.reset()
+    if (onFoot) {
+      this.gait.update(dt, p.speed, this.rootPosition, this.rootRotation, p.terrain, p.forwardSpeed, p.lateralSpeed)
+      this.groundWeight = 1
+    } else {
+      this.gait.reset()
+      // On takeoff, carry the last pose in the rider frame. Old world contacts are invalid.
+      this.groundWeight = p.reset ? 0 : this.groundWeight * Math.exp(-16 * dt)
+    }
+    this.strideWeight = mix(this.strideWeight, Math.min(1, p.speed / 4) * Number(onFoot), 1 - Math.exp(-12 * dt))
+
+    const phase = this.gait.phase
+    const swing = Math.cos(phase) * this.strideWeight * (1 - blend)
+    const twist = Math.sin(phase) * this.strideWeight * (1 - blend)
+    const stanceYaw = blend * 0.98
+    const carve = blend * p.bankRad
+    const steer = Math.max(-1, Math.min(1, p.steer))
+    const glide = p.glideBlend * (1 - blend)
+    rig.boardAnchor.position.set(0, REY_BOARD_Y, 0)
+    rig.boardAnchor.rotation.set(0, 0, p.physicalBank ? 0 : -carve)
+
+    // Lower the pelvis into reach before solving the soles. The body remains owned by physics.
+    // Keep some knee travel in reserve even at speed. Lean into the nose
+    // and draw the hips back over the deck rather than hinging at the feet.
+    const load = blend * Math.min(1, p.speed / 10 + Math.abs(carve) * 0.75)
+    const boardLean = blend * 0.14 + load * 0.18
+    rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - p.crouch * 0.095
+      - this.strideWeight * (1 - blend) * (0.117 - 0.016 * Math.abs(Math.sin(phase)))
+    rig.pelvis.position.x = -carve * 0.16
+    rig.pelvis.position.z = boardLean * 0.21 + blend * 0.04 * Math.max(-1, Math.min(1, -p.verticalSpeed / 5))
+    // The torso extends along +Y, so negative pitch brings the chest toward -Z.
+    const walkLean = Math.min(0.18, Math.max(-0.14, p.forwardSpeed * 0.016))
+    rig.pelvis.rotation.set(-boardLean - glide * 1.05 - (1 - blend) * (1 - glide) * walkLean,
+      stanceYaw, -carve * 0.23 + twist * 0.036)
+    this.inversePelvis.copy(rig.pelvis.quaternion).invert()
+    if (onFoot && board === 0) {
+      // Descending a slope can put the lower boot beyond the leg's reach.
+      // Let the pelvis follow the lower contact before solving either knee.
+      this.lowerToContact(rig, rig.leftLeg, this.gait.left)
+      this.lowerToContact(rig, rig.rightLeg, this.gait.right)
+    }
+
+    this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot)
+    this.solveLeg(rig, rig.rightLeg, this.gait.right, this.rightFoot, blend, glide, onFoot)
+
+    if (p.towed) {
+      this.aim.set(0, 0, -1)
+      if (p.towDirection) this.aim.copy(p.towDirection).applyQuaternion(this.inverseRoot)
+      // Keep the hands in front of the rider while reaching across toward a side anchor.
+      this.aim.z = Math.min(-0.22, this.aim.z)
+      this.aim.normalize()
+      this.reach(rig.leftArm, -1)
+      this.reach(rig.rightArm, 1)
+    } else {
+      const strafe = p.lateralSpeed / Math.max(1, p.speed)
+      const longitudinal = p.forwardSpeed / Math.max(1, p.speed)
+      const armSwing = swing * longitudinal * (0.38 + this.strideWeight * 0.25)
+      const armX = (1 - blend) * 0.07 + glide * 0.35
+      const armZ = 0.14 + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
+      // Arms extend along -Y. Positive pitch swings the hands toward -Z.
+      const elbow = 0.22 + this.strideWeight * 0.38 + blend * 0.28
+      rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
+      rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
+      rig.leftArm.elbow.rotation.set(elbow, 0, 0)
+      rig.rightArm.elbow.rotation.set(elbow, 0, 0)
+    }
+
+    this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
+    rig.head.rotation.set(boardLean * 0.6 - 0.08, this.headYaw, carve * 0.3)
+    if (p.towed || glide > 0) {
+      if (!p.towed) {
+        this.aim.set(p.lateralSpeed, p.verticalSpeed, -Math.max(0.1, p.forwardSpeed)).normalize()
+      }
+      this.right.crossVectors(this.aim, UP).normalize()
+      this.up.crossVectors(this.right, this.aim)
+      this.aimRotation.setFromRotationMatrix(this.basis.makeBasis(this.right, this.up, this.forward.copy(this.aim).negate()))
+      this.aimRotation.premultiply(this.jointParentFrame(rig.head))
+      rig.head.quaternion.slerp(this.aimRotation, p.towed ? 1 : glide)
+    }
+
+    this.pose.gaitPhase = phase
+    this.pose.boardBlend = blend
+    this.pose.bankRad = p.bankRad
+    this.pose.crouch = p.crouch
+    this.pose.grounded = grounded
+    return this.pose
+  }
+
+  /** Convert rider-frame directions into the posed torso frame. */
+  private jointParentFrame(joint: Object3D): Quaternion {
+    this.riderToParent.copy(this.rootRotation)
+    if (joint.parent) {
+      joint.parent.getWorldQuaternion(this.parentFrame)
+      this.riderToParent.premultiply(this.parentFrame.invert())
+    }
+    return this.riderToParent
+  }
+
+  private reach(arm: Arm, side: -1 | 1): void {
+    this.forward.copy(this.aim)
+    this.forward.x -= side * 0.24
+    this.forward.y -= 0.12
+    this.forward.applyQuaternion(this.jointParentFrame(arm.shoulder)).normalize()
+    arm.shoulder.quaternion.setFromUnitVectors(DOWN, this.forward)
+    arm.elbow.rotation.set(0.16, 0, 0)
+  }
+
+  private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot): void {
+    if (!foot.planted) return
+    this.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
+    this.forward.copy(foot.facing).applyQuaternion(this.inverseRoot)
+    this.forward.addScaledVector(this.up, -this.forward.dot(this.up)).normalize()
+    this.target.copy(foot.sole.point).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
+      .addScaledVector(this.up, -SOLE_Y).addScaledVector(this.forward, SOLE_Z)
+    const hip = this.jointDirection.copy(leg.hip.position).applyQuaternion(rig.pelvis.quaternion)
+    const dx = this.target.x - hip.x, dz = this.target.z - hip.z
+    const length = leg.knee.position.length() + leg.ankle.position.length() - 0.003
+    const reachY = Math.sqrt(Math.max(0, length * length - dx * dx - dz * dz))
+    const limit = this.target.y + reachY - hip.y
+    rig.pelvis.position.y = Math.min(rig.pelvis.position.y, Math.max(-0.27, limit))
+  }
+
+  private solveLeg(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, localPose: FootPose,
+    board: number, glide: number, onFoot: boolean): void {
+    const side = foot.side
+    if (onFoot) {
+      localPose.point.copy(foot.sole.point).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
+      localPose.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
+      localPose.facing.copy(foot.facing).applyQuaternion(this.inverseRoot)
+    }
+    this.sole.copy(localPose.point)
+      .lerp(this.target.set(side * 0.16, -REY_REST_HEIGHT + 0.18 + glide * 0.12, -0.16 + glide * 0.27), 1 - this.groundWeight)
+    this.up.copy(localPose.up).lerp(UP, 1 - this.groundWeight)
+    // The deck centreline carries both soles, longitudinally staggered and angled across the board.
+    this.deck.set(side * 0.033, REY_BOARD_CAMBER, -side * 0.31)
+      .applyQuaternion(rig.boardAnchor.quaternion).add(rig.boardAnchor.position)
+    this.sole.lerp(this.deck, board)
+    this.up.lerp(this.right.copy(UP).applyQuaternion(rig.boardAnchor.quaternion), board).normalize()
+    const footYaw = 1.12 - side * 0.16
+    this.forward.copy(localPose.facing).lerp(this.right.set(0, 0, -1), 1 - this.groundWeight)
+    this.right.set(-Math.sin(footYaw), 0, -Math.cos(footYaw)).applyQuaternion(rig.boardAnchor.quaternion)
+    this.forward.lerp(this.right, board).normalize()
+    this.right.crossVectors(this.forward, this.up)
+    if (this.right.lengthSq() < 1e-5) this.right.crossVectors(this.forward.set(0, 0, -1), this.up)
+    this.right.normalize()
+    this.forward.crossVectors(this.up, this.right).normalize()
+    this.ankle.setFromRotationMatrix(this.basis.makeBasis(this.right, this.up, this.forward.negate()))
+    this.target.set(0, SOLE_Y, SOLE_Z).applyQuaternion(this.ankle)
+    this.target.copy(this.sole.sub(this.target)).sub(rig.pelvis.position).applyQuaternion(this.inversePelvis).sub(leg.hip.position)
+
+    // Cosine rule for the knee, with a bend pole pointing forward in the pelvis frame.
+    const thigh = leg.knee.position.length()
+    const shin = leg.ankle.position.length()
+    // A steep drop or pivot can exhaust reach early. Release the plant rather than drag it through the stride.
+    let length = this.target.length()
+    if (foot.planted && length >= thigh + shin - 0.001) {
+      foot.planted = false
+      this.target.y += 0.06 * (1 - board)
+      length = this.target.length()
+    }
+    if (length > 1e-5) this.target.multiplyScalar(1 / length)
+    else this.target.copy(DOWN)
+    const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))
+    this.bend.set(side * board * 0.24, 0, -1)
+    this.bend.addScaledVector(this.target, -this.bend.dot(this.target))
+    if (this.bend.lengthSq() < 1e-5) this.bend.crossVectors(this.target, this.right.set(1, 0, 0))
+    this.bend.normalize()
+    const along = (thigh * thigh - shin * shin + reach * reach) / (2 * reach)
+    this.knee.copy(this.target).multiplyScalar(along).addScaledVector(this.bend, Math.sqrt(Math.max(0, thigh * thigh - along * along)))
+    this.jointDirection.copy(this.target).multiplyScalar(reach).sub(this.knee).normalize()
+    this.upper.setFromUnitVectors(DOWN, this.knee.normalize())
+    this.lower.setFromUnitVectors(DOWN, this.jointDirection)
+    leg.hip.quaternion.copy(this.upper)
+    leg.knee.quaternion.copy(this.upper.invert()).multiply(this.lower)
+    leg.ankle.quaternion.copy(this.lower.invert()).multiply(this.inversePelvis).multiply(this.ankle)
+  }
+}

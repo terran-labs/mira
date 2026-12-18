@@ -1213,6 +1213,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
+  // A single continuous surface can carry several colors, such as Rey's linen and tail.
+  material.vertexColors = !merged && first.vertexColors
   const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
   const masks: N[] = sources.map((_, i) => (id ? id.equal(i).select(1, 0).toVar() : float(1)))
   const cellMasks = new Map<string, N>()
@@ -2168,7 +2170,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const lookKey = cell > 0 ? 'sc' : (role === 'tyre' || role === 'track' ? role : 'flat')
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
-        lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
+        lookKey, flakeKey, m.vertexColors ? 'vertex' : '', effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
         role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
       ].join(':')
     }
@@ -2304,7 +2306,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           && canUseTyrePalette([e.source], ['tyre'], accent)
           && e.mesh.geometry?.getAttribute('position'),
         )
-        const singlePalette = !packedSource && tier > 0 && !stator && (
+        const singlePalette = !packedSource && !e.source.vertexColors && tier > 0 && !stator && (
           canUseSinglePalette(e.source, singleRole!, e.mesh, own, accent, instanced) || singleTyre
         )
         if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)

@@ -10,6 +10,10 @@ export const REY_REST_HEIGHT = 0.92
 /** Default luminous energy tint fallback if all vehicle colour channels are black. */
 export const REY_DEFAULT_ENERGY = '#49e6ff'
 
+export const reyFaceDepth = defineParam({ id: 'rey.faceDepth', label: 'Face depth', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.2, step: 0.01 })
+export const reyFingerLength = defineParam({ id: 'rey.fingerLength', label: 'Finger length', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.25, step: 0.01 })
+export const reyBootSize = defineParam({ id: 'rey.bootSize', label: 'Boot size', group: 'Rey', scope: 'client', default: 1, min: 0.9, max: 1.2, step: 0.01 })
+
 /**
  * Pick a non-black luminous hex tint from preferred + fallback colours so Rey's collar rim,
  * energy hoverboard, and Dune personal shield never disappear on dark or stealth colour pairs.
@@ -36,6 +40,9 @@ export const reyRunSpeed = defineParam({ id: 'rey.runSpeed', label: 'Run speed (
 export const reyStrafeSpeed = defineParam({ id: 'rey.strafeSpeed', label: 'Strafe speed (m/s)', group: 'Rey', scope: 'world', default: 7, min: 2, max: 20, step: 0.5 })
 export const reyJumpSpeed = defineParam({ id: 'rey.jumpSpeed', label: 'Jump velocity (m/s)', group: 'Rey', scope: 'world', default: 9.5, min: 3, max: 22, step: 0.5 })
 export const reyTurnRate = defineParam({ id: 'rey.turnRate', label: 'Turn rate (deg/s)', group: 'Rey', scope: 'world', default: 165, min: 60, max: 320, step: 5 })
+
+export const reyGaitStep = defineParam({ id: 'rey.gaitStep', label: 'Minimum step length (m)', group: 'Rey', scope: 'world', default: 0.48, min: 0.30, max: 0.75, step: 0.01 })
+export const reyGaitLift = defineParam({ id: 'rey.gaitLift', label: 'Boot swing clearance (m)', group: 'Rey', scope: 'world', default: 0.11, min: 0.05, max: 0.24, step: 0.01 })
 
 // --- Energy Hoverboard (glide-only + grapple/wakeboard carving + snow/skate stunts) ---
 export const reyHoverHeight = defineParam({ id: 'rey.hoverHeight', label: 'Hoverboard ride height (m)', group: 'Rey', scope: 'world', default: 0.58, min: 0.25, max: 1.4, step: 0.02 })

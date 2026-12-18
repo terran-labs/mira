@@ -1,0 +1,194 @@
+import * as T from 'three/webgpu'
+import { describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
+import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+
+function rig() {
+  const root = new T.Group()
+  const joint = (parent: T.Group, x: number, y: number, z = 0) => {
+    const group = new T.Group()
+    group.position.set(x, y, z)
+    parent.add(group)
+    return group
+  }
+  const pelvis = joint(root, 0, -.02)
+  const torso = joint(pelvis, 0, .08)
+  const head = joint(torso, 0, .52, .005)
+  const leg = (side: number) => {
+    const hip = joint(pelvis, side * .115, -.05)
+    const knee = joint(hip, 0, -.38)
+    return { hip, knee, ankle: joint(knee, 0, -.36) }
+  }
+  const arm = (side: number) => {
+    const shoulder = joint(torso, side * .23, .38, .005)
+    return { shoulder, elbow: joint(shoulder, 0, -.26) }
+  }
+  const boardAnchor = joint(root, 0, -.94)
+  const joints: ReySculptJoints = { pelvis, torso, head, boardAnchor, leftLeg: leg(-1), rightLeg: leg(1),
+    leftArm: arm(-1), rightArm: arm(1) }
+  return { root, joints }
+}
+
+describe('Rey sculpt', () => {
+  it.each([0, 1, 2] as const)('keeps the sole planted when changing LOD %i proportions', level => {
+    const { root, joints } = rig()
+    const controls = [reyFaceDepth, reyFingerLength, reyBootSize]
+    const originals = controls.map(control => control.value)
+    controls.forEach(control => params.set(control.def.id, 1))
+    const sculpt = buildSculpt(joints, level)
+    root.add(sculpt.object)
+    try {
+      const body = sculpt.object.getObjectByName('rey-sculpt-body') as T.SkinnedMesh
+      const head = joints.head.getObjectByName('rey-sculpt-head') as T.Mesh | undefined
+      const position = body.geometry.getAttribute('position') as T.BufferAttribute
+      const facePosition = (head ?? body).geometry.getAttribute('position') as T.BufferAttribute
+      const originalBody = position.array.slice()
+      const originalFace = facePosition.array.slice()
+      const originalNormal = body.geometry.attributes.normal.array.slice()
+      const sole = new T.Vector3(0, REY_SCULPT_SOLE_Y, -.039)
+      const leftAnkle = new T.Vector3(-.115, -.81, 0)
+      const restSole = leftAnkle.clone().add(sole)
+      const originalPoint = new T.Vector3()
+      const find = (attribute: T.BufferAttribute, target: T.Vector3) =>
+        Array.from({ length: attribute.count }, (_, i) => i)
+          .find(i => originalPoint.fromBufferAttribute(attribute, i).distanceToSquared(target) < 1e-10)!
+      const soleIndex = find(position, restSole)
+      // The distant deck shares this buffer and can sit at tread height.
+      // Only vertices driven by the ankle belong to this boot.
+      const jointsByVertex = body.geometry.getAttribute('skinIndex')
+      const ankle = jointsByVertex.getX(soleIndex)
+      let toeIndex = soleIndex
+      for (let i = 0; i < position.count; i++) {
+        if (jointsByVertex.getX(i) === ankle && Math.abs(position.getY(i) - restSole.y) < .015 &&
+            position.getZ(i) < position.getZ(toeIndex)) toeIndex = i
+      }
+      const toe = new T.Vector3().fromBufferAttribute(position, toeIndex)
+      expect(toe.z).toBeLessThan(restSole.z)
+      const headOrigin = head ? 0 : .005
+      let muzzleIndex = -1
+      for (let i = 0; i < facePosition.count; i++) {
+        if ((head || facePosition.getY(i) > .65) &&
+            (muzzleIndex < 0 || facePosition.getZ(i) < facePosition.getZ(muzzleIndex))) muzzleIndex = i
+      }
+      const muzzleZ = facePosition.getZ(muzzleIndex)
+      const digitAxis = new T.Vector3()
+      const elbow = joints.leftArm.elbow.getWorldPosition(new T.Vector3())
+      const fingerTips = level === 0 ? [-1, 0, 1].map(finger => {
+        const angle = finger * .33
+        const knuckle = elbow.clone().add(new T.Vector3(finger * .026, -.278, -.005))
+        const tip = digitAxis.set(Math.sin(angle) * .069, -Math.cos(angle) * .069, 0)
+        return { index: find(position, knuckle.clone().add(tip)), knuckle, tip: tip.clone() }
+      }) : []
+      params.set(reyBootSize.def.id, 1.2)
+      params.set(reyFaceDepth.def.id, 1.2)
+      params.set(reyFingerLength.def.id, 1.2)
+      joints.leftLeg.ankle.rotation.z = .3
+      sculpt.update()
+      root.updateMatrixWorld(true)
+      const point = new T.Vector3()
+      expect(point.fromBufferAttribute(position, toeIndex).y).toBeCloseTo(toe.y, 6)
+      expect(point.z).toBeCloseTo(sole.z + (toe.z - sole.z) * 1.2, 6)
+      expect(body.localToWorld(body.getVertexPosition(soleIndex, point))
+        .distanceTo(joints.leftLeg.ankle.localToWorld(sole.clone()))).toBeLessThan(1e-6)
+      expect(facePosition.getZ(muzzleIndex)).toBeCloseTo((muzzleZ - headOrigin) * 1.2 + headOrigin, 6)
+      for (const tip of fingerTips) {
+        expect(point.fromBufferAttribute(position, tip.index).distanceTo(tip.knuckle.clone().addScaledVector(tip.tip, 1.2)))
+          .toBeLessThan(1e-6)
+      }
+      const version = position.version
+      sculpt.update()
+      expect(position.version).toBe(version)
+      controls.forEach(control => params.set(control.def.id, 1))
+      sculpt.update()
+      expect(position.array).toEqual(originalBody)
+      expect(facePosition.array).toEqual(originalFace)
+      expect(body.geometry.attributes.normal.array).toEqual(originalNormal)
+    } finally {
+      sculpt.dispose()
+      controls.forEach((control, i) => params.set(control.def.id, originals[i]))
+    }
+  })
+
+  it.each([[0, 8000, 4], [1, 1750, 1], [2, 500, 1]] as const)(
+    'keeps LOD %i inside its triangle and draw budgets and aligned to the ankle pivot',
+    (level, triangleLimit, drawLimit) => {
+      const { root, joints } = rig()
+      const sculpt = buildSculpt(joints, level)
+      root.add(sculpt.object)
+      try {
+        const draws: T.Mesh[] = []
+        root.traverseVisible(o => { if (o instanceof T.Mesh) draws.push(o) })
+        const triangles = draws.reduce((sum, { geometry: g }) => sum + Math.min(g.index!.count, g.drawRange.count) / 3, 0)
+        expect(draws.length).toBeLessThanOrEqual(drawLimit)
+        expect(triangles).toBeLessThanOrEqual(triangleLimit)
+        const body = draws.find((mesh): mesh is T.SkinnedMesh => mesh instanceof T.SkinnedMesh)!
+        const soleY = -.81 + REY_SCULPT_SOLE_Y
+        for (const mesh of draws) {
+          const g = mesh.geometry
+          if (level === 0) {
+            const main = { ...g.drawRange }
+            // A cascade must not leave the coarse silhouette in the next camera pass.
+            Reflect.apply(mesh.onBeforeShadow, mesh, [])
+            expect(g.drawRange.start).toBe(main.count)
+            expect(g.drawRange.count).toBeGreaterThan(0)
+            expect(g.drawRange.count).toBeLessThan(main.count)
+            expect(g.drawRange.start + g.drawRange.count).toBe(g.index!.count)
+            expect(g.index!.array.every(i => i < g.attributes.position.count)).toBe(true)
+            Reflect.apply(mesh.onAfterShadow, mesh, [])
+            expect(g.drawRange).toEqual(main)
+          }
+          expect(g.attributes.position.array.every(Number.isFinite)).toBe(true)
+          expect(g.attributes.normal.array.every(Number.isFinite)).toBe(true)
+        }
+
+        // Move the whole rig off origin and articulate one ankle. The tread must follow the
+        // original ankle, including its local rotation, without the root transform applied twice.
+        const position = body.geometry.attributes.position
+        const vertex = Array.from({ length: position.count }, (_, i) => i)
+          .find(i => position.getX(i) < -.10 && Math.abs(position.getY(i) - soleY) < 1e-6)!
+        expect(vertex).toBeDefined()
+        const anchor = new T.Vector3().fromBufferAttribute(position, vertex).sub(new T.Vector3(-.115, -.81, 0))
+        root.position.set(2, 4, -9)
+        root.rotation.y = .6
+        joints.leftLeg.hip.rotation.x = .8
+        joints.leftLeg.knee.rotation.x = -.4
+        joints.leftLeg.ankle.rotation.z = -.2
+        sculpt.update()
+        root.updateMatrixWorld(true)
+        const actual = body.localToWorld(body.getVertexPosition(vertex, new T.Vector3()))
+        expect(actual.distanceTo(joints.leftLeg.ankle.localToWorld(anchor))).toBeLessThan(1e-6)
+
+        joints.head.visible = false
+        sculpt.update(1)
+        if (level !== 0) expect(body.geometry.drawRange.count).toBeLessThan(body.geometry.index!.count)
+        else expect(joints.head.children.some(child => child instanceof T.Mesh)).toBe(true)
+        sculpt.setVisible(false)
+        joints.head.visible = true
+        const visibleMeshes: T.Mesh[] = []
+        root.traverseVisible(o => { if (o instanceof T.Mesh) visibleMeshes.push(o) })
+        expect(visibleMeshes).toEqual([])
+        sculpt.setVisible(true)
+        sculpt.update(1)
+        if (level !== 0) expect(body.geometry.drawRange.count).toBe(body.geometry.index!.count)
+        if (level === 2) {
+          expect(body.geometry.drawRange.start).toBe(0)
+          sculpt.update(0)
+          expect(body.geometry.drawRange.start).toBeGreaterThan(0)
+          expect(body.geometry.drawRange.start + body.geometry.drawRange.count).toBe(body.geometry.index!.count)
+        }
+
+        const palette = mergedSurfaces.get(body.material as T.Material)!
+        const colors = palette.map(m => m.color.getHex())
+        sculpt.setColors('#c6d3e2', '#39a860', '#b0a5ca')
+        expect(palette.map(m => m.color.getHex())).not.toEqual(colors)
+        expect(palette.filter(m => m.emissiveIntensity > 1).map(m => m.emissive.getHex()))
+          .toEqual([0xffac31, 0xe98412, 0x68dfff])
+      } finally {
+        sculpt.dispose()
+      }
+      expect(sculpt.object.parent).toBeNull()
+      expect(joints.head.children).toHaveLength(0)
+    })
+})

@@ -512,7 +512,8 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
       reyRig.head.traverse(o => {
         if (o instanceof Mesh) { headMeshes++; expect(o.layers.mask).toBe(0) }
       })
-      reyRig.torso.traverse(o => {
+      // The skinned hull is attached beside the skeleton. Only the head is hidden.
+      reyRig.object.traverseVisible(o => {
         if (o instanceof Mesh && o.parent !== reyRig.head) {
           let inHead = false
           for (let p = o.parent; p; p = p.parent) if (p === reyRig.head) { inHead = true; break }

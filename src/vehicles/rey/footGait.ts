@@ -1,0 +1,137 @@
+import { Quaternion, Vector3 } from 'three/webgpu'
+import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyWalkSpeed } from './params'
+
+export interface ReyGroundContact {
+  readonly point: Vector3
+  readonly normal: Vector3
+}
+
+export type ReyTerrainProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact) => boolean
+
+const contact = (): ReyGroundContact => ({ point: new Vector3(), normal: new Vector3(0, 1, 0) })
+const smooth = (u: number) => u * u * (3 - 2 * u)
+/** Horizontal distance that a planted boot can travel relative to the hip before toe-off. */
+const SUPPORT_TRAVEL = 0.56
+const TAU = Math.PI * 2
+
+export class ReyGaitFoot {
+  readonly sole = contact()
+  readonly facing = new Vector3(0, 0, -1)
+  planted = false
+  stance = false
+  constructor(readonly side: -1 | 1) {}
+}
+
+/** The cycle follows displacement. Faster travel lengthens each step by adding flight time. */
+export class ReyFootGait {
+  readonly left = new ReyGaitFoot(-1)
+  readonly right = new ReyGaitFoot(1)
+  phase = 0
+  private cycle = 0
+  private ready = false
+  private moving = false
+  private sideways = 0
+  private readonly previous = new Vector3()
+  private readonly previousForward = new Vector3()
+  private readonly forward = new Vector3()
+  private readonly direction = new Vector3()
+  private readonly displacement = new Vector3()
+  private readonly offset = new Vector3()
+  private readonly terrain = contact()
+
+  reset(): void {
+    this.ready = false
+    this.moving = false
+    this.cycle = 0
+    this.sideways = 0
+    this.left.planted = this.right.planted = false
+    this.left.stance = this.right.stance = false
+  }
+
+  private sample(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, along: number, probe?: ReyTerrainProbe): boolean {
+    this.offset.set(foot.side * (0.145 + this.sideways * 0.035), 0, -0.039).applyQuaternion(rotation)
+    const x = root.x + this.offset.x + this.direction.x * along
+    const z = root.z + this.offset.z + this.direction.z * along
+    if (probe?.(x, z, root.y, this.terrain)) return true
+    this.terrain.point.set(x, root.y - REY_REST_HEIGHT, z)
+    this.terrain.normal.set(0, 1, 0)
+    return !probe
+  }
+
+  private stepFoot(foot: ReyGaitFoot, phase: number, duty: number, span: number, liftHeight: number,
+    root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
+    const stance = phase < duty
+    if (stance && foot.planted) return
+    const u = stance ? 0 : (phase - duty) / (1 - duty)
+    const along = stance ? span * (0.5 - phase / duty) : span * (smooth(u) - 0.5)
+    const hasSurface = this.sample(foot, root, rotation, along, probe)
+    foot.sole.point.copy(this.terrain.point)
+    foot.sole.normal.copy(this.terrain.normal)
+    foot.facing.copy(this.forward)
+    foot.planted = stance && !foot.stance && hasSurface
+    foot.stance = stance
+    if (!foot.planted) {
+      const lift = stance ? 0.035 : liftHeight * Math.sin(Math.PI * u)
+      foot.sole.point.y += lift
+    }
+  }
+
+  private settle(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, dt: number, snap: boolean, probe?: ReyTerrainProbe): void {
+    if (foot.planted) return
+    const hasSurface = this.sample(foot, root, rotation, 0, probe)
+    const alpha = snap ? 1 : 1 - Math.exp(-18 * dt)
+    foot.sole.point.lerp(this.terrain.point, alpha)
+    foot.sole.normal.lerp(this.terrain.normal, alpha).normalize()
+    foot.facing.lerp(this.forward, alpha).normalize()
+    foot.planted = hasSurface && foot.sole.point.distanceToSquared(this.terrain.point) < 0.000025
+    if (foot.planted) foot.sole.point.copy(this.terrain.point)
+  }
+
+  update(dt: number, speed: number, root: Vector3, rotation: Quaternion, probe: ReyTerrainProbe | undefined,
+    forwardSpeed: number, lateralSpeed: number): void {
+    this.forward.set(0, 0, -1).applyQuaternion(rotation).setY(0).normalize()
+    this.displacement.subVectors(root, this.previous).setY(0)
+    const translation = this.displacement.length()
+    const reseat = !this.ready || translation > 1.5 || Math.abs(root.y - this.previous.y) > 0.65
+    const pivot = this.forward.distanceTo(this.previousForward) * 0.22
+    const travel = reseat ? 0 : translation + pivot
+    this.previous.copy(root)
+    this.previousForward.copy(this.forward)
+    if (reseat) {
+      this.reset()
+      // On the first frame there is no displacement history. A strafe must
+      // land ahead of lateral motion, or the first planted leg gets left behind.
+      this.direction.set(lateralSpeed, 0, -forwardSpeed).applyQuaternion(rotation).setY(0)
+      if (this.direction.lengthSq() > 1e-6) this.direction.normalize()
+      else this.direction.copy(this.forward)
+    } else if (translation > 0.001) {
+      this.direction.copy(this.displacement).multiplyScalar(1 / translation)
+    }
+    this.ready = true
+
+    if (speed < 0.22 && travel <= dt * 0.22) {
+      this.moving = false
+      this.settle(this.left, root, rotation, dt, reseat, probe)
+      this.settle(this.right, root, rotation, dt, reseat, probe)
+      return
+    }
+    if (!this.moving) {
+      this.cycle = 0
+      this.left.planted = this.right.planted = false
+      this.left.stance = this.right.stance = false
+      this.moving = true
+    }
+
+    const run = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
+    const maxCadence = 5.8 - run * 1.5
+    const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
+    this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
+    const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * 0.54)
+    const duty = span / cycleLength
+    this.cycle = (this.cycle + travel / cycleLength) % 1
+    this.phase = this.cycle * TAU
+    const lift = reyGaitLift.value * (0.7 + 0.75 * run)
+    this.stepFoot(this.left, this.cycle, duty, span, lift, root, rotation, probe)
+    this.stepFoot(this.right, (this.cycle + 0.5) % 1, duty, span, lift, root, rotation, probe)
+  }
+}

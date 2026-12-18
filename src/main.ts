@@ -40,7 +40,7 @@ import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
-import { ChaseCamera } from './core/ChaseCamera'
+import { camMode, ChaseCamera } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -604,9 +604,14 @@ async function main(): Promise<void> {
     const previous = slot.current
     try {
       if (swapper.cached(kind, config) === previous) return previous
-      const pose = capturePlayerSwap(previous, game.world, materialize.isHeld(previous))
+      const wasHeld = materialize.isHeld(previous)
+      const pose = capturePlayerSwap(previous, game.world, wasHeld)
       materialize.cancel(previous)
-      const next = swapper.swap(kind, config, pose)
+      const next = swapper.swap(kind, config, pose, {
+        wasHeld,
+        isHeld: vehicle => materialize.isHeld(vehicle),
+        permitted: () => Math.round(camMode.value) !== 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+      })
       if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
       return next
     } catch (error) {

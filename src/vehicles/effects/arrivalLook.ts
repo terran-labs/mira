@@ -784,6 +784,23 @@ export class ArrivalLook {
       if (!material || material.transparent) return
       const instanced = mesh as T.InstancedMesh
       const ghost = arrivalSilhouette(mesh, this.ghostMat)
+      // The scan uses the ordinary, prewarmed mesh layout. Freeze articulated
+      // vertices at the same instant as the head and the cloth instead of
+      // showing the skeleton's bind pose under a posed head.
+      if (mesh instanceof T.SkinnedMesh) {
+        // Refresh the attached bind inverse after the arrival hold moved the root.
+        mesh.updateMatrixWorld(true)
+        const snapshot = mesh.geometry.clone()
+        const position = snapshot.getAttribute('position')
+        const point = new T.Vector3()
+        for (let i = 0; i < position.count; i++) {
+          mesh.getVertexPosition(i, point)
+          position.setXYZ(i, point.x, point.y, point.z)
+        }
+        snapshot.computeBoundingBox()
+        ghost.geometry = snapshot
+        ghost.userData.ownsArrivalGeometry = true
+      }
       ghost.userData.arrivalGhost = true
       ghost.userData.arrival = this.state
       ghost.renderOrder = 6
@@ -798,8 +815,8 @@ export class ArrivalLook {
         this.object.add(ghost)
       } else mesh.add(ghost)
       this.ghosts.push(ghost)
-      if (!instanced.isInstancedMesh && mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox()
-      if (!instanced.isInstancedMesh && mesh.geometry.boundingBox) ghostBox.union(ghostPartBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld))
+      if (!instanced.isInstancedMesh && ghost.geometry.boundingBox === null) ghost.geometry.computeBoundingBox()
+      if (!instanced.isInstancedMesh && ghost.geometry.boundingBox) ghostBox.union(ghostPartBox.copy(ghost.geometry.boundingBox).applyMatrix4(mesh.matrixWorld))
     })
     const origin = root.getWorldPosition(ghostOrigin).y
     this.low = ghostBox.isEmpty() ? -1 : Math.max(-4, ghostBox.min.y - origin)
@@ -809,7 +826,12 @@ export class ArrivalLook {
   private detachGhosts(): void {
     // Each arrival makes new ghosts: free the old ones in the renderer once they are gone. The hidden
     // warm-up meshes keep the ghost material's pipelines (addSilhouetteWarmMesh).
-    for (const ghost of this.ghosts) { unregisterAcrossWater(ghost); ghost.removeFromParent(); retire(ghost) }
+    for (const ghost of this.ghosts) {
+      unregisterAcrossWater(ghost)
+      ghost.removeFromParent()
+      if (ghost.userData.ownsArrivalGeometry) ghost.geometry.dispose()
+      retire(ghost)
+    }
     this.ghosts.length = 0
   }
 

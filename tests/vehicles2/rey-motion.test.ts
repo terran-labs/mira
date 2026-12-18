@@ -1,0 +1,269 @@
+
+import { beforeAll, onTestFinished, describe, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { Rey } from '../../src/vehicles/rey/Rey'
+import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
+import { REY_BOARD_CAMBER, REY_BOARD_Y } from '../../src/vehicles/rey/boardContact'
+import { ReyMotion, type ReyMotionInput } from '../../src/vehicles/rey/motion'
+import { REY_REST_HEIGHT, reyHoverHeight, reyRunSpeed, reyStrafeSpeed, reyWalkSpeed } from '../../src/vehicles/rey/params'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+
+const basePose: ReyPoseInput = {
+  dt: 1 / 60, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
+  grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
+}
+
+function sole(ankle: T.Object3D): T.Vector3 {
+  return ankle.localToWorld(new T.Vector3(0, -0.109, -0.039))
+}
+
+function rigFixture() {
+  const rig = new ReyRig()
+  onTestFinished(() => rig.dispose())
+  return { rig, motion: new ReyMotion() }
+}
+
+describe('Rey’s planted gait', () => {
+  it('keeps a world-space support foot during forward, backward and sideways steps on a slope', () => {
+    for (const [dx, dz] of [[0, -1], [0, 1], [1, 0]]) {
+      const { rig, motion } = rigFixture()
+      const height = (x: number, z: number) => x * 0.15 + z * 0.1
+      const pose: ReyPoseInput & ReyMotionInput = {
+        ...basePose, forwardSpeed: -3 * dz, lateralSpeed: 3 * dx, speed: 3,
+        terrain(x, z, _y, out) {
+          out.point.set(x, height(x, z), z)
+          out.normal.set(-0.15, 1, -0.1).normalize()
+          return true
+        },
+      }
+      let previous = [new T.Vector3(), new T.Vector3()]
+      const plants = [0, 0], lifts = [0, 0]
+      const holding = [false, false]
+      for (let frame = 0; frame < 95; frame++) {
+        const x = dx * frame * 0.05, z = dz * frame * 0.05
+        rig.object.position.set(x, height(x, z) + REY_REST_HEIGHT, z)
+        motion.update({ ...pose, reset: frame === 0 }, rig)
+        const feet = [sole(rig.leftLeg.ankle), sole(rig.rightLeg.ankle)]
+        for (const [i, foot] of feet.entries()) {
+          const gap = foot.y - height(foot.x, foot.z)
+          expect(gap).toBeGreaterThan(-0.015)
+          const stationary = Math.abs(gap) < 0.015 && foot.distanceTo(previous[i]) < 0.005
+          if (stationary && !holding[i]) plants[i]++
+          holding[i] = stationary
+          if (gap > 0.04) lifts[i]++
+        }
+        previous = feet
+      }
+      // Each foot must repeatedly leave the slope and take weight without skating.
+      // Counting total grounded frames would penalize a correct running flight phase.
+      for (const side of [0, 1]) {
+        expect(plants[side]).toBeGreaterThan(1)
+        expect(lifts[side]).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('keeps a human-scale cadence with measurable world plants and flight at default travel speeds', () => {
+    const cases = [
+      { forward: reyWalkSpeed.def.default, lateral: 0 },
+      { forward: 0, lateral: reyStrafeSpeed.def.default },
+      { forward: reyRunSpeed.def.default, lateral: 0 },
+    ]
+    const seconds = 3
+    for (const { forward, lateral } of cases) {
+      const { rig, motion } = rigFixture()
+      const speed = Math.hypot(forward, lateral)
+      let takeoffs = 0, flightFrames = 0, plantedPairs = 0
+      const previous = [new T.Vector3(), new T.Vector3()]
+      for (let frame = 0; frame < seconds * 60; frame++) {
+        rig.object.position.set(lateral * frame * basePose.dt, REY_REST_HEIGHT, -forward * frame * basePose.dt)
+        motion.update({ ...basePose, speed, forwardSpeed: forward, lateralSpeed: lateral, reset: frame === 0 }, rig)
+        const feet = [sole(rig.leftLeg.ankle), sole(rig.rightLeg.ankle)]
+        if (feet.every(point => point.y > 0.025)) flightFrames++
+        for (const [i, point] of feet.entries()) {
+          const held = Math.abs(point.y) < 0.006
+          const wasHeld = frame > 0 && Math.abs(previous[i].y) < 0.006
+          if (!held && wasHeld) takeoffs++
+          if (held && wasHeld && point.distanceTo(previous[i]) < 0.002) plantedPairs++
+          expect(Math.abs(point.z - rig.object.position.z)).toBeLessThan(0.45)
+          expect(Math.abs(point.x - rig.object.position.x)).toBeLessThan(0.5)
+          expect(point.y).toBeGreaterThan(-0.015)
+          previous[i].copy(point)
+        }
+      }
+      // A sprint may have brief contacts, but it cannot chatter through a dozen contacts per second.
+      expect(takeoffs / seconds).toBeGreaterThan(2)
+      expect(takeoffs / seconds).toBeLessThan(6)
+      expect(plantedPairs).toBeGreaterThanOrEqual(takeoffs / 2)
+      expect(flightFrames).toBeGreaterThan(0)
+    }
+  })
+
+  it('discards world plants during jumping and swimming and seats fresh contacts on landing', () => {
+    for (const swimming of [false, true]) {
+      const { rig, motion } = rigFixture()
+      rig.object.position.y = REY_REST_HEIGHT
+      motion.update({ ...basePose, reset: true }, rig)
+      const initial = sole(rig.leftLeg.ankle)
+      for (let frame = 1; frame <= 12; frame++) {
+        rig.object.position.set(0, swimming ? REY_REST_HEIGHT : REY_REST_HEIGHT + 0.4, -0.18 * frame)
+        motion.update({ ...basePose, swimming, grounded: swimming, verticalSpeed: swimming ? 0 : 6 }, rig)
+        const point = sole(rig.leftLeg.ankle)
+        expect(Math.abs(point.z - rig.object.position.z)).toBeLessThan(0.4)
+      }
+      rig.object.position.set(0, REY_REST_HEIGHT, -2.2)
+      motion.update(basePose, rig)
+      const landed = sole(rig.leftLeg.ankle)
+      expect(landed.y).toBeCloseTo(initial.y, 3)
+      expect(landed.z - initial.z).toBeCloseTo(-2.2, 3)
+    }
+  })
+
+  it('holds both soles at the banked deck through steering and crouch without applying body bank twice', () => {
+    const { rig, motion } = rigFixture()
+    rig.object.position.y = 1.5
+    rig.object.rotation.z = 0.43
+    for (const crouch of [0, 0.5, 1]) {
+      motion.update({ ...basePose, boardActive: true, boardBlend: 1, bankRad: 0.43, physicalBank: true, steer: 0.8, crouch }, rig)
+      expect(rig.boardAnchor.rotation.z).toBe(0)
+      expect(rig.boardAnchor.position.y).toBeCloseTo(REY_BOARD_Y)
+      for (const leg of [rig.leftLeg, rig.rightLeg]) {
+        const point = rig.boardAnchor.worldToLocal(sole(leg.ankle))
+        expect(point.y).toBeCloseTo(REY_BOARD_CAMBER, 3)
+        expect(Math.abs(point.z)).toBeGreaterThan(0.25)
+        expect(Math.abs(point.x)).toBeLessThan(0.06)
+      }
+    }
+  })
+})
+
+describe('Rey’s upper body', () => {
+  function handReach(arm: ReyRig['leftArm']): T.Vector3 {
+    const wrist = arm.elbow.localToWorld(new T.Vector3(0, -0.25, 0))
+    return wrist.sub(arm.shoulder.getWorldPosition(new T.Vector3()))
+  }
+
+  it('leans the head ahead of the hips in a glide and looks along travel', () => {
+    const { rig, motion } = rigFixture()
+    rig.object.rotation.y = 0.7
+    const travel = new T.Vector3(3, -4, -15)
+    motion.update({
+      ...basePose, grounded: false, glideBlend: 1, speed: Math.hypot(travel.x, travel.z),
+      forwardSpeed: -travel.z, lateralSpeed: travel.x, verticalSpeed: travel.y,
+    }, rig)
+    const pelvis = rig.pelvis.getWorldPosition(new T.Vector3())
+    const head = rig.head.getWorldPosition(new T.Vector3())
+    const riderForward = new T.Vector3(0, 0, -1).applyQuaternion(rig.object.quaternion)
+    expect(head.sub(pelvis).dot(riderForward)).toBeGreaterThan(0)
+    const look = new T.Vector3(0, 0, -1).applyQuaternion(rig.head.getWorldQuaternion(new T.Quaternion()))
+    expect(look.dot(travel.applyQuaternion(rig.object.quaternion).normalize())).toBeGreaterThan(0.98)
+  })
+
+  it('reaches both hands toward a tow ahead of a sideways board stance', () => {
+    const { rig, motion } = rigFixture()
+    rig.object.rotation.set(0.08, 0.7, 0.2)
+    const towDirection = new T.Vector3(0.4, 0.1, -1).normalize().applyQuaternion(rig.object.quaternion)
+    motion.update({
+      ...basePose, boardBlend: 1, boardActive: true, physicalBank: true, bankRad: 0.2, towed: true, towDirection,
+    }, rig)
+    const riderForward = new T.Vector3(0, 0, -1).applyQuaternion(rig.object.quaternion)
+    for (const arm of [rig.leftArm, rig.rightArm]) {
+      const reach = handReach(arm)
+      expect(reach.dot(riderForward)).toBeGreaterThan(0)
+      expect(reach.normalize().dot(towDirection)).toBeGreaterThan(0.85)
+    }
+  })
+
+  it('hangs both hands in front at rest and counter-swings them during a forward walk', () => {
+    const { rig, motion } = rigFixture()
+    rig.object.position.y = REY_REST_HEIGHT
+    motion.update({ ...basePose, reset: true }, rig)
+    for (const arm of [rig.leftArm, rig.rightArm]) {
+      const reach = handReach(arm)
+      expect(reach.y).toBeLessThan(0)
+      expect(reach.z).toBeLessThan(0)
+    }
+
+    const speed = 3
+    let leftArmLed = false
+    let rightArmLed = false
+    for (let frame = 1; frame < 90; frame++) {
+      rig.object.position.z = -frame * speed * basePose.dt
+      motion.update({ ...basePose, speed, forwardSpeed: speed }, rig)
+      const head = rig.head.getWorldPosition(new T.Vector3())
+      expect(head.z).toBeLessThan(rig.pelvis.getWorldPosition(new T.Vector3()).z)
+      const footDifference = sole(rig.leftLeg.ankle).z - sole(rig.rightLeg.ankle).z
+      const armDifference = handReach(rig.leftArm).z - handReach(rig.rightArm).z
+      leftArmLed ||= armDifference < -0.08 && footDifference > 0.08
+      rightArmLed ||= armDifference > 0.08 && footDifference < -0.08
+    }
+    expect(leftArmLed && rightArmLed).toBe(true)
+  })
+})
+
+describe('Rey’s board support', () => {
+  it('hovers without thrust over a ledge whose centre projection has no supporting collider', () => {
+    const h = harness(9.81, false)
+    h.terrain.heightAt = () => -12
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(4, 0.3, 0.5)
+      .setTranslation(0, -0.3, -0.82).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(4, 0.3, 0.5)
+      .setTranslation(0, -0.3, 0.82).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    h.world.step()
+    const rey = new Rey(h.game, h.terrain, new T.Vector3(0, reyHoverHeight.value - REY_BOARD_Y, 0))
+    try {
+      rey.isLocal = false
+      rey.input.special = true
+      rey.input.y = 1
+      h.step(rey, 120)
+      const { x, y, z } = rey.body.translation()
+      expect(y).toBeGreaterThan(-REY_BOARD_Y)
+      expect(Math.hypot(x, z)).toBeLessThan(0.1)
+      expect(rey.wheelsGrounded).toBeGreaterThan(0)
+      expect(rey.getWaterWheels()).toHaveLength(2)
+    } finally {
+      rey.dispose()
+      h.world.free()
+    }
+  })
+
+  it('hands detail off cleanly and preserves water registration and covered near draws', () => {
+    const h = harness()
+    const rey = new Rey(h.game, h.terrain, new T.Vector3(0, 2, 0))
+    try {
+      const board = rey.hoverboard
+      const nearTriangles = (board.deckMesh.geometry.index!.count + board.waveMesh.geometry.index!.count) / 3
+      expect(nearTriangles).toBeLessThanOrEqual(720)
+      board.setDetail(1)
+      expect(board.deckMesh.visible).toBe(true)
+      expect(board.waveMesh.visible).toBe(false)
+      board.setDetail(2)
+      expect(board.deckMesh.visible).toBe(false)
+      expect(board.waveMesh.visible).toBe(false)
+      expect(trackedAcrossWater().has(board.deckMesh)).toBe(true)
+      expect(trackedAcrossWater().has(board.waveMesh)).toBe(true)
+      rey.drawCoveredParts(() => {
+        expect(board.detail).toBe(0)
+        expect(board.object.visible).toBe(true)
+        expect(board.waveMesh.visible).toBe(true)
+      })
+      expect(board.detail).toBe(2)
+      expect(board.deckMesh.visible).toBe(false)
+      expect(board.object.visible).toBe(false)
+      board.setDetail(0)
+      expect(board.deckMesh.visible).toBe(true)
+      expect(board.waveMesh.visible).toBe(true)
+      expect(rey.ridePosition.position.y).toBeGreaterThan(rey.noseLocal(new T.Vector3()).y)
+      expect(rey.noseLocal(new T.Vector3()).z).toBeLessThan(rey.towHitchLocal(new T.Vector3()).z)
+      expect(rey.object.userData.ownLamps).toBe(true)
+      expect(rey.rig.head.userData.hideInRide).toBe(true)
+    } finally {
+      rey.dispose()
+      h.world.free()
+    }
+  })
+})
