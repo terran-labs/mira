@@ -45,12 +45,12 @@ export function piping(points: readonly Point[], radius: number, sides = 4, step
 
 /** Beveled front-facing panel wrapped over the underlying anatomy. Outline is clockwise from the front. */
 export function plate(outline: readonly [number, number][], surface: (x: number, y: number) => number,
-  lift: number): T.BufferGeometry {
+  lift: number, bevel = .83): T.BufferGeometry {
   const count = outline.length
   const midX = outline.reduce((sum, [x]) => sum + x, 0) / count
   const midY = outline.reduce((sum, [, y]) => sum + y, 0) / count
   const positions: number[] = [], indices: number[] = []
-  for (const [scale, depth] of [[1, 0], [.83, lift]]) {
+  for (const [scale, depth] of [[1, 0], [bevel, lift]]) {
     for (const [px, py] of outline) {
       const x = T.MathUtils.lerp(midX, px, scale), y = T.MathUtils.lerp(midY, py, scale)
       positions.push(x, y, surface(x, y) - depth)
@@ -67,6 +67,36 @@ export function plate(outline: readonly [number, number][], surface: (x: number,
   g.setIndex(indices)
   g.computeVertexNormals()
   return g
+}
+
+/** Separate the bevel's finish without interpolating palette IDs across a triangle. */
+export function splitPlate(geometry: T.BufferGeometry): T.BufferGeometry {
+  const bevel = geometry.clone()
+  const bevelIndices: number[] = [], faceIndices: number[] = []
+  const index = geometry.index!
+  for (let i = 0; i < index.count; i += 9) {
+    for (let j = 0; j < 6; j++) bevelIndices.push(index.getX(i + j))
+    for (let j = 6; j < 9; j++) faceIndices.push(index.getX(i + j))
+  }
+  bevel.setIndex(bevelIndices)
+  geometry.setIndex(faceIndices)
+  return bevel
+}
+
+/** Sample the authored triangles rather than the underlying body when seating an inlay. */
+export function plateDepth(geometry: T.BufferGeometry, x: number, y: number): number | undefined {
+  const p = geometry.attributes.position, index = geometry.index!
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2)
+    const ax = p.getX(a), ay = p.getY(a)
+    const bx = p.getX(b) - ax, by = p.getY(b) - ay
+    const cx = p.getX(c) - ax, cy = p.getY(c) - ay
+    const area = bx * cy - by * cx
+    if (Math.abs(area) < 1e-8) continue
+    const u = ((x - ax) * cy - (y - ay) * cx) / area
+    const v = (bx * (y - ay) - by * (x - ax)) / area
+    if (u >= 0 && v >= 0 && u + v <= 1) return p.getZ(a) * (1 - u - v) + p.getZ(b) * u + p.getZ(c) * v
+  }
 }
 
 /** Front-only cap or band. Rings run outside in with no hidden back faces. */

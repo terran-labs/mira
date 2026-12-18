@@ -76,6 +76,27 @@ it('holds the collar seam and moves the free cloth through walking, towing, and 
   expect(extended.y).toBeGreaterThan(rest.y)
 })
 
+it.each([0, 1] as const)('wraps both sides of the yoke and leaves the chest light open at LOD %i', level => {
+  const { rig, drape, positions } = fixture(level)
+  const position = new T.Vector3()
+  for (const pose of [
+    idle,
+    { ...idle, reset: true, speed: 24, forwardSpeed: 21, lateralSpeed: -6, boardBlend: 1, towed: true, crouch: .8 },
+  ]) {
+    rig.update(pose)
+    drape.update(pose)
+    const sides = new Set<number>()
+    for (let i = 0; i < positions.count; i++) {
+      position.fromBufferAttribute(positions, i)
+      rig.torso.worldToLocal(drape.object.localToWorld(position))
+      if (position.z >= -.075 || position.y < .30 || position.y > .455) continue
+      expect(Math.abs(position.x)).toBeGreaterThan(.06)
+      if (position.y > .39 && Math.abs(position.x) > .13) sides.add(Math.sign(position.x))
+    }
+    expect(sides).toEqual(new Set([-1, 1]))
+  }
+})
+
 it('applies the cloth and skin palettes independently', () => {
   const { drape, geometry } = fixture(1)
   const color = geometry.getAttribute('color')

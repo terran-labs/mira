@@ -1,10 +1,11 @@
 import * as T from 'three/webgpu'
-import { frontOf, frontPatch, inlay, loft, oval, piping, plate, type Point, type Section } from './sculptGeometry'
+import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, splitPlate, type Point, type Section } from './sculptGeometry'
 
 export type SculptLevel = 0 | 1 | 2
 export type Surface = 'ceramic' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
-  | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil'
-export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4) => void
+  | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil' | 'jaw'
+export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4,
+  shade?: (vertex: number) => Surface) => void
 
 /** The tread plane in ankle space. The ankle pivot remains at the original rig position. */
 export const REY_SCULPT_SOLE_Y = -.109
@@ -48,7 +49,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
     [.501, .112, .105, .005], [.504, .103, .095, .005],
   ]
-  add('shell', loft(collar, start))
+  add('ceramic', loft(collar, start))
   add('cyan', loft([[.497, .112, .105, .005], [.505, .114, .108, .005],
     [.511, .109, .103, .005], [.508, .101, .095, .005]], start))
 
@@ -59,33 +60,43 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   add('gold', hex([[.057, .057, .001], [.053, .053, .006], [.049, .049, .004]]))
   add('amber', hex([[.049, .049, .004], [.039, .039, .0035]]))
   add('core', hex([[.039, .039, .0035], [0, 0, .003]]))
-  if (level !== 0) return
-
-  const seat = (x: number, y: number) => chestFront(x, y) + .002
-  const corslet = (x: number, y: number) => chestFront(x, y) - .0035
-  const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
+  const seat = (x: number, y: number) => chestFront(x, y) + .0015
+  const panel = (points: [number, number][], lift: number, bevel = .9) => {
+    const face = plate(points, seat, lift, bevel)
+    const edge = splitPlate(face)
+    add('ceramic', face)
+    add('gold', edge)
+    return { face, edge }
+  }
+  // The gorget leads down from the collar into the core surround.
+  panel([[-.104, .439], [-.057, .451], [.057, .451], [.104, .439], [.083, .404], [.047, .381],
+    [0, .400], [-.047, .381], [-.083, .404]], .008)
+  const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .0025
+  add('gold', inlay([[-.09, .487], [-.055, .484], [-.041, .475], [0, .473],
+    [.041, .475], [.055, .484], [.09, .487]], .0045, collarFront))
+  panel([[-.052, .249], [0, .260], [.052, .249], [.078, .218], [.064, .179],
+    [.032, .150], [0, .142], [-.032, .150], [-.064, .179], [-.078, .218]], .010, .88)
   for (const side of [-1, 1]) {
     const wing: [number, number][] = [[.055, .443], [.087, .452], [.123, .445], [.158, .429],
       [.180, .409], [.191, .392], [.175, .378], [.146, .377], [.101, .387], [.064, .401]]
     const mirrored = (points: [number, number][]) => side === 1 ? points
       : points.map(([x, y]): [number, number] => [-x, y]).reverse()
-    add('shell', plate(mirrored(wing), seat, .006))
+    panel(mirrored(wing), .008)
+    const breast: [number, number][] = [[.054, .373], [.111, .377], [.155, .368], [.178, .344],
+      [.167, .302], [.149, .268], [.112, .246], [.078, .263], [.046, .288], [.055, .318]]
+    const { face, edge } = panel(mirrored(breast), .010, .90)
+    panel(mirrored([[.077, .224], [.113, .240], [.144, .247], [.143, .211], [.127, .174],
+      [.101, .146], [.074, .140], [.070, .159], [.084, .201]]), .008, .89)
     const line = (color: Surface, points: readonly (readonly [number, number])[], width: number,
-      surface = corslet) => add(color, inlay(points.map(([x, y]) => [side * x, y]), width,
-      color === 'gold' ? surface : (x, y) => surface(x, y) - .0008))
+      surface: (x: number, y: number) => number) =>
+      add(color, inlay(points.map(([x, y]) => [side * x, y]), width, surface))
 
-    // The chest stays continuous between narrow panel joints. Light occupies only short stretches.
-    line('gold', [[.017, .296], [.030, .260], [.066, .246], [.108, .221], [.157, .244], [.173, .271]], .0032)
-    line('gold', [[.042, .332], [.071, .327], [.092, .305], [.123, .294], [.153, .314], [.180, .317]], .003)
-    line('gold', [[.017, .294], [.014, .260], [.026, .227], [.049, .202], [.085, .193], [.116, .164], [.123, .13]], .0028)
-    line('gold', [[.016, .260], [.037, .253], [.068, .243], [.1, .251]], .0026)
-    line('amber', [[.052, .36], [.068, .359], [.091, .348], [.111, .349]], .0028)
-    line('amber', [[.085, .31], [.095, .300], [.123, .290], [.136, .298]], .0030)
-    line('amber', [[.139, .238], [.151, .244], [.160, .252]], .0026)
-    line('cyan', [[.116, .344], [.122, .341], [.125, .331]], .0026)
-    line('cyan', [[.068, .232], [.076, .229], [.085, .229]], .0024)
-    line('gold', [[0, .473], [.035, .474], [.046, .484], [.080, .486], [.100, .491]], .0026, collarFront)
-    line('amber', [[.047, .452], [.056, .464], [.081, .470], [.097, .475]], .0028, collarFront)
+    // Seat the traces against the curved facet they cross, including the inner bevel at the hex.
+    const inset = (x: number, y: number) =>
+      (plateDepth(face, x, y) ?? plateDepth(edge, x, y) ?? chestFront(x, y)) - .0011
+    line('amber', [[.053, .354], [.062, .354], [.074, .352], [.086, .347], [.098, .347], [.110, .347]], .0065, inset)
+    line('cyan', [[.116, .344], [.125, .340], [.129, .334]], .0042, inset)
+    line('amber', [[.052, .313], [.062, .313], [.075, .313], [.087, .304], [.099, .300], [.113, .297]], .006, inset)
   }
 }
 
@@ -104,6 +115,35 @@ function scales(angle: number, y: number): number {
   return .00145 * cell * mask
 }
 
+/** Shade the existing skin vertices at build time, with no added surface thickness. */
+function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): void {
+  const sides = near ? 32 : 12
+  const geometry = loft(profile, sides, near ? scales : undefined)
+  const { position, normal } = geometry.attributes
+  const n = new T.Vector3()
+  for (let i = 0; near && i < position.count; i++) {
+    const theta = (i % sides) * 2 * Math.PI / sides
+    const y = position.getY(i)
+    const front = -Math.sin(theta)
+    const cheeks = 1 - T.MathUtils.smoothstep(front, .34, .90) * T.MathUtils.smoothstep(y, .14, .20)
+    const ends = T.MathUtils.smoothstep(y, -.031, .075) * (1 - T.MathUtils.smoothstep(y, .30, .338))
+    const row = (y + .02) * 230
+    const grain = .043 * cheeks * ends * Math.sin(theta * 12 + .52 * Math.cos(row))
+    n.fromBufferAttribute(normal, i)
+    n.x += grain * Math.sin(theta)
+    n.z -= grain * Math.cos(theta)
+    n.y += .018 * cheeks * ends * Math.sin(row + theta * 12)
+    n.normalize()
+    normal.setXYZ(i, n.x, n.y, n.z)
+  }
+  add('skin', geometry, undefined, i => {
+    const front = -Math.sin((i % sides) * 2 * Math.PI / sides)
+    const y = position.getY(i)
+    // Let the shared vertex palette interpolate the throat and chin into the orange cheeks.
+    return front > .43 && y < .125 + .045 * front ? 'jaw' : 'skin'
+  })
+}
+
 export function headForms(add: AddForm, level: SculptLevel): void {
   if (level === 2) {
     add('skin', loft([skull[0], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]], 6))
@@ -113,7 +153,7 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     interpolateHead(skull[i - 1], section, .5), section,
   ])
   const medium = [skull[0], skull[2], skull[4], skull[6], skull[8], skull[10], skull[12], skull[14], skull[16]]
-  add('skin', level === 0 ? loft(dense, 32, scales) : loft(medium, 12))
+  shadeSkin(add, level === 0 ? dense : medium, level === 0)
   const smile = [[-.118, .188], [-.086, .175], [-.044, .167], [0, .166],
     [.044, .167], [.086, .175], [.118, .188]] as const
   const profile = level === 0 ? skull : medium
@@ -122,15 +162,30 @@ export function headForms(add: AddForm, level: SculptLevel): void {
 
   for (const side of [-1, 1]) {
     const near = level === 0
+    const sides = near ? 16 : 10
     const center = [side * .083, .264] as const
     const face = (x: number, y: number) => frontOf(profile, x, y)
     const eyeBand = (rings: readonly (readonly [number, number, number])[]) =>
-      frontPatch(center, rings, face, near ? 16 : 10)
+      frontPatch(center, rings, face, sides)
     // Contiguous bands share the face curvature. A shallow roll of skin wraps the sclera.
-    add('skin', eyeBand([[.050, .053, 0], [.047, .050, .007], [.042, .044, .004]]))
+    const lid = eyeBand([[.050, .053, 0], [.047, .050, .007], [.042, .044, .004]])
+    if (near) {
+      const normals = lid.getAttribute('normal')
+      const n = new T.Vector3()
+      // Tip the upper inner lip away from overhead light while leaving the outline intact.
+      for (let i = 2 * sides; i < 3 * sides; i++) {
+        n.fromBufferAttribute(normals, i)
+        n.y -= .28 * Math.max(0, Math.sin((i % sides) * 2 * Math.PI / sides))
+        n.normalize()
+        normals.setXYZ(i, n.x, n.y, n.z)
+      }
+    }
+    add('skin', lid)
     add('sclera', eyeBand([[.042, .044, .004], [.030, .035, .0055]]))
     add('irisRim', eyeBand([[.030, .035, .0055], [.027, .032, .006]]))
-    add('iris', eyeBand([[.027, .032, .006], [.015, .021, .007]]))
+    const irisShade = (i: number): Surface =>
+      i < sides || Math.sin((i % sides) * 2 * Math.PI / sides) > .70 ? 'irisRim' : 'iris'
+    add('iris', eyeBand([[.027, .032, .006], [.015, .021, .007]]), undefined, irisShade)
     add('pupil', eyeBand([[.015, .021, .007], [0, 0, .007]]))
     add('sclera', frontPatch([center[0] - .007, center[1] + .013],
       [[.0065, .007, .008], [0, 0, .0085]], face, near ? 8 : 6))
@@ -182,13 +237,11 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
     const [top, bottom, width] = limb === 'thigh' ? [-.081, -.323, .047]
       : limb === 'upperArm' ? [-.079, -.221, .032] : [-.038, -.206, .029]
     const span = top - bottom
-    const surface = (x: number, y: number) => frontOf(source, x, y) - .0028
-    add('gold', inlay([[-width, top], [-width * .77, top - span * .29],
-      [-width * .14, top - span * .41], [width * .49, top - span * .53],
-      [width * .7, bottom]], .0027, surface))
-    add('gold', inlay([[width, top], [width * .78, top - span * .28],
-      [width * .10, top - span * .445], [-width * .58, top - span * .61],
-      [-width * .72, bottom]], .0027, surface))
+    const surface = (x: number, y: number) => frontOf(source, x, y) + .0015
+    add('shell', plate([[-width * .59, top], [width * .45, top], [width * .92, top - span * .18],
+      [width, top - span * .45], [width * .66, top - span * .75], [width * .19, bottom],
+      [-width * .38, bottom + span * .05], [-width * .75, top - span * .70],
+      [-width * .90, top - span * .34]], surface, .0085, .88))
     return
   }
 
