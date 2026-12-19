@@ -15,6 +15,7 @@ import { buildShoreStoneGeometry, icosphereTriangles, SHORE_DETAIL, SierraShoreS
 import { validateShaderMesh } from '../lib/shaderScope'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
+import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
 import { SIERRA_ISLET_GROVE_SLOT, sierraIsletFootprint, sierraIsletGroveSites, sierraShorePlantClear } from '../../src/world/terrain/sierraForest'
 
 beforeAll(async () => { await initPhysics() })
@@ -34,7 +35,7 @@ function sierra(seed: 1 | 373048): TerrainData {
 
 describe('Alpine lake shore stones', () => {
   it.each([1, 373048] as const)('crowds the waterline with seeded granite and keeps the lanes open on seed %i', seed => {
-    const data = sierra(seed), sampler = new HeightSampler(data)
+    const data = sierra(seed), sampler = new HeightSampler(data), frame = sierraBasinFrame(data)
     const erratics = plantSierraErratics(data, sampler)
     const stones = plantSierraShoreStones(data, sampler, erratics)
     expect(stones).toEqual(plantSierraShoreStones(data, sampler, erratics))
@@ -53,8 +54,8 @@ describe('Alpine lake shore stones', () => {
     const forest = forestOccupancy(data)
     for (const s of stones) {
       expect(Object.values(s).filter(v => typeof v === 'number').every(Number.isFinite)).toBe(true)
-      expect(sierraShoreOpen(s.x, s.z)).toBe(false)
-      expect(sierraErraticClearsArrival(s.x, s.z, s.radius)).toBe(true)
+      expect(sierraShoreOpen(s.x, s.z, frame)).toBe(false)
+      expect(sierraErraticClearsArrival(s.x, s.z, s.radius, frame)).toBe(true)
       // Never floating: the underside is below the ground at the stone's centre.
       expect(s.y - s.sy * 0.6).toBeLessThanOrEqual(sampler.heightAt(s.x, s.z))
       if (s.kind === 0) expect(forest.overlaps(s.x, s.z, s.radius, 0)).toBe(false)
@@ -141,25 +142,27 @@ describe('Alpine lake shore stones', () => {
 
   it.each([1, 373048] as const)('offers a small seeded alder grove on the islet core on seed %i', seed => {
     const data = sierra(seed), sampler = new HeightSampler(data)
-    const sites = sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1)
-    expect(sites).toEqual(sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1))
+    const frame = sierraBasinFrame(data)
+    const sites = sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1, frame)
+    expect(sites).toEqual(sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1, frame))
     const slots = new Set(sites.map(site => site.slot))
     expect(slots.size).toBeGreaterThanOrEqual(3)
     for (const site of sites) {
       expect(site.slot).toBeGreaterThanOrEqual(SIERRA_ISLET_GROVE_SLOT)
       expect(site.species).toBe(SPECIES.broadleaf)
       expect(site.scale).toBeGreaterThanOrEqual(0.5)
-      expect(sierraIsletFootprint(site.x, site.z)).toBe(true)
+      expect(sierraIsletFootprint(site.x, site.z, frame)).toBe(true)
       expect(sampler.heightAt(site.x, site.z)).toBeGreaterThan(0.42)
-      expect(sierraShorePlantClear(site.x, site.z, 1)).toBe(true)
+      expect(sierraShorePlantClear(site.x, site.z, 1, frame)).toBe(true)
     }
     expect(sierraIsletGroveSites(() => 2, seed, 0)).toEqual([])
   })
   it.each([1, 373048] as const)('offers spaced low alder thickets along the dry bank on seed %i', seed => {
     const data = sierra(seed), sampler = new HeightSampler(data)
     const heightAt = (x: number, z: number) => sampler.heightAt(x, z)
-    const sites = sierraBankThicketSites(heightAt, seed, 1)
-    expect(sites).toEqual(sierraBankThicketSites(heightAt, seed, 1))
+    const frame = sierraBasinFrame(data)
+    const sites = sierraBankThicketSites(heightAt, seed, 1, frame)
+    expect(sites).toEqual(sierraBankThicketSites(heightAt, seed, 1, frame))
     expect(sites.length).toBeGreaterThan(12)
     expect(sites.length).toBeLessThanOrEqual(SIERRA_BANK_THICKET_MAX)
     for (const [i, site] of sites.entries()) {
@@ -169,7 +172,7 @@ describe('Alpine lake shore stones', () => {
       expect(site.scale).toBeGreaterThanOrEqual(0.3)
       expect(site.scale).toBeLessThan(0.5)
       expect(heightAt(site.x, site.z)).toBeGreaterThan(0.42)
-      expect(sierraIsletFootprint(site.x, site.z)).toBe(false)
+      expect(sierraIsletFootprint(site.x, site.z, frame)).toBe(false)
       for (const other of sites.slice(i + 1)) expect(Math.hypot(site.x - other.x, site.z - other.z)).toBeGreaterThanOrEqual(13)
     }
     expect(sierraBankThicketSites(heightAt, seed, 0)).toEqual([])

@@ -20,6 +20,7 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import { isGlacialBasin } from './sierraBasin'
+import { sierraBasinFrame } from './sierraBasinFrame'
 import { alpineRevision } from './settings'
 import { sierraErraticClearsArrival } from './sierraErratics'
 import { sierraShoreOpen } from './sierraShore'
@@ -68,6 +69,31 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   if (!isGlacialBasin(data) || alpineRevision(data.settings) < 1) return []
   const seed = subSeed(data.seed, 7621)
   const size = data.size, half = size / 2
+  // The basin frame (#762): on a seeded world the lake, its islets and the pad move and turn by
+  // seed. An unseeded frame is the identity, and the fixed basin rectangle and islet below apply.
+  const frame = sierraBasinFrame(data)
+  const seeded = frame.revision >= 1
+  const isletCentres = seeded ? frame.islets : [{ ...ISLET, along: 0, across: 0, axis: { x: 0, z: -1 } }]
+  /** 1 on and close round an islet, 0 well away from every islet. */
+  const isletNear = (x: number, z: number): number => {
+    let near = 0
+    for (const islet of isletCentres) {
+      if (!seeded) { near = Math.max(near, 1 - smoothstep(18, 34, Math.hypot(x - islet.x, (z - islet.z) * 0.85))); continue }
+      // Its own ellipse, along and across its axis, with the old reach beyond the rim.
+      const dx = wrapDelta(x, islet.x, size), dz = wrapDelta(z, islet.z, size)
+      const u = dx * islet.axis.x + dz * islet.axis.z, v = -dx * islet.axis.z + dz * islet.axis.x
+      const rim = Math.hypot(u / islet.along, v / islet.across)
+      near = Math.max(near, 1 - smoothstep(0.85, 1.6, rim))
+    }
+    return near
+  }
+  const isletDistance = (x: number, z: number) =>
+    Math.min(...isletCentres.map(islet => Math.hypot(wrapDelta(x, islet.x, size), wrapDelta(z, islet.z, size))))
+  // The scan rectangle: today's basin, or the seeded lake's bounds with room for its banks.
+  const reach = seeded ? frame.lake.radius + 26 : 0
+  const scan = seeded
+    ? { x0: frame.lake.centre.x - reach, x1: frame.lake.centre.x + reach, z0: frame.lake.centre.z - reach, z1: frame.lake.centre.z + reach }
+    : { x0: -X_REACH, x1: X_REACH, z0: Z_MIN, z1: Z_MAX }
   const boulders: SierraShoreStone[] = [], cobbles: SierraShoreStone[] = []
   const forest = forestOccupancy(data)
   const structures = structuralOccupancy(data)
@@ -80,7 +106,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   /** Everything a stone of this reach must stay out of, whatever its size. */
   function siteClear(x: number, z: number, radius: number): boolean {
     if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return false
-    if (sierraShoreOpen(x, z) || !sierraErraticClearsArrival(x, z, radius)) return false
+    if (sierraShoreOpen(x, z, frame) || !sierraErraticClearsArrival(x, z, radius, frame)) return false
     if (structures.overlaps(x, z, radius, 1.5)) return false
     for (const road of data.roads) {
       const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 2.5
@@ -137,7 +163,10 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     // midway between its centre and its downhill rim.
     const exposed = y + sy * 0.86 - (minNormal < 0.5 ? 0.5 * (ground + low) : ground)
     if (exposed < sy * 0.36) return
-    const solid = radius >= SOLID_RADIUS && exposed > 0.42 && solids < SIERRA_SHORE_SOLID_CAP
+    // A stone large enough to need a collider is left out once the colliders are spent, rather
+    // than drawn as one a vehicle would pass through.
+    const solid = radius >= SOLID_RADIUS && exposed > 0.42
+    if (solid && solids >= SIERRA_SHORE_SOLID_CAP) return
     const stone: SierraShoreStone = {
       x, y, z, sx, sy, sz, radius, kind: 0, solid,
       yaw: unit(bits, 0) * TAU, pitch: (unit(bits, 9) - 0.5) * 0.36, roll: (unit(bits, 19) - 0.5) * 0.3,
@@ -272,8 +301,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   // Scan the basin for the waterline: ground within a hand of the water, with water near.
   const shoreline: { x: number; z: number; strength: number; key: number }[] = []
   const offshore: { x: number; z: number; key: number }[] = []
-  for (let gz = Math.ceil(Z_MIN / SCAN_STEP); gz <= Math.floor(Z_MAX / SCAN_STEP); gz++) {
-    for (let gx = -Math.floor(X_REACH / SCAN_STEP); gx <= Math.floor(X_REACH / SCAN_STEP); gx++) {
+  for (let gz = Math.ceil(scan.z0 / SCAN_STEP); gz <= Math.floor(scan.z1 / SCAN_STEP); gz++) {
+    for (let gx = Math.ceil(scan.x0 / SCAN_STEP); gx <= Math.floor(scan.x1 / SCAN_STEP); gx++) {
       const h0 = hash2(gx, gz, seed)
       const x = gx * SCAN_STEP + (unit(h0, 0) - 0.5) * SCAN_STEP * 0.9
       const z = gz * SCAN_STEP + (unit(h0, 10) - 0.5) * SCAN_STEP * 0.9
@@ -287,7 +316,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
         if (!wet || !dry) continue
         // Broad runs of crowded shore with quieter stretches between them.
         const run = perlin(x / 46, z / 46, seed + 3) * 0.75 + perlin(x / 17, z / 17, seed + 5) * 0.35
-        const islet = 1 - smoothstep(18, 34, Math.hypot(x - ISLET.x, (z - ISLET.z) * 0.85))
+        const islet = isletNear(x, z)
         shoreline.push({ x, z, key: h0, strength: Math.max(islet, smoothstep(-0.32, 0.42, run)) })
       } else if (y < -0.55 && y > -2.1 && unit(h0, 20) < 0.12) {
         offshore.push({ x, z, key: h0 })
@@ -333,7 +362,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   let skerries = 0
   for (const site of offshore) {
     if (skerries >= 5) break
-    if (Math.hypot(site.x - ISLET.x, site.z - ISLET.z) < 45 || islets.overlaps(site.x, site.z, 40, 0)) continue
+    if (isletDistance(site.x, site.z) < 45 || islets.overlaps(site.x, site.z, 40, 0)) continue
     // Clear of the bank: a skerry joined to the shore reads as another cluster.
     let nearBank = false
     for (let i = 0; i < 8 && !nearBank; i++) {
