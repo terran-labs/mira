@@ -3367,7 +3367,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
       curGraniteFace = biomeGranitic
-        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine, pDx, pDy).toVar()
+        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine, pDx, pDy,
+          // #762: the close block layer still aliases into a comb on faces turning away from the view.
+          // Off on every tier until it is rebuilt to hold at any angle; it also saves 12 KB of WGSL.
+          false).toVar()
         : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
