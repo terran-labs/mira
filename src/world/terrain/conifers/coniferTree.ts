@@ -20,7 +20,7 @@ import { BufferGeometry, Float32BufferAttribute } from 'three/webgpu'
 import { rng } from '../noise'
 import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlas'
 
-export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old'
+export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old' | 'hemlock'
 export type ConiferLevel = 'hero' | 'mid'
 
 export interface ConiferSpec {
@@ -89,8 +89,15 @@ export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit:
       pitch: t => lerp(-0.12, 0.7, t), droop: 0.26, lift: 0.4,
       stem, sway: 0.25, spray: 'young', bark: 'fir', fullness: 0.68, flag: 0, deadLimbs: false, tint: [1.02, 1.04, 0.98],
     }
+    case 'hemlock': return {
+      // Mountain hemlock: broader than the fir, boughs sweeping down, a nodding leader.
+      form, height: CONIFER_HEIGHT.pine, radius: 4.9, limit, crownBase: 0.05, spacing: [0.42, 0.66], boughs: [4, 6],
+      profile: t => (1 - t) ** 0.85 * (0.92 + 0.08 * Math.sin(Math.PI * Math.min(1, t * 1.4))),
+      pitch: t => lerp(-0.45, 0.35, t ** 1.2), droop: 0.55, lift: 0.22,
+      stem, sway: 0.5, spray: 'fir', bark: 'fir', fullness: 0.64, flag: 0, deadLimbs: false, tint: [0.96, 1, 1.02],
+    }
     case 'pine': return {
-      form, height: CONIFER_HEIGHT.pine, radius: 5.0, limit, crownBase: 0.28, spacing: [0.5, 0.85], boughs: [3, 5],
+      form, height: CONIFER_HEIGHT.pine, radius: 5.0, limit, crownBase: 0.14, spacing: [0.5, 0.85], boughs: [3, 5],
       // A broad, round-shouldered crown with a blunt top.
       profile: t => Math.sin(Math.PI * Math.min(1, 0.35 + t * 0.75)) ** 0.7 * (1 - t ** 3 * 0.5),
       pitch: t => lerp(-0.18, 0.6, t), droop: 0.38, lift: 0.62,
@@ -453,8 +460,8 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
         }
       }
       const endDir = tangentAt(b, 0.85)
-      tuft(path(0.62), endDir, L * 0.45 + 0.4, b.tone)
-      const twigs = Math.max(1, Math.round(L / (hero ? 1.1 : 1.8)))
+      tuft(path(0.68), endDir, Math.min(1.3, L * 0.32 + 0.3), b.tone)
+      const twigs = Math.max(1, Math.round(L / (hero ? 0.7 : 1.2)))
       for (let k = 0; k < twigs; k++) {
         const s = lerp(0.3, 0.8, (k + 0.5) / twigs)
         const flat = norm(v3(tangentAt(b, s).x, 0, tangentAt(b, s).z))
@@ -462,7 +469,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
         const angle = hand * lerp(0.6, 1.1, random())
         const dir = norm(v3(flat.x * Math.cos(angle) - flat.z * Math.sin(angle), lerp(0.1, 0.45, random()),
           flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
-        const reach = Math.min(1.6, L * lerp(0.25, 0.4, random()))
+        const reach = Math.min(1.1, L * lerp(0.2, 0.32, random()))
         if (hero) limb([path(s), add(path(s), dir, reach * 0.5)], 0.02, 0.008, 3)
         tuft(add(path(s), dir, reach * 0.35), dir, reach * 0.9 + 0.3, b.tone * 0.92)
       }

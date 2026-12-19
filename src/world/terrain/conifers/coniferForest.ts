@@ -47,6 +47,7 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'pine', seed: 5, stem: PINE_STEM },
   { form: 'pine', seed: 6, stem: PINE_STEM },
   { form: 'krum', seed: 7, stem: KRUM_STEM },
+  { form: 'hemlock', seed: 8, stem: PINE_STEM },
 ]
 
 export type ConiferKind = 'fir' | 'pine' | 'krum'
@@ -55,7 +56,8 @@ export type ConiferKind = 'fir' | 'pine' | 'krum'
 export function coniferVariant(kind: ConiferKind, scale: number, hash: number): number {
   if (kind === 'krum') return 6
   if (scale < 0.5) return 3
-  if (kind === 'pine') return 4 + ((hash >>> 3) & 1)
+  // The hemlock slot is mostly mountain hemlock, with a pine in four.
+  if (kind === 'pine') return [7, 7, 7, 7, 7, 7, 4, 5][(hash >>> 3) & 7]
   // Old growth only among the very largest, and not all of them.
   if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return 2
   return (hash >>> 3) & 1

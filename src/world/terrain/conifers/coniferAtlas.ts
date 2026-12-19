@@ -262,7 +262,7 @@ export function coniferAtlasLevels(): { data: Uint8Array; width: number; height:
     dark: srgb(0x2b4f2d), mid: srgb(0x447a41), light: srgb(0x66a052), tip: srgb(0x9cc660), wood: srgb(0x6b5440),
   })
   drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
-  drawBark(c, BARK.fir, 7624, srgb(0x8a7f78), srgb(0x3a2b25), 7)
+  drawBark(c, BARK.fir, 7624, srgb(0x93766a), srgb(0x3e2a22), 7)
   drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
 
   // Unpremultiply the composited strokes, then give clear texels the mean foliage colour
