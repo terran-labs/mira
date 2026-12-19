@@ -455,28 +455,37 @@ function discoverPoses(names, hints = {}) {
       const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cz = pts.reduce((a, q) => a + q[1], 0) / pts.length
       const d0 = legs[0].path, n0 = d0.n ?? d0.x.length
       let dx = d0.x[n0 - 1] - d0.x[0], dz = d0.z[n0 - 1] - d0.z[0]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl
-      // Extent along and across the line of travel, over every member's path.
-      let along = 0, across = 0
-      for (const [x, z] of pts) { along = Math.max(along, Math.abs((x - cx) * dx + (z - cz) * dz)); across = Math.max(across, Math.abs((x - cx) * -dz + (z - cz) * dx)) }
       const begin = Math.min(...legs.map(l => l.start)), finish = Math.max(...legs.map(l => l.start + l.move))
-      if (along > 7 || across > 4 || finish - begin > 26 || legs[0].move < 2.5) continue
-      candidates.push({ i, cx, cz, dx, dz, along, pts, begin, finish, legs })
+      if (finish - begin > 30 || legs[0].move < 2.5) continue
+      candidates.push({ i, cx, cz, dx, dz, pts, begin, finish, legs, length: legs[0].path.length })
     }
-    candidates.sort((a, b) => a.along - b.along)
+    // Legs run 20 to 30 m, too long for one fixed camera to hold the family at a readable size,
+    // so the camera tracks side-on: it rides parallel to the line of travel `dist` metres out
+    // from the family's centre. Every camera point along the walk must be dry and open, with a
+    // clear line to the family at that point.
+    candidates.sort((a, b) => (a.finish - a.begin) - (b.finish - b.begin))
+    const tried = []
     search:
-    for (const c of candidates) for (const dist of [11, 12, 10, 13]) for (const side of [1, -1]) {
-      const ex = c.cx - c.dz * side * dist, ez = c.cz + c.dx * side * dist
-      if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 20 || !openEye(ex, ez, 2)) continue
-      const eye = [ex, h(ex, ez) + 1.6, ez]
-      for (const [x, z] of c.pts) for (const up of [0.5, 1.2]) {
-        const at = [x, h(x, z) + up, z]
-        if (!clear(eye, at) || !crownsClear(eye, at)) continue search
+    for (const c of candidates) for (const dist of [12, 11, 13, 10, 14]) for (const side of [1, -1]) {
+      const px = -c.dz * side, pz = c.dx * side
+      const doe = c.legs[0].path, nd = doe.n ?? doe.x.length
+      for (const f of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
+        const k = Math.min(nd - 1, Math.round(f * (nd - 1))), x = doe.x[k], z = doe.z[k]
+        const ex = x + px * dist, ez = z + pz * dist
+        if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 16 || !openEye(ex, ez, 1)) { tried.push('eye'); continue search }
+        const eye = [ex, h(ex, ez) + 1.6, ez]
+        for (const up of [0.5, 1.2]) { const at = [x, h(x, z) + up, z]; if (!clear(eye, at)) { tried.push('ground'); continue search } if (!crownsClear(eye, at)) { tried.push('crown'); continue search } }
       }
-      poses.meadow = { from: eye, target: [c.cx, h(c.cx, c.cz) + 0.9, c.cz], fov: 45, leg: c.i, walkFrom: +c.begin.toFixed(1), walkTo: +c.finish.toFixed(1),
-        clipSeconds: Math.ceil(c.finish - c.begin + 7), focus: [+c.cx.toFixed(1), +c.cz.toFixed(1)], distance: dist, extent: +(2 * c.along).toFixed(1) }
+      const mx = doe.x[Math.floor(nd / 2)], mz = doe.z[Math.floor(nd / 2)]
+      poses.meadow = { from: [mx + px * dist, h(mx + px * dist, mz + pz * dist) + 1.6, mz + pz * dist], target: [mx, h(mx, mz) + 0.9, mz], fov: 45,
+        track: { side: [+px.toFixed(4), +pz.toFixed(4)], dist }, leg: c.i, walkFrom: +c.begin.toFixed(1), walkTo: +c.finish.toFixed(1),
+        clipSeconds: Math.ceil(c.finish - c.begin + 7), legLength: +c.length.toFixed(1) }
       break
     }
-    if (!poses.meadow) notes.meadow = herd ? `No leg of ${legsN} fits side-on from 10 to 13 m with open crowns and ground` : 'No herd plan on this branch'
+    if (!poses.meadow) {
+      const why = {}; for (const t of tried) why[t] = (why[t] ?? 0) + 1
+      notes.meadow = herd ? `No leg of ${legsN} (${candidates.length} within 30 s) can be tracked side-on 10 to 14 m out; rejections: ${JSON.stringify(why)}` : 'No herd plan on this branch'
+    }
   }
   if (names.includes('treeline')) {
     // The highest trees: the top 3% by base height, and the densest 30 m clump among them. Stand on
@@ -729,6 +738,40 @@ async function deerVisibility(page) {
   })
 }
 
+/**
+ * A side-on tracking camera for the herd: each frame, after the chase camera's own update, stand
+ * `dist` metres out along the fixed side vector from the family's live centre, 1.6 m above the
+ * ground there, and look at the family. The centre is eased over about half a second so the
+ * camera glides instead of jittering with each stride.
+ */
+async function startTracking(page, pose) {
+  return page.evaluate(async ({ side, dist, fov }) => {
+    const m = window.mira, g = m.game, camera = g.camera, t = m.terrain
+    const pin = window.__darkroomPin
+    const wildlife = g.scene.getObjectByName('Sierra wildlife')
+    const deer = (wildlife?.children ?? []).filter(n => /deer|doe|fawn|buck/i.test(n.name ?? ''))
+    if (!deer.length) return 'no deer to track; camera stays pinned'
+    const V = camera.position.constructor, v = new V(), centre = new V()
+    let eased = null, last = performance.now()
+    m.camera.update = function (...args) {
+      pin.update.apply(this, args)
+      centre.set(0, 0, 0)
+      for (const d of deer) centre.add(d.getWorldPosition(v))
+      centre.multiplyScalar(1 / deer.length)
+      const now = performance.now(), k = 1 - Math.exp(-(now - last) / 450); last = now
+      eased = eased ? eased.lerp(centre, k) : centre.clone()
+      const ex = eased.x + side[0] * dist, ez = eased.z + side[1] * dist
+      camera.position.set(ex, t.heightAt(ex, ez) + 1.6, ez); camera.up.set(0, 1, 0)
+      camera.lookAt(eased.x, t.heightAt(eased.x, eased.z) + 0.9, eased.z)
+      camera.fov = fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld()
+      m.player.object.visible = false
+      pin.frames++
+    }
+    for (let i = 0; i < 10; i++) await new Promise(r => requestAnimationFrame(r))
+    return `tracking ${deer.length} deer side-on at ${dist} m`
+  }, { ...pose.track, fov: pose.fov })
+}
+
 async function pinCamera(page, pose) {
   await page.evaluate(({ from, target, fov }) => {
     const m = window.mira, camera = m.game.camera
@@ -842,6 +885,7 @@ async function capturePass(context, origin, seed, mode, views) {
     try {
       if (view === 'meadow') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
       await pinCamera(page, pose)
+      if (pose.track) log(`TRACK seed=${seed} ${mode} ${await startTracking(page, pose)}`)
       if (view === 'meadow' && !opts.clip) {
         const vis = await deerVisibility(page)
         for (const line of vis.lines) log(`DEER  seed=${seed} ${mode} still: ${line}`)
