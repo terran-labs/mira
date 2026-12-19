@@ -15,7 +15,7 @@ import {
 } from '../../../shared/creatureEvents'
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
-import { ASIDE_TRIP, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit } from './visit'
+import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit } from './visit'
 
 /** What networking tells the animals about the room. Set from src/main.ts. */
 export interface CreatureRoom {
@@ -98,11 +98,16 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
   const herd = plan.groups[group]
   const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD
   if (creatureStanding(plan, group, member, start, seat) - STOP_MARGIN <= 0) return false
-  const point = kind === CREATURE_VISIT ? visitTarget(herd, member, seat, x, z) : asideTarget(herd, member, seat, x, z)
-  if (!point) return false
-  const e = { plan: planKey, group, member, kind, start, x: toQuarters(point[0]), z: toQuarters(point[1]), who }
-  const trip = buildTrip(plan, e)
-  if (!trip) return false
-  target.send({ ...e, end: trip.end })
-  return true
+  // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
+  // does; the record carries the target that planned, so every client builds exactly that trip.
+  for (const share of kind === CREATURE_VISIT ? VISIT_SHARES : [1]) {
+    const point = kind === CREATURE_VISIT ? visitTarget(herd, member, seat, x, z, share) : asideTarget(herd, member, seat, x, z)
+    if (!point) return false
+    const e = { plan: planKey, group, member, kind, start, x: toQuarters(point[0]), z: toQuarters(point[1]), who }
+    const trip = buildTrip(plan, e)
+    if (!trip) continue
+    target.send({ ...e, end: trip.end })
+    return true
+  }
+  return false
 }

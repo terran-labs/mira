@@ -18,26 +18,11 @@ import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from './species'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
-import { SIERRA_SMALL_GROUPS } from './speciesSmall'
+import { SIERRA_SMALL_GROUPS, lookout, swimHome, swimmingBeaverGroup } from './speciesSmall'
 
 // The deer family and the small residents (cottontails, a chipmunk, the beaver on the bank)
-// walk planned rounds (species.ts, speciesSmall.ts, world/creatures). Only the swimming
-// beaver still keeps to its lane.
-
-// The moving beaver and its two diverging ripples need a clear, submerged lane.
-function swimLane(land: Ground) {
-  for (const z of [-18,-21,-24,-28,-33,-40,-48,-60]) {
-    for (const x of [4,0,-4,9,-10]) {
-      let deep = true
-      for (let i = -4; i <= 4 && deep; i++) {
-        for (const dz of [-1.55,0,1.55,2.85]) {
-          if (!(land(x+i,z+dz) < -.5)) deep = false
-        }
-      }
-      if (deep) return {x,z}
-    }
-  }
-}
+// walk planned rounds (species.ts, speciesSmall.ts, world/creatures). The swimming beaver's
+// round is planned on the lake and rides its surface.
 
 function wake(root: THREE.Group, mobile: boolean) {
   const points: number[] = [], indices: number[] = [], colors: number[] = []
@@ -251,9 +236,11 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   // The room clock can step when the network first syncs. Follow it without a jump unless the
   // gap is too large to walk off.
   let shown = Number.NaN
-  const lane = swimLane(land)
+  const lane = swimHome(land)
   let ripple: ReturnType<typeof wake> | undefined
-  if (lane) {
+  // The swimmer's plan: open water round its old lane, on the room clock like everything else.
+  const swimPlan = lane ? planCreatures({ seed, ground: land, water: 0, clear }, [swimmingBeaverGroup(lane)]) : undefined
+  if (lane && swimPlan) {
     const name = 'Swimming beaver'
     const root = joint(group,name,lane.x,0,lane.z)
     const swimmer = joint(root,'Swimming pose',0,-.293,0)
@@ -261,25 +248,32 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     const swim = beaver(ctx,swimmer)
     const trail = wake(root,mobile)
     ripple = trail
+    const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
+    const cruise = member.spec.species.walk.speed*member.spec.scale
+    // Ride the same waves the lake draws; where there is none, the settled level.
+    const surface = (x: number, z: number) => {
+      const y = water?.(x,z) ?? 0
+      return Number.isFinite(y) ? y : 0
+    }
     const animate: Pose = (t,curiosity,turn,seconds,depth) => {
-      const a = t*.186
-      root.position.x = lane.x + 2.32*Math.sin(a)
-      root.position.z = lane.z + .79*(1-Math.cos(a))
-      // Move the wake with the same waves that the lake draws.
-      const surface = water?.(root.position.x, root.position.z) ?? 0
-      if (!Number.isFinite(surface) || surface <= land(root.position.x, root.position.z)) {
+      creaturePose(swimPlan,0,0,shown,surface,pose)
+      if (surface(pose.x,pose.z) <= land(pose.x,pose.z)) {
         root.visible = false
         return
       }
-      root.position.y = surface
-      root.rotation.y = -Math.atan2(.79*Math.sin(a),2.32*Math.cos(a))
-      swimmer.position.y = -.293 + .007*Math.sin(3.17*t) + curiosity*.018 - .27*depth
-      swimmer.rotation.z = .19 - .18*Math.sin(depth*Math.PI)
+      root.position.set(pose.x,pose.y,pose.z)
+      root.rotation.y = pose.yaw
+      const pace = Math.min(1,pose.speed/cruise)
+      // Heads up to look at a quiet visitor only while it floats; otherwise it paddles on.
+      const glance = curiosity*(1-pace)
+      swimmer.position.y = -.293 + .007*Math.sin(3.17*t) + glance*.018 - .27*depth
+      // An unhurried dive: the nose goes down and the body slides under without a splash.
+      swimmer.rotation.z = .19 - .14*Math.sin(depth*Math.PI)
       swimmer.visible = depth < 1
-      swimmer.rotation.x = .05*Math.sin(t*3.68)
+      swimmer.rotation.x = .05*Math.sin(t*3.68)*(.4+.6*pace)
       trail.scale.z = .97 + .075*Math.sin(t*3.17)
-      trail.material.opacity = 1-depth
-      swim(t,curiosity,turn)
+      trail.material.opacity = (1-depth)*(.3+.7*pace)
+      swim(t,glance,turn)
     }
     actors.push({root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10})
   }
@@ -288,7 +282,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   let last = 0
   // How fast each vehicle is going and how long it has been unhurried, by id. Any vehicle
   // passing close and fast is made room for; only a person can be a patient visitor.
-  const calm = new Map<number, { x: number; z: number; since: number; speed: number }>()
+  const calm = new Map<number, { x: number; z: number; ax: number; az: number; since: number; speed: number }>()
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
@@ -313,11 +307,13 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     if (!vehicles.length) vehicles = people
     for (const person of vehicles) {
       const was = calm.get(person.id)
-      if (!was) { calm.set(person.id,{x:person.x,z:person.z,since:seconds,speed:0}); continue }
-      const moved = Math.hypot(person.x-was.x,person.z-was.z)
-      was.speed = dt > 0 && dt < .6 ? moved/dt : 0
-      if (!(dt > 0 && dt < .6) || moved > 1.4*dt) was.since = seconds
+      if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:seconds,speed:0}); continue }
+      // Speed is averaged over a quarter second: physics steps make single frames lumpy.
+      if (dt > 0 && dt < .6) was.speed += (Math.hypot(person.x-was.x,person.z-was.z)/dt-was.speed)*Math.min(1,dt*4)
       was.x = person.x; was.z = person.z
+      // Settled means staying within a metre of where it stopped; a parked vehicle rocking
+      // on its springs is still settled.
+      if (Math.hypot(person.x-was.ax,person.z-was.az) > 1) { was.ax = person.x; was.az = person.z; was.since = seconds }
     }
     // In a room, a trip is the room's word (world/creatures/events.ts): this client proposes one
     // only for the person or bots it speaks for, and every client plays the record that comes back.
@@ -348,13 +344,17 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
           if (d > VISIT_NEAR && d < best && seconds-(calm.get(person.id)?.since ?? seconds) > 3) { best = d; guest = person }
         }
         if (guest) {
-          // One try per stop: planning searches the ground, so it is not repeated every frame.
-          deer.settled = shown+spare
-          if (agreeing) proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,guest.x,guest.z,guest.id)
+          // Planning searches the ground, so it is not repeated every frame: one visit per stop,
+          // and a few seconds before trying again when the ground would not allow one. In a room
+          // the visit is proposed instead, and plays only once the room's record comes back.
+          let planned: boolean
+          if (agreeing) planned = proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,guest.x,guest.z,guest.id)
           else {
             deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
             deer.visitor = guest.id
+            planned = Boolean(deer.trip)
           }
+          deer.settled = planned ? shown+spare : shown+4
         }
       }
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
@@ -425,7 +425,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       const look: SmallLook = {
-        feed: Math.max(pose.graze,pose.drink), alert: Math.max(.75*pose.look,curiosity),
+        feed: Math.max(pose.graze,pose.drink),
+        alert: Math.max(.75*pose.look,curiosity,animal.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),
         turn: curiosity > .02 ? toward : .5*Math.sin(shown*.43+phase), rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride,
       }
@@ -455,10 +456,12 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
         if (actor.dive != null) {
           if (distance < radius*radius) actor.resume = undefined
           else actor.resume ??= Math.max(actor.dive+12,seconds+3)
-          depth = THREE.MathUtils.smoothstep(seconds-actor.dive,0,1.7)
+          // Not afraid, just disappointed: it sinks out of sight over a few calm seconds and
+          // surfaces as slowly wherever its round has carried it.
+          depth = THREE.MathUtils.smoothstep(seconds-actor.dive,0,3.5)
           if (actor.resume != null) {
-            depth *= 1-THREE.MathUtils.smoothstep(seconds-actor.resume,0,2.3)
-            if (seconds>=actor.resume+2.3) actor.resume = actor.dive = undefined
+            depth *= 1-THREE.MathUtils.smoothstep(seconds-actor.resume,0,4)
+            if (seconds>=actor.resume+4) actor.resume = actor.dive = undefined
           }
         }
       }

@@ -109,6 +109,11 @@ export interface GroupSpec {
   maxSlope: number
   /** How far its stops keep from trunks and rocks, metres: the reach of a crown over a tall animal. */
   canopy?: number
+  /**
+   * A swimming group: water at least this many metres deep is its ground and dry land is
+   * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
+   */
+  swim?: number
 }
 
 export interface CreatureWorld {
@@ -224,12 +229,18 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
     const cx = x0 + (i + .5) * cell, cz = z0 + (j + .5) * cell
     const dx = cx - x, dz = cz - z
     shore[k] = h < world.water ? 0 : far
-    let open = Number.isFinite(h) && h > world.water + .06 && dx * dx + dz * dz < radius * radius
-      && i > 0 && j > 0 && i < n - 1 && j < n - 1
-    if (open) {
+    const swim = spec.swim
+    let open = Number.isFinite(h) && (swim === undefined ? h > world.water + .06 : h < world.water - swim)
+      && dx * dx + dz * dz < radius * radius && i > 0 && j > 0 && i < n - 1 && j < n - 1
+    if (open && swim !== undefined) open = world.clear?.(cx, cz, cell * .75) ?? true
+    else if (open) {
       const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
         Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
-      open = rise <= maxSlope * cell && (world.clear?.(cx, cz, cell * .75) ?? true)
+      // Steepness is the whole gradient, not the worse of two axes: a diagonal slope is
+      // steeper than either reading.
+      const gx = (height[k + 1] - height[k - 1]) / (2 * cell), gz = (height[k + n] - height[k - n]) / (2 * cell)
+      open = rise <= maxSlope * cell * 1.2 && gx * gx + gz * gz <= maxSlope * maxSlope
+        && (world.clear?.(cx, cz, cell * .75) ?? true)
       if (open) {
         // A ledge narrower than a cell hides between cell centres: look half a cell out too.
         const q = cell * .5
@@ -351,6 +362,7 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean): 
 function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, hz: number,
   turn: number, look: number, ds: number, need: number, shy = 0): CreaturePath | undefined {
   const count = points.length / 2
+  const startX = hx, startZ = hz
   const cum = [0]
   for (let i = 1; i < count; i++) {
     cum.push(cum[i - 1] + Math.sqrt((points[2 * i] - points[2 * i - 2]) ** 2 + (points[2 * i + 1] - points[2 * i - 1]) ** 2))
@@ -423,6 +435,8 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     const inv = 1 / Math.sqrt(dx * dx + dz * dz)
     path.hx[i] = dx * inv; path.hz[i] = dz * inv
   }
+  // It sets off on exactly the heading it stood on, so standing and stepping off agree.
+  path.hx[0] = startX; path.hz[0] = startZ
   return path
 }
 
@@ -532,7 +546,7 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
  */
 export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number, az: number, bx: number, bz: number, to: number): CreatureLeg | undefined {
   const dot = ax * bx + az * bz
-  if (dot > .97) return
+  if (dot > .99999) return
   const strides = dot > .5 ? 2 : dot > -.5 ? 3 : 4
   const n = strides * 12 + 1
   const path: CreaturePath = {
@@ -664,6 +678,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
       const k = z * g.n + x
       if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+      // A follower keeps out from under the trees too, by a little less than the stop itself.
+      if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy * .45)) continue
       // Each follower stands further back along the way they came than the one before it,
       // so a later arrival never has to walk past an earlier one to reach its spot.
       if ((cellX(g, k) - lead.x[e]) * lead.hx[e] + (cellZ(g, k) - lead.z[e]) * lead.hz[e] > behind - .25) continue
@@ -739,7 +755,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
             path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             // A line that crosses a ledge is no line: try the next way round.
-            if (path && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
+            // A swimmer never touches the bed it passes over.
+            if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
             if (path) break
           }
           if (!path) { failed = to; break }
@@ -780,7 +797,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           let wait = members[m].lag
           if (m) {
             const options: number[] = []
-            for (let k = 0; k < 7; k++) options.push(wait + .8 * k)
+            for (let k = 0; k < 18; k++) options.push(wait + .8 * k)
             wait = options.find(option => !crowds(built, s, m, option)) ?? wait
           }
           leg.start = wait

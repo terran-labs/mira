@@ -494,7 +494,8 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   generates the shared mechanical pod on demand (#621). The authored GLBs are archived in
   `tools/models/`. The runtime asset gate rejects model requests, and
   `tests/vehicles2/retired-kinds.test.ts` checks the published source tree for model files.
-  Cyber selection is gated to authenticated admins, with remote visibility in shared rooms.
+  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms,
+  and selecting Rey requires authenticated creator access.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 - **PowerVR Tensor G5 mobile shader and culling rules (13 December 2026, `#445`, `#151`):**

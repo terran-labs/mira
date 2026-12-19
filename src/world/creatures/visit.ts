@@ -82,23 +82,32 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
  */
 export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   px: number, pz: number, spare: number): CreatureVisit | undefined {
-  const target = visitTarget(group, index, home, px, pz)
-  return target && planTrip(group, index, home, start, target[0], target[1], VISIT_TRIP.rest, VISIT_TRIP.least, spare, VISIT_TRIP.gaze)
+  // As far as it would like to come, or less where the ground between them will not let it.
+  for (const share of VISIT_SHARES) {
+    const target = visitTarget(group, index, home, px, pz, share)
+    if (!target) return
+    const trip = planTrip(group, index, home, start, target[0], target[1], VISIT_TRIP.rest, VISIT_TRIP.least, spare, VISIT_TRIP.gaze)
+    if (trip) return trip
+  }
 }
 
+/** The shares of its wished walk a visit tries in turn, until one plans. */
+export const VISIT_SHARES = [1, .7, .45] as const
+
 /**
- * Where a visit from `home` toward a person at (px, pz) walks to, on the quarter metre, or
- * nothing when the person is too near, too far, or the walk would be too short to read.
+ * Where a visit from `home` toward a person at (px, pz) walks to at `share` of the walk it would
+ * like, on the quarter metre, or nothing when the person is too near, too far, or the walk would
+ * be too short to read.
  */
-export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number): [number, number] | undefined {
+export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number, share = 1): [number, number] | undefined {
   const spec = group.members[index].spec, scale = spec.scale
   const dx = px - home.x, dz = pz - home.z
   const distance = Math.sqrt(dx * dx + dz * dz)
   if (distance < VISIT_NEAR || distance > VISIT_FAR) return
-  const walk = Math.min(distance - VISIT_KEEPS, 2.2 + 2.2 * scale)
-  if (walk < 1.2 * spec.species.radius * scale + .4) return
+  const reach = Math.min(distance - VISIT_KEEPS, 2.2 + 2.2 * scale) * share
+  if (reach < 1.2 * spec.species.radius * scale + .4) return
   // Quantised, so two clients that see the person a hand's breadth apart still agree.
-  return [quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk)]
+  return [quarter(home.x + dx / distance * reach), quarter(home.z + dz / distance * reach)]
 }
 
 /**

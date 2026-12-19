@@ -468,6 +468,8 @@ export const forestPass: TerrainPass = {
             }
           }
           minNormal = y > 275 ? 0.76 : 0.80
+          // Zoned: the band sets how steep a root may stand (krummholz clings to ledges near the limit).
+          if (zoned && zoneSite) minNormal = sierraZoneTree(zoneSite, 0, 1)?.minUp ?? minNormal
           // Shore plants can anchor between the stones of the moraine.
           respectVolcanic = bank < 0.20
         } else if (ascent) {
