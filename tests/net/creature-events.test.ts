@@ -317,4 +317,14 @@ describe('creature records in the room', () => {
     propose(c.peer, mine)
     expect(heard(c.peer)).toEqual([mine])
   })
+
+  // A reported speed is the sender's word: an absurd one must not stretch a step aside's reach.
+  it('does not let a far-away claim through on a state reporting a huge speed', () => {
+    const a = join('A')
+    place(a.peer, [5000, 0, 5000], [1e30, 0, 0])
+    offer(a.peer, trip(a.id, { kind: CREATURE_ASIDE }))
+    place(a.peer, [5000, 0, 5000], [0, 0, 1e30])
+    offer(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member: 2 }))
+    expect(heard(a.peer)).toHaveLength(0)
+  })
 })

@@ -2287,17 +2287,27 @@ export class Room {
   }
 
   /**
-   * The person or bot a trip concerns is really there: reporting now, and standing or passing
-   * where a trip to this target could have started (CREATURE_TRIP_LIMITS reach). A visitor is
-   * waiting quietly, and a bot is never a visitor. So a client can claim only an animal it is
-   * beside, as an honest one does.
+   * The person or bot a trip concerns is reporting now, from where a trip to this target could
+   * have started (CREATURE_TRIP_LIMITS reach); a visitor is waiting quietly, and a bot is never a
+   * visitor. This refuses claims whose target is far from the claimant.
+   *
+   * Known limit: position and speed are the claimant's own report, and the room compares the
+   * trip's target with the claimant, never with the animal, whose seat the room does not know.
+   * So a player anywhere can mark a deer busy by naming a target beside itself. Clients will not
+   * play such a trip (it does not rebuild from the animal's real seat), but the deer is blocked
+   * for synced trips for up to one trip length, and one player can keep the three deer from
+   * others a little over half the time (two colluders, all the time). Others then see no synced
+   * visits and still get their own unsynced step aside. The real defence is the bound: at most
+   * one entry per real animal, so no memory, CPU or relay growth and no lock-out of the room.
+   * Closing the rest needs the room to know animal seats.
    */
   private creatureWithin(e: CreatureEvent): boolean {
     const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
     const st = actor?.lastState
     if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
     const limits = CREATURE_TRIP_LIMITS[e.kind]
-    const speed = Math.hypot(st.v[0], st.v[2])
+    // Self-reported, so held to the room's trusted speed: a huge one must not stretch the reach.
+    const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
     if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
     const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
     const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
