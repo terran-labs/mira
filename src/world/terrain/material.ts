@@ -12,9 +12,9 @@ import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
-  uniform, vec2, vec3, vec4, wgslFn,
+  uniform, vec2, vec3, vec4, viewportSize, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -1989,6 +1989,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
   const worldFoot = worldFootprintSq.sqrt().toVar()
+  // A pixel's footprint that stays smooth across the mesh's triangles (#762): the camera's
+  // distance times one pixel's angle, over how squarely the ground meets the view. worldFoot
+  // comes from the position's screen derivatives, which change plane at every triangle edge;
+  // a shader that fades by it at a grazing view prints the 4 m mesh as a faint grid.
+  const smoothFootprint = () => camDist
+    .mul(float(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(viewportSize.y)))
+    .div(max(cameraPosition.sub(p).normalize().dot(surfaceNormal).abs(), 0.12))
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
   // A stretched grain in the ground plane. Use the same transform for its
   // position and derivatives so grazing pixels filter across the short axis.
@@ -3331,7 +3338,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
       curGraniteFace = biomeGranitic
-        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, worldFoot, richGranite, fine).toVar()
+        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine).toVar()
         : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))

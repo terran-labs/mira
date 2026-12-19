@@ -1,4 +1,4 @@
-import { Fn, If, color, dot, float, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraPosition, color, dot, float, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
@@ -158,19 +158,21 @@ export function graniteBlockLip(footprint: GroundNode): GroundNode {
 
 /**
  * The granite's close blocks (#762): within about 150 m, rock breaks into straight-edged
- * blocks on the face's own plane. Sheeting rows about 6 m tall, each with its own dip and
- * offset, are cut into slabs 7 to 15 m wide; some slabs, clustered by region, break into a
- * pile of small blocks two to four metres across. Every block is a flat face with its own
- * height and tilt, and the relief gathers at its edges: a groove and a step.
+ * blocks on the face's own plane. Sheeting rows four to nine metres tall, each with its own
+ * dip and offset, are cut into slabs 4 to 20 m wide. Every block is a flat face with its own
+ * height and tilt; its edges show only as the step between neighbours and a little shade
+ * under each sheeting step, never as a drawn outline.
  * Returns vec4(row, relief, edge, near): row runs from 0 at a block's foot to 1 at its top
- * edge, where snow can sit; relief is in metres; edge is 1 in an edge groove; near is how much
+ * edge, where snow can sit; relief is in metres; edge is the shade under a step; near is how much
  * of the layer is drawn (0 past about 150 m, where it costs nothing). The groove's width is
  * graniteBlockLip. Keep this signature stable and announce any change to the field.
  */
 export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, footprint: GroundNode): GroundNode {
   return Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
-    const near = float(1).sub(smoothstep(0.14, 0.26, float(footprint))).toVar()
+    // Fade by footprint, and never past 150 m whatever the view's angle.
+    const near = float(1).sub(smoothstep(0.14, 0.26, float(footprint)))
+      .mul(float(1).sub(smoothstep(110, 150, cameraPosition.sub(p).length()))).toVar()
     If(near.greaterThan(0.001), () => {
       const n = vec3(up)
       const at = vec3(p).add(vec3(phase).mul(61)).toVar()
@@ -180,32 +182,25 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
       const cells = (across: GroundNode) => {
         const a = float(across), y = float(at.y)
         const warp = mx_noise_float(vec2(a.mul(0.05), y.mul(0.04)).add(311)).toVar()
-        // Rows: sheeting about 6 m tall; each row dips a little and slides its joints along.
-        const rowF = y.add(warp.mul(2.5)).div(6).toVar()
+        // Rows: sheeting four to nine metres tall; each row dips a little and slides its joints.
+        const rowF = y.add(warp.mul(3)).div(6).toVar()
         const row = rowF.floor().toVar()
         const dip = hash(row.add(5000).toUint()).toVar()
-        const width = mix(float(7), float(15), hash(row.add(9000).toUint())).toVar()
-        const colF = a.add(y.mul(dip.sub(0.5).mul(0.3))).div(width).add(dip.mul(13)).toVar()
-        const slab = row.mul(977).add(colF.floor()).add(40000).toVar()
-        // Some slabs, more of them in broken regions, are a pile of small blocks.
-        const broken = hash(slab.toUint()).lessThan(smoothstep(-0.1, 0.4, warp).mul(0.45).add(0.12))
-        const u = colF.fract().toVar(), v = rowF.fract().toVar()
-        const su = u.mul(4).add(v.floor()), sv = v.mul(3)
-        const cell = select(broken, slab.mul(17).add(su.floor()).add(sv.floor().mul(5)), slab).toVar()
-        const fu = select(broken, su.fract(), u).toVar()
-        const fv = select(broken, sv.fract(), v).toVar()
-        const wide = select(broken, width.div(4), width).toVar()
-        const tall = select(broken, float(2), float(6)).toVar()
-        // Distance to the block's nearest edge, in metres.
-        const edgeM = min(min(fu, float(1).sub(fu)).mul(wide), min(fv, float(1).sub(fv)).mul(tall))
-        const edge = float(1).sub(smoothstep(groove.mul(0.4), groove, edgeM)).toVar()
-        const lift = hash(cell.add(60000).toUint()).sub(0.5)
+        const width = mix(float(4), float(20), hash(row.add(9000).toUint()).pow(1.5)).toVar()
+        const colF = a.add(y.mul(dip.sub(0.5).mul(0.35))).div(width).add(dip.mul(13)).toVar()
+        const cell = row.mul(977).add(colF.floor()).add(40000).toVar()
+        const fu = colF.fract().toVar(), fv = rowF.fract().toVar()
+        // Each block is a flat face with its own height and tilt. Its edges show only as the
+        // step between neighbours and a little shade in the corner under it, never an outline.
+        const lift = hash(cell.toUint()).sub(0.5)
         const tiltU = hash(cell.add(70000).toUint()).sub(0.5)
         const tiltV = hash(cell.add(80000).toUint()).sub(0.5)
-        const relief = lift.mul(select(broken, float(0.5), float(1.2)))
-          .add(tiltU.mul(fu.sub(0.5)).mul(wide).mul(0.12))
-          .add(tiltV.mul(fv.sub(0.5)).mul(tall).mul(0.12))
-          .sub(edge.mul(0.35))
+        const relief = lift.mul(1.4)
+          .add(tiltU.mul(fu.sub(0.5)).mul(width).mul(0.1))
+          .add(tiltV.mul(fv.sub(0.5)).mul(6).mul(0.12))
+        // Under each sheeting step: the top of the row below, in the shade of the overhang.
+        const underM = float(1).sub(fv).mul(6)
+        const edge = float(1).sub(smoothstep(0, groove.mul(2), underM)).mul(lift.add(0.5)).toVar()
         return vec4(fv, relief, edge, 0)
       }
       const side = vec4(0).toVar(), front = vec4(0).toVar()
@@ -307,8 +302,9 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
 
       // Joints: a groove about 1.5 m wide, faded with the pixel footprint instead of aliasing.
       const width = max(float(0.05), foot.mul(0.06).add(0.004)).toVar()
+      // A joint narrower than a pixel fades out rather than smearing into a dark band.
       const ink = (field: GroundNode, w: GroundNode) => float(1).sub(smoothstep(w.mul(0.35), w, float(field).abs()))
-        .mul(float(0.05).div(w).min(1))
+        .mul(float(0.05).div(w).min(1).pow(2))
       // Broken into segments tens of metres long that taper rather than stop.
       const cracks = ink(sheet, width).mul(smoothstep(0.35, 0.6, slope))
         .mul(smoothstep(-0.6, 0.3, float(mid))).toVar()
@@ -335,12 +331,13 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const block = vec4(graniteBlock(p, normal, phase, foot)).toVar()
       If(block.w.greaterThan(0.001), () => {
         const near = block.w
-        // Flat block faces with relief at their edges; raised blocks weather a little paler.
+        // Flat block faces stepping at their edges; raised blocks weather a little paler.
         const plateRelief = block.y.toVar()
-        const recess = block.z.mul(0.45)
+        const recess = block.z.mul(0.22)
         const plateTone = block.y.mul(0.05)
         // Crystal grain: feldspar pale, quartz grey, biotite dark, about 3 cm, gone by 20 m.
-        const grainOn = float(1).sub(smoothstep(0.012, 0.035, foot)).toVar()
+        const grainOn = float(1).sub(smoothstep(0.012, 0.035, foot))
+          .mul(float(1).sub(smoothstep(10, 18, cameraPosition.sub(p).length()))).toVar()
         const grainTone = vec3(1).toVar()
         If(grainOn.greaterThan(0.001), () => {
           const cell = vec3(p).mul(33).floor().add(1e6)
@@ -361,14 +358,14 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
         // 1.4 m field.
         .mul(mix(vec3(1), stained, stain.mul(mix(float(0.9), float(0.55), block.w))
           .mul(smoothstep(-0.6, 0.5, float(fineField)).mul(0.35).add(0.65))))
-        .mul(float(1).sub(cracks.mul(0.75)))
+        .mul(float(1).sub(cracks.mul(0.6)))
         .mul(mix(vec3(1), vec3(0.78, 0.8, 0.7), lichen))
         .mul(mix(vec3(1), vec3(1.32, 1.3, 1.26), vein))
         .mul(close.xyz)
       // Relief in metres: a step at each lip, a groove at each joint.
       // Exfoliation steps read on domes and slabs; sheer walls keep only a faint lip.
       const dome = smoothstep(0.1, 0.25, slope).mul(float(1).sub(smoothstep(0.5, 0.75, slope)).mul(0.75).add(0.25))
-      const relief = step.sub(0.5).mul(2).mul(dome).sub(cracks.mul(1.6))
+      const relief = step.sub(0.5).mul(2).mul(dome).sub(cracks.mul(0.8))
       out.assign(vec4(colour, relief.add(close.w)))
     })
     return out
