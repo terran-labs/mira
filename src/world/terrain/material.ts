@@ -2674,7 +2674,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(natural.greaterThan(0.002), () => {
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
-            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, face, zTop, zOn)
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, face,
+            granitic ? clipmap?.canopy : undefined, zTop, zOn)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
           if (zoneSnowCover) {
             // Band colours on gentle ground (#762): forest floor, parkland, talus. Rock faces (stone exposure) and
@@ -2943,12 +2944,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           smoothstep(0.55, 0.75, mid).mul(vec4(granite).w).mul(float(1).sub(curSnow)).mul(0.5))
       : withIce(r)
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
+    // #762 lake lane: on the Sierra lake's natural bank the full sheen read as plastic up close (phone
+    // lake frames, 23 to 29 degree banks). There it is at most half strength and gone on banks steeper
+    // than about 25 degrees, so the band reads as damp soil and stone (about 0.55 at its wettest).
+    const sheenWet = biomeGranitic
+      ? shoreWet.mul(float(1).sub(smoothstep(0.04, 0.1, float(1).sub(vec3(surfaceNormal).y)))).mul(0.5).toVar()
+      : shoreWet
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
-        return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: shoreWet })
+        return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: sheenWet })
       }
-      return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
+      return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), sheenWet)
     })()
     if (!rich) {
       const plain = withTrack

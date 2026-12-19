@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { FLORA } from '../../src/world/terrain/flora'
-import { MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare } from '../../src/world/terrain/groundcover'
+import { MAX_COVER_ROWS, MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare, zoneTundraShare } from '../../src/world/terrain/groundcover'
 import { ZONE_BANDS, zoneOf, zoneTop } from '../../src/world/terrain/elevationZones'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyWorldLink } from '../../src/world/planets'
@@ -18,7 +18,16 @@ describe('Sierra undergrowth', () => {
       expect(layers.some((spec) => spec.undergrowth || spec.forestFloor === 'under' || spec.forestFloor === 'litter'), `look ${look}`).toBe(false)
     }
     const glacial = FLORA[2].layers(510, true).filter((spec) => spec.undergrowth)
-    expect(glacial.map((spec) => spec.forestFloor).sort()).toEqual(['bankSward', 'litter', 'sward', 'under'])
+    expect(glacial.map((spec) => spec.forestFloor).sort()).toEqual(['bankSward', 'edge', 'litter', 'sward', 'under'])
+  })
+
+  it('fits every world\'s cover in one merged draw', () => {
+    // A world with more shapes than one merged draw holds builds no ground cover at all on WebGPU.
+    for (const [look, flora] of Object.entries(FLORA)) for (const shore of [false, true]) {
+      const shapes = flora.layers(510, shore).filter((spec) => !spec.motes)
+        .reduce((n, spec) => n + layerShapes(spec).reduce((m, shape) => m + (shape.far ? 2 : 1), 0), 0)
+      expect(shapes, `look ${look}${shore ? ' lake' : ''}`).toBeLessThanOrEqual(MAX_COVER_ROWS >> 1)
+    }
   })
 
   it('keeps every undergrowth and meadow shape under the plant height cap', () => {
@@ -37,6 +46,13 @@ describe('Sierra undergrowth', () => {
 describe('Alpine lake cover by height zone', () => {
   const previous = params.snapshot('world')
   afterEach(() => params.applySnapshot(previous, 'preset'))
+
+  it('turns to tundra turf above the meadow and stops under snow', () => {
+    const at = (e: number) => zoneTundraShare({ point: zoneOf(e) })
+    expect(at((ZONE_BANDS.montane + ZONE_BANDS.subalpine) / 2)).toBe(0)
+    expect(at(ZONE_BANDS.treeLimit * 0.93)).toBe(1)
+    expect(at(ZONE_BANDS.snow + 0.05)).toBe(0)
+  })
 
   it('is full low down, thins through the subalpine and stops on the rock band and snow', () => {
     const at = (e: number) => zoneCoverShare({ point: zoneOf(e), shelter: 0.3 })

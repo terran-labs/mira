@@ -7,6 +7,7 @@ import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
+import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
 
@@ -31,6 +32,8 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
   const isPow2 = (n & (n - 1)) === 0, mask = n - 1
   const rgba = new Float32Array(n * n * 4)
   const excluded = reliefExclusions(data)
+  // Sierra forest canopy, 0..1 per cell, carried in the road channel's fraction (null elsewhere: 0).
+  const canopy = bakeCanopyCover(data)
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
@@ -78,7 +81,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = rd
+      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[zN] : 0)
       const nx = heights[zRow + xm] - heights[zRow + xp]
       const nz = heights[zmRow] - heights[zpRow]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -98,7 +101,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = rd
+      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
       const nx = heights[i - 1] - heights[i + 1]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -121,7 +124,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = rd
+      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
       const nx = heights[i - 1] - heights[zRow]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -153,10 +156,18 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
 }
 
 /**
- * The terrain atlas: (height, volcanic mask, road distance, normal and flags) per cell. With
- * `cavity` the second channel also carries the baked occlusion and cavity in its whole-number
- * part (cavity.ts); the shader is told by ClipmapField.cavity. The other channels are the same
- * either way.
+ * The terrain atlas, one RGBA32F texel per cell. This table is the one place the layout is written
+ * down (owner: the terrain architect); change it with the packing and the shader's decode.
+ *
+ * | Ch | Whole-number part                                   | Fraction                          |
+ * |----|-----------------------------------------------------|-----------------------------------|
+ * | R  | height (metres, a plain float)                      |                                   |
+ * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5          |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy × 0.999 (canopyCover.ts; 0 off the Sierra forest) |
+ * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
+ *
+ * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
+ * second channel carries the baked occlusion and cavity; the shader is told by ClipmapField.cavity.
  */
 export function packClipmap(data: TerrainData, cavity = false, holes = false): Float32Array {
   return packClipmapWithRelief(data, cavity, holes).rgba
@@ -528,8 +539,12 @@ export class ClipmapField {
     }
     // Pack (volcanic, ao, cavity, road) into one vec4 varying so Three.js builds ONE VaryingNode
     // stack instead of four separate stacks that each re-emit the triangle fetches.
+    // B carries road distance in whole 1/16 m steps and the forest canopy as its fraction: take each
+    // corner apart before interpolating, as with the cavity code (a mix of packed values means nothing).
+    const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
+    const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
     const clipAttrs = Fn(() => {
-      const out = vec4(sample.y, 1, 0, sample.z).toVar()
+      const out = vec4(sample.y, 1, 0, interpolateTri(unpackRoad(corner), unpackRoad(b), unpackRoad(c))).toVar()
       If(this.cavity.greaterThan(0.5), () => {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
@@ -547,6 +562,11 @@ export class ClipmapField {
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
       cavity: clipAttrs.z,
       road: clipAttrs.w,
+      /**
+       * Forest canopy over the ground, 0..1 (Sierra worlds; 0 elsewhere). Its own varying, emitted
+       * only by a material that reads it, so other worlds' shaders do not gain an inter-stage slot.
+       */
+      canopy: Fn(() => interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)))().toVarying('vClipCanopy'),
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,

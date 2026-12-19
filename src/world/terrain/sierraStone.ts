@@ -575,6 +575,18 @@ function sierraTurfedSlope(hillside: GroundNode, meadow: GroundNode, slope: Grou
     .mul(float(1).sub(float(rock).clamp(0, 1))).mul(float(1).sub(float(alpine).clamp(0, 1)))
   return mix(hillside, meadow, grassy)
 }
+/**
+ * The floor under a grove (#762, the lake lane): duff and needle litter, darker and damper in the
+ * trees' shade, from the atlas's canopy value (clipmapField.ts, canopyCover.ts). Open meadow and
+ * bare rock are untouched; a lone tree leaves a soft brown ring, a closed stand a continuous floor.
+ */
+function sierraForestFloor(ground: GroundNode, canopy: GroundNode, rock: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+  const shade = smoothstep(0.08, 0.7, float(canopy)).mul(float(1).sub(float(rock).clamp(0, 1))).toVar()
+  const litter = mix(color(0x2f271c), color(0x4a3f2c), smoothstep(-0.5, 0.6, float(fine).mul(0.7).add(float(mid).mul(0.3))))
+  // Needles collect in a rusty mat where the stand is densest.
+  const needles = mix(litter, color(0x553a24), smoothstep(0.55, 0.95, float(canopy)).mul(0.45))
+  return mix(ground, needles, shade.mul(0.85))
+}
 // ---- end of the lake lane's block ----
 
 /** Dry meadow, granular moraine gravel and shadowed granite under windblown snow. */
@@ -582,7 +594,7 @@ export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode, snowLine: GroundNode | null,
   granitic = false, shelfSnow?: GroundNode, sunward?: GroundNode, closeGrain?: GroundNode,
-  face?: GroundNode, zoneTop?: GroundNode, zoned?: GroundNode,
+  face?: GroundNode, canopy?: GroundNode, zoneTop?: GroundNode, zoned?: GroundNode,
 ): GroundNode {
   const y = float(p.y)
   const up = vec3(normal)
@@ -655,6 +667,7 @@ export function sierraLandColour(
       .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
   // #762 lake lane: the bank is turf and damp soil to the water, gravel only in a few coves.
   const ground = mix(hillside, granitic ? sierraLakeBank(p, gravel, meadow, broad, mid, fine) : gravel, bank).toVar()
+  if (granitic && canopy) ground.assign(sierraForestFloor(ground, canopy, rock, mid, fine))
   ground.assign(sierraLakeBed(p, ground, mid, fine, footprint))
   if (snowLine === null) return ground.mul(float(1).sub(hollow.mul(0.22)))
   if (granitic && shelfSnow) {
