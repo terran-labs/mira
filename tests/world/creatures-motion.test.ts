@@ -3,6 +3,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
+import { plantSierraShoreStones } from '../../src/world/terrain/sierraShoreStoneLayout'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { CREATURE_ACTIVITIES, bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
@@ -21,8 +22,9 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const pad = SIERRA_PAD_KEEP_OUT
   const trees = forestOccupancy(terrain)
-  // Every collider the terrain reports near the deer: trunks and the solid granite erratics.
-  const rocks = plantSierraErratics(terrain, sampler).filter(rock => rock.solid)
+  // Every collider the terrain reports near the deer: trunks, solid erratics and shore boulders.
+  const erratics = plantSierraErratics(terrain, sampler)
+  const rocks = [...erratics, ...plantSierraShoreStones(terrain, sampler, erratics)].filter(rock => rock.solid)
   expect(rocks.length, 'solid rocks to route round').toBeGreaterThan(0)
   const inRock = (x: number, z: number, r: number) => rocks.some(rock => Math.hypot(rock.x - x, rock.z - z) < rock.radius + r)
   const world = {
