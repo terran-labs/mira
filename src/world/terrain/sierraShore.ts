@@ -1,4 +1,6 @@
-import { lerp, pperlin, smoothstep } from './noise'
+import { hash2, lerp, pperlin, smoothstep } from './noise'
+import { SIERRA_ALDER_SPECIES, SIERRA_PLANT_HEIGHT, sierraBasinPoint, sierraIsletFootprint, sierraWorldPoint, type ShorePlantSite } from './sierraForest'
+import type { SierraBasinFrame } from './sierraBasinFrame'
 
 const clearings = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2], [-13, 0, 2]] as const
 const LANDING_DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1],
@@ -7,8 +9,12 @@ const LANDING_DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1],
 export const SIERRA_SHINGLE_DRY = 0.20
 export const SIERRA_FLOOR_SUPPORT = { grass: 0.50, scrub: 0.60, sprig: 0.22 } as const
 
-/** Leave a quiet path through the mouth and preserve wildlife footing. */
-export function sierraShoreOpen(x: number, z: number): boolean {
+/**
+ * Leave a quiet path through the mouth and preserve wildlife footing. The path and clearings are
+ * in basin coordinates; with a world's frame (#762) a world point is mapped into them first.
+ */
+export function sierraShoreOpen(wx: number, wz: number, frame?: SierraBasinFrame): boolean {
+  const { x, z } = sierraBasinPoint(wx, wz, frame)
   if (z > -42 && z < 12 && Math.abs(x) < 4.4) return true
   return clearings.some(([cx, cz, radius]) => (x - cx) ** 2 + (z - cz) ** 2 < (radius + .8) ** 2)
 }
@@ -30,11 +36,11 @@ export interface SierraFloorCover {
 type HeightAt = (x: number, z: number) => number
 
 /** Large cover needs a dry footprint as well as a dry centre. */
-export function sierraDryFootprint(heightAt: HeightAt, x: number, z: number, radius: number, minimum: number): boolean {
-  if (!(heightAt(x, z) >= minimum) || sierraShoreOpen(x, z)) return false
+export function sierraDryFootprint(heightAt: HeightAt, x: number, z: number, radius: number, minimum: number, frame?: SierraBasinFrame): boolean {
+  if (!(heightAt(x, z) >= minimum) || sierraShoreOpen(x, z, frame)) return false
   for (const [dx, dz] of LANDING_DIRECTIONS) {
     const px = x + dx * radius, pz = z + dz * radius
-    if (!(heightAt(px, pz) >= minimum) || sierraShoreOpen(px, pz)) return false
+    if (!(heightAt(px, pz) >= minimum) || sierraShoreOpen(px, pz, frame)) return false
   }
   return true
 }
@@ -71,7 +77,13 @@ for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
 }
 WET_OFFSETS.sort((a, b) => a.distance - b.distance)
 
-export function makeSierraShoreField(size: number, seed: number, heightAt: HeightAt) {
+/**
+ * The shore field caches a rectangle around the lake in basin coordinates. With a world's frame
+ * (#762) each query is mapped into basin coordinates and each cached height is sampled at the
+ * matching world point, so the field follows a seeded lake. Without one it is exactly as before.
+ */
+export function makeSierraShoreField(size: number, seed: number, heightAt: HeightAt, frame?: SierraBasinFrame) {
+  const worldHeight = (bx: number, bz: number) => { const w = sierraWorldPoint(bx, bz, frame); return heightAt(w.x, w.z) }
   const patchPeriod = Math.max(1, Math.round(size / 9))
   const regionPeriod = Math.max(1, Math.round(size / 32))
   const detail = patchPeriod / size
@@ -87,7 +99,7 @@ export function makeSierraShoreField(size: number, seed: number, heightAt: Heigh
     let nearest = SHORE_REACH
     for (const { dx, dz, distance } of WET_OFFSETS) {
       const sx = x + dx, sz = z + dz, sample = index(sx, sz)
-      if (wet[sample] === 0) wet[sample] = heightAt(sx * SHORE_CELL, sz * SHORE_CELL) < waterline - 0.08 ? 2 : 1
+      if (wet[sample] === 0) wet[sample] = worldHeight(sx * SHORE_CELL, sz * SHORE_CELL) < waterline - 0.08 ? 2 : 1
       if (wet[sample] !== 2) continue
       nearest = Math.round(distance)
       break
@@ -95,10 +107,11 @@ export function makeSierraShoreField(size: number, seed: number, heightAt: Heigh
     distances[at] = nearest + 1
     return nearest
   }
-  return (x: number, z: number, y: number, sea: number, out: ShoreCover): void => {
-    const patch = pperlin(x * detail, z * detail, seed + 137, patchPeriod, patchPeriod)
-    const region = pperlin(x * broad, z * broad, seed + 211, regionPeriod, regionPeriod)
-    out.open = sierraShoreOpen(x, z)
+  return (wx: number, wz: number, y: number, sea: number, out: ShoreCover): void => {
+    const patch = pperlin(wx * detail, wz * detail, seed + 137, patchPeriod, patchPeriod)
+    const region = pperlin(wx * broad, wz * broad, seed + 211, regionPeriod, regionPeriod)
+    out.open = sierraShoreOpen(wx, wz, frame)
+    const { x, z } = sierraBasinPoint(wx, wz, frame)
     out.turf = smoothstep(-0.25, 0.25, region * 0.56 + patch * 0.75)
     out.bank = out.gravel = out.shoulder = 0
     const height = y - sea
@@ -125,4 +138,43 @@ export function makeSierraShoreField(size: number, seed: number, heightAt: Heigh
     const run = smoothstep(-0.20, 0.32, region * 0.90 + patch * 0.35)
     out.shoulder = out.bank * dryCrest * (0.30 + 0.70 * run) * (1 - smoothstep(0.19, 0.66, out.gravel))
   }
+}
+
+export const SIERRA_BANK_THICKET_SLOT = 300
+export const SIERRA_BANK_THICKET_MAX = 36
+
+/**
+ * Low alder thickets on the lake's banks and headlands (#762): dry ground a little above the water
+ * with water close by, seeded and spaced along the shore. One candidate per slot; forest placement
+ * still checks the lanes, roads and its own clearances. Revision 1 and later only (stems collide):
+ * forest.ts offers them in its headland row beside sierraIsletGroveSites.
+ */
+export function sierraBankThicketSites(heightAt: (x: number, z: number) => number, seed: number, cover: number,
+  frame?: SierraBasinFrame): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  const max = Math.round(SIERRA_BANK_THICKET_MAX * Math.min(1, cover * 1.6))
+  const taken: [number, number][] = []
+  const step = 8
+  for (let gz = Math.ceil(-392 / step); gz <= Math.floor(8 / step) && sites.length < max; gz++) {
+    for (let gx = -Math.floor(165 / step); gx <= Math.floor(165 / step) && sites.length < max; gx++) {
+      const bits = hash2(gx, gz, seed + 911)
+      if ((bits & 1023) / 1023 > 0.34) continue
+      // Laid out in basin coordinates, so a seeded lake carries its thickets with it.
+      const { x, z } = sierraWorldPoint(gx * step + (((bits >>> 10) & 255) / 255 - 0.5) * step,
+        gz * step + (((bits >>> 18) & 255) / 255 - 0.5) * step, frame)
+      const y = heightAt(x, z)
+      if (!(y >= SIERRA_PLANT_HEIGHT + 0.35 && y <= 6.5)) continue
+      if (sierraIsletFootprint(x, z, frame)) continue
+      let wet = false
+      for (const [dx, dz] of LANDING_DIRECTIONS) {
+        if (heightAt(x + dx * 9, z + dz * 9) < -0.1) { wet = true; break }
+      }
+      if (!wet || taken.some(([tx, tz]) => Math.hypot(x - tx, z - tz) < 13)) continue
+      taken.push([x, z])
+      const scale = 0.3 + 0.15 * (((bits >>> 26) & 63) / 63)
+      sites.push({ slot: SIERRA_BANK_THICKET_SLOT + sites.length, x, z, scale, tree: true, species: SIERRA_ALDER_SPECIES })
+    }
+  }
+  return sites
 }

@@ -79,7 +79,8 @@ import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { isGlacialBasin, isSierra } from './sierraBasin'
-import { createSierraFauna } from './sierraFauna'
+import { createSierraFauna, sierraCover } from './sierraFauna'
+import { sierraBasinFrame } from './sierraBasinFrame'
 import { forestOccupancy } from './forest'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
@@ -233,6 +234,8 @@ export class ProceduralTerrain implements Terrain {
         isGlacialBasin(this.data),
         (x, z, r) => !forestOccupancy(this.data).overlaps(x, z, r)
           && !this.marsRocks.obstacles().some(o => Math.hypot(o.x - x, o.z - z) < o.radius + r),
+        sierraBasinFrame(this.data),
+        sierraCover(this.sampler),
       )
       : undefined
   }

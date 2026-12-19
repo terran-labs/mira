@@ -13,6 +13,7 @@
  */
 import type { CreatureMember, GroupSpec, LegSpec, SpeciesSpec } from '../../creatures/plan'
 import type { CreaturePose } from '../../creatures/pose'
+import { homeIn, type FaunaFrame } from './species'
 
 const pair = (fore: Omit<LegSpec, 'hipZ' | 'footZ'>, hind: Omit<LegSpec, 'hipZ' | 'footZ'>,
   foreZ: [number, number], hindZ: [number, number]): LegSpec[] => [
@@ -23,7 +24,7 @@ const pair = (fore: Omit<LegSpec, 'hipZ' | 'footZ'>, hind: Omit<LegSpec, 'hipZ' 
 // The hind `footX` is the heel: a rabbit's long hind paw lies forward of it on the ground.
 export const COTTONTAIL: SpeciesSpec = {
   legs: pair(
-    { hipX: .07, hipY: .12, upper: .066, lower: .07, cannon: .03, ankle: .008, footX: .1, fore: true },
+    { hipX: .07, hipY: .12, upper: .07, lower: .076, cannon: .03, ankle: .008, footX: .1, fore: true },
     { hipX: -.09, hipY: .1, upper: .07, lower: .085, cannon: .035, ankle: .012, footX: -.12, fore: false },
     [.035, .036], [.05, .056]),
   radius: .17,
@@ -88,6 +89,8 @@ export const SIERRA_COTTONTAILS: GroupSpec = {
   cell: .15,
   reach: 2.6,
   maxSlope: .5,
+  // Seen when its stops are in short grass (with the world's `cover`).
+  sparse: 1,
 }
 
 export const SIERRA_CHIPMUNK: GroupSpec = {
@@ -101,6 +104,7 @@ export const SIERRA_CHIPMUNK: GroupSpec = {
   cell: .1,
   reach: 2.2,
   maxSlope: .55,
+  sparse: 1,
 }
 
 export const SIERRA_BANK_BEAVER: GroupSpec = {
@@ -116,7 +120,13 @@ export const SIERRA_BANK_BEAVER: GroupSpec = {
   maxSlope: .38,
 }
 
+/** The small groups with frame-local homes: the world at revision 0. Place them with `smallGroupsIn`. */
 export const SIERRA_SMALL_GROUPS = [SIERRA_COTTONTAILS, SIERRA_CHIPMUNK, SIERRA_BANK_BEAVER] as const
+
+/** The small groups' homes carried into a world by its basin frame. */
+export function smallGroupsIn(frame: FaunaFrame): GroupSpec[] {
+  return SIERRA_SMALL_GROUPS.map(spec => homeIn(frame, spec))
+}
 
 /**
  * The swimming beaver: no legs, so no footfalls; it rides the lake's surface. Its stops are
@@ -148,18 +158,33 @@ export function swimmingBeaverGroup(home: { x: number; z: number }): GroupSpec {
   }
 }
 
-/** Where the swimming beaver lives: the first clear, submerged lane near the shore. */
-export function swimHome(land: (x: number, z: number) => number): { x: number; z: number } | undefined {
+/**
+ * Where the swimming beaver lives: the first clear, submerged lane by the inlet, searched in
+ * the frame's local coordinates (the inlet mouth is local (0, -40) and its water flows to local
+ * -z), so the lane turns and moves with the basin. The first rows are today's search exactly;
+ * if none of them is deep enough, it looks further out along the line to the lake's centre.
+ */
+export function swimHome(land: (x: number, z: number) => number, frame: FaunaFrame): { x: number; z: number } | undefined {
+  // Each candidate wants open water 9 m along the lane and about 4.4 m across it.
+  const deep = (at: { x: number; z: number }) => {
+    for (let i = -4; i <= 4; i++) {
+      for (const dz of [-1.55,0,1.55,2.85]) {
+        const d = frame.dirToWorld({ x: i, z: dz })
+        if (!(land(at.x+d.x,at.z+d.z) < -.5)) return false
+      }
+    }
+    return true
+  }
   for (const z of [-18,-21,-24,-28,-33,-40,-48,-60]) {
     for (const x of [4,0,-4,9,-10]) {
-      let deep = true
-      for (let i = -4; i <= 4 && deep; i++) {
-        for (const dz of [-1.55,0,1.55,2.85]) {
-          if (!(land(x+i,z+dz) < -.5)) deep = false
-        }
-      }
-      if (deep) return {x,z}
+      const at = frame.toWorld({ x, z })
+      if (deep(at)) return at
     }
+  }
+  const { inlet, lake } = frame
+  for (const f of [.15, .3, .45, .6]) {
+    const at = { x: inlet.x + (lake.centre.x - inlet.x) * f, z: inlet.z + (lake.centre.z - inlet.z) * f }
+    if (deep(at)) return at
   }
 }
 

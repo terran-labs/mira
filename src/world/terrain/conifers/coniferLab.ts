@@ -46,7 +46,7 @@ async function main() {
   scene.background = new THREE.Color(0x9fc3e6)
   scene.fog = new THREE.Fog(0xb6cfe4, 300, 2600)
   const t0 = performance.now()
-  const atlas = coniferAtlas()
+  const atlas = coniferAtlas(Number(q.get('res') ?? 1))
   const atlasMs = performance.now() - t0
 
   if (atlasView) {

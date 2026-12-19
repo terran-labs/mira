@@ -2680,12 +2680,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .mul(zTintU.mul(0.5).add(0.5)).mul(zTalusU).mul(zOn).toVar()
             If(max(zoneAmount, talusAmount).greaterThan(0.002), () => {
               const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
-              const band = zoneGroundColour(weights, mid, fine)
+              // Wind scour from the zoned snow (vec4 z), so bare fell-field and scoured snow agree.
+              const windScoured = vec4(zoneSnowCover).z
+              const band = zoneGroundColour(weights, surfaceNormal, bakedCavity, windScoured, mid, fine)
               // From the montane band up only: the valley floor, its strand and banks keep the land colour.
               out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
               // Talus and scree below the walls, and the stony fell-field of the alpine band (zones.talus 0 skips it).
               If(talusAmount.greaterThan(0.002), () => {
-                const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile))
+                const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile, windScoured))
                 out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
               })
             })

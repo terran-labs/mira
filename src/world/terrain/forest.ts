@@ -37,12 +37,14 @@ import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
 
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import {
-  SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
+  SIERRA_BANK_WILLOW_CHANCE, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
-  sierraHeadlandFirSites, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
+import { sierraBasinFrame } from './sierraBasinFrame'
+import { sierraBankThicketSites } from './sierraShore'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false
@@ -275,16 +277,26 @@ export const forestPass: TerrainPass = {
     const kind = data.settings.kind
     const L = data.layout
     // The Sierra pad has its own surveyed footprint. Preserve the normal clearances at any other pads.
-    const spawns = sierra ? L.spawns.filter(pad => Math.hypot(pad.x - SIERRA_PAD.x, pad.z - SIERRA_PAD.z) > 1) : L.spawns
+    // The basin's frame (#762): identity at revision 0, seeded lake, pad and islets from revision 1.
+    const frame = sierra ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
+    const sierraPadAt = sierraPad(frame)
+    const spawns = sierra ? L.spawns.filter(pad => Math.hypot(pad.x - sierraPadAt.x, pad.z - sierraPadAt.z) > 1) : L.spawns
     const occupancy = structuralOccupancy(spawns === L.spawns ? data : { ...data, layout: { ...L, spawns } })
     const grove = ascent || sierra ? new SceneryOccupancy(data.size) : null
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
     const glacial = isGlacialBasin(data)
-    const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial) : undefined
-    const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
-    const headlandFirs = glacial ? sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
+    const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
+    const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
+    // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
+    const headlandFirs = glacial ? [
+      ...sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+      ...(alpineRevision(data.settings) >= 1 ? [
+        ...sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+        ...sierraBankThicketSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+      ] : []),
+    ] : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -368,9 +380,9 @@ export const forestPass: TerrainPass = {
         const x = site?.x ?? (-half + (cx + 0.15 + 0.7 * unit(h)) * spacing)
         const z = site?.z ?? (-half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * spacing)
         // Give the island's dry core to the two surveyed tree slots.
-        if (glacial && !site && sierraIsletFootprint(x, z)) continue
+        if (glacial && !site && sierraIsletFootprint(x, z, frame)) continue
         const siteCrown = site ? (site.tree ? ALPINE_CROWN_RADIUS : SIERRA_WILLOW_RADIUS) * site.scale : 0
-        if (site && !sierraShorePlantClear(x, z, siteCrown)) continue
+        if (site && !sierraShorePlantClear(x, z, siteCrown, frame)) continue
         // The glacial valley continues through the wrap, beyond the old island radius.
         if (!glacial && x * x + z * z > reachSq) continue
         // Check stateless roll/pick gates before heightAt, monument, cavern, cave, and archPier
@@ -394,7 +406,7 @@ export const forestPass: TerrainPass = {
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
-          bank = sierraBankCover(x, y, z)
+          bank = sierraBankCover(x, y, z, frame)
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {
             zoneSite = sierraZoneSite((qx, qz) => s.heightAt(qx, qz), x, y, z, top, maskSeed)
@@ -452,7 +464,7 @@ export const forestPass: TerrainPass = {
         let riverDist = Infinity
         let scale = 0.6 + unit(h2)
         if (site) {
-          species = headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush
+          species = site.species ?? (headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush)
           if (species === SPECIES.bush && hideWillow) continue
           scale = site.scale
           minNormal = 0.80
@@ -556,7 +568,7 @@ export const forestPass: TerrainPass = {
         if (species !== SPECIES.crystal && (!riverKnown || riverDist < 4) && riverEdgeDistance(data, x, z, 6) < 4) continue
         if (ascent || sierra) {
           const radius = scale * (sierra && species === SPECIES.bush ? SIERRA_WILLOW_RADIUS : ALPINE_CROWN_RADIUS)
-          if (glacial && !site && !sierraWildlifeClear(x, z, radius)) continue
+          if (glacial && !site && !sierraWildlifeClear(x, z, radius, frame)) continue
           const dryFoot = sierra ? Math.max(1.2, scale * 1.1) : radius + 2
           if (!alpineCanopyClear(data, x, z, radius, sierra) || nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
           if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
