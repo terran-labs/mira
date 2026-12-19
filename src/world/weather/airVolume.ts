@@ -51,6 +51,12 @@ const fullScreen = /*@__PURE__*/ vec4(
 
 let rendererState: unknown
 
+/**
+ * What the volumes did, for tools and Diagnostics (window.mira.airVolume): fills so far, the
+ * fills and distinct cameras in the last frame, and the volume last made.
+ */
+export const airVolumeStats = { fills: 0, frame: -1, frameFills: 0, frameCameras: 0, volume: null as AirVolume | null }
+
 class AirVolumeNode extends THREE.Node {
   static get type(): string { return 'AirVolumeNode' }
   readonly updateBeforeType = THREE.NodeUpdateType.RENDER
@@ -73,6 +79,7 @@ export class AirVolume {
   /** The camera and render frame the atlas was last filled for. */
   private filledCamera: THREE.Camera | null = null
   private filledFrame = -1
+  private filledCameraOfFrame: THREE.Camera | null = null
   private readonly filledView = new THREE.Matrix4()
   private readonly filledProjection = new THREE.Matrix4()
   /** Fills so far, for tools and the frame cost report. */
@@ -145,9 +152,9 @@ export class AirVolume {
   }
 
   /** Fill the atlas for `camera`, once per frame and camera; called by the readers' trigger node. */
-  fill(renderer: THREE.WebGPURenderer | null, camera: THREE.Camera | null, frame: number): void {
+  fill(renderer: THREE.WebGPURenderer | null, camera: THREE.Camera | null, frame: number, force = false): void {
     if (!renderer || !camera) return
-    if (frame === this.filledFrame && camera === this.filledCamera
+    if (!force && frame === this.filledFrame && camera === this.filledCamera
       && this.filledView.equals(camera.matrixWorldInverse) && this.filledProjection.equals(camera.projectionMatrix)) return
     this.filledFrame = frame; this.filledCamera = camera
     this.filledView.copy(camera.matrixWorldInverse); this.filledProjection.copy(camera.projectionMatrix)
@@ -156,6 +163,11 @@ export class AirVolume {
       renderer.setRenderTarget(this.target)
       renderer.render(this.quad, camera)
       this.fills++
+      const st = airVolumeStats
+      if (st.frame !== frame) { st.frame = frame; st.frameFills = 0; st.frameCameras = 0 }
+      if (camera !== this.filledCameraOfFrame || st.frameFills === 0) st.frameCameras++
+      this.filledCameraOfFrame = camera
+      st.fills++; st.frameFills++
     } finally {
       THREE.RendererUtils.restoreRendererState(renderer, rendererState as never)
     }
@@ -196,6 +208,6 @@ const volumes = new WeakMap<FogLayers, AirVolume>()
 export function airVolumeOf(layers: FogLayers): AirVolume | null {
   if (!layers.airAt || volumeOff) return null
   let volume = volumes.get(layers)
-  if (!volume) { volume = new AirVolume(layers); volumes.set(layers, volume) }
+  if (!volume) { volume = new AirVolume(layers); volumes.set(layers, volume); airVolumeStats.volume = volume }
   return volume
 }
