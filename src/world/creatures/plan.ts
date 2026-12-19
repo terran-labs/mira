@@ -58,6 +58,16 @@ export interface GaitSpec {
   bob: number; bobRate: number
   /** Pitch rock per stride, radians (a bounding gait rocks; a walk barely does). */
   rock: number
+  /** Seconds to reach cruise from a standstill, and to pull up again. 1.1 when absent; a chipmunk's is a blink. */
+  ramp?: number
+  /**
+   * A bounding gait. The body is airborne from `at` for `span` of each stride (both shares of a
+   * stride, after the feet's `phases`): it rises in an arc `bob` high instead of bobbing, pitches
+   * nose up at take-off and nose down at landing by `rock`, and surges, moving up to `surge`
+   * faster than its mean speed at the top of the arc and as much slower on the ground. The feet
+   * are keyed to distance exactly as in a walk, so a planted foot still never slides.
+   */
+  bound?: { at: number; span: number; surge: number }
 }
 
 export interface SpeciesSpec {
@@ -597,7 +607,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           // Stride lengthens with speed, as the square root of it.
           const stride = gait.stride * scale * Math.sqrt(speed / (gait.speed * scale))
           countStrides(path, stride)
-          const ramp = Math.min(1.1, path.length / speed)
+          const ramp = Math.min(gait.ramp ?? 1.1, path.length / speed)
           const cadence = speed / stride
           const leg: CreatureLeg = {
             path, gait, start: 0, pre: .55 / Math.max(.8, cadence), post: 1 / Math.max(1, cadence),
