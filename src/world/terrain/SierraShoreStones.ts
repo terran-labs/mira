@@ -132,7 +132,7 @@ export class SierraShoreStones {
     this.group.name = 'sierra-shore-stones'
     freezeMatrix(this.group)
     parent.add(this.group)
-    const material = createSierraErraticMaterial()
+    const material = createSierraErraticMaterial({ shore: true })
     material.name = 'Sierra shore granite'
     this.material = material
   }

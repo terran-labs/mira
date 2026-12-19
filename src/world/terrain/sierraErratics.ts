@@ -290,7 +290,11 @@ export function buildSierraErraticGeometry(variant: 0 | 1, detail: 1 | 3): THREE
   return geometry
 }
 
-export function createSierraErraticMaterial(): THREE.MeshStandardNodeMaterial {
+/**
+ * `shore` (#762): the lake's shore granite. Grey with broad warm and cool variation and only a
+ * trace of lichen, which under the blue sky light read as a blue-green tint on the bank stones.
+ */
+export function createSierraErraticMaterial(options: { shore?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
   material.name = 'Sierra glacial granite'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
@@ -308,9 +312,12 @@ export function createSierraErraticMaterial(): THREE.MeshStandardNodeMaterial {
   })().toVar()
   const quartz = nodeSmoothstep(0.57, 0.79, grain).mul(near)
   const cleavage = nodeSmoothstep(0.71, 0.91, fastNoise3(p.mul(vec3(2.0, 6.3, 2.05))).mul(0.5).add(0.5))
-  const dry = mix(color(0x55544d), color(0x9b9a8e), patches).mul(float(1).sub(cleavage.mul(0.39)))
+  const tone = options.shore
+    ? mix(color(0x8b8d8f), color(0xa49a8b), fastNoise3(p.mul(0.23)).mul(0.5).add(0.5))
+    : color(0x9b9a8e)
+  const dry = mix(options.shore ? color(0x5c5a55) : color(0x55544d), tone, patches).mul(float(1).sub(cleavage.mul(0.39)))
   const feldspar = mix(dry, color(0xd3cbb6), quartz.mul(0.21))
-  const lichen = nodeSmoothstep(0.57, 0.76, patches.add(grain.sub(0.5).mul(0.16))).mul(nodeSmoothstep(-0.2, 0.64, ny)).mul(0.56)
+  const lichen = nodeSmoothstep(0.57, 0.76, patches.add(grain.sub(0.5).mul(0.16))).mul(nodeSmoothstep(-0.2, 0.64, ny)).mul(options.shore ? 0.12 : 0.56)
   const wet = float(1).sub(nodeSmoothstep(0.11, 0.61, p.y.add(patches.sub(0.5).mul(0.24))))
   const surface = mix(feldspar, color(0x77795d), lichen).mul(float(1).sub(wet.mul(0.36)))
   material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))
