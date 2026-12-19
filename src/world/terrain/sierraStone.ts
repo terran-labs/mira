@@ -170,7 +170,7 @@ export function graniteBlockLip(footprint: GroundNode): GroundNode {
  * signature stable and announce any change to the field.
  */
 export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, footprint: GroundNode,
-  dpx: GroundNode = vec3(0), dpy: GroundNode = vec3(0)): GroundNode {
+  dpx: GroundNode = vec3(0), dpy: GroundNode = vec3(0), zone: GroundNode = float(0)): GroundNode {
   return Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     // Fade by footprint, and never past 150 m whatever the view's angle.
@@ -187,36 +187,61 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
       const upPx = per('y').max(1e-4).toVar()
       const cells = (across: GroundNode, acrossPx: GroundNode) => {
         const a = float(across), y = float(at.y)
-        const warp = mx_noise_float(vec2(a.mul(0.05), y.mul(0.04)).add(311)).toVar()
-        // Rows: sheeting four to nine metres tall; each row dips a little and slides its joints.
-        const rowF = y.add(warp.mul(3)).div(6).toVar()
+        // A broad, gentle warp: sheeting lines stay straight over tens of metres, yet crowd and
+        // spread by about six times, converge and pinch out.
+        const warp = mx_noise_float(vec2(a.mul(0.015), y.mul(0.03)).add(311)).toVar()
+        // About a third of a wall is blocky; the rest is massive rock with a few long cracks.
+        const blocky = smoothstep(0.12, 0.38, float(zone).add(warp.mul(0.15))).toVar()
+        // Sheeting rows, each zone tilted its own way.
+        const rowF = y.add(a.mul(float(zone).mul(0.3))).div(6).add(warp.mul(1.6)).toVar()
         const row = rowF.floor().toVar()
+        const fv = rowF.fract().toVar()
         const dip = hash(row.add(5000).toUint()).toVar()
-        const width = mix(float(4), float(20), hash(row.add(9000).toUint()).pow(1.5)).toVar()
+        const spread = hash(row.add(9000).toUint()).toVar()
+        // Joints are dense only in blocky rock: slabs 3 to 8 m there, 15 to 40 m elsewhere.
+        const width = mix(mix(float(15), float(40), spread), mix(float(3), float(8), spread), blocky).toVar()
         const colF = a.add(y.mul(dip.sub(0.5).mul(0.35))).div(width).add(dip.mul(13)).toVar()
-        const cell = row.mul(977).add(colF.floor()).add(40000).toVar()
-        const fu = colF.fract().toVar(), fv = rowF.fract().toVar()
-        // Pixels per cell along each axis. A block smaller than about three pixels fades to
-        // the mean instead of aliasing into a grid.
+        const col = colF.floor().toVar()
+        const fu = colF.fract().toVar()
+        const cell = row.mul(977).add(col).add(40000).toVar()
+        // Pixels per cell along each axis; a pattern under about three pixels fades to its mean.
         const pxU = float(acrossPx).add(upPx.mul(0.35)).div(width).max(1e-5)
-        const pxV = upPx.div(6)
+        // The row coordinate moves with height (1/6 a metre, plus the warp's pull of up to about
+        // 0.12) and sideways with the zone's tilt and the warp (up to about 0.12): bound both.
+        const pxV = upPx.mul(0.29).add(float(acrossPx).mul(0.12))
         const shown = smoothstep(3, 6, float(1).div(max(pxU, pxV))).toVar()
-        // Each block is a raised face with its own height and tilt that bevels down to its
-        // neighbours over at least two pixels (and at least 25 cm), so every edge is a ramp.
+        // Which edges show: every edge in blocky rock; in massive rock only a third of the
+        // sheeting lines, as long cracks, and no column joints.
+        const keepRow = mix(float(0.35), float(1), blocky)
+        const showFoot = hash(row.add(222).toUint()).lessThan(keepRow)
+        const showTop = hash(row.add(223).toUint()).lessThan(keepRow)
+        const showLeft = hash(cell.add(111).toUint()).lessThan(blocky)
+        // The right edge is the next block's left edge, so both sides agree.
+        const showRight = hash(cell.add(112).toUint()).lessThan(blocky)
+        const toEdgeU = min(select(showLeft, fu, float(1)), select(showRight, float(1).sub(fu), float(1)))
+        const toEdgeV = min(select(showFoot, fv, float(1)), select(showTop, float(1).sub(fv), float(1)))
+        // Every visible edge is a ramp at least two pixels wide and 25 cm in metres.
         const bevelU = max(pxU.mul(2), float(0.25).div(width))
-        const bevelV = max(pxV.mul(2), float(0.25 / 6))
-        const inside = smoothstep(0, bevelU, min(fu, float(1).sub(fu)))
-          .mul(smoothstep(0, bevelV, min(fv, float(1).sub(fv)))).toVar()
+        const bevelV = max(pxV.mul(2), float(0.04))
+        const inside = smoothstep(0, bevelU, toEdgeU).mul(smoothstep(0, bevelV, toEdgeV)).toVar()
         const lift = hash(cell.toUint()).sub(0.5).toVar()
         const tiltU = hash(cell.add(70000).toUint()).sub(0.5)
         const tiltV = hash(cell.add(80000).toUint()).sub(0.5)
-        const relief = lift.mul(2.4)
-          .add(tiltU.mul(fu.sub(0.5)).mul(width).mul(0.1))
-          .add(tiltV.mul(fv.sub(0.5)).mul(6).mul(0.12))
-          .mul(inside).mul(shown)
-        // A hard shadow line under each sheeting lip: the top of the row below, overhung.
-        const lipV = max(pxV.mul(2), float(0.35 / 6))
-        const shade = float(1).sub(smoothstep(0, lipV, float(1).sub(fv))).mul(shown).toVar()
+        // Blocks stand proud only in blocky rock. Massive rock keeps one surface.
+        const face = lift.mul(2.0)
+          .add(tiltU.mul(fu.sub(0.5)).mul(width).mul(0.06))
+          .add(tiltV.mul(fv.sub(0.5)).mul(0.6))
+          .mul(blocky.mul(blocky))
+        // A few blocks have fallen away: a sharp recess with a dark back and an overhang above.
+        const missing = hash(cell.add(33333).toUint()).lessThan(blocky.mul(0.08)).toVar()
+        const sharp = smoothstep(0, max(pxU.mul(2), float(0.08).div(width)), toEdgeU)
+          .mul(smoothstep(0, max(pxV.mul(2), float(0.015)), toEdgeV))
+        const relief = select(missing, sharp.mul(-1.8), face.mul(inside)).mul(shown)
+        // Shade: occlusion in every groove, a hard line under each visible sheeting lip, and
+        // the dark back and overhang shadow of a missing block.
+        const lip = select(showTop, float(1).sub(smoothstep(0, max(pxV.mul(2), float(0.06)), float(1).sub(fv))), float(0))
+        const hole = select(missing, sharp.mul(0.55).add(smoothstep(0.7, 0.95, fv).mul(sharp).mul(0.3)), float(0))
+        const shade = float(1).sub(inside).mul(0.6).max(lip).max(hole).mul(shown).toVar()
         return vec4(fv, relief, shade, 0)
       }
       const side = vec4(0).toVar(), front = vec4(0).toVar()
@@ -343,7 +368,9 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const plateB = mix(hash(plateId.sub(1).toUint()), hash(plateId.add(516).toUint()), across)
       const plate = mix(plateB, plateA, smoothstep(0, 0.3, t)).sub(0.5)
         .mul(float(1).sub(smoothstep(2, 8, foot))).toVar()
-      const tone = vec3(plate.mul(0.18).add(1)).mul(mix(vec3(0.94, 0.95, 0.97), vec3(1.04, 1.02, 0.99), smoothstep(-0.2, 0.2, sheet)))
+      // Tone by zone: weathered rock paler and warmer, fresh rock darker and cooler.
+      const zoneTone = mix(vec3(1.07, 1.05, 1.01), vec3(0.9, 0.92, 0.95), smoothstep(-0.35, 0.45, float(broad).add(float(mid).mul(0.25))))
+      const tone = zoneTone.mul(plate.mul(0.12).add(1)).mul(mix(vec3(0.94, 0.95, 0.97), vec3(1.04, 1.02, 0.99), smoothstep(-0.2, 0.2, sheet)))
       const lichen = smoothstep(0.25, 0.7, float(mid)).mul(float(1).sub(steep.mul(0.6))).mul(0.35)
       // Veins: about half a metre wide, only in some regions, faded with the footprint.
       const vein = ink(fb.y, 0.012, 0.03)
@@ -352,14 +379,14 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       // Close rock, within about 150 m: straight-edged blocks with flat faces, grooved edges
       // and their own heights and tilts, and crystal grain. Each fades by footprint.
       const close = vec4(1, 1, 1, 0).toVar()
-      const block = vec4(graniteBlock(p, normal, phase, foot, dpx, dpy)).toVar()
+      const block = vec4(graniteBlock(p, normal, phase, foot, dpx, dpy, broad)).toVar()
       If(block.w.greaterThan(0.001), () => {
         const near = block.w
         // Flat block faces stepping at their edges; raised blocks weather a little paler.
         const plateRelief = block.y.toVar()
-        // Raised blocks weather paler, sunk ones darker: a clear step in tone between slabs.
-        const recess = block.z.mul(0.5)
-        const plateTone = block.y.mul(0.15).clamp(-0.3, 0.3)
+        // Occlusion in the grooves and holes; only a slight tone step from block to block.
+        const recess = block.z.mul(0.55)
+        const plateTone = block.y.mul(0.04).clamp(-0.1, 0.1)
         // Crystal grain: feldspar pale, quartz grey, biotite dark, about 3 cm, gone by 20 m.
         const grainOn = float(1).sub(smoothstep(0.01, 0.02, pixel))
           .mul(float(1).sub(smoothstep(10, 18, cameraPosition.sub(p).length()))).toVar()
@@ -518,7 +545,7 @@ export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode, snowLine: GroundNode | null,
   granitic = false, shelfSnow?: GroundNode, sunward?: GroundNode, closeGrain?: GroundNode,
-  face?: GroundNode,
+  face?: GroundNode, zoneTop?: GroundNode, zoned?: GroundNode,
 ): GroundNode {
   const y = float(p.y)
   const up = vec3(normal)
@@ -551,14 +578,20 @@ export function sierraLandColour(
     .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
   // A sunlit face once took a strong cream cast here and read as a different rock from the
   // shaded peak beside it (#762). Keep only a slight warmth.
-  // Faces turned from the sun see only the blue sky, which made shaded granite read cold blue
-  // (worst on phones). Lean them warm, as light bounced from sunlit rock and ground would.
+  // Sunlit faces lean slightly warm. Shade's colour comes from the sky light itself
+  // (sky.fillSaturation, #762), so the rock no longer compensates for a blue fill.
   const litGranite = granitic && sunward
-    ? granite.mul(mix(vec3(1.06, 1.0, 0.93), vec3(1.05, 1.02, 0.96), sunward))
+    ? granite.mul(mix(vec3(1), vec3(1.05, 1.02, 0.96), sunward))
     : granite
   const dryGranite = granitic && face ? litGranite.mul(vec4(face).xyz) : litGranite
-  const alpine = smoothstep(float(summit).mul(0.43), float(summit).mul(0.69),
-    y.add(float(broad).mul(36)))
+  // High ground goes over to bare rock. On a zoned world (#762, Alpine revision 1) the band is
+  // a share of the true top, not the layout's summit (which can miss the outer ridges by half),
+  // and only ground steep enough to shed soil goes bare: gentle high ground stays turf, heath
+  // and talus. A saved world without zones keeps its band.
+  const on = float(zoned ?? 0)
+  const top = mix(float(summit), float(zoneTop ?? summit), on)
+  const alpine = smoothstep(top.mul(0.43), top.mul(0.69), y.add(float(broad).mul(36)))
+    .mul(mix(float(1), smoothstep(0.06, 0.16, slope), on))
   const rock = max(float(stone.w), alpine.mul(0.79)).toVar()
   const talus = smoothstep(0.055, 0.25, slope).mul(float(1).sub(smoothstep(0.30, 0.53, slope)))
     .mul(granitic ? max(float(0.46), hollow.mul(0.68)) : chips)
