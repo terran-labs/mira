@@ -38,7 +38,7 @@ export const SIERRA_DEER_FAMILY: GroupSpec = {
   ],
   stops: 5,
   drinks: true,
-  linger: [9, 20],
+  linger: [16, 32],
   cell: .5,
   reach: 22,
   maxSlope: .36,

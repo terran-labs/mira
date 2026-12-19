@@ -1,0 +1,85 @@
+import { expect, it } from 'vitest'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
+import { planCreatures } from '../../src/world/creatures/plan'
+import { REACH, legReach, creatureHip, creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
+import { VISIT_KEEPS, planVisit, visitPose } from '../../src/world/creatures/visit'
+import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
+
+// A visit is a walk off the shared round and back. What a player would see as a bug: a hoof that
+// skates, a body that jumps when the visit begins or ends, an animal that walks into the person
+// or the lake, or one that does not end up exactly where the rest of the room expects it.
+it.each([1, 373048])('lets the fawn visit a patient person and return to its place, seed %i', seed => {
+  const terrain = generateTerrain(seed, {
+    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
+  })
+  const sampler = new HeightSampler(terrain)
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const pad = SIERRA_PAD_KEEP_OUT, trees = forestOccupancy(terrain)
+  const plan = planCreatures({
+    seed, ground, water: 0,
+    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r),
+  }, [SIERRA_DEER_FAMILY])
+  const herd = plan.groups[0], fawn = 1, member = herd.members[fawn]
+  const scale = member.spec.scale, legs = member.spec.species.legs
+  const home = { x: 0, z: 0, hx: 1, hz: 0 }, hip = { x: 0, y: 0, z: 0 }
+  const start = 1_800_000_000
+  let visits = 0
+  for (let second = 0; second < herd.cycle && visits < 6; second += 1) {
+    const t0 = start + second
+    const spare = creatureStanding(plan, 0, fawn, t0, home) - 2.5
+    if (spare < 10) continue
+    for (let k = 0; k < 8; k++) {
+      const px = home.x + 8 * Math.cos(k * Math.PI / 4), pz = home.z + 8 * Math.sin(k * Math.PI / 4)
+      const visit = planVisit(herd, fawn, home, t0, px, pz, spare)
+      if (!visit) continue
+      visits++
+      expect(visit.end - visit.start, 'fits before the family moves on').toBeLessThanOrEqual(spare + 1e-9)
+      let pose = newCreaturePose(4), old = newCreaturePose(4)
+      const plain = newCreaturePose(4)
+      const dt = 1 / 60, frames = Math.ceil((visit.end - visit.start + 2) / dt)
+      let nearest = Infinity, looked = false
+      for (let frame = 0; frame < frames; frame++) {
+        const t = visit.start - 1 + frame * dt
+        const label = `seed ${seed}, visit at ${second} s toward ${k}, frame ${frame}`
+        creaturePose(plan, 0, fawn, t, ground, pose)
+        const alert = visitPose(herd, visit, t, ground, pose)
+        if (alert === 1) looked = true
+        if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.roll)) throw Error(`Non-finite body, ${label}`)
+        if (!(ground(pose.x, pose.z) > 0)) throw Error(`In the lake, ${label}`)
+        if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the pad, ${label}`)
+        nearest = Math.min(nearest, Math.hypot(pose.x - px, pose.z - pz))
+        if (frame) {
+          const moved = Math.hypot(pose.x - old.x, pose.z - old.z)
+          if (moved > member.spec.species.walk.speed * scale * dt * 1.3 + 1e-6) throw Error(`Body jumped ${moved} m, ${label}`)
+          if (Math.abs(pose.y - old.y) > .03 + 1.5 * moved) throw Error(`Body height jumped, ${label}`)
+          let turn = Math.abs(pose.yaw - old.yaw)
+          if (turn > Math.PI) turn = 2 * Math.PI - turn
+          if (turn > .12) throw Error(`Body snapped round by ${turn}, ${label}`)
+        }
+        for (const [i, foot] of pose.feet.entries()) {
+          const prior = old.feet[i]
+          if (foot.y < ground(foot.x, foot.z) - 1e-6) throw Error(`Hoof under the ground, ${label}`)
+          if (frame && foot.stance && prior.stance) {
+            const slid = Math.hypot(foot.x - prior.x, foot.z - prior.z)
+            if (slid !== 0 && slid < .02 * scale) throw Error(`Planted hoof slid ${slid} m, ${label}, leg ${i}`)
+          }
+          if (frame && Math.hypot(foot.x - prior.x, foot.y - prior.y, foot.z - prior.z) > .3 * scale) throw Error(`Hoof teleported, ${label}, leg ${i}`)
+          creatureHip(pose, member, i, hip)
+          const reach = Math.hypot(hip.x - foot.x, hip.y - foot.y - legs[i].ankle * scale, hip.z - foot.z)
+          if (reach > legReach(legs[i]) * scale * (REACH + .001)) throw Error(`Leg ${i} overstretched, ${label}`)
+        }
+        const swap = old; old = pose; pose = swap
+      }
+      expect(looked, 'stands and looks').toBe(true)
+      expect(nearest, 'keeps a respectful distance').toBeGreaterThan(VISIT_KEEPS - .6)
+      // Back in the shared round: the same hooves on the same ground as an animal that never left.
+      creaturePose(plan, 0, fawn, visit.end + .5, ground, plain)
+      expect(old.feet, 'ends on its own footprints').toEqual(plain.feet)
+      break
+    }
+  }
+  expect(visits, 'visits planned').toBeGreaterThan(0)
+})

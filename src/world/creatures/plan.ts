@@ -140,6 +140,8 @@ export interface CreatureLeg {
   speed: number; ramp: number
   /** The stop this leg arrives at. */
   to: number
+  /** A turn on the spot: the path's headings change and its positions do not. */
+  still?: boolean
 }
 
 export interface CreatureMember {
@@ -159,6 +161,8 @@ export interface CreatureGroup {
   /** Cycle length and this group's offset into it, seconds. */
   cycle: number
   phase: number
+  /** The walkable ground the round was planned on, kept for short walks off the timetable. */
+  grid?: CreatureGrid
 }
 
 export interface CreaturePlan { groups: CreatureGroup[] }
@@ -166,6 +170,8 @@ export interface CreaturePlan { groups: CreatureGroup[] }
 const SQRT2 = 1.4142135623730951
 const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967296
 
+/** Walkable ground round a group's home. Opaque outside this file. */
+export type CreatureGrid = Grid
 interface Grid {
   n: number; cell: number; x0: number; z0: number
   /** Metres to the nearest blocked cell, 0 when blocked. */
@@ -479,6 +485,75 @@ function crowds(built: CreatureMember[], s: number, m: number, wait: number): bo
   return false
 }
 
+/** A leg along `path` at `speed`: stride count and timing. `start` is left for the timetable. */
+export function legOn(path: CreaturePath, gait: GaitSpec, scale: number, speed: number, to: number): CreatureLeg {
+  // Stride lengthens with speed, as the square root of it.
+  const stride = gait.stride * scale * Math.sqrt(speed / (gait.speed * scale))
+  countStrides(path, stride)
+  const ramp = Math.min(gait.ramp ?? 1.1, path.length / speed)
+  const cadence = speed / stride
+  return {
+    path, gait, start: 0, pre: .55 / Math.max(.8, cadence), post: 1 / Math.max(1, cadence),
+    move: path.length / speed + ramp, speed, ramp, to,
+  }
+}
+
+/**
+ * A short walk off the timetable: from where a member stands, on the heading it has, to a
+ * point nearby, over the same walkable ground its round was planned on. Undefined when the
+ * point cannot be reached with the member's clearance.
+ */
+export function sideTrip(group: CreatureGroup, index: number, x: number, z: number, hx: number, hz: number,
+  toX: number, toZ: number): CreaturePath | undefined {
+  const g = group.grid, member = group.members[index]
+  if (!g) return
+  const species = member.spec.species, scale = member.spec.scale
+  const need = species.radius * scale + .1
+  const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
+  if (from < 0 || goal < 0 || g.clearance[goal] < need) return
+  const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
+  for (const tight of [1, .5, .28]) {
+    const points = route(g, from, goal, need, true)
+    if (!points) return
+    points[0] = x; points[1] = z
+    if (points.length < 4) points.push(toX, toZ)
+    points[points.length - 2] = toX; points[points.length - 1] = toZ
+    const path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
+    if (path) return path
+  }
+}
+
+/**
+ * A turn on the spot from one heading to another, as a leg whose path stays where it is while
+ * its heading comes round. The feet step through it like any other leg. Undefined when the
+ * headings are already close.
+ */
+export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number, az: number, bx: number, bz: number, to: number): CreatureLeg | undefined {
+  const dot = ax * bx + az * bz
+  if (dot > .97) return
+  const strides = dot > .5 ? 2 : dot > -.5 ? 3 : 4
+  const n = strides * 12 + 1
+  const path: CreaturePath = {
+    n, ds: 1, length: n - 1, x: new Float64Array(n).fill(x), z: new Float64Array(n).fill(z),
+    hx: new Float64Array(n), hz: new Float64Array(n), u: new Float64Array(n),
+  }
+  // Round by way of the side it is nearer to, so a full about-turn never passes through zero.
+  const side = ax * bz - az * bx < 0 ? -1 : 1
+  const mx = dot < 0 ? -az * side : (ax + bx) * .5, mz = dot < 0 ? ax * side : (az + bz) * .5
+  for (let i = 0; i < n; i++) {
+    const f = i / (n - 1), t = f < .5 ? f * 2 : f * 2 - 1
+    const hx = f < .5 ? ax + (mx - ax) * t : mx + (bx - mx) * t
+    const hz = f < .5 ? az + (mz - az) * t : mz + (bz - mz) * t
+    const inv = 1 / Math.sqrt(hx * hx + hz * hz)
+    path.hx[i] = hx * inv; path.hz[i] = hz * inv
+    path.u[i] = strides * f
+  }
+  path.hx[n - 1] = bx; path.hz[n - 1] = bz
+  const gait = member.species.walk, rate = 1.5
+  const move = strides / rate + .3
+  return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: .3, to, still: true }
+}
+
 function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   const seed = subSeed(world.seed, 0x6c1d + spec.id * 31)
   const g = buildGrid(world, spec)
@@ -654,15 +729,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             speed = lead.speed
             if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
           }
-          // Stride lengthens with speed, as the square root of it.
-          const stride = gait.stride * scale * Math.sqrt(speed / (gait.speed * scale))
-          countStrides(path, stride)
-          const ramp = Math.min(gait.ramp ?? 1.1, path.length / speed)
-          const cadence = speed / stride
-          const leg: CreatureLeg = {
-            path, gait, start: 0, pre: .55 / Math.max(.8, cadence), post: 1 / Math.max(1, cadence),
-            move: path.length / speed + ramp, speed, ramp, to,
-          }
+          const leg = legOn(path, gait, scale, speed, to)
           if (pass) legs[0] = leg
           else legs.push(leg)
           x = path.x[path.n - 1]; z = path.z[path.n - 1]
@@ -696,6 +763,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
         t += window + .5
       }
       group.cycle = t
+      group.grid = g
       group.phase = unit(spec.id, 91, seed) * t
       group.members = built
       group.stops = stops.map(stop => ({ x: cellX(g, stop.cell), z: cellZ(g, stop.cell), activity: stop.activity }))

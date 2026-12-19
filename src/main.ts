@@ -57,8 +57,9 @@ import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { setWorldPeople, type WorldPerson } from './world/people'
 import type { TerrainData } from './world/terrain/generate'
-import { BOT_ID_BASE } from '../shared/protocol'
+import { BOT_ID_BASE, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
@@ -960,6 +961,19 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // The people in the room, for anything on land that must treat every player alike (#762).
+  const landPeople: WorldPerson[] = []
+  setWorldPeople(() => {
+    landPeople.length = 0
+    const p = slot.current.body.translation()
+    landPeople.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
+    if (net) for (const [id, r] of net.remotes) {
+      if (isBotId(id)) continue
+      const q = r.vehicle.body.translation()
+      landPeople.push({ id, x: q.x, y: q.y, z: q.z })
+    }
+    return landPeople
+  })
   // Phone home and study links share one local visit slot. The slot is cheap to keep in Game;
   // the flight and craft modules load only when a player asks to see one.
   ufoSession = game.add(phoneHome.mount({

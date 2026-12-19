@@ -7,7 +7,9 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../../creatures/plan'
-import { creaturePose, newCreaturePose, type CreaturePose } from '../../creatures/pose'
+import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../../creatures/pose'
+import { VISIT_FAR, VISIT_NEAR, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
+import { worldPeople, type WorldPerson } from '../../people'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
@@ -80,7 +82,13 @@ interface Deer extends Watcher {
   animate(t: number, look: DeerLook): void
   pose: CreaturePose
   shade: THREE.Mesh
+  /** A small dark patch under each planted hoof, where shadows are drawn at all. */
+  hooves: THREE.Mesh[]
   phase: number
+  /** A walk over to a patient person and back, and the time before which it will not try another. */
+  trip?: CreatureVisit
+  visitor?: number
+  settled?: number
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
@@ -194,7 +202,16 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     patch.scale.set(.86,1,.36)
     root.add(patch)
     registerAcrossWater(patch,'above')
-    return {member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,phase:poses()*36}
+    const hooves = mobile ? [] : member.spec.species.legs.map(() => {
+      const contact = new THREE.Mesh(shade,shadeMaterial)
+      contact.name = 'Hoof shade'
+      contact.scale.set(.14*member.spec.scale,1,.1*member.spec.scale)
+      contact.visible = false
+      group.add(contact)
+      registerAcrossWater(contact,'above')
+      return contact
+    })
+    return {member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:poses()*36}
   })
   const deerRange = mobile ? 60 : 110
   // The small residents: their own plan, on the same clock and the same rules as the deer.
@@ -263,6 +280,12 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   markStaticCurveTree(group)
   const previous = camera.position.clone()
   let last = 0
+  // How long each person has been unhurried, by id. Only a person can be a patient visitor:
+  // bots are not in the list, and a vehicle passing at speed earns nothing.
+  const calm = new Map<number, { x: number; z: number; since: number }>()
+  const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
+  const alone = [self]
+  const standing = { x: 0, z: 0, hx: 1, hz: 0 }
   function update(seconds: number) {
     const dt = seconds-last
     last = seconds
@@ -277,18 +300,64 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     const room = dayNow()
     if (!(Math.abs(room-shown) < 6) || !(dt > 0 && dt < .6)) shown = room
     else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
+    // Offline, in the lab and in tests there is nobody but the camera.
+    let people = worldPeople()
+    if (!people.length) { self.x = eye.x; self.y = eye.y; self.z = eye.z; people = alone }
+    for (const person of people) {
+      const was = calm.get(person.id)
+      if (!was) { calm.set(person.id,{x:person.x,z:person.z,since:seconds}); continue }
+      if (!(dt > 0 && dt < .6) || Math.hypot(person.x-was.x,person.z-was.z) > 1.4*dt) was.since = seconds
+      was.x = person.x; was.z = person.z
+    }
     for (const deer of herd) {
       const { member, root, pose, phase } = deer
-      creaturePose(plan,0,herd.indexOf(deer),shown,land,pose)
+      const index = herd.indexOf(deer)
+      creaturePose(plan,0,index,shown,land,pose)
+      // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
+      // looks, and comes back to its place before the family moves on.
+      let visiting = -1
+      if (deer.trip) {
+        visiting = visitPose(plan.groups[0],deer.trip,shown,land,pose)
+        if (shown >= deer.trip.end) deer.trip = undefined
+      } else if (index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
+        const spare = creatureStanding(plan,0,index,shown,standing)-3
+        let guest: WorldPerson | undefined, best = VISIT_FAR
+        if (spare > 9) for (const person of people) {
+          const d = Math.hypot(person.x-standing.x,person.z-standing.z)
+          if (d > VISIT_NEAR && d < best && seconds-(calm.get(person.id)?.since ?? seconds) > 3) { best = d; guest = person }
+        }
+        if (guest) {
+          // One try per stop: planning searches the ground, so it is not repeated every frame.
+          deer.settled = shown+spare
+          deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
+          deer.visitor = guest.id
+        }
+      }
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
       root.visible = distance < deerRange*deerRange
-      if (!root.visible) { deer.quietSince = undefined; continue }
+      if (!root.visible) {
+        deer.quietSince = undefined
+        for (const patch of deer.hooves) patch.visible = false
+        continue
+      }
       applyCreaturePose(deer.rig,member,pose)
+      // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
+      for (let i = 0; i < deer.hooves.length; i++) {
+        const patch = deer.hooves[i], foot = pose.feet[i]
+        patch.visible = foot.stance === 1 && distance < 45*45
+        if (patch.visible) patch.position.set(foot.x,foot.y+.014,foot.z)
+      }
       deer.shade.rotation.set(pose.roll,0,pose.pitch)
       // A deer looks up only while it is standing; one on the move keeps its own counsel.
-      const curiosity = pose.moving ? 0 : attention(deer,seconds,gentle,distance,13,phase)
+      let curiosity = pose.moving ? 0 : attention(deer,seconds,gentle,distance,13,phase)
       if (pose.moving) deer.quietSince = undefined
-      const direction = Math.atan2(pose.z-eye.z,eye.x-pose.x)-pose.yaw
+      let lookX = eye.x, lookZ = eye.z
+      if (visiting >= 0) {
+        const guest = people.find(person => person.id === deer.visitor)
+        if (guest) { lookX = guest.x; lookZ = guest.z }
+        curiosity = visiting
+      }
+      const direction = Math.atan2(pose.z-lookZ,lookX-pose.x)-pose.yaw
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
@@ -363,7 +432,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   function dispose() {
     group.removeFromParent()
     if (ripple) unregisterAcrossWater(ripple)
-    for (const deer of herd) unregisterAcrossWater(deer.shade)
+    for (const deer of herd) {
+      unregisterAcrossWater(deer.shade)
+      for (const patch of deer.hooves) unregisterAcrossWater(patch)
+    }
     for (const animal of small) unregisterAcrossWater(animal.shade)
     retire(group)
     group.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
