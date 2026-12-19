@@ -16,9 +16,10 @@ import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { muleDeer, type DeerLook } from './deer'
-import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from './species'
+import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, padKeepOut, type FaunaFrame } from './species'
+export { sierraCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
-import { SIERRA_SMALL_GROUPS, lookout, swimHome, swimmingBeaverGroup } from './speciesSmall'
+import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 
 // The deer family and the small residents (cottontails, a chipmunk, the beaver on the bank)
 // walk planned rounds (species.ts, speciesSmall.ts, world/creatures). The swimming beaver's
@@ -150,9 +151,14 @@ interface Actor extends Watcher {
  * Local scenery only. No bodies, interaction targets, or separate animation loop.
  * `clear` is false where a trunk or a solid rock fills the disc; it is asked once, while the
  * deer plan their round, never per frame.
+ * `frame` is the basin's frame (sierraBasinFrame.ts): every home, the pad and the swimmer's lake
+ * lane are placed through it. It defaults to the identity, today's fixed coordinates.
+ * `cover` is the meadow's plant cover, 0 bare to 1 dense (cover.ts); the small animals favour
+ * stops in short grass when it is given. Both are asked only while planning.
  */
 export function createSierraFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
-  clear?: (x: number, z: number, radius: number) => boolean): {
+  clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
+  cover?: (x: number, z: number) => number): {
   update(seconds: number): void
   dispose(): void
   /** The shared plans the deer and the small animals follow, for tools and the lab. */
@@ -172,11 +178,11 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const actors: Actor[] = []
   const poses = randomStream(seed ^ 0x7139)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
-  const pad = SIERRA_PAD_KEEP_OUT
+  const pad = padKeepOut(frame)
   const plan = planCreatures({
     seed, ground: land, water: 0,
     clear: (x,z,r) => Math.hypot(x-pad.x,z-pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, [SIERRA_DEER_FAMILY])
+  }, [homeIn(frame,SIERRA_DEER_FAMILY)])
   const shade = shadeGeometry()
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
@@ -212,10 +218,11 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const smallNear = mobile ? 1.8 : 2.6, smallMid = mobile ? 5 : 9
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
+  const smallSpecs = smallGroupsIn(frame)
   const smallPlan = planCreatures({
-    seed, ground: land, water: 0,
+    seed, ground: land, water: 0, cover,
     clear: (x,z,r) => Math.hypot(x-pad.x,z-pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, SIERRA_SMALL_GROUPS)
+  }, smallSpecs)
   const small: Small[] = []
   for (const [g,planned] of smallPlan.groups.entries()) {
     for (const [m,member] of planned.members.entries()) {
@@ -241,7 +248,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   // The room clock can step when the network first syncs. Follow it without a jump unless the
   // gap is too large to walk off.
   let shown = Number.NaN
-  const lane = swimHome(land)
+  const lane = swimHome(land,frame)
   let ripple: ReturnType<typeof wake> | undefined
   // The swimmer's plan: open water round its old lane, on the room clock like everything else.
   const swimPlan = lane ? planCreatures({ seed, ground: land, water: 0, clear }, [swimmingBeaverGroup(lane)]) : undefined
@@ -302,7 +309,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     const eye = camera.position
     const gentle = dt>0 && dt<.6 && eye.distanceToSquared(previous)<(1.4*dt)**2
     previous.copy(eye)
-    group.visible = eye.lengthSq() < 150*150
+    // Every animal lives within a few tens of metres of the inlet mouth, the frame's origin.
+    group.visible = (eye.x-frame.origin.x)**2+eye.y**2+(eye.z-frame.origin.z)**2 < 150*150
     // The quality level scales how far off animals are drawn; at zero none are.
     const reach = faunaRange.value
     if (!(reach > 0)) group.visible = false
@@ -403,7 +411,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     for (const animal of small) {
       const { member, root, pose, phase, range } = animal
       // A whole group stays inside its home range: skip the pose for one far out of sight.
-      const home = SIERRA_SMALL_GROUPS[animal.group].home
+      const home = smallSpecs[animal.group].home
       if ((eye.x-home.x)**2+(eye.z-home.z)**2 > (range+home.radius)**2) {
         root.visible = false
         animal.quietSince = undefined

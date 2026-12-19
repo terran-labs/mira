@@ -4,6 +4,26 @@
  * are listed fore right, fore left, hind right, hind left.
  */
 import type { GroupSpec, SpeciesSpec } from '../../creatures/plan'
+import { sierraBasinFrame, type SierraBasinFrame } from '../sierraBasinFrame'
+import { defaultTerrainSettings } from '../settings'
+
+/**
+ * What the fauna reads from the basin frame (sierraBasinFrame.ts). Every home below is a
+ * frame-local point, today's fixed coordinates, sent through `toWorld`; at revision 0 the frame
+ * is the identity, so every saved world keeps its animals exactly where they were.
+ */
+export type FaunaFrame = Pick<SierraBasinFrame, 'origin' | 'toWorld' | 'toLocal' | 'dirToWorld' | 'pad' | 'inlet' | 'lake'>
+
+let identity: FaunaFrame | undefined
+/** The revision 0 frame: local is world. Built once, by the frame module itself. */
+export function identityFaunaFrame(): FaunaFrame {
+  return identity ??= sierraBasinFrame({ seed: 0, settings: { ...defaultTerrainSettings(), alpineRevision: 0 }, size: 2048 })
+}
+
+/** A group's home: its frame-local centre carried into the world, radius unchanged. */
+export function homeIn(frame: FaunaFrame, spec: GroupSpec): GroupSpec {
+  return { ...spec, home: { ...frame.toWorld(spec.home), radius: spec.home.radius } }
+}
 
 // The shoulder pivot sits inside the chest and the hip inside the haunch, so the long bones
 // fold in a Z as a deer's do and a stride never straightens them.
@@ -24,9 +44,18 @@ export const MULE_DEER: SpeciesSpec = {
   hurryOver: 14,
 }
 
-/** The arrival pad and its apron, kept clear of animals (SIERRA_PAD in sierraForest.ts). */
+/**
+ * The arrival pad and its apron, kept clear of animals (SIERRA_PAD in sierraForest.ts), at
+ * revision 0. Animals keep further off than plants do: the frame's own keepOut is the plants'.
+ */
 export const SIERRA_PAD_KEEP_OUT = { x: 0, z: 24, radius: 26 }
 
+/** The pad keep-out in a frame: the frame's pad, and the wider of its keep-out and the animals'. */
+export function padKeepOut(frame: FaunaFrame): { x: number; z: number; radius: number } {
+  return { x: frame.pad.x, z: frame.pad.z, radius: Math.max(frame.pad.keepOut, SIERRA_PAD_KEEP_OUT.radius) }
+}
+
+/** The deer family. `home` is frame-local (and the world at revision 0): see `homeIn`. */
 export const SIERRA_DEER_FAMILY: GroupSpec = {
   id: 1,
   home: { x: 18, z: -6, radius: 44 },

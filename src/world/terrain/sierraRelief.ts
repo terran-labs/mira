@@ -1,3 +1,5 @@
+import type { SierraBasinFrame } from './sierraBasinFrame'
+
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const smooth = (a: number, b: number, x: number) => {
@@ -253,6 +255,14 @@ interface Plane {
   slots: { at: number; width: number; depth: number }[]
   /** The face bows out by about span^2 / 8 bow over its width and wanders along it. */
   bow: number; wander: number; salt: number
+  /** Tabulated noise along the face, built on first use. */
+  wanderAt?: (along: number) => number; gradeAt?: (along: number) => number
+}
+
+const FACE_SPAN = 1100
+function gradeNoise(p: Plane, along: number) {
+  p.gradeAt ??= tabulate(u => noise(u / 170 + 31, p.salt * .37, p.salt, 0), -FACE_SPAN, FACE_SPAN)
+  return p.gradeAt(along)
 }
 interface Massif {
   x: number; z: number; reach: number; planes: Plane[]
@@ -278,6 +288,8 @@ interface Chain {
   pass: (s: number) => number
   flank: number; crestWidth: number; foot: { height: number; reach: number }
   sheerSide: number; salt: number
+  /** Tallest a tooth can stand above the crest. */
+  serration: number
   /** Noise along the chain at roughly this wavelength, seamless round a closed chain. */
   along: (s: number, wavelength: number, row: number, extra: number) => number
 }
@@ -294,6 +306,17 @@ const unit = (x: number, z: number): Pt => { const l = norm2(x, z) || 1; return 
 // and (8, 8). Faces strike along these joints, with both signs.
 const JOINTS: Pt[] = [unit(8, 32), unit(-8, 8), unit(32, -8), unit(8, 8)]
 
+/** A 1D function sampled every `step` metres over [lo, hi] and read back by linear
+ * interpolation: the noise along a face or a chain, built once instead of per sample. */
+function tabulate(fn: (u: number) => number, lo: number, hi: number, step = 2) {
+  const count = Math.ceil((hi - lo) / step) + 2, table = new Float64Array(count)
+  for (let i = 0; i < count; i++) table[i] = fn(lo + i * step)
+  return (u: number) => {
+    const f = (u - lo) / step, i = Math.max(0, Math.min(count - 2, Math.floor(f))), w = Math.min(1, Math.max(0, f - i))
+    return table[i] + (table[i + 1] - table[i]) * w
+  }
+}
+
 /** Height a plane allows at inward distance t (negative outside it, over its talus). */
 function planeHeight(p: Plane, t: number, along: number): number {
   for (const slot of p.slots) {
@@ -303,14 +326,15 @@ function planeHeight(p: Plane, t: number, along: number): number {
   }
   if (p.kind === Face.Ramp) {
     const b = p.bench!
-    const ramp = (t + b.height / p.grade) * p.grade
-    if (ramp <= 0) return 0
-    return Math.min(ramp, Math.max(b.height, b.height + (t - b.width) * b.grade))
+    // Below the bench the ramp climbs at its driving grade; past the bench the upper slope
+    // takes over. The ramp line does not continue upward, or it would cap the whole mass.
+    if (t < 0) return Math.max(0, b.height + t * p.grade)
+    return Math.max(b.height, b.height + (t - b.width) * b.grade)
   }
   const apronH = .42 * p.apron
   if (t < -p.apron) return 0
   if (t < 0) { const u = 1 + t / p.apron; return apronH * u * Math.sqrt(u) }
-  const grade = p.grade * (.7 + .6 * noise(along / 170 + 31, p.salt * .37, p.salt, 0))
+  const grade = p.grade * (.7 + .6 * gradeNoise(p, along))
   if (p.kind === Face.Scree) return apronH + t * grade
   let h = apronH + t * grade
   // A ledge at height L of width W: min(f(t), max(L, f(t - W))).
@@ -357,6 +381,10 @@ function buildLattice(g: Float64Array) {
   return { cellStart, cellSegs }
 }
 
+const nearest = { d: 0, s: 0, side: 1 }
+
+/** The nearest point on a chain, written into one shared result to keep sampling allocation
+ * free. Read its fields before the next call. */
 function onChain(c: Chain, x: number, z: number) {
   let best = Infinity, s = 0, side = 1
   const g = c.segs, cell = latticeCell(x, z)
@@ -377,23 +405,46 @@ function onChain(c: Chain, x: number, z: number) {
       side = dx * ez - dz * ex >= 0 ? 1 : -1
     }
   }
-  return { d: Math.sqrt(best), s, side }
+  nearest.d = Math.sqrt(best); nearest.s = s; nearest.side = side
+  return nearest
 }
 
 const scratch = new Float64Array(16)
 
-export function makeGlacialLandform(seed: number) {
+/** `frame` places the composition round a seeded basin (sierraBasinFrame); without one the
+ * basin stands at today's fixed coordinates. `stretch` is world metres per nominal metre. */
+export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stretch = 1) {
   const r = (i: number, j = 0) => random(i, j + 7001, seed)
   let salt = 100
   const next = () => r(salt++)
   const pn = (x: number, z: number, k: number, extra: number) =>
     noise(((x / NOMINAL_HALF) + 1) * .5 * k, ((z / NOMINAL_HALF) + 1) * .5 * k, seed + extra, k, k)
-  const lake = { x: 0, z: -185 }
-  const fromLake = (x: number, z: number) => norm2(image(x - lake.x), image(z - lake.z) * .72)
+  const nominal = (p: Pt): Pt => ({ x: image(p.x / stretch), z: image(p.z / stretch) })
+  const lake = frame ? nominal(frame.lake.centre) : { x: 0, z: -185 }
+  const fromLake = frame
+    ? (x: number, z: number) => {
+      // frame.toLocal without allocating: offsets on the world tile, then the inverse turn.
+      const span = TILE * stretch, hx = frame.heading.x, hz = frame.heading.z
+      let dx = x * stretch - frame.origin.x, dz = z * stretch - frame.origin.z
+      dx -= span * Math.floor((dx + span / 2) / span); dz -= span * Math.floor((dz + span / 2) / span)
+      const lx = -dx * hz + dz * hx, lz = -(dx * hx + dz * hz)
+      return norm2(lx, (lz + 185) * .72) / stretch
+    }
+    : (x: number, z: number) => norm2(image(x - lake.x), image(z - lake.z) * .72)
   const jitter = (n: Pt, j: number) => unit(n.x - n.z * j, n.z + n.x * j)
   // Players arrive looking north across the lake (the darkroom's lake pose looks along VIEW).
-  const VIEW = unit(156.9, -865.9)
-  const eye = { x: 1.7, z: -4.2 }
+  /** A point `dist` out from the lake in world direction `dir`, measured on the lake's own
+   * ellipse (long along the basin axis). Without a frame the axis is world z. */
+  const aroundLake = (dir: Pt, dist: number): Pt => {
+    if (!frame) return { x: lake.x + dir.x * dist, z: lake.z + dir.z * dist / .72 }
+    const h = frame.heading
+    // Local components of the world direction, scaled along the axis, then back to world.
+    const lx = -dir.x * h.z + dir.z * h.x, lz = -(dir.x * h.x + dir.z * h.z) / .72
+    const back = frame.dirToWorld({ x: lx, z: lz })
+    return { x: image(lake.x + back.x * dist), z: image(lake.z + back.z * dist) }
+  }
+  const VIEW = frame ? unit(frame.view.dirX, frame.view.dirZ) : unit(156.9, -865.9)
+  const eye = frame ? nominal(frame.view.eye) : { x: 1.7, z: -4.2 }
   const bearing = (tan: number) => unit(VIEW.x - VIEW.z * tan, VIEW.z + VIEW.x * tan)
   const facing = (to: Pt) => {
     let best = JOINTS[0], score = -2
@@ -478,7 +529,7 @@ export function makeGlacialLandform(seed: number) {
     }) }
   }
   /** Place a mass whose nearest face stands `front` metres from the arrival eye. */
-  const put = (tan: number, front: number, radius: number, kind: Kind, top: number) => {
+  const put = (tan: number, front: number, radius: number, kind: Kind, top: number, flank = false) => {
     const dir = bearing(tan)
     const toward = { x: -dir.x, z: -dir.z }
     if (kind === 'dome') {
@@ -493,10 +544,15 @@ export function makeGlacialLandform(seed: number) {
     const long = radius * (kind === 'wall' ? .7 : .8)
     const at = { x: eye.x + dir.x * (front + long), z: eye.z + dir.z * (front + long) }
     const m = massif(at.x, at.z, facing(toward), long, radius, top, kind === 'block' ? .5 : .75, true)
+    // A drivable shoulder on the back ramp, then a steep upper slope: the ramp must not cap
+    // the mass's height, or a 500 m wall tops out a little above its bench.
+    // An independent stream, so the composition's own draws keep their order on every seed.
+    m.planes.forEach((p, i) => { if (p.kind === Face.Ramp && p.bench) p.bench.grade = 1.3 + .5 * r(9100 + massifs.length * 8 + i) })
+    if (flank) for (const p of m.planes) if (p.kind === Face.Stepped) { p.kind = Face.Sheer; p.ledges = [] }
     // Crest notches wide enough to survive coarse sampling.
     m.notch.width = 70 + 50 * next()
     for (const p of m.planes) for (const slot of p.slots) slot.width = Math.max(slot.width, 40 + 40 * next())
-    if (kind === 'horn') hornOn(m, (next() - .5) * radius * .3, (next() - .5) * radius * .3, top + 160 + 140 * next())
+    if (kind === 'horn') hornOn(m, (next() - .5) * radius * .3, (next() - .5) * radius * .3, top + 90 + 120 * next())
     massifs.push(m)
     placed.push({ x: at.x, z: at.z, radius })
   }
@@ -504,20 +560,22 @@ export function makeGlacialLandform(seed: number) {
   const ahead = sideSign * .12 * next()
   if (opening === 0) put(ahead, front, 300 + 80 * next(), 'wall', height)
   else if (opening === 1) put(ahead, front, 300 + 60 * next(), 'dome', height * .85)
-  else if (opening === 2) put(ahead, front, 260 + 60 * next(), 'horn', height - 200)
+  else if (opening === 2) put(ahead, front, 260 + 60 * next(), 'horn', height - 120)
   else {
     // A split peak: two broad summits with a wide notch between them.
-    put(ahead - .14, front, 200 + 40 * next(), 'horn', height - 220)
-    put(ahead + .14, front + 40 * next(), 200 + 40 * next(), 'horn', height - 260 - 60 * next())
+    put(ahead - .14, front, 220 + 40 * next(), 'horn', height - 130)
+    put(ahead + .14, front + 40 * next(), 220 + 40 * next(), 'horn', height - 160 - 50 * next())
   }
-  put(-sideSign * (.6 + .4 * next()), 350 + 170 * next(), 220 + 80 * next(), next() < .7 ? 'wall' : 'dome', 250 + 170 * next())
+  // The flank stands at the edge of the desktop frame and out of the narrow phone frame,
+  // clear of the shore: one tall mass, not a long stepped rampart.
+  put(-sideSign * (.85 + .3 * next()), 420 + 140 * next(), 200 + 60 * next(), next() < .7 ? 'wall' : 'dome', 300 + 140 * next(), true)
 
   // --- The dominant massif: the central peak, out of the arrival view, with ridgelines.
   let away = unit(next() - .5, next() - .5)
   for (let k = 0; k < 12 && (away.x * VIEW.x + away.z * VIEW.z > .2 || away.x * sideSign * -VIEW.z + away.z * sideSign * VIEW.x > .6); k++) away = unit(next() - .5, next() - .5)
   const cd = 760 + 180 * next()
   let centralTop = 0
-  const central = { x: lake.x + away.x * cd, z: lake.z + away.z * cd / .72 }
+  const central = aroundLake(away, cd)
   {
     const front = facing({ x: -away.x, z: -away.z })
     const top = 330 + 50 * next()
@@ -624,6 +682,7 @@ export function makeGlacialLandform(seed: number) {
       const a = random(i, 1, seed + peakSalt)
       return a * a * serration * 1.1 * Math.sqrt(tooth) * (1 - passOf(s))
     }
+    const alongTables = new Map<number, (u: number) => number>()
     const segs = new Float64Array(segments * 5)
     for (let i = 0; i < segments; i++) {
       const a = pts[i], b = pts[(i + 1) % n], dx = image(b.x - a.x), dz = image(b.z - a.z)
@@ -631,28 +690,41 @@ export function makeGlacialLandform(seed: number) {
     }
     chains.push({
       segs, ...buildLattice(segs), pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
-      foot: { height: 60 + 40 * next(), reach: 260 + 140 * next() }, sheerSide: next() < .5 ? -1 : 1, salt: peakSalt,
+      foot: { height: 60 + 40 * next(), reach: 260 + 140 * next() }, sheerSide: next() < .5 ? -1 : 1, salt: peakSalt, serration,
       along: (s, wavelength, row, extra) => {
-        const p = closed ? Math.max(1, Math.round(length / wavelength)) : 0
-        return noise(closed ? s / length * p : s / wavelength, row, seed + peakSalt + extra, p)
+        const key = wavelength * 1e6 + row * 1e3 + extra
+        let fn = alongTables.get(key)
+        if (!fn) {
+          const p = closed ? Math.max(1, Math.round(length / wavelength)) : 0
+          const raw = (u: number) => noise(closed ? u / length * p : u / wavelength, row, seed + peakSalt + extra, p)
+          fn = closed ? tabulate(raw, 0, length) : tabulate(raw, -1200, length + 1200)
+          alongTables.set(key, fn)
+        }
+        return fn(closed ? s - length * Math.floor(s / length) : s)
       },
     })
   }
   {
     // The backdrop runs right round the tile, through the point farthest from the lake.
     // Inside the 1024 m the game draws, behind the dominant massif.
-    const row = eye.z - 900 - 60 * next(), pts: Pt[] = []
+    // A closed range must run along a tile axis to meet itself across the seam: take the
+    // axis closer to square-on to the arrival view.
+    const alongX = Math.abs(VIEW.z) >= Math.abs(VIEW.x)
+    const farPoint = { x: eye.x + VIEW.x * 930, z: eye.z + VIEW.z * 930 }
+    const row = frame ? (alongX ? farPoint.z : farPoint.x) + 30 - 60 * next() : eye.z - 900 - 60 * next(), pts: Pt[] = []
     const steps = 16
     for (let i = 0; i < steps; i++) {
-      const x = -NOMINAL_HALF + i * TILE / steps
-      pts.push({ x, z: image(row + 80 * (noise(i * .6, 3, seed + 7720, Math.round(steps * .6)) - .5) * 2) })
+      const u = -NOMINAL_HALF + i * TILE / steps
+      const v = image(row + 80 * (noise(i * .6, 3, seed + 7720, Math.round(steps * .6)) - .5) * 2)
+      pts.push(alongX ? { x: u, z: v } : { x: v, z: u })
     }
     chain(pts, true, 320 + 80 * next(), 440 + 120 * next(), 110 + 100 * next(), 2 + Math.floor(next() * 4))
     // A cross range down the far side, so the backdrop stands behind the walls east and west.
-    const col = lake.x + NOMINAL_HALF, cross: Pt[] = []
+    const col = (alongX ? lake.x : lake.z) + NOMINAL_HALF, cross: Pt[] = []
     for (let i = 0; i <= 8; i++) {
-      const z = row - 760 + i * 190
-      cross.push({ x: image(col + 150 * (noise(i * .7, 9, seed + 7721, 0) - .5) * 2), z: image(z) })
+      const v = image(row - 760 + i * 190)
+      const u = image(col + 150 * (noise(i * .7, 9, seed + 7721, 0) - .5) * 2)
+      cross.push(alongX ? { x: u, z: v } : { x: v, z: u })
     }
     chain(cross, false, 260, 400, 120, 2)
     // The mid chain sweeps from the central peak round one side of the valley.
@@ -663,7 +735,8 @@ export function makeGlacialLandform(seed: number) {
       const t = i / 7 * 1.8
       const ang = { x: away.x * (1 - t) - away.z * turn * t, z: away.z * (1 - t) + away.x * turn * t }
       const dir = unit(ang.x, ang.z), dist = cd + 130 * (noise(t * 3, 4, seed + 7722, 0) - .5) * 2 + 50 * (noise(t * 9, 6, seed + 7723, 0) - .5) * 2 - 60 * t
-      mid.push({ x: image(lake.x + dir.x * dist), z: image(lake.z + dir.z * dist / .72) })
+      const at = aroundLake(dir, dist)
+      mid.push({ x: image(at.x), z: image(at.z) })
     }
     chain(mid, false, 0, 0, 0, 0, { from: centralTop + 10, to: 70 })
   }
@@ -727,6 +800,9 @@ export function makeGlacialLandform(seed: number) {
       const b = { x: a.x + toLake.x * len * .5 + sideN.x * len * bend * .3, z: a.z + toLake.z * len * .5 + sideN.z * len * bend * .3 }
       const c = { x: a.x + toLake.x * len - sideN.x * len * bend * .2, z: a.z + toLake.z * len - sideN.z * len * bend * .2 }
       if (fromLake(c.x, c.z) < 330) continue
+      // Keep moraines off the ridgeline road.
+      const ridge = chains[2]
+      if (ridge && [a, b, c].some(p => onChain(ridge, p.x, p.z).d < ridge.crestWidth + 70)) continue
       moraines.push({ a, b, c, height: 10 + 16 * next(), width: 45 + 40 * next() })
     }
   }
@@ -764,27 +840,6 @@ export function makeGlacialLandform(seed: number) {
     }
 
     let peak = 0
-    for (const c of chains) {
-      const { d, s, side } = onChain(c, x, z)
-      if (d > c.foot.reach + 700) continue
-      const top = c.crest(s), pass = c.pass(s)
-      // Flanks vary along the chain; some stretches stand sheer on the valley side.
-      const rough = c.along(s, 260, side * 4.7, 2)
-      const sheer = side === c.sheerSide ? 1 + 1.4 * smooth(.55, .75, rough) : 1
-      let flank = mix(c.flank * (.8 + .5 * rough) * sheer, .3, pass)
-      // The ridgeline's low end runs out onto the valley floor as a ramp.
-      if (c === chains[2]) flank = mix(flank, .25, smooth(c.cum[c.cum.length - 1] - 160, c.cum[c.cum.length - 1] - 20, s))
-      const out = Math.max(0, d - c.crestWidth * (.6 + .8 * c.along(s, 180, 13, 5)))
-      // Spurs and gullies down the flank; teeth only on the crest itself.
-      // Spurs curve away from the crest and differ in spacing and length.
-      const bend = s + out * 1.4 * (c.along(s, 300, 21, 6) - .5)
-      const reachOf = .4 + .9 * c.along(bend, 210, 17, 7)
-      const spur = 1 + .3 * (c.along(bend, 95, 3, 3) - .5) * (1 - smooth(60, 60 + 340 * reachOf, out)) + .25 * (c.along(bend, 260, 9, 8) - .5)
-      const body = top + c.teeth(s) * (1 - smooth(0, 70, out)) - flank * spur * out
-      const foot = c.foot.height * (1 - smooth(0, c.foot.reach, d)) * (1 - .5 * pass)
-      peak = Math.max(peak, body, foot)
-    }
-
     for (const m of massifs) {
       const qx = image(x - m.x), qz = image(z - m.z)
       if (qx * qx + qz * qz > (m.reach + m.skirt.reach) * (m.reach + m.skirt.reach)) continue
@@ -808,14 +863,29 @@ export function makeGlacialLandform(seed: number) {
         peak = Math.max(peak, h)
         continue
       }
-      let h = Infinity, outside = 0, inner = Infinity, second = Infinity
+      // The foothill skirt reads the plain distance outside the faces, noise free, so it is
+      // the same whether or not the faces below are evaluated.
+      let plainOutside = 0, unreachable = false
+      for (const p of m.planes) {
+        const along = qz * p.nx - qx * p.nz
+        const plain = p.d - (qx * p.nx + qz * p.nz) - along * along * p.bow
+        if (-plain > plainOutside) plainOutside = -plain
+        // The face's wander can move it out by at most .675 of its amplitude. Beyond its talus
+        // or ramp toe even then, this face holds the massif at zero here.
+        const reach = p.kind === Face.Ramp ? p.bench!.height / p.grade : p.apron
+        if (plain + .675 * p.wander < -reach) unreachable = true
+      }
+      const warped = plainOutside + .35 * m.skirt.reach * (noise(qx / 90 + 3, qz / 90 + 3, seed + m.salt + 7, 0) - .5)
+      peak = Math.max(peak, m.skirt.height * (1 - smooth(0, m.skirt.reach, warped)))
+      if (unreachable) continue
+      let h = Infinity, inner = Infinity, second = Infinity
       const ts = scratch
       for (let i = 0; i < m.planes.length; i++) {
         const p = m.planes[i]
         const along = qz * p.nx - qx * p.nz
         const t = p.d - (qx * p.nx + qz * p.nz) - along * along * p.bow
-          + p.wander * (noise(along / 110 + 50, p.salt, seed + p.salt, 0) - .5)
-          + .35 * p.wander * (noise(along / 37 + 9, p.salt * .7, seed + p.salt + 2, 0) - .5)
+          + (p.wanderAt ??= tabulate(u => p.wander * (noise(u / 110 + 50, p.salt, seed + p.salt, 0) - .5)
+            + .35 * p.wander * (noise(u / 37 + 9, p.salt * .7, seed + p.salt + 2, 0) - .5), -FACE_SPAN, FACE_SPAN))(along)
         ts[i] = t
         if (t < inner) { second = inner; inner = t } else if (t < second) second = t
       }
@@ -824,11 +894,9 @@ export function makeGlacialLandform(seed: number) {
       for (let i = 0; i < m.planes.length; i++) {
         const p = m.planes[i]
         const t = ts[i] === inner ? inner - round : ts[i]
-        if (-t > outside) outside = -t
         h = Math.min(h, planeHeight(p, t, qz * p.nx - qx * p.nz))
+        if (h <= peak) break
       }
-      const warped = outside + .35 * m.skirt.reach * (noise(qx / 90 + 3, qz / 90 + 3, seed + m.salt + 7, 0) - .5)
-      peak = Math.max(peak, m.skirt.height * (1 - smooth(0, m.skirt.reach, warped)))
       if (h <= peak) continue
       let cap: number
       if (m.slope) {
@@ -858,6 +926,34 @@ export function makeGlacialLandform(seed: number) {
       }
       peak = Math.max(peak, Math.min(h, cap))
     }
+    // Chains after the massifs, so the bound below can skip most of their noise.
+    for (const c of chains) {
+      const { d, s, side } = onChain(c, x, z)
+      if (d > c.foot.reach + 700) continue
+      const top = c.crest(s), pass = c.pass(s)
+      const foot = c.foot.height * (1 - smooth(0, c.foot.reach, d)) * (1 - .5 * pass)
+      if (foot > peak) peak = foot
+      // A cheap upper bound on the body: skip its noise where it cannot rise above what is
+      // already here. Gentlest flank, gentlest spur, widest crest, tallest teeth.
+      const length = c.cum[c.cum.length - 1]
+      const gentlest = pass > 0 || (c === chains[2] && s > length - 160) ? .25 : c.flank * .8
+      if (top + c.serration * 1.1 - gentlest * .72 * Math.max(0, d - c.crestWidth * 1.4) <= peak) continue
+      // Flanks vary along the chain; some stretches stand sheer on the valley side.
+      const rough = c.along(s, 260, side * 4.7, 2)
+      const sheer = side === c.sheerSide ? 1 + 1.4 * smooth(.55, .75, rough) : 1
+      let flank = mix(c.flank * (.8 + .5 * rough) * sheer, .3, pass)
+      // The ridgeline's low end runs out onto the valley floor as a ramp.
+      if (c === chains[2]) flank = mix(flank, .25, smooth(c.cum[c.cum.length - 1] - 160, c.cum[c.cum.length - 1] - 20, s))
+      const out = Math.max(0, d - c.crestWidth * (.6 + .8 * c.along(s, 180, 13, 5)))
+      // Spurs and gullies down the flank; teeth only on the crest itself.
+      // Spurs curve away from the crest and differ in spacing and length.
+      const bend = s + out * 1.4 * (c.along(s, 300, 21, 6) - .5)
+      const reachOf = .4 + .9 * c.along(bend, 210, 17, 7)
+      const spur = 1 + .3 * (c.along(bend, 95, 3, 3) - .5) * (1 - smooth(60, 60 + 340 * reachOf, out)) + .25 * (c.along(bend, 260, 9, 8) - .5)
+      const body = top + c.teeth(s) * (1 - smooth(0, 70, out)) - flank * spur * out
+      peak = Math.max(peak, body)
+    }
+
     // Knolls, benches and stream courses belong to the low ground between the mountains,
     // which carry their own relief.
     const low = 1 - smooth(8, 40, peak)

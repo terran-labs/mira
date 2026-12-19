@@ -110,6 +110,11 @@ export interface GroupSpec {
   /** How far its stops keep from trunks and rocks, metres: the reach of a crown over a tall animal. */
   canopy?: number
   /**
+   * How strongly its stops favour sparse or short cover, where a small animal can be seen:
+   * the cover at a stop, 0 to 1, is taken this many times off its score. Needs `cover`.
+   */
+  sparse?: number
+  /**
    * A swimming group: water at least this many metres deep is its ground and dry land is
    * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
    */
@@ -123,6 +128,12 @@ export interface CreatureWorld {
   water: number
   /** False where a trunk, boulder or built thing fills the disc. */
   clear?(x: number, z: number, radius: number): boolean
+  /**
+   * How thick or tall the plant cover is, 0 bare to 1 dense. Read only by groups that ask for
+   * `sparse` stops. It must depend on the world alone, never on a player's graphics settings,
+   * or two players would plan different rounds.
+   */
+  cover?(x: number, z: number): number
 }
 
 /** A smoothed path sampled every `ds` metres. */
@@ -642,7 +653,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       stops.push({ cell: shoreStop, activity: 'drink' })
       continue
     }
-    let pick = -1, score = -1
+    let pick = -1, score = -Infinity
     for (let attempt = 0; attempt < 48; attempt++) {
       const k = candidates[Math.floor(unit(s * 64 + attempt, 11, seed) * candidates.length)]
       const d = Math.sqrt((cellX(g, k) - cellX(g, at)) ** 2 + (cellZ(g, k) - cellZ(g, at)) ** 2)
@@ -651,7 +662,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       for (const other of stops) {
         if ((cellX(g, k) - cellX(g, other.cell)) ** 2 + (cellZ(g, k) - cellZ(g, other.cell)) ** 2 < minGap * minGap) apart = false
       }
-      const value = unit(k, 17 + s, seed) + Math.min(1, g.clearance[k] / (4 * widest))
+      let value = unit(k, 17 + s, seed) + Math.min(1, g.clearance[k] / (4 * widest))
+      // Cover is read in sixteenths, so a last-bit difference between engines cannot change
+      // which stop wins except exactly on a step.
+      if (apart && spec.sparse && world.cover) value -= spec.sparse * Math.round(16 * Math.min(1, Math.max(0, world.cover(cellX(g, k), cellZ(g, k))))) / 16
       if (apart && value > score) { score = value; pick = k }
     }
     if (pick >= 0) stops.push({ cell: pick, activity: activities[Math.floor(unit(s, 23, seed) * activities.length)] })
@@ -798,6 +812,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           if (m) {
             const options: number[] = []
             for (let k = 0; k < 18; k++) options.push(wait + .8 * k)
+            // Failing all of those, it waits until everyone ahead has arrived and is standing.
+            let arrived = 0
+            for (let j = 0; j < m; j++) arrived = Math.max(arrived, built[j].legs[s].start + built[j].legs[s].pre + built[j].legs[s].move + built[j].legs[s].post)
+            options.push(arrived + 1, arrived + 3)
             wait = options.find(option => !crowds(built, s, m, option)) ?? wait
           }
           leg.start = wait

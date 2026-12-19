@@ -2,10 +2,11 @@ import * as THREE from 'three/webgpu'
 import { SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { isGlacialBasin } from '../terrain/sierraBasin'
 import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../terrain/sierraForest'
+import { sierraBasinFrame } from '../terrain/sierraBasinFrame'
 import type { TerrainData } from '../terrain/generate'
 import type { WaterBed } from './bed'
 
-export type SierraCanopy = Pick<TerrainData, 'size' | 'trees' | 'settings'>
+export type SierraCanopy = Pick<TerrainData, 'size' | 'trees' | 'settings'> & Partial<Pick<TerrainData, 'seed'>>
 
 function crownAt(dx: number, dz: number, inverseRadius2: number): number {
   return Math.max(0, 1 - (dx * dx + dz * dz) * inverseRadius2)
@@ -46,6 +47,8 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial
       const metre = width / bed.size
       const willowHeight = glacial ? SIERRA_CROWN_HEIGHT.willow : 0
       const toHalf = THREE.DataUtils.toHalfFloat
+      // Headland willow heights follow a seeded basin (#762); the identity at revision 0.
+      const frame = data.seed === undefined ? undefined : sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size })
       const wrap = (i: number) => ((i % width) + width) % width
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
         const species = data.trees[i + 4]
@@ -57,7 +60,7 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial
         const scale = data.trees[i + 3]
         // Headland willows grow vertically without widening their footprint.
         const crownHeight = height * (species === SPECIES.bush
-          ? sierraHeadlandWillowHeight(data.trees[i], data.trees[i + 2], scale)
+          ? sierraHeadlandWillowHeight(data.trees[i], data.trees[i + 2], scale, frame)
           : scale)
         const x = data.trees[i] * metre + width * 0.5
         const z = data.trees[i + 2] * metre + width * 0.5
