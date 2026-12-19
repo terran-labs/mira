@@ -57,9 +57,9 @@ export interface ConiferSpec {
   tint: readonly [number, number, number]
 }
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t
-const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
-const smooth = (e0: number, e1: number, x: number) => {
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+export const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
+export const smooth = (e0: number, e1: number, x: number) => {
   const t = clamp01((x - e0) / (e1 - e0))
   return t * t * (3 - 2 * t)
 }
@@ -70,7 +70,7 @@ export const CONIFER_HEIGHT = { fir: 19.4, pine: 16.8, krum: 9.3 } as const
 export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit: number): ConiferSpec {
   switch (form) {
     case 'fir': return {
-      form, height: CONIFER_HEIGHT.fir, radius: 4.3, limit, crownBase: 0.07, spacing: [0.38, 0.62], boughs: [4, 6],
+      form, height: CONIFER_HEIGHT.fir, radius: 4.3, limit, crownBase: 0.07, spacing: [0.42, 0.66], boughs: [4, 6],
       // A narrow spire that keeps its breadth low down, rounded a touch at the shoulders.
       profile: t => (1 - t) ** 0.92 * (0.9 + 0.1 * Math.sin(Math.PI * Math.min(1, t * 1.6))),
       pitch: t => lerp(-0.32, 0.55, t ** 1.3), droop: 0.42, lift: 0.34,
@@ -113,14 +113,14 @@ export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit:
   }
 }
 
-interface Vec { x: number; y: number; z: number }
-const v3 = (x: number, y: number, z: number): Vec => ({ x, y, z })
-const add = (a: Vec, b: Vec, s = 1): Vec => v3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s)
-const sub = (a: Vec, b: Vec): Vec => v3(a.x - b.x, a.y - b.y, a.z - b.z)
-const len = (a: Vec) => Math.hypot(a.x, a.y, a.z)
-const norm = (a: Vec): Vec => { const l = len(a) || 1; return v3(a.x / l, a.y / l, a.z / l) }
-const cross = (a: Vec, b: Vec): Vec => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-const dot = (a: Vec, b: Vec) => a.x * b.x + a.y * b.y + a.z * b.z
+export interface Vec { x: number; y: number; z: number }
+export const v3 = (x: number, y: number, z: number): Vec => ({ x, y, z })
+export const add = (a: Vec, b: Vec, s = 1): Vec => v3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s)
+export const sub = (a: Vec, b: Vec): Vec => v3(a.x - b.x, a.y - b.y, a.z - b.z)
+export const len = (a: Vec) => Math.hypot(a.x, a.y, a.z)
+export const norm = (a: Vec): Vec => { const l = len(a) || 1; return v3(a.x / l, a.y / l, a.z / l) }
+export const cross = (a: Vec, b: Vec): Vec => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+export const dot = (a: Vec, b: Vec) => a.x * b.x + a.y * b.y + a.z * b.z
 
 export interface Bough {
   /** Samples along the bough from the stem (0) to the tip (last). */
@@ -245,7 +245,7 @@ export function growConifer(spec: ConiferSpec, seed: number): Skeleton {
 }
 
 /** Indexed triangles with explicit normals, colours, UVs and a foliage weight. */
-class MeshOut {
+export class MeshOut {
   readonly position: number[] = []
   readonly normal: number[] = []
   readonly color: number[] = []
@@ -280,7 +280,7 @@ class MeshOut {
   }
 }
 
-const WHITE = [1, 1, 1] as const
+export const WHITE = [1, 1, 1] as const
 /** Boughs rooted below this height (unit scale) keep only their outer sprays. */
 export const LOW_BOUGH = 2.2
 /** Foliage weight that marks the inner crown shell, whose edge-on faces always dissolve (coniferMaterial.ts). */
@@ -318,7 +318,8 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
     const r = Math.max(0.4, crownRadius(Math.max(base, Math.min(H - 0.2, p.y))))
     const depth = clamp01(Math.hypot(p.x - c.x, p.z - c.z) / r)
     const height = clamp01((p.y - base) / (H - base))
-    return lerp(0.5, 1.05, smooth(0.05, 0.95, depth) ** 0.8) * lerp(0.84, 1, height)
+    // Deep inside the crown is dark; only the outer shell of shoots is in full light.
+    return lerp(0.3, 1.08, smooth(0.15, 0.98, depth) ** 1.15) * lerp(0.8, 1, height)
   }
 
   // -- Stem ------------------------------------------------------------------
@@ -514,7 +515,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       const flat = norm(v3(tangent.x, 0, tangent.z))
       // Side sprays reach into the gap between boughs and droop, so a bough is a deep
       // drooping mass from the side, not a flat plate seen edge on.
-      const sideCount = hero ? (cardLen > 0.6 ? 2 : 1) : (cardLen > 0.7 ? 2 : 1)
+      const sideCount = hero ? (cardLen > 0.6 && b.t < 0.55 ? 2 : 1) : (cardLen > 0.7 ? 2 : 1)
       for (let m = 0; m < sideCount; m++) {
         const hand = (m === 0 ? 1 : -1) * (k % 2 ? 1 : -1)
         const root = path(lerp(s0, s1, lerp(0.15, 0.5, random())))
@@ -523,6 +524,19 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
         // Mid sprays stay flatter: each bough reads as a tier from a distance, not a curtain.
         branchlet(root, turn(flat, angle, hero ? lerp(0.25, 0.6, random()) : lerp(0.05, 0.25, random())), length, lerp(0.15, 0.35, random()),
           hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > 1.1 ? 3 : 2)
+      }
+      // A short drooping spray under each bough reaches down to the tier below, so the
+      // tiers overlap into one mass instead of plates with sky between them.
+      if (!low && k === Math.min(n - 1, 1) && b.t < 0.92 && (hero ? b.roll < 0.75 : L > 0.9 && b.roll < 0.6)) {
+        const root = path(lerp(s0, s1, 0.5))
+        const drop = lerp(spec.spacing[0], spec.spacing[1], 1 - b.t) * lerp(1.5, 2.1, random())
+        branchlet(root, turn(flat, (random() - 0.5) * 0.9, lerp(0.9, 1.4, random())), drop, 0.15,
+          lerp(1.1, 1.8, random()) * (random() < 0.5 ? -1 : 1), hero ? 0.4 : 0.5, b.tone * 0.85, 2)
+      }
+      // Hero only: a dark inner layer of older shoots along the inside of the bough.
+      if (hero && k === 0 && !low && L > 1.2 && b.t < 0.6) {
+        sprayCard(path, 0.04, Math.min(0.5, s1 + 0.1), s => 0.32 * (0.6 + 0.4 * Math.sin(Math.PI * s * 2)),
+          (random() - 0.5) * 2.2, 0.3, 2, b.tone * 0.55, 0)
       }
       // Hanging curtain under the bough in the lower crown (the fir's skirt of pendulous shoots).
       if (hero && !low && b.t < 0.75 && (k + b.order) % 3 === 0 && cardLen > 0.35) {
@@ -538,9 +552,9 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
   // The sprays outside it carry the outline; this only fills the gaps between them.
   if (spec.form !== 'pine') {
     const sides = hero ? 10 : 8
-    const yTop = H * 0.76, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
+    const yTop = H * 0.88, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
     const rings = Math.max(3, Math.round((yTop - yBottom) / (hero ? 1.4 : 2.2)))
-    const share = spec.form === 'krum' ? 0.4 : 0.42
+    const share = spec.form === 'krum' ? 0.4 : 0.46
     const ringAt = (k: number) => {
       const y = lerp(yBottom, yTop, k / rings)
       // Closes towards the top instead of ending in a flat cut.
