@@ -184,20 +184,38 @@ export const zoneTint = defineParam({
  * dry parkland grass and heather in the subalpine, grey-brown talus and lichen above the tree limit. Broken by the
  * mid and fine noise so a band is a mosaic, never a flat stripe. Rock faces and snow are other layers.
  */
-export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity: GroundNode, scour: GroundNode,
+  mid: GroundNode, fine: GroundNode): GroundNode {
   return Fn(() => {
     const w = vec4(weights)
+    const up = vec3(normal)
     const m = smoothstep(-0.5, 0.5, float(mid)).toVar()
     const f = smoothstep(-0.6, 0.6, float(fine)).toVar()
     const valley = mix(vec3(0.075, 0.105, 0.055), vec3(0.11, 0.135, 0.07), m)
     const montane = mix(vec3(0.09, 0.115, 0.065), vec3(0.15, 0.16, 0.09), m)
-    // Subalpine parkland: dry grass, low heath (red-brown) and bare soil in a mosaic.
-    // Broad, low-contrast patches (the mid field, softly), so it never reads as stripes or blotches up close.
-    const subalpine = mix(mix(vec3(0.21, 0.20, 0.11), vec3(0.20, 0.15, 0.10), smoothstep(0.2, 0.9, m).mul(0.6)), vec3(0.24, 0.20, 0.14), smoothstep(0.45, 1.0, m.mul(0.7).add(f.mul(0.3))).mul(0.5))
-    const talus = mix(vec3(0.24, 0.23, 0.21), vec3(0.34, 0.33, 0.30), m.mul(0.6).add(f.mul(0.4)))
+    // Alpine tundra (#762, palette agreed with the lake lane's tundra cover): sedge turf in olive and straw with rust
+    // and russet heath, in drifts of tens of metres (the mid field) set by aspect and moisture. Hollows and shaded
+    // north faces hold water and stay olive; sunny, exposed and wind-scoured ground dries to straw. Linear colours.
+    const olive = vec3(0.07, 0.09, 0.04), straw = vec3(0.18, 0.15, 0.08)
+    const rust = vec3(0.12, 0.07, 0.04), russet = vec3(0.1, 0.055, 0.035)
+    const sunny = max(float(0), up.z), shaded = max(float(0), up.z.negate())
+    const wet = smoothstep(0.0, 0.25, float(cavity)).mul(0.6).add(shaded.mul(0.35))
+    const dry = sunny.mul(0.45).add(smoothstep(0.0, -0.25, float(cavity)).mul(0.35)).add(float(scour).mul(0.5))
+    const drift = m.mul(0.6).add(dry).sub(wet).toVar()
+    const turf = mix(olive, straw, smoothstep(0.15, 0.85, drift)).toVar()
+    // Heath patches: rust where sunny, russet where shaded, broken by the fine field.
+    const heath = mix(russet, rust, smoothstep(0.0, 0.6, sunny.add(f.mul(0.3))))
+    turf.assign(mix(turf, heath, smoothstep(0.55, 0.85, m.mul(0.45).add(f.mul(0.35)).add(sunny.mul(0.2))).mul(0.7)))
+    // Subalpine: the same turf, a shade wetter.
+    const subalpine = mix(turf, olive, float(0.15))
+    // Above the tree limit: thinner turf drying toward straw and rust, lichen-crusted fell-field with gravel only on
+    // scoured ground, in patches, and toward the top of the band where snow begins (w.w).
+    const lichen = mix(vec3(0.2, 0.19, 0.17), vec3(0.28, 0.29, 0.24), f)
+    const fellShare = max(float(scour), w.w).mul(0.8).add(smoothstep(0.72, 0.92, f.mul(0.5).add(float(1).sub(m).mul(0.5))).mul(0.4)).min(1)
+    const alpine = mix(mix(turf, straw, float(0.15)), lichen, fellShare)
     const col = mix(valley, montane, w.x).toVar()
     col.assign(mix(col, subalpine, w.y))
-    col.assign(mix(col, talus, w.z))
+    col.assign(mix(col, alpine, w.z))
     return col
   })()
 }
@@ -240,7 +258,7 @@ const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
  * Returns vec4(colour, amount).
  */
 export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, normal: GroundNode, cavity: GroundNode,
-  mid: GroundNode, fine: GroundNode, cells = true): GroundNode {
+  mid: GroundNode, fine: GroundNode, cells = true, scour: GroundNode = float(0)): GroundNode {
   return Fn(() => {
     const w = vec4(weights)
     const up = vec3(normal)
@@ -248,7 +266,8 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     // Mid-steep ground, about 25 to 50 degrees, below the walls; and the bare gentle fell-field of the alpine band.
     const scree = smoothstep(0.1, 0.2, slope).mul(float(1).sub(smoothstep(0.36, 0.5, slope)))
     const foot = float(0.55).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.45))
-    const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(0.95)
+    // Stony fell-field on gentle ground only where wind scours it bare, and toward the top of the band (w.w, snow).
+    const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(max(float(scour), w.w)).mul(0.95)
     const amount = max(scree.mul(foot).mul(max(w.y.mul(0.55), w.z)), fell).toVar()
     const col = vec3(0.3, 0.29, 0.27).toVar()
     If(amount.greaterThan(0.002), () => {
