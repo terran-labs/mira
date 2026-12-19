@@ -63,10 +63,11 @@ export function zoneWeights(p: GroundNode, normal: GroundNode, summit: GroundNod
 }
 
 /**
- * The granite's sheet-joint field (#762), the same field sierraStone.ts graniteFace draws its crack lines from: a 2D
- * noise on the face's own plane (across by a world axis, down by height), shifted by the world's seeded phase, whose
- * zero contour is a joint. Positive just above a joint. Kept identical to graniteFace's `sheet` so snow ledges and
- * cracks agree; to be replaced by an export from sierraStone.ts when the granite lane provides one.
+ * The granite's joint fields (#762), the same fields sierraStone.ts graniteFace draws its crack lines from: 2D noise
+ * on the face's own plane (across by a world axis, down by height), shifted by the world's seeded phase, whose zero
+ * contours are joints. x: sheet joints, which run down the fall line; y: cross joints, which run across the face.
+ * Kept identical to graniteFace's `sheet` and `cross` so snow and cracks agree; to be replaced by exports from
+ * sierraStone.ts when the granite lane's relief pass merges.
  */
 export function graniteSheetJoint(p: GroundNode, up: GroundNode, phase: GroundNode): GroundNode {
   return Fn(() => {
@@ -74,10 +75,14 @@ export function graniteSheetJoint(p: GroundNode, up: GroundNode, phase: GroundNo
     const at = vec3(p).add(vec3(phase).mul(61)).toVar()
     const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
     const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
-    const sheet = (across: GroundNode) => mx_noise_float(vec2(float(across).mul(0.04), float(at.y).mul(0.0025)).add(41))
-    const f = float(0).toVar()
-    If(facingX.greaterThan(0), () => { f.addAssign(sheet(at.z).mul(facingX)) })
-    If(facingX.lessThan(1), () => { f.addAssign(sheet(at.x).mul(float(1).sub(facingX))) })
+    // x: sheet joints (they wander down the fall line), y: cross joints (they run across the face), as graniteFace.
+    const fields = (across: GroundNode) => vec2(
+      mx_noise_float(vec2(float(across).mul(0.04), float(at.y).mul(0.0025)).add(41)),
+      mx_noise_float(vec2(float(across).mul(0.006), float(at.y).mul(0.03)).add(87)),
+    )
+    const f = vec2(0).toVar()
+    If(facingX.greaterThan(0), () => { f.addAssign(fields(at.z).mul(facingX)) })
+    If(facingX.lessThan(1), () => { f.addAssign(fields(at.x).mul(float(1).sub(facingX))) })
     return f
   })()
 }
@@ -141,9 +146,12 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
       const ledge = float(0).toVar()
       If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
-        const joint = graniteSheetJoint(p, up, phase)
-        const above = smoothstep(0.0, 0.045, joint).mul(float(1).sub(smoothstep(0.07, 0.16, joint)))
-        ledge.assign(above.mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
+        const joints = vec2(graniteSheetJoint(p, up, phase))
+        // Ledges: a band on the step above each cross joint, running across the face.
+        const shelf = smoothstep(0.0, 0.05, joints.y).mul(float(1).sub(smoothstep(0.09, 0.2, joints.y)))
+        // Gullies: a thinner line of snow lodged in each fall-line joint.
+        const gully = float(1).sub(smoothstep(0.0, 0.025, joints.x.abs())).mul(0.45)
+        ledge.assign(max(shelf, gully).mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
           .mul(smoothstep(-0.35, 0.25, float(mid))))
       })
       const cover = max(gentleCover, ledge).toVar()
