@@ -1210,6 +1210,12 @@ export const terrainMacroNormalsAA = defineParam<number>({
  * sun behind them, and takes the bed's colour away red first with depth where the water draws the
  * bed itself. 0 is the shipped water, exactly. Each player's own: it changes only the picture.
  */
+/**
+ * Alpine lake (issue 762): fine ripple streaks in the lake's reflections at glancing angles, one
+ * more noise per near lake pixel on the desktop path only (surface.ts). 0 off, 1 on. The level's
+ * row in PRESET_TABLE sets it; the phone path (mobileSea.ts) never draws them.
+ */
+export const waterLakeStreaks = defineParam<number>({ id: 'water.lakeStreaks', label: 'Alpine lake: fine ripple streaks in reflections', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1 })
 export const waterOpticalLook = defineParam<number>({
   id: 'water.opticalLook', label: 'Glowing backlit crests and colour lost with depth (preview)',
   group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1,

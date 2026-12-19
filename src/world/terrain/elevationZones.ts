@@ -23,12 +23,14 @@ export interface ZoneBands {
   treeLimit: number
   /** Permanent snow on gentle ground begins. */
   snow: number
+  /** The last krummholz clumps: sheltered mats just past the snow line, standing in its lowest patches. */
+  krummholz: number
   /** Glacial ice in high bowls begins. */
   ice: number
 }
 
 /** The bands scenery uses. Fixed: tree placement is collision and must be the same on every client. */
-export const ZONE_BANDS: Readonly<ZoneBands> = Object.freeze({ montane: 0.09, subalpine: 0.23, treeLimit: 0.37, snow: 0.42, ice: 0.6 })
+export const ZONE_BANDS: Readonly<ZoneBands> = Object.freeze({ montane: 0.09, subalpine: 0.23, treeLimit: 0.37, snow: 0.42, krummholz: 0.45, ice: 0.6 })
 
 /** How far a fully north-facing slope (in shade) lowers each band, as a share of the summit. */
 export const ZONE_ASPECT = 0.09
@@ -72,13 +74,22 @@ export function zoneOf(elevation: number, bands: Readonly<ZoneBands> = ZONE_BAND
   return at(bands.snow, 1.2, 'snow')
 }
 
-/** Tree density multiplier by band: dense below, thinning, clumps in shelter near the limit, nothing above. */
-export function zoneTreeDensity(point: ZonePoint, shelter: number): number {
+/**
+ * Tree density multiplier by band: dense below, thinning upward. Near the limit shelter favours trees but exposed
+ * ground keeps a floor, so the limit reads as scattered clumps rather than a handful of trees. Past the tree limit
+ * sparse krummholz mats hold on in shelter, a few standing in the lowest snow, and nothing grows above
+ * `bands.krummholz`.
+ */
+export function zoneTreeDensity(point: ZonePoint, shelter: number, bands: Readonly<ZoneBands> = ZONE_BANDS): number {
   switch (point.zone) {
     case 'valley': return 1
     case 'montane': return 1 - 0.35 * point.within
     case 'subalpine': return (0.62 - 0.32 * point.within) * (0.45 + 0.55 * smooth(0.1, 0.6, shelter))
-    case 'treeLimit': return 0.28 * (1 - point.within) * smooth(0.25, 0.75, shelter)
+    case 'treeLimit': return 0.45 * (1 - 0.6 * point.within) * (0.3 + 0.7 * smooth(0.12, 0.6, shelter))
+    case 'rock': return 0.17 * (1 - 0.5 * point.within) * (0.2 + 0.8 * smooth(0.1, 0.55, shelter))
+    case 'snow':
+      if (point.elevation >= bands.krummholz) return 0
+      return 0.16 * (1 - smooth(bands.snow, bands.krummholz, point.elevation)) * smooth(0.2, 0.6, shelter)
     default: return 0
   }
 }

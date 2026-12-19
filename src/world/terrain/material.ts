@@ -2671,14 +2671,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const gentle = float(1).sub(smoothstep(0.16, 0.42, float(1).sub(vec3(surfaceNormal).y)))
             const bare = ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.85)) : float(1)
             const zoneAmount = bare.mul(natural).mul(zTintU).mul(zOn).toVar()
-            If(zoneAmount.greaterThan(0.002), () => {
+            // Talus spills over the foot of exposed granite too: only the barest faces keep their stone.
+            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural).mul(zTintU.mul(0.5).add(0.5)).mul(zOn).toVar()
+            If(talusAmount.greaterThan(0.002), () => {
               const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
               const band = zoneGroundColour(weights, mid, fine)
               // From the montane band up only: the valley floor, its strand and banks keep the land colour.
               out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
-              // Talus and scree on mid-steep ground below the walls.
-              const talus = vec4(zoneTalus(weights, surfaceNormal, bakedCavity, mid, fine))
-              out.assign(mix(out, talus.xyz, talus.w.mul(zoneAmount).mul(0.85)))
+              // Talus and scree below the walls, and the stony fell-field of the alpine band.
+              const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile))
+              out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
             })
             const zs = vec4(zoneSnowCover)
             If(zs.x.greaterThan(0.001), () => {
@@ -3312,7 +3314,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Where snow truly lies (#762, elevationZones.ts): the zoned line by aspect, shelter and wind, held on gentle
         // ground and ledges, scoured off crests, with glacial ice in high bowls. Replaces the shelf snow.
         // A world made before zones (zOn 0) keeps the earlier shelf snow exactly.
-        const zoned = zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge, uGlacialPhases)
+        const zoned = zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge, uGlacialPhases,
+          worldFootprintSq.sqrt())
         const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
         curZoneSnow = zoned
         base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zOn), bareGround).toVar() }
