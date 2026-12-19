@@ -1381,8 +1381,12 @@ export function sierraBankSeedHeads(far = false): THREE.BufferGeometry {
     else {
       stem(b, [seat, head], 0.012, 0.004, root, green, { s1: 0.71 })
       ribbon(b, head, end, 0.009, 0.003, seed, pale, 0.71, 1, { tint: 1 })
-      b.tri(seat, [head[0] - z * 0.044, h * 0.48, head[2] + x * 0.044],
-        [x * 0.18, h * 0.37, z * 0.18], [root, green, green], [0, 0.29, 0.23], 1)
+      // Two thin basal blades in place of one broad leaf (#762: no large flat polygons up close).
+      for (const side of [-1, 1]) {
+        const bx = x * 0.16 - z * 0.05 * side, bz = z * 0.16 + x * 0.05 * side
+        b.tri([seat[0] - z * 0.006, seat[1], seat[2] + x * 0.006], [seat[0] + z * 0.006, seat[1], seat[2] - x * 0.006],
+          [bx, h * (0.42 + 0.06 * side), bz], [root, root, green], [0, 0, 0.3], 1)
+      }
     }
     const count = far ? 2 : 5
     for (let j = 0; j < count; j++) {
@@ -1468,7 +1472,8 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
       n: 56, spacing: 1.6, forestFloor: 'low', pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
-      ...(shore ? { geometry: sierraBankScrub(), far: sierraBankScrub(true), pockets: false, patch: false, region: false, maxRoll22: 0.48 }
+      // The lake's bank scrub: the many-leaved low shrub, not broad flat leaves (#762).
+      ...(shore ? { geometry: sierraShrub(), far: sierraShrub(true), pockets: false, patch: false, region: false, maxRoll22: 0.48 }
         : { geometry: cushion() }),
       grow(c, h, out) {
         if (c.y > treeLine115) return

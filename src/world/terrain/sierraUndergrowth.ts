@@ -16,7 +16,7 @@ const C = (hex: number) => new THREE.Color(hex)
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 
 /** Fern frond count, leaflet pairs per frond, and their far counterparts. */
-export const FERN_SHAPE = { fronds: 7, pairs: 7, farFronds: 5 } as const
+export const FERN_SHAPE = { fronds: 7, pairs: 11, farFronds: 5 } as const
 
 /**
  * A fern: arching pinnate fronds from one crown. Each frond rises, arches out and droops at the
@@ -58,7 +58,7 @@ export function sierraFern(far = false): THREE.BufferGeometry {
       const rw = 0.006 * (1 - t0)
       b.tri([p0[0] - sx * rw, p0[1], p0[2] - sz * rw], [p0[0] + sx * rw, p0[1], p0[2] + sz * rw], p1,
         [rachis, rachis, rachis], [t0, t0, t1], 1)
-      const span = 0.14 * Math.pow(Math.sin(Math.PI * (0.12 + 0.88 * t0)), 0.8) + 0.012
+      const span = 0.1 * Math.pow(Math.sin(Math.PI * (0.12 + 0.88 * t0)), 0.8) + 0.012
       // Dark at the rachis and the frond's base, light toward each leaflet's tip and the frond's.
       const colour = leaf.clone().lerp(tipCol, 0.1 + 0.5 * t0 + 0.15 * r01(f * 7 + i, 29))
       const lit = leaf.clone().lerp(tipCol, 0.45 + 0.55 * t0)
@@ -67,7 +67,7 @@ export function sierraFern(far = false): THREE.BufferGeometry {
         const base = side < 0 ? p0 : on((t0 * 0.55 + t1 * 0.45))
         const st = side < 0 ? t0 : (t0 + t1) * 0.5
         const tip = [base[0] + sx * side * span + dx * span * 0.42, base[1] - span * 0.32, base[2] + sz * side * span + dz * span * 0.42]
-        const forward = [base[0] + dx * 0.045, base[1] + 0.004, base[2] + dz * 0.045]
+        const forward = [base[0] + dx * 0.03, base[1] + 0.004, base[2] + dz * 0.03]
         b.tri(base, side < 0 ? tip : forward, side < 0 ? forward : tip,
           side < 0 ? [rachis, lit, colour] : [rachis, colour, lit], side < 0 ? [st, st + 0.1, st + 0.05] : [st, st + 0.05, st + 0.1], 1)
       }
@@ -97,17 +97,18 @@ export function sierraShrub(far = false, willow = false): THREE.BufferGeometry {
       b.tri([-oz * w, -0.03, ox * w], [oz * w, -0.03, -ox * w], top, [bark, bark, bark], [0, 0, 0.6], 0.3)
     }
     // Leaf clusters along the upper half of the stem and round its top.
-    const clusters = far ? 1 : 4
+    // Many small leaves, never a few big ones: five clusters of five on each stem near the camera.
+    const clusters = far ? 2 : 5
     for (let c = 0; c < clusters; c++) {
-      const t = far ? 0.92 : 0.45 + 0.18 * c
+      const t = far ? 0.6 + 0.35 * c : 0.4 + 0.15 * c
       const cx = top[0] * t + (r01(s * 5 + c, 23) - 0.5) * 0.12
-      const cy = top[1] * t + 0.03 * c
+      const cy = top[1] * t + 0.02 * c
       const cz = top[2] * t + (r01(s * 5 + c, 47) - 0.5) * 0.12
-      const leaves = far ? 2 : 3
+      const leaves = far ? 3 : 5
       for (let l = 0; l < leaves; l++) {
         const la = a + (l / leaves) * Math.PI * 2 + 1.3 * r01(s * 11 + c * 3 + l, 19)
         const lx = Math.cos(la), lz = Math.sin(la)
-        const len = far ? 0.19 : 0.075 + 0.03 * r01(s + c + l + 4, 59)
+        const len = far ? 0.09 : 0.045 + 0.025 * r01(s + c + l + 4, 59)
         const wid = len * (willow ? 0.22 : 0.45)
         const tint = r01(s * 13 + c * 5 + l, 71) < 0.12 ? rust : leaf.clone().lerp(sun, 0.2 + 0.25 * c + 0.3 * r01(l + c + s, 17))
         const base = [cx, cy, cz]
@@ -115,8 +116,8 @@ export function sierraShrub(far = false, willow = false): THREE.BufferGeometry {
         const mid = [cx + lx * len * 0.5, cy + 0.03, cz + lz * len * 0.5]
         const side = [mid[0] - lz * wid, mid[1] - 0.008, mid[2] + lx * wid]
         const other = [mid[0] + lz * wid, mid[1] - 0.008, mid[2] - lx * wid]
-        b.tri(base, side, end, [dark, tint, tint], [0.6, 0.8, 1], 1)
-        b.tri(base, end, other, [dark, tint, tint], [0.6, 1, 0.8], 1)
+        // One small pointed leaf, folded a little along its midrib by alternating the side.
+        b.tri(base, l % 2 ? side : other, end, [dark, tint, tint], [0.6, 0.8, 1], 1)
       }
     }
   }
