@@ -1533,7 +1533,9 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     }, {
       // Short sward under and between the clumps, out through mid range (128 x 0.4 m: about 26 m at
       // full reach, scaled by the level's cover.reach).
+      // Shapes: the meadow sward, and near the camera the subalpine heath and sedge turf.
       n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
+      shapes: [{ geometry: sierraSward(), far: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.95,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
     }, {

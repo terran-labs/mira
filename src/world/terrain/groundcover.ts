@@ -3230,8 +3230,11 @@ export class GroundCover implements System {
               const chance = Math.min(0.95, meadowGrass * underAmount * soil * cover * (1 - 0.6 * smoothstep(0.45, 0.85, floor.shelter))
                 * (1 - shore.gravel))
               if (unit(hash, 22) >= chance) return 0
-              plant.scale = (0.75 + 0.5 * unit(hash, 2)) * (0.7 + 0.3 * cover) * (1 - 0.3 * zone.tundra)
-              setTint(plant, zone.tundra > 0.5 ? 0xece0bc : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.18, hash)
+              // Up high, near the camera, the mat is the heath and sedge turf (#762).
+              const heath = zone.tundra > 0.05 && unit(hash, 8) < zone.tundra
+              plant.shape = heath ? 1 : 0
+              plant.scale = heath ? 1.0 + 0.3 * unit(hash, 2) : (0.75 + 0.5 * unit(hash, 2)) * (0.7 + 0.3 * cover)
+              setTint(plant, heath ? (unit(hash, 6) < 0.5 ? 0xf0ecdc : 0xe4eed6) : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.18, hash)
               return 0
             }
             if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {

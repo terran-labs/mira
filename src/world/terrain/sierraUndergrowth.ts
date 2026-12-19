@@ -279,7 +279,7 @@ export function sierraSward(far = false): THREE.BufferGeometry {
 
 /**
  * Alpine heath and sedge turf (#762) for the subalpine and tree-limit bands: a low mat about
- * 0.45 m across of fine tawny sedge blades with heather sprigs of tiny dark leaves among them, a
+ * 0.45 m across, 0.15 to 0.2 m tall, of tawny sedge blades with heather sprigs of tiny dark leaves among them, a
  * few carrying small pink-purple bells. Laid edge to edge it hides the ground. One small triangle
  * a blade, leaf or bell; no far form, it is cheap already.
  */
@@ -287,13 +287,14 @@ export function sierraHeathMat(): THREE.BufferGeometry {
   const b = new Builder(0.02)
   const root = C(0x1e2414), sedge = C(0x6e6a40), tawny = C(0xa8965e), heath = C(0x2a3a1e), heathLit = C(0x4e5e30), rust = C(0x7a4a2e)
   const bell = C(0xb070b8), bellPale = C(0xd8a8d8)
-  for (let i = 0; i < 24; i++) {
-    const a = 2.39996 * i, r = 0.42 * Math.sqrt((i + 0.5) / 24)
+  for (let i = 0; i < 28; i++) {
+    const a = 2.39996 * i, r = 0.4 * Math.sqrt((i + 0.5) / 28)
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r
     const d = a + 1.3 * (r01(i + 1, 37) - 0.5), ox = Math.cos(d), oz = Math.sin(d)
-    const h = 0.05 + 0.08 * r01(i + 2, 53), w = 0.005
+    // Taller toward the mat's heart, so neighbouring mats knit into one turf from standing height.
+    const h = (0.1 + 0.09 * r01(i + 2, 53)) * (1 - 0.35 * r / 0.4), w = 0.0085
     const tip = r01(i + 3, 29) < 0.4 ? tawny : sedge
-    b.tri([cx - oz * w, -0.01, cz + ox * w], [cx + oz * w, -0.01, cz - ox * w], [cx + ox * h * 0.5, h, cz + oz * h * 0.5], [root, root, tip], [0, 0, 1], 1)
+    b.tri([cx - oz * w, -0.015, cz + ox * w], [cx + oz * w, -0.015, cz - ox * w], [cx + ox * h * 0.45, h, cz + oz * h * 0.45], [root, root, tip], [0, 0, 1], 1)
   }
   for (let s = 0; s < 8; s++) {
     // A heather sprig: a short dark stem of tiny leaves, sometimes a bell at its tip.
@@ -301,14 +302,14 @@ export function sierraHeathMat(): THREE.BufferGeometry {
     const sx = Math.cos(a) * r, sz = Math.sin(a) * r
     const lean = a + 0.8, lx = Math.cos(lean), lz = Math.sin(lean)
     for (let k = 0; k < 3; k++) {
-      const y = 0.015 + 0.025 * k, px = sx + lx * 0.012 * k, pz = sz + lz * 0.012 * k
+      const y = 0.03 + 0.035 * k, px = sx + lx * 0.012 * k, pz = sz + lz * 0.012 * k
       const side = k % 2 ? 1 : -1, l = 0.022
       b.tri([px, y, pz], [px - lz * l * side, y + 0.012, pz + lx * l * side], [px + lx * 0.014, y + 0.02, pz + lz * 0.014],
         [heath, k === 2 ? heathLit : heath, r01(s + k, 41) < 0.15 ? rust : heathLit], [0.3, 0.5, 0.6], 1)
     }
     if (s % 3 === 0) {
       const tx = sx + lx * 0.04, tz = sz + lz * 0.04
-      b.tri([tx - 0.008, 0.085, tz], [tx + 0.008, 0.085, tz], [tx, 0.1, tz + 0.006], [bell, bell, bellPale], [0.7, 0.7, 0.8], 1)
+      b.tri([tx - 0.009, 0.12, tz], [tx + 0.009, 0.12, tz], [tx, 0.137, tz + 0.007], [bell, bell, bellPale], [0.7, 0.7, 0.8], 1)
     }
   }
   return b.build()
