@@ -21,7 +21,7 @@ import { rng } from '../noise'
 import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlas'
 
 export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old' | 'hemlock'
-export type ConiferLevel = 'hero' | 'mid'
+export type ConiferLevel = 'hero' | 'mid' | 'detail'
 
 export interface ConiferSpec {
   form: ConiferForm
@@ -294,7 +294,12 @@ export const SHELL_LEAF = 0.97
 export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true): BufferGeometry {
   const { spec, axis, stemRadius, crownRadius } = tree
   const out = new MeshOut()
-  const hero = level === 'hero'
+  // 'mid' is the base crown, drawn at every mesh distance. 'detail' is only what a near
+  // tree adds on top of it (bough wood, stubs, fine side sprays, inner layers, curtains),
+  // so nearing a tree adds sprays and never rearranges them. 'hero' is both in one mesh,
+  // the earlier near level, kept for the lab.
+  const hero = level !== 'mid'
+  const baseOn = level !== 'detail', detailOn = level !== 'mid'
   const H = spec.height
   const base = H * spec.crownBase
   const random = rng(Math.round(H * 1000) + (hero ? 1 : 2))
@@ -323,22 +328,23 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   }
 
   // -- Stem ------------------------------------------------------------------
-  const sides = hero ? 9 : 6
+  // The base crown is seen up close too: its trunk has the full nine sides.
+  const sides = 9
   // The bark tile repeats round the stem (once per sector) and every barkRepeat metres up
   // it, so a metre-wide trunk is not one 256 px tile stretched around it.
-  const sectors = hero ? 3 : 2
+  const sectors = 3
   const perSector = sides / sectors
   const foot = -0.6
   const barkRepeat = 1.3
   const ringSet = new Set<number>()
-  for (let y = foot; y < H - 0.05; y += y < 1.2 ? 0.3 : hero ? 1.1 : 2.6) ringSet.add(+y.toFixed(3))
+  for (let y = foot; y < H - 0.05; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
   // A ring on every tile edge, so no segment spans two tiles.
   for (let y = foot + barkRepeat; y < H - 0.05; y += barkRepeat) ringSet.add(+y.toFixed(3))
   const ringYs = [...ringSet].sort((a, b) => a - b)
   ringYs.push(H)
   const ringPoints = (y: number) => {
     const c = axis(y)
-    const flare = y < 1.5 ? (hero ? 0.55 : 0.4) * Math.exp(-Math.max(0, y) * 2.6) : 0
+    const flare = y < 1.5 ? 0.55 * Math.exp(-Math.max(0, y) * 2.6) : 0
     const r = y >= H ? 0 : stemRadius(y) * (1 + flare)
     const pts: { p: Vec; n: Vec }[] = []
     for (let j = 0; j <= sides; j++) {
@@ -350,7 +356,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     }
     return pts
   }
-  for (let i = 0; i + 1 < ringYs.length; i++) {
+  for (let i = 0; baseOn && i + 1 < ringYs.length; i++) {
     const y0 = ringYs[i], y1 = ringYs[i + 1]
     // Each segment carries its own ring vertices so bark v can restart at tile edges.
     const v0 = (y0 - foot) / barkRepeat, v1 = (y1 - foot) / barkRepeat
@@ -399,7 +405,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       out.quad(a, a + n, b + n, b)
     }
   }
-  if (hero) for (const stub of tree.stubs) limb([stub.from, stub.to], stub.radius, stub.radius * 0.4, 3)
+  if (detailOn) for (const stub of tree.stubs) limb([stub.from, stub.to], stub.radius, stub.radius * 0.4, 3)
 
   // -- Foliage -----------------------------------------------------------------
   const tint = spec.tint
@@ -467,10 +473,11 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     const L = b.length
     const path = (s: number) => at(b, s)
     // Bough wood under the foliage: seen from beneath and between sprays up close.
-    if (hero && L > 1.3 && b.t < 0.65 && b.order === 0) {
+    if (detailOn && L > 1.3 && b.t < 0.65 && b.order === 0) {
       const r0 = Math.min(0.065, 0.01 + 0.012 * L)
       limb([0, 0.45, 0.9].map(s => at(b, s)), r0, r0 * 0.25, 3)
     }
+    if (spec.form === 'pine' && !baseOn) continue
     if (spec.form === 'pine') {
       // Pine limbs are open: bare wood inside, needles in dense crossed tufts toward each
       // tip and on short side twigs, so the crown is clumped with sky between clumps.
@@ -528,7 +535,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       // Short top boughs still need broad sprays, or the spire reads as bare wood.
       const mainHalf = Math.max(cardLen * 0.32, lerp(0.3, 0.5, smooth(0.45, 0.9, b.t)), Math.min(gapHalf * (hero ? 0.55 : 0.95), cardLen * (hero ? 0.6 : 0.9)))
       const fold = hero ? lerp(0.25, 0.55, random()) : 0.4
-      sprayCard(path, s0, s1, s => mainHalf * (0.6 + 0.4 * Math.sin(Math.PI * clamp01((s - s0) / (s1 - s0) * 0.85 + 0.15))),
+      if (baseOn) sprayCard(path, s0, s1, s => mainHalf * (0.6 + 0.4 * Math.sin(Math.PI * clamp01((s - s0) / (s1 - s0) * 0.85 + 0.15))),
         (b.roll - 0.5) * 0.7 + (random() - 0.5) * 0.4, fold, hero ? 3 : 2, b.tone, outer)
       const tangent = tangentAt(b, (s0 + s1) / 2)
       const flat = norm(v3(tangent.x, 0, tangent.z))
@@ -546,7 +553,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       }
       // A short drooping spray under each bough reaches down to the tier below, so the
       // tiers overlap into one mass instead of plates with sky between them.
-      if (!low && k === Math.min(n - 1, 1) && b.t < 0.92 && (hero ? b.roll < 0.75 : L > 0.9 && b.roll < 0.6)) {
+      if (baseOn && !low && k === Math.min(n - 1, 1) && b.t < 0.92 && (hero ? b.roll < 0.75 : L > 0.9 && b.roll < 0.6)) {
         const root = path(lerp(s0, s1, 0.5))
         const drop = lerp(spec.spacing[0], spec.spacing[1], 1 - b.t) * lerp(1.5, 2.1, random())
         branchlet(root, turn(flat, (random() - 0.5) * 0.9, lerp(0.9, 1.4, random())), drop, 0.15,
@@ -556,18 +563,18 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       // above and one below it, so looking into the crown from close by you see depth of
       // foliage, not sky between bare limbs.
       // `deep` off (phones, trees.coniferDeepCrowns) keeps the single inner layer.
-      if (hero && deep && k === 0 && !low && L > 1.25 && b.t < 0.8) {
+      if (detailOn && deep && k === 0 && !low && L > 1.25 && b.t < 0.8) {
         const reachIn = Math.min(0.55, s1 + 0.15)
         for (const lean of [-1, 1]) {
           sprayCard(path, 0.04, reachIn, s => 0.34 * (0.6 + 0.4 * Math.sin(Math.PI * s * 2)),
             lean * lerp(0.6, 1.1, random()), 0.3, 2, b.tone * (lean > 0 ? 0.6 : 0.5), 0)
         }
-      } else if (hero && !deep && k === 0 && !low && L > 1.2 && b.t < 0.6) {
+      } else if (detailOn && !deep && k === 0 && !low && L > 1.2 && b.t < 0.6) {
         sprayCard(path, 0.04, Math.min(0.5, s1 + 0.1), s => 0.32 * (0.6 + 0.4 * Math.sin(Math.PI * s * 2)),
           (random() - 0.5) * 2.2, 0.3, 2, b.tone * 0.55, 0)
       }
       // Hanging curtain under the bough in the lower crown (the fir's skirt of pendulous shoots).
-      if (hero && !low && b.t < 0.75 && (k + b.order) % 3 === 0 && cardLen > 0.35) {
+      if (detailOn && !low && b.t < 0.75 && (k + b.order) % 3 === 0 && cardLen > 0.35) {
         const root = path(lerp(s0, s1, 0.55))
         const length = Math.min(1.4, cardLen * lerp(0.7, 1.0, random())) * (hero ? 1 : 1.2)
         branchlet(root, turn(flat, (random() - 0.5) * 0.6, lerp(1.1, 1.9, random())), length, 0.1,
@@ -578,7 +585,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   // Core shell: a closed, slowly tapering cone of dense spray well inside the crown, so
   // neither the trunk nor the sky shows through the middle of a tree from any distance.
   // The sprays outside it carry the outline; this only fills the gaps between them.
-  if (spec.form !== 'pine') {
+  if (baseOn && spec.form !== 'pine') {
     const sides = hero ? 10 : 8
     const yTop = H * 0.94, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
     const rings = Math.max(3, Math.round((yTop - yBottom) / (hero ? 1.4 : 2.2)))
@@ -615,7 +622,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   // Leader: a few upright sprays round the top metre and a half.
   const top = axis(H)
   const leaderCount = hero ? 4 : 3
-  for (let i = 0; i < leaderCount; i++) {
+  for (let i = 0; i < (baseOn ? leaderCount : 0); i++) {
     const a = i / leaderCount * Math.PI * 2 + 0.4
     const from = axis(H - 1.6 + i * 0.15)
     const tip = add(top, v3(Math.cos(a) * 0.35, -0.05 * i, Math.sin(a) * 0.35))
