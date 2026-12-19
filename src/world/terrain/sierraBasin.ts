@@ -268,6 +268,35 @@ export function makeSierraBasinShape(seed: number, glacial: boolean, rockless = 
   }
 }
 
+/** A gentle bank toe (revision 1): about 3 m up over the first 14 m from the lake, then
+ * easing into the ground behind at grade .55. Distances come from a chamfer transform of the
+ * lake on the grid, so headlands and coves get the true run inland. Lowering only, so the
+ * waterline and the islets stay put. */
+function easeBanks(heights: Float32Array, n: number, cell: number, lake: Uint8Array, free: Float32Array) {
+  const far = 1e9, dist = new Float32Array(n * n)
+  for (let k = 0; k < n * n; k++) dist[k] = lake[k] ? 0 : far
+  const straight = cell, diagonal = cell * Math.SQRT2
+  for (let j = 1; j < n; j++) for (let i = 1; i < n - 1; i++) {
+    const k = j * n + i
+    dist[k] = Math.min(dist[k], dist[k - 1] + straight, dist[k - n] + straight, dist[k - n - 1] + diagonal, dist[k - n + 1] + diagonal)
+  }
+  for (let j = n - 2; j >= 0; j--) for (let i = n - 2; i > 0; i--) {
+    const k = j * n + i
+    dist[k] = Math.min(dist[k], dist[k + 1] + straight, dist[k + n] + straight, dist[k + n + 1] + diagonal, dist[k + n - 1] + diagonal)
+  }
+  for (let k = 0; k < n * n; k++) {
+    const d = dist[k]
+    if (lake[k] || !(free[k] > 0) || d >= 80) continue
+    const cap = .02 + .21 * Math.min(d, 14) + .55 * Math.max(0, d - 14)
+    // Within the toe the bank takes the smooth profile either way: lips and bumps on a
+    // headland's waterline become an even slope. Dry ground stays dry (cap is above 0).
+    // Behind it the ground is only lowered into the slope.
+    const toe = 1 - smooth(10, 16, d)
+    const y = heights[k], target = y > cap ? cap : y + (cap - y) * toe
+    if (y > 0 && target !== y) heights[k] = Math.fround(y + (target - y) * free[k])
+  }
+}
+
 /** Lower any sample more than `step` metres above a neighbour, so no face is steeper than a
  * deliberate cliff band across one cell. Only lowers, wraps across the tile, and leaves the
  * duplicated last row and column equal to the first. */
@@ -333,6 +362,8 @@ export const sierraBasinPass: TerrainPass = {
       return shape(x*factor,z*factor) / Math.sqrt(factor * Math.sqrt(factor))
     }
     let summit = -Infinity, sx = 0, sz = 0
+    const lakeCells = rock ? new Uint8Array(n * n) : null!
+    const bankFree = rock ? new Float32Array(n * n) : null!
     for (let j=0;j<n;j++) {
       const zWorld = j*cell - half
       const wz = .5*smooth(.87,1,Math.abs(zWorld)/half)
@@ -369,6 +400,15 @@ export const sierraBasinPass: TerrainPass = {
             keep = lerp(smooth(2, Math.min(180, 30 + 2.2 * mountain), -wet.inside), 1, t) * smooth(58, 140, norm(x, z - pad.z))
           }
           y = floor + mountain * keep
+          // Mark the lake (islets included) and where the bank may be eased: not the inlet
+          // mouth with its animal lanes and shelf, and not the seeded rocky stretches.
+          if (core < 520) {
+            if (wet.inside > 0) lakeCells[j * n + i] = 1
+            else if (!(Math.abs(x) < 45 && z > -80)) {
+              const ax = sc.x, az = sc.z + 185, al = norm(ax, az) || 1
+              bankFree[j * n + i] = 1 - smooth(.64, .7, noise(ax / al * 2.2 + 5, az / al * 2.2 + 5, data.seed + 313))
+            }
+          }
         } else if (relief && useRelief === 1) {
           y = relief(x, z)
         } else {
@@ -392,6 +432,7 @@ export const sierraBasinPass: TerrainPass = {
       }
     }
     if (rock) {
+      easeBanks(heights, n, cell, lakeCells, bankFree)
       limitSteps(heights, n, 60)
       summit = -Infinity
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
