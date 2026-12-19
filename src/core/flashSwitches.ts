@@ -41,6 +41,8 @@
  *   ?presentLate=1      the canvas texture taken at the end of the frame and filled with one copy
  *                       (core/presentLate.ts), not taken first and held across the frame
  *   ?frameCap=30        in play, draw at most every 30 ms: about 30 frames a second
+ *   ?textures=16        hold the graphics device to the 16 textures per shader every device allows
+ *                       (core/textureBudget.ts), so the ground's fallback shows: three sun cascades at Ultra
  *   ?shadowUpdate=once  sun shadow maps drawn once and then reused (and again on a level change)
  *   ?shadowUpdate=2     sun shadow maps drawn every second frame
  * The five shadow switches shape how shadows are drawn, not whether: with shadows off (Low, ?shadows=0,
@@ -80,6 +82,7 @@ export interface FlashSwitches {
   shadowFade0: boolean
   presentLate: boolean
   frameCap30: boolean
+  textures16: boolean
   shadowOnce: boolean
   shadowEvery2: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -133,6 +136,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowFade0: on(q, 'shadowFade', '0'),
     presentLate: on(q, 'presentLate'),
     frameCap30: on(q, 'frameCap', '30'),
+    textures16: on(q, 'textures', '16'),
     shadowOnce: on(q, 'shadowUpdate', 'once'),
     shadowEvery2: on(q, 'shadowUpdate', '2'),
     gfx: graphicsOverride(search),
@@ -177,6 +181,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowFade0) out.push('shadowFade=0')
   if (s.presentLate) out.push('presentLate=1')
   if (s.frameCap30) out.push('frameCap=30')
+  if (s.textures16) out.push('textures=16')
   if (s.shadowOnce) out.push('shadowUpdate=once')
   if (s.shadowEvery2) out.push('shadowUpdate=2')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
