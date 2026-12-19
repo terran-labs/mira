@@ -190,20 +190,48 @@ export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: Gro
 }
 
 /**
- * Talus and scree (#762): broken rock on mid-steep slopes (about 25 to 40 degrees), strongest in hollows at the foot
- * of walls and in the alpine and subalpine bands, so the grey-green between forest and rock breaks into readable
- * bands. Returns vec4(colour, amount). Slope and position only, so it follows any landform.
+ * Talus and scree (#762): broken granite below the walls and on the bare ground of the alpine band, readable at
+ * three distances without a texture:
+ * - far: paler fans streaked down the fall line (about 8 m apart), strongest in hollows at the foot of walls;
+ * - middle: blocks of differing tone, two to five metres across;
+ * - near: stones about 60 cm across with dark gaps between them, faded out with distance before they shimmer.
+ * Slope, band weights and position only, so it follows any landform. `p` is the world position, `eye` the camera's.
+ * Returns vec4(colour, amount).
  */
-export function zoneTalus(weights: GroundNode, normal: GroundNode, cavity: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, normal: GroundNode, cavity: GroundNode,
+  mid: GroundNode, fine: GroundNode): GroundNode {
   return Fn(() => {
     const w = vec4(weights)
-    const slope = float(1).sub(vec3(normal).y)
-    const scree = smoothstep(0.12, 0.22, slope).mul(float(1).sub(smoothstep(0.42, 0.56, slope)))
+    const up = vec3(normal)
+    const slope = float(1).sub(up.y)
+    // Mid-steep ground, about 25 to 50 degrees, below the walls; and the bare gentle fell-field of the alpine band.
+    const scree = smoothstep(0.1, 0.2, slope).mul(float(1).sub(smoothstep(0.36, 0.5, slope)))
     const foot = float(0.55).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.45))
-    const amount = scree.mul(foot).mul(max(w.y.mul(0.55), w.z)).toVar()
-    const chips = smoothstep(-0.5, 0.6, float(fine))
-    const col = mix(vec3(0.22, 0.21, 0.19), vec3(0.38, 0.36, 0.33), chips.mul(0.7).add(smoothstep(-0.4, 0.5, float(mid)).mul(0.3)))
+    const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(0.6)
+    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.55), w.z)), fell).toVar()
+    const col = vec3(0.3, 0.29, 0.27).toVar()
+    If(amount.greaterThan(0.002), () => {
+      // Fall line: the normal's horizontal part points downhill.
+      const run = vec2(up.x, up.z)
+      const down = run.div(max(run.length(), float(1e-3))).toVar()
+      const xz = vec2(float(vec3(p).x), float(vec3(p).z)).toVar()
+      const along = xz.dot(down)
+      const across = xz.dot(vec2(down.y.negate(), down.x))
+      const steep = smoothstep(0.08, 0.2, slope).toVar()
+      // Streaks down the fall line on scree; plain patches on the flat fell-field.
+      const streak = mx_noise_float(vec2(across.mul(0.12), along.mul(mix(float(0.12), float(0.018), steep))).add(vec2(3.1, 9.7)))
+      const blocks = mx_noise_float(xz.mul(0.32).add(vec2(float(mid).mul(0.6), 1.7))).toVar()
+      const near = float(1).sub(smoothstep(25, 70, vec3(p).sub(vec3(eye)).length())).toVar()
+      const gaps = float(1).toVar()
+      If(near.greaterThan(0.001), () => {
+        const stones = mx_noise_float(xz.mul(1.7).add(vec2(5.3, float(fine).mul(0.3))))
+        gaps.assign(mix(float(1), smoothstep(-0.35, -0.05, stones), near))
+      })
+      const tone = smoothstep(-0.6, 0.6, streak.mul(0.6).add(blocks.mul(0.4)))
+      col.assign(mix(vec3(0.25, 0.24, 0.22), vec3(0.44, 0.43, 0.4), tone).mul(mix(float(0.45), float(1), gaps)))
+      // A little lichen on stones that have lain longest: the gentle fell-field more than live scree.
+      col.assign(mix(col, vec3(0.34, 0.33, 0.24), smoothstep(0.35, 0.8, blocks).mul(float(1).sub(steep)).mul(0.35)))
+    })
     return vec4(col, amount)
   })()
 }
-
