@@ -38,9 +38,9 @@ function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeome
   const positions: number[] = [], normals: number[] = [], colors: number[] = [], uvs: number[] = []
   const bones: number[] = [], weights: number[] = [], indices: number[] = []
   parts.forEach((part, bone) => {
-    // At the far level a wet eye is a dark dot: it rides in the coat's mesh and the animal
+    // Beyond close range a wet eye is a dark dot: it rides in the coat's mesh and the animal
     // is one draw.
-    const geometry = (level === 2 ? !glossy : part.glossy === glossy) ? part.levels[level] : undefined
+    const geometry = (level ? !glossy : part.glossy === glossy) ? part.levels[level] : undefined
     if (!geometry) return
     const base = positions.length / 3, count = geometry.attributes.position.count
     positions.push(...geometry.attributes.position.array as Float32Array)

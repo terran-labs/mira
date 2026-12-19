@@ -388,6 +388,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
         patch.visible = close && foot.stance === 1 && distance < 45*45
         if (patch.visible) patch.position.set(foot.x,foot.y+.014,foot.z)
       }
+      // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
+      deer.shade.visible = root.userData.level < 2
       deer.shade.rotation.set(pose.roll,0,pose.pitch)
       // A deer looks up only while it is standing; one on the move keeps its own counsel.
       let curiosity = pose.moving ? 0 : attention(deer,seconds,gentle,distance,13,phase)
@@ -436,6 +438,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       animal.posture(pose,member,look)
       applyCreaturePose(animal.rig,member,pose)
+      animal.shade.visible = root.userData.level < 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
       animal.animate(shown%3600+phase,look)
     }
