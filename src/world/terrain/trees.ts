@@ -37,6 +37,7 @@ import { sierraTreeGeometry } from './sierraTreeGeometry'
 import { ConiferForest, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas } from './conifers/coniferAtlas'
 import { coniferMaterial } from './conifers/coniferMaterial'
+import { willowShrub } from './conifers/broadleafTree'
 
 /** Patches per side of the world. */
 const PATCHES = 8
@@ -343,98 +344,6 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   return geometry
 }
 
-/** Thin willow stems carry small individual leaves through the shore layer. */
-function sierraWillow(): THREE.BufferGeometry {
-  const tree = new Builder(), bark = C(0x69614c), leaf = C(0x688760), tipColor = C(0x97a886)
-  for (let i = 0; i < 7; i++) {
-    const angle = i * 2.39996323, h = 0.77 + 0.13 * (i % 5)
-    const dx = Math.cos(angle), dz = Math.sin(angle)
-    const root = V(dx * 0.06, -0.10, dz * 0.06), fork = V(dx * 0.24, h * 0.58, dz * 0.24)
-    const end = V(dx * 0.61, h, dz * 0.61)
-    tree.tube(root, fork, 0.024, 0.014, 3, bark, bark).tube(fork, end, 0.014, 0.002, 3, bark, bark)
-    for (const side of [-1, 1]) {
-      const branch = fork.clone().lerp(end, side > 0 ? 0.25 : 0.60)
-      const off = angle + side * 0.73
-      const tip = branch.clone().add(V(Math.cos(off) * 0.34, 0.19, Math.sin(off) * 0.34))
-      tree.tube(branch, tip, 0.008, 0.001, 3, bark, bark)
-      for (let j = 0; j < 6; j++) {
-        const from = branch.clone().lerp(tip, 0.21 + j * 0.143)
-        const a = off + (j % 2 ? 1 : -1) * (0.74 + 0.09 * j)
-        const length = 0.17 - 0.011 * j, width = length * 0.31
-        const d = V(Math.cos(a), -0.33, Math.sin(a)), normal = V(-d.z, 0.19 * side, d.x)
-        const center = from.clone().addScaledVector(d, length * 0.44), point = from.clone().addScaledVector(d, length)
-        const l = center.clone().addScaledVector(normal, width), r = center.clone().addScaledVector(normal, -width)
-        tree.tri(from, l, r, leaf, tipColor, true).tri(l, point, r, leaf, tipColor, true)
-      }
-    }
-  }
-  return tree.build()
-}
-
-/** Narrow folded blades overlap along forked stems, with openings between the crowns. */
-function glacialWillowGeometry(): THREE.BufferGeometry {
-  const mesh = new Builder()
-  const bark = C(0x56523d), twig = C(0x7c7750)
-  const interior = C(0x354f36), leaf = C(0x768d50), fresh = C(0xbac58b)
-  const top = SIERRA_CROWN_HEIGHT.willow + FOOT_SINK[SPECIES.bush]
-  const radius = SIERRA_WILLOW_RADIUS / 1.15 // Instance girth includes up to 15% variation.
-  const blade = (from: THREE.Vector3, a: number, lift: number, size: number, bits: number, sun: number, leader = false) => {
-    const r = (bits & 255) / 255, phase = ((bits >>> 8) & 255) / 255
-    const length = Math.min(size, radius - Math.hypot(from.x, from.z))
-    const axis = V(Math.cos(a), lift, Math.sin(a)).normalize()
-    const across = V(-Math.sin(a), 0, Math.cos(a)).applyAxisAngle(axis, (r - 0.5) * 1.66)
-    const tip = from.clone().addScaledVector(axis, length)
-    tip.y = leader ? top : Math.min(top, tip.y)
-    const middle = from.clone().lerp(tip, 0.46), width = length * (0.27 + 0.07 * phase)
-    const l = middle.clone().addScaledVector(across, width)
-    const rEdge = middle.clone().addScaledVector(across, -width * 0.83)
-    const ridge = middle.clone().add(V(0, width * 0.40, 0))
-    l.y = Math.min(top, l.y)
-    rEdge.y = Math.min(top, rEdge.y)
-    ridge.y = Math.min(top, ridge.y)
-    const tone = interior.clone().lerp(leaf, 0.25 + 0.52 * r)
-    const lit = tone.clone().lerp(fresh, sun + 0.16 * phase)
-    mesh.tri(from, ridge, l, tone, lit, true).tri(l, ridge, tip, tone, lit, true)
-    mesh.tri(from, rEdge, ridge, tone, tone, true).tri(ridge, rEdge, tip, lit, tone, true)
-  }
-  const limbs = [[1.26, 0.58], [0.93, 0.88], [1.09, 0.81], [0.82, 0.97], [1.15, 0.76]] as const
-  for (let i = 0; i < limbs.length; i++) {
-    const [height, reach] = limbs[i]
-    const angle = 0.32 + i * 2.39996323
-    const root = V(0.08 * Math.cos(angle), -0.12, 0.08 * Math.sin(angle))
-    const elbow = V(0.34 * reach * Math.cos(angle), 0.56 * height, 0.34 * reach * Math.sin(angle))
-    const stemTip = V(reach * Math.cos(angle - 0.19), height, reach * Math.sin(angle - 0.19))
-    mesh.tube(root, elbow, 0.038, 0.020, 3, bark, bark)
-    mesh.tube(elbow, stemTip, 0.020, 0.0035, 3, bark, twig)
-    for (const side of [-1, 1]) {
-      const upper = side === 1
-      const fork = elbow.clone().lerp(stemTip, upper ? 0.72 : 0.26)
-      const azimuth = angle + side * (upper ? 0.57 : 0.98)
-      const arm = upper ? 0.40 : 0.51
-      const shoot = fork.clone().add(V(Math.cos(azimuth) * arm, upper ? 0.15 : -0.02, Math.sin(azimuth) * arm))
-      mesh.tube(fork, shoot, 0.014, 0.002, 3, bark, twig)
-      for (const hand of [-1, 1]) {
-        const join = fork.clone().lerp(shoot, hand < 0 ? 0.51 : 0.75)
-        const heading = azimuth + hand * (upper ? 0.59 : 0.71)
-        const reach = hand < 0 ? 0.21 : 0.27
-        const end = join.clone().add(V(Math.cos(heading) * reach, hand < 0 ? -0.09 : 0.11, Math.sin(heading) * reach))
-        mesh.tube(join, end, 0.009, 0, 3, twig, twig)
-        // Leaves on each fork overlap lengthwise, then fan out at the tips.
-        for (let j = 0; j < 3; j++) {
-          const bits = hash2(i * 6 + j, side * (hand < 0 ? 17 : 31), 762)
-          const phase = (bits & 255) / 255
-          const from = join.clone().lerp(end, 0.19 + j * 0.26)
-          const a = heading + (j === 1 ? -hand : hand) * (0.49 - 0.105 * j + 0.18 * phase)
-          const lift = (upper ? 0.17 : -0.18) + (hand < 0 ? -0.18 : 0.18) + (phase - 0.5) * 0.43
-          blade(from, a, lift, 0.32 + 0.15 * phase - 0.035 * j, bits, upper ? 0.29 : 0.09, upper && i === 0 && hand === 1 && j === 2)
-        }
-      }
-    }
-    blade(stemTip, angle - 0.19, -0.11, 0.26, hash2(i, 41, 762), 0.23)
-  }
-  return mesh.build()
-}
-
 /** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
 function broadleaf(): THREE.BufferGeometry {
   const bark = C(0x5a4030), low = C(0x3d6b28), mid = C(0x5e8f34), high = C(0x7aa844)
@@ -606,6 +515,7 @@ export class Trees implements System {
   private conifers?: ConiferForest
   private coniferAtlasTexture?: THREE.Texture
   private coniferMaterials?: [THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial]
+  private shrubMaterial?: THREE.MeshStandardNodeMaterial
   private renderer?: () => THREE.WebGPURenderer | undefined
   /** Plants currently planted. */
   count = 0
@@ -647,7 +557,10 @@ export class Trees implements System {
     const key = (variant + tier) * SPECIES_COUNT + species
     let g = this.geometries.get(key)
     if (!g) {
-      g = glacialWillow ? glacialWillowGeometry() : sierra && !canopy ? sierraWillow() : treeShape(species, canopy, sierra, glacial)
+      // Alpine bank willows are generated leafy shrubs (broadleafTree.ts), not folded blades.
+      g = sierra && species === SPECIES.bush && !canopy
+        ? willowShrub(1, SIERRA_CROWN_HEIGHT.willow + FOOT_SINK[SPECIES.bush], SIERRA_WILLOW_RADIUS / 1.15)
+        : treeShape(species, canopy, sierra, glacial)
       this.geometries.set(key, g)
     }
     return g
@@ -731,7 +644,8 @@ export class Trees implements System {
       const pIdx = pz * PATCHES + px
       let slot = pIdx * speciesCount + sp
       if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
-      if (sierra && treeUsesCanopy(data, sp)) {
+      // Alpine conifers, and the small bank broadleaf (an alder there), draw per tree.
+      if (sierra && (treeUsesCanopy(data, sp) || sp === SPECIES.broadleaf)) {
         conifers.push(i)
         continue
       }
@@ -755,7 +669,7 @@ export class Trees implements System {
       const list = buckets[b]
       if (!list) continue
       const species = b % speciesCount
-      const material = species === SPECIES.crystal ? this.glow : this.material
+      const material = species === SPECIES.crystal ? this.glow : sierra && species === SPECIES.bush ? this.shrubMaterialFor() : this.material
       const isCanopy = treeUsesCanopy(data, species)
       const glacialWillow = glacial && species === SPECIES.bush
       const geometry = this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush), glacial)
@@ -879,7 +793,7 @@ export class Trees implements System {
       const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
       const halfYaw = species === SPECIES.alpineKrum ? -0.33 + ((h & 255) / 255 - 0.5) * 0.48 : (h & 255) * Math.PI / 255
       const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
-      const kind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : 'fir'
+      const kind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
       planted.push({
         x: trees[base], y: trees[base + 1] - (FOOT_SINK[species] ?? 0.4) * s, z: trees[base + 2], yaw: halfYaw * 2,
         girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20),
@@ -904,6 +818,22 @@ export class Trees implements System {
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
+  }
+
+  /** The leafy bank shrub's material: the conifer sprays with the springs' bending. */
+  private shrubMaterialFor(): THREE.MeshStandardNodeMaterial {
+    if (!this.shrubMaterial) {
+      this.coniferAtlasTexture ??= coniferAtlas()
+      const material = coniferMaterial(this.coniferAtlasTexture)
+      material.name = 'Bank shrub leaves'
+      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      useRoughEnvironment(material)
+      material.positionNode = landChainPosition()
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material, 'instance')
+      this.shrubMaterial = material
+    }
+    return this.shrubMaterial
   }
 
   /** Bake the far conifers once the renderer exists, behind the cover. */
@@ -1299,6 +1229,7 @@ export class Trees implements System {
     this.material.dispose()
     this.glow.dispose()
     for (const material of this.coniferMaterials ?? []) material.dispose()
+    this.shrubMaterial?.dispose()
     this.coniferAtlasTexture?.dispose()
   }
 }
