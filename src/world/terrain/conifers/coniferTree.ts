@@ -354,7 +354,9 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     const y0 = ringYs[i], y1 = ringYs[i + 1]
     // Each segment carries its own ring vertices so bark v can restart at tile edges.
     const v0 = (y0 - foot) / barkRepeat, v1 = (y1 - foot) / barkRepeat
-    const k = Math.floor(v0)
+    // A ring exactly on a tile edge can land a hair under it; without the nudge the next
+    // segment would clamp to one texel row and smear.
+    const k = Math.floor(v0 + 1e-6)
     const a = ringPoints(y0), b = ringPoints(y1)
     const startA = out.position.length / 3
     const shadeAt = (y: number) => lerp(0.75, 1, smooth(foot, 2, y)) * (y > base ? 0.9 : 1)

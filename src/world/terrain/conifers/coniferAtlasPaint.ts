@@ -318,7 +318,7 @@ function smoothstep01(e0: number, e1: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 
-const LICHEN: RGB = [0.62, 0.66, 0.55]
+const LICHEN: RGB = [0.58, 0.6, 0.5]
 const srgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]
 
 /** Raw atlas levels: level 0 plus coverage-preserving mips, RGBA8 sRGB. Pure, for tests. */
@@ -338,7 +338,7 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
   })
   drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
   // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
-  drawBark(c, BARK.fir, 7624, srgb(0xc2b2a2), srgb(0x463429), 7, 0.55, 0.1)
+  drawBark(c, BARK.fir, 7624, srgb(0xa58f7c), srgb(0x45322a), 7, 0.3, 0.12)
   drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
   // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
   drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
