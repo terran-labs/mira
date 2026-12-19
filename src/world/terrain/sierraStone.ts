@@ -154,6 +154,61 @@ export function sierraStone(
   })().toVar()
 }
 
+/**
+ * Large-scale granite structure that survives at a kilometre (#762): dark water stains down
+ * the fall line, sheet joints as dark crack lines with lighter and greyer blocks between them,
+ * and lichen on the gentler rock. Each field is drawn on the face's own plane: across the
+ * slope by a world axis, down it by height alone. So a stain runs straight down the fall line
+ * on a sheer wall or a sixty degree slab alike, whatever the face's bearing or shape.
+ * Returns a colour multiplier. No texture reads: three 2D noises per projection, five on rich
+ * tiers; a face takes one projection, or both in a narrow band near the diagonal.
+ */
+export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode, broad: GroundNode,
+  mid: GroundNode, footprint: GroundNode, rich: boolean): GroundNode {
+  return Fn(() => {
+    const up = vec3(normal)
+    const steep = smoothstep(0.22, 0.62, float(1).sub(up.y)).toVar()
+    // Each world shifts every field by its own seeded phase.
+    const at = vec3(p).add(vec3(phase).mul(61)).toVar()
+    const nx = float(up.x).mul(up.x), nz = float(up.z).mul(up.z)
+    const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
+    // x: stain, y: sheet joints, z: cross joints, w: broad seeps, in face coordinates (across, height).
+    const fields = (across: GroundNode) => {
+      const y = float(at.y)
+      // Stains: crisp bands a few metres wide and a hundred or more long.
+      const run = mx_noise_float(vec2(float(across).mul(0.11), y.mul(0.0032)))
+      // One octave spreads less than two; widen it so both tiers stain as much rock.
+      const runs = rich ? run.add(mx_noise_float(vec2(float(across).mul(0.29), y.mul(0.009)).add(13)).mul(0.35)) : run.mul(1.25)
+      // Joints: the zero contour of a field sixteen times longer than it is wide wanders down the wall.
+      const sheet = mx_noise_float(vec2(float(across).mul(0.04), y.mul(0.0025)).add(41))
+      const cross = rich ? mx_noise_float(vec2(float(across).mul(0.006), y.mul(0.03)).add(87)) : float(1)
+      // Broad seeps fifteen to twenty-five metres wide: the stain a phone still resolves at 700 m.
+      const seep = mx_noise_float(vec2(float(across).mul(0.032), y.mul(0.0017)).add(151))
+      return vec4(runs, sheet, cross, seep)
+    }
+    const f = vec4(0).toVar()
+    If(facingX.greaterThan(0), () => { f.addAssign(fields(at.z).mul(facingX)) })
+    If(facingX.lessThan(1), () => { f.addAssign(fields(at.x).mul(float(1).sub(facingX))) })
+    const stain = max(smoothstep(0.08, 0.34, f.x), smoothstep(0.18, 0.42, f.w).mul(0.75)).mul(steep).mul(smoothstep(-0.4, 0.15, float(broad))).toVar()
+    // A joint is a shadowed groove about a metre and a half wide. Fade it with the pixel's
+    // footprint instead of letting it alias.
+    const width = max(float(0.05), float(footprint).mul(0.06).add(0.004)).toVar()
+    const ink = (field: GroundNode, w: GroundNode) => float(1).sub(smoothstep(w.mul(0.35), w, float(field).abs()))
+      .mul(float(0.05).div(w).min(1))
+    // Break each joint into segments tens of metres long, so no contour closes into a loop.
+    const cracks = ink(f.y, width).mul(smoothstep(0.25, 0.55, float(1).sub(up.y)))
+      .mul(smoothstep(-0.55, 0.25, float(mid))).toVar()
+    if (rich) cracks.assign(max(cracks, ink(f.z, width.mul(1.4)).mul(0.3).mul(steep)))
+    const block = smoothstep(-0.16, 0.16, f.y)
+    const tone = mix(vec3(0.84, 0.85, 0.88), vec3(1.09, 1.05, 1.0), block)
+    const lichen = smoothstep(0.25, 0.7, float(mid)).mul(float(1).sub(steep.mul(0.6))).mul(0.35)
+    return tone
+      .mul(mix(vec3(1), vec3(0.34, 0.33, 0.32), stain.mul(0.9)))
+      .mul(float(1).sub(cracks.mul(0.8)))
+      .mul(mix(vec3(1), vec3(0.78, 0.8, 0.7), lichen))
+  })()
+}
+
 export function sierraShelfSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, line: GroundNode,
   broad: GroundNode, mid: GroundNode, cavity: GroundNode): GroundNode {
   const up = vec3(normal)
@@ -168,6 +223,7 @@ export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode, snowLine: GroundNode | null,
   granitic = false, shelfSnow?: GroundNode, sunward?: GroundNode, closeGrain?: GroundNode,
+  facePhase?: GroundNode, richFace = false,
 ): GroundNode {
   const y = float(p.y)
   const up = vec3(normal)
@@ -198,9 +254,16 @@ export function sierraLandColour(
   // morning sun on the walls that face it.
   const granite = mix(color(granitic ? 0x5e5952 : 0x464a50), color(granitic ? 0x9f9686 : 0xcabfae), stone.x)
     .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
-  const dryGranite = granitic && sunward
-    ? granite.mul(mix(vec3(1), vec3(1.16, 1.05, 0.88), sunward))
+  // A sunlit face once took a strong cream cast here and read as a different rock from the
+  // shaded peak beside it (#762). Keep only a slight warmth.
+  // Faces turned from the sun see only the blue sky, which made shaded granite read cold blue
+  // (worst on phones). Lean them warm, as light bounced from sunlit rock and ground would.
+  const litGranite = granitic && sunward
+    ? granite.mul(mix(vec3(1.12, 1.0, 0.86), vec3(1.05, 1.02, 0.96), sunward))
     : granite
+  const dryGranite = granitic && facePhase
+    ? litGranite.mul(graniteFace(p, normal, facePhase, broad, mid, footprint, richFace))
+    : litGranite
   const alpine = smoothstep(float(summit).mul(0.43), float(summit).mul(0.69),
     y.add(float(broad).mul(36)))
   const rock = max(float(stone.w), alpine.mul(0.79)).toVar()

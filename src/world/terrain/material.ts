@@ -2636,7 +2636,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(natural.greaterThan(0.002), () => {
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
-            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain,
+            granitic ? uGlacialPhases : undefined, withGeoTier2 && !isLeanMobile)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {
