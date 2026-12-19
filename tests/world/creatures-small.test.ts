@@ -6,7 +6,7 @@ import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/worl
 import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
-import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { SIERRA_SMALL_GROUPS, lookout, sitUp, swimHome, swimmingBeaverGroup } from '../../src/world/terrain/sierraFauna/speciesSmall'
 
 const WATER = 0
 
@@ -42,7 +42,8 @@ it.each([1, 373048])('moves the cottontails, chipmunk and bank beaver over Sierr
       const fastest = species.fast.speed * scale * (1 + surge)
       let pose = newCreaturePose(legs.length), old = newCreaturePose(legs.length)
       const again = newCreaturePose(legs.length)
-      let walked = 0, stood = false, farthest = 0
+      let walked = 0, stood = false, farthest = 0, rose = false
+      const sitting = newCreaturePose(legs.length), hipBefore = { x: 0, y: 0, z: 0 }
       let x0 = 0, z0 = 0
       for (let frame = 0; frame < frames; frame++) {
         const t = start + frame * dt
@@ -88,12 +89,80 @@ it.each([1, 373048])('moves the cottontails, chipmunk and bank beaver over Sierr
           creaturePose(late, g, m, t, ground, again)
           expect(again, label).toEqual(pose)
         }
+        if (!pose.moving && frame % 30 === 0) {
+          // Rearing up to look moves the front of the animal only: the hind feet stay planted
+          // exactly where they were and the hind hips stay put over them.
+          if (spec.id === 2 && lookout(t, member.seed, pose.since, pose.until) > .95) rose = true
+          sitting.feet = pose.feet.map(foot => ({ ...foot }))
+          Object.assign(sitting, { ...pose, feet: sitting.feet })
+          sitUp(sitting, member, 1.2, 1, [.3, .26])
+          for (const [i, leg] of legs.entries()) {
+            if (leg.fore) continue
+            const a = sitting.feet[i], b = pose.feet[i]
+            if (a.x !== b.x || a.y !== b.y || a.z !== b.z || !a.stance) throw Error(`Sitting up lifted hind foot ${i}, ${label}`)
+            creatureHip(pose, member, i, hipBefore)
+            creatureHip(sitting, member, i, hip)
+            if (Math.hypot(hip.x - hipBefore.x, hip.y - hipBefore.y, hip.z - hipBefore.z) > 1e-6) throw Error(`Sitting up moved hind hip ${i}, ${label}`)
+          }
+          if (!Number.isFinite(sitting.x + sitting.y + sitting.z + sitting.pitch)) throw Error(`Non-finite sit, ${label}`)
+        }
         const swap = old; old = pose; pose = swap
       }
       // It goes somewhere and stops there: neither a statue nor a treadmill.
       expect(stood, `group ${spec.id} member ${m} pauses`).toBe(true)
+      // In tall grass a cottontail is seen when it sits up; it does so on its own as it lingers.
+      if (spec.id === 2) expect(rose, `cottontail ${m} sits up on its own`).toBe(true)
       expect(farthest, `group ${spec.id} member ${m} leaves its spot`).toBeGreaterThan(4 * species.radius * scale)
       expect(walked, `group ${spec.id} member ${m} travels`).toBeGreaterThan(group.stops.length * 2 * species.radius * scale)
     }
   }
+})
+
+// The swimming beaver: always on open water, never up the bank, never a jump, and the same
+// for every player. It may dive out of sight when crowded, but where it is comes from the clock.
+it.each([1, 373048])('swims the beaver round its lake loop on Sierra seed %i', seed => {
+  const terrain = generateTerrain(seed, {
+    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
+  })
+  const sampler = new HeightSampler(terrain)
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const lane = swimHome(ground)
+  expect(lane, `a lane on seed ${seed}`).toBeDefined()
+  if (!lane) return
+  const spec = swimmingBeaverGroup(lane)
+  const plan = planCreatures({ seed, ground, water: WATER }, [spec])
+  const late = planCreatures({ seed, ground, water: WATER }, [spec])
+  const group = plan.groups[0], member = group.members[0], species = member.spec.species
+  expect(member.legs.length, 'a planned loop').toBeGreaterThan(0)
+  const surface = () => WATER
+  const dt = 1 / 30, frames = Math.ceil(group.cycle / dt) + 30, start = 1_800_000_000
+  let pose = newCreaturePose(0), old = newCreaturePose(0)
+  const again = newCreaturePose(0)
+  let walked = 0, stood = false
+  for (let frame = 0; frame < frames; frame++) {
+    const t = start + frame * dt, label = `seed ${seed}, frame ${frame}`
+    creaturePose(plan, 0, 0, t, surface, pose)
+    if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw)) throw Error(`Non-finite swimmer, ${label}`)
+    if (Math.abs(pose.y - WATER) > .05) throw Error(`Swimmer left the surface by ${pose.y - WATER} m, ${label}`)
+    // Nose, middle and tail all over water.
+    for (const along of [-species.radius, 0, species.radius]) {
+      if (!(ground(pose.x + along * pose.hx, pose.z + along * pose.hz) < WATER)) throw Error(`Swimmer on the bank, ${label}`)
+    }
+    if (!pose.moving) stood = true
+    if (frame) {
+      const moved = Math.hypot(pose.x - old.x, pose.z - old.z)
+      walked += moved
+      if (moved > species.fast.speed * dt * 1.5 + 1e-6) throw Error(`Swimmer jumped ${moved} m, ${label}`)
+      let turn = Math.abs(pose.yaw - old.yaw)
+      if (turn > Math.PI) turn = 2 * Math.PI - turn
+      if (turn > .05 + moved / (.25 * species.turnRadius)) throw Error(`Swimmer snapped round ${turn} rad, ${label}`)
+    }
+    if (frame % 211 === 0) {
+      creaturePose(late, 0, 0, t, surface, again)
+      expect(again, label).toEqual(pose)
+    }
+    const swap = old; old = pose; pose = swap
+  }
+  expect(stood, 'the swimmer pauses').toBe(true)
+  expect(walked, 'the swimmer travels').toBeGreaterThan(4 * species.radius)
 })
