@@ -172,14 +172,32 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
         s = path.length
         u = end + (1 - gait.duty * .5) * clamp01((into - leg.pre - leg.move) / leg.post)
       }
-      pathAt(path, s, seat)
+      const pace = clamp01(speed / leg.speed)
+      const bound = gait.bound
+      let surge = 0
+      if (bound) {
+        // Faster through the air than on the ground. The shift is zero-mean over a stride and
+        // scaled by pace, so it fades out as the animal pulls up and the feet never feel it.
+        const mid = bound.at + bound.span * .5
+        surge = bound.surge * gait.stride * scale * pace * Math.sin(2 * Math.PI * (u - mid)) / (2 * Math.PI)
+      }
+      pathAt(path, Math.min(path.length, Math.max(0, s + surge)), seat)
       out.x = seat.x; out.z = seat.z; out.hx = seat.hx; out.hz = seat.hz
       out.speed = speed; out.stride = u; out.moving = true
       out.since = 0; out.until = 0
       activity = herd.stops[leg.to].activity
-      const pace = clamp01(speed / leg.speed)
-      bob = gait.bob * scale * pace * Math.sin(2 * Math.PI * gait.bobRate * u)
-      rock = gait.rock * pace * Math.sin(2 * Math.PI * u)
+      if (bound) {
+        // An arc through the air; nose up as it leaves, nose down as the fore feet reach.
+        const w = mod(u - bound.at, 1)
+        if (w < bound.span) {
+          const f = w / bound.span
+          bob = gait.bob * scale * pace * Math.sin(Math.PI * f)
+          rock = gait.rock * pace * Math.cos(Math.PI * f)
+        } else rock = -gait.rock * pace * Math.cos(Math.PI * (w - bound.span) / (1 - bound.span))
+      } else {
+        bob = gait.bob * scale * pace * Math.sin(2 * Math.PI * gait.bobRate * u)
+        rock = gait.rock * pace * Math.sin(2 * Math.PI * u)
+      }
       const reach = .5 * gait.stride * scale
       for (let i = 0; i < count; i++) {
         const foot = out.feet[i]

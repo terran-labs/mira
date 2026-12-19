@@ -1922,7 +1922,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
         const slick = wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS)
         out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
       }
-      if (glacialGravel) If(glacialGravel.greaterThan(0.5), () => { out.assign(out.min(sierraLakeLook.maxRoughness)) })
+      if (glacialGravel) If(glacialGravel.greaterThan(0.5), () => { out.assign(out.min(sierraLakeLook.roughnessCeiling(lakeGust))) })
     })
     return out
   })()
