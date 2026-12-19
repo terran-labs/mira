@@ -5,6 +5,8 @@
 export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.freeze({
   'terrain.alpineAscent': 1,
   'terrain.alpineRelief': 4,
+  // The Alpine world revision (#762): new worlds take elevation zones; saved ones keep the revision they had.
+  'terrain.alpineRevision': 1,
   'terrain.treeCover': 0.7,
   'terrain.nightLife': 0,
   'world.grottos': 0,

@@ -69,26 +69,29 @@ it('shares clean links and explicit world overrides in both directions across ch
 })
 
 it('retains old saved values, fills omissions, and honors explicit link off on resume', async () => {
-  const { early, params } = await boot('beta.mira.cc')
+  const { early, params, currentPlanet } = await boot('beta.mira.cc')
   const { applyStartWorld } = await import('../../src/core/startWorld')
   const { savedWorldPlan } = await import('../../src/ui/galaxy/savedWorlds')
   const snapshot: ResumeSnapshot = {
-    version: 1, savedAt: Date.now(), room: 'lobby', seed: 42, wasHost: true,
+    version: 1, savedAt: Date.now(), room: 'private-world', seed: 42, wasHost: true,
     world: { 'world.gravity': 4 }, kind: 'buggy',
     colors: { body: '#123456', accent: '#abcdef' }, p: [10, 12, 20], q: [0, 0, 0, 1],
     v: [0, 0, 0], w: [0, 0, 0], wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
   }
   const storage = { getItem: () => JSON.stringify(snapshot) }
-  expect(applyStartWorld(new URLSearchParams('world=alpine.42'), storage).source).toBe('resume')
+  expect(applyStartWorld(new URLSearchParams({ room: snapshot.room, world: 'alpine.42' }), storage).source).toBe('resume')
   expect(early.value).toBe(1)
   snapshot.world[previewId] = 0
-  applyStartWorld(new URLSearchParams(), storage)
+  expect(applyStartWorld(new URLSearchParams({ room: snapshot.room }), storage).source).toBe('resume')
   expect(early.value).toBe(0)
+  expect(params.get('world.gravity')?.value).toBe(4)
   snapshot.world[previewId] = 1
-  const { saved } = applyStartWorld(new URLSearchParams(`world=alpine.42~${previewId}=0`), storage)
+  const { saved } = applyStartWorld(new URLSearchParams({ room: snapshot.room, world: `alpine.42~${previewId}=0` }), storage)
   expect(early.value).toBe(0)
   expect(saved?.p).toEqual(snapshot.p)
-  expect(params.get('world.gravity')?.value).toBe(4)
+  // Shared links open the recipe's gravity when they omit a gravity override (#757).
+  const gravity = params.get('world.gravity')!
+  expect(gravity.value).toBe(currentPlanet().values[gravity.def.id] ?? gravity.def.default)
   applyStartWorld(new URLSearchParams('world=alpine.43'), noSession)
   expect(early.value).toBe(1)
 

@@ -6,6 +6,7 @@ import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetBy
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
+import { LobbyAddress } from '../../src/ui/LobbyAddress'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -77,6 +78,29 @@ describe('ordinary Alpine world version', () => {
     applyStartWorld(new URLSearchParams({ world }), none)
     expect(params.get('terrain.alpineRelief')?.value).toBe(4)
     expect(worldSeed.value).toBe(seed)
+  })
+
+  it.each([373048, canonicalSeed('alpine')])('reopens a new parallel Alpine %i from the bar and vehicle reload without a live room', seed => {
+    const location = { href: `https://mira.cc/?planet=alpine&seed=${seed}&gfx=1` }
+    const address = new LobbyAddress(location, {
+      state: null, replaceState(_state, _title, url) { location.href = String(url) },
+    })
+    const room = 'p-abcdefghijklmnopqrstuv'
+    address.showLobby()
+    applyStartWorld(address.playURL().searchParams, none)
+    address.showPlay(room, encodeWorld())
+    const reload = address.vehicleReloadURL(room, 'alpine')
+    expect(reload.searchParams.get('autoplay')).toBe('1')
+    for (const { searchParams } of [new URL(location.href), reload]) {
+      expect(searchParams.get('room')).toBe(room)
+      expect(searchParams.get('gfx')).toBe('1')
+      expect(searchParams.has('planet')).toBe(false)
+      expect(searchParams.has('seed')).toBe(false)
+      applyPlanet('desert', 81)
+      applyStartWorld(searchParams, none)
+      expect(worldSeed.value).toBe(seed)
+      expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    }
   })
 
   it('proposes Sierra for an unversioned named entry and keeps explicit world links historical', () => {

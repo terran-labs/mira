@@ -41,7 +41,8 @@ function join(name: string, extra: object = {}, geo: Geo = TEXAS): { peer: FakeP
   const peer = new FakePeer()
   room.connect(peer)
   room.setGeo(peer, geo)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...extra }))
+  // Speak as the current client, which declares Alpine relief 4 (public Alpine refuses a hello without it).
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, alpineRelief4: true, name, params: {}, ...extra }))
   return { peer, id: peer.last('welcome')?.id ?? 0 }
 }
 const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg))
