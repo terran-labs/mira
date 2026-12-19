@@ -7,7 +7,7 @@ import { Fn, If, float, max, min, mix, mx_noise_float, smoothstep, vec2, vec3, v
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
-import { graniteSheetJoint } from './sierraStone'
+import { graniteLedge, graniteSheetJoint } from './sierraStone'
 
 const G = { group: 'Terrain' as const, scope: 'client' as const }
 /** Snow line on gentle ground, as a share of the summit (ground look only). */
@@ -126,7 +126,12 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
         // the field graniteFace draws its cracks from), on the step just above the joint.
         const joint = float(graniteSheetJoint(p, up, phase))
         const gully = smoothstep(0.0, 0.03, joint).mul(float(1).sub(smoothstep(0.05, 0.11, joint))).mul(0.55)
-        ledge.assign(gully.mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
+        // Ledges: a shelf of snow on the step at the top of each of the granite's ledge bands (graniteLedge: t runs
+        // from 0 at a band's foot to 1 at its lip, the lip a share of the band), the band the relief steps out.
+        const bands = vec4(graniteLedge(p, up, phase, broad))
+        const shelf = smoothstep(float(1).sub(bands.y.mul(1.4)), float(1).sub(bands.y.mul(0.75)), bands.x)
+          .mul(float(1).sub(smoothstep(float(1).sub(bands.y.mul(0.12)), 1, bands.x)))
+        ledge.assign(max(shelf, gully).mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
           .mul(smoothstep(-0.35, 0.25, float(mid))))
       })
       const cover = max(gentleCover, ledge).toVar()
