@@ -563,7 +563,14 @@ async function capturePass(context, origin, seed, mode, views) {
   const page = await context.newPage()
   const faults = []
   page.on('pageerror', e => faults.length < 8 && faults.push(e.message))
-  page.on('console', m => m.type() === 'error' && faults.length < 8 && faults.push(m.text()))
+  // Keep every error and warning, and any line that names a bake, sampled textures or validation.
+  const consoleLines = []
+  const notable = /\[conifers\]|sampled texture|validation|bake/i
+  page.on('console', m => {
+    const type = m.type(), text = m.text()
+    if (type === 'error' && faults.length < 8) faults.push(text)
+    if ((type === 'error' || type === 'warning' || notable.test(text)) && consoleLines.length < 200) consoleLines.push(`${type}: ${text}`)
+  })
   const t0 = Date.now()
   const scene = await enterWorld(page, origin, seed, size.gfx)
   const stamp = `rev ${scene.world.revision} · relief ${scene.world.relief}${scene.world.zoneTop != null ? ' · zoneTop ' + scene.world.zoneTop : ''}`
@@ -613,9 +620,11 @@ async function capturePass(context, origin, seed, mode, views) {
       frames.push({ view, missing: true, error: e.message }); log(`FAIL  ${file} ${e.message.split('\n')[0]}`)
     }
   }
-  if (faults.length) log(`PAGE  seed=${seed} ${mode} console errors: ${faults.slice(0, 3).join(' | ').slice(0, 300)}`)
+  const seen = new Map()
+  for (const line of consoleLines) seen.set(line, (seen.get(line) ?? 0) + 1)
+  for (const [line, n] of seen) log(`CONSOLE seed=${seed} ${mode}${n > 1 ? ` x${n}` : ''} ${line.slice(0, 400)}`)
   await page.close()
-  return { seed, mode, scene, stamp, frames, faults }
+  return { seed, mode, scene, stamp, frames, faults, console: consoleLines }
 }
 
 async function recordClip(page, seed, mode, view) {
