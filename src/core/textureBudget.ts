@@ -24,7 +24,7 @@ export const BASELINE_SAMPLED_TEXTURES = 16
 
 /**
  * Textures the lit ground samples besides the sun's shadow cascades, at its richest: the ground's
- * own (GROUND_OWN_TEXTURES) and what every lit surface shares (cloud shadows, the sky's environment
+ * own and what every lit surface shares (cloud shadows, the sky's environment
  * maps and the rest the running renderer binds). Measured on release/beta-3464 in headless Chrome
  * WebGPU, Volcanic 6 at Ultra with ground cover on: 17 at desktop with 4 cascades, 15 at phone with
  * 2; 13 either way (18 December 2026).
@@ -32,12 +32,13 @@ export const BASELINE_SAMPLED_TEXTURES = 16
 export const GROUND_TEXTURES_BESIDE_CASCADES = 13
 
 /**
- * Of those, the ground material's own: its textures beyond what a plain lit surface in the same
- * scene binds (road field, lava banks, the clipmap's height atlas and the rest). Counted by the
- * test for every variant; a new ground texture fails it until GROUND_TEXTURES_BESIDE_CASCADES is
- * measured again, which lowers the cascades a 16-texture device draws if it must.
+ * Of those, the textures only a live renderer binds, which an offline node build of the same ground
+ * does not declare (the sky's environment cube among them). Derived once, 19 December 2026, on the
+ * variant measured live above (clipmap ring, Volcanic, ground-cover shade on, desktop Ultra): the
+ * offline build in tests/core/texture-budget-772.test.ts declares 9 textures beside its 4 cascades,
+ * the live bind group layout 13; 13 - 9 = 4. The phone variant agrees: 9 offline, 13 live, beside 2.
  */
-export const GROUND_OWN_TEXTURES = 6
+export const LIVE_ONLY_TEXTURES = 4
 
 /** The most sun shadow cascades any level compiles (world/Environment.ts QUALITY, desktop Ultra). */
 export const MAX_SUN_CASCADES = 4
