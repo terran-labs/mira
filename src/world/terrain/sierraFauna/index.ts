@@ -14,6 +14,7 @@ import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creature
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
+import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from './species'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
@@ -294,10 +295,14 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     const gentle = dt>0 && dt<.6 && eye.distanceToSquared(previous)<(1.4*dt)**2
     previous.copy(eye)
     group.visible = eye.lengthSq() < 150*150
+    // The quality level scales how far off animals are drawn; at zero none are.
+    const reach = faunaRange.value
+    if (!(reach > 0)) group.visible = false
     if (!group.visible) {
       for (const actor of actors) actor.quietSince = undefined
       return
     }
+    const close = faunaDetail.value >= 1
     const room = dayNow()
     if (!(Math.abs(room-shown) < 6) || !(dt > 0 && dt < .6)) shown = room
     else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
@@ -352,9 +357,9 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
         break
       }
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
-      root.visible = distance < deerRange*deerRange
+      root.visible = distance < (deerRange*reach)**2
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
-      root.userData.level = distance > deerNear*deerNear ? 1 : 0
+      root.userData.level = distance > (deerNear*reach)**2 ? 1 : 0
       if (!root.visible) {
         deer.quietSince = undefined
         for (const patch of deer.hooves) patch.visible = false
@@ -364,7 +369,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
       for (let i = 0; i < deer.hooves.length; i++) {
         const patch = deer.hooves[i], foot = pose.feet[i]
-        patch.visible = foot.stance === 1 && distance < 45*45
+        patch.visible = close && foot.stance === 1 && distance < 45*45
         if (patch.visible) patch.position.set(foot.x,foot.y+.014,foot.z)
       }
       deer.shade.rotation.set(pose.roll,0,pose.pitch)
@@ -398,8 +403,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       creaturePose(smallPlan,animal.group,animal.index,shown,land,pose)
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
-      root.visible = distance < range*range
-      root.userData.level = distance > smallNear*smallNear ? 1 : 0
+      root.visible = distance < (range*reach)**2
+      root.userData.level = distance > (smallNear*reach)**2 ? 1 : 0
       if (!root.visible) { animal.quietSince = undefined; continue }
       // Like the deer, a small animal looks up at a quiet visitor only while it is standing.
       const curiosity = pose.moving ? 0 : attention(animal,seconds,gentle,distance,8,phase)
@@ -421,8 +426,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
       const distance = eye.distanceToSquared(root.position)
-      root.visible = distance < range*range
-      root.userData.level = distance > 4*smallNear*smallNear ? 1 : 0
+      root.visible = distance < (range*reach)**2
+      root.userData.level = distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
         actor.quietSince = undefined
         if (!actor.swimmer) continue
