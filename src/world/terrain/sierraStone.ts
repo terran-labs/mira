@@ -290,6 +290,31 @@ function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine:
     return out
   })()
 }
+/**
+ * The dry bank above the Sierra lake, from the waterline to about 2.6 m up (#762, the lake lane).
+ * It was pale moraine gravel all the way round, the dominant flaw from every view. The reference's
+ * banks are dark damp soil and turf running to the water, with sand or gravel only in a few small
+ * coves. `gravel` is the old bank colour, kept in the coves; `meadow` is the hillside above, which
+ * the turf meets without a seam. Procedural only: no sampled texture (the ground is at its limit).
+ */
+function sierraLakeBank(p: GroundNode, gravel: GroundNode, meadow: GroundNode, broad: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+  return Fn(() => {
+    const y = float(p.y).toVar()
+    // A few small coves keep their sand and gravel: a field about 50 m across, nudged by the 11 m one.
+    const coveField = mx_noise_float(vec3(float(p.x).mul(0.021), float(7.3), float(p.z).mul(0.021))).add(float(broad).mul(0.22))
+    const cove = smoothstep(0.34, 0.5, coveField).toVar()
+    // Turf: tussocky, darker and greener nearer the water.
+    const tussock = smoothstep(-0.35, 0.45, float(mid).mul(0.55).add(float(fine).mul(0.65))).toVar()
+    const turf = mix(color(0x2c3820), color(0x46532f), tussock).mul(mix(float(0.84), float(1), smoothstep(0.2, 2.2, y)))
+    // A narrow strip of dark peaty soil at the edge, broken by the tussocks.
+    const edge = float(1).sub(smoothstep(0.1, 0.6, y.add(float(fine).mul(0.14))))
+    const soil = mix(color(0x29231a), color(0x3b3226), float(fine).mul(0.5).add(0.5))
+    const bank = mix(turf, soil, edge.mul(float(1).sub(tussock.mul(0.55))))
+    // Meet the meadow at the top of the band.
+    const banked = mix(bank, meadow, smoothstep(1.3, 2.6, y))
+    return mix(banked, vec3(gravel).mul(0.88), cove)
+  })()
+}
 // ---- end of the lake lane's block ----
 
 /** Dry meadow, granular moraine gravel and shadowed granite under windblown snow. */
@@ -360,7 +385,8 @@ export function sierraLandColour(
       .mul(float(1).sub(wet.mul(hollow.mul(0.16).add(0.21)).clamp(0, 0.40)))
     : mix(color(0x534c40), color(0xa59b87), chips)
       .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
-  const ground = mix(hillside, gravel, bank).toVar()
+  // #762 lake lane: the bank is turf and damp soil to the water, gravel only in a few coves.
+  const ground = mix(hillside, granitic ? sierraLakeBank(p, gravel, meadow, broad, mid, fine) : gravel, bank).toVar()
   ground.assign(sierraLakeBed(p, ground, mid, fine, footprint))
   if (snowLine === null) return ground.mul(float(1).sub(hollow.mul(0.22)))
   if (granitic && shelfSnow) {
