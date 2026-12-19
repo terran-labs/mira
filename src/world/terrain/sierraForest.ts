@@ -239,8 +239,15 @@ export function sierraZoneStand(base: number, site: SierraZoneSite, x: number, z
   const density = zoneTreeDensity(site.point, site.shelter)
   if (zone === 'valley' || zone === 'montane') return base * density
   if (density <= 0) return 0
-  const clump = smoothstep(0.12, 0.52, perlin(x / 46, z / 46, seed + 67))
-  return Math.max(base, SIERRA_STAND_MAX * 0.8 * clump) * density
+  // Past the tree limit the krummholz gathers in tighter, smaller clumps with bare rock between.
+  const mat = zone === 'rock' || zone === 'snow'
+  const clump = mat
+    ? smoothstep(0.1, 0.42, perlin(x / 26, z / 26, seed + 71))
+    : smoothstep(0.12, 0.52, perlin(x / 46, z / 46, seed + 67))
+  if (zone === 'subalpine') return Math.max(base, SIERRA_STAND_MAX * 0.8 * clump) * density
+  // At and past the limit trees stand close inside a clump and leave bare ground between: the band's density
+  // sets how full a clump is, not how sparse every tree is, so the limit reads as islands of trees.
+  return Math.max(mat ? 0 : base * density, SIERRA_STAND_MAX * clump * Math.min(1, density * (mat ? 5 : 2)))
 }
 
 /** The kinds of tree a zone grows. Adding a species is one entry; the forest pass maps names to SPECIES. */
@@ -258,19 +265,22 @@ export const SIERRA_ZONE_TREES: Readonly<Partial<Record<Zone, { kinds: readonly 
   subalpine: { kinds: [['hemlock', 0.45], ['fir', 0.25], ['krum', 0.3]], scale: [0.86, 0.7], minUp: 0.72 },
   // At the limit: stunted krummholz in shelter, on ledges between steep rock.
   treeLimit: { kinds: [['krum', 0.85], ['hemlock', 0.15]], scale: [0.74, 0.58], minUp: 0.62 },
+  // Past the limit: low krummholz mats on gentle sheltered ground, between the rock and into the lowest snow.
+  rock: { kinds: [['krum', 1]], scale: [0.6, 0.48], minUp: 0.74 },
+  snow: { kinds: [['krum', 1]], scale: [0.48, 0.4], minUp: 0.8 },
 }
 
 /** Which tree and how big for a zoned site; null where nothing grows. `pick` and `growth` are the pass's own rolls. */
 export function sierraZoneTree(site: SierraZoneSite, pick: number, growth: number): { kind: SierraTreeKind; scale: number; minUp: number } | null {
   const row = SIERRA_ZONE_TREES[site.point.zone]
-  if (!row) return null
+  if (!row || (site.point.zone === 'snow' && site.point.elevation >= ZONE_BANDS.krummholz)) return null
   let acc = 0, kind = row.kinds[row.kinds.length - 1][0]
   for (const [k, share] of row.kinds) { acc += share; if (pick < acc) { kind = k; break } }
   const scale = growth * (row.scale[0] + (row.scale[1] - row.scale[0]) * site.point.within)
   return { kind, scale, minUp: row.minUp }
 }
 
-/** The highest ground any zoned tree can stand on, for early rejection: the tree limit with every lowering at its least. */
+/** The highest ground any zoned tree can stand on, for early rejection: the last krummholz with every lowering at its least. */
 export function sierraZoneTreeCeiling(summit: number): number {
-  return Math.max(1, summit) * (ZONE_BANDS.treeLimit + ZONE_SHELTER + 0.04)
+  return Math.max(1, summit) * (ZONE_BANDS.krummholz + ZONE_SHELTER + 0.04)
 }
