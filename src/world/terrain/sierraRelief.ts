@@ -1,3 +1,5 @@
+import type { SierraBasinFrame } from './sierraBasinFrame'
+
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const smooth = (a: number, b: number, x: number) => {
@@ -383,18 +385,26 @@ function onChain(c: Chain, x: number, z: number) {
 
 const scratch = new Float64Array(16)
 
-export function makeGlacialLandform(seed: number) {
+/** `frame` places the composition round a seeded basin (sierraBasinFrame); without one the
+ * basin stands at today's fixed coordinates. `stretch` is world metres per nominal metre. */
+export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stretch = 1) {
   const r = (i: number, j = 0) => random(i, j + 7001, seed)
   let salt = 100
   const next = () => r(salt++)
   const pn = (x: number, z: number, k: number, extra: number) =>
     noise(((x / NOMINAL_HALF) + 1) * .5 * k, ((z / NOMINAL_HALF) + 1) * .5 * k, seed + extra, k, k)
-  const lake = { x: 0, z: -185 }
-  const fromLake = (x: number, z: number) => norm2(image(x - lake.x), image(z - lake.z) * .72)
+  const nominal = (p: Pt): Pt => ({ x: image(p.x / stretch), z: image(p.z / stretch) })
+  const lake = frame ? nominal(frame.toWorld({ x: 0, z: -185 })) : { x: 0, z: -185 }
+  const fromLake = frame
+    ? (x: number, z: number) => {
+      const l = frame.toLocal({ x: x * stretch, z: z * stretch })
+      return norm2(l.x, (l.z + 185) * .72) / stretch
+    }
+    : (x: number, z: number) => norm2(image(x - lake.x), image(z - lake.z) * .72)
   const jitter = (n: Pt, j: number) => unit(n.x - n.z * j, n.z + n.x * j)
   // Players arrive looking north across the lake (the darkroom's lake pose looks along VIEW).
-  const VIEW = unit(156.9, -865.9)
-  const eye = { x: 1.7, z: -4.2 }
+  const VIEW = frame ? unit(frame.view.dirX, frame.view.dirZ) : unit(156.9, -865.9)
+  const eye = frame ? nominal(frame.view.eye) : { x: 1.7, z: -4.2 }
   const bearing = (tan: number) => unit(VIEW.x - VIEW.z * tan, VIEW.z + VIEW.x * tan)
   const facing = (to: Pt) => {
     let best = JOINTS[0], score = -2
@@ -649,18 +659,24 @@ export function makeGlacialLandform(seed: number) {
   {
     // The backdrop runs right round the tile, through the point farthest from the lake.
     // Inside the 1024 m the game draws, behind the dominant massif.
-    const row = eye.z - 900 - 60 * next(), pts: Pt[] = []
+    // A closed range must run along a tile axis to meet itself across the seam: take the
+    // axis closer to square-on to the arrival view.
+    const alongX = Math.abs(VIEW.z) >= Math.abs(VIEW.x)
+    const farPoint = { x: eye.x + VIEW.x * 930, z: eye.z + VIEW.z * 930 }
+    const row = frame ? (alongX ? farPoint.z : farPoint.x) + 30 - 60 * next() : eye.z - 900 - 60 * next(), pts: Pt[] = []
     const steps = 16
     for (let i = 0; i < steps; i++) {
-      const x = -NOMINAL_HALF + i * TILE / steps
-      pts.push({ x, z: image(row + 80 * (noise(i * .6, 3, seed + 7720, Math.round(steps * .6)) - .5) * 2) })
+      const u = -NOMINAL_HALF + i * TILE / steps
+      const v = image(row + 80 * (noise(i * .6, 3, seed + 7720, Math.round(steps * .6)) - .5) * 2)
+      pts.push(alongX ? { x: u, z: v } : { x: v, z: u })
     }
     chain(pts, true, 320 + 80 * next(), 440 + 120 * next(), 110 + 100 * next(), 2 + Math.floor(next() * 4))
     // A cross range down the far side, so the backdrop stands behind the walls east and west.
-    const col = lake.x + NOMINAL_HALF, cross: Pt[] = []
+    const col = (alongX ? lake.x : lake.z) + NOMINAL_HALF, cross: Pt[] = []
     for (let i = 0; i <= 8; i++) {
-      const z = row - 760 + i * 190
-      cross.push({ x: image(col + 150 * (noise(i * .7, 9, seed + 7721, 0) - .5) * 2), z: image(z) })
+      const v = image(row - 760 + i * 190)
+      const u = image(col + 150 * (noise(i * .7, 9, seed + 7721, 0) - .5) * 2)
+      cross.push(alongX ? { x: u, z: v } : { x: v, z: u })
     }
     chain(cross, false, 260, 400, 120, 2)
     // The mid chain sweeps from the central peak round one side of the valley.

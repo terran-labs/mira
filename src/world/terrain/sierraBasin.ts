@@ -1,6 +1,7 @@
 import type { TerrainData, TerrainPass } from './generate'
 import { alpineRevision, KIND_ALPINE } from './settings'
 import { makeGlacialLandform, makeGraniticRelief } from './sierraRelief'
+import { seededBasin, sierraBasinFrame } from './sierraBasinFrame'
 
 export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
   return settings.kind === KIND_ALPINE && settings.alpineAscent === 1
@@ -106,8 +107,21 @@ function profilePower(x: number) {
 function skerryHeight(x: number, z: number, seed: number, bed: number): number {
   const dx = x + 43, dz = z + 304
   if (Math.abs(dx) > 31 || Math.abs(dz) > 34) return bed
-  const along = 0.8 * dx - 0.6 * dz
-  const across = 0.6 * dx + 0.8 * dz
+  return skerryProfile(0.8 * dx - 0.6 * dz, 0.6 * dx + 0.8 * dz, seed, bed)
+}
+
+/** A seeded islet (sierraBasinFrame), in local basin coordinates: the same tilted rib,
+ * scaled to the islet's radii and turned to its axis. */
+function isletHeight(x: number, z: number, islet: { x: number; z: number; along: number; across: number; axis: { x: number; z: number } }, seed: number, bed: number): number {
+  const dx = x - islet.x, dz = z - islet.z
+  const bound = Math.max(islet.along, islet.across) + 2
+  if (Math.abs(dx) > bound || Math.abs(dz) > bound) return bed
+  const along = (dx * islet.axis.x + dz * islet.axis.z) * (30 / islet.along)
+  const across = (dz * islet.axis.x - dx * islet.axis.z) * (24 / islet.across)
+  return skerryProfile(along, across, seed, bed)
+}
+
+function skerryProfile(along: number, across: number, seed: number, bed: number): number {
   const reach = norm(along / 30, across / 24)
   if (reach >= 1) return bed
 
@@ -164,7 +178,7 @@ function makeInletRibs(seed: number, cell: number) {
 
 /** Base valley profile before pad grading, inlet ribs and the outer divide blend. With
  * `rockless`, `wet.inside` reports how far inside the shore a point lies (sierraBasinFrame). */
-export function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, wet = { inside: 0 }) {
+export function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, wet = { inside: 0 }, skerry = true) {
   const alternate = seed === 1
   // These are separate glacial basins. The alternate bends the high dividing
   // range northwest and breaks up its right wall into staggered buttresses.
@@ -220,7 +234,7 @@ export function makeSierraBasinShape(seed: number, glacial: boolean, rockless = 
     if (inside > 0) {
       const bed = Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
         - smooth(0, 8, inside) * noise(x * 0.12, z * 0.12, seed + 9) * 0.65)
-      return glacial ? skerryHeight(x, z, seed, bed) : bed
+      return glacial && skerry ? skerryHeight(x, z, seed, bed) : bed
     }
     const shoreY = Math.max(moraine,lerp(-inside * 0.105, valleyY, smooth(1.2, 24, -inside)))
     if (launchDistance <= 120 || rockless) return shoreY
@@ -287,17 +301,27 @@ export const sierraBasinPass: TerrainPass = {
     const glacial = isGlacialBasin(data)
     const landform = isGlacialLandform(data)
     const wet = { inside: 0 }
-    const shape = makeSierraBasinShape(data.seed, glacial, landform, wet)
+    // At revision 1 the basin stands in its seeded frame: every cell is evaluated in the
+    // frame's local coordinates, which are today's fixed ones (sierraBasinFrame.ts).
+    const frame = landform && seededBasin(data) ? sierraBasinFrame(data) : null
+    const shape = makeSierraBasinShape(data.seed, glacial, landform, wet, !frame)
+    const islets = frame ? frame.islets.map(i => {
+      const at = frame.toLocal(i)
+      // Directions back into local axes: the inverse rotation of dirToWorld.
+      const h = frame.heading
+      return { ...at, along: i.along, across: i.across, axis: { x: -i.axis.x * h.z + i.axis.z * h.x, z: -(i.axis.x * h.x + i.axis.z * h.z) } }
+    }) : []
     const inletRibs = glacial ? makeInletRibs(data.seed, cell) : null
     const half = size / 2
     const relief = !landform && data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
-    const rock = landform ? makeGlacialLandform(data.seed) : null
+    const rock = landform ? makeGlacialLandform(data.seed, frame ?? undefined, half / 1024) : null
     const stretch = half / 1024
     const start = Math.min(346, half * 0.52)
     const scale = Math.max(1, 2650 / half)
     const pad = {x:0, z:24, dirX:0, dirZ:1}
-    layout.spawns = [pad]
-    layout.routeAnchors = [pad]
+    const spawn = frame ? { x: frame.pad.x, z: frame.pad.z, dirX: frame.pad.dirX, dirZ: frame.pad.dirZ } : pad
+    layout.spawns = [spawn]
+    layout.routeAnchors = [spawn]
     layout.massif = 0
     layout.peaks = []
     layout.isles = []
@@ -310,12 +334,15 @@ export const sierraBasinPass: TerrainPass = {
     }
     let summit = -Infinity, sx = 0, sz = 0
     for (let j=0;j<n;j++) {
-      const z = j*cell - half
-      const shapeInlet = z > -38 && z < -9 ? inletRibs : null
-      const wz = .5*smooth(.87,1,Math.abs(z)/half)
-      const otherZ = z - Math.sign(z)*size
+      const zWorld = j*cell - half
+      const wz = .5*smooth(.87,1,Math.abs(zWorld)/half)
+      const otherZ = zWorld - Math.sign(zWorld)*size
       for (let i=0;i<n;i++) {
-        const x = i*cell - half
+        const wx0 = i*cell - half
+        // Local basin coordinates (identical to world without a frame).
+        let x = wx0, z = zWorld
+        if (frame) { const l = frame.toLocal({ x: wx0, z: zWorld }); x = l.x; z = l.z }
+        const shapeInlet = z > -38 && z < -9 ? inletRibs : null
         const wx = .5*smooth(.87,1,Math.abs(x)/half)
         const otherX = x - Math.sign(x)*size
         // Keep the outer wall blend off the inlet, lake, launch and wildlife
@@ -325,12 +352,16 @@ export const sierraBasinPass: TerrainPass = {
         if (rock) {
           // The lake, its shore and the arrival shelf keep the basin's own ground. The
           // floor beyond eases to a periodic meadow so the tile's seam stays exact.
-          const core = norm(x, (z + 160) * .75)
-          const far = 6 + 16 * noise((x / half + 1) * 4, (z / half + 1) * 4, data.seed + 77, 8)
-          const mountain = rock(x / stretch, z / stretch)
+          // The lake shape reads the frame's stretched coordinates; the meadow and the
+          // mountains are world-fixed and periodic.
+          const sc = frame ? frame.shapeCoords({ x, z }) : { x, z }
+          const core = norm(sc.x, (sc.z + 160) * .75)
+          const far = 6 + 16 * noise((wx0 / half + 1) * 4, (zWorld / half + 1) * 4, data.seed + 77, 8)
+          const mountain = rock(wx0 / stretch, zWorld / stretch)
           let floor = far, keep = 1
           if (core < 520) {
-            const near = shape(x, z)
+            let near = shape(sc.x, sc.z)
+            if (wet.inside > 0) for (const islet of islets) near = Math.max(near, isletHeight(x, z, islet, data.seed, near))
             const t = smooth(330, 520, core)
             floor = lerp(near, far, t)
             // Mountain ground eases up from the shore over a run that grows with its height,
@@ -357,7 +388,7 @@ export const sierraBasinPass: TerrainPass = {
         }
         if (shapeInlet && Math.abs(x) >= 20 && Math.abs(x) < 36) y = shapeInlet(x, z, y)
         heights[j*n+i] = y
-        if(y>summit){summit=y;sx=x;sz=z}
+        if(y>summit){summit=y;sx=wx0;sz=zWorld}
       }
     }
     if (rock) {
