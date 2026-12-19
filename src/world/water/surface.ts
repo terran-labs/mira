@@ -51,7 +51,7 @@ import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
-import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
+import { waterLakeStreaks, waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
 import { useWaterLighting, WaterLightingModel } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
@@ -1474,12 +1474,32 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
   const lakeLook = alpineAscentLake ? alpineLakeLook : null
   const sierra = sierraBed ? sierraLakeLook : null
-  const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
+  const lakeGust = sierra ? sierra.gustAt(p.xz).toVar() : float(0)
   const toEye = toCam.mul(invDist)
+  // Fine ripple streaks (#762): the reference's reflections break into thin horizontal streaks at
+  // glancing angles. Crests about 1.5 m apart across the wind, their phase bent by one slow noise so
+  // they never read as rulings; foreshortening at a low sight line stretches them along the view
+  // into horizontal streaks. Faded before a crest spans a pixel. One noise per lake pixel within
+  // 140 m at High and up (water.lakeStreaks), desktop only.
+  const lakeStreaks = lakeRipples ? Fn(() => {
+    const out = vec2(0).toVar()
+    const streakOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (Number(waterLakeStreaks.value) > 0.5 ? 1 : 0))
+    const glancing = float(1).sub(smoothstep(0.06, 0.4, toEye.y)).toVar()
+    const seen = float(1).sub(smoothstep(0.07, 0.2, footprint)).mul(float(1).sub(smoothstep(90, 140, dist))).toVar()
+    If(streakOn.greaterThan(0.5).and(glancing.mul(seen).greaterThan(0.001)).and(faceDirection.greaterThan(0)), () => {
+      const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
+      const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
+      const bend = waterNoise3DFn(vec3(across.mul(0.37), along.mul(0.09), seaNoiseTime.mul(0.3)))
+      const crest = sin(along.mul(4.2).add(bend.mul(5.5)).sub(seaNoiseTime.mul(2.1)))
+      const slope = crest.mul(0.055).mul(glancing).mul(seen).mul(mix(float(0.55), float(1), lakeGust)).mul(detailShare)
+      out.assign(vec2(seaWindDir.x, seaWindDir.y).mul(slope))
+    })
+    return out
+  })() : null
   // The resolved short band already lives in upNormal. Put a little more of that
   // band into glancing reflections without changing the base slope or tracing again.
-  const reflectionRipples = lakeRipples
-    ? lakeRipples.mul(detailShare).mul(float(1).sub(smoothstep(0.08, 0.54, toEye.y))).mul(0.55).toVar()
+  const reflectionRipples = lakeRipples && lakeStreaks
+    ? lakeRipples.mul(detailShare).mul(float(1).sub(smoothstep(0.08, 0.54, toEye.y))).mul(0.55).add(lakeStreaks).toVar()
     : vec2(0)
   const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples) : upNormal
   const skySlope = lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : null

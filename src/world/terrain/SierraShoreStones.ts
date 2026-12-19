@@ -20,14 +20,19 @@ import { freezeMatrix } from '../staticMatrix'
 import { markStaticCurveTree } from '../curve'
 import { perlin, smoothstep } from './noise'
 import { createSierraErraticMaterial } from './sierraErratics'
-import type { SierraShoreStone } from './sierraShoreStoneLayout'
+import type { ShoreForm, SierraShoreStone } from './sierraShoreStoneLayout'
 
 export const SHORE_BLOCK = 96
 export const SHORE_BOULDER_NEAR = 60
 export const SHORE_COBBLE_NEAR = 28
 export const SHORE_COBBLE_FAR = 90
 /** Icosphere subdivisions for each mesh: boulder fine and coarse, cobble fine and coarse. */
-export const SHORE_DETAIL = { boulderFine: 3, boulderCoarse: 1, cobbleFine: 1, cobbleCoarse: 0 } as const
+export const SHORE_DETAIL = { boulderFine: 3, boulderCoarse: 1, boulderFar: 0, cobbleFine: 1, cobbleCoarse: 0 } as const
+/**
+ * Beyond this a boulder draws its far form, where 20 triangles read the same as 80: further out
+ * at levels that draw fine boulders further (`terrain.sierraShoreNear`), 50 m at phone Minimal.
+ */
+export const shoreBoulderMid = (near: number) => 50 + 1.5 * near
 
 /** Triangles in an icosphere of this detail (three.js IcosahedronGeometry). */
 export const icosphereTriangles = (detail: number) => 20 * (detail + 1) ** 2
@@ -50,25 +55,38 @@ export function shoreDrawCount(ranks: Float32Array, share: number): number {
   return lo
 }
 
+/** Boulder forms: 0 a rounded loaf, 1 a flat-topped slab, 2 a taller block with eased edges, 3 a split boulder. */
+export const SHORE_FORMS = 4
+
 /**
- * A rounded granite stone: an icosphere eased a little toward a loaf, with broad smooth lumps
- * and a flatter, tucked underside so it beds into the ground. Welded, smooth normals.
+ * A rounded granite stone: an icosphere eased toward a loaf, a slab, a block or a split boulder,
+ * with broad smooth lumps and a flatter, tucked underside so it beds into the ground. Welded,
+ * smooth normals: every form is rounded and never faceted (docs/ART-STYLE.md), and every form
+ * of a detail has the same triangles. The vertical extent stays the same for every form (about
+ * 0.62 below the origin and 0.9 above), so the layout seats them alike.
  */
-export function buildShoreStoneGeometry(detail: number, kind: 0 | 1): THREE.BufferGeometry {
+export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: ShoreForm = 0): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
   raw.deleteAttribute('uv')
   raw.deleteAttribute('normal')
   const geometry = mergeVertices(raw, 1e-4)
   raw.dispose()
   const p = geometry.getAttribute('position')
-  const seed = kind === 0 ? 7623 : 7629
+  const seed = kind === 0 ? 7623 + 17 * form : 7629
+  // How far toward a box each form is eased: a loaf a little, a slab and a block more.
+  const ease = [0.16, 0.3, 0.42, 0.16][form]
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
-    // A gentle superellipsoid: glacially rounded, never a ball and never faceted.
-    const loaf = 1 + 0.16 * (1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z), 0.58) - 1)
+    const x = p.getX(i), z = p.getZ(i)
+    let y = p.getY(i)
+    // A slab's upper half rises fast to a broad, gently domed top.
+    if (form === 1 && y > 0) y = Math.min(1, y * 1.7) * (0.9 + 0.1 * y)
+    // A superellipsoid: glacially rounded, never a ball and never faceted.
+    const loaf = 1 + ease * (1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z), 0.58) - 1)
     const lump = 1 + 0.10 * perlin(x * 1.3 + y * 0.7 + 3.1, z * 1.3 - y * 0.6, seed)
       + (kind === 0 ? 0.035 * perlin(x * 3.1 - z, z * 2.9 + y * 1.7, seed + 1) : 0)
-    const r = loaf * lump
+    // A split boulder: a smooth, rounded cleft across its top, down to about half its height.
+    const cleft = form === 3 ? 1 - 0.2 * Math.exp(-(((x + 0.12 * z) / 0.2) ** 2)) * smoothstep(-0.1, 0.7, y) : 1
+    const r = loaf * lump * cleft
     // Flatter below the middle and slightly drawn in: it sits in the ground, not on it.
     const below = 1 - smoothstep(-0.05, 0.35, y)
     const tuck = 1 - 0.12 * below
@@ -79,14 +97,14 @@ export function buildShoreStoneGeometry(detail: number, kind: 0 | 1): THREE.Buff
   return geometry
 }
 
+/** One shape's stones in a block: its fine, coarse and (for boulders) far meshes, sharing matrices. */
+interface Lods { fine: THREE.InstancedMesh; coarse: THREE.InstancedMesh; far?: THREE.InstancedMesh; ranks: Float32Array }
+
 interface Block {
   group: THREE.Group
-  boulderFine?: THREE.InstancedMesh
-  boulderCoarse?: THREE.InstancedMesh
-  cobbleFine?: THREE.InstancedMesh
-  cobbleCoarse?: THREE.InstancedMesh
-  boulderRanks?: Float32Array
-  cobbleRanks?: Float32Array
+  /** One entry per boulder form present in the block. */
+  boulders: Lods[]
+  cobbles?: Lods
   x: number
   z: number
   minX: number
@@ -105,11 +123,14 @@ export interface ShoreStoneStats {
 
 export class SierraShoreStones {
   readonly group = new THREE.Group()
-  private readonly geometries = {
-    boulderFine: buildShoreStoneGeometry(SHORE_DETAIL.boulderFine, 0),
-    boulderCoarse: buildShoreStoneGeometry(SHORE_DETAIL.boulderCoarse, 0),
-    cobbleFine: buildShoreStoneGeometry(SHORE_DETAIL.cobbleFine, 1),
-    cobbleCoarse: buildShoreStoneGeometry(SHORE_DETAIL.cobbleCoarse, 1),
+  private readonly boulderGeometries = Array.from({ length: SHORE_FORMS }, (_, form) => ({
+    fine: buildShoreStoneGeometry(SHORE_DETAIL.boulderFine, 0, form as ShoreForm),
+    coarse: buildShoreStoneGeometry(SHORE_DETAIL.boulderCoarse, 0, form as ShoreForm),
+    far: buildShoreStoneGeometry(SHORE_DETAIL.boulderFar, 0, form as ShoreForm),
+  }))
+  private readonly cobbleGeometries = {
+    fine: buildShoreStoneGeometry(SHORE_DETAIL.cobbleFine, 1),
+    coarse: buildShoreStoneGeometry(SHORE_DETAIL.cobbleCoarse, 1),
   }
   private readonly material: THREE.MeshStandardNodeMaterial
   private blocks: Block[] = []
@@ -125,14 +146,14 @@ export class SierraShoreStones {
     this.group.name = 'sierra-shore-stones'
     freezeMatrix(this.group)
     parent.add(this.group)
-    const material = createSierraErraticMaterial()
+    const material = createSierraErraticMaterial({ shore: true })
     material.name = 'Sierra shore granite'
     this.material = material
   }
 
-  /** The coarse boulder shape, for the convex colliders of solid stones. */
-  get colliderShape(): THREE.BufferGeometry {
-    return this.geometries.boulderCoarse
+  /** A form's coarse boulder shape, for the convex colliders of solid stones. */
+  colliderShape(form: ShoreForm = 0): THREE.BufferGeometry {
+    return this.boulderGeometries[form].coarse
   }
 
   setDrawDistance(far: number): void {
@@ -143,13 +164,13 @@ export class SierraShoreStones {
   rebuild(stones: readonly SierraShoreStone[], size: number): void {
     this.clear()
     this.size = size
-    const byBlock = new Map<number, { bx: number; bz: number; boulders: SierraShoreStone[]; cobbles: SierraShoreStone[] }>()
+    const byBlock = new Map<number, { bx: number; bz: number; boulders: SierraShoreStone[][]; cobbles: SierraShoreStone[] }>()
     for (const stone of stones) {
       const bx = Math.floor(stone.x / SHORE_BLOCK), bz = Math.floor(stone.z / SHORE_BLOCK)
       const key = (bx + 32768) * 65536 + (bz + 32768)
       let bucket = byBlock.get(key)
-      if (!bucket) { bucket = { bx, bz, boulders: [], cobbles: [] }; byBlock.set(key, bucket) }
-      ;(stone.kind === 0 ? bucket.boulders : bucket.cobbles).push(stone)
+      if (!bucket) { bucket = { bx, bz, boulders: Array.from({ length: SHORE_FORMS }, () => []), cobbles: [] }; byBlock.set(key, bucket) }
+      ;(stone.kind === 0 ? bucket.boulders[stone.form] : bucket.cobbles).push(stone)
       if (stone.kind === 0) this.stats.boulders++
       else this.stats.cobbles++
       if (stone.solid) this.stats.solid++
@@ -160,8 +181,8 @@ export class SierraShoreStones {
       const cx = (bx + 0.5) * SHORE_BLOCK, cz = (bz + 0.5) * SHORE_BLOCK
       const group = new THREE.Group()
       group.position.set(cx, 0, cz)
-      const block: Block = { group, x: cx, z: cz, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
-      const build = (unsorted: SierraShoreStone[], fineGeometry: THREE.BufferGeometry, coarseGeometry: THREE.BufferGeometry, shadows: boolean) => {
+      const block: Block = { group, boulders: [], x: cx, z: cz, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
+      const build = (unsorted: SierraShoreStone[], fineGeometry: THREE.BufferGeometry, coarseGeometry: THREE.BufferGeometry, shadows: boolean, farGeometry?: THREE.BufferGeometry): Lods => {
         // Ascending rank, so the stones a level draws are always the first `count` instances.
         const list = [...unsorted].sort((a, b) => a.rank - b.rank)
         const ranks = new Float32Array(list.length)
@@ -181,7 +202,9 @@ export class SierraShoreStones {
         fine.instanceMatrix.needsUpdate = true
         const coarse = new THREE.InstancedMesh(coarseGeometry, this.material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
-        for (const mesh of [fine, coarse]) {
+        const far = farGeometry ? new THREE.InstancedMesh(farGeometry, this.material, list.length) : undefined
+        if (far) far.instanceMatrix = fine.instanceMatrix
+        for (const mesh of far ? [fine, coarse, far] : [fine, coarse]) {
           mesh.computeBoundingSphere()
           mesh.castShadow = shadows && mesh === fine
           mesh.receiveShadow = shadows || !mobile
@@ -189,10 +212,13 @@ export class SierraShoreStones {
           freezeMatrix(mesh)
           group.add(mesh)
         }
-        return [fine, coarse, ranks] as const
+        return { fine, coarse, far, ranks }
       }
-      if (boulders.length) [block.boulderFine, block.boulderCoarse, block.boulderRanks] = build(boulders, this.geometries.boulderFine, this.geometries.boulderCoarse, true)
-      if (cobbles.length) [block.cobbleFine, block.cobbleCoarse, block.cobbleRanks] = build(cobbles, this.geometries.cobbleFine, this.geometries.cobbleCoarse, false)
+      boulders.forEach((list, form) => {
+        const g = this.boulderGeometries[form]
+        if (list.length) block.boulders.push(build(list, g.fine, g.coarse, true, g.far))
+      })
+      if (cobbles.length) block.cobbles = build(cobbles, this.cobbleGeometries.fine, this.cobbleGeometries.coarse, false)
       freezeMatrix(group)
       this.group.add(group)
       this.blocks.push(block)
@@ -203,12 +229,13 @@ export class SierraShoreStones {
 
   /** One mesh of each shape and detail, for the covered preparation. All share one material. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    const seen = new Set<string>()
+    const seen = new Set<THREE.BufferGeometry>()
     for (const b of this.blocks) {
-      for (const [name, mesh] of [['bf', b.boulderFine], ['bc', b.boulderCoarse], ['cf', b.cobbleFine], ['cc', b.cobbleCoarse]] as const) {
-        if (mesh && !seen.has(name)) { seen.add(name); yield mesh }
+      for (const lods of b.cobbles ? [...b.boulders, b.cobbles] : b.boulders) {
+        for (const mesh of [lods.fine, lods.coarse, lods.far]) {
+          if (mesh && !seen.has(mesh.geometry)) { seen.add(mesh.geometry); yield mesh }
+        }
       }
-      if (seen.size === 4) return
     }
   }
 
@@ -223,8 +250,8 @@ export class SierraShoreStones {
       this.lastShare = share
       this.lastNear = near
       for (const b of this.blocks) {
-        if (b.boulderRanks) b.boulderFine!.count = b.boulderCoarse!.count = shoreDrawCount(b.boulderRanks, share)
-        if (b.cobbleRanks) b.cobbleFine!.count = b.cobbleCoarse!.count = shoreDrawCount(b.cobbleRanks, share)
+        for (const l of b.boulders) l.fine.count = l.coarse.count = l.far!.count = shoreDrawCount(l.ranks, share)
+        if (b.cobbles) b.cobbles.fine.count = b.cobbles.coarse.count = shoreDrawCount(b.cobbles.ranks, share)
       }
     }
     const size = this.size, half = size * 0.5, invSize = size > 0 ? 1 / size : 0
@@ -238,14 +265,20 @@ export class SierraShoreStones {
       const ez = Math.max(dz + b.minZ, -dz - b.maxZ, 0)
       const d2 = ex * ex + ez * ez
       const boulderFine = d2 < near * near
-      const boulderCoarse = !boulderFine && d2 < this.farSq
+      const boulderCoarse = !boulderFine && d2 < Math.min(this.farSq, shoreBoulderMid(near) ** 2)
+      const boulderFar = !boulderFine && !boulderCoarse && d2 < this.farSq
       const cobbleFine = d2 < SHORE_COBBLE_NEAR * SHORE_COBBLE_NEAR
       const cobbleCoarse = !cobbleFine && d2 < SHORE_COBBLE_FAR * SHORE_COBBLE_FAR
-      if (b.boulderFine) b.boulderFine.visible = boulderFine
-      if (b.boulderCoarse) b.boulderCoarse.visible = boulderCoarse
-      if (b.cobbleFine) b.cobbleFine.visible = cobbleFine
-      if (b.cobbleCoarse) b.cobbleCoarse.visible = cobbleCoarse
-      if ((boulderFine || boulderCoarse || cobbleFine || cobbleCoarse) && (b.group.position.x !== x || b.group.position.z !== z)) {
+      for (const l of b.boulders) {
+        l.fine.visible = boulderFine
+        l.coarse.visible = boulderCoarse
+        l.far!.visible = boulderFar
+      }
+      if (b.cobbles) {
+        b.cobbles.fine.visible = cobbleFine
+        b.cobbles.coarse.visible = cobbleCoarse
+      }
+      if ((boulderFine || boulderCoarse || boulderFar || cobbleFine || cobbleCoarse) && (b.group.position.x !== x || b.group.position.z !== z)) {
         b.group.position.set(x, 0, z)
         b.group.updateMatrix()
         b.group.updateMatrixWorld()
@@ -256,9 +289,8 @@ export class SierraShoreStones {
   clear(): void {
     for (const b of this.blocks) {
       this.group.remove(b.group)
-      for (const mesh of [b.boulderFine, b.boulderCoarse, b.cobbleFine, b.cobbleCoarse]) {
-        if (!mesh) continue
-        mesh.dispose()
+      for (const lods of b.cobbles ? [...b.boulders, b.cobbles] : b.boulders) {
+        for (const mesh of [lods.fine, lods.coarse, lods.far]) mesh?.dispose()
       }
     }
     this.blocks = []
@@ -269,7 +301,9 @@ export class SierraShoreStones {
 
   dispose(): void {
     this.clear()
-    for (const geometry of Object.values(this.geometries)) geometry.dispose()
+    for (const g of this.boulderGeometries) { g.fine.dispose(); g.coarse.dispose(); g.far.dispose() }
+    this.cobbleGeometries.fine.dispose()
+    this.cobbleGeometries.coarse.dispose()
     this.material.dispose()
     this.group.parent?.remove(this.group)
   }

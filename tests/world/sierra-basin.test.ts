@@ -6,7 +6,8 @@ import { applyWorldLink } from '../../src/world/planets'
 import { isParallelRoom } from '../../src/net/parallel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraHeadlandWillowHeight, sierraIsletFootprint } from '../../src/world/terrain/sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraBasinPoint, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraWorldPoint } from '../../src/world/terrain/sierraForest'
+import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
 import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
 import { buildBedTexture } from '../../src/world/water/bed'
 import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
@@ -174,13 +175,17 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   const {resolution:n,heights,layout} = data
   expect(heights.every(Number.isFinite)).toBe(true)
   expect(data.trees.length).toBeGreaterThan(0)
-  // Both krum slots still have dry, supported roots on the actual grid.
+  // The world's basin frame (#762): the identity at revision 0, seeded lake, pad and islets from revision 1.
+  // Fixed basin coordinates below are carried into the world through it.
+  const frame = sierraBasinFrame(data)
+  const at = (x: number, z: number) => sierraWorldPoint(x, z, frame)
+  // Every islet's two krum slots still have dry, supported roots on the actual grid.
   const plantedKrum = []
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const [x, y, z, scale, species] = data.trees.subarray(i, i + TREE_STRIDE)
-    if (species === SPECIES.alpineKrum && sierraIsletFootprint(x, z)) plantedKrum.push({ x, y, z, scale })
+    if (species === SPECIES.alpineKrum && sierraIsletFootprint(x, z, frame)) plantedKrum.push({ x, y, z, scale })
   }
-  expect(plantedKrum).toHaveLength(2)
+  expect(plantedKrum).toHaveLength(2 * frame.islets.length)
   const seatNormal = { x: 0, y: 1, z: 0 }
   for (const { x, y, z, scale } of plantedKrum) {
     expect(y).toBeCloseTo(sampler.heightAt(x, z), 3)
@@ -191,19 +196,20 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
       expect(sampler.heightAt(x + dx, z + dz)).toBeGreaterThan(SIERRA_ROOT_DRY_HEIGHT)
     }
   }
-  expect(sampler.heightAt(-12, -304)).toBeLessThan(0)
-  expect(sampler.heightAt(-43, -266)).toBeLessThan(0)
+  for (const [x, z] of [[-12, -304], [-43, -266]]) expect(sampler.heightAt(at(x, z).x, at(x, z).z)).toBeLessThan(0)
   // The fallback swim lanes and deer clearing must stay clear even when
   // the general forest, shore planting and boulder scatter run together.
-  const intrudes = (x: number, z: number, radius: number) =>
-    Math.hypot(x - 9, z - 3) < 4.8 + radius ||
+  const intrudes = (wx: number, wz: number, radius: number) => {
+    const { x, z } = sierraBasinPoint(wx, wz, frame)
+    return Math.hypot(x - 9, z - 3) < 4.8 + radius ||
     Math.hypot(Math.max(-15.6 - x, x - 14.6, 0), Math.max(-65 - z, z + 12, 0)) < radius
+  }
   expect(boulders.filter(rock => intrudes(rock.x, rock.z, rock.radius))).toEqual([])
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const [x, , z, scale] = data.trees.subarray(i, i + TREE_STRIDE)
     if (intrudes(x, z, scale)) throw Error(`Wildlife clearance blocked at ${x}, ${z}`)
   }
-  expect(sampler.heightAt(0,-150)).toBeLessThan(0)
+  expect(sampler.heightAt(at(0, -150).x, at(0, -150).z)).toBeLessThan(0)
   expect(sampler.heightAt(layout.spawns[0].x,layout.spawns[0].z)).toBeGreaterThan(0)
   expect(layout.summitHeight).toBeGreaterThan(sampler.heightAt(0,0))
   for(let i=0;i<n;i++) {

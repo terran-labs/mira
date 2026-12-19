@@ -2,8 +2,43 @@ import type { TerrainData } from './generate'
 import { isSierra } from './sierraBasin'
 import { hash2, perlin, pperlin, smoothstep } from './noise'
 import { treeElevation, zoneOf, zoneTreeDensity, ZONE_BANDS, ZONE_SHELTER, type Zone, type ZonePoint } from './elevationZones'
+import type { Pt, SierraBasinFrame } from './sierraBasinFrame'
 
+/** The arrival pad in basin coordinates. A world's own pad: sierraPad(frame). */
 export const SIERRA_PAD = { x: 0, z: 24, radius: 26 }
+
+// ---------------------------------------------------------------------------------------
+// Basin coordinates (#762, sierraBasinFrame.ts)
+//
+// Every fixed coordinate below is in BASIN coordinates: today's lake shape, the frame's local space
+// with the lake body unstretched (frame.shapeCoords). Each helper takes an optional frame. Without one,
+// or with a revision 0 frame, world and basin coordinates are the same numbers and no frame maths
+// runs at all, so saved worlds keep every plant bit for bit. With a seeded frame, world points are
+// carried into basin coordinates before any test, and sites are carried back out to the world.
+// ---------------------------------------------------------------------------------------
+
+const seededFrame = (frame?: SierraBasinFrame): frame is SierraBasinFrame => !!frame && frame.revision > 0
+
+/** Basin coordinates of a world point. */
+export function sierraBasinPoint(x: number, z: number, frame?: SierraBasinFrame): Pt {
+  return seededFrame(frame) ? frame.shapeCoords(frame.toLocal({ x, z })) : { x, z }
+}
+
+/** The world point for basin coordinates: the inverse of sierraBasinPoint. */
+export function sierraWorldPoint(x: number, z: number, frame?: SierraBasinFrame): Pt {
+  if (!seededFrame(frame)) return { x, z }
+  // Undo frame.shapeCoords: the lake body beyond the inlet mouth (local z below -40) is stretched.
+  const lz = z > -40 ? z : -40 + (z + 40) * frame.stretch.along
+  const t = Math.min(1, Math.max(0, (-lz - 40) / 80)), beyond = t * t * (3 - 2 * t)
+  const lx = x / (1 + (1 / frame.stretch.across - 1) * beyond)
+  return frame.toWorld({ x: lx, z: lz })
+}
+
+/** The world's arrival pad and its clear radius. */
+export function sierraPad(frame?: SierraBasinFrame): { x: number; z: number; radius: number } {
+  if (!seededFrame(frame)) return SIERRA_PAD
+  return { x: frame.pad.x, z: frame.pad.z, radius: SIERRA_PAD.radius }
+}
 export const SIERRA_TREE_LINE = 510
 /** Crown height in metres at unit scale, shared with the lake's reflection trace. */
 export const SIERRA_CROWN_HEIGHT = { fir: 19.4, hemlock: 16.8, krum: 9.3, willow: 1.55 } as const
@@ -29,7 +64,7 @@ const POCKETS = [
   [-245, -364, 45, 54], [218, 83, 51, 40], [-196, 250, 51, 50], [141, 295, 51, 48],
 ] as const
 
-export function sierraStandField(size: number, seed: number, glacial = false) {
+export function sierraStandField(size: number, seed: number, glacial = false, frame?: SierraBasinFrame) {
   const pockets = POCKETS.map(([x, z, rx, rz], i) => {
     const hash = hash2(i, 31, seed)
     const drift = i < 9 ? 1.4 : 5.5
@@ -39,14 +74,18 @@ export function sierraStandField(size: number, seed: number, glacial = false) {
   const frequency = period / size
   const edgePeriod = period * 4
   const edgeFrequency = edgePeriod / size
+  const seeded = seededFrame(frame)
   return (x: number, y: number, z: number): number => {
+    // Noise stays in world coordinates (it wraps with the world); the lake's layout is in basin coordinates.
+    const wx = x, wz = z
+    if (seeded) ({ x, z } = sierraBasinPoint(x, z, frame))
     // Keep the lake's open sightlines. Outside the surveyed groves, let a
     // broad shelter field collect trees on broken, seed-specific shoulders.
     // Both frequencies repeat across the edges of the world.
     let wood = 0
     if (glacial && (y > 235 || Math.abs(x) > 150 || z > 80 || z < -380)) {
-      const shelter = pperlin(x * frequency, z * frequency, seed + 48, period, period)
-      const ragged = pperlin(x * edgeFrequency, z * edgeFrequency, seed + 52, edgePeriod, edgePeriod)
+      const shelter = pperlin(wx * frequency, wz * frequency, seed + 48, period, period)
+      const ragged = pperlin(wx * edgeFrequency, wz * edgeFrequency, seed + 52, edgePeriod, edgePeriod)
       const pocket = smoothstep(0.23, 0.43, shelter + 0.23 * ragged)
       const outer = smoothstep(0, 94, Math.max(Math.abs(x) - 150, z - 80, -z - 380))
       const line = 362 + 110 * shelter + 42 * ragged
@@ -57,7 +96,7 @@ export function sierraStandField(size: number, seed: number, glacial = false) {
     }
     if (y > 265) {
       if (glacial) return wood
-      const shelter = 0.5 + 0.5 * pperlin(x * frequency, z * frequency, seed + 48, period, period)
+      const shelter = 0.5 + 0.5 * pperlin(wx * frequency, wz * frequency, seed + 48, period, period)
       const line = 345 + 165 * shelter
       return 0.061 * smoothstep(0.40, 0.77, shelter) * smoothstep(265, 323, y) * (1 - smoothstep(line - 74, line, y))
     }
@@ -74,13 +113,19 @@ export function sierraStandField(size: number, seed: number, glacial = false) {
   }
 }
 
-export function sierraLaunchClear(x: number, z: number, crown: number): boolean {
+export function sierraLaunchClear(x: number, z: number, crown: number, frame?: SierraBasinFrame): boolean {
+  if (seededFrame(frame)) ({ x, z } = sierraBasinPoint(x, z, frame))
+  return launchClear(x, z, crown)
+}
+
+function launchClear(x: number, z: number, crown: number): boolean {
   if (Math.hypot(x - SIERRA_PAD.x, z - SIERRA_PAD.z) < SIERRA_PAD.radius + 2 + crown) return false
   return z < -42 - crown || z > 12 || Math.abs(x) > 3.8 + crown * 0.65
 }
 
 /** The low bank is sampled on the real visible land, above the layer's existing wet mask. */
-export function sierraBankCover(x: number, y: number, z: number): number {
+export function sierraBankCover(x: number, y: number, z: number, frame?: SierraBasinFrame): number {
+  if (seededFrame(frame)) ({ x, z } = sierraBasinPoint(x, z, frame))
   if (y > 20 || Math.abs(x) > 167 || z > 13 || z < -397) return 0
   return smoothstep(0.37, 2.6, y) * (1 - smoothstep(9, 20, y))
 }
@@ -92,19 +137,45 @@ const ISLET_TREES = [[-45, -306], [-38, -301]] as const
 const WILLOW_BANKS = [[-20, -22], [20, -16], [-68, -121], [79, -248], [-49, -308], [-32, -302]] as const
 const HEADLAND_FIRS = [[-27, -21], [-26, -27], [27, -14], [28, -22]] as const
 
-export function sierraIsletFootprint(x: number, z: number): boolean {
-  return Math.hypot((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24) < 1
+/**
+ * Is this world point on an islet? Without a seeded frame, the single skerry's fixed footprint; with one,
+ * the frame's own islets (0 to 3 by seed), each an ellipse along its axis.
+ */
+export function sierraIsletFootprint(x: number, z: number, frame?: SierraBasinFrame): boolean {
+  if (!seededFrame(frame)) return Math.hypot((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24) < 1
+  return isletAt(x, z, frame) >= 0
 }
 
-export function sierraShorePlantClear(x: number, z: number, crown: number): boolean {
-  if (!sierraLaunchClear(x, z, crown)) return false
+/** The index of the frame islet a world point stands on, or -1. */
+function isletAt(x: number, z: number, frame: SierraBasinFrame): number {
+  const p = frame.toLocal({ x, z })
+  for (let i = 0; i < frame.islets.length; i++) {
+    const islet = frame.islets[i]
+    const c = frame.toLocal(islet)
+    // The islet's axis in local space: undo the frame's rotation.
+    const a = frame.toLocal({ x: frame.origin.x + islet.axis.x, z: frame.origin.z + islet.axis.z })
+    const dx = p.x - c.x, dz = p.z - c.z
+    const u = (dx * a.x + dz * a.z) / islet.along, v = (dz * a.x - dx * a.z) / islet.across
+    if (u * u + v * v < 1) return i
+  }
+  return -1
+}
+
+export function sierraShorePlantClear(x: number, z: number, crown: number, frame?: SierraBasinFrame): boolean {
+  if (seededFrame(frame)) ({ x, z } = sierraBasinPoint(x, z, frame))
+  if (!launchClear(x, z, crown)) return false
   const approachEnd = Math.max(-65 - z, z - SIERRA_PAD.z, 0)
   if (Math.hypot(x, approachEnd) < 3.8 + crown) return false
-  return sierraWildlifeClear(x, z, crown)
+  return wildlifeClear(x, z, crown)
 }
 
 /** Stems and boulders must leave the same room for wildlife. */
-export function sierraWildlifeClear(x: number, z: number, crown: number): boolean {
+export function sierraWildlifeClear(x: number, z: number, crown: number, frame?: SierraBasinFrame): boolean {
+  if (seededFrame(frame)) ({ x, z } = sierraBasinPoint(x, z, frame))
+  return wildlifeClear(x, z, crown)
+}
+
+function wildlifeClear(x: number, z: number, crown: number): boolean {
   if (Math.abs(x) > 17 + crown || z < -66 - crown || z > 9 + crown) return true
   if (ANIMAL_PADS.some(([ax, az, r]) => Math.hypot(x - ax, z - az) < r + crown + 1)) return false
   // Includes fallback swim lanes, travel during each stroke and the wake.
@@ -113,24 +184,34 @@ export function sierraWildlifeClear(x: number, z: number, crown: number): boolea
   return Math.hypot(dx, dz) >= crown + 1
 }
 
-interface ShorePlantSite {
+export interface ShorePlantSite {
   slot: number
   x: number
   z: number
   scale: number
   tree: boolean
+  /** The species to plant (forest.ts SPECIES); when absent, the row's own choice. */
+  species?: number
 }
 
 /** The tall willow crowns sit behind the low lip, with their existing girth and rooted spring. */
-export function sierraHeadlandWillowHeight(x: number, z: number, scale: number): number {
+export function sierraHeadlandWillowHeight(x: number, z: number, scale: number, frame?: SierraBasinFrame): number {
+  if (seededFrame(frame)) ({ x, z } = sierraBasinPoint(x, z, frame))
   const bank = x < 0 ? x >= -39 && x <= -23.5 : x >= 25 && x <= 39
   return bank && z >= -22 && z <= -7 ? scale * (1 + 0.46 * smoothstep(1, 1.21, scale)) : scale
 }
 
 /** Survey two pairs behind the inlet points. Forest placement can reject every trial for a slot. */
-export function sierraHeadlandFirSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+export function sierraHeadlandFirSites(heightAt: (x: number, z: number) => number, seed: number, cover: number,
+  frame?: SierraBasinFrame): ShorePlantSite[] {
   const sites: ShorePlantSite[] = []
   if (!(cover > 0)) return sites
+  const seeded = seededFrame(frame)
+  if (seeded) {
+    // Survey in basin coordinates, where the inlet points lie, and return world sites.
+    const world = heightAt
+    heightAt = (bx, bz) => { const w = sierraWorldPoint(bx, bz, frame); return world(w.x, w.z) }
+  }
   HEADLAND_FIRS.forEach(([x, z], slot) => {
     const companion = slot % 2 === 1
     if (companion && cover < 0.55) return
@@ -153,28 +234,39 @@ export function sierraHeadlandFirSites(heightAt: (x: number, z: number) => numbe
     trials.sort((a, b) => b.score - a.score)
     for (const { site } of trials) sites.push(site)
   })
-  return sites
+  return seeded ? sites.map(site => ({ ...site, ...sierraWorldPoint(site.x, site.z, frame) })) : sites
 }
 
 /** Candidates in preference order within each slot. Forest placement still checks the rooted footprint. */
-export function sierraShorePlantSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+export function sierraShorePlantSites(heightAt: (x: number, z: number) => number, seed: number, cover: number,
+  frame?: SierraBasinFrame): ShorePlantSite[] {
   const sites: ShorePlantSite[] = []
   if (!(cover > 0)) return sites
-  ISLET_TREES.forEach(([x, z], slot) => {
-    if (slot > 0 && cover < 0.5) return
-    const scale = (slot === 0 ? 0.77 : 0.61) + 0.09 * ((hash2(slot, 41, seed) & 255) / 255)
+  const seeded = seededFrame(frame)
+  // Islet anchors, world: the skerry's two krummholz, or the same two on every seeded islet.
+  const isletTrees = seeded ? isletAnchors(frame, ISLET_TREES) : ISLET_TREES.map(([x, z], k) => ({ x, z, islet: 0, k }))
+  isletTrees.forEach(({ x, z, k }, slot) => {
+    if (k > 0 && cover < 0.5) return
+    const scale = (k === 0 ? 0.77 : 0.61) + 0.09 * ((hash2(slot, 41, seed) & 255) / 255)
     for (const [dx, dz] of [[0, 0], ...BANK_DIRECTIONS]) {
       const sx = x + dx * 2.5, sz = z + dz * 2.5
-      if (sierraIsletFootprint(sx, sz)) sites.push({ slot, x: sx, z: sz, scale, tree: true })
+      if (sierraIsletFootprint(sx, sz, frame)) sites.push({ slot, x: sx, z: sz, scale, tree: true })
     }
   })
-  WILLOW_BANKS.forEach(([x, z], bank) => {
+  // Willow banks, world: the mainland banks carried out of basin coordinates, then the islets' banks.
+  const banks = seeded
+    ? [...WILLOW_BANKS.slice(0, 4).map(([x, z]) => sierraWorldPoint(x, z, frame)), ...isletAnchors(frame, WILLOW_BANKS.slice(4))]
+    : WILLOW_BANKS.map(([x, z]) => ({ x, z }))
+  // Slots after the islet trees: 2 + bank * 3 + layer, exactly as before when there are two islet trees.
+  const firstBankSlot = Math.max(2, isletTrees.length)
+  const mainland = 4
+  banks.forEach(({ x, z }, bank) => {
     const candidates: { x: number; z: number; shelter: number; y: number }[] = []
     const phase = 2 * Math.PI * ((hash2(bank, 43, seed) & 1023) / 1024)
     for (let i = 0; i < 44; i++) {
       const angle = phase + i * 2.39996323, reach = 2.2 * Math.sqrt(i)
       const sx = x + reach * Math.cos(angle), sz = z + reach * Math.sin(angle)
-      if (bank >= 4 && !sierraIsletFootprint(sx, sz)) continue
+      if (bank >= mainland && !sierraIsletFootprint(sx, sz, frame)) continue
       const y = heightAt(sx, sz)
       if (!(y >= SIERRA_PLANT_HEIGHT && y <= 5.6)) continue
       let wet = false, open = 0, shelter = 0
@@ -194,10 +286,67 @@ export function sierraShorePlantSites(heightAt: (x: number, z: number) => number
       candidates.sort((a, b) => score(b) - score(a))
       for (const c of candidates) {
         const scale = 0.62 + 0.27 * layer + 0.19 * c.shelter
-        sites.push({ slot: 2 + bank * 3 + layer, x: c.x, z: c.z, scale, tree: false })
+        sites.push({ slot: firstBankSlot + bank * 3 + layer, x: c.x, z: c.z, scale, tree: false })
       }
     }
   })
+  return sites
+}
+
+/** The skerry the fixed islet coordinates were laid out on: centre, and its ellipse radii along and across. */
+const SKERRY = { x: -41, z: -305, along: 24, across: 19 }
+
+/**
+ * World anchors on every seeded islet for points laid out on today's skerry: each point's offset from the
+ * skerry's centre, scaled to the islet's size and turned to its axis.
+ */
+function isletAnchors(frame: SierraBasinFrame, points: readonly (readonly [number, number])[]): { x: number; z: number; islet: number; k: number }[] {
+  const out: { x: number; z: number; islet: number; k: number }[] = []
+  frame.islets.forEach((islet, i) => {
+    points.forEach(([px, pz], k) => {
+      // The skerry's long axis runs along basin z; the islet's along its own axis.
+      const u = (pz - SKERRY.z) / SKERRY.along * islet.along, v = (px - SKERRY.x) / SKERRY.across * islet.across
+      out.push({ x: islet.x + islet.axis.x * u - islet.axis.z * v, z: islet.z + islet.axis.z * u + islet.axis.x * v, islet: i, k })
+    })
+  })
+  return out
+}
+
+/** Small trees on the islet's dry core (#762), between its two krummholz. */
+const ISLET_GROVE = [[-47, -297], [-35, -311], [-44, -315], [-34, -297]] as const
+/** forest.ts SPECIES.broadleaf: drawn in Sierra worlds as a small alder, a multi-stemmed thicket below scale 0.5. */
+export const SIERRA_ALDER_SPECIES = 1
+export const SIERRA_ISLET_GROVE_SLOT = 200
+
+/**
+ * Candidates for a small grove on the islet, in preference order within each slot: small alders,
+ * as in the reference's wooded islets. Their stems carry colliders, so forest
+ * placement offers them only to worlds made at Alpine revision 1 or later.
+ */
+export function sierraIsletGroveSites(heightAt: (x: number, z: number) => number, seed: number, cover: number,
+  frame?: SierraBasinFrame): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  const slots = Math.max(1, Math.min(ISLET_GROVE.length, Math.round(ISLET_GROVE.length * Math.min(1, cover * 1.6))))
+  // On a seeded frame every islet gets the grove, laid out on it as on the skerry.
+  const anchors = seededFrame(frame)
+    ? isletAnchors(frame, ISLET_GROVE.slice(0, slots))
+    : ISLET_GROVE.slice(0, slots).map(([x, z], k) => ({ x, z, islet: 0, k }))
+  for (let slot = 0; slot < anchors.length; slot++) {
+    const { x, z } = anchors[slot]
+    const bits = hash2(slot, 57, seed)
+    const species = SIERRA_ALDER_SPECIES
+    const scale = 0.5 + 0.3 * (((bits >>> 4) & 255) / 255)
+    const phase = 2 * Math.PI * (((bits >>> 12) & 1023) / 1024)
+    for (let i = 0; i < 10; i++) {
+      const reach = 1.4 * Math.sqrt(i), angle = phase + i * 2.39996323
+      const sx = x + reach * Math.cos(angle), sz = z + reach * Math.sin(angle)
+      if (!sierraIsletFootprint(sx, sz, frame)) continue
+      const y = heightAt(sx, sz)
+      if (!(y >= SIERRA_PLANT_HEIGHT + 0.25 && y <= 6)) continue
+      sites.push({ slot: SIERRA_ISLET_GROVE_SLOT + slot, x: sx, z: sz, scale, tree: true, species })
+    }
+  }
   return sites
 }
 
