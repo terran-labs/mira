@@ -28,9 +28,9 @@
  * each pose by overriding the chase camera's update. Frames come from game.snapshot(), the
  * world without the interface.
  *
- * Poses are fixed world coordinates in POSES below, so a run after an art change photographs
- * the same ground. --discover searches the terrain for each view instead and prints the poses
- * it found (paste them into POSES); a seed without baked poses is discovered automatically.
+ * Every view is found on each run from the world's own heights, water, trees and herd. The
+ * search is deterministic, so the same world gives the same cameras and before/after pairs match;
+ * a world whose land moved gets cameras that fit it. poses-<seed>.json records what was chosen.
  *
  * It is a camera, not a check: it exits non-zero only when it could not take the pictures.
  */
@@ -54,7 +54,7 @@ const LOCAL_HOUR = 10 // mid-morning where the camera stands
 /** Every view, in sheet order, with what it is for. */
 const VIEWS = {
   lake: 'Across the lake toward the split peak',
-  westwall: 'West wall across the lake',
+  flank: 'Nearest flank mass across the lake',
   fir: 'Close fir from 6 m',
   grove: 'Grove edge from 40 m',
   shore: 'Shoreline at water level along the bank',
@@ -70,39 +70,19 @@ const VIEWS = {
 }
 
 /**
- * Baked poses: [eye x, y, z], [target x, y, z], vertical field of view. Found with --discover on
- * feature/762-alpine-next at 4aab0822c and chosen by eye; keep them when the art changes so
- * before and after frames match. Re-bake only when the landform itself moves.
+ * Poses are retired: see POSES below.
  */
 /** Where to search for a view on a seed, when a builder names a spot. */
-const HINTS = { 373048: { wallfoot: [-240, -432] } }
+const HINTS = {} // the old wallfoot hint belonged to the landform before the 19 December reshape
 
-const POSES = {
-  1: {
-    lake: { from: [1.67,4.34,-4.16], target: [158.58,177.29,-870.06], fov: 62 },
-    westwall: { from: [174.88,3.92,-181.53], target: [-725.12,95.12,-181.53], fov: 62 },
-    fir: { from: [-77.49,2.38,-142.63], target: [-77.49,7.29,-136.63], fov: 70 },
-    grove: { from: [79.31,28.9,-458.37], target: [79.31,29.91,-410.37], fov: 60 },
-    shore: { from: [61.99,0.45,-254.32], target: [93.19,1.5,-203.07], fov: 66 },
-    valley: { from: [-357.36,117.24,-334.61], target: [233.93,15,-89.69], fov: 62 },
-    alpine: { from: [-288.33,435.3,-482.05], target: [12.19,174.12,-181.53], fov: 62 },
-    wallfoot: { from: [-86.97,26.65,-599.94], target: [-35.23,70.4,-621.37], fov: 70 },
-  },
-  373048: {
-    lake: { from: [-1.41,4.41,-3.42], target: [159.94,177.24,-848.15], fov: 62 },
-    westwall: { from: [142.32,3.61,-177.87], target: [-617.68,85.44,-177.87], fov: 62 },
-    fir: { from: [-112.23,1.91,-96.98], target: [-116.47,5.44,-101.22], fov: 70 },
-    grove: { from: [206.04,27.67,-485.15], target: [206.04,30.1,-437.15], fov: 60 },
-    shore: { from: [77.26,0.45,-305.94], target: [72.29,1.5,-246.15], fov: 66 },
-    valley: { from: [-333.72,134.56,-311.8], target: [183.66,15,-97.5], fov: 62 },
-    alpine: { from: [-204.81,292.93,-468.88], target: [-10.36,117.17,-177.87], fov: 62 },
-    wallfoot: { from: [-173.69,27.46,-357.15], target: [-184.04,58.72,-395.79], fov: 70 },
-  },
-}
+// Retired 19 December 2026: the land, the trees and the herd change from branch to branch and
+// night to night, so every view is found on each run from the world itself. Discovery is
+// deterministic, so the same world gives the same poses and before/after pairs still match.
+const POSES = {}
 
 const usage = 'Usage: tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir> [--seeds 373048,1] [--views a,b] [--phone] [--before <dir>] [--clip <view> --seconds N] [--discover] [--require-revision N] [--timeout s]'
 function parseArgs(argv) {
-  const o = { seeds: [373048, 1], views: ['lake', 'westwall', 'fir', 'grove', 'shore', 'valley', 'alpine'], phone: false, discover: false, timeout: 170, seconds: 8 }
+  const o = { seeds: [373048, 1], views: ['lake', 'flank', 'fir', 'grove', 'shore', 'valley', 'alpine'], phone: false, discover: false, timeout: 170, seconds: 8 }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { const v = argv[++i]; if (v === undefined) throw new Error(`${a} needs a value\n${usage}`); return v }
     if (a === '--worktree') o.worktree = next()
@@ -121,6 +101,8 @@ function parseArgs(argv) {
     else throw new Error(`Unknown argument ${a}\n${usage}`)
   }
   if (!o.worktree || !o.out) throw new Error(usage)
+  o.views = o.views.map(v => v === 'westwall' ? 'flank' : v)
+  if (o.clip === 'westwall') o.clip = 'flank'
   for (const v of [...o.views, ...(o.clip ? [o.clip] : [])]) if (!VIEWS[v]) throw new Error(`Unknown view ${v}; views: ${Object.keys(VIEWS).join(', ')}`)
   if (o.seeds.some(s => !Number.isInteger(s))) throw new Error('Seeds are integers')
   if (o.clip) { o.views = [o.clip]; if (!(o.seconds > 0 && o.seconds <= 60)) throw new Error('--seconds is 1 to 60') }
@@ -272,7 +254,8 @@ function discoverPoses(names, hints = {}) {
   // 3 + 2.5 x scale, top 4 + 12 x scale above its base. A sightline is open when no crown (other
   // than the excluded subjects) holds any point of it short of the last `keep` metres, and the
   // eye itself stands outside every crown.
-  const crownR = t => 3 + 2.5 * t[3], crownTop = t => t[1] + 4 + 12 * t[3]
+  // Re-measured against the conifers merged on 19 December 2026, whose crowns are wider.
+  const crownR = t => 3.5 + 3.2 * t[3], crownTop = t => t[1] + 4 + 14 * t[3]
   const crownsClear = (a, b, exclude = () => false, keep = 0) => {
     const len = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.max(2, Math.ceil(len / 1.5))
     for (const t of trees) {
@@ -309,7 +292,7 @@ function discoverPoses(names, hints = {}) {
   const poses = {}, notes = {}
   const yawTo = (a, b) => Math.atan2(b[0] - a[0], -(b[2] - a[2]))
 
-  if (names.includes('lake') || names.includes('westwall')) {
+  if (names.includes('lake') || names.includes('flank')) {
     // Lake: stand on the bank on the side nearest the pad, look across the water at the highest
     // ground beyond. The split peak is the tallest thing in that cone.
     const fromPad = yawTo([lakeC[0], 0, lakeC[1]], [pad.x, 0, pad.z])
@@ -327,17 +310,34 @@ function discoverPoses(names, hints = {}) {
       lakePose = { from: eye, target: tgt, fov: 62 }; break
     }
     if (lakePose) poses.lake = lakePose; else notes.lake = 'No dry bank facing the lake'
-    // West wall: from the east bank, look due west across the water at the wall.
-    const s = shoreAt(Math.PI / 2)
-    if (s) {
-      const ex = s.x + 5, ez = s.z, eye = [ex, Math.max(h(ex, ez), surface) + 2.2, ez]
-      const p = peakAlong(ex, ez, -Math.PI / 2, 900)
-      if (p) poses.westwall = { from: eye, target: [p[0], eye[1] + (p[1] - eye[1]) * 0.45, p[2]], fov: 62 }
+    // Flank: the nearest mass beside the lake. Walk out from the lake centre on every bearing to
+    // the first ground 80 m above the water; take the nearest such mass that is not the lake
+    // view's own peak (more than 40 degrees off its bearing), stand on the opposite bank and look
+    // across the water at it.
+    const lakeYaw = poses.lake ? yawTo(poses.lake.from, poses.lake.target) : null
+    let mass = null
+    for (let b = 0; b < 36; b++) {
+      const yaw = b * Math.PI / 18
+      if (lakeYaw !== null && Math.abs(((yaw - lakeYaw + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.7) continue
+      for (let d = 60; d <= 700; d += 15) {
+        const x = lakeC[0] + Math.sin(yaw) * d, z = lakeC[1] - Math.cos(yaw) * d
+        if (h(x, z) - surface > 80) { if (!mass || d < mass.d) mass = { d, yaw, x, z }; break }
+      }
     }
-    if (!poses.westwall) notes.westwall = 'No east bank'
+    if (mass) {
+      const bank = shoreAt(mass.yaw + Math.PI)
+      if (bank) {
+        const ex = bank.x + Math.sin(mass.yaw + Math.PI) * 5, ez = bank.z - Math.cos(mass.yaw + Math.PI) * 5
+        const eye = [ex, Math.max(h(ex, ez), surface) + 2.2, ez]
+        let top = null
+        for (let k = -3; k <= 3; k++) { const p = peakAlong(ex, ez, mass.yaw + k * 0.05, mass.d + 600); if (p && (!top || p[1] > top[1])) top = p }
+        if (top) poses.flank = { from: eye, target: [top[0], eye[1] + (top[1] - eye[1]) * 0.4, top[2]], fov: 62, massAt: [+mass.x.toFixed(1), +mass.z.toFixed(1)], massDistance: mass.d }
+      }
+    }
+    if (!poses.flank) notes.flank = 'No mass 80 m above the lake within 700 m, or no bank opposite it'
   }
   if (names.includes('fir')) {
-    const firs = trees.filter(t => t[4] === firSpecies && crownR(t) < 5.5) // crown edge inside 6 m
+    const firs = trees.filter(t => t[4] === firSpecies && crownR(t) < 5.6) // crown edge inside 6 m
       .map(t => ({ t, d: Math.hypot(t[0] - lakeC[0], t[2] - lakeC[1]) })).sort((a, b) => a.d - b.d)
     for (const { t } of firs) {
       for (let k = 0; k < 8; k++) {
@@ -345,6 +345,7 @@ function discoverPoses(names, hints = {}) {
         if (!dry(ex, ez)) continue
         const eye = [ex, h(ex, ez) + 1.7, ez], tgt = [t[0], t[1] + 5, t[2]] // trunk and lower crown
         const own = o => o[0] === t[0] && o[2] === t[2]
+        if (trees.some(o => !own(o) && Math.hypot(o[0] - ex, o[2] - ez) < crownR(o) + 1.5)) continue
         if (clear(eye, tgt) && crownsClear(eye, tgt, own)) { poses.fir = { from: eye, target: tgt, fov: 70, subject: t.slice(0, 4) }; break }
       }
       if (poses.fir) break
@@ -360,7 +361,7 @@ function discoverPoses(names, hints = {}) {
       for (let k = 0; k < 16 && !poses.grove; k++) {
         const a = k * Math.PI / 8, ex = cx + Math.sin(a) * 48, ez = cz - Math.cos(a) * 48 // ~40 m to the edge
         if (!dry(ex, ez)) continue
-        if (!openEye(ex, ez, 2)) continue
+        if (!openEye(ex, ez, 6)) continue
         const eye = [ex, h(ex, ez) + 1.8, ez], tgt = [cx, cy + 6, cz]
         if (clear(eye, tgt) && crownsClear(eye, tgt, o => Math.hypot(o[0] - cx, o[2] - cz) < 22)) poses.grove = { from: eye, target: tgt, fov: 60, subject: [cx, cy, cz, n] }
       }
@@ -435,6 +436,13 @@ function discoverPoses(names, hints = {}) {
         let wallAt = null
         for (let d = 40; d <= 60 && wallAt === null; d += 2) if (foot(d + 10) - foot(d) > 6) wallAt = d
         if (wallAt === null) continue
+        // Across +-30 degrees, the ground short of the wall must stay low: no near slope filling the frame.
+        let side = true
+        for (const off of [-0.52, -0.26, 0.26, 0.52]) for (let r = 8; r < wallAt * 0.8 && side; r += 6) {
+          const px = x + Math.sin(yaw + off) * r, pz = z - Math.cos(yaw + off) * r
+          if (h(px, pz) - y > 3 + r * 0.15) side = false
+        }
+        if (!side) continue
         const rise = foot(wallAt + 80) - foot(wallAt)
         const score = rise - (hints.wallfoot ? Math.hypot(x - centre[0], z - centre[1]) * 0.3 : 0)
         if (rise > 50 && (!best || score > best.score)) {
@@ -1104,7 +1112,7 @@ async function capturePass(context, origin, seed, mode, views) {
   if (staleViews.size) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => !staleViews.has(v)))
   // The herd's home moves between branches, so meadow is always found on this world.
   // Trees and herds change from branch to branch, so views framed on them are found on every run.
-  for (const dynamic of ['meadow', 'arrival', 'treeline', 'fir', 'grove', 'snowwall', 'treeband', 'treeclump']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
+  for (const dynamic of []) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
