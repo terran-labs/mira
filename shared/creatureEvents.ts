@@ -29,6 +29,16 @@ export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
 export const CREATURE_PLANS = { sierraDeer: 1 } as const
+/**
+ * Each plan's animals: members per group, by plan key. A record for any other plan, group or
+ * member is refused when it is read, by the room and by clients alike, so everything the room
+ * keeps is bounded by the animals that really exist. A plan whose groups change updates this in
+ * the same change (tests/world/creatures-room-trip.test.ts compares it with the planned family).
+ */
+export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> = {
+  // The Sierra's mule deer: one family, a doe, her fawn and a buck.
+  [CREATURE_PLANS.sierraDeer]: [3],
+}
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
 export const CREATURE_EVENT_LEAD = 0.5
@@ -45,8 +55,6 @@ export const CREATURE_TRIP_MAX = 60
  * standing still, so cannot also be the fast vehicle.
  */
 export const CREATURE_LIVE_PER_PERSON = 3
-/** Live trips a room holds at once, whoever they concern: what bounds a newcomer's welcome. */
-export const CREATURE_ROOM_LIVE_MAX = 64
 /**
  * What each kind of trip may be, shared by the client that plans it and the room that checks it:
  *  - `least`: the fewest seconds it stands at the far end, so the shortest trip there can be;
@@ -64,18 +72,17 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
   [CREATURE_ASIDE]: { least: 1, most: 40, cooldown: 30 },
 }
 export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].cooldown
-/** Cool-downs the room keeps at once; while full it refuses new claims. */
-export const CREATURE_COOLDOWNS_MAX = 256
 
-/** A trip of a kind this build knows, and of a length that kind can be. */
-export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'>): boolean {
+/**
+ * A trip of a kind this build knows, of a length that kind can be and, given the room time `now`,
+ * with at least that much of it still to come: a trip already over, or nearly, is refused.
+ */
+export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'>, now = e.start): boolean {
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  return Boolean(limits) && length >= limits.least && length <= limits.most
+  return Boolean(limits) && length >= limits.least && length <= limits.most && e.end - now >= limits.least
 }
 
-/** Plan keys the room accepts. */
-export const isCreaturePlan = (plan: number) => (Object.values(CREATURE_PLANS) as number[]).includes(plan)
 
 /** Target coordinates beyond this many quarter metres (2 km) are refused. */
 const QUARTER_LIMIT = 8000
@@ -114,6 +121,9 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (!Array.isArray(raw) || raw.length !== 9) return null
   const [plan, group, member, kind, start, end, x, z, who] = raw as unknown[]
   if (!byte(plan) || !byte(group) || !byte(member) || !byte(kind) || kind === 0) return null
+  // Only an animal that exists.
+  const shape = CREATURE_PLAN_SHAPES[plan]
+  if (!shape || group >= shape.length || member >= shape[group]) return null
   if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) return null
   if (!(end > start) || end - start > CREATURE_TRIP_MAX) return null
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null

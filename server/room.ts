@@ -99,8 +99,8 @@ import {
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
-  CREATURE_COOLDOWNS_MAX, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_ROOM_LIVE_MAX, CREATURE_TRIP_LIMITS,
-  creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, isCreaturePlan, type CreatureEvent,
+  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS,
+  creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../shared/creatureEvents'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
@@ -470,8 +470,9 @@ export class Room {
   private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
   /**
    * Per animal, whose trip it last took and the room second until which that person may not
-   * claim it again (CREATURE_TRIP_LIMITS cooldown). At most CREATURE_COOLDOWNS_MAX entries;
-   * expired ones are swept at most once a second (`cooledAt`, room seconds).
+   * claim it again (CREATURE_TRIP_LIMITS cooldown). One entry per real animal at most, since a
+   * record names only animals in CREATURE_PLAN_SHAPES; expired ones are swept at most once a
+   * second (`cooledAt`, room seconds) and read as absent until then.
    */
   private readonly cooldowns = new Map<number, { who: number; until: number }>()
   private cooledAt = -Infinity
@@ -2261,10 +2262,10 @@ export class Room {
    */
   private onCreature(player: Player, raw: unknown): void {
     const e = decodeCreatureEvent(raw)
-    if (!e || player.heldUntil || !isCreaturePlan(e.plan) || !creatureTripFits(e)) return
+    if (!e || player.heldUntil) return
     if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
     const now = this.now() / 1000
-    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW) return
+    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return
     for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
     if (now - this.cooledAt >= 1) {
       this.cooledAt = now
@@ -2272,15 +2273,13 @@ export class Room {
     }
     const key = creatureKey(e)
     if (this.creatures.get(key)?.blocking) return
-    // Bounds: a few trips per person, a room's worth in all (each goes in a newcomer's welcome),
-    // and no claiming the same animal again straight after its last trip for you.
-    if (this.creatures.size >= CREATURE_ROOM_LIVE_MAX && !this.creatures.has(key)) return
+    // Every map here holds at most one entry per real animal. Bounds per person: a few trips
+    // at once, and no claiming the same animal again straight after its last trip for you.
     let mine = 0
     for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
     if (mine >= CREATURE_LIVE_PER_PERSON) return
     const held = this.cooldowns.get(key)
     if (held && held.who === e.who && held.until > now) return
-    if (!held && this.cooldowns.size >= CREATURE_COOLDOWNS_MAX) return
     this.creatures.set(key, { e, blocking: true })
     this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
     this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })

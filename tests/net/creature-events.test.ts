@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_REVISIT_COOLDOWN, CREATURE_ROOM_LIVE_MAX, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
+  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
   CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -17,8 +17,8 @@ describe('creature record on the wire', () => {
   it('comes back exactly, at the extremes of every field', () => {
     const cases: CreatureEvent[] = [
       { plan: 1, group: 0, member: 1, kind: CREATURE_VISIT, start: 1_800_000_000.5, end: 1_800_000_013.123456789, x: -412, z: 880, who: 3 },
-      { plan: 255, group: 255, member: 255, kind: 255, start: 0.25, end: 0.25 + CREATURE_TRIP_MAX, x: 8000, z: -8000, who: 0xffff },
-      { plan: 0, group: 0, member: 0, kind: CREATURE_ASIDE, start: 2 ** 31 + 0.5, end: 2 ** 31 + 0.75, x: 0, z: 0, who: BOT_ID_BASE + 63 },
+      { plan: 1, group: 0, member: 2, kind: 255, start: 0.25, end: 0.25 + CREATURE_TRIP_MAX, x: 8000, z: -8000, who: 0xffff },
+      { plan: 1, group: 0, member: 0, kind: CREATURE_ASIDE, start: 2 ** 31 + 0.5, end: 2 ** 31 + 0.75, x: 0, z: 0, who: BOT_ID_BASE + 63 },
     ]
     for (const e of cases) {
       const text = JSON.stringify({ type: 'creature', e: encodeCreatureEvent(e) })
@@ -26,11 +26,12 @@ describe('creature record on the wire', () => {
     }
   })
 
-  it('refuses anything out of shape or range', () => {
+  it('refuses anything out of shape or range, and any animal its plan does not have', () => {
     const good = encodeCreatureEvent({ plan: 1, group: 0, member: 1, kind: 1, start: 100, end: 110, x: 4, z: 8, who: 2 })
     expect(decodeCreatureEvent(good)).not.toBeNull()
     const bad: unknown[] = [null, 'x', {}, good.slice(0, 8), [...good, 1]]
-    for (const [i, value] of [[0, 256], [1, -1], [2, 1.5], [3, 0], [4, Number.NaN], [5, 100], [5, 100 + CREATURE_TRIP_MAX + 1],
+    const shape = CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer]
+    for (const [i, value] of [[0, 256], [0, 0], [0, 2], [1, shape.length], [2, shape[0]], [2, 255], [1, -1], [2, 1.5], [3, 0], [4, Number.NaN], [5, 100], [5, 100 + CREATURE_TRIP_MAX + 1],
       [6, 8001], [7, 0.25], [8, 0], [8, 0x10000], [3, '1']] as const) {
       const copy: unknown[] = [...good]; copy[i] = value; bad.push(copy)
     }
@@ -134,12 +135,13 @@ describe('creature records in the room', () => {
   })
 
   // One person must not be able to hold every animal, or flood the welcome everyone else receives.
-  it('holds a person to a few live trips at once, and refuses a plan the room does not know', () => {
+  it('holds a person to a few live trips at once, and refuses an animal or plan the room does not know', () => {
     const a = join('A'), b = join('B')
-    for (let member = 0; member <= CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member }))
+    expect(CREATURE_LIVE_PER_PERSON).toBeLessThanOrEqual(CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer][0])
+    for (let member = 0; member < CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member }))
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
-    propose(b.peer, trip(b.id, { plan: 2, member: 9 }))
-    propose(b.peer, trip(b.id, { plan: 0, member: 9 }))
+    clock += 13_000
+    for (const over of [{ plan: 2 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
     expect(heard(b.peer)).toHaveLength(CREATURE_LIVE_PER_PERSON)
   })
 
@@ -161,32 +163,48 @@ describe('creature records in the room', () => {
     expect(heard(b.peer).at(-1)).toEqual(other)
   })
 
-  it('caps a room at its live trips, keeps them from an old client\'s welcome, and hands them to a current one', () => {
-    // Past twelve people only so a room reaches its cap quickly; churn reaches it in a real one.
-    room = new Room('test-big', { now: () => clock, maxPlayers: 40 })
-    const people = Array.from({ length: Math.ceil(CREATURE_ROOM_LIVE_MAX / CREATURE_LIVE_PER_PERSON) + 2 }, (_, i) => join(`P${i}`))
-    for (const [g, p] of people.entries()) {
-      for (let member = 0; member < CREATURE_LIVE_PER_PERSON; member++) propose(p.peer, trip(p.id, { kind: CREATURE_ASIDE, group: g, member }))
-    }
-    expect(heard(people[0].peer)).toHaveLength(CREATURE_ROOM_LIVE_MAX)
+  it('keeps its live trips out of an old client\'s welcome, and hands them to a current one', () => {
+    const people = [join('P0'), join('P1'), join('P2')]
+    for (const [member, p] of people.entries()) propose(p.peer, trip(p.id, { kind: CREATURE_ASIDE, member }))
+    expect(heard(people[0].peer)).toHaveLength(3)
     const old = join('Old', false)
     expect(old.peer.longest).toBeLessThanOrEqual(MAX_JSON_BYTES)
     expect(old.peer.all('welcome')[0]!.creatures).toBeUndefined()
-    expect(join('New').peer.all('welcome')[0]!.creatures).toHaveLength(CREATURE_ROOM_LIVE_MAX)
+    expect(join('New').peer.all('welcome')[0]!.creatures).toHaveLength(3)
   })
 
   // A trip of no real length never counts against anyone; a long aside could hold an animal.
-  it('refuses a trip shorter or longer than its kind allows, and a kind it does not know', () => {
+  it('refuses a trip shorter or longer than its kind allows, one already over, and a kind it does not know', () => {
     const a = join('A')
     propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 0.5 + 0.001 }))
-    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member: 2, end: now() + 0.5 + 0.9 }))
-    propose(a.peer, trip(a.id, { member: 3, end: now() + 0.5 + 2.4 }))
-    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member: 4, end: now() + 0.5 + 45 }))
-    propose(a.peer, trip(a.id, { kind: 3, member: 5 }))
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 0.5 + 0.9 }))
+    propose(a.peer, trip(a.id, { end: now() + 0.5 + 2.4 }))
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 0.5 + 45 }))
+    propose(a.peer, trip(a.id, { kind: 3 }))
+    // Inside the window and the right length, but over before anyone could see it.
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, start: now() - 2, end: now() - 1 }))
+    propose(a.peer, trip(a.id, { start: now() - 2, end: now() + 1 }))
     expect(heard(a.peer)).toHaveLength(0)
     propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 0.5 + 1 }))
-    propose(a.peer, trip(a.id, { member: 3, end: now() + 0.5 + 2.5 }))
+    propose(a.peer, trip(a.id, { member: 2, end: now() + 0.5 + 2.5 }))
     expect(heard(a.peer)).toHaveLength(2)
+  })
+
+  // The room keeps nothing for animals that do not exist or trips already over, so a flood from
+  // one client leaves every real animal free for everyone else.
+  it('lets another person claim an animal at once after one client floods it with 300 claims', () => {
+    const a = join('A'), b = join('B')
+    for (let i = 0; i < 300; i++) {
+      clock += 25
+      const n = i % 3
+      propose(a.peer, n === 0 ? trip(a.id, { group: 1 + (i % 200), member: i % 250, kind: CREATURE_ASIDE })
+        : n === 1 ? trip(a.id, { member: 3 + (i % 250) })
+          : trip(a.id, { member: i % 3, kind: CREATURE_ASIDE, start: now() - 2, end: now() - 1 }))
+    }
+    expect(heard(b.peer)).toHaveLength(0)
+    const mine = trip(b.id)
+    propose(b.peer, mine)
+    expect(heard(b.peer)).toEqual([mine])
   })
 
   // Chained steps aside would let one client keep an animal the room cannot see a vehicle near.
@@ -204,5 +222,37 @@ describe('creature records in the room', () => {
     const again = trip(a.id, { kind: CREATURE_ASIDE, end: now() + 6 })
     propose(a.peer, again)
     expect(heard(b.peer).at(-1)).toEqual(again)
+  })
+
+  it('Nothing an attacker can send may lock another player out for longer than one honest trip of one animal', () => {
+    const attacker = join('Attacker'), other = join('Other')
+    const shape = CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer]
+    // The attacker sends an honest-shaped claim for every animal, as visits and steps aside in
+    // turn, at its full message budget for three minutes; the other player tries each animal
+    // twice a second. Longest wait the other player sees for each animal, in seconds:
+    const waitingSince: number[] = [], longest: number[] = [], mineUntil: number[] = []
+    const longestTrip = Math.max(...Object.values(CREATURE_TRIP_LIMITS).map(l => l.most))
+    for (let step = 0; step < 180 * 40; step++) {
+      clock += 25
+      const member = step % shape[0], kind = step % 2 ? CREATURE_VISIT : CREATURE_ASIDE
+      propose(attacker.peer, trip(attacker.id, { member, kind, end: now() + 0.5 + CREATURE_TRIP_LIMITS[kind].most }))
+      if (step % 20) continue
+      for (let m = 0; m < shape[0]; m++) {
+        // Not while its own trip still holds the animal: that is no lock-out.
+        if (now() < (mineUntil[m] ?? -Infinity)) continue
+        const before = heard(other.peer).filter(e => e!.who === other.id).length
+        propose(other.peer, trip(other.id, { member: m, kind: CREATURE_ASIDE, end: now() + 2 }))
+        const got = heard(other.peer).filter(e => e!.who === other.id).length > before
+        if (got) { waitingSince[m] = Number.NaN; mineUntil[m] = heard(other.peer).at(-1)!.end }
+        else {
+          if (Number.isNaN(waitingSince[m] ?? Number.NaN)) waitingSince[m] = now()
+          longest[m] = Math.max(longest[m] ?? 0, now() - waitingSince[m])
+        }
+      }
+    }
+    // One trip, started its lead after the claim, and the half second between the other's tries.
+    for (let m = 0; m < shape[0]; m++) expect(longest[m], `animal ${m}`).toBeLessThanOrEqual(longestTrip + CREATURE_EVENT_LEAD + 0.5)
+    // And the other player did get each animal, more than once.
+    for (let m = 0; m < shape[0]; m++) expect(heard(other.peer).filter(e => e!.who === other.id && e!.member === m).length).toBeGreaterThan(1)
   })
 })
