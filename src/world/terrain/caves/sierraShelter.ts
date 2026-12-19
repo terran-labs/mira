@@ -16,19 +16,17 @@
  *
  * Pure TypeScript: no three.js, no Rapier.
  */
-import type { TerrainData } from '../generate'
+import type { TerrainData, TerrainPass } from '../generate'
 import { HeightSampler } from '../sampler'
-import type { SierraBasinFrame } from '../sierraBasinFrame'
+import { type SierraBasinFrame, seededBasin, sierraBasinFrame } from '../sierraBasinFrame'
 import { homeIn } from '../sierraFauna/species'
 import { SIERRA_DEER_FAMILY } from '../sierraFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../sierraFauna/speciesSmall'
 import { reachableMouthFloor } from './mouthApproach'
-
-/**
- * No lowered cell nearer a road's centreline than this (m). Same as terrainInsets.ts
- * INSET_CARVE_ROAD_CLEAR on the insets branch (S2); import it from there once that merges.
- */
-const INSET_CARVE_ROAD_CLEAR = 23
+import { subSeed } from '../noise'
+import { carveCavern } from './cavernLayout'
+import { type CavernPlacement, deriveOpeningParams, floorAt, toWorld } from './cavernShape'
+import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 
 export const SHELTER_NEAR = 180
 // 420 m found no sheer wall on seeds 1 and 4242 (site check, 19 December 2026); 700 m finds one on all four.
@@ -181,4 +179,80 @@ export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, 
     }
   }
   return { site: best, scanned, rejected, qualifying }
+}
+
+/**
+ * How far the roof reaches in past the portal (where the wall first stands over the crown), as a
+ * share of the mouth's height, at least ROOF_DEPTH_MIN metres: the overhang itself. On a sloping
+ * foot the portal can sit several metres in, so the depth is counted from it, not from the mouth.
+ */
+const DEPTH_PER_MOUTH = 0.8
+const ROOF_DEPTH_MIN = 7
+/** Longest the cut may run in to find its portal (m). */
+const PORTAL_SEARCH = 30
+/** How far the carve runs out in front of the mouth (m). */
+const SHELTER_APRON = 8
+
+/**
+ * The shelter as a cavern placement: one short, chamberless cut under a stratified lintel (the
+ * karst-ledge profile), as wide and tall as its distance from the opening view asks. The cavern
+ * foundation does the rest (carve, volume, colliders, insets). Null when the wall does not cover
+ * the crown within a few metres of the mouth, which a sheer wall always should.
+ */
+export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPlacement | null {
+  const s = new HeightSampler(data)
+  const seed = subSeed(data.seed, 0x5e17)
+  const roofDepth = Math.max(ROOF_DEPTH_MIN, site.tall * DEPTH_PER_MOUTH)
+  let length = PORTAL_SEARCH + roofDepth
+  const half = site.wide / 2
+  const opening = deriveOpeningParams(seed, 'cavern', data.settings.look)
+  const c: CavernPlacement = {
+    x: site.x, z: site.z, y: site.floor, dirX: site.dirX, dirZ: site.dirZ,
+    length, bend: 0,
+    tunnelHalf: half, tunnelHeight: site.tall,
+    chamberLong: 0, chamberWide: 0, chamberHeight: 0,
+    apron: SHELTER_APRON, portal: 0,
+    centreX: 0, centreZ: 0,
+    clearRadius: Math.ceil((length + SHELTER_APRON) / 2 + half + 4),
+    seed,
+    archetype: 'cavern', kind: 'cavern',
+    ...opening,
+    // A flat stratified lintel reads as a granite overhang; the other profiles read as a cave.
+    profile: 'karst-ledge',
+    ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) },
+  }
+  const w = { x: 0, z: 0 }
+  // The portal: the first point along the axis where the wall stands a metre over the crown.
+  let portal = -1
+  for (let ls = 0.5; ls <= PORTAL_SEARCH; ls += 0.5) {
+    toWorld(c, ls, 0, w)
+    if (s.heightAt(w.x, w.z) - floorAt(c, ls) >= c.tunnelHeight + 1.2) { portal = ls; break }
+  }
+  if (portal < 0) return null
+  length = portal + roofDepth
+  c.length = length
+  c.portal = portal
+  c.clearRadius = Math.ceil((length + SHELTER_APRON) / 2 + half + 4)
+  toWorld(c, (length - SHELTER_APRON) / 2, 0, w)
+  c.centreX = w.x
+  c.centreZ = w.z
+  return c
+}
+
+/**
+ * The shelter pass: on Sierra worlds made with the seeded basin (revision 1 and later) and caves
+ * on, survey for a site and carve the shelter into it, before the forest is planted so no tree
+ * stands in it. Revision 0 worlds are never touched: every saved world keeps its ground.
+ */
+export const sierraShelterPass: TerrainPass = {
+  name: 'sierraShelter',
+  run(data: TerrainData): void {
+    if (!seededBasin(data) || !data.settings.caves) return
+    const site = surveySierraShelter(data, sierraBasinFrame(data)).site
+    if (!site) return
+    const c = shelterPlacement(data, site)
+    if (!c) return
+    carveCavern(data, c)
+    data.caverns = [...(data.caverns ?? []), c]
+  },
 }
