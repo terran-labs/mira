@@ -386,7 +386,7 @@ export class MarsRocks implements System {
         this.shoreStones.rebuild(stones, data.size)
         for (const stone of stones) {
           if (!stone.solid) continue
-          this.addSolidCollider({ ...stone, variant: 0, footMinY: stone.y }, this.shoreStones.colliderShape)
+          this.addSolidCollider({ ...stone, variant: 0, footMinY: stone.y }, this.shoreStones.colliderShape(stone.form))
           this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius + 0.3, topY: stone.y + stone.sy * 0.9 })
           this.solidPlanted++
         }

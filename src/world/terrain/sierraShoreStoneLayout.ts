@@ -20,12 +20,15 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import { isGlacialBasin } from './sierraBasin'
+import { sierraBasinFrame } from './sierraBasinFrame'
 import { alpineRevision } from './settings'
 import { sierraErraticClearsArrival } from './sierraErratics'
 import { sierraShoreOpen } from './sierraShore'
 
 /** 0: a boulder (rounded granite, fine and coarse meshes); 1: a cobble (small, drawn nearer). */
 export type ShoreStoneKind = 0 | 1
+/** A boulder's form (SierraShoreStones.ts): 0 loaf, 1 slab, 2 block, 3 split. Cobbles are 0. */
+export type ShoreForm = 0 | 1 | 2 | 3
 
 export interface SierraShoreStone {
   x: number
@@ -40,15 +43,16 @@ export interface SierraShoreStone {
   /** Horizontal footprint radius in metres. */
   radius: number
   kind: ShoreStoneKind
+  form: ShoreForm
   /** Large stones carry a collider and a bot obstacle. Always drawn (rank 0). */
   solid: boolean
   /** Draws while rank <= the share for the quality level. */
   rank: number
 }
 
-export const SIERRA_SHORE_BOULDER_CAP = 900
+export const SIERRA_SHORE_BOULDER_CAP = 340
 export const SIERRA_SHORE_COBBLE_CAP = 2600
-export const SIERRA_SHORE_SOLID_CAP = 110
+export const SIERRA_SHORE_SOLID_CAP = 160
 /** The rim of the boulder mesh in units of its scale (see buildShoreStoneGeometry). */
 export const SHORE_STONE_REACH = 1.12
 /** Solid stones are at least this wide, so a buggy meets what it sees. */
@@ -68,6 +72,31 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   if (!isGlacialBasin(data) || alpineRevision(data.settings) < 1) return []
   const seed = subSeed(data.seed, 7621)
   const size = data.size, half = size / 2
+  // The basin frame (#762): on a seeded world the lake, its islets and the pad move and turn by
+  // seed. An unseeded frame is the identity, and the fixed basin rectangle and islet below apply.
+  const frame = sierraBasinFrame(data)
+  const seeded = frame.revision >= 1
+  const isletCentres = seeded ? frame.islets : [{ ...ISLET, along: 0, across: 0, axis: { x: 0, z: -1 } }]
+  /** 1 on and close round an islet, 0 well away from every islet. */
+  const isletNear = (x: number, z: number): number => {
+    let near = 0
+    for (const islet of isletCentres) {
+      if (!seeded) { near = Math.max(near, 1 - smoothstep(18, 34, Math.hypot(x - islet.x, (z - islet.z) * 0.85))); continue }
+      // Its own ellipse, along and across its axis, with the old reach beyond the rim.
+      const dx = wrapDelta(x, islet.x, size), dz = wrapDelta(z, islet.z, size)
+      const u = dx * islet.axis.x + dz * islet.axis.z, v = -dx * islet.axis.z + dz * islet.axis.x
+      const rim = Math.hypot(u / islet.along, v / islet.across)
+      near = Math.max(near, 1 - smoothstep(0.85, 1.6, rim))
+    }
+    return near
+  }
+  const isletDistance = (x: number, z: number) =>
+    Math.min(...isletCentres.map(islet => Math.hypot(wrapDelta(x, islet.x, size), wrapDelta(z, islet.z, size))))
+  // The scan rectangle: today's basin, or the seeded lake's bounds with room for its banks.
+  const reach = seeded ? frame.lake.radius + 26 : 0
+  const scan = seeded
+    ? { x0: frame.lake.centre.x - reach, x1: frame.lake.centre.x + reach, z0: frame.lake.centre.z - reach, z1: frame.lake.centre.z + reach }
+    : { x0: -X_REACH, x1: X_REACH, z0: Z_MIN, z1: Z_MAX }
   const boulders: SierraShoreStone[] = [], cobbles: SierraShoreStone[] = []
   const forest = forestOccupancy(data)
   const structures = structuralOccupancy(data)
@@ -80,7 +109,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   /** Everything a stone of this reach must stay out of, whatever its size. */
   function siteClear(x: number, z: number, radius: number): boolean {
     if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return false
-    if (sierraShoreOpen(x, z) || !sierraErraticClearsArrival(x, z, radius)) return false
+    if (sierraShoreOpen(x, z, frame) || !sierraErraticClearsArrival(x, z, radius, frame)) return false
     if (structures.overlaps(x, z, radius, 1.5)) return false
     for (const road of data.roads) {
       const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 2.5
@@ -104,17 +133,39 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
    * A rounded boulder. `crown` asks for the top to stand that far above the water (a stone in
    * the shallows); otherwise it is sunk into the ground by part of its height.
    */
-  function boulder(x: number, z: number, s: number, bits: number, rank: number, crown?: number): SierraShoreStone | undefined {
+  interface BoulderOptions {
+    /** The top stands this far above the water (a stone in the shallows). */
+    crown?: number
+    /** Ground at the centre at least this high: 0.05 keeps a stone on the dry side of the waterline. */
+    minGround?: number
+    /** Least upward normal of the ground it rests on. */
+    minNormal?: number
+    /** Clearance from tree and shrub footprints: small for stones set among the bank plants. */
+    forestClear?: number
+  }
+  /** Forms by share: loaves, slabs, blocks and split boulders, each with its own proportions. */
+  const FORM_SHAPE = [
+    { x: [1.0, 1.32], z: [0.78, 1.0], y: [0.8, 1.1], tilt: 0.36 },
+    { x: [1.1, 1.45], z: [0.9, 1.2], y: [0.45, 0.65], tilt: 0.5 },
+    { x: [0.85, 1.05], z: [0.75, 0.95], y: [1.05, 1.35], tilt: 0.22 },
+    { x: [1.0, 1.25], z: [0.85, 1.05], y: [0.85, 1.05], tilt: 0.3 },
+  ] as const
+  function boulder(x: number, z: number, s: number, bits: number, rank: number, options: BoulderOptions = {}): SierraShoreStone | undefined {
+    const { crown, minGround = -2.6, minNormal = 0.55, forestClear = 0.9 } = options
     if (boulders.length >= SIERRA_SHORE_BOULDER_CAP) return
-    const sx = s * lerp(1.0, 1.32, unit(bits, 3))
-    const sz = s * lerp(0.78, 1.0, unit(bits, 13))
-    const sy = s * lerp(0.56, 0.82, unit(bits, 23))
+    const pick = unit(bits, 29)
+    const form: ShoreForm = pick < 0.4 ? 0 : pick < 0.62 ? 1 : pick < 0.84 ? 2 : 3
+    const shape = FORM_SHAPE[form]
+    const sx = s * lerp(shape.x[0], shape.x[1], unit(bits, 3))
+    const sz = s * lerp(shape.z[0], shape.z[1], unit(bits, 13))
+    // Tall enough to stand proud: a loaf about two thirds as high as it is wide once seated.
+    const sy = s * lerp(shape.y[0], shape.y[1], unit(bits, 23))
     const radius = SHORE_STONE_REACH * Math.max(sx, sz)
     if (!siteClear(x, z, radius)) return
-    if (forest.overlaps(x, z, radius, 0.9)) return
+    if (forest.overlaps(x, z, radius, forestClear)) return
     if (occupied.overlaps(x, z, radius * 0.5, 0)) return
     const ground = sampler.heightAndNormalAt(x, z, normal)
-    if (!Number.isFinite(ground) || normal.y < 0.62 || ground > 5.5 || ground < -2.6) return
+    if (!Number.isFinite(ground) || normal.y < minNormal || ground > 8 || ground < minGround) return
     // Lowest and highest ground under the rim: a stone never floats over a hollow.
     let low = ground, high = ground
     for (let i = 0; i < 6; i++) {
@@ -124,10 +175,10 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       low = Math.min(low, foot)
       high = Math.max(high, foot)
     }
-    // Sunk by part of its height at the centre, and always deep enough that its underside
-    // (0.62 of the vertical scale below the origin) reaches the lowest ground under the rim.
-    // Uphill it may be buried into the bank, as a stone on a slope is.
-    let y = Math.min(ground - sy * lerp(0.16, 0.34, unit(bits, 7)), low + sy * 0.52)
+    // Standing proud: the mesh spans 1.48 of its vertical scale (0.62 below the origin, 0.86
+    // above), so an origin at or just above the ground buries about a third of it. It is set
+    // lower only as far as the lowest ground under its rim needs, so it never floats.
+    let y = Math.min(ground + sy * lerp(0.02, 0.14, unit(bits, 7)), low + sy * 0.44)
     if (crown !== undefined) {
       // Top of the welded mesh is about 0.86 of the vertical scale above its origin.
       y = crown - sy * 0.86
@@ -135,10 +186,16 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     }
     const exposed = y + sy * 0.86 - ground
     if (exposed < sy * 0.36) return
-    const solid = radius >= SOLID_RADIUS && exposed > 0.42 && solids < SIERRA_SHORE_SOLID_CAP
+    // More than half buried at its centre means a slope too steep to stand on: leave it out
+    // rather than press it into the bank.
+    if (crown === undefined && y < ground - sy * 0.16) return
+    // A stone large enough to need a collider is left out once the colliders are spent, rather
+    // than drawn as one a vehicle would pass through.
+    const solid = radius >= SOLID_RADIUS && exposed > 0.42
+    if (solid && solids >= SIERRA_SHORE_SOLID_CAP) return
     const stone: SierraShoreStone = {
-      x, y, z, sx, sy, sz, radius, kind: 0, solid,
-      yaw: unit(bits, 0) * TAU, pitch: (unit(bits, 9) - 0.5) * 0.36, roll: (unit(bits, 19) - 0.5) * 0.3,
+      x, y, z, sx, sy, sz, radius, kind: 0, form, solid,
+      yaw: unit(bits, 0) * TAU, pitch: (unit(bits, 9) - 0.5) * shape.tilt, roll: (unit(bits, 19) - 0.5) * shape.tilt * 0.85,
       rank: solid ? 0 : rank,
     }
     // Register the core only: stones in a cluster lean on one another.
@@ -160,7 +217,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       x, y: ground - sy * lerp(0.25, 0.45, unit(bits, 21)), z,
       sx: s * lerp(0.9, 1.35, unit(bits, 1)), sy, sz: s * lerp(0.75, 1.05, unit(bits, 16)), radius,
       yaw: unit(bits, 5) * TAU, pitch: (unit(bits, 25) - 0.5) * 0.5, roll: (unit(bits, 15) - 0.5) * 0.5,
-      kind: 1, solid: false, rank,
+      kind: 1, form: 0, solid: false, rank,
     })
   }
 
@@ -177,26 +234,46 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     const form = hash2(key, 31, seed)
     const [wx, wz] = lakeward(x, z)
     const tx = -wz, tz = wx
-    const s = lerp(0.8, 1.95, Math.pow(unit(form, 4), 1.4)) * lerp(0.85, 1.15, strength)
+    // 1.6 to 3.3 m across: each cluster is led by a stone that counts.
+    // 2.5 to 4 m across: a group is led by one large stone, as the reference's lakeside boulders.
+    const s = lerp(0.95, 1.5, unit(form, 4))
     let primary: SierraShoreStone | undefined
     for (let i = 0; i < 6 && !primary; i++) {
       const along = (unit(form, 14) - 0.5) * 2 + Math.cos(i * GOLDEN_ANGLE) * i * 0.6
-      const across = lerp(-1.4, 0.6, unit(form, 24)) + Math.sin(i * GOLDEN_ANGLE) * i * 0.5
-      primary = boulder(x + tx * along - wx * across, z + tz * along - wz * across, s, form, 0.02)
+      // Inland of the waterline: the lead stone's centre is on the dry side, its lakeward flank in the water.
+      const across = lerp(0.5, 1.8, unit(form, 24)) + Math.abs(Math.sin(i * GOLDEN_ANGLE)) * i * 0.4
+      primary = boulder(x + tx * along - wx * across, z + tz * along - wz * across, s, form, 0.02, { minGround: 0.05 })
     }
     if (!primary) return false
     // Companions lean against the primary, mostly along the bank.
-    const companions = 2 + Math.floor(unit(form, 8) * (2 + 3 * strength))
+    const companions = 1 + (unit(form, 8) < 0.45 ? 1 : 0)
     let planted = 0
     for (let i = 0; i < 14 && planted < companions; i++) {
       const bits = hash2(key, 100 + i, seed)
-      const cs = s * lerp(0.32, 0.78, unit(bits, 2))
+      const cs = Math.max(0.45, s * lerp(0.35, 0.6, unit(bits, 2)))
       const angle = Math.atan2(tz, tx) + (unit(bits, 12) < 0.5 ? 0 : Math.PI) + (unit(bits, 22) - 0.5) * 2.2
       const gap = primary.radius * 0.8 + cs * SHORE_STONE_REACH * lerp(0.6, 1.1, unit(bits, 17))
       if (boulder(primary.x + Math.cos(angle) * gap, primary.z + Math.sin(angle) * gap, cs, bits, 0.12 + 0.78 * unit(bits, 27))) planted++
     }
+    // Large stones up the dry bank behind the waterline: a cluster reads as half in the water
+    // and half on the land, not as a rim of pebbles.
+    // Every cluster sends one stone up the bank, a strong run sometimes two, so a bare turf
+    // face never runs far. The smaller ones rank late and thin first.
+    const banked = unit(form, 26) < 0.35 ? 1 : 0
+    for (let i = 0, made = 0; i < 10 && made < banked; i++) {
+      const bits = hash2(key, 400 + i, seed)
+      // One to three metres in from the waterline, beside the lead stone along the bank, standing
+      // proud on ground gentle enough to hold it, among the bank's plants.
+      const up = lerp(1, 3, unit(bits, 4)), side = (unit(bits, 14) < 0.5 ? -1 : 1) * lerp(3, 8, unit(bits, 9))
+      const px = x - wx * up + tx * side, pz = z - wz * up + tz * side
+      const ground = sampler.heightAt(px, pz)
+      if (!(ground > 0.15 && ground < 4)) continue
+      const bs = lerp(0.65, 1.2, unit(bits, 24))
+      if (boulder(px, pz, bs, bits, bs < 0.8 ? 0.5 + 0.45 * unit(bits, 8) : 0.1 + 0.3 * unit(bits, 8),
+        { minGround: 0.15, minNormal: 0.75, forestClear: 0.2 })) made++
+    }
     // Stones half out of the water, a few metres lakeward.
-    const wading = 1 + Math.floor(unit(form, 18) * (1.5 + 2.5 * strength))
+    const wading = unit(form, 18) < 0.5 ? 1 : 0
     for (let i = 0, made = 0; i < 10 && made < wading; i++) {
       const bits = hash2(key, 200 + i, seed)
       const out = lerp(1.5, 6.5, unit(bits, 3)), side = (unit(bits, 13) - 0.5) * 7
@@ -207,10 +284,10 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const crown = lerp(0.06, 0.38, unit(bits, 17))
       const ws = Math.max(lerp(0.4, 1.05, unit(bits, 23)) * Math.min(1, 0.55 + s * 0.3), (crown - depth + 0.15) / 0.8)
       if (ws > 1.6) continue
-      if (boulder(px, pz, ws, bits, 0.2 + 0.8 * unit(bits, 7), crown)) made++
+      if (boulder(px, pz, ws, bits, 0.2 + 0.8 * unit(bits, 7), { crown })) made++
     }
     // The apron: cobbles spread along the waterline, thickest at the edge.
-    const count = Math.round(lerp(10, 26, strength) * lerp(0.7, 1.2, unit(form, 28)))
+    const count = Math.round(lerp(3, 8, unit(form, 28)))
     for (let i = 0; i < count; i++) {
       const bits = hash2(key, 300 + i, seed)
       const along = (unit(bits, 1) - 0.5) * lerp(9, 15, strength)
@@ -231,7 +308,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     // Tall enough to stand on the bed: underside 0.6 and crown 0.86 of a vertical scale of at least 0.56 s.
     const s = Math.max(lerp(1.6, 2.3, unit(form, 4)), (crown - bed + 0.15) / 0.8)
     if (s > 4.4) return false
-    const main = boulder(x, z, s, form, 0, crown)
+    const main = boulder(x, z, s, form, 0, { crown })
     if (!main) return false
     for (let i = 0, made = 0; i < 16 && made < 5; i++) {
       const bits = hash2(key, 50 + i, seed)
@@ -241,7 +318,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const px = x + Math.cos(a) * gap, pz = z + Math.sin(a) * gap
       const top = lerp(0.08, 0.6, unit(bits, 23))
       const size = Math.max(cs, (top - sampler.heightAt(px, pz) + 0.15) / 0.8)
-      if (size <= s) if (boulder(px, pz, size, bits, 0.1 + 0.7 * unit(bits, 13), top)) made++
+      if (size <= s) if (boulder(px, pz, size, bits, 0.1 + 0.7 * unit(bits, 13), { crown: top })) made++
     }
     for (let i = 0; i < 14; i++) {
       const bits = hash2(key, 80 + i, seed)
@@ -254,8 +331,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   // Scan the basin for the waterline: ground within a hand of the water, with water near.
   const shoreline: { x: number; z: number; strength: number; key: number }[] = []
   const offshore: { x: number; z: number; key: number }[] = []
-  for (let gz = Math.ceil(Z_MIN / SCAN_STEP); gz <= Math.floor(Z_MAX / SCAN_STEP); gz++) {
-    for (let gx = -Math.floor(X_REACH / SCAN_STEP); gx <= Math.floor(X_REACH / SCAN_STEP); gx++) {
+  for (let gz = Math.ceil(scan.z0 / SCAN_STEP); gz <= Math.floor(scan.z1 / SCAN_STEP); gz++) {
+    for (let gx = Math.ceil(scan.x0 / SCAN_STEP); gx <= Math.floor(scan.x1 / SCAN_STEP); gx++) {
       const h0 = hash2(gx, gz, seed)
       const x = gx * SCAN_STEP + (unit(h0, 0) - 0.5) * SCAN_STEP * 0.9
       const z = gz * SCAN_STEP + (unit(h0, 10) - 0.5) * SCAN_STEP * 0.9
@@ -269,7 +346,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
         if (!wet || !dry) continue
         // Broad runs of crowded shore with quieter stretches between them.
         const run = perlin(x / 46, z / 46, seed + 3) * 0.75 + perlin(x / 17, z / 17, seed + 5) * 0.35
-        const islet = 1 - smoothstep(18, 34, Math.hypot(x - ISLET.x, (z - ISLET.z) * 0.85))
+        const islet = isletNear(x, z)
         shoreline.push({ x, z, key: h0, strength: Math.max(islet, smoothstep(-0.32, 0.42, run)) })
       } else if (y < -0.55 && y > -2.1 && unit(h0, 20) < 0.12) {
         offshore.push({ x, z, key: h0 })
@@ -277,34 +354,14 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     }
   }
 
-  // Cluster centres: weighted by the run, spaced along the bank.
-  const centres = new SceneryOccupancy(size)
-  for (const site of shoreline) {
-    const gate = unit(site.key, 20)
-    if (gate > 0.3 * (0.2 + site.strength)) continue
-    const spacing = lerp(14, 6, site.strength)
-    if (centres.overlaps(site.x, site.z, spacing * 0.5, 0)) continue
-    if (cluster(site.x, site.z, site.key, site.strength)) {
-      centres.register({ x: site.x, z: site.z, radius: spacing * 0.5, clearance: 0, category: 'shore-cluster' })
-    }
-  }
-  // Loose cobble runs between the clusters.
-  for (const site of shoreline) {
-    const bits = hash2(site.key, 7, seed)
-    if (unit(bits, 0) > 0.22 + 0.3 * site.strength) continue
-    const [wx, wz] = lakeward(site.x, site.z)
-    for (let i = 0; i < 3; i++) {
-      const b = hash2(site.key, 9 + i, seed)
-      const across = lerp(-1.2, 1.6, unit(b, 2)), along = (unit(b, 12) - 0.5) * 2.4
-      cobble(site.x + wx * across - wz * along, site.z + wz * across + wx * along, lerp(0.08, 0.26, unit(b, 22)), b, 0.25 + 0.75 * unit(b, 5))
-    }
-  }
+  // The islets first: their heart stones need colliders, which are capped. Then the bank in a
+  // seeded order rather than row by row, so a spent cap thins the whole shore evenly.
   // A few low rocky islets, well out from the bank and from each other.
   const islets = new SceneryOccupancy(size)
   let skerries = 0
   for (const site of offshore) {
     if (skerries >= 5) break
-    if (Math.hypot(site.x - ISLET.x, site.z - ISLET.z) < 45 || islets.overlaps(site.x, site.z, 40, 0)) continue
+    if (isletDistance(site.x, site.z) < 45 || islets.overlaps(site.x, site.z, 40, 0)) continue
     // Clear of the bank: a skerry joined to the shore reads as another cluster.
     let nearBank = false
     for (let i = 0; i < 8 && !nearBank; i++) {
@@ -317,5 +374,17 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       skerries++
     }
   }
+  // Groups, not a kerb: each group claims an open stretch of 15 to 40 m of bank round it, seeded,
+  // with nothing else in it. Islet shores keep their groups a little closer.
+  const centres = new SceneryOccupancy(size)
+  for (const site of [...shoreline].sort((p, q) => p.key - q.key)) {
+    if (unit(site.key, 20) > 0.5 + 0.4 * site.strength) continue
+    const open = lerp(15, 40, unit(hash2(site.key, 23, seed), 3)) * (site.strength > 0.9 ? 0.7 : 1)
+    if (centres.overlaps(site.x, site.z, open * 0.5, 0)) continue
+    if (cluster(site.x, site.z, site.key, site.strength)) {
+      centres.register({ x: site.x, z: site.z, radius: open * 0.5, clearance: 0, category: 'shore-cluster' })
+    }
+  }
+  // No loose cobbles between the groups: the stretches between them stay open.
   return [...boulders, ...cobbles]
 }
