@@ -278,7 +278,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   let last = 0
   // How fast each vehicle is going and how long it has been unhurried, by id. Any vehicle
   // passing close and fast is made room for; only a person can be a patient visitor.
-  const calm = new Map<number, { x: number; z: number; since: number; speed: number }>()
+  const calm = new Map<number, { x: number; z: number; ax: number; az: number; since: number; speed: number }>()
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
@@ -303,11 +303,13 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     if (!vehicles.length) vehicles = people
     for (const person of vehicles) {
       const was = calm.get(person.id)
-      if (!was) { calm.set(person.id,{x:person.x,z:person.z,since:seconds,speed:0}); continue }
-      const moved = Math.hypot(person.x-was.x,person.z-was.z)
-      was.speed = dt > 0 && dt < .6 ? moved/dt : 0
-      if (!(dt > 0 && dt < .6) || moved > 1.4*dt) was.since = seconds
+      if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:seconds,speed:0}); continue }
+      // Speed is averaged over a quarter second: physics steps make single frames lumpy.
+      if (dt > 0 && dt < .6) was.speed += (Math.hypot(person.x-was.x,person.z-was.z)/dt-was.speed)*Math.min(1,dt*4)
       was.x = person.x; was.z = person.z
+      // Settled means staying within a metre of where it stopped; a parked vehicle rocking
+      // on its springs is still settled.
+      if (Math.hypot(person.x-was.ax,person.z-was.az) > 1) { was.ax = person.x; was.az = person.z; was.since = seconds }
     }
     for (const deer of herd) {
       const { member, root, pose, phase } = deer
@@ -327,9 +329,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
           if (d > VISIT_NEAR && d < best && seconds-(calm.get(person.id)?.since ?? seconds) > 3) { best = d; guest = person }
         }
         if (guest) {
-          // One try per stop: planning searches the ground, so it is not repeated every frame.
-          deer.settled = shown+spare
+          // Planning searches the ground, so it is not repeated every frame: one visit per stop,
+          // and a few seconds before trying again when the ground would not allow one.
           deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
+          deer.settled = deer.trip ? shown+spare : shown+4
           deer.visitor = guest.id
         }
       }

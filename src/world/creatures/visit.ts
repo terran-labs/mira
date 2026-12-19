@@ -79,9 +79,14 @@ export function planVisit(group: CreatureGroup, index: number, home: CreatureSea
   const distance = Math.sqrt(dx * dx + dz * dz)
   if (distance < VISIT_NEAR || distance > VISIT_FAR) return
   const walk = Math.min(distance - VISIT_KEEPS, 2.2 + 2.2 * scale)
-  if (walk < 1.2 * spec.species.radius * scale + .4) return
-  // Quantised, so two clients that see the person a hand's breadth apart still agree.
-  return planTrip(group, index, home, start, quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk), 7, 2.5, spare, true)
+  // As far as it would like to come, or less where the ground between them will not let it.
+  for (const share of [1, .7, .45]) {
+    const reach = walk * share
+    if (reach < 1.2 * spec.species.radius * scale + .4) return
+    // Quantised, so two clients that see the person a hand's breadth apart still agree.
+    const trip = planTrip(group, index, home, start, quarter(home.x + dx / distance * reach), quarter(home.z + dz / distance * reach), 7, 2.5, spare, true)
+    if (trip) return trip
+  }
 }
 
 /**

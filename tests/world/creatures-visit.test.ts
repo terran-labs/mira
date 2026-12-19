@@ -48,7 +48,7 @@ it.each([1, 373048])('lets the fawn visit a patient person and return to its pla
       if (Math.abs(pose.y - old.y) > .03 + 1.5 * moved) throw Error(`Body height jumped, ${label}`)
       let turn = Math.abs(pose.yaw - old.yaw)
       if (turn > Math.PI) turn = 2 * Math.PI - turn
-      if (turn > .12) throw Error(`Body snapped round by ${turn}, ${label}`)
+      if (turn > .12) throw Error(`Body snapped round by ${turn} at ${(t - visit.start).toFixed(2)} s of out ${(visit.out.pre + visit.out.move + visit.out.post).toFixed(2)} + hold ${visit.hold.toFixed(2)} + back ${(visit.back.pre + visit.back.move + visit.back.post).toFixed(2)} + face ${visit.face ? (visit.face.pre + visit.face.move + visit.face.post).toFixed(2) : 0}, moving ${pose.moving} speed ${pose.speed.toFixed(2)}, out length ${visit.out.path.length.toFixed(2)} back ${visit.back.path.length.toFixed(2)}, ${label}`)
     }
     for (const [i, foot] of pose.feet.entries()) {
       const prior = old.feet[i]

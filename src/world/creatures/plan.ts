@@ -546,7 +546,7 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
  */
 export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number, az: number, bx: number, bz: number, to: number): CreatureLeg | undefined {
   const dot = ax * bx + az * bz
-  if (dot > .97) return
+  if (dot > .99999) return
   const strides = dot > .5 ? 2 : dot > -.5 ? 3 : 4
   const n = strides * 12 + 1
   const path: CreaturePath = {
