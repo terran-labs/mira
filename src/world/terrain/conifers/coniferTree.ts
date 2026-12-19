@@ -281,6 +281,8 @@ class MeshOut {
 }
 
 const WHITE = [1, 1, 1] as const
+/** Boughs rooted below this height (unit scale) keep only their outer sprays. */
+export const LOW_BOUGH = 2.2
 
 /**
  * Build one level of a grown tree.
@@ -451,27 +453,37 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
     if (spec.form === 'pine') {
       // Pine limbs are open: bare wood inside, needles in dense crossed tufts toward each
       // tip and on short side twigs, so the crown is clumped with sky between clumps.
-      const tuft = (root: Vec, dir: Vec, length: number, tone: number) => {
+      const tuft = (root: Vec, dir: Vec, length: number, tone: number, cards: number) => {
         const path = (s: number) => add(add(root, dir, s * length), v3(0, 1, 0), 0.12 * length * s * s)
-        const half = length * 0.42
-        for (const roll of hero ? [0.2, 1.75] : [0.9]) {
-          sprayCard(path, 0, 1, s => half * (0.55 + 0.45 * Math.sin(Math.PI * (0.15 + 0.85 * s))), roll + (random() - 0.5) * 0.4,
-            0.3, 2, tone, 1)
+        const half = length * 0.55
+        // Three cards a third of a turn apart: from any side at least one faces the eye.
+        const spin = random() * Math.PI
+        for (let c = 0; c < cards; c++) {
+          const roll = c * Math.PI / cards
+          sprayCard(path, 0, 1, s => half * (0.6 + 0.4 * Math.sin(Math.PI * (0.15 + 0.85 * s))), roll + spin,
+            0.25, 2, tone, 1)
         }
       }
-      const endDir = tangentAt(b, 0.85)
-      tuft(path(0.68), endDir, Math.min(1.3, L * 0.32 + 0.3), b.tone)
-      const twigs = Math.max(1, Math.round(L / (hero ? 0.7 : 1.2)))
+      // A fan of tufts at the limb's end, as a pine shoot forks into its candles.
+      const endDir = tangentAt(b, 0.9)
+      const flatEnd = norm(v3(endDir.x, 0, endDir.z))
+      const tipLen = Math.min(1.2, L * 0.28 + 0.35)
+      tuft(path(0.72), endDir, tipLen, b.tone, hero ? 3 : 2)
+      for (const side of [-1, 1]) {
+        const d = norm(add(turn(flatEnd, side * lerp(0.5, 0.8, random()), -0.25), endDir, 0.5))
+        tuft(path(lerp(0.62, 0.72, random())), d, tipLen * lerp(0.7, 0.9, random()), b.tone * 0.95, hero ? 2 : 1)
+      }
+      const twigs = Math.max(1, Math.round(L / (hero ? 0.55 : 1.0)))
       for (let k = 0; k < twigs; k++) {
-        const s = lerp(0.3, 0.8, (k + 0.5) / twigs)
+        const s = lerp(0.25, 0.7, (k + 0.5) / twigs)
         const flat = norm(v3(tangentAt(b, s).x, 0, tangentAt(b, s).z))
         const hand = k % 2 ? 1 : -1
         const angle = hand * lerp(0.6, 1.1, random())
-        const dir = norm(v3(flat.x * Math.cos(angle) - flat.z * Math.sin(angle), lerp(0.1, 0.45, random()),
+        const dir = norm(v3(flat.x * Math.cos(angle) - flat.z * Math.sin(angle), lerp(0.15, 0.5, random()),
           flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
         const reach = Math.min(1.1, L * lerp(0.2, 0.32, random()))
-        if (hero) limb([path(s), add(path(s), dir, reach * 0.5)], 0.02, 0.008, 3)
-        tuft(add(path(s), dir, reach * 0.35), dir, reach * 0.9 + 0.3, b.tone * 0.92)
+        if (hero) limb([path(s), add(path(s), dir, reach * 0.4)], 0.018, 0.008, 3)
+        tuft(add(path(s), dir, reach * 0.3), dir, reach * 0.9 + 0.3, b.tone * 0.92, hero ? 2 : 1)
       }
       continue
     }
@@ -482,6 +494,10 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       // Overlap neighbours so the bough has no gaps along its length.
       const s0 = Math.max(0, inner + k * span - span * 0.3)
       const s1 = Math.min(1, inner + (k + 1) * span + span * 0.2)
+      // The lowest boughs sit where a vehicle passes the trunk. Keep only their outer
+      // sprays, so it brushes through foliage instead of passing through a solid core.
+      const low = b.points[0].y < LOW_BOUGH
+      if (low && s1 < 0.55) continue
       const cardLen = (s1 - s0) * L
       const outer = (k + 1) / n
       const mid = path((s0 + s1) / 2)
@@ -506,7 +522,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
           hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > 1.1 ? 3 : 2)
       }
       // Hanging curtain under the bough in the lower crown (the fir's skirt of pendulous shoots).
-      if (b.t < 0.75 && (k + b.order) % (hero ? 3 : 2) === 0 && cardLen > 0.35) {
+      if (!low && b.t < 0.75 && (k + b.order) % (hero ? 3 : 2) === 0 && cardLen > 0.35) {
         const root = path(lerp(s0, s1, 0.55))
         const length = Math.min(1.4, cardLen * lerp(0.7, 1.0, random())) * (hero ? 1 : 1.2)
         branchlet(root, turn(flat, (random() - 0.5) * 0.6, lerp(1.1, 1.9, random())), length, 0.1,
