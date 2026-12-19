@@ -248,6 +248,8 @@ interface Plane {
   /** Ramp faces: a tongue at a driving grade up to a bench, then a sheer face above it. */
   bench?: { height: number; width: number; grade: number }
   slot?: { at: number; width: number; depth: number }
+  /** The face bows out by about span^2 / 8 bow over its width and wanders along it. */
+  bow: number; wander: number; salt: number
 }
 interface Massif {
   x: number; z: number; reach: number; planes: Plane[]
@@ -257,6 +259,8 @@ interface Massif {
   /** Foothills that lift the massif's base and merge with neighbours into passes. */
   skirt: { height: number; reach: number }
   notch: number; notchSalt: number
+  /** Corners round off in plan over this distance; crests roll over into the faces. */
+  corner: number; shoulder: { height: number; width: number }
   dome?: { ux: number; uz: number; ru: number; rv: number; h: number; shells: number; pluck: number }
   /** A ridgeline arm: level across, falling along dir at a driving grade. */
   slope?: { dir: Pt; start: number; grade: number }
@@ -302,6 +306,8 @@ function planeHeight(p: Plane, t: number, along: number): number {
   return h
 }
 
+const scratch = new Float64Array(16)
+
 export function makeGlacialLandform(seed: number) {
   const r = (i: number, j = 0) => random(i, j + 7001, seed)
   const span = (i: number, lo: number, hi: number) => lo + (hi - lo) * r(i)
@@ -335,7 +341,7 @@ export function makeGlacialLandform(seed: number) {
       nx: n.x, nz: n.z, d, kind,
       apron: kind === Face.Ramp ? 0 : 45 + 85 * next(),
       grade: kind === Face.Ramp ? .2 + .06 * next() : kind === Face.Scree ? 2.2 + .9 * next() : 5 + 4 * next(),
-      ledges: [],
+      ledges: [], bow: 1 / (1600 + 2600 * next()), wander: 10 + 22 * next(), salt: 7800 + salt,
     }
     if (kind === Face.Ramp) plane.bench = { height: 60 + 60 * next(), width: 30 + 40 * next(), grade: 5 + 3 * next() }
     if (kind === Face.Stepped) {
@@ -368,7 +374,7 @@ export function makeGlacialLandform(seed: number) {
     massifs.push({
       x: central.x, z: central.z, reach: 420, planes: footprint(axis, 190 + 60 * next(), 150 + 50 * next(), .8),
       top, fall: .25, ridge: [{ x: -axis.x * 60, z: -axis.z * 60 }, { x: axis.x * 60, z: axis.z * 60 }],
-      horn: { x: axis.z * 40, z: -axis.x * 40, h: top + 230 + 120 * next(), faces: hornFaces() }, notch: 0, notchSalt: 0,
+      horn: { x: axis.z * 40, z: -axis.x * 40, h: top + 230 + 120 * next(), faces: hornFaces() }, notch: 0, notchSalt: 0, corner: 0, shoulder: { height: 0, width: 1 },
       skirt: skirt(300),
     })
     const arms = 2 + Math.floor(next() * 2)
@@ -392,6 +398,7 @@ export function makeGlacialLandform(seed: number) {
         x: mid.x, z: mid.z, reach: len * .5 + 260, planes,
         top: startH, fall: 0, ridge: [{ x: -dir.x * len * .5, z: -dir.z * len * .5 }, { x: dir.x * len * .5, z: dir.z * len * .5 }],
         notch: 0, notchSalt: 0, slope: { dir, start: startH, grade: (startH - endH) / len }, skirt: { height: 0, reach: 1 },
+        corner: 0, shoulder: { height: 0, width: 1 },
       })
     }
   }
@@ -402,7 +409,7 @@ export function makeGlacialLandform(seed: number) {
   for (let tries = 0; tries < 400 && placed.length < 13; tries++) {
     const x = (next() * 2 - 1) * NOMINAL_HALF, z = (next() * 2 - 1) * NOMINAL_HALF
     const kindRoll = next()
-    const radius = kindRoll < .14 ? 150 + 110 * next() : 190 + 170 * next()
+    const radius = kindRoll < .14 ? 150 + 110 * next() : 220 + 180 * next()
     const lakeGap = fromLake(x, z) - radius
     const close = lakeGap < 430
     if (lakeGap < 270 || (close && closeWall)) continue
@@ -417,7 +424,7 @@ export function makeGlacialLandform(seed: number) {
       const h = radius * (.55 + .3 * next())
       massifs.push({
         x, z, reach: radius * 1.4, planes: [], top: 1e4, fall: 0, ridge: [{ x: 0, z: 0 }, { x: 0, z: 0 }], notch: 0, notchSalt: 0,
-        skirt: { height: 0, reach: 1 },
+        skirt: { height: 0, reach: 1 }, corner: 0, shoulder: { height: 0, width: 1 },
         dome: { ux: axis.x, uz: axis.z, ru: radius, rv: radius * (.7 + .25 * next()), h, shells: 3 + Math.floor(next() * 2), pluck: .25 + .3 * next() },
       })
       continue
@@ -431,8 +438,28 @@ export function makeGlacialLandform(seed: number) {
       top, fall: horn ? 1.25 : .2 + .5 * next(),
       ridge: [{ x: -axis.x * long * .5, z: -axis.z * long * .5 }, { x: axis.x * long * .5, z: axis.z * long * .5 }],
       horn: horn ? { x: (next() - .5) * long * .4, z: (next() - .5) * wide * .4, h: top + 120 + 160 * next(), faces: hornFaces() } : undefined,
-      notch: horn ? 0 : 14 + 30 * next(), notchSalt: 7300 + massifs.length, skirt: skirt(radius),
+      notch: horn ? 0 : 14 + 30 * next(), notchSalt: 7300 + massifs.length, skirt: skirt(radius), corner: 0, shoulder: { height: 0, width: 1 },
     })
+  }
+
+  for (const m of massifs) {
+    m.corner = m.slope ? 20 : 25 + 55 * next()
+    // Some crests roll over in a broad dome-like shoulder, others break sharp.
+    m.shoulder = m.slope ? { height: 0, width: 1 } : next() < .55 ? { height: 25 + 55 * next(), width: 30 + 70 * next() } : { height: 4, width: 10 }
+  }
+  // Pull ridgeline ends back from the lake shore.
+  for (const m of massifs) {
+    if (!m.slope) continue
+    const end = m.ridge[1]
+    const ex = m.x + end.x, ez = m.z + end.z
+    const short = 560 - fromLake(ex, ez)
+    if (short > 0) {
+      const len = norm2(end.x - m.ridge[0].x, end.z - m.ridge[0].z) - short
+      m.x -= m.slope.dir.x * short * .5; m.z -= m.slope.dir.z * short * .5
+      m.ridge = [{ x: -m.slope.dir.x * len * .5, z: -m.slope.dir.z * len * .5 }, { x: m.slope.dir.x * len * .5, z: m.slope.dir.z * len * .5 }]
+      const ramp = m.planes[2]
+      ramp.d = len * .5
+    }
   }
 
   return (x: number, z: number): number => {
@@ -455,12 +482,25 @@ export function makeGlacialLandform(seed: number) {
         if (h > rock) rock = h
         continue
       }
-      let h = Infinity, outside = 0
-      for (const p of m.planes) {
-        const t = p.d - (qx * p.nx + qz * p.nz)
-        if (-t > outside) outside = -t
+      let h = Infinity, outside = 0, inner = Infinity, second = Infinity
+      const ts = scratch
+      for (let i = 0; i < m.planes.length; i++) {
+        const p = m.planes[i]
         const along = qz * p.nx - qx * p.nz
-        h = Math.min(h, planeHeight(p, t, along))
+        // Bowed and wandering faces: no flat facets or ruled edges on natural rock.
+        const t = p.d - (qx * p.nx + qz * p.nz) - along * along * p.bow
+          + p.wander * (noise(along / 95 + 50, p.salt, seed + p.salt, 0) - .5)
+        ts[i] = t
+        if (t < inner) { second = inner; inner = t } else if (t < second) second = t
+      }
+      // Round each corner in plan where two faces meet.
+      const overlap = Math.max(m.corner - (second - inner), 0)
+      const round = overlap * overlap / (4 * m.corner)
+      for (let i = 0; i < m.planes.length; i++) {
+        const p = m.planes[i]
+        const t = ts[i] === inner ? inner - round : ts[i]
+        if (-t > outside) outside = -t
+        h = Math.min(h, planeHeight(p, t, qz * p.nx - qx * p.nz))
       }
       // Rounded foothills around the base; the talus and faces rise out of them.
       const foot = m.skirt.height * (1 - smooth(0, m.skirt.reach, outside))
@@ -484,9 +524,21 @@ export function makeGlacialLandform(seed: number) {
         }
         if (m.horn) {
           let fall = 0
-          for (const f of m.horn.faces) fall = Math.max(fall, f.grade * ((qx - m.horn.x) * f.nx + (qz - m.horn.z) * f.nz))
-          cap = Math.max(cap, m.horn.h - fall)
+          for (const f of m.horn.faces) {
+            const px = qx - m.horn.x, pz = qz - m.horn.z
+            const across = pz * f.nx - px * f.nz
+            const reach = px * f.nx + pz * f.nz + 14 * (noise(across / 70 + 9, f.grade * 7, seed + m.notchSalt + 3, 0) - .5)
+            fall = Math.max(fall, f.grade * reach)
+          }
+          // Ledge bands step the horn's faces; aretes stay where two faces meet.
+          const peak = m.horn.h - fall, band = peak / 48, k = Math.floor(band)
+          cap = Math.max(cap, peak - 9 * (1 - smooth(0, .22, band - k)))
         }
+      }
+      if (!slope) {
+        // Broad crest relief and the roll of the crest into the faces.
+        cap += 34 * (noise(qx / 140 + 20, qz / 140 + 20, seed + m.notchSalt + 1, 0) - .5)
+        cap -= m.shoulder.height * (1 - smooth(0, m.shoulder.width, Math.max(0, inner - round)))
       }
       h = Math.min(h, cap)
       if (h > rock) rock = h
