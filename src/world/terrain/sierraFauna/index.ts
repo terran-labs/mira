@@ -6,7 +6,7 @@ import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
-import { planCreatures, type CreatureMember } from '../../creatures/plan'
+import { planCreatures, type CreatureMember, type CreaturePlan } from '../../creatures/plan'
 import { creaturePose, newCreaturePose, type CreaturePose } from '../../creatures/pose'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -215,6 +215,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   clear?: (x: number, z: number, radius: number) => boolean): {
   update(seconds: number): void
   dispose(): void
+  /** The shared plan the walking animals follow, for tools and the lab. */
+  creatures: CreaturePlan
 } {
   const { scene, camera } = game
   const land = ground
@@ -426,5 +428,5 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     group.clear()
   }
   update(0)
-  return { update, dispose }
+  return { update, dispose, creatures: plan }
 }

@@ -228,7 +228,8 @@ export class ProceduralTerrain implements Terrain {
         (x, z) => this.liquidHeightAt(x, z),
         isGlacialBasin(this.data),
         (x, z, r) => !forestOccupancy(this.data).overlaps(x, z, r)
-          && !this.staticObstacles().some(o => !o.airOnly && Math.hypot(o.x - x, o.z - z) < o.radius + r),
+          // The first build plants the animals before the rock field exists.
+          && !(this.marsRocks && this.staticObstacles().some(o => !o.airOnly && Math.hypot(o.x - x, o.z - z) < o.radius + r)),
       )
       : undefined
   }
