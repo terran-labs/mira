@@ -1003,6 +1003,7 @@ export class Lasers implements System {
     p.wetStart = p.wetRun
     p.vel.copy(dir).multiplyScalar(this.waterSpeedOf(p.red))
     this.surfaceRing(p.pos, p.red)
+    emitDisturbance(p.pos.x, p.pos.y, p.pos.z, 1.5, p.shooter, DISTURBANCE_LASER)
   }
 
   /**
