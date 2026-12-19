@@ -266,10 +266,10 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     const slope = float(1).sub(up.y)
     // Mid-steep ground, about 25 to 50 degrees, below the walls; and the bare gentle fell-field of the alpine band.
     const scree = smoothstep(0.1, 0.2, slope).mul(float(1).sub(smoothstep(0.36, 0.5, slope)))
-    const foot = float(0.55).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.45))
+    const foot = float(0.75).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.25))
     // Stony fell-field on gentle ground only where wind scours it bare, and toward the top of the band (w.w, snow).
     const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(max(float(scour), w.w)).mul(0.95)
-    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.55), w.z)), fell).toVar()
+    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.85), w.z)), fell).toVar()
     const col = vec3(0.3, 0.29, 0.27).toVar()
     If(amount.greaterThan(0.002), () => {
       // Fall line: the normal's horizontal part points downhill.
