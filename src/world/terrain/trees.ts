@@ -916,6 +916,8 @@ export class Trees implements System {
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material)
     })
+    // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
+    console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
     this.cullDirty = true
   }
 

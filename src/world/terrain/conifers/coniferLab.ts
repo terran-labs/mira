@@ -26,6 +26,7 @@ const STEM = {
   young: { radius: 0.3, tip: 0.2, height: 4.2, lean: 0.05 },
   pine: { radius: 0.58, tip: 0.4, height: 3.5, lean: 0.18 },
   krum: { radius: 0.35, tip: 0.2, height: 2.4, lean: 0.65 },
+  hemlock: { radius: 0.58, tip: 0.4, height: 3.5, lean: 0.18 },
 }
 
 async function main() {
@@ -70,6 +71,15 @@ async function main() {
   const t4 = performance.now()
   const atlasI = bakeImpostors(renderer, [hero], atlas, Number(q.get('frame') ?? 96))
   const bakeMs = performance.now() - t4
+  // The game's full set: every variant into one atlas, as covered entry does it.
+  let allBakeMs = -1
+  if (q.has('bakeAll')) {
+    const { coniferVariants } = await import('./coniferForest')
+    const heroes = coniferVariants().map(v => v.hero)
+    const t5 = performance.now()
+    bakeImpostors(renderer, heroes, atlas, Number(q.get('frame') ?? 96)).dispose()
+    allBakeMs = performance.now() - t5
+  }
   const impostors = impostorGeometry(256)
   const impostorMesh = new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 1e9 } }))
   impostorMesh.frustumCulled = false
@@ -183,7 +193,7 @@ async function main() {
   await renderer.renderAsync(scene, camera)
   ;(window as unknown as { __conifer: unknown }).__conifer = {
     form, seed, view, light, heroTriangles: tris(hero), midTriangles: tris(mid),
-    boughs: skeleton.boughs.length, bakeMs: Math.round(bakeMs), atlasMs: Math.round(atlasMs), heroMs: Math.round(t2 - t1), midMs: Math.round(t3 - t2),
+    boughs: skeleton.boughs.length, bakeMs: Math.round(bakeMs), allBakeMs: Math.round(allBakeMs), atlasMs: Math.round(atlasMs), heroMs: Math.round(t2 - t1), midMs: Math.round(t3 - t2),
   }
   renderer.setAnimationLoop(() => renderer.render(scene, camera))
 }
