@@ -40,9 +40,9 @@ describe('Alpine lake shore stones', () => {
     const stones = plantSierraShoreStones(data, sampler, erratics)
     expect(stones).toEqual(plantSierraShoreStones(data, sampler, erratics))
     const boulders = stones.filter(s => s.kind === 0), cobbles = stones.filter(s => s.kind === 1)
-    expect(boulders.length).toBeGreaterThan(120)
+    expect(boulders.length).toBeGreaterThan(60)
     expect(boulders.length).toBeLessThanOrEqual(SIERRA_SHORE_BOULDER_CAP)
-    expect(cobbles.length).toBeGreaterThan(250)
+    expect(cobbles.length).toBeGreaterThan(80)
     expect(cobbles.length).toBeLessThanOrEqual(SIERRA_SHORE_COBBLE_CAP)
     const solid = stones.filter(s => s.solid)
     expect(solid.length).toBeGreaterThan(0)
@@ -50,7 +50,7 @@ describe('Alpine lake shore stones', () => {
     expect(solid.every(s => s.rank === 0 && s.kind === 0)).toBe(true)
     // Half-submerged stones: their crowns stand out of the water and their bodies reach below it.
     const wading = boulders.filter(s => sampler.heightAt(s.x, s.z) < -0.1 && s.y + s.sy * 0.86 > 0.04)
-    expect(wading.length).toBeGreaterThan(15)
+    expect(wading.length).toBeGreaterThan(5)
     const forest = forestOccupancy(data)
     for (const s of stones) {
       expect(Object.values(s).filter(v => typeof v === 'number').every(Number.isFinite)).toBe(true)

@@ -235,7 +235,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     const [wx, wz] = lakeward(x, z)
     const tx = -wz, tz = wx
     // 1.6 to 3.3 m across: each cluster is led by a stone that counts.
-    const s = lerp(0.75, 1.25, Math.pow(unit(form, 4), 0.8)) * lerp(0.9, 1.1, strength)
+    // 2.5 to 4 m across: a group is led by one large stone, as the reference's lakeside boulders.
+    const s = lerp(0.95, 1.5, unit(form, 4))
     let primary: SierraShoreStone | undefined
     for (let i = 0; i < 6 && !primary; i++) {
       const along = (unit(form, 14) - 0.5) * 2 + Math.cos(i * GOLDEN_ANGLE) * i * 0.6
@@ -245,11 +246,11 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     }
     if (!primary) return false
     // Companions lean against the primary, mostly along the bank.
-    const companions = 1 + Math.floor(unit(form, 8) * (1 + 2 * strength))
+    const companions = 1 + (unit(form, 8) < 0.45 ? 1 : 0)
     let planted = 0
     for (let i = 0; i < 14 && planted < companions; i++) {
       const bits = hash2(key, 100 + i, seed)
-      const cs = Math.max(0.45, s * lerp(0.5, 0.85, unit(bits, 2)))
+      const cs = Math.max(0.45, s * lerp(0.35, 0.6, unit(bits, 2)))
       const angle = Math.atan2(tz, tx) + (unit(bits, 12) < 0.5 ? 0 : Math.PI) + (unit(bits, 22) - 0.5) * 2.2
       const gap = primary.radius * 0.8 + cs * SHORE_STONE_REACH * lerp(0.6, 1.1, unit(bits, 17))
       if (boulder(primary.x + Math.cos(angle) * gap, primary.z + Math.sin(angle) * gap, cs, bits, 0.12 + 0.78 * unit(bits, 27))) planted++
@@ -258,7 +259,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     // and half on the land, not as a rim of pebbles.
     // Every cluster sends one stone up the bank, a strong run sometimes two, so a bare turf
     // face never runs far. The smaller ones rank late and thin first.
-    const banked = 1 + (unit(form, 26) < 0.6 * strength ? 1 : 0)
+    const banked = unit(form, 26) < 0.35 ? 1 : 0
     for (let i = 0, made = 0; i < 10 && made < banked; i++) {
       const bits = hash2(key, 400 + i, seed)
       // One to three metres in from the waterline, beside the lead stone along the bank, standing
@@ -272,7 +273,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
         { minGround: 0.15, minNormal: 0.75, forestClear: 0.2 })) made++
     }
     // Stones half out of the water, a few metres lakeward.
-    const wading = 1 + Math.floor(unit(form, 18) * (1 + 1.5 * strength))
+    const wading = unit(form, 18) < 0.5 ? 1 : 0
     for (let i = 0, made = 0; i < 10 && made < wading; i++) {
       const bits = hash2(key, 200 + i, seed)
       const out = lerp(1.5, 6.5, unit(bits, 3)), side = (unit(bits, 13) - 0.5) * 7
@@ -286,7 +287,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       if (boulder(px, pz, ws, bits, 0.2 + 0.8 * unit(bits, 7), { crown })) made++
     }
     // The apron: cobbles spread along the waterline, thickest at the edge.
-    const count = Math.round(lerp(4, 11, strength) * lerp(0.7, 1.2, unit(form, 28)))
+    const count = Math.round(lerp(3, 8, unit(form, 28)))
     for (let i = 0; i < count; i++) {
       const bits = hash2(key, 300 + i, seed)
       const along = (unit(bits, 1) - 0.5) * lerp(9, 15, strength)
@@ -373,27 +374,17 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       skerries++
     }
   }
-  // Cluster centres: weighted by the run, spaced along the bank.
+  // Groups, not a kerb: each group claims an open stretch of 15 to 40 m of bank round it, seeded,
+  // with nothing else in it. Islet shores keep their groups a little closer.
   const centres = new SceneryOccupancy(size)
   for (const site of [...shoreline].sort((p, q) => p.key - q.key)) {
-    const gate = unit(site.key, 20)
-    if (gate > 0.3 * (0.25 + site.strength)) continue
-    const spacing = lerp(16, 8, site.strength)
-    if (centres.overlaps(site.x, site.z, spacing * 0.5, 0)) continue
+    if (unit(site.key, 20) > 0.5 + 0.4 * site.strength) continue
+    const open = lerp(15, 40, unit(hash2(site.key, 23, seed), 3)) * (site.strength > 0.9 ? 0.7 : 1)
+    if (centres.overlaps(site.x, site.z, open * 0.5, 0)) continue
     if (cluster(site.x, site.z, site.key, site.strength)) {
-      centres.register({ x: site.x, z: site.z, radius: spacing * 0.5, clearance: 0, category: 'shore-cluster' })
+      centres.register({ x: site.x, z: site.z, radius: open * 0.5, clearance: 0, category: 'shore-cluster' })
     }
   }
-  // Loose cobble runs between the clusters.
-  for (const site of shoreline) {
-    const bits = hash2(site.key, 7, seed)
-    if (unit(bits, 0) > 0.12 + 0.2 * site.strength) continue
-    const [wx, wz] = lakeward(site.x, site.z)
-    for (let i = 0; i < 3; i++) {
-      const b = hash2(site.key, 9 + i, seed)
-      const across = lerp(-1.2, 1.6, unit(b, 2)), along = (unit(b, 12) - 0.5) * 2.4
-      cobble(site.x + wx * across - wz * along, site.z + wz * across + wx * along, lerp(0.08, 0.26, unit(b, 22)), b, 0.25 + 0.75 * unit(b, 5))
-    }
-  }
+  // No loose cobbles between the groups: the stretches between them stay open.
   return [...boulders, ...cobbles]
 }
