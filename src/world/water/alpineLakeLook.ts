@@ -59,11 +59,16 @@ export const sierraLakeLook = {
    */
   foamKeep: 0.12,
   /**
-   * Highest specular roughness on the lake. The water's roughness rises with distance (specular
-   * anti-aliasing), which on a calm lake seen from above spreads the sun into a white sheet over
-   * the whole basin (#762). Capped, the sun stays a small, bright reflection.
+   * Highest specular roughness on the lake, by the wind's gust bands (0 calm, 1 ruffled). Ripples
+   * too fine to resolve add slope variance with distance, but never more than the ripples have:
+   * a lake under a light breeze has a slope spread of about 0.1 to 0.2 (Cox and Munk), not the
+   * far sea's. Unbounded, the whole basin seen from above became one white sheet; a single low
+   * cap made it one blown disc (#762). Bounded by the gusts, calm slicks mirror the sun small and
+   * sharp while ruffled bands spread it into a broad, dimmer glitter, so it breaks into patches.
    */
-  maxRoughness: 0.14,
+  roughnessCeiling(gust: N): N {
+    return mix(float(0.08), float(0.24), smoothstep(0.15, 0.85, gust))
+  },
   reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
     const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
       .mul(mix(float(0.74), float(1.24), gust))
