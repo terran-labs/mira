@@ -156,7 +156,7 @@ describe('rock bricks (#762)', () => {
         const h = ground.heightAt(x, z)
         expect(Math.abs(field.heightAt(x, z) - h)).toBeLessThan(1e-3)
         expect(field.floorAt(x, z, 1)).toBeGreaterThanOrEqual(h - 1e-3)
-        const col = field.column(x, z, { h: 0, hs: 0, s: 1, nx: 0, nz: 0, w: 0 })
+        const col = field.column(x, z, { h: 0, hs: 0, hd: 0, s: 1, nx: 0, nz: 0, w: 0 })
         if (col.w > 0) continue
         plain++
         for (const dy of [-6, -0.7, 0.4, 5]) {
@@ -282,8 +282,8 @@ describe('rock bricks in the world (#762, S3b)', () => {
     const camera = new THREE.PerspectiveCamera()
     // Stand 40 m out from the most cliff-filled brick, at its foot.
     camera.position.set(wall.x0 + BRICK_SIZE / 2 + 40, wall.yMin + 2, wall.z0 + BRICK_SIZE / 2)
-    const caveRock = { material: new THREE.MeshStandardNodeMaterial() } as unknown as import('../../src/world/terrain/caves/rockMaterial').CaveRock
-    const rock = new RockBricks(scene, world, new HeightSampler(data), camera, caveRock, false)
+    const look = { material: new THREE.MeshStandardNodeMaterial() } as unknown as import('../../src/world/terrain/material').TerrainMaterial
+    const rock = new RockBricks(scene, world, new HeightSampler(data), camera, look, false)
     rock.update()
     const s = rock.stats
     console.log(`rock bricks at the wall foot: ${s.bricks} bricks, ${s.cubes} cubes; drawn 1 m ${s.drawn[1]}, 2 m ${s.drawn[2]}, 4 m ${s.drawn[4]}; ${s.triangles} triangles of ${currentBrickBudget().triangles}; ${s.colliders} colliders (${s.colliderTriangles} triangles); layout ${s.layoutMs.toFixed(0)} ms, cover build ${s.prepareMs.toFixed(0)} ms`)
@@ -292,7 +292,7 @@ describe('rock bricks in the world (#762, S3b)', () => {
     expect(s.triangles).toBeLessThanOrEqual(currentBrickBudget().triangles)
     expect(s.colliders).toBeGreaterThan(0)
     expect(s.colliders).toBeLessThanOrEqual(COLLIDER_CAP)
-    for (const m of rock.meshes()) expect(m.geometry.getAttribute('cavernData').count).toBe(m.geometry.getAttribute('position').count)
+    for (const m of rock.meshes()) expect(m.geometry.getAttribute('road').count).toBe(m.geometry.getAttribute('position').count)
     // Off hides the rock; collision is the world's and stays.
     rockBricksOn.value = 0
     rock.update()

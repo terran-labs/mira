@@ -68,6 +68,12 @@ export interface BrickColumn {
   /** Collider height. */
   h: number
   /**
+   * The height the terrain draws there where the rock has a share: the higher of the collider's
+   * and the clipmap's bicubic surface (clipmapField.ts smooths with the same Catmull-Rom). The
+   * rock is never below it, so the drawn ground cannot show through the rock.
+   */
+  hd: number
+  /**
    * The parent face the rock follows: the collider's height eased toward a smooth Catmull-Rom fit
    * of the grid by the rock's share, so a cliff does not inherit the grid's 4 m triangle creases.
    */
@@ -143,7 +149,9 @@ export class BrickPatchField {
     const s = 1 / Math.sqrt(1 + gradX * gradX + gradZ * gradZ)
     out.h = this.heightAt(x, z)
     out.w = bl(this.weights)
-    out.hs = out.w > 0 ? out.h + (this.smoothHeightAt(gx, gz) - out.h) * out.w : out.h
+    const smooth = out.w > 0 ? this.smoothHeightAt(gx, gz) : out.h
+    out.hs = out.h + (smooth - out.h) * out.w
+    out.hd = smooth > out.h ? smooth : out.h
     out.s = s
     out.nx = -gradX * s
     out.nz = -gradZ * s
@@ -186,9 +194,9 @@ export class BrickPatchField {
   valueIn(x: number, y: number, z: number, col: BrickColumn, voxel: number): number {
     const base = col.s * (col.h - y)
     if (col.w <= 0) return base
-    // The grid's own half-space, a hair proud: the rock is its union with this, so the grid lies
-    // inside the rock wherever the smooth face would dip under it.
-    const grid = base + col.w * PROUD_MIN
+    // The drawn ground's half-space, a hair proud: the rock is its union with this, so neither the
+    // collider's grid nor the terrain's smoothed surface shows through the rock.
+    const grid = col.s * (col.hd - y) + col.w * PROUD_MIN
     const smooth = col.s * (col.hs - y)
     // Deep in the rock nothing can reach the surface; high in the air only the proud rock can.
     if (smooth > 2 * voxel || smooth < -(DISP_MAX + 2 * voxel)) return grid > smooth ? grid : smooth
@@ -205,7 +213,7 @@ export class BrickPatchField {
    * overhang. Scans up from inside the rock in quarter metres and refines by bisection.
    */
   floorAt(x: number, z: number, voxel: number): number {
-    const col = this.column(x, z, { h: 0, hs: 0, s: 1, nx: 0, nz: 0, w: 0 })
+    const col = this.column(x, z, { h: 0, hs: 0, hd: 0, s: 1, nx: 0, nz: 0, w: 0 })
     if (col.w <= 0) return col.h
     // The relief is never below the grid, so the column is rock just under it.
     let lo = col.h - 0.5
@@ -224,7 +232,7 @@ export class BrickPatchField {
   }
 }
 
-const scratch: BrickColumn = { h: 0, hs: 0, s: 1, nx: 0, nz: 0, w: 0 }
+const scratch: BrickColumn = { h: 0, hs: 0, hd: 0, s: 1, nx: 0, nz: 0, w: 0 }
 
 export interface BrickMesh {
   /** Metres from (brickX0, 0, brickZ0), xyz. */
@@ -275,7 +283,7 @@ export function buildBrick(patch: BrickPatch, voxel: BrickVoxel, slab: number, f
   const y0 = slab * BRICK_SIZE - voxel
   const ox = patch.brickX0 - voxel, oz = patch.brickZ0 - voxel
   const values = new Float32Array(nx * ny * nz)
-  const col: BrickColumn = { h: 0, hs: 0, s: 1, nx: 0, nz: 0, w: 0 }
+  const col: BrickColumn = { h: 0, hs: 0, hd: 0, s: 1, nx: 0, nz: 0, w: 0 }
   const colW = new Float32Array(nx * nz)
   for (let k = 0; k < nz; k++) {
     const z = oz + k * voxel
@@ -286,13 +294,13 @@ export function buildBrick(patch: BrickPatch, voxel: BrickVoxel, slab: number, f
       const base = (k * ny) * nx + i
       // A column whose surface cannot reach this cube (judged along the normal, as the relief is)
       // is rock or air throughout: fill it plainly.
-      const hLo = col.h < col.hs ? col.h : col.hs, hHi = col.h > col.hs ? col.h : col.hs
+      const hLo = col.h < col.hs ? col.h : col.hs, hHi = Math.max(col.hd, col.hs)
       if (col.w <= 0 || col.s * (y0 - hHi) > DISP_MAX + 2 * voxel || col.s * (hLo - (y0 + (ny - 1) * voxel)) > 2 * voxel) {
         for (let j = 0, fi = base; j < ny; j++, fi += nx) {
           // Exactly valueIn's early-out, so a lattice point two cubes share has one value.
           const y = y0 + j * voxel, b = col.s * (col.h - y)
           if (col.w <= 0) { values[fi] = b; continue }
-          const g = b + col.w * PROUD_MIN, sm = col.s * (col.hs - y)
+          const g = col.s * (col.hd - y) + col.w * PROUD_MIN, sm = col.s * (col.hs - y)
           values[fi] = g > sm ? g : sm
         }
         continue

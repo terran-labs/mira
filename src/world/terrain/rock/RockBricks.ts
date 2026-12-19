@@ -21,9 +21,11 @@
  * at once, nearest first. The rock stands proud of the height grid (brickField.ts), so the grid is
  * never changed and `heightAt` is the floor it always was.
  *
- * Material, provisional until the shared ground library (S1): the cave rock at skin 1, the shading
- * the caverns use for the hill's surface over their pits. Its known differences from the ground
- * beside it are listed on issue 762 as S1's acceptance test.
+ * Material, provisional until the shared ground library (S1): the terrain's own material for
+ * meshes (the one Caverns draw their hill surface with when the clipmap is off), so the rock takes
+ * the ground's full colour, granite included. The cave rock at skin 1 was tried first: its reduced
+ * ground colour drew Sierra granite blue-grey with horizontal strata. Known differences from the
+ * clipmap beside it are listed on issue 762 as S1's acceptance test.
  */
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
@@ -31,7 +33,8 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
-import { type CaveRock, caveRockGeometry } from '../caves/rockMaterial'
+import { ROAD_DIST_CAP } from '../generate'
+import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { type BrickCubeCost, type BrickLevelBudget, assignBrickDetail, currentBrickBudget } from './brickBudget'
 import { type BrickMesh, BrickPatchField, type BrickVoxel, brickSlabs, buildBrick } from './brickField'
@@ -107,6 +110,24 @@ function emptyStats(): RockBrickStats {
   }
 }
 
+/**
+ * The attributes the terrain's mesh material reads (mesh.ts chunks, Caverns' hill surface): no
+ * volcanic ground, and road distance at its cap, since bricks never stand within reach of a road.
+ */
+function groundGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: Uint32Array): THREE.BufferGeometry {
+  const count = positions.length / 3
+  const g = new THREE.BufferGeometry()
+  g.name = name
+  g.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  g.setAttribute('volcanic', new THREE.BufferAttribute(new Float32Array(count), 1))
+  g.setAttribute('road', new THREE.BufferAttribute(new Float32Array(count).fill(ROAD_DIST_CAP), 1))
+  g.setIndex(new THREE.BufferAttribute(indices, 1))
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}
+
 type WorkerLike = Pick<Worker, 'postMessage' | 'terminate'> & { onmessage: ((event: MessageEvent<RockBrickReply>) => void) | null }
 
 export class RockBricks implements System {
@@ -130,8 +151,8 @@ export class RockBricks implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera | undefined,
-    /** The world's cave rock (../caves/rockMaterial.ts), shared. Not owned here. */
-    private readonly caveRock: CaveRock,
+    /** The terrain's mesh material (ProceduralTerrain's `look`), shared. Not owned here. */
+    private readonly look: TerrainMaterial,
     /** Mesh in a worker in play; off in tests, which build on the calling thread. */
     private readonly useWorker: boolean = typeof Worker !== 'undefined',
   ) {
@@ -242,13 +263,8 @@ export class RockBricks implements System {
     if (voxel === COLLIDER_VOXEL && (cube.needsCollider || cube.collider)) cube.collision = mesh
     // The wanted level, or any level as a stand-in while a cube has nothing drawn yet.
     if ((cube.want === voxel || (cube.want !== 0 && cube.levels.size === 0)) && !cube.levels.has(voxel)) {
-      const count = mesh.rock.length
-      const geometry = caveRockGeometry(`rock-brick-${voxel}m`, {
-        positions: mesh.positions, normals: mesh.normals, indices: mesh.indices,
-        volcanic: new Float32Array(count), skin: new Float32Array(count).fill(1),
-        light: new Float32Array(count).fill(1), glow: new Float32Array(count),
-      })
-      const drawn = new THREE.Mesh(geometry, this.caveRock.material)
+      const geometry = groundGeometry(`rock-brick-${voxel}m`, mesh.positions, mesh.normals, mesh.indices)
+      const drawn = new THREE.Mesh(geometry, this.look.material)
       drawn.name = `rock-brick-${voxel}m`
       drawn.castShadow = true
       drawn.receiveShadow = resolvedQualityProfile() !== 'mobile'
@@ -467,17 +483,14 @@ export class RockBricks implements System {
     cube.collision = null
   }
 
-  /** The cave rock's pipelines with this geometry's attributes, compiled under cover. */
+  /** The terrain mesh material's pipelines with this geometry's attributes, compiled under cover. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.cubes.length) return
     for (const mesh of this.meshes()) yield mesh
     if (!this.warm) {
-      const geometry = caveRockGeometry('rock-brick-warm', {
-        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
-        indices: new Uint32Array([0, 1, 2]), volcanic: new Float32Array(3), skin: new Float32Array(3).fill(1),
-        light: new Float32Array(3).fill(1), glow: new Float32Array(3),
-      })
-      this.warm = new THREE.Mesh(geometry, this.caveRock.material)
+      const geometry = groundGeometry('rock-brick-warm', new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), new Uint32Array([0, 1, 2]))
+      this.warm = new THREE.Mesh(geometry, this.look.material)
       this.warm.name = 'rock-brick-warm'
       this.warm.castShadow = true
     }
