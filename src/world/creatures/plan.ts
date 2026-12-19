@@ -1,0 +1,588 @@
+/**
+ * Ground animals (issue #762): where each group lives and what it does, planned once per world.
+ *
+ * Like the whale sharks (`water/whaleSharks/plan.ts`), a plan is a pure function of the world:
+ * its seed and its terrain. Every client builds the same plan, and `pose.ts` turns the plan and
+ * the room clock into each animal's body and feet, so every player and every late joiner sees
+ * the same animal in the same place on the same footfall, with nothing sent over the network.
+ *
+ * Nothing a player does is an input to a plan, and there is no flee, flinch or distress
+ * activity to provoke (owner, 18 December 2026: "Animals should never show fear").
+ *
+ * Planning uses integer hashing and + - * / sqrt only, so the same world gives a bit-identical
+ * plan in every engine. Trigonometry is kept to `pose.ts`, which only draws.
+ *
+ * How a plan is made:
+ * 1. A walkability grid over the group's home range: dry, gentle enough, clear of obstacles.
+ *    A chamfer pass turns it into clearance (metres to the nearest blocked cell).
+ * 2. Stops are seeded cells the whole group fits in, all reachable from home on foot. One stop
+ *    may be the nearest reachable ground to open water, where the group drinks.
+ * 3. Each member has its own spot at each stop and its own searched path between spots. A
+ *    curvature-limited pursuit smooths the path and starts it on the heading the animal
+ *    arrived with, so nothing turns on the spot or cuts through a blocked cell.
+ * 4. The itinerary is a closed cycle on the shared clock: linger at a stop (graze, look about,
+ *    rest, drink), then walk on. Followers leave late and hurry.
+ * 5. Stride follows speed, so steps shorten as an animal pulls up. `pose.ts` keys footfalls to
+ *    distance along the path: a planted foot is one fixed world point until it lifts.
+ */
+import { hash2, subSeed } from '../terrain/noise'
+
+/** Everything a ground animal does. There is no fear state because none exists. */
+export const CREATURE_ACTIVITIES = ['graze', 'look', 'rest', 'drink'] as const
+export type CreatureActivity = typeof CREATURE_ACTIVITIES[number]
+
+export interface LegSpec {
+  /** Hip or shoulder pivot in the body frame at unit scale: +X forward, +Y up from the ground, +Z right. */
+  hipX: number; hipY: number; hipZ: number
+  /** Where the sole rests when standing square, body frame. */
+  footX: number; footZ: number
+  /** Bone lengths from the pivot down: humerus or femur, forearm or gaskin, and the cannon. */
+  upper: number; lower: number; cannon: number
+  /** Height of the fetlock above the sole, where the cannon ends. */
+  ankle: number
+  fore: boolean
+}
+
+export interface GaitSpec {
+  /** Where in the cycle each leg lifts off the previous stance, as a fraction of a stride. */
+  phases: readonly number[]
+  /** Share of a stride each foot spends planted. */
+  duty: number
+  /** Stride length at cruise, metres at unit scale. */
+  stride: number
+  /** Cruise speed, m/s at unit scale. */
+  speed: number
+  /** Peak foot lift, metres at unit scale. */
+  lift: number
+  /** Vertical bob of the body, metres at unit scale, and how many bobs per stride. */
+  bob: number; bobRate: number
+  /** Pitch rock per stride, radians (a bounding gait rocks; a walk barely does). */
+  rock: number
+}
+
+export interface SpeciesSpec {
+  legs: readonly LegSpec[]
+  /** Body clearance radius, metres at unit scale. */
+  radius: number
+  walk: GaitSpec
+  fast: GaitSpec
+  /** Tightest turn, metres at unit scale. */
+  turnRadius: number
+  /** Legs shorter than this many metres are travelled at the walk. */
+  hurryOver: number
+}
+
+export interface MemberSpec {
+  species: SpeciesSpec
+  scale: number
+  /** Seconds this member waits after the leader sets off. */
+  lag: number
+  /** Whether it catches up at its fast gait. */
+  hurries: boolean
+}
+
+export interface GroupSpec {
+  id: number
+  home: { x: number; z: number; radius: number }
+  members: readonly MemberSpec[]
+  /** Stops in the itinerary beyond home. */
+  stops: number
+  /** Whether one stop is the shore. */
+  drinks: boolean
+  /** Seconds at a stop, shortest and longest. */
+  linger: readonly [number, number]
+  /** Grid cell, metres. */
+  cell: number
+  /** Furthest apart two consecutive stops may be, metres. */
+  reach: number
+  /** Steepest ground this group walks, rise over run. */
+  maxSlope: number
+}
+
+export interface CreatureWorld {
+  seed: number
+  ground(x: number, z: number): number
+  /** Settled water level. Ground within `shoreMargin` of it is not walked on. */
+  water: number
+  /** False where a trunk, boulder or built thing fills the disc. */
+  clear?(x: number, z: number, radius: number): boolean
+}
+
+/** A smoothed path sampled every `ds` metres. */
+export interface CreaturePath {
+  n: number
+  ds: number
+  length: number
+  x: Float64Array; z: Float64Array
+  /** Unit heading at each sample. */
+  hx: Float64Array; hz: Float64Array
+  /** Strides taken by each sample: footfalls are keyed to this, so steps shorten at each end. */
+  u: Float64Array
+}
+
+export interface CreatureLeg {
+  path: CreaturePath
+  gait: GaitSpec
+  /** Seconds after the cycle starts that this member begins to step off, and each phase's length. */
+  start: number
+  pre: number; move: number; post: number
+  /** Cruise speed and the ramp to it, in world metres and seconds. */
+  speed: number; ramp: number
+  /** The stop this leg arrives at. */
+  to: number
+}
+
+export interface CreatureMember {
+  spec: MemberSpec
+  legs: CreatureLeg[]
+  /** Fixed while the group cannot travel: where it stands. */
+  x: number; z: number; hx: number; hz: number
+  seed: number
+}
+
+export interface CreatureStop { x: number; z: number; activity: CreatureActivity }
+
+export interface CreatureGroup {
+  id: number
+  stops: CreatureStop[]
+  members: CreatureMember[]
+  /** Cycle length and this group's offset into it, seconds. */
+  cycle: number
+  phase: number
+}
+
+export interface CreaturePlan { groups: CreatureGroup[] }
+
+const SQRT2 = 1.4142135623730951
+const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967296
+
+interface Grid {
+  n: number; cell: number; x0: number; z0: number
+  /** Metres to the nearest blocked cell, 0 when blocked. */
+  clearance: Float32Array
+  /** Metres to the nearest cell under water. */
+  shore: Float32Array
+}
+
+function chamfer(field: Float32Array, n: number, cell: number): void {
+  const diag = cell * SQRT2
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+    const i = z * n + x
+    let d = field[i]
+    if (x > 0) d = Math.min(d, field[i - 1] + cell)
+    if (z > 0) {
+      d = Math.min(d, field[i - n] + cell)
+      if (x > 0) d = Math.min(d, field[i - n - 1] + diag)
+      if (x < n - 1) d = Math.min(d, field[i - n + 1] + diag)
+    }
+    field[i] = d
+  }
+  for (let z = n - 1; z >= 0; z--) for (let x = n - 1; x >= 0; x--) {
+    const i = z * n + x
+    let d = field[i]
+    if (x < n - 1) d = Math.min(d, field[i + 1] + cell)
+    if (z < n - 1) {
+      d = Math.min(d, field[i + n] + cell)
+      if (x < n - 1) d = Math.min(d, field[i + n + 1] + diag)
+      if (x > 0) d = Math.min(d, field[i + n - 1] + diag)
+    }
+    field[i] = d
+  }
+}
+
+function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
+  const { cell } = spec, { x, z, radius } = spec.home
+  const n = Math.max(8, Math.ceil(2 * radius / cell))
+  const x0 = x - n * cell / 2, z0 = z - n * cell / 2
+  const maxSlope = spec.maxSlope
+  const height = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    height[j * n + i] = world.ground(x0 + (i + .5) * cell, z0 + (j + .5) * cell)
+  }
+  const clearance = new Float32Array(n * n), shore = new Float32Array(n * n)
+  const far = 4 * radius
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, h = height[k]
+    const cx = x0 + (i + .5) * cell, cz = z0 + (j + .5) * cell
+    const dx = cx - x, dz = cz - z
+    shore[k] = h < world.water ? 0 : far
+    let open = Number.isFinite(h) && h > world.water + .06 && dx * dx + dz * dz < radius * radius
+      && i > 0 && j > 0 && i < n - 1 && j < n - 1
+    if (open) {
+      const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
+        Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
+      open = rise <= maxSlope * cell && (world.clear?.(cx, cz, cell * .75) ?? true)
+    }
+    clearance[k] = open ? far : 0
+  }
+  chamfer(clearance, n, cell)
+  chamfer(shore, n, cell)
+  return { n, cell, x0, z0, clearance, shore }
+}
+
+const cellX = (g: Grid, k: number) => g.x0 + (k % g.n + .5) * g.cell
+const cellZ = (g: Grid, k: number) => g.z0 + (Math.floor(k / g.n) + .5) * g.cell
+function cellAt(g: Grid, x: number, z: number): number {
+  const i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell)
+  return i < 0 || j < 0 || i >= g.n || j >= g.n ? -1 : j * g.n + i
+}
+function clearanceAt(g: Grid, x: number, z: number): number {
+  const k = cellAt(g, x, z)
+  return k < 0 ? 0 : g.clearance[k]
+}
+
+const NEIGHBOURS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+  [1, 1, SQRT2], [1, -1, SQRT2], [-1, 1, SQRT2], [-1, -1, SQRT2]] as const
+
+/**
+ * Cheapest walk from `from` to every cell that keeps `need` metres of clearance. Cost prefers
+ * open ground, so paths keep off the edge of a thicket when there is room. Ties break on the
+ * cell index, so every engine expands in the same order.
+ */
+function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Array; prev: Int32Array } {
+  const size = g.n * g.n
+  const cost = new Float64Array(size).fill(Infinity), prev = new Int32Array(size).fill(-1)
+  const heap: number[] = [from]
+  const less = (a: number, b: number) => cost[a] < cost[b] || (cost[a] === cost[b] && a < b)
+  cost[from] = 0
+  const done = new Uint8Array(size)
+  const comfort = need + 1.2
+  while (heap.length) {
+    const top = heap[0], last = heap.pop() as number
+    if (heap.length) {
+      let i = 0
+      for (;;) {
+        let c = 2 * i + 1
+        if (c >= heap.length) break
+        if (c + 1 < heap.length && less(heap[c + 1], heap[c])) c++
+        if (!less(heap[c], last)) break
+        heap[i] = heap[c]; i = c
+      }
+      heap[i] = last
+    }
+    if (done[top]) continue
+    done[top] = 1
+    if (top === to) break
+    const tx = top % g.n, tz = (top - tx) / g.n
+    for (const [dx, dz, w] of NEIGHBOURS) {
+      const x = tx + dx, z = tz + dz
+      if (x < 0 || z < 0 || x >= g.n || z >= g.n) continue
+      const k = z * g.n + x
+      if (done[k] || g.clearance[k] < need) continue
+      const crowd = Math.max(0, comfort - g.clearance[k]) / comfort
+      const next = cost[top] + w * g.cell * (1 + 2.5 * crowd)
+      if (next < cost[k]) {
+        cost[k] = next; prev[k] = top
+        let i = heap.push(k) - 1
+        while (i > 0) {
+          const p = (i - 1) >> 1
+          if (!less(k, heap[p])) break
+          heap[i] = heap[p]; i = p
+        }
+        heap[i] = k
+      }
+    }
+  }
+  return { cost, prev }
+}
+
+function sight(g: Grid, ax: number, az: number, bx: number, bz: number, need: number): boolean {
+  const dx = bx - ax, dz = bz - az
+  const steps = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dz * dz) / (g.cell * .5)))
+  for (let i = 0; i <= steps; i++) {
+    if (clearanceAt(g, ax + dx * i / steps, az + dz * i / steps) < need) return false
+  }
+  return true
+}
+
+/** The searched cells, pulled taut wherever a straight line keeps its clearance. */
+function route(g: Grid, from: number, to: number, need: number, taut: boolean): number[] | undefined {
+  const { prev, cost } = search(g, from, need, to)
+  if (!(cost[to] < Infinity)) return
+  const cells: number[] = []
+  for (let k = to; k >= 0; k = prev[k]) cells.push(k)
+  cells.reverse()
+  const points: number[] = []
+  let i = 0
+  while (i < cells.length) {
+    points.push(cellX(g, cells[i]), cellZ(g, cells[i]))
+    if (i === cells.length - 1) break
+    let j = i + 1
+    if (taut) {
+      for (let k = cells.length - 1; k > i + 1; k--) {
+        if (sight(g, cellX(g, cells[i]), cellZ(g, cells[i]), cellX(g, cells[k]), cellZ(g, cells[k]), need + g.cell * .5)) { j = k; break }
+      }
+    }
+    i = j
+  }
+  return points
+}
+
+/**
+ * Walk a polyline the way an animal would: start on the heading it already has, turn no
+ * tighter than `turn`, and arrive exactly on the last point. Returns undefined when the
+ * smoothed line would leave ground with `need` metres of clearance.
+ */
+function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, hz: number,
+  turn: number, look: number, ds: number, need: number): CreaturePath | undefined {
+  const count = points.length / 2
+  const cum = [0]
+  for (let i = 1; i < count; i++) {
+    cum.push(cum[i - 1] + Math.sqrt((points[2 * i] - points[2 * i - 2]) ** 2 + (points[2 * i + 1] - points[2 * i - 1]) ** 2))
+  }
+  const total = cum[count - 1]
+  const gx = points[2 * count - 2], gz = points[2 * count - 1]
+  let seg = 0
+  function at(q: number): [number, number] {
+    while (seg < count - 2 && cum[seg + 1] < q) seg++
+    while (seg > 0 && cum[seg] > q) seg--
+    const span = cum[seg + 1] - cum[seg]
+    const t = span > 0 ? Math.min(1, Math.max(0, (q - cum[seg]) / span)) : 0
+    return [points[2 * seg] + (points[2 * seg + 2] - points[2 * seg]) * t,
+      points[2 * seg + 1] + (points[2 * seg + 3] - points[2 * seg + 1]) * t]
+  }
+  const xs = [sx], zs = [sz]
+  let x = sx, z = sz, q = 0
+  const limit = Math.ceil((3 * total + 12 * turn + 4) / ds)
+  for (let step = 0; step < limit; step++) {
+    let [tx, tz] = at(q)
+    while (q < total && (tx - x) ** 2 + (tz - z) ** 2 < look * look) {
+      q = Math.min(total, q + ds * .5);
+      [tx, tz] = at(q)
+    }
+    const dx = tx - x, dz = tz - z
+    const d = Math.sqrt(dx * dx + dz * dz)
+    if (q >= total && d < ds * 1.2) break
+    const cross = d > 0 ? (hx * dz - hz * dx) / d : 0
+    const dot = d > 0 ? (hx * dx + hz * dz) / d : 1
+    let bend = dot < 0 ? (cross < 0 ? -1 : 1) / turn : 2 * cross / Math.max(d, look * .5)
+    bend = Math.max(-1 / turn, Math.min(1 / turn, bend))
+    const nx = hx - hz * bend * ds, nz = hz + hx * bend * ds
+    const inv = 1 / Math.sqrt(nx * nx + nz * nz)
+    hx = nx * inv; hz = nz * inv
+    x += hx * ds; z += hz * ds
+    if (clearanceAt(g, x, z) < need - g.cell) return
+    xs.push(x); zs.push(z)
+    if (step === limit - 1) return
+  }
+  // Land exactly on the goal: spread the last short miss over the final approach.
+  const m = Math.min(xs.length - 1, Math.max(1, Math.round(1.5 * look / ds)))
+  const ex = gx - xs[xs.length - 1], ez = gz - zs[zs.length - 1]
+  for (let i = 1; i <= m; i++) {
+    const k = xs.length - 1 - m + i
+    xs[k] += ex * i / m; zs[k] += ez * i / m
+  }
+  // Even samples by distance, so a lookup by distance is one multiply.
+  const run = [0]
+  for (let i = 1; i < xs.length; i++) run.push(run[i - 1] + Math.sqrt((xs[i] - xs[i - 1]) ** 2 + (zs[i] - zs[i - 1]) ** 2))
+  const length = run[run.length - 1]
+  if (!(length > ds)) return
+  const n = Math.ceil(length / ds) + 1, step = length / (n - 1)
+  const path: CreaturePath = {
+    n, ds: step, length, x: new Float64Array(n), z: new Float64Array(n),
+    hx: new Float64Array(n), hz: new Float64Array(n), u: new Float64Array(n),
+  }
+  let k = 0
+  for (let i = 0; i < n; i++) {
+    const s = Math.min(length, i * step)
+    while (k < run.length - 2 && run[k + 1] < s) k++
+    const span = run[k + 1] - run[k], t = span > 0 ? (s - run[k]) / span : 0
+    path.x[i] = xs[k] + (xs[k + 1] - xs[k]) * t
+    path.z[i] = zs[k] + (zs[k + 1] - zs[k]) * t
+  }
+  path.x[n - 1] = gx; path.z[n - 1] = gz
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1)
+    const dx = path.x[b] - path.x[a], dz = path.z[b] - path.z[a]
+    const inv = 1 / Math.sqrt(dx * dx + dz * dz)
+    path.hx[i] = dx * inv; path.hz[i] = dz * inv
+  }
+  return path
+}
+
+/** Short steps while pulling away and pulling up, full stride at cruise. */
+function countStrides(path: CreaturePath, stride: number): void {
+  const ease = Math.min(path.length * .5, 1.6 * stride)
+  let u = 0
+  for (let i = 0; i < path.n; i++) {
+    const s = i * path.ds
+    const edge = Math.min(1, Math.min(s, path.length - s) / ease)
+    const local = stride * (.4 + .6 * edge * edge * (3 - 2 * edge))
+    path.u[i] = u
+    u += path.ds / local
+  }
+}
+
+function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
+  const seed = subSeed(world.seed, 0x6c1d + spec.id * 31)
+  const g = buildGrid(world, spec)
+  const members = spec.members
+  const radii = members.map(m => m.species.radius * m.scale)
+  const widest = Math.max(...radii)
+  const room = widest + .35
+  let home = -1, best = Infinity
+  for (let k = 0; k < g.n * g.n; k++) {
+    if (g.clearance[k] < room) continue
+    const d = (cellX(g, k) - spec.home.x) ** 2 + (cellZ(g, k) - spec.home.z) ** 2
+    if (d < best) { best = d; home = k }
+  }
+  const group: CreatureGroup = { id: spec.id, stops: [], members: [], cycle: 60, phase: 0 }
+  const stand = (k: number) => {
+    // Nowhere to go: the group stays where it stands and still lives (feeds, looks, rests).
+    group.stops = [{ x: spec.home.x, z: spec.home.z, activity: 'graze' }]
+    group.members = members.map((m, i) => ({
+      spec: m, legs: [], x: k < 0 ? spec.home.x : cellX(g, k) + (i ? (i % 2 ? 1 : -1) * (radii[0] + radii[i]) : 0),
+      z: k < 0 ? spec.home.z : cellZ(g, k) + (i > 1 ? radii[0] + radii[i] : 0), hx: 1, hz: 0, seed: subSeed(seed, 700 + i),
+    }))
+    return group
+  }
+  if (home < 0) return stand(-1)
+  const reachable = search(g, home, widest + .1).cost
+  const candidates: number[] = []
+  for (let k = 0; k < g.n * g.n; k++) if (reachable[k] < Infinity && g.clearance[k] >= room + .6) candidates.push(k)
+  if (candidates.length < 4) return stand(home)
+
+  // Stops: home first, then seeded picks a walk apart. The shore stop is the reachable
+  // ground nearest open water, visited in the middle of the round.
+  const stops: { cell: number; activity: CreatureActivity }[] = [{ cell: home, activity: 'graze' }]
+  let shoreStop = -1
+  if (spec.drinks) {
+    let near = Infinity
+    for (const k of candidates) {
+      const d = g.shore[k] + unit(k, 3, seed) * g.cell
+      if (g.shore[k] < spec.home.radius && d < near) { near = d; shoreStop = k }
+    }
+  }
+  const activities: CreatureActivity[] = ['graze', 'look', 'graze', 'rest']
+  const minGap = Math.min(spec.reach * .45, 6 * widest)
+  for (let s = 0; s < spec.stops; s++) {
+    const at = stops[stops.length - 1].cell
+    if (shoreStop >= 0 && s === Math.floor(spec.stops / 2)) {
+      stops.push({ cell: shoreStop, activity: 'drink' })
+      continue
+    }
+    let pick = -1, score = -1
+    for (let attempt = 0; attempt < 48; attempt++) {
+      const k = candidates[Math.floor(unit(s * 64 + attempt, 11, seed) * candidates.length)]
+      const d = Math.sqrt((cellX(g, k) - cellX(g, at)) ** 2 + (cellZ(g, k) - cellZ(g, at)) ** 2)
+      if (d < minGap || d > spec.reach) continue
+      let apart = true
+      for (const other of stops) {
+        if ((cellX(g, k) - cellX(g, other.cell)) ** 2 + (cellZ(g, k) - cellZ(g, other.cell)) ** 2 < minGap * minGap) apart = false
+      }
+      const value = unit(k, 17 + s, seed) + Math.min(1, g.clearance[k] / (4 * widest))
+      if (apart && value > score) { score = value; pick = k }
+    }
+    if (pick >= 0) stops.push({ cell: pick, activity: activities[Math.floor(unit(s, 23, seed) * activities.length)] })
+  }
+  if (stops.length < 2) return stand(home)
+
+  // Each member's own spot at each stop: the leader on the stop, the rest beside it.
+  function spots(): number[][] {
+    return stops.map((stop, s) => {
+      const taken: number[] = []
+      for (let m = 0; m < members.length; m++) {
+        if (!m) { taken.push(stop.cell); continue }
+        const sx = stop.cell % g.n, sz = (stop.cell - sx) / g.n
+        const span = Math.ceil((2.4 * widest + 1.2) / g.cell)
+        let pick = -1, score = Infinity
+        for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
+          const x = sx + dx, z = sz + dz
+          if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
+          const k = z * g.n + x
+          if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+          let free = true, nearest = Infinity
+          for (let o = 0; o < taken.length; o++) {
+            const d = Math.sqrt((cellX(g, k) - cellX(g, taken[o])) ** 2 + (cellZ(g, k) - cellZ(g, taken[o])) ** 2)
+            if (d < radii[m] + radii[o] + .3) free = false
+            nearest = Math.min(nearest, d - radii[m] - radii[o])
+          }
+          const value = Math.abs(nearest - .55) + .5 * unit(k, 40 + m * 8 + s, seed)
+          if (free && value < score) { score = value; pick = k }
+        }
+        taken.push(pick < 0 ? stop.cell : pick)
+      }
+      return taken
+    })
+  }
+
+  for (let attempt = 0; attempt < 6 && stops.length >= 2; attempt++) {
+    const places = spots()
+    let failed = -1
+    const built: CreatureMember[] = []
+    for (let m = 0; m < members.length && failed < 0; m++) {
+      const member = members[m], species = member.species, scale = member.scale
+      const need = radii[m] + .1
+      const ds = Math.max(.03, .1 * scale * species.radius / .7)
+      const legs: CreatureLeg[] = []
+      const first = places[0][m]
+      let x = cellX(g, first), z = cellZ(g, first)
+      // Seeded first heading; the last leg's arrival replaces it on the second pass.
+      let hx = unit(m, 51, seed) - .5, hz = unit(m, 52, seed) - .5
+      const inv = 1 / Math.sqrt(hx * hx + hz * hz + 1e-9)
+      hx *= inv; hz *= inv
+      const startX = x, startZ = z
+      for (let pass = 0; pass < 2 && failed < 0; pass++) {
+        for (let s = 0; s < stops.length; s++) {
+          if (pass && s > 0) break
+          const to = (s + 1) % stops.length
+          const goal = places[to][m]
+          const from = cellAt(g, x, z)
+          let path: CreaturePath | undefined
+          const turn = species.turnRadius * scale
+          for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
+            const points = from < 0 ? undefined : route(g, from, goal, need, taut)
+            if (!points) break
+            points[0] = x; points[1] = z
+            if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
+            path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
+            if (path) break
+          }
+          if (!path) { failed = to; break }
+          const far = path.length > species.hurryOver * scale
+          const gait = member.hurries || (far && unit(s, 60 + m, seed) < .35) ? species.fast : species.walk
+          countStrides(path, gait.stride * scale)
+          const speed = gait.speed * scale
+          const ramp = Math.min(1.1, path.length / speed)
+          const cadence = speed / (gait.stride * scale)
+          const leg: CreatureLeg = {
+            path, gait, start: 0, pre: .55 / Math.max(.8, cadence), post: 1 / Math.max(1, cadence),
+            move: path.length / speed + ramp, speed, ramp, to,
+          }
+          if (pass) legs[0] = leg
+          else legs.push(leg)
+          x = path.x[path.n - 1]; z = path.z[path.n - 1]
+          hx = path.hx[path.n - 1]; hz = path.hz[path.n - 1]
+        }
+      }
+      built.push({ spec: member, legs, x: startX, z: startZ, hx: 1, hz: 0, seed: subSeed(seed, 700 + m) })
+    }
+    if (failed < 0) {
+      // The shared timetable: linger, then a window long enough for the slowest member.
+      let t = 0
+      for (let s = 0; s < stops.length; s++) {
+        t += spec.linger[0] + (spec.linger[1] - spec.linger[0]) * unit(s, 71, seed)
+          + (stops[s].activity === 'rest' ? spec.linger[1] * .5 : 0)
+        let window = 0
+        for (let m = 0; m < built.length; m++) {
+          const leg = built[m].legs[s]
+          leg.start = t + members[m].lag * (.6 + .8 * unit(s, 80 + m, seed))
+          window = Math.max(window, leg.start - t + leg.pre + leg.move + leg.post)
+        }
+        t += window + .5
+      }
+      group.cycle = t
+      group.phase = unit(spec.id, 91, seed) * t
+      group.members = built
+      group.stops = stops.map(stop => ({ x: cellX(g, stop.cell), z: cellZ(g, stop.cell), activity: stop.activity }))
+      return group
+    }
+    // A stop somebody could not reach leaves the itinerary, and the round is planned again.
+    stops.splice(failed === 0 ? stops.length - 1 : failed, 1)
+  }
+  return stand(home)
+}
+
+export function planCreatures(world: CreatureWorld, groups: readonly GroupSpec[]): CreaturePlan {
+  return { groups: groups.map(spec => planGroup(world, spec)) }
+}
