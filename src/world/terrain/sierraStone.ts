@@ -1,52 +1,6 @@
 import { Fn, If, color, dot, float, fract, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
-function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
-  const aa = float(pixel).mul(0.5).min(0.095)
-  return float(1).sub(smoothstep(float(width).mul(0.31), float(width).add(aa), distance))
-    .mul(float(width).div(max(float(width), float(pixel))))
-}
-
-// The two ends of a reach share hash values with their neighbours. Strong
-// ends carry the fracture onto the next block; quiet ends leave unbroken rock.
-function jointGroup(joint: GroundNode, salt: number) {
-  const phase = float(joint.x).add(0.5).toVar()
-  const strip = phase.floor().div(8).fract().mul(8).toVar()
-  const block = hash(strip.add(salt).toUint()).toVar()
-  const height = float(joint.y).add(block.mul(0.96)).toVar()
-  const row = height.floor().div(8).fract().mul(8).toVar()
-  const next = row.add(1).div(8).fract().mul(8)
-  const foot = hash(row.mul(8).add(strip).add(salt * 31).toUint()).toVar()
-  const head = hash(next.mul(8).add(strip).add(salt * 31).toUint()).toVar()
-  const t = height.fract().toVar()
-  const drift = mix(foot, head, t).toVar()
-  const reach = smoothstep(0.13, 0.63, drift).toVar()
-  const edge = phase.fract().sub(0.5).sub(block.sub(0.5).mul(0.38))
-    .sub(drift.sub(0.5).mul(0.24)).toVar()
-  const pixel = float(joint.z).add(float(joint.w).mul(0.24)).toVar()
-  const core = jointInk(edge.abs(), pixel, block.mul(0.012).add(0.010)).mul(reach)
-
-  // The joint bounds the raised slab. Its ramp eases into the parent face
-  // well inside the strip. The oblique scarp ends within that same slab.
-  const below = t.sub(block.mul(0.21).add(0.28)).add(edge.mul(block.sub(0.5).mul(0.96))).toVar()
-  const ledgePixel = float(joint.w).add(pixel.mul(0.48)).toVar()
-  const faceFilter = float(1).sub(smoothstep(0.13, 0.39, max(pixel, ledgePixel))).toVar()
-  const slab = smoothstep(-0.015, 0.065, edge)
-    .mul(float(1).sub(smoothstep(0.10, block.mul(0.042).add(0.139), edge)))
-    .mul(reach).mul(faceFilter).toVar()
-  // A recessed face under the scarp and a brighter upper face share an edge.
-  // Keep a broad colour cue when the narrow opening is smaller than a pixel.
-  const fall = smoothstep(-0.14, -0.062, below)
-    .mul(float(1).sub(smoothstep(-0.034, 0.012, below)))
-  const plane = smoothstep(-0.012, 0.083, below)
-    .mul(float(1).sub(smoothstep(0.19, 0.36, below)))
-  const shadow = max(core.mul(0.33), slab.mul(fall).mul(0.36))
-  const tone = slab.mul(plane.mul(0.21).sub(fall.mul(0.12)))
-  // Metres of shading relief. This only bends the lighting normal.
-  const relief = slab.mul(plane.mul(1.35).sub(fall.mul(0.72))).sub(core.mul(0.16))
-  return vec3(shadow, tone, relief)
-}
-
 interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
 
 // Fixed projections keep the phase in world space. Use the native surface
@@ -63,16 +17,12 @@ export function sierraJointInputs(p: GroundNode, inverseTile: GroundNode, dx: Gr
   }
 }
 
-function weatheredStone(inside: GroundNode, joint: SierraJointInputs, slow: GroundNode,
+function weatheredStone(inside: GroundNode, _joint: SierraJointInputs, slow: GroundNode,
   flecks: GroundNode, grain: GroundNode, footprint: GroundNode,
   exposure: GroundNode, snowpack: GroundNode, rich: boolean): GroundNode {
-  const joints = vec3(0).toVar()
-  If(joint.sideShare.greaterThan(0), () => {
-    joints.addAssign(jointGroup(joint.side, 13).mul(joint.sideShare))
-  })
-  If(joint.sideShare.lessThan(1), () => {
-    joints.addAssign(jointGroup(joint.rear, 29).mul(float(1).sub(joint.sideShare)))
-  })
+  // The periodic joint strips that once ran here drew a fine ruled grid on close walls and
+  // repeating bars at range (#762). graniteFace draws the granite's joints, ledges and blocks.
+  const joints = vec3(0)
   const speckles = float(grain).mul(float(inside)).mul(float(1).sub(smoothstep(0.22, 0.69, footprint)))
   const tone = float(0.74).add(slow.mul(0.075)).add(flecks.mul(0.027)).add(speckles.mul(rich ? 0.07 : 0.045))
     .add(joints.y).clamp(0, 1)
@@ -202,6 +152,38 @@ export function graniteLedge(p: GroundNode, up: GroundNode, phase: GroundNode, b
 }
 
 /**
+ * The granite's close blocks (#762): within about 80 m, a stepped field on the face's own plane
+ * breaks rock into tilted plates a few metres across, each ending in a lip about 15 cm wide.
+ * Returns vec4(t, lip, index, near): t runs from 0 just above one lip to 1 at the next, so the
+ * recess sits at t near 1; lip is its width in the same units; index numbers the step; near is
+ * how much of the layer is drawn (0 past about 80 m, where it costs nothing). Snow can sit on
+ * the lips, so keep this signature stable and announce any change to the field.
+ */
+export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, footprint: GroundNode): GroundNode {
+  return Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const near = float(1).sub(smoothstep(0.06, 0.12, float(footprint))).toVar()
+    If(near.greaterThan(0.001), () => {
+      const n = vec3(up)
+      const at = vec3(p).add(vec3(phase).mul(61)).toVar()
+      const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
+      const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
+      // About six metres across, a little taller than wide, so the steps read as sheets.
+      const blocks = (across: GroundNode) => mx_noise_float(vec2(float(across).mul(0.17), float(at.y).mul(0.13)).add(311))
+      const f = float(0).toVar()
+      If(facingX.greaterThan(0), () => { f.addAssign(blocks(at.z).mul(facingX)) })
+      If(facingX.lessThan(1), () => { f.addAssign(blocks(at.x).mul(float(1).sub(facingX))) })
+      // Four steps across the field's range; one unit is about a metre on the rock.
+      const k = f.mul(4).add(8).toVar()
+      // A lip of about 15 cm, or two pixels when a pixel is larger.
+      const lip = max(float(0.15), float(footprint).mul(2)).min(0.5)
+      out.assign(vec4(k.fract(), lip, k.floor(), near))
+    })
+    return out
+  })()
+}
+
+/**
  * Large-scale granite structure that survives at a kilometre (#762). Returns a colour
  * multiplier in xyz and shading relief in metres in w; the ground computes it once per pixel
  * and shares it between colour and normal.
@@ -216,12 +198,17 @@ export function graniteLedge(p: GroundNode, up: GroundNode, phase: GroundNode, b
  *
  * Each field is drawn on the face's own plane: across the slope by a world axis, down it by
  * height alone, so streaks run down the fall line on any wall or slab whatever its bearing.
- * No texture reads. 2D noise taps per projection: three on phones, four on rich tiers, plus
- * the shared sheet-joint field; a face
- * takes one projection, or both in a narrow band near the diagonal. Gentle ground takes none.
+ * Close rock within about 80 m (graniteBlock) adds tilted plates with crisp lips and dark
+ * recesses, hairline cracks, lichen spots and crystal grain, each faded by pixel footprint.
+ *
+ * No texture reads. 2D noise taps per projection on steep rock past about 80 m: streaks,
+ * seeps, veins, sheet joints and ledge plates, five on phones, six on rich tiers. Within
+ * 80 m the blocks add one. Hairlines and lichen reuse the ground's 1.4 m field and the grain
+ * is a hash, so they add no noise. A face takes one projection, or both in a narrow band near
+ * the diagonal. Gentle ground below slope 0.08 takes none.
  */
 export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode, broad: GroundNode,
-  mid: GroundNode, footprint: GroundNode, rich: boolean): GroundNode {
+  mid: GroundNode, footprint: GroundNode, rich: boolean, fineField: GroundNode = float(0)): GroundNode {
   return Fn(() => {
     const out = vec4(1, 1, 1, 0).toVar()
     const up = vec3(normal)
@@ -232,7 +219,7 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const at = vec3(p).add(vec3(phase).mul(61)).toVar()
       const nx = float(up.x).mul(up.x), nz = float(up.z).mul(up.z)
       const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
-      // a: streaks (5 m), seeps (20 m). b: fine streaks (1.5 m). The ledge bands come from
+      // a: streaks (5 m), seeps (20 m). b: fine streaks (1.5 m), veins. The ledge bands come from
       // graniteLedge, shared with the snow's lips.
       // The sheet joints come from graniteSheetJoint, shared with the snow's ledges.
       const fields = (across: GroundNode) => {
@@ -244,7 +231,9 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
             float(0),
             float(0),
           ),
-          b: rich ? vec2(mx_noise_float(vec2(a.mul(0.33), y.mul(0.008)).add(13)), 0) : vec2(0),
+          // Aplite veins: pale dykes that wander across the grain of the wall.
+          b: vec2(rich ? mx_noise_float(vec2(a.mul(0.33), y.mul(0.008)).add(13)) : float(0),
+            mx_noise_float(vec2(a.mul(0.014).add(y.mul(0.009)), y.mul(0.016).sub(a.mul(0.006))).add(377))),
         }
       }
       const fa = vec4(0).toVar(), fb = vec2(0).toVar()
@@ -300,15 +289,63 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
         .mul(float(1).sub(smoothstep(2, 8, foot))).toVar()
       const tone = vec3(plate.mul(0.18).add(1)).mul(mix(vec3(0.94, 0.95, 0.97), vec3(1.04, 1.02, 0.99), smoothstep(-0.2, 0.2, sheet)))
       const lichen = smoothstep(0.25, 0.7, float(mid)).mul(float(1).sub(steep.mul(0.6))).mul(0.35)
+      // Veins: about half a metre wide, only in some regions, faded with the footprint.
+      const veinWidth = max(float(0.012), foot.mul(0.045)).toVar()
+      const vein = float(1).sub(smoothstep(veinWidth.mul(0.35), veinWidth, fb.y.abs()))
+        .mul(float(0.012).div(veinWidth).min(1))
+        .mul(smoothstep(0.15, 0.45, float(broad).negate())).mul(wallMask).toVar()
+
+      // Close rock, within about 80 m: tilted plates with crisp lips and dark recesses,
+      // hairline cracks, lichen spots and crystal grain. Each fades by footprint.
+      const close = vec4(1, 1, 1, 0).toVar()
+      const block = vec4(graniteBlock(p, normal, phase, foot)).toVar()
+      If(block.w.greaterThan(0.001), () => {
+        const near = block.w
+        // Relief: each plate a tilted facet, stepping up at its lip.
+        const stepUp = smoothstep(float(1).sub(block.y), 1, block.x)
+        const plateRelief = stepUp.sub(block.x).mul(0.9).toVar()
+        // The recess under each step holds shade.
+        const recess = smoothstep(0.55, 0.97, block.x).mul(float(1).sub(stepUp)).mul(0.32)
+        const plateTone = hash(block.z.add(ledge.z.mul(13)).add(2048).toUint()).sub(0.5).mul(0.12)
+        // Hairlines: the zero contour of the existing 1.4 m field, a network of fine cracks.
+        const hairField = float(fineField)
+        const hairWidth = max(float(0.03), foot.mul(1.2)).toVar()
+        const hair = float(1).sub(smoothstep(hairWidth.mul(0.3), hairWidth, hairField.abs()))
+          .mul(float(0.03).div(hairWidth).min(1)).mul(near).toVar()
+        // Lichen spots from the existing 1.4 m field: yellow-green crusts and black tar spots.
+        const spots = smoothstep(0.42, 0.62, float(fineField)).mul(0.5)
+        const tar = smoothstep(-0.5, -0.68, float(fineField)).mul(0.45)
+        // Crystal grain: feldspar pale, quartz grey, biotite dark, about 3 cm, gone by 20 m.
+        const grainOn = float(1).sub(smoothstep(0.012, 0.035, foot)).toVar()
+        const grainTone = vec3(1).toVar()
+        If(grainOn.greaterThan(0.001), () => {
+          const cell = vec3(p).mul(33).floor().add(1e6)
+          const h = hash(cell.z.add(hash(cell.y.add(hash(cell.x.toUint()).mul(65536)).toUint()).mul(65536)).toUint())
+          const crystal = mix(vec3(0.94, 0.95, 0.98), vec3(1.07, 1.05, 1.02), smoothstep(0.4, 0.44, h))
+          const mica = mix(crystal, vec3(0.42), float(1).sub(smoothstep(0.12, 0.15, h)))
+          const pink = mix(mica, vec3(1.1, 1.02, 0.98), smoothstep(0.9, 0.93, h))
+          grainTone.assign(mix(vec3(1), pink, grainOn))
+        })
+        const tint = vec3(plateTone.mul(near).add(1))
+          .mul(float(1).sub(recess.mul(near)))
+          .mul(float(1).sub(hair.mul(0.55)))
+          .mul(mix(vec3(1), vec3(0.8, 0.84, 0.58), spots.mul(near)))
+          .mul(float(1).sub(tar.mul(near)))
+          .mul(grainTone)
+        close.assign(vec4(tint, plateRelief.mul(near).sub(hair.mul(0.06))))
+      })
+
       const colour = tone
         .mul(mix(vec3(1), stained, stain.mul(0.9)))
         .mul(float(1).sub(cracks.mul(0.75)))
         .mul(mix(vec3(1), vec3(0.78, 0.8, 0.7), lichen))
+        .mul(mix(vec3(1), vec3(1.32, 1.3, 1.26), vein))
+        .mul(close.xyz)
       // Relief in metres: a step at each lip, a groove at each joint.
       // Exfoliation steps read on domes and slabs; sheer walls keep only a faint lip.
       const dome = smoothstep(0.1, 0.25, slope).mul(float(1).sub(smoothstep(0.5, 0.75, slope)).mul(0.75).add(0.25))
       const relief = step.sub(0.5).mul(2).mul(dome).sub(cracks.mul(1.6))
-      out.assign(vec4(colour, relief))
+      out.assign(vec4(colour, relief.add(close.w)))
     })
     return out
   })()
@@ -456,8 +493,8 @@ export function sierraLandColour(
       .mul(float(1).add(soilTone).sub(dark.mul(0.48)))
     : mix(color(0x273d1e), color(0x838347), mottled).mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
   // #762: granite reflects about 0.25 to 0.35 of light. The earlier 0.55 bleached under a
-  // morning sun on the walls that face it.
-  const granite = mix(color(granitic ? 0x5e5952 : 0x464a50), color(granitic ? 0x9f9686 : 0xcabfae), stone.x)
+  // morning sun on the walls that face it, and a beige cast read as sand up close.
+  const granite = mix(color(granitic ? 0x5c5b58 : 0x464a50), color(granitic ? 0x9d9a93 : 0xcabfae), stone.x)
     .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
   // A sunlit face once took a strong cream cast here and read as a different rock from the
   // shaded peak beside it (#762). Keep only a slight warmth.
