@@ -552,14 +552,18 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
   // The sprays outside it carry the outline; this only fills the gaps between them.
   if (spec.form !== 'pine') {
     const sides = hero ? 10 : 8
-    const yTop = H * 0.88, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
+    const yTop = H * 0.94, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
     const rings = Math.max(3, Math.round((yTop - yBottom) / (hero ? 1.4 : 2.2)))
     const share = spec.form === 'krum' ? 0.4 : 0.46
     const ringAt = (k: number) => {
       const y = lerp(yBottom, yTop, k / rings)
-      // Closes towards the top instead of ending in a flat cut.
-      const close = 1 - smooth(0.7, 1, k / rings) * 0.85
-      return { y, r: Math.max(0.12, crownRadius(y) * share * close), c: axis(y) }
+      // In the upper third the shell widens towards the crown's edge, where short boughs
+      // leave sky between their sprays, so the spire reads as one dense mass; it closes
+      // only over the last stretch instead of ending in a flat cut.
+      const t = (y - base) / (H - base)
+      const widen = lerp(share, 0.74, smooth(0.5, 0.85, t))
+      const close = 1 - smooth(0.88, 1, k / rings) * 0.85
+      return { y, r: Math.max(0.12, crownRadius(y) * widen * close), c: axis(y) }
     }
     for (let k = 0; k < rings; k++) {
       const a0 = ringAt(k), a1 = ringAt(k + 1)
