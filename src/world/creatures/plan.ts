@@ -556,6 +556,24 @@ export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number,
   return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: .3, to, still: true }
 }
 
+/**
+ * Whether the ground along a path, and a foot's width to either side of it, rises and falls no
+ * faster than the group walks. The walkability grid looks every half cell; a ledge between
+ * its samples shows up here, where the feet will actually land.
+ */
+function even(world: CreatureWorld, path: CreaturePath, maxSlope: number, half: number): boolean {
+  const every = Math.max(1, Math.round(.2 / path.ds)), run = every * path.ds
+  const most = maxSlope * run * 1.25 + .02
+  let a = 0, b = 0, c = 0
+  for (let i = 0; i < path.n; i += every) {
+    const x = path.x[i], z = path.z[i], sx = -path.hz[i] * half, sz = path.hx[i] * half
+    const na = world.ground(x, z), nb = world.ground(x + sx, z + sz), nc = world.ground(x - sx, z - sz)
+    if (i && (Math.abs(na - a) > most || Math.abs(nb - b) > most || Math.abs(nc - c) > most)) return false
+    a = na; b = nb; c = nc
+  }
+  return true
+}
+
 function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   const seed = subSeed(world.seed, 0x6c1d + spec.id * 31)
   const g = buildGrid(world, spec)
@@ -720,6 +738,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             points[0] = x; points[1] = z
             if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
             path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
+            // A line that crosses a ledge is no line: try the next way round.
+            if (path && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
             if (path) break
           }
           if (!path) { failed = to; break }
