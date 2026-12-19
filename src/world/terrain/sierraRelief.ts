@@ -303,9 +303,10 @@ function planeHeight(p: Plane, t: number, along: number): number {
   }
   if (p.kind === Face.Ramp) {
     const b = p.bench!
-    const ramp = (t + b.height / p.grade) * p.grade
-    if (ramp <= 0) return 0
-    return Math.min(ramp, Math.max(b.height, b.height + (t - b.width) * b.grade))
+    // Below the bench the ramp climbs at its driving grade; past the bench the upper slope
+    // takes over. The ramp line does not continue upward, or it would cap the whole mass.
+    if (t < 0) return Math.max(0, b.height + t * p.grade)
+    return Math.max(b.height, b.height + (t - b.width) * b.grade)
   }
   const apronH = .42 * p.apron
   if (t < -p.apron) return 0
@@ -478,7 +479,7 @@ export function makeGlacialLandform(seed: number) {
     }) }
   }
   /** Place a mass whose nearest face stands `front` metres from the arrival eye. */
-  const put = (tan: number, front: number, radius: number, kind: Kind, top: number) => {
+  const put = (tan: number, front: number, radius: number, kind: Kind, top: number, flank = false) => {
     const dir = bearing(tan)
     const toward = { x: -dir.x, z: -dir.z }
     if (kind === 'dome') {
@@ -493,10 +494,15 @@ export function makeGlacialLandform(seed: number) {
     const long = radius * (kind === 'wall' ? .7 : .8)
     const at = { x: eye.x + dir.x * (front + long), z: eye.z + dir.z * (front + long) }
     const m = massif(at.x, at.z, facing(toward), long, radius, top, kind === 'block' ? .5 : .75, true)
+    // A drivable shoulder on the back ramp, then a steep upper slope: the ramp must not cap
+    // the mass's height, or a 500 m wall tops out a little above its bench.
+    // An independent stream, so the composition's own draws keep their order on every seed.
+    m.planes.forEach((p, i) => { if (p.kind === Face.Ramp && p.bench) p.bench.grade = 1.3 + .5 * r(9100 + massifs.length * 8 + i) })
+    if (flank) for (const p of m.planes) if (p.kind === Face.Stepped) { p.kind = Face.Sheer; p.ledges = [] }
     // Crest notches wide enough to survive coarse sampling.
     m.notch.width = 70 + 50 * next()
     for (const p of m.planes) for (const slot of p.slots) slot.width = Math.max(slot.width, 40 + 40 * next())
-    if (kind === 'horn') hornOn(m, (next() - .5) * radius * .3, (next() - .5) * radius * .3, top + 160 + 140 * next())
+    if (kind === 'horn') hornOn(m, (next() - .5) * radius * .3, (next() - .5) * radius * .3, top + 90 + 120 * next())
     massifs.push(m)
     placed.push({ x: at.x, z: at.z, radius })
   }
@@ -504,13 +510,15 @@ export function makeGlacialLandform(seed: number) {
   const ahead = sideSign * .12 * next()
   if (opening === 0) put(ahead, front, 300 + 80 * next(), 'wall', height)
   else if (opening === 1) put(ahead, front, 300 + 60 * next(), 'dome', height * .85)
-  else if (opening === 2) put(ahead, front, 260 + 60 * next(), 'horn', height - 200)
+  else if (opening === 2) put(ahead, front, 260 + 60 * next(), 'horn', height - 120)
   else {
     // A split peak: two broad summits with a wide notch between them.
-    put(ahead - .14, front, 200 + 40 * next(), 'horn', height - 220)
-    put(ahead + .14, front + 40 * next(), 200 + 40 * next(), 'horn', height - 260 - 60 * next())
+    put(ahead - .14, front, 220 + 40 * next(), 'horn', height - 130)
+    put(ahead + .14, front + 40 * next(), 220 + 40 * next(), 'horn', height - 160 - 50 * next())
   }
-  put(-sideSign * (.6 + .4 * next()), 350 + 170 * next(), 220 + 80 * next(), next() < .7 ? 'wall' : 'dome', 250 + 170 * next())
+  // The flank stands at the edge of the desktop frame and out of the narrow phone frame,
+  // clear of the shore: one tall mass, not a long stepped rampart.
+  put(-sideSign * (.85 + .3 * next()), 420 + 140 * next(), 200 + 60 * next(), next() < .7 ? 'wall' : 'dome', 300 + 140 * next(), true)
 
   // --- The dominant massif: the central peak, out of the arrival view, with ridgelines.
   let away = unit(next() - .5, next() - .5)
