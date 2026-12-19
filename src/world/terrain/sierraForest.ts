@@ -1,6 +1,7 @@
 import type { TerrainData } from './generate'
 import { isSierra } from './sierraBasin'
 import { hash2, perlin, pperlin, smoothstep } from './noise'
+import { treeElevation, zoneOf, zoneTreeDensity, ZONE_BANDS, ZONE_SHELTER, type Zone, type ZonePoint } from './elevationZones'
 
 export const SIERRA_PAD = { x: 0, z: 24, radius: 26 }
 export const SIERRA_TREE_LINE = 510
@@ -198,4 +199,75 @@ export function sierraShorePlantSites(heightAt: (x: number, z: number) => number
     }
   })
   return sites
+}
+
+// ---------------------------------------------------------------------------------------
+// Elevation zones (#762, elevationZones.ts), Alpine revision 1 and above
+// ---------------------------------------------------------------------------------------
+
+/** The ground round a candidate tree: its zone, how sheltered it is (0 exposed .. 1 hollow) and its slope. */
+export interface SierraZoneSite { point: ZonePoint; shelter: number; slope: number }
+
+const RING = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
+
+/**
+ * Survey the ground round a candidate: slope and how much it faces north (shade) from heights 6 m out, shelter from
+ * a ring 14 m out, and broad seeded noise, giving the effective elevation and its zone.
+ */
+export function sierraZoneSite(heightAt: (x: number, z: number) => number, x: number, y: number, z: number,
+  summit: number, seed: number): SierraZoneSite {
+  const d = 6
+  const gx = (heightAt(x + d, z) - heightAt(x - d, z)) / (2 * d)
+  const gz = (heightAt(x, z + d) - heightAt(x, z - d)) / (2 * d)
+  const len = Math.sqrt(gx * gx + gz * gz + 1)
+  // The normal is (-gx, 1, -gz) / len; north is -z, so its share toward north is gz / len.
+  const north = Math.max(0, gz / len)
+  let ring = 0
+  for (const [dx, dz] of RING) ring += heightAt(x + dx * 14, z + dz * 14)
+  const shelter = smoothstep(0.5, 6, ring / RING.length - y)
+  const noise = perlin(x / 90, z / 90, seed + 61)
+  return { point: zoneOf(treeElevation(y, summit, north, shelter, noise)), shelter, slope: 1 - 1 / len }
+}
+
+/**
+ * Stand density by zone. The valley and montane bands keep the surveyed groves and their wide open corridors (the
+ * owner's pattern), thinning upward. Higher, trees gather in clumps where the ground is sheltered, and none grow
+ * above the tree limit.
+ */
+export function sierraZoneStand(base: number, site: SierraZoneSite, x: number, z: number, seed: number): number {
+  const zone = site.point.zone
+  const density = zoneTreeDensity(site.point, site.shelter)
+  if (zone === 'valley' || zone === 'montane') return base * density
+  if (density <= 0) return 0
+  const clump = smoothstep(0.12, 0.52, perlin(x / 46, z / 46, seed + 67))
+  return Math.max(base, SIERRA_STAND_MAX * 0.8 * clump) * density
+}
+
+/** The kinds of tree a zone grows. Adding a species is one entry; the forest pass maps names to SPECIES. */
+export type SierraTreeKind = 'fir' | 'hemlock' | 'krum'
+
+/** Per zone: the share of each kind (in order, summing to 1) and the scale range from the band's foot to its top. */
+export const SIERRA_ZONE_TREES: Readonly<Partial<Record<Zone, { kinds: readonly (readonly [SierraTreeKind, number])[]; scale: readonly [number, number] }>>> = {
+  // Tall old growth on the valley floor.
+  valley: { kinds: [['fir', 0.55], ['hemlock', 0.45]], scale: [1.26, 1.1] },
+  montane: { kinds: [['fir', 0.6], ['hemlock', 0.4]], scale: [1.08, 0.94] },
+  // Parkland: smaller trees, hemlock and the first krummholz.
+  subalpine: { kinds: [['hemlock', 0.5], ['fir', 0.3], ['krum', 0.2]], scale: [0.86, 0.7] },
+  // At the limit: stunted krummholz.
+  treeLimit: { kinds: [['krum', 0.85], ['hemlock', 0.15]], scale: [0.74, 0.58] },
+}
+
+/** Which tree and how big for a zoned site; null where nothing grows. `pick` and `growth` are the pass's own rolls. */
+export function sierraZoneTree(site: SierraZoneSite, pick: number, growth: number): { kind: SierraTreeKind; scale: number } | null {
+  const row = SIERRA_ZONE_TREES[site.point.zone]
+  if (!row) return null
+  let acc = 0, kind = row.kinds[row.kinds.length - 1][0]
+  for (const [k, share] of row.kinds) { acc += share; if (pick < acc) { kind = k; break } }
+  const scale = growth * (row.scale[0] + (row.scale[1] - row.scale[0]) * site.point.within)
+  return { kind, scale }
+}
+
+/** The highest ground any zoned tree can stand on, for early rejection: the tree limit with every lowering at its least. */
+export function sierraZoneTreeCeiling(summit: number): number {
+  return Math.max(1, summit) * (ZONE_BANDS.treeLimit + ZONE_SHELTER + 0.04)
 }

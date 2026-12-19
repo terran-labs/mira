@@ -77,7 +77,7 @@ export interface MemberSpec {
   scale: number
   /** Seconds this member waits after the leader sets off. */
   lag: number
-  /** Metres to the leader's right it walks. The lag puts it behind. A leader turning right round swings left, away from its followers. */
+  /** Metres to the leader's right it stands at a stop. A leader turning right round swings left, away from its followers. */
   side: number
 }
 
@@ -217,7 +217,7 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
         const q = cell * .5
         const lip = Math.max(Math.abs(world.ground(cx - q, cz) - h), Math.abs(world.ground(cx + q, cz) - h),
           Math.abs(world.ground(cx, cz - q) - h), Math.abs(world.ground(cx, cz + q) - h))
-        open = lip <= maxSlope * q * 1.5
+        open = lip <= maxSlope * q * 1.1
       }
     }
     clearance[k] = open ? far : 0
@@ -421,6 +421,54 @@ function countStrides(path: CreaturePath, stride: number): void {
   }
 }
 
+/** Metres covered `t` seconds into the moving part of a leg. */
+export function legDistance(leg: CreatureLeg, t: number): number {
+  const { speed, ramp, move, path } = leg
+  if (t <= 0) return 0
+  if (t >= move) return path.length
+  if (t < ramp) return speed * t * t / (2 * ramp)
+  if (t < move - ramp) return speed * (t - ramp * .5)
+  const left = move - t
+  return path.length - speed * left * left / (2 * ramp)
+}
+
+/**
+ * Whether two animals' bodies overlap on the ground. A body is a box as long as its clearance
+ * radius reaches fore and aft and about a third as wide, turned to its heading; two boxes are
+ * apart when some axis of either separates them.
+ */
+export function bodiesOverlap(ax: number, az: number, ahx: number, ahz: number, ar: number,
+  bx: number, bz: number, bhx: number, bhz: number, br: number): boolean {
+  const dx = bx - ax, dz = bz - az, wide = .32
+  const dot = Math.abs(ahx * bhx + ahz * bhz), cross = Math.abs(ahx * bhz - ahz * bhx)
+  if (Math.abs(dx * ahx + dz * ahz) > ar + br * (dot + wide * cross)) return false
+  if (Math.abs(dz * ahx - dx * ahz) > ar * wide + br * (cross + wide * dot)) return false
+  if (Math.abs(dx * bhx + dz * bhz) > br + ar * (dot + wide * cross)) return false
+  if (Math.abs(dz * bhx - dx * bhz) > br * wide + ar * (cross + wide * dot)) return false
+  return true
+}
+
+/**
+ * Whether member `m`, setting off `wait` seconds into leg `s`, would overlap an earlier member
+ * at any moment of the leg, with a tenth to spare. Earlier members' starts are relative to the
+ * same moment.
+ */
+function crowds(built: CreatureMember[], s: number, m: number, wait: number): boolean {
+  const mine = built[m].legs[s], reachM = built[m].spec.species.radius * built[m].spec.scale
+  for (let j = 0; j < m; j++) {
+    const other = built[j].legs[s], lead = other.start
+    const reach = reachM + built[j].spec.species.radius * built[j].spec.scale
+    const end = Math.max(wait + mine.pre + mine.move, lead + other.pre + other.move)
+    for (let t = 0; t <= end; t += .2) {
+      const a = Math.min(mine.path.n - 1, Math.round(legDistance(mine, t - wait - mine.pre) / mine.path.ds))
+      const b = Math.min(other.path.n - 1, Math.round(legDistance(other, t - lead - other.pre) / other.path.ds))
+      if (bodiesOverlap(mine.path.x[a], mine.path.z[a], mine.path.hx[a], mine.path.hz[a], reachM * 1.1,
+        other.path.x[b], other.path.z[b], other.path.hx[b], other.path.hz[b], (reach - reachM) * 1.1)) return true
+    }
+  }
+  return false
+}
+
 function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   const seed = subSeed(world.seed, 0x6c1d + spec.id * 31)
   const g = buildGrid(world, spec)
@@ -497,13 +545,18 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
     const tz = lead.z[e] + lead.hx[e] * side - lead.hz[e] * back * .5
     const c = cellAt(g, tx, tz)
     const sx = c < 0 ? taken[0] % g.n : c % g.n, sz = Math.floor((c < 0 ? taken[0] : c) / g.n)
-    const span = Math.ceil((2 * widest + 1.5) / g.cell)
+    const span = Math.ceil((2 * widest + 2.5) / g.cell)
+    const last = taken[taken.length - 1]
+    const behind = taken.length > 1 ? (cellX(g, last) - lead.x[e]) * lead.hx[e] + (cellZ(g, last) - lead.z[e]) * lead.hz[e] : .25
     let pick = -1, score = Infinity
     for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
       const x = sx + dx, z = sz + dz
       if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
       const k = z * g.n + x
       if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+      // Each follower stands further back along the way they came than the one before it,
+      // so a later arrival never has to walk past an earlier one to reach its spot.
+      if ((cellX(g, k) - lead.x[e]) * lead.hx[e] + (cellZ(g, k) - lead.z[e]) * lead.hz[e] > behind - .25) continue
       let free = true
       for (let o = 0; o < taken.length; o++) {
         const d = Math.sqrt((cellX(g, k) - cellX(g, taken[o])) ** 2 + (cellZ(g, k) - cellZ(g, taken[o])) ** 2)
@@ -550,11 +603,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           let path: CreaturePath | undefined
           const turn = species.turnRadius * scale
           const ahead = m ? built[0].legs[pass ? 0 : s] : undefined
-          const side = m ? mirrors[to] * member.side : 0
           if (ahead) {
-            // A follower keeps its place beside the leader's line instead of finding its own
-            // way, so the group walks abreast and nobody passes through anybody. Where the
-            // ground beside the leader is blocked it closes in behind.
+            // A follower walks the leader's own line, in file behind it as deer do, leaving
+            // its spot at one end and peeling off to its spot at the other. The pause before
+            // it sets off is what keeps it clear of the animal in front.
             const lp = ahead.path, every = Math.max(1, Math.round(1 / lp.ds))
             const gx = cellX(g, goal), gz = cellZ(g, goal)
             const points = [x, z]
@@ -562,11 +614,9 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
               const f = i / (lp.n - 1), w = Math.min(1, f / .2, (1 - f) / .2)
               const ox = (x - lp.x[0]) * (1 - f) + (gx - lp.x[lp.n - 1]) * f
               const oz = (z - lp.z[0]) * (1 - f) + (gz - lp.z[lp.n - 1]) * f
-              for (const k of [1, .5, 0]) {
-                const px = lp.x[i] + ox * (1 - w) * k - lp.hz[i] * side * w * k
-                const pz = lp.z[i] + oz * (1 - w) * k + lp.hx[i] * side * w * k
-                if (clearanceAt(g, px, pz) >= need) { points.push(px, pz); break }
-              }
+              const px = lp.x[i] + ox * (1 - w), pz = lp.z[i] + oz * (1 - w)
+              if (clearanceAt(g, px, pz) >= need) points.push(px, pz)
+              else points.push(lp.x[i], lp.z[i])
             }
             points.push(gx, gz)
             path = pursue(g, points, x, z, hx, hz, turn, Math.max(2 * ds, 1.5 * turn), ds, need)
@@ -582,7 +632,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           }
           if (!path) { failed = to; break }
           // The leader sets the pace, now and then at its fast gait over a long leg. Everyone
-          // else travels at whatever speed arrives with it, so the group stays a group: a
+          // else travels at exactly that speed, so the gaps in the file never close: a
           // short-legged follower has to trot where the leader walks.
           const lead = m ? built[0].legs[s] : undefined
           let gait = species.walk, speed = gait.speed * scale
@@ -591,7 +641,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             // Never faster than the slowest member can follow.
             speed = Math.min(gait.speed * scale, pace)
           } else {
-            speed = path.length * lead.speed / lead.path.length
+            speed = lead.speed
             if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
           }
           // Stride lengthens with speed, as the square root of it.
@@ -621,9 +671,18 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
         let window = 0
         for (let m = 0; m < built.length; m++) {
           const leg = built[m].legs[s]
-          leg.start = t + members[m].lag
-          window = Math.max(window, leg.start - t + leg.pre + leg.move + leg.post)
+          // Set off after the usual pause, or later still if that would put this animal
+          // inside one that has already been given its start.
+          let wait = members[m].lag
+          if (m) {
+            const options: number[] = []
+            for (let k = 0; k < 7; k++) options.push(wait + .8 * k)
+            wait = options.find(option => !crowds(built, s, m, option)) ?? wait
+          }
+          leg.start = wait
+          window = Math.max(window, wait + leg.pre + leg.move + leg.post)
         }
+        for (const member of built) member.legs[s].start += t
         t += window + .5
       }
       group.cycle = t
