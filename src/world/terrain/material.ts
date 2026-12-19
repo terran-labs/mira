@@ -29,7 +29,7 @@ import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { graniteFace, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
-import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneTalus, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
+import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -984,6 +984,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const zScour = uniform(zoneWindScour.value).setGroup(renderGroup).onRenderUpdate(() => zoneWindScour.value)
   const zTintU = uniform(zoneTint.value).setGroup(renderGroup).onRenderUpdate(() => zoneTint.value)
   const zLedge = uniform(zoneLedgeSnow.value).setGroup(renderGroup).onRenderUpdate(() => zoneLedgeSnow.value)
+  const zTalusU = uniform(zoneTalusAmount.value).setGroup(renderGroup).onRenderUpdate(() => zoneTalusAmount.value)
+  const zSnowU = uniform(zoneSnowOn.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowOn.value)
+  // Zoned snow applies only where zones do and its switch is on; otherwise the earlier shelf snow.
+  const zSnowOn = zOn.mul(select(zSnowU.greaterThan(0.5), float(1), float(0)))
   const alpine = uniform(0)
   const granite = uniform(0).setGroup(renderGroup).onRenderUpdate(() => alpineGranite.value)
   const valleyPilot = uniform(0)
@@ -2342,7 +2346,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const granitic = biomeGranitic
     // On zoned ground the snow is painted after the land colour (zoneSnowColour), so the land paints none of its own.
     const zoneSnowCover = curZoneSnow
-    const shelfSnow = granitic ? (zoneSnowCover ? base.snow.mul(float(1).sub(zOn)) : base.snow) : undefined
+    const shelfSnow = granitic ? (zoneSnowCover ? base.snow.mul(float(1).sub(zSnowOn)) : base.snow) : undefined
     const sierraCloseGrain = granitic ? curCloseGrain.z : undefined
     const shadeCover = coverShade
     let col = base.col
@@ -2672,19 +2676,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const bare = ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.85)) : float(1)
             const zoneAmount = bare.mul(natural).mul(zTintU).mul(zOn).toVar()
             // Talus spills over the foot of exposed granite too: only the barest faces keep their stone.
-            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural).mul(zTintU.mul(0.5).add(0.5)).mul(zOn).toVar()
-            If(talusAmount.greaterThan(0.002), () => {
+            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural)
+              .mul(zTintU.mul(0.5).add(0.5)).mul(zTalusU).mul(zOn).toVar()
+            If(max(zoneAmount, talusAmount).greaterThan(0.002), () => {
               const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
               const band = zoneGroundColour(weights, mid, fine)
               // From the montane band up only: the valley floor, its strand and banks keep the land colour.
               out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
-              // Talus and scree below the walls, and the stony fell-field of the alpine band.
-              const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile))
-              out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
+              // Talus and scree below the walls, and the stony fell-field of the alpine band (zones.talus 0 skips it).
+              If(talusAmount.greaterThan(0.002), () => {
+                const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile))
+                out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
+              })
             })
             const zs = vec4(zoneSnowCover)
             If(zs.x.greaterThan(0.001), () => {
-              out.assign(mix(out, zoneSnowColour(zs, surfaceNormal, sunDir, mid, fine), zs.x.mul(natural).mul(zOn)))
+              out.assign(mix(out, zoneSnowColour(zs, surfaceNormal, sunDir, mid, fine), zs.x.mul(natural).mul(zSnowOn)))
             })
           }
         })
@@ -3313,12 +3320,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (biomeGranitic && biomeSnow) {
         // Where snow truly lies (#762, elevationZones.ts): the zoned line by aspect, shelter and wind, held on gentle
         // ground and ledges, scoured off crests, with glacial ice in high bowls. Replaces the shelf snow.
-        // A world made before zones (zOn 0) keeps the earlier shelf snow exactly.
-        const zoned = zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge, uGlacialPhases,
-          worldFootprintSq.sqrt())
+        // A world made before zones (zOn 0), or with zones.snow off, keeps the earlier shelf snow exactly and computes
+        // no zoned snow: the switch is a uniform, so the branch is skipped in uniform control flow.
+        const foot = worldFootprintSq.sqrt()
+        const zoned = Fn(() => {
+          const cover = vec4(0).toVar()
+          If(zSnowOn.greaterThan(0.5), () => {
+            cover.assign(zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge,
+              uGlacialPhases, foot))
+          })
+          return cover
+        })().toVar()
         const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
         curZoneSnow = zoned
-        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zOn), bareGround).toVar() }
+        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
       curAscentGranite = biomeSierra
