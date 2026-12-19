@@ -678,6 +678,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
       const k = z * g.n + x
       if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+      // A follower keeps out from under the trees too, by a little less than the stop itself.
+      if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy * .45)) continue
       // Each follower stands further back along the way they came than the one before it,
       // so a later arrival never has to walk past an earlier one to reach its spot.
       if ((cellX(g, k) - lead.x[e]) * lead.hx[e] + (cellZ(g, k) - lead.z[e]) * lead.hz[e] > behind - .25) continue
@@ -795,7 +797,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           let wait = members[m].lag
           if (m) {
             const options: number[] = []
-            for (let k = 0; k < 7; k++) options.push(wait + .8 * k)
+            for (let k = 0; k < 18; k++) options.push(wait + .8 * k)
             wait = options.find(option => !crowds(built, s, m, option)) ?? wait
           }
           leg.start = wait
