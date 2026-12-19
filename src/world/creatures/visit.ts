@@ -30,6 +30,8 @@ export interface CreatureVisit {
   back: CreatureLeg
   /** The turn that brings it round to its old heading, when it needs one. */
   face?: CreatureLeg
+  /** Whether it looks at the person it walked toward. An animal stepping aside does not. */
+  gaze: boolean
 }
 
 /** How close a visiting animal comes to the person it is curious about, metres. */
@@ -41,19 +43,13 @@ const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const quarter = (v: number) => Math.round(v * 4) / 4
 
 /**
- * Plan a visit for member `index` standing on `home`, toward a person at (px, pz), starting at
- * room time `start` with `spare` seconds before it must be standing on `home` again.
+ * Plan a walk for member `index` from the seat `home` to (tx, tz) and back, starting at room
+ * time `start` with `spare` seconds before it must be standing on `home` again. It stands at
+ * the far end for up to `rest` seconds and no fewer than `least`.
  */
-export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
-  px: number, pz: number, spare: number): CreatureVisit | undefined {
+function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+  tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean): CreatureVisit | undefined {
   const member = group.members[index], spec = member.spec, scale = spec.scale
-  const dx = px - home.x, dz = pz - home.z
-  const distance = Math.sqrt(dx * dx + dz * dz)
-  if (distance < VISIT_NEAR || distance > VISIT_FAR) return
-  const walk = Math.min(distance - VISIT_KEEPS, 2.2 + 2.2 * scale)
-  if (walk < 1.2 * spec.species.radius * scale + .4) return
-  // Quantised, so two clients that see the person a hand's breadth apart still agree.
-  const tx = quarter(home.x + dx / distance * walk), tz = quarter(home.z + dz / distance * walk)
   const outPath = sideTrip(group, index, home.x, home.z, home.hx, home.hz, tx, tz)
   if (!outPath) return
   const far = pathSeat(outPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
@@ -64,12 +60,43 @@ export function planVisit(group: CreatureGroup, index: number, home: CreatureSea
   const out = legOn(outPath, gait, scale, pace, 0), back = legOn(backPath, gait, scale, pace, 0)
   const face = turnOnSpot(spec, home.x, home.z, returned.hx, returned.hz, home.hx, home.hz, 0)
   const moving = span(out) + span(back) + (face ? span(face) : 0)
-  const hold = Math.min(7, spare - moving)
-  if (hold < 2.5) return
+  const hold = Math.min(rest, spare - moving)
+  if (hold < least) return
   return {
-    member: index, start, end: start + moving + hold,
+    member: index, start, end: start + moving + hold, gaze,
     home: { x: home.x, z: home.z, hx: home.hx, hz: home.hz }, far, returned, out, hold, back, face,
   }
+}
+
+/**
+ * A visit toward a person at (px, pz) who has waited quietly. The animal stops well short of
+ * them and stands looking.
+ */
+export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+  px: number, pz: number, spare: number): CreatureVisit | undefined {
+  const spec = group.members[index].spec, scale = spec.scale
+  const dx = px - home.x, dz = pz - home.z
+  const distance = Math.sqrt(dx * dx + dz * dz)
+  if (distance < VISIT_NEAR || distance > VISIT_FAR) return
+  const walk = Math.min(distance - VISIT_KEEPS, 2.2 + 2.2 * scale)
+  if (walk < 1.2 * spec.species.radius * scale + .4) return
+  // Quantised, so two clients that see the person a hand's breadth apart still agree.
+  return planTrip(group, index, home, start, quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk), 7, 2.5, spare, true)
+}
+
+/**
+ * An unhurried step aside from a vehicle passing close and fast at (vx, vz): a few paces away
+ * from it at the ordinary walk, a pause that pays the vehicle no attention, and back. This is
+ * the most an animal ever does about a vehicle. It is making room, not taking fright.
+ */
+export function planStepAside(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+  vx: number, vz: number, spare: number): CreatureVisit | undefined {
+  const scale = group.members[index].spec.scale
+  const dx = home.x - vx, dz = home.z - vz
+  const distance = Math.sqrt(dx * dx + dz * dz)
+  if (!(distance > .5)) return
+  const walk = 1.4 + 1.8 * scale
+  return planTrip(group, index, home, start, quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk), 5, 1, spare, false)
 }
 
 /**
@@ -84,13 +111,15 @@ export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number,
   let into = t - visit.start, alert = 0
   if (into < span(visit.out)) {
     walkPose(member, visit.out, into, visit.home, ground, out)
-    alert = Math.min(1, into / 1.5) * .6
+    alert = visit.gaze ? Math.min(1, into / 1.5) * .6 : 0
   } else if ((into -= span(visit.out)) < visit.hold) {
     standPose(member, visit.far, ground, out)
-    alert = 1
+    // Standing aside, it goes back to grazing as though nothing had passed.
+    if (visit.gaze) alert = 1
+    else out.graze = Math.min(1, into / 1.2, (visit.hold - into) / 1.2)
   } else if ((into -= visit.hold) < span(visit.back)) {
     walkPose(member, visit.back, into, visit.far, ground, out)
-    alert = Math.max(0, 1 - into / 1.2) * .6
+    alert = visit.gaze ? Math.max(0, 1 - into / 1.2) * .6 : 0
   } else if (visit.face) {
     walkPose(member, visit.face, into - span(visit.back), visit.returned, ground, out)
   } else standPose(member, visit.home, ground, out)

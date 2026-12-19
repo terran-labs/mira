@@ -42,4 +42,5 @@ export const SIERRA_DEER_FAMILY: GroupSpec = {
   cell: .5,
   reach: 22,
   maxSlope: .36,
+  canopy: 5,
 }

@@ -8,7 +8,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../../creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../../creatures/pose'
-import { VISIT_FAR, VISIT_NEAR, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
+import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
 import { worldPeople, type WorldPerson } from '../../people'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -89,6 +89,8 @@ interface Deer extends Watcher {
   trip?: CreatureVisit
   visitor?: number
   settled?: number
+  /** The time before which it will not consider stepping aside again. */
+  aside?: number
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
@@ -282,7 +284,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   let last = 0
   // How long each person has been unhurried, by id. Only a person can be a patient visitor:
   // bots are not in the list, and a vehicle passing at speed earns nothing.
-  const calm = new Map<number, { x: number; z: number; since: number }>()
+  const calm = new Map<number, { x: number; z: number; since: number; speed: number }>()
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
@@ -305,8 +307,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     if (!people.length) { self.x = eye.x; self.y = eye.y; self.z = eye.z; people = alone }
     for (const person of people) {
       const was = calm.get(person.id)
-      if (!was) { calm.set(person.id,{x:person.x,z:person.z,since:seconds}); continue }
-      if (!(dt > 0 && dt < .6) || Math.hypot(person.x-was.x,person.z-was.z) > 1.4*dt) was.since = seconds
+      if (!was) { calm.set(person.id,{x:person.x,z:person.z,since:seconds,speed:0}); continue }
+      const moved = Math.hypot(person.x-was.x,person.z-was.z)
+      was.speed = dt > 0 && dt < .6 ? moved/dt : 0
+      if (!(dt > 0 && dt < .6) || moved > 1.4*dt) was.since = seconds
       was.x = person.x; was.z = person.z
     }
     for (const deer of herd) {
@@ -332,6 +336,16 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
           deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
           deer.visitor = guest.id
         }
+      }
+      // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
+      // further notice of it.
+      if (!deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of people) {
+        if ((calm.get(person.id)?.speed ?? 0) < 5 || Math.hypot(person.x-pose.x,person.z-pose.z) > 7) continue
+        deer.aside = shown+6
+        const spare = creatureStanding(plan,0,index,shown,standing)-3
+        if (spare > 5) deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,person.x,person.z,spare)
+        deer.visitor = undefined
+        break
       }
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
       root.visible = distance < deerRange*deerRange

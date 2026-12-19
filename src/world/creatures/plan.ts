@@ -107,6 +107,8 @@ export interface GroupSpec {
   reach: number
   /** Steepest ground this group walks, rise over run. */
   maxSlope: number
+  /** How far its stops keep from trunks and rocks, metres: the reach of a crown over a tall animal. */
+  canopy?: number
 }
 
 export interface CreatureWorld {
@@ -581,7 +583,12 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   if (home < 0) return stand(-1)
   const reachable = search(g, home, widest + .1).cost
   const candidates: number[] = []
-  for (let k = 0; k < g.n * g.n; k++) if (reachable[k] < Infinity && g.clearance[k] >= room + .6) candidates.push(k)
+  for (let k = 0; k < g.n * g.n; k++) {
+    if (!(reachable[k] < Infinity) || g.clearance[k] < room + .6) continue
+    // A stop under a tree's skirt looks wrong however clear the trunk is.
+    if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy)) continue
+    candidates.push(k)
+  }
   if (candidates.length < 4) return stand(home)
 
   // Stops: home first, then seeded picks a walk apart. The shore stop is the reachable
