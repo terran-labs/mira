@@ -18,11 +18,19 @@ export interface NetMesh {
 }
 
 /**
+ * Lattice points whose edges a mesh owns, half-open in x and z (#762 rock bricks). Every quad is
+ * built round one lattice edge and the edge starts at one lattice point, so neighbouring
+ * lattices that overlap by a voxel and own disjoint windows emit each quad exactly once: no gap
+ * and no doubled triangle where two bricks meet. `y0` and `y1` bound it vertically when given.
+ */
+export interface NetOwnership { x0: number; x1: number; z0: number; z1: number; y0?: number; y1?: number }
+
+/**
  * Mesh the zero level of `field`, sampled on an `nx` x `ny` x `nz` lattice with
  * `field[(z * ny + y) * nx + x]`. Positive is solid, negative is air. The surface is left
- * open where it leaves the lattice.
+ * open where it leaves the lattice. With `own`, only quads round edges starting inside it.
  */
-export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: number): NetMesh {
+export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: number, own?: NetOwnership): NetMesh {
   const cx = nx - 1, cy = ny - 1, cz = nz - 1
   const cellVertex = new Int32Array(cx * cy * cz).fill(-1)
   const positions: number[] = []
@@ -73,13 +81,16 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
   }
 
   // One quad for every lattice edge the surface crosses, joining the four cells round it.
-  for (let z = 0; z < nz; z++) {
+  const ox0 = own ? own.x0 : 0, ox1 = own ? Math.min(own.x1, cx) : cx
+  const oz0 = own ? own.z0 : 0, oz1 = own ? own.z1 : nz
+  const oy0 = own?.y0 ?? 0, oy1 = own?.y1 ?? ny
+  for (let z = oz0; z < oz1 && z < nz; z++) {
     const zField = z * ny
     const zLessCz = z < cz
     const zMid = z > 0 && zLessCz
     const cZ = z * cy
     const cZm1 = (z - 1) * cy
-    for (let y = 0; y < ny; y++) {
+    for (let y = oy0; y < oy1 && y < ny; y++) {
       const yLessCy = y < cy
       const yMid = y > 0 && yLessCy
       const canX = yMid && zMid
@@ -91,7 +102,8 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
       const rZYm1 = (cZ + y - 1) * cx
       const rZm1Y = (cZm1 + y) * cx
       const rZm1Ym1 = (cZm1 + y - 1) * cx
-      for (let x = 0; x < cx; x++, i++) {
+      i += ox0
+      for (let x = ox0; x < ox1; x++, i++) {
         const solid = field[i] > 0
         // Edge along +x: cells differ in y and z.
         if (canX && solid !== (field[i + 1] > 0)) {

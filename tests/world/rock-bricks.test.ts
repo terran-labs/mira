@@ -1,0 +1,202 @@
+/**
+ * Rock bricks (#762, stage S3a): the cliff field, its layout and its meshing.
+ *
+ * What must stay true, and the fault each test would catch:
+ *  - Bricks never touch ground a wheel can use: every node with rock is surrounded by cells
+ *    steeper than the cliff threshold, clear of roads and dry. (A slab on a road or a shore.)
+ *  - Away from rock the field is the collider's half-space, and the grid always lies inside the
+ *    rock: bricks never lower the grid, so `heightAt`, placement and saved poses do not move.
+ *  - Neighbouring cubes meet with no gap and no doubled triangle. (A crack of sky in a cliff.)
+ *  - The same seed builds the same bricks. (Two players see different rock.)
+ *  - A cube stays within its triangle budget at every level. (A phone drawing a million triangles.)
+ *  - Old worlds and other biomes build none. (A saved world's collision changing under it.)
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import { applyPlanet } from '../../src/world/planets'
+import '../../src/world/terrain/settings'
+import { currentTerrainSettings, type TerrainSettings } from '../../src/world/terrain/settings'
+import { SEA_LEVEL, type TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
+import {
+  BRICK_SIZE, CLIFF_NY, PATCH_APRON, ROAD_CLEAR, WATER_CLEAR, brickPatch, layoutBricks, rockBricksEnabled,
+} from '../../src/world/terrain/rock/brickLayout'
+import { BRICK_VOXELS, BrickPatchField, type BrickVoxel, brickCarve, brickSlabs, buildBrick } from '../../src/world/terrain/rock/brickField'
+import { meshRockBrick } from '../../src/world/terrain/rock/brickWorker'
+import { pcgHash } from '../../src/world/terrain/rock/graniteJoints'
+
+const SEED = 373048
+
+function sierra(revision: number): TerrainData {
+  applyPlanet('alpine', SEED, { nameSeed: 1, fresh: true })
+  const settings = { ...currentTerrainSettings(), alpineRevision: revision } as TerrainSettings
+  return sharedTerrain(SEED, settings, { sealed: true })
+}
+
+afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
+
+/** Most triangles one 32 m cube may carry at each level. */
+const CUBE_BUDGET: Record<BrickVoxel, number> = { 1: 6000, 2: 1600, 4: 450 }
+
+describe('rock bricks (#762)', () => {
+  const data = sierra(1)
+  const layout = layoutBricks(data)
+  // The steepest, tallest bricks: the hardest cases for every bound.
+  const steepest = [...layout.bricks].sort((a, b) => b.cliffCells - a.cliffCells || (b.yMax - b.yMin) - (a.yMax - a.yMin))
+
+  it('builds only on Sierra worlds stamped with revision 1 or later', () => {
+    expect(rockBricksEnabled(data)).toBe(true)
+    expect(layout.bricks.length).toBeGreaterThan(0)
+    expect(rockBricksEnabled({ settings: { ...data.settings, alpineRevision: 0 } as TerrainSettings })).toBe(false)
+    expect(rockBricksEnabled({ settings: { ...data.settings, alpineRelief: 0 } })).toBe(false)
+    expect(layoutBricks(sierra(0)).bricks).toHaveLength(0)
+  })
+
+  it('puts rock only where every surrounding cell is cliff, clear of roads and dry', () => {
+    const n = data.resolution, period = n - 1, cell = data.cell
+    const limit = 1 / (CLIFF_NY * CLIFF_NY) - 1
+    const wrap = (i: number) => ((i % period) + period) % period
+    const cellOk = (cx: number, cz: number) => {
+      const i00 = wrap(cz) * n + wrap(cx), i10 = wrap(cz) * n + wrap(cx + 1)
+      const i01 = wrap(cz + 1) * n + wrap(cx), i11 = wrap(cz + 1) * n + wrap(cx + 1)
+      const h = data.heights, r = data.roadDist
+      if (Math.min(h[i00], h[i10], h[i01], h[i11]) < SEA_LEVEL + WATER_CLEAR) return false
+      if (Math.min(r[i00], r[i10], r[i01], r[i11]) < ROAD_CLEAR) return false
+      const g1 = ((h[i10] - h[i00]) ** 2 + (h[i01] - h[i00]) ** 2) / (cell * cell)
+      const g2 = ((h[i11] - h[i01]) ** 2 + (h[i11] - h[i10]) ** 2) / (cell * cell)
+      return g1 > limit && g2 > limit
+    }
+    const per = Math.round(BRICK_SIZE / cell)
+    let checked = 0
+    for (const b of layout.bricks.filter((_, i) => i % 7 === 0)) {
+      const field = new BrickPatchField(brickPatch(data, b))
+      const pn = field.patch.n
+      const gx0 = Math.round((b.x0 + data.size / 2) / cell), gz0 = Math.round((b.z0 + data.size / 2) / cell)
+      for (let j = 0; j <= per; j++) {
+        for (let i = 0; i <= per; i++) {
+          if (field.weights[(PATCH_APRON + j) * pn + PATCH_APRON + i] <= 0) continue
+          checked++
+          for (const [dx, dz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
+            expect(cellOk(gx0 + i + dx, gz0 + j + dz), `brick ${b.bx},${b.bz} node ${i},${j}`).toBe(true)
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(100)
+  })
+
+  it('is the collider half-space away from rock and never lowers the grid', () => {
+    const ground = new HeightSampler(data)
+    let plain = 0
+    for (const b of steepest.slice(0, 6).concat(layout.bricks.filter((_, i) => i % 97 === 0))) {
+      const patch = brickPatch(data, b)
+      const field = new BrickPatchField(patch)
+      // The grid stays inside the rock: nothing to carve, and every floor at or above the grid.
+      expect(Math.min(...brickCarve(patch, field)), `brick ${b.bx},${b.bz} carve`).toBe(0)
+      for (let k = 0; k < 40; k++) {
+        const x = b.x0 + ((k * 7.31) % BRICK_SIZE), z = b.z0 + ((k * 13.17) % BRICK_SIZE)
+        const h = ground.heightAt(x, z)
+        expect(Math.abs(field.heightAt(x, z) - h)).toBeLessThan(1e-3)
+        expect(field.floorAt(x, z, 1)).toBeGreaterThanOrEqual(h - 1e-3)
+        const col = field.column(x, z, { h: 0, hs: 0, s: 1, nx: 0, nz: 0, w: 0 })
+        if (col.w > 0) continue
+        plain++
+        for (const dy of [-6, -0.7, 0.4, 5]) {
+          expect(field.value(x, h + dy, z, 1) / col.s).toBeCloseTo(-dy, 3)
+        }
+      }
+    }
+    expect(plain).toBeGreaterThan(20)
+  })
+
+  it('meets its neighbours with no gap and no doubled triangle', () => {
+    // Two bricks side by side, every cube: inside the pair, an edge between two rock vertices
+    // belongs to exactly two triangles.
+    const a = steepest.find(b => layout.bricks.some(o => o.bx === b.bx + 1 && o.bz === b.bz))!
+    const pair = [a, layout.bricks.find(o => o.bx === a.bx + 1 && o.bz === a.bz)!]
+    for (const voxel of [1, 2] as const) {
+      const key = (x: number, y: number, z: number) => `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`
+      const ids = new Map<string, number>(), rock: number[] = [], pos: number[][] = []
+      const edges = new Map<string, number>()
+      let yLo = Infinity, yHi = -Infinity
+      for (const b of pair) {
+        const patch = brickPatch(data, b)
+        const field = new BrickPatchField(patch)
+        const { first, last } = brickSlabs(patch)
+        yLo = Math.min(yLo, first * BRICK_SIZE); yHi = Math.max(yHi, (last + 1) * BRICK_SIZE)
+        for (let s = first; s <= last; s++) {
+          const m = buildBrick(patch, voxel, s, field)
+          const local: number[] = []
+          for (let v = 0; v < m.rock.length; v++) {
+            const p = [m.positions[v * 3] + b.x0, m.positions[v * 3 + 1], m.positions[v * 3 + 2] + b.z0]
+            const k = key(p[0], p[1], p[2])
+            let id = ids.get(k)
+            if (id === undefined) { id = ids.size; ids.set(k, id); rock.push(m.rock[v]); pos.push(p) }
+            local.push(id)
+          }
+          for (let t = 0; t < m.indices.length; t += 3) {
+            for (let e = 0; e < 3; e++) {
+              const u = local[m.indices[t + e]], w = local[m.indices[t + (e + 1) % 3]]
+              const ek = u < w ? `${u}|${w}` : `${w}|${u}`
+              edges.set(ek, (edges.get(ek) ?? 0) + 1)
+            }
+          }
+        }
+      }
+      const x0 = pair[0].x0, z0 = pair[0].z0
+      let inner = 0
+      for (const [ek, count] of edges) {
+        const [u, w] = ek.split('|').map(Number)
+        if (rock[u] <= 0 || rock[w] <= 0) continue
+        const inside = (p: number[]) => p[0] > x0 + 2 * voxel && p[0] < x0 + 2 * BRICK_SIZE - 2 * voxel
+          && p[2] > z0 + 2 * voxel && p[2] < z0 + BRICK_SIZE - 2 * voxel && p[1] > yLo + 2 * voxel && p[1] < yHi - 2 * voxel
+        if (!inside(pos[u]) || !inside(pos[w])) continue
+        inner++
+        expect(count, `${voxel} m edge at ${pos[u].map(v => v.toFixed(1))}`).toBe(2)
+      }
+      expect(inner).toBeGreaterThan(500)
+    }
+  })
+
+  it('builds the same rock from the same seed, in the worker or not', () => {
+    const b = steepest[0]
+    const once = buildBrick(brickPatch(data, b), 2, brickSlabs(brickPatch(data, b)).first + 2)
+    const again = buildBrick(brickPatch(data, b), 2, brickSlabs(brickPatch(data, b)).first + 2)
+    expect(again.indices).toEqual(once.indices)
+    expect(again.positions).toEqual(once.positions)
+    expect(layoutBricks(data).bricks).toEqual(layout.bricks)
+    const { reply } = meshRockBrick({ type: 'rockBrick', key: 'k', patch: brickPatch(data, b), voxel: 2 })
+    const cube = reply.cubes!.find(c => c.slab === brickSlabs(brickPatch(data, b)).first + 2)!
+    expect(cube.positions).toEqual(once.positions)
+    // Three's TSL hash (three/src/nodes/math/Hash.js), which the granite joints mirror, against
+    // the same PCG steps in 32-bit BigInt arithmetic.
+    const M = 0xffffffffn
+    const pcg = (seed: number) => {
+      const state = (BigInt(seed) * 747796405n + 2891336453n) & M
+      const word = (((state >> ((state >> 28n) + 4n)) ^ state) * 277803737n) & M
+      return Number((word >> 22n) ^ word) / 2 ** 32
+    }
+    for (const seed of [0, 1, 7, 13, 29, 255, 1 << 20, 4000000000]) expect(pcgHash(seed)).toBe(pcg(seed))
+  })
+
+  it('keeps every cube within its triangle budget at every level', () => {
+    const report: string[] = []
+    for (const voxel of BRICK_VOXELS) {
+      let most = 0, slowest = 0
+      for (const b of steepest.slice(0, voxel === 1 ? 4 : 12)) {
+        const patch = brickPatch(data, b)
+        const field = new BrickPatchField(patch)
+        const { first, last } = brickSlabs(patch)
+        for (let s = first; s <= last; s++) {
+          const m = buildBrick(patch, voxel, s, field)
+          most = Math.max(most, m.stats.triangles)
+          slowest = Math.max(slowest, m.stats.ms)
+          expect(m.stats.triangles, `brick ${b.bx},${b.bz} cube ${s} at ${voxel} m`).toBeLessThanOrEqual(CUBE_BUDGET[voxel])
+          for (const v of m.positions) expect(Number.isFinite(v)).toBe(true)
+        }
+      }
+      report.push(`${voxel} m: most ${most} triangles a cube, slowest ${slowest.toFixed(1)} ms`)
+    }
+    console.log(`rock bricks on Sierra ${SEED}: ${layout.bricks.length} bricks; ${report.join('; ')}`)
+  })
+})
