@@ -1,0 +1,90 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
+import { applyWorldLink } from '../../src/world/planets'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings, KIND_DESERT } from '../../src/world/terrain/settings'
+import { plantSierraErratics, sierraErraticClearsArrival } from '../../src/world/terrain/sierraErratics'
+import { sierraShoreOpen } from '../../src/world/terrain/sierraShore'
+import { plantSierraShoreStones, SIERRA_SHORE_BOULDER_CAP, SIERRA_SHORE_COBBLE_CAP, SIERRA_SHORE_SOLID_CAP } from '../../src/world/terrain/sierraShoreStoneLayout'
+import { buildShoreStoneGeometry, icosphereTriangles, SHORE_DETAIL, SierraShoreStones } from '../../src/world/terrain/SierraShoreStones'
+import { validateShaderMesh } from '../lib/shaderScope'
+
+const previous = params.snapshot('world')
+afterEach(() => params.applySnapshot(previous, 'preset'))
+
+const worlds = new Map<1 | 373048, TerrainData>()
+function sierra(seed: 1 | 373048): TerrainData {
+  let data = worlds.get(seed)
+  if (!data) {
+    applyWorldLink(sierraPlaytestURL(new URL('https://example.test/lab.html'), seed).searchParams.get('world')!)
+    data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 1 })
+    worlds.set(seed, data)
+  }
+  return data
+}
+
+describe('Alpine lake shore stones', () => {
+  it.each([1, 373048] as const)('crowds the waterline with seeded granite and keeps the lanes open on seed %i', seed => {
+    const data = sierra(seed), sampler = new HeightSampler(data)
+    const erratics = plantSierraErratics(data, sampler)
+    const stones = plantSierraShoreStones(data, sampler, erratics)
+    expect(stones).toEqual(plantSierraShoreStones(data, sampler, erratics))
+    const boulders = stones.filter(s => s.kind === 0), cobbles = stones.filter(s => s.kind === 1)
+    expect(boulders.length).toBeGreaterThan(120)
+    expect(boulders.length).toBeLessThanOrEqual(SIERRA_SHORE_BOULDER_CAP)
+    expect(cobbles.length).toBeGreaterThan(400)
+    expect(cobbles.length).toBeLessThanOrEqual(SIERRA_SHORE_COBBLE_CAP)
+    const solid = stones.filter(s => s.solid)
+    expect(solid.length).toBeGreaterThan(0)
+    expect(solid.length).toBeLessThanOrEqual(SIERRA_SHORE_SOLID_CAP)
+    expect(solid.every(s => s.rank === 0 && s.kind === 0)).toBe(true)
+    // Half-submerged stones: their crowns stand out of the water and their bodies reach below it.
+    const wading = boulders.filter(s => sampler.heightAt(s.x, s.z) < -0.1 && s.y + s.sy * 0.86 > 0.04)
+    expect(wading.length).toBeGreaterThan(15)
+    const forest = forestOccupancy(data)
+    for (const s of stones) {
+      expect(Object.values(s).filter(v => typeof v === 'number').every(Number.isFinite)).toBe(true)
+      expect(sierraShoreOpen(s.x, s.z)).toBe(false)
+      expect(sierraErraticClearsArrival(s.x, s.z, s.radius)).toBe(true)
+      // Never floating: the underside is below the ground at the stone's centre.
+      expect(s.y - s.sy * 0.6).toBeLessThanOrEqual(sampler.heightAt(s.x, s.z))
+      if (s.kind === 0) expect(forest.overlaps(s.x, s.z, s.radius, 0)).toBe(false)
+      for (const rock of erratics) expect(Math.hypot(s.x - rock.x, s.z - rock.z)).toBeGreaterThan(rock.radius * 0.5)
+    }
+  })
+
+  it('plants nothing on any other world', () => {
+    const data = sierra(1)
+    const desert = { ...data, settings: { ...data.settings, kind: KIND_DESERT } }
+    expect(plantSierraShoreStones(desert, new HeightSampler(desert))).toEqual([])
+    const older = { ...data, settings: { ...data.settings, alpineRelief: 3 } }
+    expect(plantSierraShoreStones(older, new HeightSampler(older))).toEqual([])
+    // A basin saved before revision 1 keeps its collision as it was.
+    const saved = { ...data, settings: { ...data.settings, alpineRevision: 0 } }
+    expect(plantSierraShoreStones(saved, new HeightSampler(saved))).toEqual([])
+  })
+
+  it('builds smooth welded stones in discrete levels and a valid shader', () => {
+    for (const [name, detail] of Object.entries(SHORE_DETAIL)) {
+      const geometry = buildShoreStoneGeometry(detail, name.startsWith('boulder') ? 0 : 1)
+      expect(geometry.index!.count / 3, name).toBe(icosphereTriangles(detail))
+      // Welded: one vertex per position, so normals are shared across faces (no flat facets).
+      expect(geometry.getAttribute('position').count, name).toBe(10 * (detail + 1) ** 2 + 2)
+      expect(Array.from(geometry.getAttribute('position').array).every(Number.isFinite)).toBe(true)
+      geometry.dispose()
+    }
+    const group = new THREE.Group()
+    const stones = new SierraShoreStones(group)
+    const data = sierra(1), sampler = new HeightSampler(data)
+    stones.rebuild(plantSierraShoreStones(data, sampler), data.size)
+    const meshes = [...stones.precompileMeshes()]
+    expect(meshes).toHaveLength(4)
+    expect(validateShaderMesh(meshes[0])).toEqual([])
+    stones.update(0, -120)
+    stones.dispose()
+  })
+})
