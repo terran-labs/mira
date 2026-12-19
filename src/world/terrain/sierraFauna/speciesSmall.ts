@@ -54,7 +54,7 @@ export const CHIPMUNK: SpeciesSpec = {
 
 export const BEAVER: SpeciesSpec = {
   legs: pair(
-    { hipX: .13, hipY: .15, upper: .075, lower: .08, cannon: .03, ankle: .01, footX: .2, fore: true },
+    { hipX: .13, hipY: .15, upper: .075, lower: .08, cannon: .03, ankle: .01, footX: .165, fore: true },
     { hipX: -.19, hipY: .16, upper: .1, lower: .1, cannon: .045, ankle: .02, footX: -.17, fore: false },
     [.09, .095], [.12, .13]),
   radius: .38,
@@ -106,7 +106,7 @@ export const SIERRA_BANK_BEAVER: GroupSpec = {
   linger: [10, 24],
   cell: .2,
   reach: 5,
-  maxSlope: .42,
+  maxSlope: .38,
 }
 
 export const SIERRA_SMALL_GROUPS = [SIERRA_COTTONTAILS, SIERRA_CHIPMUNK, SIERRA_BANK_BEAVER] as const
