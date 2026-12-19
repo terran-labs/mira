@@ -833,7 +833,7 @@ async function enterWorld(page, origin, seed, gfx) {
     const m = window.mira, fx = m?.materialize
     return m?.player?.object.visible && fx?.isMaterializing(m.player) === false &&
       (fx.looks ?? []).every(l => !l.active && !l.object.visible) && fx.cloud?.mesh.visible !== true
-  }, null, { timeout: left(30000), polling: 250 })
+  }, null, { timeout: left(60000), polling: 250 })
   // Hold the scene still: no bots, no governor, the clock stopped; the player's vehicle hidden.
   return page.evaluate(async ({ hour, hasZones, hasBasin, setParams }) => {
     const m = window.mira
