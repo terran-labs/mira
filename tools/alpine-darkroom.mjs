@@ -7,10 +7,13 @@
  *
  *   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir>
  *     [--seeds 373048,1] [--views lake,fir] [--phone] [--before <earlier out dir>]
- *     [--clip <view> --seconds N] [--discover] [--require-revision N] [--timeout 170]
+ *     [--clip <view> --seconds N] [--discover] [--require-revision N] [--param id=value ...] [--timeout 170]
+ *
+ * --param sets a registry value after entry (repeatable), e.g. --param terrain.clipmapCrests=0; the
+ * value it took is printed on the ENTER line and stamped in every caption.
  *
  * Views: lake westwall fir grove shore valley alpine (the default set), plus wallfoot, meadow,
- * treeline and snowwall on request. fir, grove, meadow, treeline and snowwall are found on every run
+ * treeline, snowwall, arrival, treeband and treeclump on request. fir, grove, meadow, treeline and snowwall are found on every run
  * from the world's own trees, herd and heights, because those differ between branches. Every frame line and sheet caption carries the revision and relief the world was
  * built with, read back from the generated terrain; --require-revision N exits non-zero below N.
  *
@@ -62,6 +65,8 @@ const VIEWS = {
   treeline: 'Treeline clumps, looking upslope',
   snowwall: 'Granite face above the snow line',
   arrival: 'Deer arriving at a stop, fixed camera',
+  treeband: 'Tree limit band across the valley',
+  treeclump: 'Among the krummholz clumps, eye level',
 }
 
 /**
@@ -111,6 +116,8 @@ function parseArgs(argv) {
     else if (a === '--discover') o.discover = true
     else if (a === '--timeout') o.timeout = Number(next())
     else if (a === '--require-revision') o.requireRevision = Number(next())
+    else if (a === '--debug-deer') o.debugDeer = true
+    else if (a === '--param') { const [id, ...rest] = next().split('='); (o.params ??= []).push([id, rest.join('=')]) }
     else throw new Error(`Unknown argument ${a}\n${usage}`)
   }
   if (!o.worktree || !o.out) throw new Error(usage)
@@ -515,6 +522,7 @@ function discoverPoses(names, hints = {}) {
       options.push({ i, pts, cx, cz, dx, dz, enter, arrived, spread })
     }
     options.sort((a, b) => a.spread - b.spread)
+    const arrivals = []
     arrive:
     for (const o of options) for (const dist of [10, 11, 12, 13]) for (const side of [1, -1]) {
       const ex = o.cx - o.dz * side * dist, ez = o.cz + o.dx * side * dist
@@ -522,11 +530,60 @@ function discoverPoses(names, hints = {}) {
       const eye = [ex, h(ex, ez) + 1.2, ez] // seated driver's eye
       for (const [x, z] of o.pts) for (const up of [0.5, 1.2]) { const at = [x, h(x, z) + up, z]; if (!clear(eye, at) || !crownsClear(eye, at)) continue arrive }
       // A longer lens than the tracked view (fixed for the whole clip): the family fills more of the frame.
-      poses.arrival = { from: eye, target: [o.cx, h(o.cx, o.cz) + 0.7, o.cz], fov: 35, leg: o.i, walkFrom: +o.enter.toFixed(1), walkTo: +o.arrived.toFixed(1),
-        clipStart: +(o.enter - 0.5).toFixed(1), stillAt: +(o.arrived + 3).toFixed(1), clipSeconds: Math.ceil(o.arrived - o.enter + 8.5), distance: dist }
-      break
+      arrivals.push({ from: eye, target: [o.cx, h(o.cx, o.cz) + 0.7, o.cz], fov: 35, leg: o.i, walkFrom: +o.enter.toFixed(1), walkTo: +o.arrived.toFixed(1),
+        clipStart: +(o.enter - 0.5).toFixed(1), stillAt: +(o.arrived + 3).toFixed(1), clipSeconds: Math.ceil(o.arrived - o.enter + 8.5), distance: dist })
+      if (arrivals.length >= 6) break
+      continue arrive
     }
+    // Rocks, shrubs and anything else the estimates do not know are judged by the picture at
+    // capture time: the tool tries these in order and keeps the first where every deer shows.
+    if (arrivals.length) poses.arrival = { ...arrivals[0], alternatives: arrivals.slice(1) }
     if (!poses.arrival) notes.arrival = herd ? `No stop of ${legsN} can be watched side-on from 10 to 13 m with open crowns and ground` : 'No herd plan on this branch'
+  }
+  if (names.includes('treeband') || names.includes('treeclump')) {
+    // The tree limit band: trees whose base stands at 0.29 to 0.44 of zoneTop.
+    const top = window.__darkroomZoneTop ?? (() => { const a = Array.from(data.heights).filter(v => v > 0).sort((x, y) => x - y); return a[Math.floor(a.length * 0.995)] })()
+    const lo = 0.29 * top, hi = 0.44 * top
+    const band = trees.filter(t => t[1] >= lo && t[1] <= hi)
+    const grad = (x, z) => [(h(x + 3, z) - h(x - 3, z)) / 6, (h(x, z + 3) - h(x, z - 3)) / 6]
+    if (names.includes('treeband')) {
+      // The 60 m patch with the most band trees; stand below the band 300 to 500 m away, downhill
+      // of it, and look across it at the band's middle height, so the snow line sits above.
+      const cells = new Map()
+      for (const t of band) { const k = Math.floor(t[0] / 60) + ',' + Math.floor(t[2] / 60); const c = cells.get(k) ?? { n: 0, x: 0, z: 0 }; c.n++; c.x += t[0]; c.z += t[2]; cells.set(k, c) }
+      const patches = [...cells.values()].map(c => ({ n: c.n, x: c.x / c.n, z: c.z / c.n })).sort((a, b) => b.n - a.n).slice(0, 8)
+      let best = null
+      for (const pch of patches) {
+        const [gx, gz] = grad(pch.x, pch.z), downhill = Math.atan2(-gx, gz) // bearing that descends
+        for (const d of [400, 350, 450, 300, 500]) for (const swing of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+          const a = downhill + swing, ex = pch.x + Math.sin(a) * d, ez = pch.z - Math.cos(a) * d, y = h(ex, ez)
+          if (!dry(ex, ez) || !(y < lo) || !openEye(ex, ez, 2)) continue
+          const eye = [ex, y + 2, ez], tgt = [pch.x, (lo + hi) / 2, pch.z]
+          if (!clear(eye, [pch.x, h(pch.x, pch.z) + 2, pch.z])) continue
+          best = { from: eye, target: tgt, fov: 50, patch: [+pch.x.toFixed(1), +pch.z.toFixed(1), pch.n], band: [+lo.toFixed(1), +hi.toFixed(1)], zoneTop: top, distance: d }
+          break
+        }
+        if (best) break
+      }
+      if (best) poses.treeband = best; else notes.treeband = `No eye below ${lo.toFixed(0)} m, 300 to 500 m from a band patch, with a clear line`
+    }
+    if (names.includes('treeclump')) {
+      // Inside the band, in the open, 1.7 m up, facing upslope, with the most band trees 10 to
+      // 60 m ahead inside a 70 degree cone.
+      let best = null
+      for (const t of band.filter((_, i) => i % 3 === 0)) for (const r of [14, 22, 30]) for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4, x = t[0] + Math.sin(a) * r, z = t[2] - Math.cos(a) * r, y = h(x, z)
+        if (!dry(x, z) || !(y >= lo && y <= hi) || !openEye(x, z, 1)) continue
+        const [gx, gz] = grad(x, z), up = Math.atan2(gx, -gz) // bearing that climbs
+        const ahead = band.filter(o => { const dx = o[0] - x, dz = o[2] - z, d = Math.hypot(dx, dz); if (d < 10 || d > 60) return false; const b = Math.atan2(dx, -dz); return Math.abs(((b - up + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.61 })
+        if (ahead.length < 3 || (best && ahead.length <= best.count)) continue
+        const eye = [x, y + 1.7, z]
+        const cx = ahead.reduce((s2, o) => s2 + o[0], 0) / ahead.length, cz = ahead.reduce((s2, o) => s2 + o[2], 0) / ahead.length
+        if (!clear(eye, [cx, h(cx, cz) + 1.5, cz])) continue
+        best = { count: ahead.length, pose: { from: eye, target: [cx, Math.max(eye[1], h(cx, cz) + 4), cz], fov: 62, clumpsAhead: ahead.length, groundShare: +(y / top).toFixed(3), zoneTop: top } }
+      }
+      if (best) poses.treeclump = best.pose; else notes.treeclump = 'No open spot inside the band with three band trees 10 to 60 m upslope'
+    }
   }
   if (names.includes('treeline')) {
     // The highest trees: the top 3% by base height, and the densest 30 m clump among them. Stand on
@@ -646,12 +703,18 @@ async function enterWorld(page, origin, seed, gfx) {
       (fx.looks ?? []).every(l => !l.active && !l.object.visible) && fx.cloud?.mesh.visible !== true
   }, null, { timeout: left(30000), polling: 250 })
   // Hold the scene still: no bots, no governor, the clock stopped; the player's vehicle hidden.
-  return page.evaluate(async ({ hour, hasZones }) => {
+  return page.evaluate(async ({ hour, hasZones, setParams }) => {
     const m = window.mira
     const forest = await import('/src/world/terrain/forest.ts')
     window.__darkroomStride = forest.TREE_STRIDE
     window.__darkroomFir = forest.SPECIES.alpineFir
     window.__darkroomConifers = [forest.SPECIES.alpineFir, forest.SPECIES.alpineHemlock, forest.SPECIES.alpineKrum].filter(v => v !== undefined)
+    for (const [id, raw] of setParams) {
+      const before = m.params.get(id)?.value
+      const value = raw === 'true' ? true : raw === 'false' ? false : Number.isFinite(Number(raw)) && raw !== '' ? Number(raw) : raw
+      const ok = m.params.set(id, value)
+      ;(window.__darkroomParams ??= []).push(`${id}=${JSON.stringify(m.params.get(id)?.value)} (was ${JSON.stringify(before)}${ok ? '' : ', REFUSED'})`)
+    }
     m.params.set('bots.count', 0)
     m.params.set('gfx.auto', false)
     m.params.set('sun.dayLength', 0)
@@ -686,9 +749,10 @@ async function enterWorld(page, origin, seed, gfx) {
       address: location.pathname + location.search.replace(/([?&]room=)[^&]+/, '$1…'),
     }
     window.__darkroomZoneTop = world.zoneTop
+    world.params = window.__darkroomParams ?? []
     return { stragglers, world, backend: g.backend, level: g.quality.getQualityState().name, pixelRatio: g.renderer.getPixelRatio(),
       canvas: [g.canvas.width, g.canvas.height], offset }
-  }, { hour: LOCAL_HOUR, hasZones: existsSync(join(worktree, 'src/world/terrain/elevationZones.ts')) })
+  }, { hour: LOCAL_HOUR, hasZones: existsSync(join(worktree, 'src/world/terrain/elevationZones.ts')), setParams: opts.params ?? [] })
 }
 
 /** Pin the camera exactly to a pose: run the chase camera's own update, then overwrite it. */
@@ -721,8 +785,40 @@ async function stageHerd(page, pose, clip) {
  * frame, centre inside the central 80%, and no ground or conifer crown between the camera and
  * three body points (centre, shoulder, low chest). Returns one line per deer and a pass flag.
  */
+/** Debug: the frame as drawn, with every deer hidden, and with each deer's projected box drawn. */
+async function debugDeer(page, prefix) {
+  const r = await page.evaluate(async () => {
+    const m = window.mira, g = m.game, cam = g.camera, V = cam.position.constructor
+    const curve = await import('/src/world/curve.ts')
+    const w = g.scene.getObjectByName('Sierra wildlife')
+    const deer = (w?.children ?? []).filter(n => /deer|doe|fawn|buck/i.test(n.name ?? ''))
+    const facts = deer.map(n => {
+      n.updateWorldMatrix(true, true)
+      const p = n.getWorldPosition(new V()), off = curve.curveOffset(p.x, p.y, p.z, { x: 0, y: 0, z: 0 })
+      const raw = p.clone().project(cam), bent = new V(p.x + off.x, p.y + off.y, p.z + off.z).project(cam)
+      return { name: n.name, visible: n.visible, world: p.toArray().map(v => +v.toFixed(2)), ground: +m.terrain.heightAt(p.x, p.z).toFixed(2),
+        render: +(m.terrain.renderHeightAt?.(p.x, p.z) ?? NaN).toFixed(2), offset: [off.x, off.y, off.z].map(v => +v.toFixed(3)),
+        rawScreen: [+((raw.x + 1) * 50).toFixed(1), +((1 - raw.y) * 50).toFixed(1)], bentScreen: [+((bent.x + 1) * 50).toFixed(1), +((1 - bent.y) * 50).toFixed(1)] }
+    })
+    const a = g.snapshot()
+    const saved = []
+    for (const n of deer) n.traverse(o => { saved.push([o, o.visible]); o.visible = false })
+    const b = g.snapshot()
+    for (const [o, v] of saved) o.visible = v
+    let changed = 0
+    if (a && b) { const A = a.getContext('2d').getImageData(0, 0, a.width, a.height).data, B = b.getContext('2d').getImageData(0, 0, b.width, b.height).data; for (let k = 0; k < A.length; k += 4) if (Math.abs(A[k] - B[k]) + Math.abs(A[k + 1] - B[k + 1]) + Math.abs(A[k + 2] - B[k + 2]) > 30) changed++ }
+    const c = a ? (() => { const cc = document.createElement('canvas'); cc.width = a.width; cc.height = a.height; const x = cc.getContext('2d'); x.drawImage(a, 0, 0); x.lineWidth = 3
+      for (const f of facts) { x.strokeStyle = '#ff0'; x.strokeRect(f.rawScreen[0] / 100 * a.width - 12, f.rawScreen[1] / 100 * a.height - 12, 24, 24); x.strokeStyle = '#f0f'; x.strokeRect(f.bentScreen[0] / 100 * a.width - 8, f.bentScreen[1] / 100 * a.height - 8, 16, 16) }
+      return cc })() : null
+    return { facts, changedPixels: changed, a: a?.toDataURL('image/png').split(',')[1], b: b?.toDataURL('image/png').split(',')[1], c: c?.toDataURL('image/png').split(',')[1] }
+  })
+  for (const k of ['a', 'b', 'c']) if (r[k]) await writeFile(`${prefix}-${k}.png`, Buffer.from(r[k], 'base64'))
+  log(`DEBUG ${prefix}-{a,b,c}.png changed pixels when all deer hidden: ${r.changedPixels}`)
+  for (const f of r.facts) log(`DEBUG ${JSON.stringify(f)}`)
+}
+
 async function deerVisibility(page) {
-  return page.evaluate(() => {
+  return page.evaluate(async () => {
     const m = window.mira, g = m.game, cam = g.camera, t = m.terrain
     const wildlife = g.scene.getObjectByName('Sierra wildlife')
     const deer = (wildlife?.children ?? []).filter(n => /deer|doe|fawn|buck/i.test(n.name ?? ''))
@@ -750,7 +846,7 @@ async function deerVisibility(page) {
       node.updateWorldMatrix(true, true)
       const lo = new V(Infinity, Infinity, Infinity), hi = new V(-Infinity, -Infinity, -Infinity)
       node.traverse(o => {
-        if (!o.isMesh || !o.geometry) return
+        if (!o.isMesh || !o.geometry || /shade/i.test(o.name ?? '')) return // the ground shade disc is not body
         if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
         const bb = o.geometry.boundingBox
         for (let c = 0; c < 8; c++) { const q = new V(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z).applyMatrix4(o.matrixWorld); lo.min(q); hi.max(q) }
@@ -774,12 +870,12 @@ async function deerVisibility(page) {
       return true
     }
     let pass = true
-    const screen = [], verdict = []
+    const screen = [], verdict = [], geoSize = []
     const lines = deer.map((node, self) => {
       // Bounds from every mesh under the node, in world space.
       let min = new V(Infinity, Infinity, Infinity), max = new V(-Infinity, -Infinity, -Infinity)
       node.traverse(o => {
-        if (!o.isMesh || !o.geometry) return
+        if (!o.isMesh || !o.geometry || /shade/i.test(o.name ?? '')) return // the ground shade disc is not body
         if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
         const bb = o.geometry.boundingBox
         for (let c = 0; c < 8; c++) {
@@ -799,6 +895,7 @@ async function deerVisibility(page) {
       const points = [centre, new V(centre.x, max.y - 0.15 * (max.y - min.y), centre.z), new V(centre.x, min.y + 0.35 * (max.y - min.y), centre.z)]
       const hits = points.map(p => blocked(cam.position, p) ?? (boxes.some((b, j) => j !== self && throughBox(cam.position, p, b.lo, b.hi)) ? 'deer' : null)).filter(Boolean)
       screen[self] = behind ? null : [sx0, sx1, sy0, sy1]
+      geoSize[self] = height >= 0.08 && Math.abs(cx) <= 0.8 && Math.abs(cy) <= 0.8
       const ok = !behind && height >= 0.08 && Math.abs(cx) <= 0.8 && Math.abs(cy) <= 0.8 && hits.length === 0
       if (!ok) pass = false
       const px = ((cx + 1) / 2 * 100).toFixed(0), py = ((1 - cy) / 2 * 100).toFixed(0)
@@ -808,24 +905,32 @@ async function deerVisibility(page) {
     // Pixel truth: draw the frame with and without each animal and count how much of its screen
     // box changes. Ground cover, crowns, other animals and anything else in front all show up here.
     // An animal needs at least 30% of its box to change. Nothing steps between the draws.
-    const shot = () => g.snapshot()
-    const base = shot()
+    // A snapshot straight after a change can show the frame from before it, so every snapshot
+    // here follows two drawn loop frames. The animals move a little in that time; grazing and
+    // walking at 60 fps, that is a few centimetres.
+    const frames = n => new Promise(r => { const step = k => k ? requestAnimationFrame(() => step(k - 1)) : r(); step(n) })
+    const shot = async () => { await frames(2); return g.snapshot() }
+    const base = await shot()
     if (base) {
       const W = base.width, H = base.height, ctxA = base.getContext('2d')
-      deer.forEach((node, i) => {
-        const b = screen[i]; if (!b) return
+      for (const [i, node] of deer.entries()) {
+        const b = screen[i]; if (!b) continue
         const x0 = Math.max(0, Math.floor((b[0] + 1) / 2 * W)), x1 = Math.min(W, Math.ceil((b[1] + 1) / 2 * W))
         const y0 = Math.max(0, Math.floor((1 - b[3]) / 2 * H)), y1 = Math.min(H, Math.ceil((1 - b[2]) / 2 * H))
-        if (x1 - x0 < 2 || y1 - y0 < 2) return
-        // Hide it every way at once (the wildlife tree is marked static, so a flag on the group
-        // alone may not reach the draw): each mesh, each material, and a near-zero scale.
-        const saved = []
-        node.traverse(o => { saved.push([o, o.visible, o.material?.visible]); o.visible = false; if (o.material && !Array.isArray(o.material)) o.material.visible = false })
-        const scale = node.scale.clone(); node.scale.setScalar(1e-4); node.updateMatrixWorld(true)
-        const hidden = shot()
-        for (const [o, v, mv] of saved) { o.visible = v; if (mv !== undefined && o.material && !Array.isArray(o.material)) o.material.visible = mv }
-        node.scale.copy(scale); node.updateMatrixWorld(true)
-        if (!hidden) return
+        if (x1 - x0 < 2 || y1 - y0 < 2) continue
+        // Hide only this animal for one draw. Visibility flags do not reach a capture (the
+        // wildlife's capture preparation sets them again), and the animals share materials, so
+        // each of this animal's meshes gets an invisible copy of its material and the original
+        // back afterwards. An invisible material is skipped by the renderer, so nothing compiles.
+        const swapped = []
+        node.traverse(o => {
+          if (!o.isMesh || !o.material || Array.isArray(o.material) || /shade/i.test(o.name ?? '')) return
+          const ghost = (window.__darkroomGhosts ??= new Map()).get(o.material) ?? (() => { const gm = o.material.clone(); gm.visible = false; window.__darkroomGhosts.set(o.material, gm); return gm })()
+          swapped.push([o, o.material]); o.material = ghost
+        })
+        let hidden
+        try { hidden = await shot() } finally { for (const [o, mt] of swapped) o.material = mt }
+        if (!hidden) continue
         const A = ctxA.getImageData(x0, y0, x1 - x0, y1 - y0).data, B = hidden.getContext('2d').getImageData(x0, y0, x1 - x0, y1 - y0).data
         let changed = 0
         for (let k = 0; k < A.length; k += 4) if (Math.abs(A[k] - B[k]) + Math.abs(A[k + 1] - B[k + 1]) + Math.abs(A[k + 2] - B[k + 2]) > 30) changed++
@@ -834,13 +939,21 @@ async function deerVisibility(page) {
           // The frame did not change at all: the hide did not reach the draw. Say so and keep the
           // geometric verdict rather than report a false zero.
           lines[i] += ' · pixel test could not hide this animal; geometric verdict only'
-          return
+          continue
         }
-        if (share < 0.3) { pass = false; verdict[i] = false }
+        // With pixels available, they decide: ground and crowns still fail on geometry, but another
+        // animal in front only fails when it hides most of this one's box.
+        const geometricOk = !/blocked by (ground|crown)/.test(lines[i]) && !/behind camera/.test(lines[i]) && geoSize[i]
+        // Calibrated on 19 December 2026: a deer in plain view changes 24 to 29% of its box (the
+        // box is larger than the silhouette); 17% is about two thirds of the animal showing.
+        verdict[i] = geometricOk && share >= 0.17
+        if (!verdict[i]) pass = false
         lines[i] = lines[i].replace(/^([^:]+): (NOT VISIBLE|VISIBLE)/, (_, name) => `${name}: ${verdict[i] ? 'VISIBLE' : 'NOT VISIBLE'}`) + ` · ${(share * 100).toFixed(0)}% of its box shows it`
-      })
+      }
+      await frames(2)
     }
-    return { pass, lines }
+    // Each verdict is final: pixels where they could be measured, geometry where not.
+    return { pass: verdict.length === deer.length && verdict.every(Boolean), lines }
   })
 }
 
@@ -894,13 +1007,18 @@ async function pinCamera(page, pose) {
       pin.frames++
     }
   }, pose)
-  // Settled: a dozen pinned frames, ground cover filled for this view (or 5 s, whichever first).
+  // Settled: a dozen pinned frames; ground cover filled for this view (or 5 s); and, on branches
+  // that stream rock bricks from a worker, every wanted brick drawn (terrain.rockBricks.stats.settled,
+  // absent means settled), waited for up to 10 s.
   await page.waitForFunction(() => {
-    const pin = window.__darkroomPin, cover = window.mira.terrain.cover
-    const settled = cover?.settled ?? cover?.stats?.().settled ?? true
+    const pin = window.__darkroomPin, terrain = window.mira.terrain, cover = terrain.cover
+    const coverSettled = cover?.settled ?? cover?.stats?.().settled ?? true
+    const bricks = terrain.rockBricks?.stats
+    const bricksSettled = (typeof bricks === 'function' ? bricks.call(terrain.rockBricks) : bricks)?.settled ?? true
     pin.since ??= performance.now()
-    return pin.frames >= 12 && (settled || performance.now() - pin.since > 5000)
-  }, null, { timeout: left(12000), polling: 'raf' }).finally(() => page.evaluate(() => { delete window.__darkroomPin.since }))
+    const waited = performance.now() - pin.since
+    return pin.frames >= 12 && (coverSettled || waited > 5000) && (bricksSettled || waited > 10000)
+  }, null, { timeout: left(15000), polling: 'raf' }).finally(() => page.evaluate(() => { delete window.__darkroomPin.since }))
   // The local hour follows the camera's longitude, so set the planet's hour for this spot, then
   // give the sky's half-second ease and the shadows time to land.
   await page.evaluate(async hour => {
@@ -915,6 +1033,18 @@ async function pinCamera(page, pose) {
     }
     return localSolarHour.value
   }, LOCAL_HOUR)
+}
+
+/** The rock bricks' stream, for the frame line, when the branch has them. */
+async function bricksLine(page) {
+  return page.evaluate(() => {
+    const rb = window.mira.terrain.rockBricks
+    if (!rb) return ''
+    const s = typeof rb.stats === 'function' ? rb.stats() : rb.stats
+    if (!s) return ' bricks stats=absent'
+    const d = s.drawn ?? {}
+    return ` bricks settled=${s.settled} pending=${s.pending} drawn=1:${d[1] ?? d['1'] ?? 0}/2:${d[2] ?? d['2'] ?? 0}/4:${d[4] ?? d['4'] ?? 0} tris=${s.triangles} fails=${s.workerFailures}`
+  })
 }
 
 async function snap(page, path, type = 'png') {
@@ -946,12 +1076,12 @@ async function capturePass(context, origin, seed, mode, views) {
   })
   const t0 = Date.now()
   const scene = await enterWorld(page, origin, seed, size.gfx)
-  const stamp = `rev ${scene.world.revision} · relief ${scene.world.relief}${scene.world.zoneTop != null ? ' · zoneTop ' + scene.world.zoneTop : ''}`
+  const stamp = `${scene.world.params.length ? scene.world.params.map(p => p.split(' ')[0]).join(' ') + ' · ' : ''}rev ${scene.world.revision} · relief ${scene.world.relief}${scene.world.zoneTop != null ? ' · zoneTop ' + scene.world.zoneTop : ''}`
   if (opts.requireRevision != null && !(scene.world.revision >= opts.requireRevision)) {
     await page.close()
     throw new Error(`REVISION seed=${seed} ${mode}: world built at revision ${scene.world.revision}, below the required ${opts.requireRevision}`)
   }
-  log(`ENTER seed=${seed} ${mode} ${size.width}x${size.height} ${scene.level} backend=${scene.backend} canvas=${scene.canvas.join('x')} pixelRatio=${scene.pixelRatio} bots-left=${scene.stragglers} world: seed=${scene.world.seed} relief=${scene.world.relief} revision=${scene.world.revision} zoneTop=${scene.world.zoneTop} in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+  log(`ENTER seed=${seed} ${mode} ${size.width}x${size.height} ${scene.level} backend=${scene.backend} canvas=${scene.canvas.join('x')} pixelRatio=${scene.pixelRatio} bots-left=${scene.stragglers} world: seed=${scene.world.seed} relief=${scene.world.relief} revision=${scene.world.revision} zoneTop=${scene.world.zoneTop} ${scene.world.params.length ? 'params: ' + scene.world.params.join(', ') + ' ' : ''}in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
   let poses = POSES[seed]
   // A baked pose belongs to the landform it was chosen on. A branch that moves the land can put
   // its camera underground, high in the air or in the lake; find such views again on this world.
@@ -974,7 +1104,7 @@ async function capturePass(context, origin, seed, mode, views) {
   if (staleViews.size) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => !staleViews.has(v)))
   // The herd's home moves between branches, so meadow is always found on this world.
   // Trees and herds change from branch to branch, so views framed on them are found on every run.
-  for (const dynamic of ['meadow', 'arrival', 'treeline', 'fir', 'grove', 'snowwall']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
+  for (const dynamic of ['meadow', 'arrival', 'treeline', 'fir', 'grove', 'snowwall', 'treeband', 'treeclump']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
@@ -985,14 +1115,27 @@ async function capturePass(context, origin, seed, mode, views) {
   }
   const frames = []
   for (const view of views) {
-    const pose = poses?.[view]
+    const chosen = poses?.[view]
     const file = `${seed}-${mode}-${view}.png`
-    if (!pose) { frames.push({ view, missing: true }); log(`MISS  ${file} no pose`); continue }
+    if (!chosen) { frames.push({ view, missing: true }); log(`MISS  ${file} no pose`); continue }
     const t = Date.now()
     try {
+      let pose = poses[view]
+      if (view === 'arrival' && pose.alternatives?.length) {
+        // Try each candidate camera with the family at the stop; keep the first where all show.
+        for (const [k, cand] of [pose, ...pose.alternatives].entries()) {
+          await stageHerd(page, cand, false)
+          await pinCamera(page, cand)
+          const vis = await deerVisibility(page)
+          log(`CHOOSE seed=${seed} ${mode} arrival candidate ${k + 1}: ${vis.pass ? 'all deer show' : vis.lines.filter(l => /NOT VISIBLE/.test(l)).map(l => l.split(':')[0]).join(', ') + ' hidden'}`)
+          if (vis.pass) { pose = cand; break }
+          if (k === pose.alternatives.length) log(`CHOOSE seed=${seed} ${mode} arrival: no candidate shows every deer; keeping the first`)
+        }
+      }
       if (view === 'meadow' || view === 'arrival') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
       await pinCamera(page, pose)
       if (pose.track) log(`TRACK seed=${seed} ${mode} ${await startTracking(page, pose)}`)
+      if (opts.debugDeer && (view === 'meadow' || view === 'arrival')) await debugDeer(page, join(out, `${seed}-${mode}-${view}-debug`))
       if ((view === 'meadow' || view === 'arrival') && !opts.clip) {
         const vis = await deerVisibility(page)
         for (const line of vis.lines) log(`DEER  seed=${seed} ${mode} still: ${line}`)
@@ -1001,7 +1144,7 @@ async function capturePass(context, origin, seed, mode, views) {
       if (opts.clip) await recordClip(page, seed, mode, view, pose)
       else await snap(page, join(out, file))
       frames.push({ view, file, pose })
-      if (!opts.clip) log(`FRAME ${join(out, file)} ${stamp} ${((Date.now() - t) / 1000).toFixed(1)}s`)
+      if (!opts.clip) log(`FRAME ${join(out, file)} ${stamp}${await bricksLine(page)} ${((Date.now() - t) / 1000).toFixed(1)}s`)
     } catch (e) {
       frames.push({ view, missing: true, error: e.message }); log(`FAIL  ${file} ${e.message.split('\n')[0]}`)
     }
