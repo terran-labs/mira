@@ -1,7 +1,7 @@
 /**
  * Elevation zones (#762, src/world/terrain/elevationZones.ts): what must stay true whatever the bands are tuned to.
  * The reference height is the real high ground and ignores a single spike; zones run in order from valley to snow;
- * nothing grows above the tree limit; and a world's revision changes scenery only, never its ground.
+ * nothing grows above the tree limit; and the zoned forest is the same on every client. (Revision 1 may change the ground.)
  */
 import { expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -45,12 +45,24 @@ it('runs the zones in order from valley to snow, grows only krummholz past the t
   expect(ZONE_BANDS.snow).toBeLessThan(ZONE_BANDS.krummholz)
 })
 
-it('changes scenery only with the revision: the same ground, and no zoned tree above the tree ceiling', () => {
+// A whole-array toEqual is never used on terrain here: on a mismatch vitest diffs a million samples and appears to hang.
+const same = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+it('plants the same zoned forest on every client, and no zoned tree above the tree ceiling', () => {
+  // Revision 1 may change the ground itself (the seeded basin frame, #762), so the invariant is determinism: every
+  // client generating the same world gets the same ground and the same trees, because trees are collision.
   const base = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 0.7 }
-  const old = generateTerrain(373048, { ...base, alpineRevision: 0 })
   const zoned = generateTerrain(373048, { ...base, alpineRevision: 1 })
-  expect(zoned.heights).toEqual(old.heights)
+  const again = generateTerrain(373048, { ...base, alpineRevision: 1 })
+  expect(same(again.heights, zoned.heights)).toBe(true)
+  expect(same(again.trees, zoned.trees)).toBe(true)
   expect(zoned.trees.length).toBeGreaterThan(0)
   const ceiling = sierraZoneTreeCeiling(zoneTop(zoned))
-  for (let i = 0; i < zoned.trees.length; i += TREE_STRIDE) expect(zoned.trees[i + 1]).toBeLessThanOrEqual(ceiling)
+  let above = 0
+  for (let i = 0; i < zoned.trees.length; i += TREE_STRIDE) if (zoned.trees[i + 1] > ceiling) above++
+  expect(above).toBe(0)
 })
