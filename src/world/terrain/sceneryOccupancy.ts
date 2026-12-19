@@ -2,6 +2,7 @@ import { wrapDelta } from '../../../shared/wrap'
 
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { ROAD_FLAT_HALF } from './roadConstants'
+import { underInsetRoof } from './terrainInsets'
 
 export interface Footprint {
   x: number
@@ -26,6 +27,8 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   private readonly terrainSize: number
   private readonly terrainRoadDist: Float32Array | undefined
   private count = 0
+  /** The world whose insets' roofs keep scenery out (#762), set by reserveInsets. */
+  private insets: TerrainData | null = null
   constructor(readonly worldSize: number, terrain?: TerrainData) {
     this.cells = Math.max(1, Math.floor(worldSize / 32))
     this.cellSize = worldSize / this.cells
@@ -85,6 +88,11 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
     }
   }
 
+  /** Keep every query clear of ground with an inset's rock over it (terrainInsets.ts): nothing grows under a roof. */
+  reserveInsets(data: TerrainData): void {
+    this.insets = data
+  }
+
   overlaps(x: number, z: number, radius: number, clearance = 0): boolean {
     const roadDist = this.terrainRoadDist
     if (roadDist) {
@@ -100,6 +108,7 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
       if (iz < 0) iz = 0; else if (iz >= resolution) iz = resolution - 1
       if (roadDist[iz * resolution + ix] < ROAD_FLAT_HALF + radius + clearance) return true
     }
+    if (this.insets && underInsetRoof(this.insets, x, z, radius + clearance)) return true
     if (this.count === 0) return false
     const n = this.cells
     const inv = this.invCellSize
@@ -171,5 +180,6 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
   for (const wreck of wrecks) reserve(wreck, wreck.radius, 'wreck', 2)
+  occupancy.reserveInsets(data)
   return occupancy
 }

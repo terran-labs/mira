@@ -135,7 +135,7 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
   body.finish()
   const shin: Paint = (p,h,f,t) => mix(ash,ivory,.35+.5*t)
   const joints = legs.map(spec => limb(ctx,root,spec.fore ? 'Cottontail foreleg' : 'Cottontail hind leg', spec.fore ? {
-    lower: [[0,.012,0,.014,.013],[0,-.032,0,.012,.011],[0,-.07,0,.009,.009],[0,-.077,0,.006,.006]],
+    lower: [[0,.012,0,.014,.013],[0,-.035,0,.012,.011],[0,-.076,0,.009,.009],[0,-.083,0,.006,.006]],
     cannon: [[0,.006,0,.008],[0,-.03,0,.007],[0,-.036,0,.005]],
     paw: paw => paw.loft([[-.006,.012,0,.008,.009],[.008,.008,0,.008,.01],[.022,.005,0,.005,.008],[.028,.004,0,.001,.002]],0xe1cbaf,{rings:8,steps:2}),
     paint: shin,

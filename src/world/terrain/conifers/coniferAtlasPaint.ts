@@ -1,0 +1,424 @@
+/**
+ * The conifer foliage and bark atlas, drawn needle by needle at load (issue 762).
+ * Pure computation with no three.js, so a worker can paint it (coniferAtlasWorker.ts).
+ *
+ * Layout, 1024 x 1024 (the lower half holds the bank shrubs' leaves and alder bark), every tile a power of two and aligned so a plain 2x2 box
+ * filter never mixes two tiles in any mip:
+ *
+ *   [ fir spray   512x256 ][ pine tufts   512x256 ]
+ *   [ fir bark 256][pine bark 256][ young spray 512x256 ]
+ *
+ * A spray tile is one whole branch tip seen from above: a woody axis along u with
+ * alternating side branchlets, each clothed in needles. The tile's u runs from the
+ * spray's root (0) to its tip (1) and v across it, so a card maps one spray. Coverage is
+ * dense inside the spray's outline (a person sees foliage, not lace) and only the outer
+ * fringe and a few lanes between branchlets let light through.
+ *
+ * Mips are averaged with premultiplied colour, then their alpha is rescaled so each
+ * spray tile keeps the coverage it had at full size: a far crown stays as full as a near
+ * one instead of dissolving.
+ */
+import { rng, pperlin } from '../noise'
+
+export const ATLAS_W = 1024
+export const ATLAS_H = 1024
+/** Alpha test shared by the material and the impostor bake. */
+export const CONIFER_ALPHA_CUTOFF = 0.5
+
+export type SprayTile = 'fir' | 'pine' | 'young' | 'willow' | 'alder'
+export type BarkTile = 'fir' | 'pine' | 'alder'
+
+interface Rect { x: number; y: number; w: number; h: number }
+const SPRAY: Record<SprayTile, Rect> = {
+  fir: { x: 0, y: 0, w: 512, h: 256 },
+  pine: { x: 512, y: 0, w: 512, h: 256 },
+  young: { x: 512, y: 256, w: 512, h: 256 },
+  willow: { x: 0, y: 512, w: 512, h: 256 },
+  alder: { x: 512, y: 512, w: 512, h: 256 },
+}
+const BARK: Record<BarkTile, Rect> = {
+  fir: { x: 0, y: 256, w: 256, h: 256 },
+  pine: { x: 256, y: 256, w: 256, h: 256 },
+  alder: { x: 0, y: 768, w: 256, h: 256 },
+}
+/** Texels kept clear around every spray so bilinear taps at the card edge see nothing. */
+const GUTTER = 6
+
+/** Atlas UV for a point on a spray card: u from root to tip, v across (0.5 is the axis). */
+export function sprayUV(tile: SprayTile, u: number, v: number): [number, number] {
+  const r = SPRAY[tile]
+  const x = r.x + GUTTER + u * (r.w - 2 * GUTTER)
+  const y = r.y + GUTTER + v * (r.h - 2 * GUTTER)
+  return [x / ATLAS_W, y / ATLAS_H]
+}
+
+/** Atlas UV for bark. u wraps once round the stem; v runs one tile height and is clamped by the caller. */
+export function barkUV(tile: BarkTile, u: number, v: number): [number, number] {
+  const r = BARK[tile]
+  const x = r.x + 1 + u * (r.w - 2)
+  const y = r.y + 1 + v * (r.h - 2)
+  return [x / ATLAS_W, y / ATLAS_H]
+}
+
+/**
+ * The paint surface at `res` texels per atlas unit. Every painter works in atlas units
+ * (the 1024 layout); the canvas scales positions and widths, so a 2x atlas holds the same
+ * sprays drawn twice as finely.
+ */
+class Canvas {
+  readonly W: number
+  readonly r: Float32Array
+  readonly g: Float32Array
+  readonly b: Float32Array
+  readonly a: Float32Array
+  constructor(readonly res = 1) {
+    this.W = ATLAS_W * res
+    const n = this.W * ATLAS_H * res
+    this.r = new Float32Array(n); this.g = new Float32Array(n); this.b = new Float32Array(n); this.a = new Float32Array(n)
+  }
+
+  /**
+   * A tapered stroke from (x0,y0) to (x1,y1), anti-aliased, composited over what is
+   * there. Colour fades from c0 at the base to c1 at the tip.
+   */
+  stroke(clip: Rect, x0: number, y0: number, x1: number, y1: number, w0: number, w1: number,
+    c0: readonly [number, number, number], c1: readonly [number, number, number], opacity = 1): void {
+    const k = this.res
+    if (k !== 1) {
+      x0 *= k; y0 *= k; x1 *= k; y1 *= k; w0 *= k; w1 *= k
+      clip = { x: clip.x * k, y: clip.y * k, w: clip.w * k, h: clip.h * k }
+    }
+    const gutter = GUTTER * k, W = this.W
+    const dx = x1 - x0, dy = y1 - y0
+    const len2 = dx * dx + dy * dy
+    if (len2 < 1e-6) return
+    const pad = Math.max(w0, w1) + 1.5
+    const minX = Math.max(clip.x + gutter, Math.floor(Math.min(x0, x1) - pad))
+    const maxX = Math.min(clip.x + clip.w - gutter - 1, Math.ceil(Math.max(x0, x1) + pad))
+    const minY = Math.max(clip.y + gutter, Math.floor(Math.min(y0, y1) - pad))
+    const maxY = Math.min(clip.y + clip.h - gutter - 1, Math.ceil(Math.max(y0, y1) + pad))
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const px = x + 0.5 - x0, py = y + 0.5 - y0
+        const t = Math.max(0, Math.min(1, (px * dx + py * dy) / len2))
+        const ex = px - t * dx, ey = py - t * dy
+        const half = (w0 + (w1 - w0) * t) * 0.5
+        const d = Math.sqrt(ex * ex + ey * ey)
+        const cover = Math.max(0, Math.min(1, half + 0.5 - d)) * opacity
+        if (cover <= 0) continue
+        const i = y * W + x
+        const keep = 1 - cover
+        this.r[i] = this.r[i] * keep + (c0[0] + (c1[0] - c0[0]) * t) * cover
+        this.g[i] = this.g[i] * keep + (c0[1] + (c1[1] - c0[1]) * t) * cover
+        this.b[i] = this.b[i] * keep + (c0[2] + (c1[2] - c0[2]) * t) * cover
+        this.a[i] = this.a[i] * keep + cover
+      }
+    }
+  }
+}
+
+type RGB = readonly [number, number, number]
+const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+const scale = (a: RGB, s: number): RGB => [a[0] * s, a[1] * s, a[2] * s]
+
+/**
+ * A flat fir spray (Abies and Tsuga style) seen from above: an axis with alternating
+ * branchlets, each branchlet carrying its own short side shoots, every shoot clothed with
+ * short flat needles splayed to both sides. Branchlet length, angle and tone vary a lot
+ * and a few are missing, so the outline is ragged and no two cards read as the same leaf.
+ * `envelope(t)` is the spray's half width as a share of the tile half height.
+ */
+function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
+  needle: number; needleWidth: number; branchletStep: number; envelope: (t: number) => number
+  dark: RGB; mid: RGB; light: RGB; tip: RGB; wood: RGB
+}): void {
+  const random = rng(seed)
+  const x0 = tile.x + GUTTER + 2, x1 = tile.x + tile.w - GUTTER - 4
+  const cy = tile.y + tile.h / 2
+  const halfH = tile.h / 2 - GUTTER - 3
+  const axisY = (x: number) => cy + 3 * Math.sin((x - x0) / (x1 - x0) * Math.PI * 1.3)
+  const length = x1 - x0
+  const clothe = (ax: number, ay: number, bx: number, by: number, size: number, tone: number, newGrowth: number) => {
+    const dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy)
+    if (l < 1) return
+    const ux = dx / l, uy = dy / l
+    const step = opts.needleWidth * 0.85
+    for (let s = 0; s < l; s += step) {
+      const along = s / l
+      const at = 1 - 0.35 * along
+      for (const side of [-1, 1]) {
+        const lean = (0.75 + random() * 0.55) * side
+        const nx = ux * Math.cos(lean) - uy * Math.sin(lean)
+        const ny = ux * Math.sin(lean) + uy * Math.cos(lean)
+        const nl = size * at * (0.7 + random() * 0.5)
+        const px = ax + ux * s + (random() - 0.5) * 0.7, py = ay + uy * s + (random() - 0.5) * 0.7
+        const g = newGrowth * smoothstep01(0.6, 1, along)
+        const shade = tone * (0.8 + random() * 0.32)
+        const base = scale(mix(opts.dark, opts.mid, 0.25 + 0.45 * random()), shade)
+        const end = scale(mix(mix(opts.mid, opts.light, random()), opts.tip, g), shade)
+        c.stroke(tile, px, py, px + nx * nl, py + ny * nl, opts.needleWidth, opts.needleWidth * 0.5, base, end)
+      }
+    }
+  }
+  // Shoots: a straight piece of twig with side shoots, all clothed.
+  const shoot = (ax: number, ay: number, angle: number, reach: number, tone: number, depth: number) => {
+    const bend = (random() - 0.5) * 0.35
+    const kx = ax + Math.cos(angle) * reach * 0.5, ky = ay + Math.sin(angle) * reach * 0.5
+    const ex = kx + Math.cos(angle + bend) * reach * 0.5, ey = ky + Math.sin(angle + bend) * reach * 0.5
+    const size = opts.needle * (depth ? 0.85 : 1)
+    // Older, shaded needles underneath: longer and darker, they close the core of the spray.
+    if (depth === 0) {
+      clothe(ax, ay, kx, ky, size * 1.9, tone * 0.66, 0)
+      clothe(kx, ky, ex, ey, size * 1.6, tone * 0.7, 0)
+    }
+    clothe(ax, ay, kx, ky, size, tone, 0.4)
+    clothe(kx, ky, ex, ey, size * 0.95, tone * 1.04, 1)
+    if (depth === 0 && reach > opts.needle * 3.2) {
+      // Side shoots alternate along the branchlet, pointing forward.
+      let hand = random() < 0.5 ? 1 : -1
+      for (let f = 0.22; f < 0.85; f += 0.2 + random() * 0.12) {
+        const sx = ax + (ex - ax) * f, sy = ay + (ey - ay) * f
+        shoot(sx, sy, angle + hand * (0.55 + random() * 0.35), reach * (0.55 - 0.35 * f) * (0.7 + random() * 0.5),
+          tone * (0.88 + random() * 0.2), 1)
+        hand = -hand
+      }
+    }
+    c.stroke(tile, ax, ay, ex, ey, depth ? 1 : 1.5, 0.6, opts.wood, opts.wood, depth ? 0.25 : 0.4)
+  }
+  for (let x = x0; x < x1; x += 10) {
+    const t = (x - x0) / length
+    clothe(x, axisY(x), x + 10, axisY(x + 10), opts.needle * (0.7 + 0.3 * t), 0.85, 1)
+  }
+  let side = 1
+  for (let x = x0 + opts.branchletStep * 0.6; x < x1 - 6; x += opts.branchletStep * (0.75 + random() * 0.5)) {
+    const t = (x - x0) / length
+    // A few branchlets are missing or stunted, others overreach the outline.
+    if (random() < 0.12) { side = -side; continue }
+    const reach = opts.envelope(t) * halfH * (0.6 + random() * 0.55)
+    if (reach < opts.needle) { side = -side; continue }
+    const tone = (0.7 + 0.3 * t) * (0.72 + random() * 0.4)
+    shoot(x, axisY(x), (0.55 + random() * 0.4) * side, reach, tone, 0)
+    side = -side
+  }
+  for (let x = x0; x < x1; x += 4) c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 3.2 * (1 - 0.6 * (x - x0) / length), 3 * (1 - 0.6 * (x + 4 - x0) / length), opts.wood, opts.wood, 0.85)
+}
+
+/**
+ * A pine shoot seen side on: a woody twig carrying fascicles of long, thin needles that
+ * all sweep forward, thickest round the twig and ragged and spiky at the edge, ending in
+ * a dense terminal brush. The outline is made of needle tips, never a smooth lobe, so a
+ * card of it reads as a bottle brush and not as a leaf.
+ */
+function drawPineTufts(c: Canvas, tile: Rect, seed: number, dark: RGB, mid: RGB, light: RGB, wood: RGB): void {
+  const random = rng(seed)
+  const x0 = tile.x + GUTTER + 2, x1 = tile.x + tile.w - GUTTER - 4
+  const cy = tile.y + tile.h / 2, halfH = tile.h / 2 - GUTTER - 3
+  const length = x1 - x0
+  const axisY = (x: number) => cy + 2 * Math.sin((x - x0) / length * 2.4)
+  // Fascicles from a sixth of the way along; older needles near the base are shorter.
+  const start = x0 + length * 0.14
+  for (let pass = 0; pass < 2; pass++) {
+    for (let x = start; x < x1 - 4; x += pass ? 1.6 : 2.6) {
+      const t = (x - start) / (x1 - start)
+      const reach = halfH * (pass ? 1.15 : 0.85) * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, 0.25 + t * 0.85)))
+      for (let k = 0; k < 3; k++) {
+        const side = random() < 0.5 ? -1 : 1
+        // Needles leave the twig at 15 to 50 degrees and sweep forward.
+        const angle = side * (0.26 + random() * 0.6) * (1 - 0.35 * t)
+        const len = reach / Math.max(0.35, Math.sin(Math.abs(angle))) * (0.55 + random() * 0.45) * 0.62
+        const ax = x, ay = axisY(x) + (random() - 0.5) * 2
+        const ex = ax + Math.cos(angle) * len, ey = ay + Math.sin(angle) * len
+        // Inner pass: darker, shaded needles that close the core. Outer pass: lit tips.
+        const shade = pass ? 0.85 + 0.35 * random() : 0.55 + 0.2 * random()
+        const base = scale(mix(dark, mid, random() * 0.5), shade)
+        const tip = scale(mix(mid, light, pass ? 0.4 + 0.6 * random() : 0.2 * random()), shade)
+        c.stroke(tile, ax, ay, ex, ey, pass ? 1.25 : 1.6, 0.6, base, tip)
+      }
+    }
+  }
+  // The twig, visible only near the base where the needles have fallen.
+  for (let x = x0; x < x0 + length * 0.3; x += 4) {
+    c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 4 - 2 * (x - x0) / length, 4 - 2 * (x + 4 - x0) / length, wood, wood)
+  }
+}
+
+/**
+ * A leafy twig seen from above: a main shoot and alternating side shoots carrying many
+ * small leaves, each a tapered blade with a midrib, some turned to show a paler underside.
+ * The clusters overlap into a full mass; no leaf is larger than a few percent of the card.
+ */
+function drawLeafSpray(c: Canvas, tile: Rect, seed: number, o: {
+  leaf: number; width: number; step: number; dark: RGB; light: RGB; under: RGB; wood: RGB
+}): void {
+  const random = rng(seed)
+  const x0 = tile.x + GUTTER + 2, x1 = tile.x + tile.w - GUTTER - 4
+  const cy = tile.y + tile.h / 2, halfH = tile.h / 2 - GUTTER - 3
+  const length = x1 - x0
+  const leafAt = (x: number, y: number, angle: number, size: number) => {
+    const l = size * (0.75 + random() * 0.45), w = o.width * (0.75 + random() * 0.4)
+    const mx = x + Math.cos(angle) * l * 0.4, my = y + Math.sin(angle) * l * 0.4
+    const ex = x + Math.cos(angle) * l, ey = y + Math.sin(angle) * l
+    const flip = random() < 0.22
+    const lit = 0.75 + random() * 0.4
+    const face = scale(flip ? o.under : mix(o.dark, o.light, random()), lit)
+    const edge = scale(face, 0.82)
+    c.stroke(tile, x, y, mx, my, 0.8, w, edge, face)
+    c.stroke(tile, mx, my, ex, ey, w, 0.4, face, scale(face, 1.06))
+    c.stroke(tile, x, y, ex, ey, 0.7, 0.3, scale(face, 0.7), scale(face, 0.8), 0.55)
+  }
+  const shoot = (ax: number, ay: number, angle: number, reach: number, depth: number) => {
+    const ex = ax + Math.cos(angle) * reach, ey = ay + Math.sin(angle) * reach
+    let side = random() < 0.5 ? -1 : 1
+    for (let s = 6; s < reach; s += o.step * (0.8 + random() * 0.4)) {
+      const t = s / reach
+      const px = ax + Math.cos(angle) * s, py = ay + Math.sin(angle) * s
+      leafAt(px, py, angle + side * (0.6 + random() * 0.5), o.leaf * (0.65 + 0.35 * Math.sin(Math.PI * Math.min(1, 0.2 + t))))
+      if (depth === 0 && random() < 0.3 && reach - s > o.leaf * 2) {
+        shoot(px, py, angle + side * (0.5 + random() * 0.3), Math.min(reach - s, halfH * (0.4 + random() * 0.4)), 1)
+      }
+      side = -side
+    }
+    leafAt(ex, ey, angle, o.leaf * 0.8)
+    c.stroke(tile, ax, ay, ex, ey, depth ? 1.1 : 2, 0.8, o.wood, o.wood, 0.7)
+  }
+  shoot(x0, cy, 0, length, 0)
+  for (let x = x0 + 30; x < x1 - 40; x += 26 + random() * 18) {
+    const side = random() < 0.5 ? -1 : 1
+    shoot(x, cy, side * (0.45 + random() * 0.35), halfH * (0.55 + random() * 0.45), 0)
+  }
+}
+
+/** Furrowed bark: vertical plates between dark fissures, broken by cross checks. */
+function drawBark(c: Canvas, tile: Rect, seed: number, plate: RGB, fissure: RGB, ridges: number, lichen = 0, crack = 0.25): void {
+  const tw = tile.w * c.res, th = tile.h * c.res
+  for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) {
+    const u = x / tw, v = y / th
+    // Periodic in u so the seam round the trunk is invisible, and in v so stacked tiles meet.
+    const warp = 0.35 * pperlin(u * 4, v * 3, seed, 4, 3) + 0.12 * pperlin(u * 9, v * 11, seed + 1, 9, 11)
+    const f = (u * ridges + warp * 2) % 1
+    const groove = Math.abs(f - 0.5) * 2
+    // `crack` sets how much of the bark is fissure: lower means narrow cracks between broad plates.
+    const plates = smoothstep01(crack, 2 * crack + 0.25, groove)
+    const check = smoothstep01(0.85, 0.98, Math.abs(Math.sin((v * 7 + warp * 3) * Math.PI)))
+    const grain = 0.85 + 0.25 * pperlin(u * 24, v * 30, seed + 2, 24, 30)
+    const t = Math.max(0, plates - check * 0.6)
+    let col = scale(mix(fissure, plate, t), grain)
+    // Crustose lichen on the plates, in soft-edged patches that do not follow the fissures.
+    if (lichen > 0) {
+      const patch = smoothstep01(0.18, 0.42, pperlin(u * 6, v * 5, seed + 7, 6, 5) + 0.35 * pperlin(u * 19, v * 17, seed + 8, 19, 17))
+      col = mix(col, scale(LICHEN, 0.9 + 0.2 * grain), patch * t * lichen)
+    }
+    const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
+    c.r[i] = col[0]; c.g[i] = col[1]; c.b[i] = col[2]; c.a[i] = 1
+  }
+}
+
+function smoothstep01(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
+  return t * t * (3 - 2 * t)
+}
+
+const LICHEN: RGB = [0.58, 0.6, 0.5]
+const srgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]
+
+/** Raw atlas levels: level 0 plus coverage-preserving mips, RGBA8 sRGB. Pure, for tests. */
+export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; height: number }[] {
+  const c = new Canvas(res)
+  const AW = ATLAS_W * res, AH = ATLAS_H * res
+  const fir = { dark: srgb(0x2d5133), mid: srgb(0x467c46), light: srgb(0x67a055), wood: srgb(0x5b4636) }
+  drawFlatSpray(c, SPRAY.fir, 7621, {
+    needle: 8, needleWidth: 1.6, branchletStep: 14,
+    envelope: t => Math.min(1, t / 0.32) ** 0.6 * (1 - Math.max(0, (t - 0.45) / 0.55) ** 1.6) * 0.98 + 0.08,
+    ...fir, tip: srgb(0x9cc660),
+  })
+  drawFlatSpray(c, SPRAY.young, 7622, {
+    needle: 9, needleWidth: 1.7, branchletStep: 13,
+    envelope: t => Math.min(1, t / 0.25) ** 0.5 * (1 - Math.max(0, (t - 0.5) / 0.5) ** 1.8) + 0.1,
+    dark: srgb(0x2b4f2d), mid: srgb(0x447a41), light: srgb(0x66a052), tip: srgb(0x9cc660), wood: srgb(0x6b5440),
+  })
+  drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
+  // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
+  drawBark(c, BARK.fir, 7624, srgb(0xa58f7c), srgb(0x45322a), 7, 0.3, 0.12)
+  drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
+  // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
+  drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
+  drawLeafSpray(c, SPRAY.alder, 7627, { leaf: 15, width: 8.5, step: 7, dark: srgb(0x2f4f24), light: srgb(0x6f9a45), under: srgb(0x7f9563), wood: srgb(0x5d5444) })
+  drawBark(c, BARK.alder, 7628, srgb(0x8d8a80), srgb(0x4a463e), 3)
+
+  // Unpremultiply the composited strokes, then give clear texels the mean foliage colour
+  // of their tile so filtering never pulls black into an edge.
+  const tiles = [...Object.values(SPRAY)].map(t => ({ x: t.x * res, y: t.y * res, w: t.w * res, h: t.h * res }))
+  for (const tile of tiles) {
+    let sr = 0, sg = 0, sb = 0, sa = 0
+    for (let y = tile.y; y < tile.y + tile.h; y++) for (let x = tile.x; x < tile.x + tile.w; x++) {
+      const i = y * AW + x
+      sr += c.r[i]; sg += c.g[i]; sb += c.b[i]; sa += c.a[i]
+    }
+    const mr = sr / sa, mg = sg / sa, mb = sb / sa
+    for (let y = tile.y; y < tile.y + tile.h; y++) for (let x = tile.x; x < tile.x + tile.w; x++) {
+      const i = y * AW + x, a = c.a[i]
+      const w = Math.min(1, a * 4)
+      c.r[i] = a > 1e-4 ? (c.r[i] / a) * w + mr * (1 - w) : mr
+      c.g[i] = a > 1e-4 ? (c.g[i] / a) * w + mg * (1 - w) : mg
+      c.b[i] = a > 1e-4 ? (c.b[i] / a) * w + mb * (1 - w) : mb
+    }
+  }
+
+  const coverage = (a: Float32Array, w: number, tile: Rect, level: number, gain: number) => {
+    const s = 1 << level
+    let n = 0, total = 0
+    for (let y = tile.y / s; y < (tile.y + tile.h) / s; y++) for (let x = tile.x / s; x < (tile.x + tile.w) / s; x++) {
+      total++
+      if (a[y * w + x] * gain >= CONIFER_ALPHA_CUTOFF) n++
+    }
+    return n / total
+  }
+  const target = tiles.map(tile => coverage(c.a, AW, tile, 0, 1))
+
+  const levels: { data: Uint8Array; width: number; height: number }[] = []
+  let w = AW, h = AH
+  let r = c.r, g = c.g, b = c.b, a = c.a
+  for (let level = 0; ; level++) {
+    const data = new Uint8Array(w * h * 4)
+    // Per tile alpha gain that restores the full-size coverage at this level.
+    const gains = new Float32Array(w * h).fill(1)
+    if (level > 0) tiles.forEach((tile, k) => {
+      if (tile.w >> level < 2) return
+      let lo = 1, hi = 6
+      for (let it = 0; it < 18; it++) {
+        const mid = (lo + hi) / 2
+        if (coverage(a, w, tile, level, mid) < target[k]) lo = mid; else hi = mid
+      }
+      const s = 1 << level
+      for (let y = tile.y / s; y < (tile.y + tile.h) / s; y++) for (let x = tile.x / s; x < (tile.x + tile.w) / s; x++) gains[y * w + x] = hi
+    })
+    for (let i = 0; i < w * h; i++) {
+      const o = i * 4
+      data[o] = Math.round(255 * Math.min(1, Math.max(0, r[i])))
+      data[o + 1] = Math.round(255 * Math.min(1, Math.max(0, g[i])))
+      data[o + 2] = Math.round(255 * Math.min(1, Math.max(0, b[i])))
+      data[o + 3] = Math.round(255 * Math.min(1, a[i] * gains[i]))
+    }
+    levels.push({ data, width: w, height: h })
+    if (w === 1 && h === 1) break
+    const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1)
+    const nr = new Float32Array(nw * nh), ng = new Float32Array(nw * nh), nb = new Float32Array(nw * nh), na = new Float32Array(nw * nh)
+    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+      let sr = 0, sg = 0, sb = 0, sa = 0, cr = 0, cg = 0, cb = 0
+      for (let j = 0; j < 2; j++) for (let k = 0; k < 2; k++) {
+        const sx = Math.min(w - 1, x * 2 + k), sy = Math.min(h - 1, y * 2 + j)
+        const i = sy * w + sx, al = a[i]
+        sr += r[i] * al; sg += g[i] * al; sb += b[i] * al; sa += al
+        cr += r[i]; cg += g[i]; cb += b[i]
+      }
+      const o = y * nw + x
+      na[o] = sa / 4
+      nr[o] = sa > 1e-4 ? sr / sa : cr / 4
+      ng[o] = sa > 1e-4 ? sg / sa : cg / 4
+      nb[o] = sa > 1e-4 ? sb / sa : cb / 4
+    }
+    r = nr; g = ng; b = nb; a = na; w = nw; h = nh
+  }
+  return levels
+}
+

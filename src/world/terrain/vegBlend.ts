@@ -803,6 +803,14 @@ export function useAdaptiveRoughEnvironment(material: THREE.MeshStandardNodeMate
   } as THREE.MeshStandardNodeMaterial['setupEnvironment']
 }
 
+/**
+ * The sky's irradiance at the normal and no reflection: for foliage whose normals are baked to
+ * face out of a crown, where a reflection turns every sky-facing spray grey (issue 762).
+ */
+export function usePlantIrradiance(material: THREE.MeshStandardNodeMaterial): void {
+  plantEnvironment(material, false)
+}
+
 /** Give a plant material pure matte diffuse lighting (MattePlantLighting) for mobile GPUs. */
 export function useMattePlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
   material.setupLightingModel = () => new MattePlantLighting(tip) as unknown as THREE.PhysicalLightingModel

@@ -28,6 +28,13 @@ export const coniferHeroCount = defineParam({
   id: 'trees.coniferHeroCount', label: 'Full detail conifers at most', group: 'Graphics', scope: 'client',
   default: 10, min: 0, max: 24, step: 1,
 })
+/**
+ * Hero conifers with two dark inner layers per bough (desktop); off keeps phones' hero trees
+ * at their earlier triangle counts. Read when the world is planted.
+ */
+export const coniferDeepCrowns = defineParam({
+  id: 'trees.coniferDeepCrowns', label: 'Layered interiors in full-detail conifers', group: 'Graphics', scope: 'client', default: true,
+})
 export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
   default: 140, min: 30, max: 400, step: 5,
@@ -80,12 +87,13 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number, a
 export interface PlantedConifer { x: number; y: number; z: number; yaw: number; girth: number; height: number; tint: number; variant: number }
 
 interface Built { hero: THREE.BufferGeometry; mid: THREE.BufferGeometry; radius: number; centerY: number }
-let built: Built[] | undefined
+const built = new Map<boolean, Built[]>()
 /** Grow every variant once per session (about 0.1 s). */
-export function coniferVariants(): Built[] {
-  if (built) return built
+export function coniferVariants(deep = true): Built[] {
+  const cached = built.get(deep)
+  if (cached) return cached
   const limit = 6 / 1.15
-  built = CONIFER_VARIANTS.map(def => {
+  const made = CONIFER_VARIANTS.map(def => {
     let hero: THREE.BufferGeometry, mid: THREE.BufferGeometry
     if (def.form === 'alder') {
       hero = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
@@ -98,7 +106,7 @@ export function coniferVariants(): Built[] {
       hero = mid = alderShrub(def.seed, 7.4, limit)
     } else {
       const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
-      hero = coniferGeometry(skeleton, 'hero')
+      hero = coniferGeometry(skeleton, 'hero', deep)
       mid = coniferGeometry(skeleton, 'mid')
     }
     hero.computeBoundingBox()
@@ -107,7 +115,8 @@ export function coniferVariants(): Built[] {
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
     return { hero, mid, radius, centerY }
   })
-  return built
+  built.set(deep, made)
+  return made
 }
 
 // One forest exists at a time. Its uniforms and the impostor material are shared by every
@@ -137,7 +146,7 @@ export class ConiferForest {
   readonly group = new THREE.Group()
   private readonly data: Float32Array
   private readonly count: number
-  private readonly variants = coniferVariants()
+  private readonly variants: Built[]
   private readonly hero: THREE.InstancedMesh[] = []
   private readonly mid: THREE.InstancedMesh[] = []
   private readonly midShadow: THREE.InstancedMesh[] = []
@@ -164,7 +173,8 @@ export class ConiferForest {
   stats = { hero: 0, mid: 0, midShadow: 0, impostors: 0, triangles: 0 }
 
   constructor(trees: readonly PlantedConifer[], private readonly worldSize: number,
-    readonly material: THREE.MeshStandardNodeMaterial, readonly midMaterial: THREE.MeshStandardNodeMaterial) {
+    readonly material: THREE.MeshStandardNodeMaterial, readonly midMaterial: THREE.MeshStandardNodeMaterial, deep = true) {
+    this.variants = coniferVariants(deep)
     this.group.name = 'Alpine conifers'
     this.count = trees.length
     this.data = new Float32Array(trees.length * STRIDE)
@@ -219,7 +229,9 @@ export class ConiferForest {
   /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover. */
   bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void): void {
     if (this.impostor) return
-    const key = `${frame}`
+    // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
+    const sprays = this.material.map!
+    const key = `${frame}:${sprays.uuid}:${sprays.version}:${this.variants === coniferVariants(true) ? 'deep' : 'plain'}`
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
@@ -245,6 +257,14 @@ export class ConiferForest {
     this.impostor.receiveShadow = true
     this.group.add(this.impostor)
     this.stats.impostors = this.count
+  }
+
+  /** Drop the impostors so the next bake draws them again (after the atlas changed). */
+  unbake(): void {
+    if (!this.impostor) return
+    this.impostor.removeFromParent()
+    this.impostor.geometry.dispose()
+    this.impostor = undefined
   }
 
   get bakeMs(): number { return impostorCache?.atlas.bakeMs ?? 0 }
