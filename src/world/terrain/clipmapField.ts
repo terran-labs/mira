@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, log2, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
@@ -7,6 +7,7 @@ import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
+import { type CrestLevel, bakeCrests, clipmapCrests, crestTexture } from './clipmapCrests'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
@@ -175,6 +176,11 @@ export class ClipmapField {
   relief = 0
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
+  /** Crests kept on the coarse rings (clipmapCrests.ts): the chain, read in the vertex stage only. */
+  readonly crests = crestTexture([])
+  /** The crest chain's levels from the last update, for reports and tests. */
+  crestLevels: CrestLevel[] = []
+  private readonly crestStrength = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Math.min(1, Math.max(0, Number(clipmapCrests.value))))
   /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
   private microInGraph = false
   private readonly microListeners = new Set<() => void>()
@@ -212,6 +218,8 @@ export class ClipmapField {
     this.invCell.value = 1 / data.cell
     this.halfTile.value = data.cell * n * 0.5
     this.relief = packed.relief
+    this.crestLevels = bakeCrests(data)
+    crestTexture(this.crestLevels, this.crests)
     this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
   }
@@ -281,6 +289,7 @@ export class ClipmapField {
     this.revision++
     this.data = null
     this.atlas.dispose()
+    this.crests.dispose()
   }
 
   /** Whether vertex micro-displacement is latched into the compiled clipmap vertex graph. */
@@ -373,6 +382,25 @@ export class ClipmapField {
       return cb.add(t.mul(0.5).mul(cc.sub(ca).add(t.mul(ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
         .add(t.mul(cb.sub(cc).mul(3).add(cd).sub(ca)))))))
     }
+    // The crest chain's level for this vertex: its ring's spacing in cells, one level coarser through
+    // the ring's own morph so the chain changes level exactly as the geometry does (nothing pops).
+    // 0 at rings as fine as the grid's cell and finer: the ground near the camera is the collider's.
+    const crestMorph = Fn(() => {
+      const t = float(0).toVar()
+      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)), () => {
+        t.assign(hermite(deltaMax, this.morphBand.x, this.invMorphSpan))
+      })
+      return t
+    })()
+    const crestLevel = log2(step.mul(this.invCell)).add(crestMorph).toVar()
+    const crestWeight = crestLevel.clamp(0, 1).mul(this.crestStrength).toVar()
+    const crest = Fn(() => {
+      const out = vec4(0, 0, 1, 0).toVar()
+      If(crestWeight.greaterThan(0), () => {
+        out.assign(texture(this.crests, at.mul(this.invPeriod)).level(crestLevel.sub(1).max(0)))
+      })
+      return out
+    })().toVar()
     const elevation = Fn(() => {
       const y = sample.x.toVar()
       If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)), () => {
@@ -391,6 +419,11 @@ export class ClipmapField {
             .clamp(aR.min(b.r).min(c.r).min(dR), aR.max(b.r).max(c.r).max(dR))
           y.addAssign(clamp(surface.sub(sample.x), -0.01, 0.01))
         })
+      })
+      // Crests (clipmapCrests.ts): a coarse ring vertex rises to the crest of the block it stands
+      // for, so a tower narrower than the spacing lifts it instead of falling between vertices.
+      If(crestWeight.greaterThan(0), () => {
+        y.assign(mix(y, y.max(crest.x), crestWeight))
       })
       return y
     })().toVar()
@@ -443,7 +476,15 @@ export class ClipmapField {
     const nCorner = unpackNormal(unpackBits(corner)).toVar()
     const nB = unpackNormal(unpackBits(b)).toVar()
     const nC = unpackNormal(unpackBits(c)).toVar()
-    const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
+    // ...and takes the block's mean normal, so a wall keeps the way it faces, not whichever ledge or
+    // facet its point happened to land on.
+    const baseNormal = Fn(() => {
+      const n = interpolateTri(nCorner, nB, nC).toVar()
+      If(crestWeight.greaterThan(0), () => {
+        n.assign(mix(n, vec3(crest.y, crest.z, crest.w).normalize(), crestWeight))
+      })
+      return n
+    })().toVar()
     // The planet's outline from above (#607): curve.ts draws what stands above the sphere lowered
     // near the limb by y * (1 - w). A height scaled by (1 - w) has its slope scaled the same, so the
     // normal follows; eased in over the first 2 m above the sphere so the kink at y 0 does not light
