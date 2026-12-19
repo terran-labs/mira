@@ -8,9 +8,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_WINDOW, CREATURE_TRIP_MAX, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  CREATURE_ASIDE, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_REVISIT_COOLDOWN, CREATURE_ROOM_LIVE_MAX, CREATURE_TRIP_MAX,
+  CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
-import { BOT_ID_BASE, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
+import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
 
 describe('creature record on the wire', () => {
   it('comes back exactly, at the extremes of every field', () => {
@@ -39,7 +40,8 @@ describe('creature record on the wire', () => {
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []
-  send(data: string | Uint8Array): void { if (typeof data === 'string') this.json.push(JSON.parse(data)) }
+  longest = 0
+  send(data: string | Uint8Array): void { if (typeof data === 'string') { this.longest = Math.max(this.longest, data.length); this.json.push(JSON.parse(data)) } }
   close(): void {}
   all<T extends ServerMessage['type']>(type: T): Extract<ServerMessage, { type: T }>[] {
     return this.json.filter((m) => m.type === type) as never
@@ -48,10 +50,10 @@ class FakePeer implements Peer {
 
 let clock = 0
 let room: Room
-function join(name: string) {
+function join(name: string, largeWelcome = true) {
   const peer = new FakePeer()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, ...(largeWelcome ? { largeWelcome: true } : {}) }))
   return { peer, id: peer.all('welcome')[0]!.id }
 }
 const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg))
@@ -129,5 +131,47 @@ describe('creature records in the room', () => {
     // And none once it has ended.
     clock += CREATURE_TRIP_MAX * 1000
     expect(join('E').peer.all('welcome')[0]!.creatures).toEqual([])
+  })
+
+  // One person must not be able to hold every animal, or flood the welcome everyone else receives.
+  it('holds a person to a few live trips at once, and refuses a plan the room does not know', () => {
+    const a = join('A'), b = join('B')
+    for (let member = 0; member <= CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member }))
+    expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
+    propose(b.peer, trip(b.id, { plan: 2, member: 9 }))
+    propose(b.peer, trip(b.id, { plan: 0, member: 9 }))
+    expect(heard(b.peer)).toHaveLength(CREATURE_LIVE_PER_PERSON)
+  })
+
+  it('makes the same person wait before the same animal visits them again, but not anyone else', () => {
+    const a = join('A'), b = join('B')
+    const first = trip(a.id)
+    propose(a.peer, first)
+    clock = (first.end + 1) * 1000
+    propose(a.peer, trip(a.id))
+    expect(heard(b.peer)).toHaveLength(1)
+    clock = (first.end + CREATURE_REVISIT_COOLDOWN + 1) * 1000
+    const second = trip(a.id)
+    propose(a.peer, second)
+    expect(heard(b.peer).at(-1)).toEqual(second)
+    // Someone else may have the animal as soon as A's visit is over.
+    clock = (second.end + 0.1) * 1000
+    const other = trip(b.id)
+    propose(b.peer, other)
+    expect(heard(b.peer).at(-1)).toEqual(other)
+  })
+
+  it('caps a room at its live trips, keeps them from an old client\'s welcome, and hands them to a current one', () => {
+    // Past twelve people only so a room reaches its cap quickly; churn reaches it in a real one.
+    room = new Room('test-big', { now: () => clock, maxPlayers: 40 })
+    const people = Array.from({ length: Math.ceil(CREATURE_ROOM_LIVE_MAX / CREATURE_LIVE_PER_PERSON) + 2 }, (_, i) => join(`P${i}`))
+    for (const [g, p] of people.entries()) {
+      for (let member = 0; member < CREATURE_LIVE_PER_PERSON; member++) propose(p.peer, trip(p.id, { kind: CREATURE_ASIDE, group: g, member }))
+    }
+    expect(heard(people[0].peer)).toHaveLength(CREATURE_ROOM_LIVE_MAX)
+    const old = join('Old', false)
+    expect(old.peer.longest).toBeLessThanOrEqual(MAX_JSON_BYTES)
+    expect(old.peer.all('welcome')[0]!.creatures).toBeUndefined()
+    expect(join('New').peer.all('welcome')[0]!.creatures).toHaveLength(CREATURE_ROOM_LIVE_MAX)
   })
 })

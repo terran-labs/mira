@@ -98,7 +98,10 @@ import {
   BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat, filterName, nameFiltered,
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
-import { CREATURE_EVENT_WINDOW, creatureKey, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../shared/creatureEvents'
+import {
+  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_REVISIT_COOLDOWN, CREATURE_ROOM_LIVE_MAX, CREATURE_VISIT,
+  creatureKey, decodeCreatureEvent, encodeCreatureEvent, isCreaturePlan, type CreatureEvent,
+} from '../shared/creatureEvents'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
@@ -465,6 +468,8 @@ export class Room {
    * handed to newcomers until it ends, since every client present is still playing it.
    */
   private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
+  /** Per animal, who it last visited and the room second until which they may not again. */
+  private readonly revisits = new Map<number, { who: number; until: number }>()
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
   private it = 0
@@ -1566,6 +1571,8 @@ export class Room {
     else {
       // Frozen clients discard a whole welcome above 8192 characters. Deliver the
       // local seat first, followed by the remaining state using messages they know.
+      // Only current clients read animals' trips, and they all take the large welcome.
+      delete welcome.creatures
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -2249,14 +2256,23 @@ export class Room {
    */
   private onCreature(player: Player, raw: unknown): void {
     const e = decodeCreatureEvent(raw)
-    if (!e || player.heldUntil) return
+    if (!e || player.heldUntil || !isCreaturePlan(e.plan)) return
     if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
     const now = this.now() / 1000
     if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW) return
     for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
+    for (const [key, held] of this.revisits) if (held.until <= now) this.revisits.delete(key)
     const key = creatureKey(e)
     if (this.creatures.get(key)?.blocking) return
+    // Bounds: a few trips per person, a room's worth in all (each goes in a newcomer's welcome),
+    // and no visiting the same animal again straight after its last visit to you.
+    if (this.creatures.size >= CREATURE_ROOM_LIVE_MAX && !this.creatures.has(key)) return
+    let mine = 0
+    for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
+    if (mine >= CREATURE_LIVE_PER_PERSON) return
+    if (e.kind === CREATURE_VISIT && this.revisits.get(key)?.who === e.who) return
     this.creatures.set(key, { e, blocking: true })
+    if (e.kind === CREATURE_VISIT) this.revisits.set(key, { who: e.who, until: e.end + CREATURE_REVISIT_COOLDOWN })
     this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
   }
 
@@ -2995,6 +3011,7 @@ export class Room {
     this.resetRound()
     // A new world has other animals on other routes: no trip from the old one carries over.
     this.creatures.clear()
+    this.revisits.clear()
     this.koth.zone = null
     this.locked = false
     this.activeLeft = false

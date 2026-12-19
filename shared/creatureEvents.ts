@@ -39,6 +39,24 @@ export const CREATURE_EVENT_WINDOW = 2
  * routed round trees, with seven seconds looking, has measured 35 seconds; this leaves room.
  */
 export const CREATURE_TRIP_MAX = 60
+/**
+ * Live trips one person or bot may hold at once. More than one because a vehicle passing a
+ * family close and fast makes each of them step aside (three deer in the Sierra); a visitor is
+ * standing still, so cannot also be the fast vehicle.
+ */
+export const CREATURE_LIVE_PER_PERSON = 3
+/** Live trips a room holds at once, whoever they concern: what bounds a newcomer's welcome. */
+export const CREATURE_ROOM_LIVE_MAX = 64
+/**
+ * Seconds after a visit ends before the same person may have that animal visit them again, so
+ * one patient player cannot keep the fawn while another waits. Anyone else may at once. Steps
+ * aside are not held back: refusing one would leave an animal standing in a vehicle's path.
+ */
+export const CREATURE_REVISIT_COOLDOWN = 45
+
+/** Plan keys the room accepts. */
+export const isCreaturePlan = (plan: number) => (Object.values(CREATURE_PLANS) as number[]).includes(plan)
+
 /** Target coordinates beyond this many quarter metres (2 km) are refused. */
 const QUARTER_LIMIT = 8000
 
