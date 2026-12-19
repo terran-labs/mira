@@ -48,7 +48,7 @@ export interface SierraShoreStone {
 
 export const SIERRA_SHORE_BOULDER_CAP = 900
 export const SIERRA_SHORE_COBBLE_CAP = 2600
-export const SIERRA_SHORE_SOLID_CAP = 200
+export const SIERRA_SHORE_SOLID_CAP = 320
 /** The rim of the boulder mesh in units of its scale (see buildShoreStoneGeometry). */
 export const SHORE_STONE_REACH = 1.12
 /** Solid stones are at least this wide, so a buggy meets what it sees. */
@@ -114,7 +114,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     if (forest.overlaps(x, z, radius, 0.9)) return
     if (occupied.overlaps(x, z, radius * 0.5, 0)) return
     const ground = sampler.heightAndNormalAt(x, z, normal)
-    if (!Number.isFinite(ground) || normal.y < 0.62 || ground > 5.5 || ground < -2.6) return
+    if (!Number.isFinite(ground) || normal.y < 0.55 || ground > 8 || ground < -2.6) return
     // Lowest and highest ground under the rim: a stone never floats over a hollow.
     let low = ground, high = ground
     for (let i = 0; i < 6; i++) {
@@ -197,13 +197,14 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     }
     // Large stones up the dry bank behind the waterline: a cluster reads as half in the water
     // and half on the land, not as a rim of pebbles.
-    const banked = Math.floor(unit(form, 26) * (1 + 2.5 * strength)) + (strength > 0.35 ? 1 : 0)
-    for (let i = 0, made = 0; i < 12 && made < banked; i++) {
+    // Every cluster sends at least one stone up the bank, so a bare turf face never runs far.
+    const banked = 1 + Math.floor(unit(form, 26) * (1.5 + 2.5 * strength))
+    for (let i = 0, made = 0; i < 14 && made < banked; i++) {
       const bits = hash2(key, 400 + i, seed)
-      const up = lerp(2.5, 10, unit(bits, 4)), side = (unit(bits, 14) - 0.5) * 10
+      const up = lerp(2.5, 14, unit(bits, 4)), side = (unit(bits, 14) - 0.5) * 11
       const px = primary.x - wx * up + tx * side, pz = primary.z - wz * up + tz * side
       const ground = sampler.heightAt(px, pz)
-      if (!(ground > 0.3 && ground < 4.5)) continue
+      if (!(ground > 0.3 && ground < 7)) continue
       const bs = s * lerp(0.7, 1.25, unit(bits, 24)) + 0.25
       if (boulder(px, pz, bs, bits, 0.04 + 0.5 * unit(bits, 8))) made++
     }
