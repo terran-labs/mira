@@ -339,10 +339,11 @@ export function buildBrick(patch: BrickPatch, voxel: BrickVoxel, slab: number, f
       field.column(x, z, col)
       colW[k * nx + i] = col.w
       const base = (k * ny) * nx + i
-      // A column whose surface cannot reach this cube (judged along the normal, as the relief is)
-      // is rock or air throughout: fill it plainly.
+      // A column whose surface cannot reach this cube (judged along the normal, as the relief is,
+      // and allowing for the skirt) is rock or air throughout: fill it plainly. This must agree
+      // exactly with valueIn's early exit, or two cubes sharing a lattice plane disagree there.
       const hLo = col.h < col.hs ? col.h : col.hs, hHi = Math.max(col.hd, col.hs)
-      if (col.w <= 0 || col.s * (y0 - hHi) > DISP_MAX + 2 * voxel || col.s * (hLo - (y0 + (ny - 1) * voxel)) > 2 * voxel) {
+      if (col.w <= 0 || col.s * (y0 - hHi) > DISP_MAX + 2 * voxel || col.s * (hLo - (y0 + (ny - 1) * voxel)) > 2 * voxel + SKIRT_DEPTH) {
         for (let j = 0, fi = base; j < ny; j++, fi += nx) {
           // Exactly valueIn's early-out, so a lattice point two cubes share has one value.
           const y = y0 + j * voxel, b = col.s * (col.h - y)
