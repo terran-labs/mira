@@ -288,6 +288,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
+  // Ferns, low shrubs and forest litter (#762, only the glacial Alpine lake grows them): on top
+  // of the flowers row, none at Low.
+  'cover.undergrowth': [0, 0, 1, 1, 1, 1],
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
@@ -372,6 +375,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
+  'cover.undergrowth': [0, 0, 0.5, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
