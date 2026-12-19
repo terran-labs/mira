@@ -680,10 +680,10 @@ export function createEnvironment(
     const airLitLocal = mix(float(1), shade, sunUpVal)
     return mix(airLitLocal, float(1), smoothstepNode(float(400), float(1800), distVal))
   }, { sunUpVal: 'float', distVal: 'float', nWorld: 'vec3', sDir: 'vec3', return: 'float' })
-  const airLitAt = (dist: N) => airLitHelper(sunUp as N, dist, normalWorld, fogSunDir as N)
+  const airLitAt = (dist: N, normal: N = normalWorld) => airLitHelper(sunUp as N, dist, normal, fogSunDir as N)
   const airLitFn = () => airLitAt(distCam)
   const side = fogSide as N
-  const evalFogColor = (viewDir: N, dist: N) => Fn(() => {
+  const evalFogColor = (viewDir: N, dist: N, normal: N = normalWorld) => Fn(() => {
     const out = side.toVar() as N
     const c = vec2(viewDir.x, viewDir.z).dot(fogSunXZ).toVar() as N
     // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (normalWorld dot + 2 smoothsteps).
@@ -696,13 +696,13 @@ export function createEnvironment(
       }).Else(() => {
         lobeW.assign(pow(c, fogLobe as N))
       })
-      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitAt(dist))))
+      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitAt(dist, normal))))
     }).ElseIf(c.lessThan(0), () => {
       out.addAssign((fogAwayDelta as N).mul(c.negate()))
     })
     return out
   })() as N
-  const evalFogBaseCol = (viewDir: N, dist: N) => Fn((_: unknown[], builder: N) => {
+  const evalFogBaseCol = (viewDir: N, dist: N, normal: N = normalWorld) => Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return fogBaseColF16({
@@ -710,14 +710,14 @@ export function createEnvironment(
         midCol: sky.haze.mid, sideCol: side,
         sunXZ: fogSunXZ, lobe: fogLobe,
         towardDelta: fogTowardDelta, awayDelta: fogAwayDelta,
-        sunUpVal: sunUp, nWorld: normalWorld, sDir: fogSunDir,
+        sunUpVal: sunUp, nWorld: normal, sDir: fogSunDir,
       })
     }
     const out = vec3(0.0).toVar() as N
     If(viewDir.y.greaterThanEqual(0.35), () => {
       out.assign(sky.haze.mid)
     }).Else(() => {
-      const horiz = max(evalFogColor(viewDir, dist), vec3(0.0)).toVar() as N
+      const horiz = max(evalFogColor(viewDir, dist, normal), vec3(0.0)).toVar() as N
       If(viewDir.y.greaterThan(0.03), () => {
         out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, viewDir.y)))
       }).Else(() => {
@@ -750,8 +750,8 @@ export function createEnvironment(
       direction: () => lightDirection,
       color: () => sunColor,
       litFn: () => airLitFn(),
-      litAtDistFn: (dist) => airLitAt(dist),
-      baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
+      litAtDistFn: (dist, normal) => airLitAt(dist, normal),
+      baseColorFn: (dir, dist, normal) => evalFogBaseCol(dir, dist, normal),
       sky: () => hemi.color,
       sunElevation: () => sunDirection.y,
       // A fog bank's night colour follows the night level (#715): the horizon's share scaled here, the
