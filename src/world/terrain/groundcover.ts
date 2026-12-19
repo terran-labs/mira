@@ -280,6 +280,21 @@ export const coverDetail = defineParam({ id: 'cover.detail', label: 'Full plant 
 export const coverFlowers = defineParam({ id: 'cover.flowers', label: 'Flower density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverBend = defineParam({ id: 'cover.bend', label: 'Grass bends under vehicles', group: 'Graphics', scope: 'client', default: true })
 export const coverNightLife = defineParam({ id: 'cover.nightLife', label: 'Fireflies and spores', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * Share of the undergrowth (ferns, low shrubs and forest litter, LayerSpec.undergrowth) that is
+ * planted, on top of the flowers row. A row of PRESET_TABLE in core/quality.ts by level; only the
+ * glacial Alpine lake grows undergrowth today, so every other world is untouched by it.
+ */
+export const coverUndergrowth = defineParam({ id: 'cover.undergrowth', label: 'Ferns, shrubs and litter', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+
+/** The glacial Alpine lake's open meadow grass (#762): 0 leaves only the bank turf, 1 a full sward. */
+export const sierraMeadowGrass = defineParam({
+  id: 'terrain.sierraMeadowGrass', label: 'Alpine lake meadow grass', group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1.5, step: 0.05,
+})
+/** The glacial Alpine lake's ferns, low shrubs and forest litter (#762), as a share of their full amount. */
+export const sierraUndergrowth = defineParam({
+  id: 'terrain.sierraUndergrowth', label: 'Alpine lake ferns, shrubs and litter', group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1.5, step: 0.05,
+})
 
 /** The ids above with their six values by graphics level, in the shape the level's preset table takes. */
 export function coverPresetRows(): Record<string, (number | boolean)[]> {
@@ -934,6 +949,8 @@ class Layer {
   private readonly fullCover: Uint8Array | null
   /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
   readonly kind: 'grass' | 'motes' | 'plants'
+  /** Planted in proportion to cover.undergrowth as well as the flowers (LayerSpec.undergrowth). */
+  get undergrowth(): boolean { return !!this.spec.undergrowth }
   private emptyBound = false
   constructor(
     private readonly spec: LayerSpec, private readonly sampler: HeightSampler, private readonly seed: number,
@@ -2974,6 +2991,12 @@ export class GroundCover implements System {
     const shoreField = glacial ? makeSierraShoreField(data.size, seed, this.heightAtBound) : null
     const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
     const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
+    // Undergrowth drifts (#762): runs some fifteen to thirty metres long with open gaps between,
+    // so the banks keep ways down to the water for animals and vehicles.
+    const driftPeriod = Math.max(1, Math.round(data.size / 24))
+    const driftScale = driftPeriod / data.size
+    const meadowGrass = sierraMeadowGrass.value
+    const underAmount = sierraUndergrowth.value
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
@@ -2996,6 +3019,43 @@ export class GroundCover implements System {
             shoreField(x, z, ground.y, sea, shore)
             forestFloor?.(x, z, floor)
             const pick = unit(hash, 11)
+            if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {
+              if (shore.open || shore.gravel > 0.7) return 0
+              if (spec.forestFloor === 'litter') {
+                if (shore.gravel > 0.3) return 0
+                // Shed needles, twigs and cones under the crowns, thickest by the trunks.
+                const under = smoothstep(0.32, 0.72, floor.shelter) * (0.55 + 0.45 * floor.root) * floor.soil
+                if (unit(hash, 22) >= Math.min(0.8, 0.78 * under * underAmount)) return 0
+                plant.scale = 0.8 + 0.6 * unit(hash, 2)
+                setTint(plant, floor.dry > 0.5 ? 0xf0e6d6 : 0xdcd4c8, 0.16, hash)
+                return 0
+              }
+              // Ferns, low shrubs and rushes in drifts: the ring just outside a stand's crowns and
+              // into its edge, and the bank above the waterline, with open ground between drifts so
+              // animals and vehicles keep their ways down to the water.
+              const edge = smoothstep(0.04, 0.22, floor.shelter) * (1 - 0.45 * smoothstep(0.66, 0.92, floor.shelter))
+              const bank = shore.bank * (1 - smoothstep(0.35, 0.7, shore.gravel))
+              const driftNoise = pperlin(x * driftScale, z * driftScale, data.seed + 761, driftPeriod, driftPeriod)
+              const drift = smoothstep(-0.18, 0.12, driftNoise)
+              // The heart of a drift is thick; its rim thins plant by plant.
+              const heart = 0.55 + 0.45 * smoothstep(0.12, 0.4, driftNoise)
+              const chance = Math.min(0.85, (0.95 * edge + 0.85 * bank) * drift * heart * Math.max(0.35, floor.soil) * underAmount)
+              if (unit(hash, 22) >= chance) return 0
+              // Rushes nearest the water; shrubs on drier shoulders and a stand's sunny rim; ferns in
+              // the damp lee of a stand and on the bank between.
+              const wetEdge = bank * (1 - smoothstep(0.9, 2.6, ground.y - sea))
+              const roll = unit(hash, 6)
+              const shape = roll < 0.75 * wetEdge ? 2 : roll < 0.18 + 0.42 * floor.dry + 0.3 * shore.shoulder ? 1 : 0
+              if (shape !== 2 && shore.gravel > 0.35) return 0
+              plant.shape = shape
+              const r = unit(hash, 2)
+              const scale = shape === 1 ? 0.95 + 0.35 * r : shape === 2 ? 0.95 + 0.4 * r : 0.95 + 0.45 * r * (0.6 + 0.4 * Math.max(edge, bank))
+              if (!sierraDryFootprint(this.heightAtBound, x, z, (shape === 2 ? 0.2 : 0.42) * scale, sea + SIERRA_SHINGLE_DRY)) return 0
+              plant.scale = scale
+              setTint(plant, shape === 1 ? (floor.dry > 0.55 ? 0xf2ead2 : 0xe4ecd4) : shape === 2 ? 0xeeeedc
+                : floor.dry > 0.5 ? 0xf0ecca : 0xe6f2d8, 0.16, hash)
+              return 0
+            }
             if (spec.forestFloor === 'stone') {
               const bed = shore.gravel
               // Only actual banks use the wider slope range and lower seat.
@@ -3032,13 +3092,22 @@ export class GroundCover implements System {
               return 0
             }
             const shade = 90 * floor.root * floor.soil * (1 - ground.flow) + 23 * shore.gravel
-            if (pick >= sierraCover.grass) return shade
+            // The open meadow (#762): a real sward, densest in the meadow's lush patches, thinning
+            // onto shingle, under the crowns and over granite. The launch lane stays short.
+            const sward = shore.open ? 0 : meadowGrass * floor.soil * (0.55 + 0.3 * floor.meadow + 0.15 * shore.turf)
+              * (1 - 0.75 * shore.gravel) * (1 - 0.55 * smoothstep(0.35, 0.8, floor.shelter))
+            const grass = Math.max(sierraCover.grass, Math.min(0.92, sward))
+            if (pick >= grass) return shade
             const heightRand = unit(hash, 2)
+            const lush = sward > sierraCover.grass ? (0.7 + 0.3 * floor.meadow) * (1 - 0.35 * floor.dry) : 0
             const scale = shore.open ? 0.24 + 0.12 * heightRand
-              : 0.61 + 0.53 * heightRand + 0.35 * shore.turf + 0.18 * shore.bank
+              : Math.max(0.5 + 0.4 * heightRand + 0.25 * shore.turf + 0.12 * shore.bank, lush * (0.9 + 0.7 * heightRand))
             if (shore.bank > 0.02 && !sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.grass * scale, sea + SIERRA_SHINGLE_DRY)) return shade
             plant.scale = scale
-            setTint(plant, shore.bank > 0.4 || floor.dry < 0.32 ? 0xc2c9b1 : 0xcfc2ac, 0.18, hash)
+            // Meadow sward: fresh green in the lush patches, sun-cured straw on the dry ribs.
+            // The clump carries its own dark root and pale tips; the tint only shifts its hue.
+            setTint(plant, lush > 0 && shore.bank < 0.4 ? (floor.dry > 0.55 ? 0xf2e6c0 : floor.dry > 0.3 ? 0xe2ecc4 : 0xd6ecc0)
+              : shore.bank > 0.4 || floor.dry < 0.32 ? 0xdce4cc : 0xe6dcc4, 0.18, hash)
             return shade
           }
         : forestFloor && !spec.motes
@@ -3139,6 +3208,9 @@ export class GroundCover implements System {
     this.plantedBankMargin = bankMarginNow()
     this.plantedCaptureReach = captureGroundCoverReach.value
     this.plantedSierraSea = glacial ? seaLevel() : undefined
+    this.plantedUndergrowth = coverUndergrowth.value
+    this.plantedMeadowGrass = sierraMeadowGrass.value
+    this.plantedSierraUnder = sierraUndergrowth.value
     this.puddlesStale = true
   }
 
@@ -3195,6 +3267,9 @@ export class GroundCover implements System {
 
   private plantedCaptureReach = 0
   private plantedSierraSea?: number
+  private plantedUndergrowth = 1
+  private plantedMeadowGrass = 1
+  private plantedSierraUnder = 1
 
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
@@ -3206,6 +3281,9 @@ export class GroundCover implements System {
       || wildflowers.value !== this.plantedWildflowers
       || bankMarginNow() !== this.plantedBankMargin
       || captureGroundCoverReach.value !== this.plantedCaptureReach
+      || coverUndergrowth.value !== this.plantedUndergrowth
+      || sierraMeadowGrass.value !== this.plantedMeadowGrass
+      || sierraUndergrowth.value !== this.plantedSierraUnder
       || (this.plantedSierraSea !== undefined && this.plantedSierraSea !== worldLavaAltitude.value && seaSettled())
   }
 
@@ -3291,7 +3369,8 @@ export class GroundCover implements System {
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
-      const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife : flowers
+      const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife
+        : l.undergrowth ? flowers * this.plantedUndergrowth : flowers
       const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound)
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true

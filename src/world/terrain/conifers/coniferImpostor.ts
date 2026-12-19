@@ -13,9 +13,9 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, Discard, float, floor, fract, max,
+  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
-  length, log2, varyingProperty, round,
+  length, log2, varyingProperty, round, positionPrevious,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
@@ -66,7 +66,8 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   frame: number): ImpostorAtlas {
   const t0 = performance.now()
   const n = IMPOSTOR_GRID
-  const cols = Math.ceil(Math.sqrt(geometries.length))
+  // Two rows of blocks keep the atlas near 2:1 for the usual seven or eight variants.
+  const cols = Math.ceil(geometries.length / 2)
   const rows = Math.ceil(geometries.length / cols)
   const width = cols * n * frame, height = rows * n * frame
   const make = (srgb: boolean) => {
@@ -214,7 +215,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const level = varyingProperty('float', 'vImpostorLevel')
   const tint = varyingProperty('float', 'vImpostorTint')
 
-  material.positionNode = Fn(() => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  material.positionNode = Fn((_: unknown[], builder: any) => {
     const girth = form.x, height = form.y, yaw = tree.w
     const base = tree.xyz.toVar()
     // Draw each tree at the image nearest the camera across the world's seam.
@@ -250,6 +252,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
     level.assign(max(float(0), log2(float(atlas.frame).div(max(pixels, 1)))))
+    // The motion vectors see the quad where it is drawn now. A billboard turns with the
+    // camera, but slowly at the distances impostors are drawn, so this keeps its history.
+    if (builder.needsPreviousData()) positionPrevious.assign(world)
     return world
   })()
 
@@ -257,11 +262,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const normalTex = texture(atlas.normal, atlasUV)
   material.colorNode = colorTex.rgb.mul(tint)
   // Mips average coverage away; give it back so a far crown stays solid.
-  material.opacityNode = Fn(() => {
-    If(fade.lessThan(ditherThreshold()), () => { Discard() })
-    return colorTex.a.mul(float(1).add(level.mul(0.35)))
-  })()
+  // Zero coverage where the mid mesh keeps the pixel; the alpha test drops it.
+  material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(float(1).add(level.mul(0.15))))
   material.alphaTest = CONIFER_ALPHA_CUTOFF
+  material.alphaToCoverage = true
   material.normalNode = Fn(() => {
     const local = normalTex.xyz.mul(2).sub(1)
     const c = cos(yawV), s = sin(yawV)
