@@ -7,7 +7,7 @@
  * every seed's basin gets its own runs and gaps. The lake surface is the sea datum (y = 0).
  *
  * Stones are ranked: solid boulders always draw, other boulders and the shallows next, and
- * cobbles thin first when `sierra.shoreStones` (a PRESET_TABLE row) lowers the share.
+ * cobbles thin first when `terrain.sierraShoreStones` (a PRESET_TABLE row) lowers the share.
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
@@ -58,7 +58,9 @@ const X_REACH = 170, Z_MIN = -396, Z_MAX = 14
 const ISLET = { x: -41, z: -305 }
 const TAU = Math.PI * 2
 const GOLDEN_ANGLE = 2.39996323
-const unit = (hash: number, shift: number) => ((hash >>> shift) & 1023) / 1023
+// Ten bits of the hash from `shift`, rotated so shifts above 22 wrap round to the low bits
+// instead of running out (a plain shift of 27 left five bits, so its values never passed 0.03).
+const unit = (hash: number, shift: number) => (((hash >>> shift) | (hash << (32 - shift))) & 1023) / 1023
 
 /** Plant every shore stone for a glacial basin. Deterministic in the world's data. */
 export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler, erratics: readonly MarsRock[] = []): SierraShoreStone[] {
@@ -191,7 +193,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const cs = s * lerp(0.32, 0.78, unit(bits, 2))
       const angle = Math.atan2(tz, tx) + (unit(bits, 12) < 0.5 ? 0 : Math.PI) + (unit(bits, 22) - 0.5) * 2.2
       const gap = primary.radius * 0.8 + cs * SHORE_STONE_REACH * lerp(0.6, 1.1, unit(bits, 17))
-      if (boulder(primary.x + Math.cos(angle) * gap, primary.z + Math.sin(angle) * gap, cs, bits, 0.04 + 0.2 * unit(bits, 27))) planted++
+      if (boulder(primary.x + Math.cos(angle) * gap, primary.z + Math.sin(angle) * gap, cs, bits, 0.12 + 0.78 * unit(bits, 27))) planted++
     }
     // Stones half out of the water, a few metres lakeward.
     const wading = 1 + Math.floor(unit(form, 18) * (1.5 + 2.5 * strength))
@@ -205,7 +207,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const crown = lerp(0.06, 0.38, unit(bits, 17))
       const ws = Math.max(lerp(0.4, 1.05, unit(bits, 23)) * Math.min(1, 0.55 + s * 0.3), (crown - depth + 0.15) / 0.8)
       if (ws > 1.6) continue
-      if (boulder(px, pz, ws, bits, 0.06 + 0.32 * unit(bits, 7), crown)) made++
+      if (boulder(px, pz, ws, bits, 0.2 + 0.8 * unit(bits, 7), crown)) made++
     }
     // The apron: cobbles spread along the waterline, thickest at the edge.
     const count = Math.round(lerp(10, 26, strength) * lerp(0.7, 1.2, unit(form, 28)))
@@ -239,7 +241,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const px = x + Math.cos(a) * gap, pz = z + Math.sin(a) * gap
       const top = lerp(0.08, 0.6, unit(bits, 23))
       const size = Math.max(cs, (top - sampler.heightAt(px, pz) + 0.15) / 0.8)
-      if (size <= s) if (boulder(px, pz, size, bits, 0.03 + 0.15 * unit(bits, 13), top)) made++
+      if (size <= s) if (boulder(px, pz, size, bits, 0.1 + 0.7 * unit(bits, 13), top)) made++
     }
     for (let i = 0; i < 14; i++) {
       const bits = hash2(key, 80 + i, seed)

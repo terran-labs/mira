@@ -1102,6 +1102,11 @@ export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 
  * that draw, 0..1. Solid boulders always draw. The level's row in PRESET_TABLE scales it.
  */
 export const terrainSierraShoreStones = defineParam<number>({ id: 'terrain.sierraShoreStones', label: 'Alpine lake: shore boulders and cobbles', group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * Alpine lake shore granite: metres from the camera within which a boulder uses its fine
+ * 320-triangle form; beyond, the 80-triangle form. The level's row in PRESET_TABLE sets it.
+ */
+export const terrainSierraShoreNear = defineParam<number>({ id: 'terrain.sierraShoreNear', label: 'Alpine lake: fine boulder reach (m)', group: 'Terrain', scope: 'client', default: 60, min: 0, max: 120, step: 5 })
 /** Embers and fumes along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
 export const lavaBankEmbers = defineParam<number>({ id: 'lava.bankEmbers', label: 'Lava banks: embers and fumes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { terrainSierraShoreStones } from '../../shared/previewParams'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyWorldLink } from '../../src/world/planets'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
@@ -85,6 +86,28 @@ describe('Alpine lake shore stones', () => {
     expect(meshes).toHaveLength(4)
     expect(validateShaderMesh(meshes[0])).toEqual([])
     stones.update(0, -120)
+    stones.dispose()
+  })
+
+  it('draws every solid stone at the lowest share and leaves out the rest', () => {
+    // A collider a vehicle can hit must never be one the level leaves undrawn.
+    const data = sierra(373048), sampler = new HeightSampler(data)
+    const planted = plantSierraShoreStones(data, sampler)
+    const stones = new SierraShoreStones(new THREE.Group())
+    stones.rebuild(planted, data.size)
+    const drawnBoulders = () => {
+      let n = 0
+      stones.group.traverse(o => { if (o instanceof THREE.InstancedMesh && o.castShadow) n += o.count })
+      return n
+    }
+    params.set(terrainSierraShoreStones.def.id, 0)
+    stones.update(0, 0)
+    // Rank 0 is every solid stone and each islet's heart stone.
+    expect(planted.filter(s => s.solid).every(s => s.rank === 0)).toBe(true)
+    expect(drawnBoulders()).toBe(planted.filter(s => s.kind === 0 && s.rank === 0).length)
+    params.set(terrainSierraShoreStones.def.id, 1)
+    stones.update(0, 0)
+    expect(drawnBoulders()).toBe(planted.filter(s => s.kind === 0).length)
     stones.dispose()
   })
 })
