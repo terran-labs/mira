@@ -105,9 +105,10 @@ export class Sculpt {
   readonly mobile: boolean
   private readonly material: THREE.MeshStandardNodeMaterial
   private readonly gain: number
-  // Two versions of every part are sculpted side by side: the full one, and a plain one of a
-  // few rings and no tufts for when the animal is too far off to tell the difference.
-  private readonly builds = [new Build(), new Build()]
+  // Three versions of every part are sculpted side by side: the full one for close up, one
+  // without tufts and with fewer rings for the middle distance, and a plain one of a few
+  // rings for when the animal is too far off to tell the difference.
+  private readonly builds = [new Build(), new Build(), new Build()]
   private b = this.builds[0]
   private readonly batch?: FaunaBatch
   private readonly glossy: boolean
@@ -130,18 +131,20 @@ export class Sculpt {
   // Section entries are [x, y, z, height radius, width radius]. Local +X is forward.
   loft(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
     this.loftAt(0, points, paint, options)
-    if (this.batch) this.loftAt(1, points, paint, options)
+    if (this.batch) { this.loftAt(1, points, paint, options); this.loftAt(2, points, paint, options) }
     this.b = this.builds[0]
   }
 
   private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1 }: LoftOptions) {
-    const far = level === 1
+    const mid = level === 1, far = level === 2
     this.b = this.builds[level]
-    // From far off, whiskers, lashes and toes are below a pixel: leave them out.
-    if (far && Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3]))) < .011) return
-    const count = far ? Math.max(4, Math.round(rings * .34)) : this.mobile ? Math.max(5, Math.round(rings * .7)) : rings
-    const subdivisions = far ? 1 : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
-    const coat = far ? 0 : fur
+    // From a distance whiskers, lashes and toes are below a pixel: leave them out.
+    const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
+    if ((far && widest < .011) || (mid && widest < .0035)) return
+    const count = far ? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
+      : this.mobile ? Math.max(5, Math.round(rings * .7)) : rings
+    const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
+    const coat = level ? 0 : fur
     let profile = points.map(([x,y,z,h,w=h]) => [x,y,z,h,w])
     if (far && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
     const rows = []
@@ -264,7 +267,7 @@ export class Sculpt {
       const anchor = new THREE.Object3D()
       anchor.name = this.name
       this.parent.add(anchor)
-      this.batch.add(anchor, this.glossy, this.geometry(this.builds[0]), this.builds[1].indices.length ? this.geometry(this.builds[1]) : undefined)
+      this.batch.add(anchor, this.glossy, this.builds.map(build => build.indices.length ? this.geometry(build) : undefined))
       return anchor
     }
     const mesh = new THREE.Mesh(this.geometry(this.builds[0]), this.material)

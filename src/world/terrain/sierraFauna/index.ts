@@ -205,7 +205,11 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     return {member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:poses()*36}
   })
   const deerRange = mobile ? 60 : 110
-  const deerNear = mobile ? 16 : 30, smallNear = mobile ? 5 : 9
+  // Each animal is drawn whole at one of three levels by distance: full detail close up,
+  // a plainer coat through the middle distance, a few hundred to a couple of thousand
+  // triangles beyond. Metres, before the quality level's scale.
+  const deerNear = mobile ? 6 : 9, deerMid = mobile ? 18 : 30
+  const smallNear = mobile ? 1.8 : 2.6, smallMid = mobile ? 5 : 9
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
   const smallPlan = planCreatures({
@@ -279,6 +283,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     actors.push({root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10})
   }
   batch.build(group,palette.fur,palette.polished,!mobile)
+  // The animals' pipelines are built under the loading cover, not when one walks into view.
+  const warmUp = { precompileMeshes: () => batch.warmMeshes(camera), precompileQualityMeshes: () => batch.warmMeshes(camera), dispose() {} }
+  const warming = typeof game.add === 'function'
+  if (warming) game.add(warmUp,'Wildlife warm-up')
   markStaticCurveTree(group)
   const previous = camera.position.clone()
   let last = 0
@@ -359,7 +367,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
       root.visible = distance < (deerRange*reach)**2
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
-      root.userData.level = distance > (deerNear*reach)**2 ? 1 : 0
+      root.userData.level = distance > (deerMid*reach)**2 ? 2 : distance > (deerNear*reach)**2 ? 1 : 0
       if (!root.visible) {
         deer.quietSince = undefined
         for (const patch of deer.hooves) patch.visible = false
@@ -404,7 +412,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       creaturePose(smallPlan,animal.group,animal.index,shown,land,pose)
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
       root.visible = distance < (range*reach)**2
-      root.userData.level = distance > (smallNear*reach)**2 ? 1 : 0
+      root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
       if (!root.visible) { animal.quietSince = undefined; continue }
       // Like the deer, a small animal looks up at a quiet visitor only while it is standing.
       const curiosity = pose.moving ? 0 : attention(animal,seconds,gentle,distance,8,phase)
@@ -427,7 +435,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       const { root, radius, range, phase, animate } = actor
       const distance = eye.distanceToSquared(root.position)
       root.visible = distance < (range*reach)**2
-      root.userData.level = distance > 4*(smallNear*reach)**2 ? 1 : 0
+      root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
         actor.quietSince = undefined
         if (!actor.swimmer) continue
@@ -462,6 +470,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   function dispose() {
     group.removeFromParent()
+    if (warming) game.remove(warmUp)
     batch.dispose()
     if (ripple) unregisterAcrossWater(ripple)
     for (const deer of herd) {

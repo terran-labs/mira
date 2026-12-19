@@ -17,8 +17,8 @@ import * as THREE from 'three/webgpu'
 interface Part {
   anchor: THREE.Object3D
   glossy: boolean
-  near: THREE.BufferGeometry
-  far?: THREE.BufferGeometry
+  /** Near, middle and far versions; a part too fine to see at a level has none there. */
+  levels: (THREE.BufferGeometry | undefined)[]
   root: THREE.Object3D
   /** The scale the animation gave it, kept while the part is hidden by shrinking to nothing. */
   scale: THREE.Vector3
@@ -28,17 +28,17 @@ interface Part {
 interface Animal {
   root: THREE.Object3D
   parts: Part[]
-  /** One mesh per level, per material: [near fur, near gloss, far fur, far gloss]. */
+  /** One mesh per level, per material: fur then gloss for near, then middle, then far. */
   meshes: (THREE.SkinnedMesh | undefined)[]
 }
 
 const IDENTITY = new THREE.Matrix4()
 
-function merge(parts: Part[], glossy: boolean, far: boolean): THREE.BufferGeometry | undefined {
+function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
   const positions: number[] = [], normals: number[] = [], colors: number[] = [], uvs: number[] = []
   const bones: number[] = [], weights: number[] = [], indices: number[] = []
   parts.forEach((part, bone) => {
-    const geometry = part.glossy === glossy ? far ? part.far : part.near : undefined
+    const geometry = part.glossy === glossy ? part.levels[level] : undefined
     if (!geometry) return
     const base = positions.length / 3, count = geometry.attributes.position.count
     positions.push(...geometry.attributes.position.array as Float32Array)
@@ -64,11 +64,15 @@ function merge(parts: Part[], glossy: boolean, far: boolean): THREE.BufferGeomet
 export class FaunaBatch {
   private readonly parts: Part[] = []
   private readonly animals: Animal[] = []
-  /** Triangles in the near and the far level, all animals, for the record. */
-  readonly triangles = [0, 0]
+  /** One tiny copy per material, drawn only under the loading cover. */
+  private readonly warm: THREE.SkinnedMesh[] = []
+  private readonly warmBone = new THREE.Object3D()
+  private readonly ahead = new THREE.Vector3()
+  /** Triangles in the near, middle and far levels, all animals, for the record. */
+  readonly triangles = [0, 0, 0]
 
-  add(anchor: THREE.Object3D, glossy: boolean, near: THREE.BufferGeometry, far?: THREE.BufferGeometry): void {
-    this.parts.push({ anchor, glossy, near, far, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
+  add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]): void {
+    this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
   }
 
   /** Call once every animal is built. `top` holds the animals and sits unmoved at the world origin. */
@@ -87,12 +91,12 @@ export class FaunaBatch {
       // bone's world matrix is all a vertex needs: no bind pose to undo.
       const skeleton = new THREE.Skeleton(parts.map(part => part.anchor) as unknown as THREE.Bone[], parts.map(() => IDENTITY.clone()))
       const animal: Animal = { root, parts, meshes: [] }
-      for (const far of [false, true]) for (const glossy of [false, true]) {
-        const geometry = merge(parts, glossy, far)
+      for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
+        const geometry = merge(parts, glossy, level)
         if (!geometry) { animal.meshes.push(undefined); continue }
-        this.triangles[far ? 1 : 0] += geometry.index!.count / 3
+        this.triangles[level] += geometry.index!.count / 3
         const mesh = new THREE.SkinnedMesh(geometry, glossy ? gloss : fur)
-        mesh.name = `${root.name}, ${far ? 'far' : 'near'} ${glossy ? 'eyes and nose' : 'coat'}`
+        mesh.name = `${root.name}, ${['near', 'middle', 'far'][level]} ${glossy ? 'eyes and nose' : 'coat'}`
         mesh.bindMode = THREE.DetachedBindMode
         mesh.bind(skeleton, IDENTITY)
         mesh.castShadow = mesh.receiveShadow = shadows
@@ -105,17 +109,41 @@ export class FaunaBatch {
       }
       this.animals.push(animal)
     }
-    for (const part of this.parts) { part.near.dispose(); part.far?.dispose() }
+    // Warm-up copies: the smallest far mesh of each material, every vertex on one bone that
+    // is put in front of the camera for the covered draw. An animal's own meshes are hidden
+    // or far outside the shadow range at that moment, and a pipeline first built when an
+    // animal walks into view is a freeze in play.
+    top.add(this.warmBone)
+    for (const glossy of [0, 1]) {
+      let pick: THREE.SkinnedMesh | undefined
+      for (const animal of this.animals) for (const level of [2, 1, 0]) {
+        const mesh = animal.meshes[level * 2 + glossy]
+        if (mesh && (!pick || mesh.geometry.index!.count < pick.geometry.index!.count)) pick = mesh
+      }
+      if (!pick) continue
+      const bones = pick.skeleton.bones.map(() => this.warmBone) as unknown as THREE.Bone[]
+      const mesh = new THREE.SkinnedMesh(pick.geometry, pick.material)
+      mesh.name = 'Wildlife warm-up'
+      mesh.bindMode = THREE.DetachedBindMode
+      mesh.bind(new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone())), IDENTITY)
+      mesh.castShadow = mesh.receiveShadow = shadows
+      mesh.frustumCulled = false
+      mesh.matrixAutoUpdate = false
+      mesh.visible = false
+      top.add(mesh)
+      this.warm.push(mesh)
+    }
+    for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
   }
 
   /**
-   * Show each animal at the level in its root's `userData.level` (0 near, 1 far), or not at
+   * Show each animal at the level in its root's `userData.level` (0 near, 1 middle, 2 far), or not at
    * all when its root is hidden. A part hidden by its own node or a parent is shrunk to nothing.
    */
   sync(): void {
     for (const animal of this.animals) {
-      const shown = animal.root.visible, level = animal.root.userData.level === 1 ? 1 : 0
-      for (let i = 0; i < 4; i++) {
+      const shown = animal.root.visible, level = animal.root.userData.level ?? 0
+      for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
         if (mesh) mesh.visible = shown && (i >> 1) === level
       }
@@ -131,7 +159,19 @@ export class FaunaBatch {
     }
   }
 
+  /** Hidden meshes for the covered pipeline draw, placed just in front of the camera. */
+  *warmMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {
+    camera.getWorldDirection(this.ahead).multiplyScalar(4).add(camera.position)
+    this.warmBone.position.copy(this.ahead)
+    this.warmBone.scale.setScalar(.001)
+    this.warmBone.updateMatrixWorld(true)
+    yield* this.warm
+  }
+
   dispose(): void {
+    for (const mesh of this.warm) { mesh.removeFromParent(); mesh.skeleton.dispose() }
+    this.warm.length = 0
+    this.warmBone.removeFromParent()
     for (const animal of this.animals) for (const mesh of animal.meshes) {
       if (!mesh) continue
       mesh.removeFromParent()
