@@ -35,5 +35,5 @@ export function sprayOpacity(atlas: THREE.Texture): Node<'float'> {
   const edge = smoothstep(0.06, 0.32, facing)
   // A slight mip bias on coverage: the mips keep their coverage, so this trades needle
   // flicker at mid range for a steadier outline.
-  return texture(atlas, uv()).bias(0.6).a.mul(mix(float(1), edge, attribute('leaf', 'float'))) as Node<'float'>
+  return texture(atlas, uv()).bias(float(0.6)).a.mul(mix(float(1), edge, attribute('leaf', 'float'))) as Node<'float'>
 }
