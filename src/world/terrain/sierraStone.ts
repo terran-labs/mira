@@ -176,6 +176,32 @@ export function graniteSheetJoint(p: GroundNode, up: GroundNode, phase: GroundNo
 }
 
 /**
+ * The granite's ledge bands (#762): wavy bands about 90 m tall rise up every steep face,
+ * warped by a plate noise drawn on the face's own plane. Returns vec4(t, lip, index, height):
+ * t runs from 0 at a band's foot to 1 at its lip; lip is the lip's width as a share of the
+ * band (at least 4 m, wider when a pixel is larger); index numbers the band; height is its
+ * height in metres. graniteFace steps the relief and starts its stains at each lip, and the
+ * snow lies on the lips, so keep this signature stable and announce any change to the field.
+ */
+export function graniteLedge(p: GroundNode, up: GroundNode, phase: GroundNode, broad: GroundNode,
+  footprint: GroundNode = float(0)): GroundNode {
+  return Fn(() => {
+    const n = vec3(up)
+    const at = vec3(p).add(vec3(phase).mul(61)).toVar()
+    const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
+    const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
+    const plates = (across: GroundNode) => mx_noise_float(vec2(float(across).mul(0.011), float(at.y).mul(0.016)).add(203))
+    const f = float(0).toVar()
+    If(facingX.greaterThan(0), () => { f.addAssign(plates(at.z).mul(facingX)) })
+    If(facingX.lessThan(1), () => { f.addAssign(plates(at.x).mul(float(1).sub(facingX))) })
+    const band = float(90).mul(float(broad).mul(0.3).add(1)).toVar()
+    const q = float(at.y).add(f.mul(30)).div(band).toVar()
+    const lip = max(float(4), float(footprint).mul(3)).div(band).min(0.35)
+    return vec4(q.fract(), lip, q.floor(), band)
+  })()
+}
+
+/**
  * Large-scale granite structure that survives at a kilometre (#762). Returns a colour
  * multiplier in xyz and shading relief in metres in w; the ground computes it once per pixel
  * and shares it between colour and normal.
@@ -206,7 +232,8 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const at = vec3(p).add(vec3(phase).mul(61)).toVar()
       const nx = float(up.x).mul(up.x), nz = float(up.z).mul(up.z)
       const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
-      // a: streaks (5 m), seeps (20 m), unused, plates. b: fine streaks (1.5 m).
+      // a: streaks (5 m), seeps (20 m). b: fine streaks (1.5 m). The ledge bands come from
+      // graniteLedge, shared with the snow's lips.
       // The sheet joints come from graniteSheetJoint, shared with the snow's ledges.
       const fields = (across: GroundNode) => {
         const a = float(across), y = float(at.y)
@@ -215,7 +242,7 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
             mx_noise_float(vec2(a.mul(0.11), y.mul(0.0032))),
             mx_noise_float(vec2(a.mul(0.032), y.mul(0.0017)).add(151)),
             float(0),
-            mx_noise_float(vec2(a.mul(0.011), y.mul(0.016)).add(203)),
+            float(0),
           ),
           b: rich ? vec2(mx_noise_float(vec2(a.mul(0.33), y.mul(0.008)).add(13)), 0) : vec2(0),
         }
@@ -235,10 +262,9 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const sheet = float(graniteSheetJoint(p, normal, phase)).toVar()
 
       // Ledge bands: height rises through each band; t runs from 0 at its foot to 1 at its lip.
-      const band = float(90).mul(float(broad).mul(0.3).add(1)).toVar()
-      const q = float(at.y).add(fa.w.mul(30)).div(band).toVar()
-      const t = q.fract().toVar()
-      const lip = max(float(4), foot.mul(3)).div(band).min(0.35).toVar()
+      const ledge = vec4(graniteLedge(p, normal, phase, broad, foot)).toVar()
+      const t = ledge.x.toVar()
+      const lip = ledge.y.toVar()
       const step = t.mul(float(1).sub(smoothstep(float(1).sub(lip), 1, t))).toVar()
       // Streaks begin just under the lip and fade toward the band's foot.
       const head = smoothstep(0, 0.8, t).mul(float(1).sub(smoothstep(float(1).sub(lip.mul(1.5)), 1, t)))
@@ -266,7 +292,7 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
 
       // Plates: each band and each side of a joint takes its own tone.
       // Blend across both the lip and the joint so no plate edge draws a line of its own.
-      const plateId = q.floor().add(1024)
+      const plateId = ledge.z.add(1024)
       const across = smoothstep(-0.25, 0.25, sheet)
       const plateA = mix(hash(plateId.toUint()), hash(plateId.add(517).toUint()), across)
       const plateB = mix(hash(plateId.sub(1).toUint()), hash(plateId.add(516).toUint()), across)
