@@ -98,13 +98,18 @@ export interface RockBrickStats {
   /** Milliseconds the layout took and the cover build took. */
   layoutMs: number
   prepareMs: number
+  /** Every cube the budget draws shows its wanted level and no build is waiting. */
+  settled: boolean
+  /** Builds sent to the worker and not yet back; worker failures (each falls back to this thread). */
+  pending: number
+  workerFailures: number
 }
 
 function emptyStats(): RockBrickStats {
   const level = () => ({ count: 0, ms: 0, slowest: 0, mostTriangles: 0 })
   return {
     bricks: 0, cubes: 0, drawn: { 1: 0, 2: 0, 4: 0 }, triangles: 0, colliders: 0, colliderTriangles: 0,
-    builds: { 1: level(), 2: level(), 4: level() }, layoutMs: 0, prepareMs: 0,
+    builds: { 1: level(), 2: level(), 4: level() }, layoutMs: 0, prepareMs: 0, settled: true, pending: 0, workerFailures: 0,
   }
 }
 
@@ -126,7 +131,13 @@ function groundGeometry(name: string, positions: Float32Array, normals: Float32A
   return g
 }
 
-type WorkerLike = Pick<Worker, 'postMessage' | 'terminate'> & { onmessage: ((event: MessageEvent<RockBrickReply>) => void) | null }
+type WorkerLike = Pick<Worker, 'postMessage' | 'terminate'> & {
+  onmessage: ((event: MessageEvent<RockBrickReply>) => void) | null
+  onerror: ((event: ErrorEvent) => void) | null
+  onmessageerror: ((event: MessageEvent) => void) | null
+}
+/** A worker build not back in this long is given up on and built on this thread (ms). */
+const WORKER_PATIENCE = 4000
 
 export class RockBricks implements System {
   private readonly group = new THREE.Group()
@@ -183,6 +194,7 @@ export class RockBricks implements System {
   private clear(): void {
     this.generation++
     this.byKey.clear()
+    this.sentAt.clear()
     this.inFlight = 0
     for (const cube of this.cubes) {
       for (const mesh of cube.levels.values()) this.dropMesh(mesh)
@@ -350,13 +362,37 @@ export class RockBricks implements System {
     this.stats.triangles = triangles
   }
 
+  private readonly sentAt = new Map<string, number>()
+
+  /** Stop using the worker; rebuild what it owed on this thread, a cube a frame. */
+  private abandonWorker(): void {
+    this.stats.workerFailures++
+    this.worker?.terminate()
+    this.worker = null
+    for (const job of this.byKey.values()) job.cube.pending.delete(job.voxel)
+    this.byKey.clear()
+    this.sentAt.clear()
+    this.inFlight = 0
+  }
+
   update(): void {
     if (!this.cubes.length) return
     const on = rockBricksOn.value > 0.5
     if (this.group.visible !== on) this.group.visible = on
     const cam = this.camera?.position
     if (cam) this.assign(cam.x, cam.y, cam.z)
+    if (this.sentAt.size) {
+      const now = performance.now()
+      for (const t of this.sentAt.values()) if (now - t > WORKER_PATIENCE) { this.abandonWorker(); break }
+    }
     this.dispatch()
+    let settled = this.inFlight === 0
+    for (let i = 0; settled && i < this.cubes.length; i++) {
+      const cube = this.cubes[i]
+      if (cube.want && !cube.levels.has(cube.want)) settled = false
+    }
+    this.stats.settled = settled
+    this.stats.pending = this.inFlight
   }
 
   /** Send the most urgent missing meshes to the worker: colliders first, then the nearest drawn. */
@@ -369,9 +405,12 @@ export class RockBricks implements System {
     }
     if (!jobs.length) return
     jobs.sort((a, b) => a.rank - b.rank)
+    // Without a worker, one build a frame on this thread, so a fallback never stalls a frame long.
+    const local = !this.useWorker || this.worker === null
     for (const job of jobs) {
       if (this.inFlight >= IN_FLIGHT) break
       this.request(job.cube, job.voxel)
+      if (local) break
     }
   }
 
@@ -385,6 +424,8 @@ export class RockBricks implements System {
       try {
         const w = new Worker(new URL('../terrainWorker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike
         w.onmessage = event => this.receive(event.data)
+        // A worker that cannot load or throws must never leave rock unbuilt: fall back to this thread.
+        w.onerror = w.onmessageerror = () => this.abandonWorker()
         this.worker = w
       } catch { this.worker = null }
     }
@@ -397,6 +438,7 @@ export class RockBricks implements System {
     this.byKey.set(key, { cube, voxel, generation: this.generation })
     cube.pending.add(voxel)
     this.inFlight++
+    this.sentAt.set(key, performance.now())
     const brick = this.bricks[cube.brick]
     const message: RockBrickRequest = { type: 'rockBrick', key, patch: brick.patch, voxel, slabs: [cube.slab, cube.slab] }
     this.worker.postMessage(message)
@@ -406,6 +448,15 @@ export class RockBricks implements System {
     const job = this.byKey.get(reply.key)
     if (!job) return
     this.byKey.delete(reply.key)
+    this.sentAt.delete(reply.key)
+    if (reply.error) {
+      // The worker answered but could not build this one: build it here.
+      this.inFlight = Math.max(0, this.inFlight - 1)
+      job.cube.pending.delete(job.voxel)
+      this.stats.workerFailures++
+      if (job.generation === this.generation) this.install(job.cube, job.voxel, this.buildNow(job.cube, job.voxel))
+      return
+    }
     this.inFlight = Math.max(0, this.inFlight - 1)
     job.cube.pending.delete(job.voxel)
     if (job.generation !== this.generation) return
