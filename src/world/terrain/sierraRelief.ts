@@ -290,6 +290,9 @@ interface Chain {
   sheerSide: number; salt: number
   /** Tallest a tooth can stand above the crest. */
   serration: number
+  /** A few gullies (depth > 0) and buttresses (depth < 0) down the flanks, at irregular
+   * spacing and of very different widths: the flank's large structure, sorted by station. */
+  features: { at: number; width: number; depth: number }[]
   /** Noise along the chain at roughly this wavelength, seamless round a closed chain. */
   along: (s: number, wavelength: number, row: number, extra: number) => number
 }
@@ -364,7 +367,8 @@ function segmentDistance2(g: Float64Array, i: number, x: number, z: number) {
  * cell's diagonal can never be the nearest anywhere in that cell. */
 function buildLattice(g: Float64Array) {
   const segments = g.length / 5, lists: number[][] = []
-  const slack = LATTICE_CELL * Math.SQRT2
+  // Wide enough to include every segment the distance blend in onChain can reach.
+  const slack = LATTICE_CELL * Math.SQRT2 + CHAIN_BLEND
   for (let j = 0; j < LATTICE; j++) for (let i = 0; i < LATTICE; i++) {
     const x = -NOMINAL_HALF + (i + .5) * LATTICE_CELL, z = -NOMINAL_HALF + (j + .5) * LATTICE_CELL
     const d = new Float64Array(segments)
@@ -381,33 +385,64 @@ function buildLattice(g: Float64Array) {
   return { cellStart, cellSegs }
 }
 
-const nearest = { d: 0, s: 0, side: 1 }
+const nearest = { d: 0, s: 0, side: 1, lean: 0 }
 
 /** The nearest point on a chain, written into one shared result to keep sampling allocation
  * free. Read its fields before the next call. */
 function onChain(c: Chain, x: number, z: number) {
-  let best = Infinity, s = 0, side = 1
+  let best = Infinity, s = 0, side = 1, lean = 0, count = 0
   const g = c.segs, cell = latticeCell(x, z)
   for (let n = c.cellStart[cell], end = c.cellStart[cell + 1]; n < end; n++) {
     const i = c.cellSegs[n]
     const o = i * 5
     const qx = image(x - g[o]), qz = image(z - g[o + 1])
     const dx = g[o + 2], dz = g[o + 3], den = g[o + 4]
-    // Even the nearer end of this segment is farther than the best so far.
-    const ex0 = Math.abs(qx) - Math.abs(dx), ez0 = Math.abs(qz) - Math.abs(dz)
-    if (ex0 > 0 && ex0 * ex0 > best) continue
-    if (ez0 > 0 && ez0 * ez0 > best) continue
     const t = den > 0 ? clamp((qx * dx + qz * dz) / den) : 0
     const ex = qx - dx * t, ez = qz - dz * t, d2 = ex * ex + ez * ez
+    segmentStations[count] = c.cum[i] + t * (c.cum[i + 1] - c.cum[i])
+    segmentDistances[count++] = d2
     if (d2 < best) {
       best = d2
       s = c.cum[i] + t * (c.cum[i + 1] - c.cum[i])
-      side = dx * ez - dz * ex >= 0 ? 1 : -1
+      const cross = dx * ez - dz * ex
+      side = cross >= 0 ? 1 : -1
+      // Signed sine of the angle off the segment: 0 straight off its end, so a flank that
+      // differs by side changes smoothly round the chain's ends instead of along a line.
+      lean = d2 > 0 && den > 0 ? cross / Math.sqrt(den * d2) : 0
     }
   }
-  nearest.d = Math.sqrt(best); nearest.s = s; nearest.side = side
+  // The polyline's distance field creases wherever the nearest segment changes, every
+  // vertex along a bend. On a flank those creases read as an even comb of folds, so blend
+  // the segments within CHAIN_BLEND of the nearest with a polynomial smooth minimum.
+  const nearestD = Math.sqrt(best)
+  let d = nearestD, self = false
+  for (let k = 0; k < count; k++) {
+    if (!self && segmentDistances[k] === best) { self = true; continue }
+    const di = Math.sqrt(segmentDistances[k])
+    const h = CHAIN_BLEND - Math.abs(d - di)
+    if (h > 0) d = Math.min(d, di) - h * h / (4 * CHAIN_BLEND)
+  }
+  // The station jumps at the same creases; take a blend of the near segments' stations,
+  // weighted like the distance blend, unwrapped across a closed chain's closing point.
+  const length = c.cum[c.cum.length - 1]
+  let weight = 0, sum = 0
+  for (let k = 0; k < count; k++) {
+    const gap = Math.sqrt(segmentDistances[k]) - nearestD
+    if (gap >= CHAIN_BLEND) continue
+    const w = (CHAIN_BLEND - gap) * (CHAIN_BLEND - gap)
+    let sk = segmentStations[k]
+    if (c.closed) sk += length * Math.round((s - sk) / length)
+    weight += w; sum += w * sk
+  }
+  if (weight > 0) s = sum / weight
+  if (c.closed) s -= length * Math.floor(s / length)
+  nearest.d = Math.max(0, d); nearest.s = s; nearest.side = side; nearest.lean = lean
   return nearest
 }
+
+const CHAIN_BLEND = 14
+const segmentDistances = new Float64Array(512)
+const segmentStations = new Float64Array(512)
 
 const scratch = new Float64Array(16)
 
@@ -455,6 +490,7 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
     return best
   }
 
+  let faceFeatures = 0
   const makePlane = (n: Pt, d: number, kind: Face): Plane => {
     const plane: Plane = {
       nx: n.x, nz: n.z, d, kind,
@@ -469,7 +505,12 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
     }
     if (kind === Face.Sheer || kind === Face.Stepped || kind === Face.Scree) {
       const gullies = Math.floor(next() * 3.4)
-      for (let k = 0; k < gullies; k++) plane.slots.push({ at: (next() - .5) * d * 1.4, width: 14 + 30 * next(), depth: 14 + 30 * next() })
+      // Keep the draws (each world's composition depends on their order) but give the
+      // features very different widths and depths, some standing out as buttresses.
+      for (let k = 0; k < gullies; k++) {
+        const at = (next() - .5) * d * 1.4, u = next(), v = next(), w = r(31000 + faceFeatures++)
+        plane.slots.push({ at, width: 50 + 130 * u * u, depth: w < .7 ? 10 + 40 * v : -(8 + 20 * v) })
+      }
     }
     return plane
   }
@@ -688,8 +729,15 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
       const a = pts[i], b = pts[(i + 1) % n], dx = image(b.x - a.x), dz = image(b.z - a.z)
       segs.set([a.x, a.z, dx, dz, dx * dx + dz * dz], i * 5)
     }
+    const features: { at: number; width: number; depth: number }[] = []
+    // The ridgeline is a road: its flanks keep their broad form.
+    for (let at = 80 * r(30000 + chains.length * 997), k = 0; !ridgeline && at < length && k < 64; k++) {
+      const u = r(30001 + chains.length * 997 + k * 3), v = r(30002 + chains.length * 997 + k * 3), w = r(30003 + chains.length * 997 + k * 3)
+      features.push({ at, width: 60 + 160 * u * u, depth: w < .7 ? 15 + 45 * v : -(10 + 25 * v) })
+      at += 90 + 420 * r(30004 + chains.length * 997 + k * 3) * r(30005 + chains.length * 997 + k * 3) + 40
+    }
     chains.push({
-      segs, ...buildLattice(segs), pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
+      features, segs, ...buildLattice(segs), pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
       foot: { height: 60 + 40 * next(), reach: 260 + 140 * next() }, sheerSide: next() < .5 ? -1 : 1, salt: peakSalt, serration,
       along: (s, wavelength, row, extra) => {
         const key = wavelength * 1e6 + row * 1e3 + extra
@@ -873,7 +921,8 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
         // The face's wander can move it out by at most .675 of its amplitude. Beyond its talus
         // or ramp toe even then, this face holds the massif at zero here.
         const reach = p.kind === Face.Ramp ? p.bench!.height / p.grade : p.apron
-        if (plain + .675 * p.wander < -reach) unreachable = true
+        // Buttresses can stand a face out by up to 32 m.
+        if (plain + .675 * p.wander + 32 < -reach) unreachable = true
       }
       const warped = plainOutside + .35 * m.skirt.reach * (noise(qx / 90 + 3, qz / 90 + 3, seed + m.salt + 7, 0) - .5)
       peak = Math.max(peak, m.skirt.height * (1 - smooth(0, m.skirt.reach, warped)))
@@ -884,8 +933,7 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
         const p = m.planes[i]
         const along = qz * p.nx - qx * p.nz
         const t = p.d - (qx * p.nx + qz * p.nz) - along * along * p.bow
-          + (p.wanderAt ??= tabulate(u => p.wander * (noise(u / 110 + 50, p.salt, seed + p.salt, 0) - .5)
-            + .35 * p.wander * (noise(u / 37 + 9, p.salt * .7, seed + p.salt + 2, 0) - .5), -FACE_SPAN, FACE_SPAN))(along)
+          + (p.wanderAt ??= tabulate(u => p.wander * (noise(u / 110 + 50, p.salt, seed + p.salt, 0) - .5), -FACE_SPAN, FACE_SPAN))(along)
         ts[i] = t
         if (t < inner) { second = inner; inner = t } else if (t < second) second = t
       }
@@ -937,10 +985,10 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
       // already here. Gentlest flank, gentlest spur, widest crest, tallest teeth.
       const length = c.cum[c.cum.length - 1]
       const gentlest = pass > 0 || (c === chains[2] && s > length - 160) ? .25 : c.flank * .8
-      if (top + c.serration * 1.1 - gentlest * .72 * Math.max(0, d - c.crestWidth * 1.4) <= peak) continue
+      if (top + c.serration * 1.1 + 40 - gentlest * .87 * Math.max(0, d - c.crestWidth * 1.4) <= peak) continue
       // Flanks vary along the chain; some stretches stand sheer on the valley side.
-      const rough = c.along(s, 260, side * 4.7, 2)
-      const sheer = side === c.sheerSide ? 1 + 1.4 * smooth(.55, .75, rough) : 1
+      const rough = c.along(s, 260, 4.7, 2)
+      const sheer = 1 + 1.4 * smooth(.55, .75, rough) * smooth(-.25, .25, nearest.lean * c.sheerSide)
       let flank = mix(c.flank * (.8 + .5 * rough) * sheer, .3, pass)
       // The ridgeline's low end runs out onto the valley floor as a ramp.
       if (c === chains[2]) flank = mix(flank, .25, smooth(c.cum[c.cum.length - 1] - 160, c.cum[c.cum.length - 1] - 20, s))
@@ -949,8 +997,24 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
       // Spurs curve away from the crest and differ in spacing and length.
       const bend = s + out * 1.4 * (c.along(s, 300, 21, 6) - .5)
       const reachOf = .4 + .9 * c.along(bend, 210, 17, 7)
-      const spur = 1 + .3 * (c.along(bend, 95, 3, 3) - .5) * (1 - smooth(60, 60 + 340 * reachOf, out)) + .25 * (c.along(bend, 260, 9, 8) - .5)
-      const body = top + c.teeth(s) * (1 - smooth(0, 70, out)) - flank * spur * out
+      // Broad flank swell only; the flank's structure comes from the sparse features below.
+      const spur = 1 + .25 * (c.along(bend, 260, 9, 8) - .5)
+      let cut = 0
+      // Only features within reach of this station: a binary search into the sorted list,
+      // checked again across the closing point of a closed range.
+      const fs = c.features
+      const station = c.closed ? ((bend % length) + length) % length : bend
+      for (const base of c.closed ? [station, station - length, station + length] : [station]) {
+        let lo = 0, hi = fs.length
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (fs[mid].at < base - 230) lo = mid + 1; else hi = mid }
+        for (let q = lo; q < fs.length && fs[q].at <= base + 230; q++) {
+          const f = fs[q], gap = Math.abs(base - f.at)
+          if (gap > f.width) continue
+        // A V in plan, deepest at its axis, fading in below the crest and out at its toe.
+          cut += f.depth * (1 - smooth(f.width * .05, f.width * .5, gap)) * smooth(8, 50, out) * (1 - smooth(200, 200 + 300 * reachOf, out))
+        }
+      }
+      const body = top + c.teeth(s) * (1 - smooth(0, 70, out)) - flank * spur * out - cut
       peak = Math.max(peak, body)
     }
 
@@ -963,10 +1027,11 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
     if (ridge) {
       const { d, s, side } = onChain(ridge, x, z)
       const band = ridge.crestWidth + 50
-      if (d < band && s > 140) {
+      const onRoad = smooth(120, 160, s)
+      if (d < band && onRoad > 0) {
         const road = ridge.crest(s)
         const lane = .55 * ridge.crestWidth + 4
-        if (peak > road) peak = mix(road, peak, smooth(lane, lane + 16, d))
+        if (peak > road) peak = mix(peak, mix(road, peak, smooth(lane, lane + 16, d)), onRoad)
         // Outcrops stand beside the road, never on it: blocks of 60 to 110 m, some bare.
         // Rounded tors at irregular spacing on either side, clear of the road.
         const k = Math.floor(s / 95)
