@@ -207,7 +207,7 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     // Mid-steep ground, about 25 to 50 degrees, below the walls; and the bare gentle fell-field of the alpine band.
     const scree = smoothstep(0.1, 0.2, slope).mul(float(1).sub(smoothstep(0.36, 0.5, slope)))
     const foot = float(0.55).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.45))
-    const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(0.6)
+    const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(0.95)
     const amount = max(scree.mul(foot).mul(max(w.y.mul(0.55), w.z)), fell).toVar()
     const col = vec3(0.3, 0.29, 0.27).toVar()
     If(amount.greaterThan(0.002), () => {
@@ -221,14 +221,16 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       // Streaks down the fall line on scree; plain patches on the flat fell-field.
       const streak = mx_noise_float(vec2(across.mul(0.12), along.mul(mix(float(0.12), float(0.018), steep))).add(vec2(3.1, 9.7)))
       const blocks = mx_noise_float(xz.mul(0.32).add(vec2(float(mid).mul(0.6), 1.7))).toVar()
-      const near = float(1).sub(smoothstep(25, 70, vec3(p).sub(vec3(eye)).length())).toVar()
+      const near = float(1).sub(smoothstep(30, 90, vec3(p).sub(vec3(eye)).length())).toVar()
       const gaps = float(1).toVar()
       If(near.greaterThan(0.001), () => {
-        const stones = mx_noise_float(xz.mul(1.7).add(vec2(5.3, float(fine).mul(0.3))))
-        gaps.assign(mix(float(1), smoothstep(-0.35, -0.05, stones), near))
+        // Stones about a metre across: crisp edges, a dark gap where two meet.
+        const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
+        const pebbles = mx_noise_float(xz.mul(3.1).add(vec2(1.9, 8.2)))
+        gaps.assign(mix(float(1), smoothstep(-0.18, -0.06, stones).mul(smoothstep(-0.5, -0.2, pebbles).mul(0.35).add(0.65)), near))
       })
-      const tone = smoothstep(-0.6, 0.6, streak.mul(0.6).add(blocks.mul(0.4)))
-      col.assign(mix(vec3(0.25, 0.24, 0.22), vec3(0.44, 0.43, 0.4), tone).mul(mix(float(0.45), float(1), gaps)))
+      const tone = smoothstep(-0.45, 0.45, streak.mul(0.6).add(blocks.mul(0.4)))
+      col.assign(mix(vec3(0.2, 0.2, 0.19), vec3(0.5, 0.49, 0.46), tone).mul(mix(float(0.3), float(1), gaps)))
       // A little lichen on stones that have lain longest: the gentle fell-field more than live scree.
       col.assign(mix(col, vec3(0.34, 0.33, 0.24), smoothstep(0.35, 0.8, blocks).mul(float(1).sub(steep)).mul(0.35)))
     })

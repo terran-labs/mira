@@ -2672,7 +2672,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const bare = ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.85)) : float(1)
             const zoneAmount = bare.mul(natural).mul(zTintU).mul(zOn).toVar()
             // Talus spills over the foot of exposed granite too: only the barest faces keep their stone.
-            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural).mul(zTintU).mul(zOn).toVar()
+            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural).mul(zTintU.mul(0.5).add(0.5)).mul(zOn).toVar()
             If(talusAmount.greaterThan(0.002), () => {
               const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
               const band = zoneGroundColour(weights, mid, fine)
@@ -2680,7 +2680,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
               // Talus and scree below the walls, and the stony fell-field of the alpine band.
               const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine))
-              out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount).mul(0.9)))
+              out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
             })
             const zs = vec4(zoneSnowCover)
             If(zs.x.greaterThan(0.001), () => {
