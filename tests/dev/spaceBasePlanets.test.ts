@@ -58,7 +58,11 @@ describe('Space Bases planet visits', () => {
     const site = spaceBaseSite(terrain.data, 'arrival-court', terrain.sea)
     expect(site).toBeTruthy()
     expect(site!.sampler.heightAt(site!.x, site!.z)).toBeGreaterThan(terrain.sea)
-  }, 15_000)
+    // Generating this world and searching it for a site is about five seconds of solid CPU on a
+    // quiet machine. The limit is here only to catch a search that never ends: at 15 s the test
+    // timed out twice in a release's full suite on a loaded machine (18 December 2026) while
+    // passing alone, so it has the same headroom as the suite's other world-generation tests.
+  }, 60_000)
 
   it.each(basePlanets)('finds a district with dry ground beneath the Buggy on $label', ({ biome }) => {
     const { seed, archetype } = featuredBase(biome)

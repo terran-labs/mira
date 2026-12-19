@@ -280,7 +280,8 @@ html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .
 
 /* Master volume's mute (#747): the shared speaker button just left of the slider, in its own
    column so the slider stands where every other row's slider stands. */
-.mira-shell .wi-row.has-mute { grid-template-columns: minmax(0, 1fr) 32px 100px var(--wi-num, 50px); }
+/* As specific as the rows' own columns (motion.css, exploration.css), so the extra column holds. */
+.mira-shell .wi-row.has-mute, .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.has-mute { grid-template-columns: minmax(0, 1fr) 32px 100px var(--wi-num, 50px); }
 .mira-shell .wi-row.has-mute > .wi-row-mute {
   display: inline-grid; place-items: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; margin: 0; padding: 0;
   color: var(--s3-ink); background: none; border: 0; border-radius: 50%; box-shadow: none; cursor: pointer; opacity: .82;
@@ -289,4 +290,16 @@ html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .
 .mira-shell .wi-row.has-mute > .wi-row-mute[aria-pressed="true"] { color: var(--s3-accent, #ffd9a0); opacity: 1; }
 .mira-shell .wi-row-mute-icon { width: 18px; height: 18px; overflow: visible; }
 .mira-shell .wi-row-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-@media (pointer: coarse) { .mira-shell .wi-row.has-mute > .wi-row-mute { width: 40px; height: 40px; } .mira-shell .wi-row.has-mute { grid-template-columns: minmax(0, 1fr) 40px 100px var(--wi-num, 50px); } }
+/* The mute keeps a 44 px touch target without a 44 px column: its hit area reaches up, down and
+   left into the label's space, never right, so it never covers the slider beside it. */
+.mira-shell .wi-row.has-mute > .wi-row-mute { position: relative; }
+.mira-shell .wi-row.has-mute > .wi-row-mute::before { content: ''; position: absolute; inset: -6px 0 -6px -12px; }
+/* A phone's width (#747): the volume sliders in a card with the mute narrow together, so Music and
+   Master stay aligned and "Master volume" keeps one line beside the mute at 390 px. Labels still
+   wrap where the screen is narrower still or the text is zoomed. */
+@media (max-width: 420px) {
+  .mira-shell.exploration-ui .world-inspector :is(.wi-card, .wi-body, .wi-group):has(> .wi-row.has-mute) > .wi-row:not(.is-choice, .is-switch, .has-mute) { grid-template-columns: minmax(0, 1fr) 80px var(--wi-num, 50px); }
+  .mira-shell .wi-row.has-mute, .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.has-mute { grid-template-columns: minmax(0, 1fr) 28px 80px var(--wi-num, 50px); }
+  .mira-shell .wi-row.has-mute > .wi-row-mute { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
+  .mira-shell .wi-row.has-mute > .wi-row-mute::before { inset: -8px 0 -8px -16px; }
+}
