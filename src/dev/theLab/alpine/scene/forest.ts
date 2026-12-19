@@ -361,7 +361,7 @@ export function makeForest(bark: T.Material, needles: T.Material, distantNeedles
     const stems = new T.InstancedMesh(geometry.wood, bark, trees.length)
     const foliage = new T.InstancedMesh(geometry.needles, lod === 2 ? distantNeedles : needles, trees.length)
     for (const mesh of [stems, foliage]) {
-      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+      mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
       mesh.frustumCulled = false
       root.add(mesh)
     }

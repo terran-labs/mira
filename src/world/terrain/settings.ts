@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGranite, alpineIceLine, alpineRelief, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -193,6 +193,8 @@ export interface TerrainSettings {
   alpineAscent?: number
   /** Fresh Ascent playtests can reshape the valley without changing older rooms. */
   alpineRelief?: number
+  /** The Alpine world revision stamped at creation (#762): test it with alpineRevision(). */
+  alpineRevision?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -255,6 +257,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineValleyPilot,
   alpineAscent,
   alpineRelief,
+  alpineRevision: alpineRevisionParam,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -305,6 +308,15 @@ export const TERRAIN_PARAM_IDS: ReadonlySet<string> = new Set<string>([
   ...Object.values(TERRAIN_PARAMS).map((p) => p.def.id),
 ])
 
+/**
+ * The Alpine world revision a world was made with (#762): 0 for every world made before it was stamped. Any
+ * collision-changing Alpine work gates on this one number, so a saved world keeps its ground and scenery.
+ */
+export function alpineRevision(settings: Pick<TerrainSettings, 'alpineRevision'>): number {
+  const r = Number(settings.alpineRevision ?? 0)
+  return Number.isFinite(r) ? Math.max(0, Math.round(r)) : 0
+}
+
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
@@ -313,6 +325,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineValleyPilot: alpineValleyPilot.def.default,
     alpineAscent: alpineAscent.def.default,
     alpineRelief: alpineRelief.def.default,
+    alpineRevision: alpineRevisionParam.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -356,6 +369,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineValleyPilot: alpineValleyPilot.value,
     alpineAscent: alpineAscent.value,
     alpineRelief: alpineRelief.value,
+    alpineRevision: alpineRevisionParam.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,

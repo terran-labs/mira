@@ -637,19 +637,22 @@ async function main(): Promise<void> {
     if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = parallelRoomName()
     // So does a link that names its world by seed with no room (a link shared before planets had
     // public worlds): it still shows the world it names.
-    if (!joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)) asked = parallelRoomName()
-    const rolledAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
-      && !query.has('planet') && !query.has('seed') && currentPlanet().id === 'alpine'
-      && worldSeed.value !== canonicalSeed('alpine')
+    const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)
+    // Adding a parallel room turns a planet selection into a return link. Give it the
+    // actual version before a vehicle reload can reopen it, even on the canonical seed.
+    const newParallelAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
+      && currentPlanet().id === 'alpine'
+      && ((seeded && freshAlpineSelection)
+        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== canonicalSeed('alpine')))
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    if (rolledAlpine) asked = parallelRoomName()
+    if (seeded || newParallelAlpine) asked = parallelRoomName()
     const proposeAlpineCreation = !joined && !saved && !shell.enteringSavedWorld
       && proposesNamedAlpine(asked, currentPlanet().id, freshAlpineSelection || shell.selectedFreshAlpine)
     const playRoom = joinedRoom ?? asked
     const created = createdPublicRoom(playRoom)
     const claiming = created && !joined && Boolean(publicWorldClaim(playRoom))
     const createdCode = created && !joined ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value) : undefined
-    lobbyAddress.showPlay(playRoom, rolledAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
+    lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     if (joined) return
     const player = slot.current
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
