@@ -43,6 +43,21 @@ export const WALL_RISE = 40
 export const WALL_RUN = 40
 /** Drivable ground in front of the mouth: rise over run below this. */
 const FOOT_SLOPE = 0.44
+/**
+ * The mouth keeps about the same size in the opening view: MOUTH_WIDE x MOUTH_TALL at
+ * MOUTH_AT metres from the eye, growing with distance to at most MOUTH_WIDE_MAX x MOUTH_TALL_MAX.
+ * The wall must rise at least RISE_PER_MOUTH times the mouth's height, so the shelter reads as a
+ * recess in a cliff, not a cliff with its foot missing (the lead, 19 December 2026).
+ */
+export const MOUTH_WIDE = 24, MOUTH_TALL = 10, MOUTH_AT = 300, MOUTH_WIDE_MAX = 40, MOUTH_TALL_MAX = 16
+export const RISE_PER_MOUTH = 3
+
+/** The mouth's width and height for a shelter `distance` metres from the opening view's eye. */
+export function mouthSize(distance: number): { wide: number; tall: number } {
+  const k = Math.max(1, distance / MOUTH_AT)
+  return { wide: Math.min(MOUTH_WIDE_MAX, MOUTH_WIDE * k), tall: Math.min(MOUTH_TALL_MAX, MOUTH_TALL * k) }
+}
+
 /** Half the opening's horizontal field on desktop (1440 x 900 at a vertical 62 degrees). */
 const VIEW_HALF_DEGREES = 43
 
@@ -59,6 +74,9 @@ export interface ShelterSite {
   facing: number
   /** Metres the wall rises within WALL_RUN behind the mouth. */
   rise: number
+  /** The mouth's size for its distance from the opening view's eye (mouthSize). */
+  wide: number
+  tall: number
   /** Degrees off the opening view's centre, seen from its eye. */
   offView: number
   inView: boolean
@@ -82,9 +100,13 @@ function clearSight(s: HeightSampler, ax: number, ay: number, az: number, bx: nu
   return true
 }
 
-/** Survey a Sierra world for its shelter site. Returns the best site (or null) and the tallies. */
-export interface ShelterSurveyOptions { near?: number; far?: number; sheer?: number; rise?: number }
+/**
+ * `nearest` (the default): among sites in the opening view, the nearest and lowest, a shelter a
+ * player can reach (the lead, 19 December 2026). `sheerest`: the tallest wall, for comparison.
+ */
+export interface ShelterSurveyOptions { near?: number; far?: number; sheer?: number; rise?: number; rank?: 'nearest' | 'sheerest' }
 
+/** Survey a Sierra world for its shelter site. Returns the best site (or null) and the tallies. */
 export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, opts: ShelterSurveyOptions = {}): ShelterSurvey {
   const NEAR = opts.near ?? SHELTER_NEAR, FAR = opts.far ?? SHELTER_FAR
   const SHEER = opts.sheer ?? SHEER_SLOPE, RISE = opts.rise ?? WALL_RISE
@@ -134,6 +156,8 @@ export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, 
       if (floor < FLOOR_ABOVE_LAKE) { reject('wet or low foot'); continue }
       const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
       if (rise < RISE) { reject('wall too low'); continue }
+      const mouth = mouthSize(Math.hypot(fx - eye.x, fz - eye.z))
+      if (rise < RISE_PER_MOUTH * mouth.tall) { reject('wall too low for its mouth'); continue }
       if (Math.hypot(fx - pad.x, fz - pad.z) < pad.keepOut + 30) { reject('near pad'); continue }
       if (roadAt(fx, fz) < INSET_CARVE_ROAD_CLEAR) { reject('near road'); continue }
       if (homes.some(h => Math.hypot(fx - h.x, fz - h.z) < h.clear)) { reject('near animals'); continue }
@@ -147,10 +171,12 @@ export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, 
       const offView = Math.acos(Math.max(-1, Math.min(1, (vx * frame.view.dirX + vz * frame.view.dirZ) / vl))) * 180 / Math.PI
       const inView = offView <= VIEW_HALF_DEGREES
       const distanceToPad = Math.hypot(fx - pad.x, fz - pad.z)
-      const score = (inView ? 1000 : 0) + Math.min(rise, 120) - Math.abs(distanceToPad - SHELTER_BEST) * 0.3 - offView
+      const score = (inView ? 1e4 : 0) + (opts.rank === 'sheerest'
+        ? Math.min(rise, 120) - Math.abs(distanceToPad - SHELTER_BEST) * 0.3 - offView
+        : -distanceToPad - 2 * floor)
       if (score > bestScore) {
         bestScore = score
-        best = { x: fx, z: fz, floor, dirX: ix, dirZ: iz, distanceToPad, facing: Math.acos(facingCos) * 180 / Math.PI, rise, offView, inView }
+        best = { x: fx, z: fz, floor, dirX: ix, dirZ: iz, distanceToPad, facing: Math.acos(facingCos) * 180 / Math.PI, rise, wide: mouth.wide, tall: mouth.tall, offView, inView }
       }
     }
   }
