@@ -14,7 +14,9 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'world.curve': 0.03,
   'sun.timeOfDay': 9.2,
   'sun.ambient': 0.48,
-  'sky.exposure': 0.26,
+  // #762: at 0.26 sunlit granite sat in the AgX tone map's shoulder and bleached
+  // to white whatever its albedo. 0.20 keeps lit faces in range against a deeper sky.
+  'sky.exposure': 0.2,
   // Keep Alpine's own moon and occasional aurora over the divide.
   'sky.neighbourWorlds': 0,
   'weather.auroraFrequency': 0.06,
@@ -25,10 +27,12 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'weather.cloudScale': 0.00017,
   // The atmospheric sky supplies both aerial extinction and the horizon veil.
   // Keep most of the visible moisture down on the lake instead.
-  'weather.aerialRayleigh': 0.09,
-  'weather.aerialMie': 0.04,
+  // #762: the planet's air is scaled to a few hundred metre planet, so even a small share
+  // veiled walls 500 to 900 m away in pale sky colour. These keep their contrast.
+  'weather.aerialRayleigh': 0.03,
+  'weather.aerialMie': 0.02,
   'weather.fogDensity': 0.0001,
-  'weather.hazeDensity': 0.00034,
+  'weather.hazeDensity': 0.00015,
   'weather.hazeHeight': 13,
   'weather.fogBanks': 0.1,
   'weather.fogBankHeight': 9,
