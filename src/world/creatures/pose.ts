@@ -12,6 +12,7 @@
  * The body rides the feet: height from all four, pitch from fore against hind, roll from left
  * against right, then lowered as far as the longest planted leg needs.
  */
+import { legDistance } from './plan'
 import type { CreatureActivity, CreatureGroup, CreatureLeg, CreatureMember, CreaturePath, CreaturePlan, GaitSpec, LegSpec } from './plan'
 
 export interface CreatureFoot {
@@ -89,15 +90,10 @@ function distanceAt(path: CreaturePath, u: number): number {
   return (lo + (u - path.u[lo]) / (path.u[hi] - path.u[lo])) * path.ds
 }
 
-/** Distance covered `t` seconds into the moving part of a leg, and the speed there. */
-function travelled(leg: CreatureLeg, t: number): [number, number] {
-  const { speed, ramp, move, path } = leg
-  if (t <= 0) return [0, 0]
-  if (t >= move) return [path.length, 0]
-  if (t < ramp) return [speed * t * t / (2 * ramp), speed * t / ramp]
-  if (t < move - ramp) return [speed * (t - ramp * .5), speed]
-  const left = move - t
-  return [path.length - speed * left * left / (2 * ramp), speed * left / ramp]
+/** Speed `t` seconds into the moving part of a leg. */
+function legSpeed(leg: CreatureLeg, t: number): number {
+  if (t <= 0 || t >= leg.move) return 0
+  return leg.speed * Math.min(1, t / leg.ramp, (leg.move - t) / leg.ramp)
 }
 
 function place(at: Seat, member: CreatureMember, foot: number, out: Seat): void {
@@ -169,7 +165,8 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
       let u: number, s = 0, speed = 0
       if (into < leg.pre) u = stepOff * (1 - into / leg.pre)
       else if (into < leg.pre + leg.move) {
-        [s, speed] = travelled(leg, into - leg.pre)
+        s = legDistance(leg, into - leg.pre)
+        speed = legSpeed(leg, into - leg.pre)
         u = pathAt(path, s, seat)
       } else {
         s = path.length

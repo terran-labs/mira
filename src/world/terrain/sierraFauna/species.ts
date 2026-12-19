@@ -24,12 +24,12 @@ export const MULE_DEER: SpeciesSpec = {
   hurryOver: 14,
 }
 
-/** Where the arrival pad is kept clear of animals, local Sierra metres. */
-export const SIERRA_PAD_KEEP_OUT = { x: 0, z: 23, radius: 17 }
+/** The arrival pad and its apron, kept clear of animals (SIERRA_PAD in sierraForest.ts). */
+export const SIERRA_PAD_KEEP_OUT = { x: 0, z: 24, radius: 26 }
 
 export const SIERRA_DEER_FAMILY: GroupSpec = {
   id: 1,
-  home: { x: 9, z: 3, radius: 40 },
+  home: { x: 18, z: -6, radius: 44 },
   // The doe leads. Her fawn sets off a moment late and trots to keep up; the buck follows.
   members: [
     { species: MULE_DEER, scale: .91, lag: 0, side: 0 },

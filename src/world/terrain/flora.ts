@@ -26,7 +26,7 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
-import { sierraFern, sierraLitter, sierraShrub } from './sierraUndergrowth'
+import { sierraFern, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub } from './sierraUndergrowth'
 import { seaLevel } from '../seaLevel'
 
 // ---------------------------------------------------------------------------------------
@@ -1416,7 +1416,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
       // sun-dried gold patches and bare earth showing between clumps.
       n: 176, spacing: 0.8, shade: true, maxHeight: treeLine,
-      ...(shore ? { geometry: sierraTurf(), far: sierraTurf(true), clumps: false, patch: false, region: false }
+      ...(shore ? { geometry: sierraMeadowClump(), far: sierraMeadowClump(true), clumps: false, patch: false, region: false }
         : grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 })),
       grow(c, h, out) {
         if (c.y > treeLine) return
@@ -1518,8 +1518,8 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     // is never called for them.
     ...(shore ? [{
       geometry: fern!.geometry, far: fern!.far, forestFloor: 'under' as const, undergrowth: true,
-      n: 64, spacing: 1.6, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }], share: 0.6,
-      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.62,
+      n: 64, spacing: 1.6, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }, { geometry: sierraRush(), far: sierraRush(true) }], share: 0.6,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.85,
       grow() {},
     }, {
       n: 64, spacing: 1.6, geometry: sierraLitter(), far: sierraLitter(true), forestFloor: 'litter' as const, undergrowth: true,
