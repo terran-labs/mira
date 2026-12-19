@@ -36,9 +36,11 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
   for (let frame = 0; frame < frames; frame += 3) {
     for (const [m] of herd.members.entries()) creaturePose(plan, 0, m, 1_800_000_000 + frame * dt, ground, all[m])
     for (let a = 0; a < all.length; a++) for (let b = a + 1; b < all.length; b++) {
-      const room = .45 * (herd.members[a].spec.species.radius * herd.members[a].spec.scale + herd.members[b].spec.species.radius * herd.members[b].spec.scale)
-      const gap = Math.hypot(all[a].x - all[b].x, all[a].z - all[b].z)
-      if (gap < room) throw Error(`Members ${a} and ${b} overlap at ${gap.toFixed(2)} m, seed ${seed}, frame ${frame}`)
+      // Bodies are long and narrow: overlapping means close both along and across the heading.
+      const reach = herd.members[a].spec.species.radius * herd.members[a].spec.scale + herd.members[b].spec.species.radius * herd.members[b].spec.scale
+      const dx = all[b].x - all[a].x, dz = all[b].z - all[a].z
+      const along = Math.abs(dx * all[a].hx + dz * all[a].hz), across = Math.abs(dz * all[a].hx - dx * all[a].hz)
+      if (along < .8 * reach && across < .3 * reach) throw Error(`Members ${a} and ${b} overlap, ${along.toFixed(2)} m along and ${across.toFixed(2)} m across, seed ${seed}, frame ${frame}`)
     }
   }
   const start = 1_800_000_000

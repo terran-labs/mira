@@ -427,6 +427,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   const members = spec.members
   const radii = members.map(m => m.species.radius * m.scale)
   const widest = Math.max(...radii)
+  const pace = Math.min(...members.map(m => 1.1 * m.species.fast.speed * m.scale))
   const room = widest + .35
   let home = -1, best = Infinity
   for (let k = 0; k < g.n * g.n; k++) {
@@ -587,11 +588,11 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           let gait = species.walk, speed = gait.speed * scale
           if (!lead) {
             if (path.length > species.hurryOver * scale && unit(s, 60, seed) < .25) gait = species.fast
-            speed = gait.speed * scale
+            // Never faster than the slowest member can follow.
+            speed = Math.min(gait.speed * scale, pace)
           } else {
             speed = path.length * lead.speed / lead.path.length
             if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
-            speed = Math.max(.6 * gait.speed * scale, Math.min(1.25 * gait.speed * scale, speed))
           }
           // Stride lengthens with speed, as the square root of it.
           const stride = gait.stride * scale * Math.sqrt(speed / (gait.speed * scale))
