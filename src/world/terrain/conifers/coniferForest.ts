@@ -62,8 +62,9 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number): 
   if (kind === 'krum') return 6
   if (kind === 'alder') return 8 + ((hash >>> 3) & 1)
   if (scale < 0.5) return 3
-  // The hemlock slot is mountain hemlock, with one pine in eight until the pine reads as one.
-  if (kind === 'pine') return [7, 7, 7, 7, 7, 7, 7, 4 + ((hash >>> 6) & 1)][(hash >>> 3) & 7]
+  // The hemlock slot draws as mountain hemlock. The pine variants stay grown (and baked)
+  // but unplanted until their tufts read as pine rather than paddles (issue 762).
+  if (kind === 'pine') return 7
   // Old growth only among the very largest, and not all of them.
   if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return 2
   return (hash >>> 3) & 1
