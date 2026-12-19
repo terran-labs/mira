@@ -29,8 +29,10 @@ export interface SierraBasinFrame {
   toLocal(world: Pt): Pt
   /** A world direction for a local direction (no offset). */
   dirToWorld(local: Pt): Pt
-  /** Arrival pad, world. dir is the heading a vehicle spawns facing. radius is the flat
-   * shelf; keepOut is the clear radius for plants and animals. */
+  /** Arrival pad, world. dir is the pad's back direction, a unit vector from the lake toward
+   * the pad (local +z); a vehicle spawns facing the lake centre instead (spawn.ts
+   * sierraEntryHeading). radius is the flat shelf; keepOut is the clear radius for plants and
+   * animals. */
   readonly pad: Pt & { dirX: number; dirZ: number; radius: number; keepOut: number }
   /** Lake, world: centre, the y = 0 waterline as a closed counter-clockwise polygon of 64
    * points, and the greatest distance from the centre to the waterline. */
