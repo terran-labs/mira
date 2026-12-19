@@ -394,7 +394,7 @@ export const coverLakeThin = defineParam({ id: 'cover.lakeThin', label: 'Lake co
 
 /**
  * Share of the subalpine and tree-limit turf, cushions and willow that grows (#762), on top of the
- * undergrowth row. A row of PRESET_TABLE in core/quality.ts: it keeps phone Medium inside the
+ * undergrowth row. A row of PRESET_TABLE in core/quality.ts (phone Medium 0.4): it keeps phone Medium inside the
  * cover budget up high without thinning the lake's banks.
  */
 export const coverTundra = defineParam({ id: 'cover.tundra', label: 'Tundra turf and cushions', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
