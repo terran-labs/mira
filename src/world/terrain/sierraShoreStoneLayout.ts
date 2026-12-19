@@ -198,7 +198,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     // Large stones up the dry bank behind the waterline: a cluster reads as half in the water
     // and half on the land, not as a rim of pebbles.
     // Every cluster sends at least one stone up the bank, so a bare turf face never runs far.
-    const banked = 1 + Math.floor(unit(form, 26) * (1.5 + 2.5 * strength))
+    const banked = 1 + Math.floor(unit(form, 26) * (0.6 + 1.6 * strength))
     for (let i = 0, made = 0; i < 14 && made < banked; i++) {
       const bits = hash2(key, 400 + i, seed)
       const up = lerp(2.5, 14, unit(bits, 4)), side = (unit(bits, 14) - 0.5) * 11

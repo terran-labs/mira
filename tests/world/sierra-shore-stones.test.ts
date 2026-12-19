@@ -1,19 +1,23 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { terrainSierraShoreStones } from '../../shared/previewParams'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyWorldLink } from '../../src/world/planets'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { forestOccupancy } from '../../src/world/terrain/forest'
+import { forestOccupancy, SPECIES } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, KIND_DESERT } from '../../src/world/terrain/settings'
 import { plantSierraErratics, sierraErraticClearsArrival } from '../../src/world/terrain/sierraErratics'
-import { sierraShoreOpen } from '../../src/world/terrain/sierraShore'
+import { SIERRA_BANK_THICKET_MAX, SIERRA_BANK_THICKET_SLOT, sierraBankThicketSites, sierraShoreOpen } from '../../src/world/terrain/sierraShore'
 import { plantSierraShoreStones, SIERRA_SHORE_BOULDER_CAP, SIERRA_SHORE_COBBLE_CAP, SIERRA_SHORE_SOLID_CAP } from '../../src/world/terrain/sierraShoreStoneLayout'
 import { buildShoreStoneGeometry, icosphereTriangles, SHORE_DETAIL, SierraShoreStones } from '../../src/world/terrain/SierraShoreStones'
 import { validateShaderMesh } from '../lib/shaderScope'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { MarsRocks } from '../../src/world/terrain/MarsRocks'
+import { SIERRA_ISLET_GROVE_SLOT, sierraIsletFootprint, sierraIsletGroveSites, sierraShorePlantClear } from '../../src/world/terrain/sierraForest'
 
+beforeAll(async () => { await initPhysics() })
 const previous = params.snapshot('world')
 afterEach(() => params.applySnapshot(previous, 'preset'))
 
@@ -83,7 +87,7 @@ describe('Alpine lake shore stones', () => {
     const data = sierra(1), sampler = new HeightSampler(data)
     stones.rebuild(plantSierraShoreStones(data, sampler), data.size)
     const meshes = [...stones.precompileMeshes()]
-    expect(meshes).toHaveLength(4)
+    expect(meshes).toHaveLength(5)
     expect(validateShaderMesh(meshes[0])).toEqual([])
     stones.update(0, -120)
     stones.dispose()
@@ -119,8 +123,9 @@ describe('Alpine lake shore stones', () => {
       const rocks = new MarsRocks(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), false)
       try {
         // The glacial erratics are unchanged by the revision; only the shore stones depend on it.
-        const erratics = plantSierraErratics(data, sampler).filter(r => r.solid).length
-        const shore = plantSierraShoreStones(data, sampler).filter(s => s.solid).length
+        const planted = plantSierraErratics(data, sampler)
+        const erratics = planted.filter(r => r.solid).length
+        const shore = plantSierraShoreStones(data, sampler, planted).filter(s => s.solid).length
         if (revision) expect(shore).toBeGreaterThan(40)
         else expect(shore).toBe(0)
         expect(rocks.solidPlanted).toBe(erratics + shore)
@@ -134,7 +139,7 @@ describe('Alpine lake shore stones', () => {
     }
   })
 
-  it.each([1, 373048] as const)('offers a small seeded conifer grove on the islet core on seed %i', seed => {
+  it.each([1, 373048] as const)('offers a small seeded alder grove on the islet core on seed %i', seed => {
     const data = sierra(seed), sampler = new HeightSampler(data)
     const sites = sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1)
     expect(sites).toEqual(sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1))
@@ -142,11 +147,31 @@ describe('Alpine lake shore stones', () => {
     expect(slots.size).toBeGreaterThanOrEqual(3)
     for (const site of sites) {
       expect(site.slot).toBeGreaterThanOrEqual(SIERRA_ISLET_GROVE_SLOT)
-      expect([SPECIES.alpineFir, SPECIES.alpineHemlock]).toContain(site.species)
+      expect(site.species).toBe(SPECIES.broadleaf)
+      expect(site.scale).toBeGreaterThanOrEqual(0.5)
       expect(sierraIsletFootprint(site.x, site.z)).toBe(true)
       expect(sampler.heightAt(site.x, site.z)).toBeGreaterThan(0.42)
       expect(sierraShorePlantClear(site.x, site.z, 1)).toBe(true)
     }
     expect(sierraIsletGroveSites(() => 2, seed, 0)).toEqual([])
+  })
+  it.each([1, 373048] as const)('offers spaced low alder thickets along the dry bank on seed %i', seed => {
+    const data = sierra(seed), sampler = new HeightSampler(data)
+    const heightAt = (x: number, z: number) => sampler.heightAt(x, z)
+    const sites = sierraBankThicketSites(heightAt, seed, 1)
+    expect(sites).toEqual(sierraBankThicketSites(heightAt, seed, 1))
+    expect(sites.length).toBeGreaterThan(12)
+    expect(sites.length).toBeLessThanOrEqual(SIERRA_BANK_THICKET_MAX)
+    for (const [i, site] of sites.entries()) {
+      expect(site.slot).toBe(SIERRA_BANK_THICKET_SLOT + i)
+      expect(site.species).toBe(SPECIES.broadleaf)
+      // Below 0.5 the alder draws as a multi-stemmed thicket.
+      expect(site.scale).toBeGreaterThanOrEqual(0.3)
+      expect(site.scale).toBeLessThan(0.5)
+      expect(heightAt(site.x, site.z)).toBeGreaterThan(0.42)
+      expect(sierraIsletFootprint(site.x, site.z)).toBe(false)
+      for (const other of sites.slice(i + 1)) expect(Math.hypot(site.x - other.x, site.z - other.z)).toBeGreaterThanOrEqual(13)
+    }
+    expect(sierraBankThicketSites(heightAt, seed, 0)).toEqual([])
   })
 })
