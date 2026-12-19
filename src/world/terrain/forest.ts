@@ -33,13 +33,19 @@ import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCa
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
-import { KIND_ALPINE, KIND_DESERT } from './settings'
+import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
+
+import { ZONE_BANDS, zoneTop } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
   sierraHeadlandFirSites, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
+
+/** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
+export const SIERRA_BANK_WILLOW_HIDDEN = false
 
 /** Metres between plant candidates. */
 const SPACING = 9
@@ -60,6 +66,8 @@ export const SPECIES = {
   alpineKrum: 9,
 } as const
 export const SPECIES_COUNT = Object.keys(SPECIES).length
+/** The zoned Sierra forest's tree kinds (sierraForest.ts SIERRA_ZONE_TREES) as species. */
+const SIERRA_TREE_SPECIES: Record<SierraTreeKind, number> = { fir: SPECIES.alpineFir, hemlock: SPECIES.alpineHemlock, krum: SPECIES.alpineKrum }
 
 const GROVE_CORE = 25
 const GROVE_EDGE = 36
@@ -282,8 +290,17 @@ export const forestPass: TerrainPass = {
     const worldSize = data.size
     const half = worldSize * 0.5
     const invCell = 1 / data.cell
+    // Elevation zones (#762) from Alpine revision 1: trees by band, up to a tree limit that follows the terrain.
+    // Earlier revisions keep their forest exactly, so saved worlds keep their collision.
+    const zoned = sierra && alpineRevision(data.settings) >= 1
+    // #762: the bank willow (SPECIES.bush) is drawn as a few huge flat blades, the "low-poly
+    // houseplant" the owner rejected. New worlds plant none until the conifer worker's generated
+    // shrub redraws SPECIES.bush; then set SIERRA_BANK_WILLOW_HIDDEN to false. Revision 0 is unchanged.
+    const hideWillow = zoned && SIERRA_BANK_WILLOW_HIDDEN
+    const top = zoned ? zoneTop(data) : L.summitHeight
+    const zoneFloor = top * ZONE_BANDS.montane * 0.7
     // Trees thin out toward the tree line, well below the snow.
-    const treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
+    const treeLine = zoned ? sierraZoneTreeCeiling(top) : sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
     const lake = data.lava.lake
     const monument = data.monument
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
@@ -373,10 +390,16 @@ export const forestPass: TerrainPass = {
         if (y < (sierra ? SIERRA_PLANT_HEIGHT : MIN_PLANT_HEIGHT)) continue
         let yFactor = 0
         let stand = 0, bank = 0
+        let zoneSite: SierraZoneSite | undefined
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
           bank = sierraBankCover(x, y, z)
+          // Above the valley floor, the band (by height, aspect and shelter) sets density.
+          if (zoned && !site && y > zoneFloor) {
+            zoneSite = sierraZoneSite((qx, qz) => s.heightAt(qx, qz), x, y, z, top, maskSeed)
+            stand = sierraZoneStand(stand, zoneSite, x, z, maskSeed)
+          }
           if (!site && roll >= stand * cover && pick >= SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) continue
         } else if (ascent) {
           if (y > treeLine || roll >= cover) continue
@@ -430,21 +453,32 @@ export const forestPass: TerrainPass = {
         let scale = 0.6 + unit(h2)
         if (site) {
           species = headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush
+          if (species === SPECIES.bush && hideWillow) continue
           scale = site.scale
           minNormal = 0.80
           respectVolcanic = site.tree || bank < 0.20
         } else if (sierra) {
           const stunted = y > 275 || Math.hypot(x + 41, z + 305) < 15
           const growth = 0.66 + 0.92 * unit(h2) ** 1.4
-          if (pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) {
+          if (!hideWillow && pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) {
             species = SPECIES.bush
             scale = growth * 0.82
           } else {
             if (roll >= stand * cover) continue
-            species = stunted ? SPECIES.alpineKrum : pick < 0.57 ? SPECIES.alpineFir : SPECIES.alpineHemlock
-            scale = growth * (y > 275 ? 0.78 : 1.04)
+            if (zoned) {
+              // Species and size by band (sierraForest.ts SIERRA_ZONE_TREES); the valley floor is the old growth.
+              const tree = sierraZoneTree(zoneSite ?? { point: { elevation: 0, zone: 'valley', within: 0 }, shelter: 0, slope: 0 }, pick, growth)
+              if (!tree) continue
+              species = SIERRA_TREE_SPECIES[tree.kind]
+              scale = tree.scale
+            } else {
+              species = stunted ? SPECIES.alpineKrum : pick < 0.57 ? SPECIES.alpineFir : SPECIES.alpineHemlock
+              scale = growth * (y > 275 ? 0.78 : 1.04)
+            }
           }
           minNormal = y > 275 ? 0.76 : 0.80
+          // Zoned: the band sets how steep a root may stand (krummholz clings to ledges near the limit).
+          if (zoned && zoneSite) minNormal = sierraZoneTree(zoneSite, 0, 1)?.minUp ?? minNormal
           // Shore plants can anchor between the stones of the moraine.
           respectVolcanic = bank < 0.20
         } else if (ascent) {

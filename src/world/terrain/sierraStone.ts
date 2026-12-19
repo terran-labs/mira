@@ -1,4 +1,4 @@
-import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, dot, float, fract, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
@@ -154,6 +154,166 @@ export function sierraStone(
   })().toVar()
 }
 
+/**
+ * The granite's sheet-joint field (#762): a 2D noise on the face's own plane (across by a world
+ * axis, down by height), shifted by the world's seeded phase. Its zero contour is a joint;
+ * positive just above one. graniteFace draws its crack lines and plate sides from it, and the
+ * snow lays its ledges on the step above, so keep this signature stable and announce any
+ * change to the field's shape.
+ */
+export function graniteSheetJoint(p: GroundNode, up: GroundNode, phase: GroundNode): GroundNode {
+  return Fn(() => {
+    const n = vec3(up)
+    const at = vec3(p).add(vec3(phase).mul(61)).toVar()
+    const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
+    const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
+    const sheet = (across: GroundNode) => mx_noise_float(vec2(float(across).mul(0.04), float(at.y).mul(0.0025)).add(41))
+    const f = float(0).toVar()
+    If(facingX.greaterThan(0), () => { f.addAssign(sheet(at.z).mul(facingX)) })
+    If(facingX.lessThan(1), () => { f.addAssign(sheet(at.x).mul(float(1).sub(facingX))) })
+    return f
+  })()
+}
+
+/**
+ * The granite's ledge bands (#762): wavy bands about 90 m tall rise up every steep face,
+ * warped by a plate noise drawn on the face's own plane. Returns vec4(t, lip, index, height):
+ * t runs from 0 at a band's foot to 1 at its lip; lip is the lip's width as a share of the
+ * band (at least 4 m, wider when a pixel is larger); index numbers the band; height is its
+ * height in metres. graniteFace steps the relief and starts its stains at each lip, and the
+ * snow lies on the lips, so keep this signature stable and announce any change to the field.
+ */
+export function graniteLedge(p: GroundNode, up: GroundNode, phase: GroundNode, broad: GroundNode,
+  footprint: GroundNode = float(0)): GroundNode {
+  return Fn(() => {
+    const n = vec3(up)
+    const at = vec3(p).add(vec3(phase).mul(61)).toVar()
+    const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
+    const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
+    const plates = (across: GroundNode) => mx_noise_float(vec2(float(across).mul(0.011), float(at.y).mul(0.016)).add(203))
+    const f = float(0).toVar()
+    If(facingX.greaterThan(0), () => { f.addAssign(plates(at.z).mul(facingX)) })
+    If(facingX.lessThan(1), () => { f.addAssign(plates(at.x).mul(float(1).sub(facingX))) })
+    const band = float(90).mul(float(broad).mul(0.3).add(1)).toVar()
+    const q = float(at.y).add(f.mul(30)).div(band).toVar()
+    const lip = max(float(4), float(footprint).mul(3)).div(band).min(0.35)
+    return vec4(q.fract(), lip, q.floor(), band)
+  })()
+}
+
+/**
+ * Large-scale granite structure that survives at a kilometre (#762). Returns a colour
+ * multiplier in xyz and shading relief in metres in w; the ground computes it once per pixel
+ * and shares it between colour and normal.
+ *
+ * - Ledges: wavy bands about 90 m tall, warped by a plate field, rise up every face. Each band
+ *   ends at a lip, which is an exfoliation step in the relief and the edge of a plate of its
+ *   own tone.
+ * - Stains: three widths, about 1.5, 5 and 20 m. They start under a lip and fade toward the
+ *   foot of the band, most faint and a few strong, and widen where the slope eases. Their
+ *   tone is dark water streak, rust or pale mineral bloom by region.
+ * - Joints: shadowed grooves about 1.5 m wide wander down steep walls in broken segments.
+ *
+ * Each field is drawn on the face's own plane: across the slope by a world axis, down it by
+ * height alone, so streaks run down the fall line on any wall or slab whatever its bearing.
+ * No texture reads. 2D noise taps per projection: three on phones, four on rich tiers, plus
+ * the shared sheet-joint field; a face
+ * takes one projection, or both in a narrow band near the diagonal. Gentle ground takes none.
+ */
+export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode, broad: GroundNode,
+  mid: GroundNode, footprint: GroundNode, rich: boolean): GroundNode {
+  return Fn(() => {
+    const out = vec4(1, 1, 1, 0).toVar()
+    const up = vec3(normal)
+    const slope = float(1).sub(up.y).toVar()
+    If(slope.greaterThan(0.08), () => {
+      const steep = smoothstep(0.22, 0.62, slope).toVar()
+      // Each world shifts every field by its own seeded phase.
+      const at = vec3(p).add(vec3(phase).mul(61)).toVar()
+      const nx = float(up.x).mul(up.x), nz = float(up.z).mul(up.z)
+      const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
+      // a: streaks (5 m), seeps (20 m). b: fine streaks (1.5 m). The ledge bands come from
+      // graniteLedge, shared with the snow's lips.
+      // The sheet joints come from graniteSheetJoint, shared with the snow's ledges.
+      const fields = (across: GroundNode) => {
+        const a = float(across), y = float(at.y)
+        return {
+          a: vec4(
+            mx_noise_float(vec2(a.mul(0.11), y.mul(0.0032))),
+            mx_noise_float(vec2(a.mul(0.032), y.mul(0.0017)).add(151)),
+            float(0),
+            float(0),
+          ),
+          b: rich ? vec2(mx_noise_float(vec2(a.mul(0.33), y.mul(0.008)).add(13)), 0) : vec2(0),
+        }
+      }
+      const fa = vec4(0).toVar(), fb = vec2(0).toVar()
+      If(facingX.greaterThan(0), () => {
+        const f = fields(at.z)
+        fa.addAssign(f.a.mul(facingX))
+        fb.addAssign(f.b.mul(facingX))
+      })
+      If(facingX.lessThan(1), () => {
+        const f = fields(at.x)
+        fa.addAssign(f.a.mul(float(1).sub(facingX)))
+        fb.addAssign(f.b.mul(float(1).sub(facingX)))
+      })
+      const foot = float(footprint)
+      const sheet = float(graniteSheetJoint(p, normal, phase)).toVar()
+
+      // Ledge bands: height rises through each band; t runs from 0 at its foot to 1 at its lip.
+      const ledge = vec4(graniteLedge(p, normal, phase, broad, foot)).toVar()
+      const t = ledge.x.toVar()
+      const lip = ledge.y.toVar()
+      const step = t.mul(float(1).sub(smoothstep(float(1).sub(lip), 1, t))).toVar()
+      // Streaks begin just under the lip and fade toward the band's foot.
+      const head = smoothstep(0, 0.8, t).mul(float(1).sub(smoothstep(float(1).sub(lip.mul(1.5)), 1, t)))
+      // Most streaks are faint; the 20 m field picks the few strong ones.
+      const strength = smoothstep(-0.3, 0.6, fa.y).pow(2).mul(0.8).add(0.2)
+      // Stains pool and widen where a wall eases into a slab.
+      const ease = smoothstep(0.15, 0.3, slope).mul(float(1).sub(smoothstep(0.35, 0.55, slope))).mul(0.14)
+      const streak = smoothstep(0.04, 0.42, fa.x.add(ease)).mul(strength)
+      const fine = rich ? smoothstep(0.12, 0.5, fb.x.add(ease)).mul(strength).mul(0.6) : float(0)
+      const seep = smoothstep(0.2, 0.55, fa.y.add(ease)).mul(0.5)
+      const wallMask = smoothstep(0.12, 0.45, slope).toVar()
+      const stain = max(max(streak, fine), seep).mul(head.mul(0.75).add(0.25)).mul(wallMask).toVar()
+      // Regional stain tone from the existing 83 m noise: water black, rust, or pale bloom.
+      const region = float(broad).add(float(mid).mul(0.35)).toVar()
+      const stainTone = mix(vec3(0.3, 0.3, 0.31), vec3(0.74, 0.56, 0.42), smoothstep(0.3, 0.55, region))
+      const stained = mix(stainTone, vec3(1.16, 1.13, 1.06), smoothstep(-0.42, -0.62, region))
+
+      // Joints: a groove about 1.5 m wide, faded with the pixel footprint instead of aliasing.
+      const width = max(float(0.05), foot.mul(0.06).add(0.004)).toVar()
+      const ink = (field: GroundNode, w: GroundNode) => float(1).sub(smoothstep(w.mul(0.35), w, float(field).abs()))
+        .mul(float(0.05).div(w).min(1))
+      // Broken into segments tens of metres long that taper rather than stop.
+      const cracks = ink(sheet, width).mul(smoothstep(0.35, 0.6, slope))
+        .mul(smoothstep(-0.6, 0.3, float(mid))).toVar()
+
+      // Plates: each band and each side of a joint takes its own tone.
+      // Blend across both the lip and the joint so no plate edge draws a line of its own.
+      const plateId = ledge.z.add(1024)
+      const across = smoothstep(-0.25, 0.25, sheet)
+      const plateA = mix(hash(plateId.toUint()), hash(plateId.add(517).toUint()), across)
+      const plateB = mix(hash(plateId.sub(1).toUint()), hash(plateId.add(516).toUint()), across)
+      const plate = mix(plateB, plateA, smoothstep(0, 0.3, t)).sub(0.5)
+        .mul(float(1).sub(smoothstep(2, 8, foot))).toVar()
+      const tone = vec3(plate.mul(0.18).add(1)).mul(mix(vec3(0.94, 0.95, 0.97), vec3(1.04, 1.02, 0.99), smoothstep(-0.2, 0.2, sheet)))
+      const lichen = smoothstep(0.25, 0.7, float(mid)).mul(float(1).sub(steep.mul(0.6))).mul(0.35)
+      const colour = tone
+        .mul(mix(vec3(1), stained, stain.mul(0.9)))
+        .mul(float(1).sub(cracks.mul(0.75)))
+        .mul(mix(vec3(1), vec3(0.78, 0.8, 0.7), lichen))
+      // Relief in metres: a step at each lip, a groove at each joint.
+      // Exfoliation steps read on domes and slabs; sheer walls keep only a faint lip.
+      const dome = smoothstep(0.1, 0.25, slope).mul(float(1).sub(smoothstep(0.5, 0.75, slope)).mul(0.75).add(0.25))
+      const relief = step.sub(0.5).mul(2).mul(dome).sub(cracks.mul(1.6))
+      out.assign(vec4(colour, relief))
+    })
+    return out
+  })()
+}
+
 export function sierraShelfSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, line: GroundNode,
   broad: GroundNode, mid: GroundNode, cavity: GroundNode): GroundNode {
   const up = vec3(normal)
@@ -163,11 +323,142 @@ export function sierraShelfSnow(p: GroundNode, normal: GroundNode, summit: Groun
   return smoothstep(-0.036, 0.041, drift).mul(smoothstep(0.58, 0.88, up.y))
 }
 
+// ---- #762 lake lane: the submerged lake bed and its wet margin (owned by the lake worker) ----
+// The glacial basin's water is clear, so what lies under it is what a player sees in the shallows.
+// The pale capillary silt and moraine gravel of the dry bank read as milky water there. Below the
+// waterline the bed becomes wet, darker granite cobbles in a brown-olive silt with a little algae,
+// darkening a step with depth (the water's own absorption does the rest). A narrow band just above
+// the waterline is wet and darker. Nothing above that band changes.
+
+/**
+ * One cobble in its cell: coverage, a tone and a hue shift, all zero at its edge. About half the
+ * cells hold none; the rest vary in size and are stretched along a random axis, so the bed reads as
+ * scattered stones rather than a pattern of dots.
+ */
+const lakeCobble = Fn(([cell, point]: [GroundNode, GroundNode]) => {
+  const h = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar()
+  h.addAssign(dot(h, h.yxz.add(33.33)))
+  const r = fract(h.xxy.add(h.yzz).mul(h.zyx)).toVar()
+  const r2 = fract(r.zxy.mul(17.37).add(r.yzx)).toVar()
+  const present = smoothstep(0.1, 0.18, r2.x)
+  const delta = point.sub(cell.add(0.5).add(r.xy.sub(0.5).mul(0.7))).toVar()
+  // Stretch along a random direction: a flattened, elongated stone.
+  const axis = vec2(r2.y.sub(0.5), r2.z.sub(0.5)).normalize()
+  const along = dot(delta, axis), across = dot(delta, vec2(axis.y.negate(), axis.x))
+  const size = mix(float(0.3), float(0.66), r.z).toVar()
+  const d2 = along.mul(along).mul(0.55).add(across.mul(across).mul(1.5)).div(size.mul(size)).toVar()
+  const cover = float(1).sub(smoothstep(0.62, 1, d2)).mul(present)
+  // Each stone has its own tone (some darker than the silt, some lighter) and a slightly lit crown.
+  const crown = float(1).sub(smoothstep(0.0, 1, d2))
+  return vec3(cover, crown.mul(0.25).add(fract(r.z.mul(7.13)).mul(0.75)).mul(cover), r2.y.sub(0.5).mul(cover))
+}, { cell: 'vec2', point: 'vec2', return: 'vec3' })
+
+/** The bed under the Sierra lake and the wet band at its edge; `ground` everywhere else. */
+function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode): GroundNode {
+  return Fn(() => {
+    const y = float(p.y).toVar()
+    const out = vec3(ground).toVar()
+    If(y.lessThan(0.45), () => {
+      const edge = y.add(float(mid).mul(0.12)).toVar()
+      // Wet margin: darker and slightly olive from 0.45 m above the waterline down to it.
+      const wetBand = float(1).sub(smoothstep(0.05, 0.45, edge))
+      out.assign(mix(out, out.mul(vec3(0.62, 0.64, 0.6)), wetBand))
+      const submerged = float(1).sub(smoothstep(-0.18, 0.06, edge)).toVar()
+      If(submerged.greaterThan(0.001), () => {
+        // Cobbles about 0.5 m across, fading to their average tone before they can alias.
+        // Warp the lattice a little so rows and columns never line up.
+        const warp = vec2(sin(float(p.z).mul(1.3).add(float(p.x).mul(0.37))), sin(float(p.x).mul(1.1).sub(float(p.z).mul(0.29))))
+        const pt = vec2(p.x, p.z).mul(1.9).add(warp.mul(0.35)).toVar()
+        const base = pt.sub(0.5).floor().toVar()
+        const stones = lakeCobble(base, pt).add(lakeCobble(base.add(vec2(1, 0)), pt))
+          .add(lakeCobble(base.add(vec2(0, 1)), pt)).add(lakeCobble(base.add(vec2(1, 1)), pt)).toVar()
+        const near = float(1).sub(smoothstep(0.08, 0.45, footprint))
+        const cover = stones.x.min(1).mul(near).toVar()
+        const inv = float(1).div(stones.x.max(1))
+        const tone = stones.y.mul(inv).toVar()
+        const hue = stones.z.mul(inv).toVar()
+        // Grey-olive glacial silt: a warmer brown read as a flat mud band at 40 m, where the cobbles fade.
+        const silt = mix(color(0x2e2f27), color(0x3e3d33), float(fine).mul(0.5).add(0.5)).toVar()
+        const algae = mix(silt, color(0x29351f), smoothstep(-0.4, 0.5, float(mid)).mul(0.5))
+        // Wet granite and darker basalt-like cobbles, some warmer, some cooler: close to the silt in value.
+        // Packed stones: the gaps between them are dark silt in shadow, and the stones' tones straddle
+        // the silt's so no single stone stands out as a pale dot.
+        const cobble = mix(color(0x24241e), color(0x4c483c), tone.add(float(fine).mul(0.12)).clamp(0, 1))
+          .mul(vec3(float(1).add(hue.mul(0.3)), float(1), float(1).sub(hue.mul(0.22))))
+        const average = mix(algae, color(0x393b34), 0.45)
+        const gaps = mix(algae, algae.mul(0.72), stones.x.min(1).mul(near))
+        const bed = mix(mix(gaps, cobble, cover), average, float(1).sub(near))
+        // Soft mottle about 3 m and 0.8 m across: algae films and the light under ripples. It
+        // breaks the 4 m terrain planes that otherwise read through clear water as flat facets
+        // with straight edges, and it crosses cell edges without following them.
+        const mottle = mx_noise_float(vec3(float(p.x).mul(0.33), float(p.z).mul(0.33), float(3.1)))
+          .mul(0.6).add(mx_noise_float(vec3(float(p.x).mul(1.25), float(1.7), float(p.z).mul(1.25))).mul(0.4))
+        const mottled = bed.mul(float(1).add(mottle.mul(mix(float(0.16), float(0.3), smoothstep(0.1, 1.2, y.negate())))))
+        // Darker and greener with depth, sooner than before: shelves 1 m down are already dim,
+        // and the water's absorption deepens it further.
+        const deep = smoothstep(0.08, 1.6, y.negate())
+        out.assign(mix(out, mottled.mul(mix(vec3(1), vec3(0.5, 0.6, 0.57), deep)), submerged))
+      })
+    })
+    return out
+  })()
+}
+/**
+ * The dry bank above the Sierra lake, from the waterline to about 2.6 m up (#762, the lake lane).
+ * It was pale moraine gravel all the way round, the dominant flaw from every view. The reference's
+ * banks are dark damp soil and turf running to the water, with sand or gravel only in a few small
+ * coves. `gravel` is the old bank colour, kept in the coves; `meadow` is the hillside above, which
+ * the turf meets without a seam. Procedural only: no sampled texture (the ground is at its limit).
+ */
+function sierraLakeBank(p: GroundNode, gravel: GroundNode, meadow: GroundNode, broad: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+  return Fn(() => {
+    const y = float(p.y).toVar()
+    // A few small coves keep their sand and gravel: a field about 50 m across, nudged by the 11 m one.
+    const coveField = mx_noise_float(vec3(float(p.x).mul(0.021), float(7.3), float(p.z).mul(0.021))).add(float(broad).mul(0.22))
+    const cove = smoothstep(0.34, 0.5, coveField).toVar()
+    // Turf: tussocky, darker and greener nearer the water.
+    const tussock = smoothstep(-0.35, 0.45, float(mid).mul(0.55).add(float(fine).mul(0.65))).toVar()
+    const turf = mix(color(0x2c3820), color(0x46532f), tussock).mul(mix(float(0.84), float(1), smoothstep(0.2, 2.2, y)))
+    // A narrow strip of dark peaty soil at the edge, broken by the tussocks.
+    const edge = float(1).sub(smoothstep(0.1, 0.6, y.add(float(fine).mul(0.14))))
+    const soil = mix(color(0x29231a), color(0x3b3226), float(fine).mul(0.5).add(0.5))
+    const bank = mix(turf, soil, edge.mul(float(1).sub(tussock.mul(0.55))))
+    // Meet the meadow at the top of the band.
+    const banked = mix(bank, meadow, smoothstep(1.3, 2.6, y))
+    return mix(banked, vec3(gravel).mul(0.88), cove)
+  })()
+}
+/**
+ * The meadow and forest floor (#762, the lake lane). Dark olive near the grass blades' bodies
+ * (#3a4a28 to #46552f) so the gaps between plants read as turf; the close-grain pale patches
+ * turn into brown duff and needle litter (#4a3f2c to #5a4c34) rather than beige soil.
+ */
+function sierraMeadowFloor(mottled: GroundNode, pale: GroundNode, dark: GroundNode, soilTone: GroundNode, warmLight: GroundNode): GroundNode {
+  const turf = mix(color(0x3a4a28), color(0x46552f), mottled)
+  const duff = mix(color(0x4a3f2c), color(0x5a4c34), float(warmLight).mul(0.5))
+  return mix(turf, duff, float(pale).mul(2.6).clamp(0, 0.85))
+    .mul(float(1).add(soilTone).sub(float(dark).mul(0.48)))
+}
+
+/**
+ * Grassy slopes keep their turf (#762, the lake lane). The talus blend put grey scree on every
+ * slope over about grade 0.3, so the hillside above the turfed bank read as a pale grey slope.
+ * Below the rock and alpine bands, slopes up to about grade 0.55 stay meadow; steeper ground,
+ * bare rock and the alpine band keep the scree and granite exactly as before.
+ */
+function sierraTurfedSlope(hillside: GroundNode, meadow: GroundNode, slope: GroundNode, rock: GroundNode, alpine: GroundNode): GroundNode {
+  const grassy = float(1).sub(smoothstep(0.12, 0.2, slope))
+    .mul(float(1).sub(float(rock).clamp(0, 1))).mul(float(1).sub(float(alpine).clamp(0, 1)))
+  return mix(hillside, meadow, grassy)
+}
+// ---- end of the lake lane's block ----
+
 /** Dry meadow, granular moraine gravel and shadowed granite under windblown snow. */
 export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode, snowLine: GroundNode | null,
   granitic = false, shelfSnow?: GroundNode, sunward?: GroundNode, closeGrain?: GroundNode,
+  face?: GroundNode,
 ): GroundNode {
   const y = float(p.y)
   const up = vec3(normal)
@@ -190,24 +481,33 @@ export function sierraLandColour(
     .clamp(-0.52, 0.52)
   const soilTone = leanSoil.mul(0.15).add(litterBed.mul(0.12)).clamp(-0.14, 0.14)
   const warmLight = float(sunward ?? 0)
+  // #762 lake lane (meadow and forest floor, owned by the lake worker): the ground between the
+  // grass is dark olive close to the blades' bodies, so gaps no longer read as bare soil; the pale
+  // close-grain patches become brown duff and litter instead of beige.
   const meadow = granitic
-    ? mix(mix(color(0x50583d), color(0x5a6046), mottled), color(0x86795d), pale.mul(warmLight.mul(0.31).add(0.66)))
-      .mul(float(1).add(soilTone).sub(dark.mul(0.48)))
+    ? sierraMeadowFloor(mottled, pale, dark, soilTone, warmLight)
     : mix(color(0x273d1e), color(0x838347), mottled).mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
   // #762: granite reflects about 0.25 to 0.35 of light. The earlier 0.55 bleached under a
   // morning sun on the walls that face it.
   const granite = mix(color(granitic ? 0x5e5952 : 0x464a50), color(granitic ? 0x9f9686 : 0xcabfae), stone.x)
     .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
-  const dryGranite = granitic && sunward
-    ? granite.mul(mix(vec3(1), vec3(1.16, 1.05, 0.88), sunward))
+  // A sunlit face once took a strong cream cast here and read as a different rock from the
+  // shaded peak beside it (#762). Keep only a slight warmth.
+  // Faces turned from the sun see only the blue sky, which made shaded granite read cold blue
+  // (worst on phones). Lean them warm, as light bounced from sunlit rock and ground would.
+  const litGranite = granitic && sunward
+    ? granite.mul(mix(vec3(1.06, 1.0, 0.93), vec3(1.05, 1.02, 0.96), sunward))
     : granite
+  const dryGranite = granitic && face ? litGranite.mul(vec4(face).xyz) : litGranite
   const alpine = smoothstep(float(summit).mul(0.43), float(summit).mul(0.69),
     y.add(float(broad).mul(36)))
   const rock = max(float(stone.w), alpine.mul(0.79)).toVar()
   const talus = smoothstep(0.055, 0.25, slope).mul(float(1).sub(smoothstep(0.30, 0.53, slope)))
     .mul(granitic ? max(float(0.46), hollow.mul(0.68)) : chips)
   const scree = mix(color(0x776f61), dryGranite, granitic ? float(0.48) : float(0.39).add(chips.mul(0.44)))
-  const hillside = mix(mix(meadow, dryGranite, rock), scree, talus.mul(0.58))
+  const screeHill = mix(mix(meadow, dryGranite, rock), scree, talus.mul(0.58))
+  // #762 lake lane: turf, not grey scree, on the grassy slopes above the lake bank.
+  const hillside = granitic ? sierraTurfedSlope(screeHill, meadow, slope, rock, alpine) : screeHill
   // The glacial basin has a physical water surface at world y=0.
   const bank = float(1).sub(granitic ? smoothstep(0.08, 2.75, y.add(float(mid).mul(0.53)))
     : smoothstep(0.25, 2.45, y.add(float(mid).mul(1.9))))
@@ -223,7 +523,9 @@ export function sierraLandColour(
       .mul(float(1).sub(wet.mul(hollow.mul(0.16).add(0.21)).clamp(0, 0.40)))
     : mix(color(0x534c40), color(0xa59b87), chips)
       .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
-  const ground = mix(hillside, gravel, bank).toVar()
+  // #762 lake lane: the bank is turf and damp soil to the water, gravel only in a few coves.
+  const ground = mix(hillside, granitic ? sierraLakeBank(p, gravel, meadow, broad, mid, fine) : gravel, bank).toVar()
+  ground.assign(sierraLakeBed(p, ground, mid, fine, footprint))
   if (snowLine === null) return ground.mul(float(1).sub(hollow.mul(0.22)))
   if (granitic && shelfSnow) {
     const snow = mix(color(0xbfc4c7), color(0xf6f3e9), mottled)

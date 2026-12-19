@@ -2,6 +2,7 @@
  * The procedural world as a `Terrain`: generation, the Rapier heightfield, the chunked
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
+import { zoneTop } from './elevationZones'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
@@ -56,7 +57,7 @@ import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpee
 import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
-import { glacialFieldPhases, LOOK_GLACIAL } from './glacialFields'
+import { glacialFieldPhases } from './glacialFields'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { requestTerrain } from './terrainWorkerClient'
@@ -65,7 +66,7 @@ import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrai
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
-import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
@@ -79,6 +80,7 @@ import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { isGlacialBasin, isSierra } from './sierraBasin'
 import { createSierraFauna } from './sierraFauna'
+import { forestOccupancy } from './forest'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -176,6 +178,7 @@ export class ProceduralTerrain implements Terrain {
     const look = createTerrainMaterial(field.nodes(), this.look.roadField)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
+    look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
@@ -228,6 +231,8 @@ export class ProceduralTerrain implements Terrain {
         (x, z) => this.sampler.heightAt(x, z),
         (x, z) => this.liquidHeightAt(x, z),
         isGlacialBasin(this.data),
+        (x, z, r) => !forestOccupancy(this.data).overlaps(x, z, r)
+          && !this.marsRocks.obstacles().some(o => Math.hypot(o.x - x, o.z - z) < o.radius + r),
       )
       : undefined
   }
@@ -279,6 +284,7 @@ export class ProceduralTerrain implements Terrain {
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
+    this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.meshes = this.makeMeshes(true)
@@ -401,7 +407,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
-    this.refreshFauna()
+    this.trees.setRenderer(() => game.renderer)
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true), 'Space bases')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
@@ -418,6 +424,8 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
+    // After the trees and the rocks: the animals plan their routes round both.
+    this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -647,8 +655,9 @@ export class ProceduralTerrain implements Terrain {
     const lake = this.data.lava.lake
     const kind = this.data.settings.kind
     const hot = kind === KIND_VOLCANIC
-    if (this.data.settings.look === LOOK_GLACIAL) {
-      // The adopted terrain seed can still differ from the next requested seed.
+    // The adopted terrain seed can still differ from the next requested seed. Glacial ice
+    // fields and Sierra granite faces (#762) both read these seeded phases.
+    {
       const phases = glacialFieldPhases(this.data.seed)
       this.look.setGlacialField(phases)
       this.clip?.look.setGlacialField(phases)
@@ -925,6 +934,7 @@ export class ProceduralTerrain implements Terrain {
     } else this.data = this.generate()
     this.sampler.data = this.data
     this.look.setSummit(this.summitHeight())
+    this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     stage(ready ? 'adopt worker heights' : 'generate')
@@ -953,6 +963,7 @@ export class ProceduralTerrain implements Terrain {
     mark = performance.now()
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
+      this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
       this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
@@ -1006,7 +1017,6 @@ export class ProceduralTerrain implements Terrain {
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
-      this.refreshFauna()
       this.monument.rebuild()
       this.spaceBases.rebuild()
       this.spawnPad.rebuild()
@@ -1021,6 +1031,7 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.rebuild()
       this.succulents.rebuild()
       this.marsRocks.rebuild()
+      this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)

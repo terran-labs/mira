@@ -28,7 +28,8 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
-import { sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
+import { graniteFace, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
+import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -578,6 +579,11 @@ export interface TerrainMaterial {
   readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
   setSummit(height: number): void
+  /**
+   * The height elevation zones measure against (elevationZones.ts zoneTop), or 0 for a world made before zones
+   * (Alpine revision 0), which keeps its earlier snow.
+   */
+  setZoneTop(height: number): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
   /** Ascent comes from the adopted terrain's Alpine kind and ascent setting. */
@@ -965,6 +971,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   const glow = uniform(1)
   const snowLine = uniform(1e6)
+  // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
+  // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
+  const zTop = uniform(200)
+  // 1 where zones apply (Alpine revision 1 and above); 0 keeps a saved world's earlier shelf snow. A uniform, so no rebuild.
+  const zOn = uniform(0)
+  const zLine = uniform(zoneSnowLine.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowLine.value)
+  const zSoft = uniform(zoneSnowSoftness.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowSoftness.value)
+  const zAspect = uniform(zoneSnowAspect.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowAspect.value)
+  const zIce = uniform(zoneIceLine.value).setGroup(renderGroup).onRenderUpdate(() => zoneIceLine.value)
+  const zHold = uniform(zoneSnowHold.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowHold.value)
+  const zScour = uniform(zoneWindScour.value).setGroup(renderGroup).onRenderUpdate(() => zoneWindScour.value)
+  const zTintU = uniform(zoneTint.value).setGroup(renderGroup).onRenderUpdate(() => zoneTint.value)
+  const zLedge = uniform(zoneLedgeSnow.value).setGroup(renderGroup).onRenderUpdate(() => zoneLedgeSnow.value)
+  const zTalusU = uniform(zoneTalusAmount.value).setGroup(renderGroup).onRenderUpdate(() => zoneTalusAmount.value)
+  const zSnowU = uniform(zoneSnowOn.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowOn.value)
+  // Zoned snow applies only where zones do and its switch is on; otherwise the earlier shelf snow.
+  const zSnowOn = zOn.mul(select(zSnowU.greaterThan(0.5), float(1), float(0)))
   const alpine = uniform(0)
   const granite = uniform(0).setGroup(renderGroup).onRenderUpdate(() => alpineGranite.value)
   const valleyPilot = uniform(0)
@@ -2163,6 +2186,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSierra = false
   let biomeGranitic = false
   let curAscentGranite: GroundNode | null = null
+  // Sierra granite's stains, joints and ledges (#762): colour multiplier xyz, relief metres w.
+  let curGraniteFace: GroundNode | null = null
+  /** Zoned snow on Sierra granite (#762): vec4(cover, ice, scour, drift) from elevationZones.zoneSnow, or null. */
+  let curZoneSnow: GroundNode | null = null
   let biomeRouteLook = false
   let biomeSparkle = false
   let biomeMars = false
@@ -2317,7 +2344,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const ascentStone = curAscentGranite
     const sierra = biomeSierra
     const granitic = biomeGranitic
-    const shelfSnow = granitic ? base.snow : undefined
+    // On zoned ground the snow is painted after the land colour (zoneSnowColour), so the land paints none of its own.
+    const zoneSnowCover = curZoneSnow
+    const shelfSnow = granitic ? (zoneSnowCover ? base.snow.mul(float(1).sub(zSnowOn)) : base.snow) : undefined
     const sierraCloseGrain = granitic ? curCloseGrain.z : undefined
     const shadeCover = coverShade
     let col = base.col
@@ -2633,11 +2662,38 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (sierra && ascentStone) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
+        // Build the shared face outside the branch below so the normal can read it too.
+        const face = granitic && curGraniteFace ? vec4(curGraniteFace).toVar() : undefined
         If(natural.greaterThan(0.002), () => {
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
-            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, face)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
+          if (zoneSnowCover) {
+            // Band colours on gentle ground (#762): forest floor, parkland, talus. Rock faces (stone exposure) and
+            // steep ground keep the land colour; snow lies over all of it below.
+            const gentle = float(1).sub(smoothstep(0.16, 0.42, float(1).sub(vec3(surfaceNormal).y)))
+            const bare = ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.85)) : float(1)
+            const zoneAmount = bare.mul(natural).mul(zTintU).mul(zOn).toVar()
+            // Talus spills over the foot of exposed granite too: only the barest faces keep their stone.
+            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural)
+              .mul(zTintU.mul(0.5).add(0.5)).mul(zTalusU).mul(zOn).toVar()
+            If(max(zoneAmount, talusAmount).greaterThan(0.002), () => {
+              const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
+              const band = zoneGroundColour(weights, mid, fine)
+              // From the montane band up only: the valley floor, its strand and banks keep the land colour.
+              out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
+              // Talus and scree below the walls, and the stony fell-field of the alpine band (zones.talus 0 skips it).
+              If(talusAmount.greaterThan(0.002), () => {
+                const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile))
+                out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
+              })
+            })
+            const zs = vec4(zoneSnowCover)
+            If(zs.x.greaterThan(0.001), () => {
+              out.assign(mix(out, zoneSnowColour(zs, surfaceNormal, sunDir, mid, fine), zs.x.mul(natural).mul(zSnowOn)))
+            })
+          }
         })
       } else if (ascentStone) {
         const stone = vec4(ascentStone).toVar()
@@ -3132,8 +3188,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
     const bedRelief = glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
-    let terrainHeight = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
+    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
+    // Ledge steps and joint grooves on exposed Sierra granite (#762).
+    if (ascentStone && curGraniteFace) {
+      terrainHeight = terrainHeight.add(float(curGraniteFace.w).mul(ascentStone.w).mul(uCliffRelief).mul(uRelief))
+    }
     const totalH = (glacial
       ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87))).add(glacial.relief)
       : terrainHeight
@@ -3197,6 +3257,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     base,
     curCloseGrain,
     curAscentGranite,
+    curGraniteFace,
     curRoadPad,
     curVein,
     curSnowShadowAmt,
@@ -3222,6 +3283,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       base = saved.base
       curCloseGrain = saved.curCloseGrain
       curAscentGranite = saved.curAscentGranite
+      curGraniteFace = saved.curGraniteFace
       curRoadPad = saved.curRoadPad
       curVein = saved.curVein
       curSnowShadowAmt = saved.curSnowShadowAmt
@@ -3254,9 +3316,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
       const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
       const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
+      curZoneSnow = null
       if (biomeGranitic && biomeSnow) {
+        // Where snow truly lies (#762, elevationZones.ts): the zoned line by aspect, shelter and wind, held on gentle
+        // ground and ledges, scoured off crests, with glacial ice in high bowls. Replaces the shelf snow.
+        // A world made before zones (zOn 0), or with zones.snow off, keeps the earlier shelf snow exactly and computes
+        // no zoned snow: the switch is a uniform, so the branch is skipped in uniform control flow.
+        const foot = worldFootprintSq.sqrt()
+        const zoned = Fn(() => {
+          const cover = vec4(0).toVar()
+          If(zSnowOn.greaterThan(0.5), () => {
+            cover.assign(zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge,
+              uGlacialPhases, foot))
+          })
+          return cover
+        })().toVar()
         const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
-        base = { ...base, snow: mix(base.snow, shelves, bareGround).toVar() }
+        curZoneSnow = zoned
+        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
       curAscentGranite = biomeSierra
@@ -3265,6 +3342,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : biomeAscent
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
+      curGraniteFace = biomeGranitic
+        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, worldFoot, richGranite).toVar()
+        : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
         : null
@@ -3416,6 +3496,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     get coverShade() { return coverShade },
     setSummit(height) {
       summit.value = Math.max(20, height)
+      zTop.value = Math.max(zTop.value, summit.value)
+    },
+    setZoneTop(height) {
+      zOn.value = height > 0 ? 1 : 0
+      if (height > 0) zTop.value = Math.max(20, height)
     },
     setGlacialField(phases) {
       uGlacialPhases.value.set(...phases)

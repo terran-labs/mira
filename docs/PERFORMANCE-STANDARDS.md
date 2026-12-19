@@ -223,6 +223,10 @@ Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 
 
 Its frame cost has not been measured on the reference phone or on an idle desktop.
 
+Alpine lake shore granite (issue #762, 18 December 2026; `src/world/terrain/SierraShoreStones.ts`, planted by `sierraShoreStoneLayout.ts`) is on the glacial basin only. Boulders, stones in the shallows and cobble aprons share the glacial erratics' lit material, instanced in blocks of 96 m: a boulder draws 320 triangles within `terrain.sierraShoreNear` of its block's stones (60 m at High and above, 0 at phone Minimal) and 80 out to the rock draw distance; a cobble draws 80 within 28 m, 20 out to 90 m and nothing beyond. Only near boulders cast a shadow. Which stones draw is an instance count (`terrain.sierraShoreStones`, a PRESET_TABLE row) over stones sorted by rank, so a stone a level leaves out costs nothing and a level change builds nothing; solid boulders, which carry colliders, and each islet's heart stone draw at every level. Counted offline on seeds 1 and 373048 (18 December 2026, `SierraShoreStones` block levels at three lake cameras): phone Minimal draws 7.7k to 15.2k triangles of shore stone, desktop High 24.9k to 89.4k. Its frame cost has not been measured.
+
+The Alpine lake's fine ripple streaks (issue #762, 19 December 2026; `surface.ts`, `water.lakeStreaks`, a PRESET_TABLE row) add one 3D noise and one sine per lake pixel within 140 m at a glancing sight line, at High and above on the desktop path only; the phone path never draws them. Their frame cost has not been measured.
+
 Dust devils on Mars (`weather.dustDevils`, issue #486, 9 December 2026; graduated to default 9 December 2026; `src/world/weather/dustDevils.ts`) draw nothing and prepare nothing on any other world or with the setting off. On Mars they are one transparent instanced draw of at most 6 instances of one 504 triangle tube, placed through one interleaved instance buffer of 24 floats a devil (three vertex buffers bound in all), written on the main thread each frame, with eight ground heights sampled round each devil's skirt for its foot to follow. There is no texture, render target or pass of their own. A fragment reads 3D noise twice and takes the scene's fog; their overdraw is the columns' screen area. How many is `weather.dustDevilCount` (none at Minimal and Low; 2 at Medium and 3 at High on a desktop; on a phone none through Medium, 2 at High and 3 at Cinematic). The three looks and every slider are uniforms: changing them builds nothing. Their frame cost has not been measured.
 
 One fog for land, sea and sky (`weather.unifiedFog`, issue #389, 7 December 2026; graduated to default 9 December 2026) adds no pass, render target or texture: it is a term in the post chain's existing output shader. With the switch off or no fog banks out it is two uniform tests a pixel and no texture read. With banks out it reads the depth buffer once on a sky pixel and five times on any other (so a ridge's edge pixels count as sky), and on sky pixels works out the banks from uniforms (no read of the fog map). The terrain and lava shaders are untouched: no sampler is added to them. Its frame cost has not been measured.
@@ -492,7 +496,8 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   generates the shared mechanical pod on demand (#621). The authored GLBs are archived in
   `tools/models/`. The runtime asset gate rejects model requests, and
   `tests/vehicles2/retired-kinds.test.ts` checks the published source tree for model files.
-  Cyber selection is gated to authenticated admins, with remote visibility in shared rooms.
+  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms,
+  and selecting Rey requires authenticated creator access.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 - **PowerVR Tensor G5 mobile shader and culling rules (13 December 2026, `#445`, `#151`):**

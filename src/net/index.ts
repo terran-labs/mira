@@ -18,6 +18,9 @@ import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
 import { resumesLegacyAlpineHost } from '../core/startWorld'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { alpineRevisionParam } from '../../shared/previewParams'
+/** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
+const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicWorldClaim } from './publicWorlds'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
@@ -786,7 +789,7 @@ export class NetClient implements System {
       const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
       const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
