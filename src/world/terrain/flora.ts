@@ -26,7 +26,7 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
-import { sierraFern, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './sierraUndergrowth'
+import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './sierraUndergrowth'
 import { seaLevel } from '../seaLevel'
 
 // ---------------------------------------------------------------------------------------
@@ -1469,12 +1469,12 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
         setTint(out, ALPINE_DAISIES[pick], 0.08, h)
       },
     },
+    // The lake world's shrubs and cushions grow in its undergrowth layer instead (#762).
+    ...((shore ? [] : [
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
-      n: 56, spacing: 1.6, forestFloor: 'low', pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
-      // The lake's bank scrub: the many-leaved low shrub, not broad flat leaves (#762).
-      ...(shore ? { geometry: sierraShrub(), far: sierraShrub(true), pockets: false, patch: false, region: false, maxRoll22: 0.48 }
-        : { geometry: cushion() }),
+      n: 56, spacing: 1.6, forestFloor: 'low' as const, pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
+      geometry: cushion(),
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)
@@ -1488,6 +1488,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
         setTint(out, ALPINE_CUSHIONS[Math.floor(c.region * 7 + unit(h, 6) * 1.5) % ALPINE_CUSHIONS.length], wild ? 0.2 : 0.1, h)
       },
     },
+    ]) as LayerSpec[]),
     {
       // Lupins: tall spikes in stands where the grass is tall, thickest by the water.
       n: 64, spacing: 3.2, geometry: lupin(), clumps: wild, maxRoll22: wild ? 0.95 : 0.8, maxHeight: treeLine80,
@@ -1524,8 +1525,9 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     ...(shore ? [{
       geometry: fern!.geometry, far: fern!.far, forestFloor: 'under' as const, undergrowth: true,
       // 96 x 1.6 m: out to about 77 m at full reach, so the banks seen across a cove carry their drifts.
-      n: 96, spacing: 1.6, share: 0.5, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }, { geometry: sierraRush(), far: sierraRush(true) },
-        { geometry: sierraShrub(false, true), far: sierraShrub(true, true) }],
+      // Shapes: fern, low shrub (also the dwarf willow, by tint and scale) and cushion. Rushes grow in
+      // the waterline layer. Every shape of a world counts against the merged draw (MAX_COVER_ROWS).
+      n: 96, spacing: 1.6, share: 0.6, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }, { geometry: sierraCushion(), far: sierraCushion(true) }],
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.85,
       grow() {},
     }, {
@@ -1544,18 +1546,19 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     }, {
       // Bank sward: the far sward mat on a coarser grid that reaches the banks seen across a cove
       // (96 x 0.8 m: about 38 m at full reach). Banks only.
+      // Shapes: the bank sward mat, and the heath and sedge turf of the subalpine and tree-limit bands.
       n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true,
+      shapes: [{ geometry: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.8,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }, {
-      n: 64, spacing: 1.6, geometry: sierraLitter(), far: sierraLitter(true), forestFloor: 'litter' as const, undergrowth: true,
+      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, undergrowth: true,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
       n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
-      far: shore ? sierraShingle(true) : undefined,
       forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)

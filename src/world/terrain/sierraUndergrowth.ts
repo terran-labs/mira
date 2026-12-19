@@ -276,3 +276,74 @@ export function sierraSward(far = false): THREE.BufferGeometry {
   }
   return b.build()
 }
+
+/**
+ * Alpine heath and sedge turf (#762) for the subalpine and tree-limit bands: a low mat about
+ * 0.45 m across of fine tawny sedge blades with heather sprigs of tiny dark leaves among them, a
+ * few carrying small pink-purple bells. Laid edge to edge it hides the ground. One small triangle
+ * a blade, leaf or bell; no far form, it is cheap already.
+ */
+export function sierraHeathMat(): THREE.BufferGeometry {
+  const b = new Builder(0.02)
+  const root = C(0x1e2414), sedge = C(0x6e6a40), tawny = C(0xa8965e), heath = C(0x2a3a1e), heathLit = C(0x4e5e30), rust = C(0x7a4a2e)
+  const bell = C(0xb070b8), bellPale = C(0xd8a8d8)
+  for (let i = 0; i < 24; i++) {
+    const a = 2.39996 * i, r = 0.42 * Math.sqrt((i + 0.5) / 24)
+    const cx = Math.cos(a) * r, cz = Math.sin(a) * r
+    const d = a + 1.3 * (r01(i + 1, 37) - 0.5), ox = Math.cos(d), oz = Math.sin(d)
+    const h = 0.05 + 0.08 * r01(i + 2, 53), w = 0.005
+    const tip = r01(i + 3, 29) < 0.4 ? tawny : sedge
+    b.tri([cx - oz * w, -0.01, cz + ox * w], [cx + oz * w, -0.01, cz - ox * w], [cx + ox * h * 0.5, h, cz + oz * h * 0.5], [root, root, tip], [0, 0, 1], 1)
+  }
+  for (let s = 0; s < 8; s++) {
+    // A heather sprig: a short dark stem of tiny leaves, sometimes a bell at its tip.
+    const a = 2.39996 * (s * 3 + 1), r = 0.36 * Math.sqrt((s + 0.5) / 8)
+    const sx = Math.cos(a) * r, sz = Math.sin(a) * r
+    const lean = a + 0.8, lx = Math.cos(lean), lz = Math.sin(lean)
+    for (let k = 0; k < 3; k++) {
+      const y = 0.015 + 0.025 * k, px = sx + lx * 0.012 * k, pz = sz + lz * 0.012 * k
+      const side = k % 2 ? 1 : -1, l = 0.022
+      b.tri([px, y, pz], [px - lz * l * side, y + 0.012, pz + lx * l * side], [px + lx * 0.014, y + 0.02, pz + lz * 0.014],
+        [heath, k === 2 ? heathLit : heath, r01(s + k, 41) < 0.15 ? rust : heathLit], [0.3, 0.5, 0.6], 1)
+    }
+    if (s % 3 === 0) {
+      const tx = sx + lx * 0.04, tz = sz + lz * 0.04
+      b.tri([tx - 0.008, 0.085, tz], [tx + 0.008, 0.085, tz], [tx, 0.1, tz + 0.006], [bell, bell, bellPale], [0.7, 0.7, 0.8], 1)
+    }
+  }
+  return b.build()
+}
+
+/**
+ * A cushion plant (moss campion, mountain avens) for sheltered tundra (#762): a tight low dome
+ * of many tiny leaves, studded with small five-pointed flowers. The far form keeps the dome
+ * as a ring of small facets and a few flowers.
+ */
+export function sierraCushion(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.02)
+  const deep = C(0x1f3418), leaf = C(0x3e5e26), lit = C(0x6a8a3c), petal = C(0xf0b8d8), white = C(0xfaf6ee), eye = C(0xd8a830)
+  const R = 0.2, H = 0.09
+  const rings = far ? 2 : 3, per = far ? 6 : 11
+  for (let ring = 0; ring < rings; ring++) {
+    const r0 = R * (1 - ring / rings), r1 = R * (1 - (ring + 1) / rings)
+    const y0 = H * (1 - (r0 / R) ** 2), y1 = H * (1 - (r1 / R) ** 2)
+    for (let k = 0; k < per; k++) {
+      const a0 = (k + 0.5 * ring) / per * Math.PI * 2, a1 = (k + 1 + 0.5 * ring) / per * Math.PI * 2, am = (a0 + a1) / 2
+      // One small leaf facet per cell of the dome, its tip lifted a little off the surface.
+      b.tri([Math.cos(a0) * r0, y0 - 0.005, Math.sin(a0) * r0], [Math.cos(a1) * r0, y0 - 0.005, Math.sin(a1) * r0],
+        [Math.cos(am) * r1, y1 + 0.012, Math.sin(am) * r1], [ring ? leaf : deep, ring ? leaf : deep, ring === rings - 1 ? lit : leaf], [0.1, 0.1, 0.2], 1)
+    }
+  }
+  const flowers = far ? 3 : 9
+  for (let i = 0; i < flowers; i++) {
+    const a = i * 2.39996, rr = R * 0.8 * Math.sqrt((i + 0.5) / flowers)
+    const x = Math.cos(a) * rr, z = Math.sin(a) * rr, y = H * (1 - (rr / R) ** 2) + 0.012
+    const col = i % 3 === 0 ? white : petal, s = far ? 0.03 : 0.018
+    for (let p = 0; p < (far ? 2 : 5); p++) {
+      const q = a + p * (Math.PI * 2 / 5)
+      b.tri([x, y + 0.003, z], [x + Math.cos(q - 0.35) * s, y, z + Math.sin(q - 0.35) * s], [x + Math.cos(q + 0.35) * s, y, z + Math.sin(q + 0.35) * s],
+        [eye, col, col], [0.3, 0.3, 0.3], 0.4)
+    }
+  }
+  return b.build()
+}
