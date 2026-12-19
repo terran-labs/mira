@@ -104,7 +104,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
    * A rounded boulder. `crown` asks for the top to stand that far above the water (a stone in
    * the shallows); otherwise it is sunk into the ground by part of its height.
    */
-  function boulder(x: number, z: number, s: number, bits: number, rank: number, crown?: number): SierraShoreStone | undefined {
+  function boulder(x: number, z: number, s: number, bits: number, rank: number, crown?: number, minNormal = 0.55): SierraShoreStone | undefined {
     if (boulders.length >= SIERRA_SHORE_BOULDER_CAP) return
     const sx = s * lerp(1.0, 1.32, unit(bits, 3))
     const sz = s * lerp(0.78, 1.0, unit(bits, 13))
@@ -114,7 +114,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     if (forest.overlaps(x, z, radius, 0.9)) return
     if (occupied.overlaps(x, z, radius * 0.5, 0)) return
     const ground = sampler.heightAndNormalAt(x, z, normal)
-    if (!Number.isFinite(ground) || normal.y < 0.55 || ground > 8 || ground < -2.6) return
+    if (!Number.isFinite(ground) || normal.y < minNormal || ground > 8 || ground < -2.6) return
     // Lowest and highest ground under the rim: a stone never floats over a hollow.
     let low = ground, high = ground
     for (let i = 0; i < 6; i++) {
@@ -133,7 +133,9 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       y = crown - sy * 0.86
       if (y - sy * 0.6 > low || y + sy * 0.86 < high + 0.08) return
     }
-    const exposed = y + sy * 0.86 - ground
+    // A stone set into a steep face is buried uphill: it needs only to stand out of the slope
+    // midway between its centre and its downhill rim.
+    const exposed = y + sy * 0.86 - (minNormal < 0.5 ? 0.5 * (ground + low) : ground)
     if (exposed < sy * 0.36) return
     const solid = radius >= SOLID_RADIUS && exposed > 0.42 && solids < SIERRA_SHORE_SOLID_CAP
     const stone: SierraShoreStone = {
@@ -201,12 +203,15 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     const banked = 1 + Math.floor(unit(form, 26) * (0.6 + 1.6 * strength))
     for (let i = 0, made = 0; i < 14 && made < banked; i++) {
       const bits = hash2(key, 400 + i, seed)
-      const up = lerp(2.5, 14, unit(bits, 4)), side = (unit(bits, 14) - 0.5) * 11
+      // Half of them on the first few metres of the face, where a steep bank rises from the water.
+      const up = i % 2 === 0 ? lerp(1.5, 5, unit(bits, 4)) : lerp(4, 14, unit(bits, 4)), side = (unit(bits, 14) - 0.5) * 11
       const px = primary.x - wx * up + tx * side, pz = primary.z - wz * up + tz * side
       const ground = sampler.heightAt(px, pz)
       if (!(ground > 0.3 && ground < 7)) continue
-      const bs = s * lerp(0.7, 1.25, unit(bits, 24)) + 0.25
-      if (boulder(px, pz, bs, bits, 0.04 + 0.5 * unit(bits, 8))) made++
+      // Smaller on the face itself: a large stone there would bury its uphill side or float downhill.
+      const bs = i % 2 === 0 ? lerp(0.65, 1.25, unit(bits, 24)) : s * lerp(0.7, 1.25, unit(bits, 24)) + 0.25
+      // A stone may rest on a steep turf face, buried on its uphill side.
+      if (boulder(px, pz, bs, bits, 0.04 + 0.5 * unit(bits, 8), undefined, 0.4)) made++
     }
     // Stones half out of the water, a few metres lakeward.
     const wading = 1 + Math.floor(unit(form, 18) * (1.5 + 2.5 * strength))
@@ -300,6 +305,17 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     if (cluster(site.x, site.z, site.key, site.strength)) {
       centres.register({ x: site.x, z: site.z, radius: spacing * 0.5, clearance: 0, category: 'shore-cluster' })
     }
+  }
+  // Steep turf faces rising from the water (a headland's flank) carry a few smaller stones on
+  // their lower metres, some with their feet in the water, so no face runs bare.
+  for (const site of shoreline) {
+    const bits = hash2(site.key, 13, seed)
+    if (unit(bits, 0) > 0.4) continue
+    const [wx, wz] = lakeward(site.x, site.z)
+    if (sampler.heightAt(site.x - wx * 4, site.z - wz * 4) - sampler.heightAt(site.x, site.z) < 1.5) continue
+    const up = lerp(0.4, 3.5, unit(bits, 10)), side = (unit(bits, 20) - 0.5) * 3
+    boulder(site.x - wx * up - wz * side, site.z - wz * up + wx * side, lerp(0.6, 1.25, unit(bits, 5)), bits,
+      0.06 + 0.5 * unit(bits, 15), undefined, 0.35)
   }
   // Loose cobble runs between the clusters.
   for (const site of shoreline) {
