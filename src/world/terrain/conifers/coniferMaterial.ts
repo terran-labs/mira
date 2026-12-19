@@ -36,7 +36,17 @@ export function coniferMaterial(atlas: THREE.Texture): THREE.MeshStandardNodeMat
 export function sprayOpacity(atlas: THREE.Texture): Node<'float'> {
   const face = normalize(cross(dFdx(positionView), dFdy(positionView)))
   const facing = face.dot(normalize(positionView)).abs()
-  const edge = smoothstep(0.06, 0.32, facing)
+  // Only near: from eye level most of a fir's flat sprays are side on, and dissolving them
+  // at 40 m leaves the crown see-through. Past 16 m a card seen edge on stays.
+  // The inner shell (foliage weight SHELL_LEAF) always dissolves where it turns edge on,
+  // or its outline reads as dark streaks up the crown.
+  const leaf = attribute('leaf', 'float')
+  const shell = leaf.lessThan(0.985).select(float(1), float(0))
+  const far = smoothstep(8, 16, positionView.length()).mul(float(1).sub(shell))
+  // Far away only the most grazing cards go: a spray seen exactly along its plane is a
+  // line at any distance (they converge on the spire as streaks), but a gentler fade
+  // would empty the crown from eye level.
+  const edge = mix(smoothstep(0.06, 0.32, facing).mul(mix(float(1), smoothstep(0.25, 0.55, facing), shell)), smoothstep(0.02, 0.12, facing), far)
   // Foliage right at the camera dissolves in the impostor hand-over's dither: gone inside
   // 1 m, solid beyond 2.5 m, so a camera among the boughs sees past them, not a green wall.
   const near = smoothstep(1, 2.5, positionView.length())

@@ -1,7 +1,7 @@
 /**
  * The conifer foliage and bark atlas, drawn needle by needle at load (issue 762).
  *
- * Layout, 1024 x 512, every tile a power of two and aligned so a plain 2x2 box
+ * Layout, 1024 x 1024 (the lower half holds the bank shrubs' leaves and alder bark), every tile a power of two and aligned so a plain 2x2 box
  * filter never mixes two tiles in any mip:
  *
  *   [ fir spray   512x256 ][ pine tufts   512x256 ]
@@ -21,22 +21,25 @@ import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, SRGBCo
 import { rng, pperlin } from '../noise'
 
 export const ATLAS_W = 1024
-export const ATLAS_H = 512
+export const ATLAS_H = 1024
 /** Alpha test shared by the material and the impostor bake. */
 export const CONIFER_ALPHA_CUTOFF = 0.5
 
-export type SprayTile = 'fir' | 'pine' | 'young'
-export type BarkTile = 'fir' | 'pine'
+export type SprayTile = 'fir' | 'pine' | 'young' | 'willow' | 'alder'
+export type BarkTile = 'fir' | 'pine' | 'alder'
 
 interface Rect { x: number; y: number; w: number; h: number }
 const SPRAY: Record<SprayTile, Rect> = {
   fir: { x: 0, y: 0, w: 512, h: 256 },
   pine: { x: 512, y: 0, w: 512, h: 256 },
   young: { x: 512, y: 256, w: 512, h: 256 },
+  willow: { x: 0, y: 512, w: 512, h: 256 },
+  alder: { x: 512, y: 512, w: 512, h: 256 },
 }
 const BARK: Record<BarkTile, Rect> = {
   fir: { x: 0, y: 256, w: 256, h: 256 },
   pine: { x: 256, y: 256, w: 256, h: 256 },
+  alder: { x: 0, y: 768, w: 256, h: 256 },
 }
 /** Texels kept clear around every spray so bilinear taps at the card edge see nothing. */
 const GUTTER = 6
@@ -222,6 +225,52 @@ function drawPineTufts(c: Canvas, tile: Rect, seed: number, dark: RGB, mid: RGB,
   }
 }
 
+/**
+ * A leafy twig seen from above: a main shoot and alternating side shoots carrying many
+ * small leaves, each a tapered blade with a midrib, some turned to show a paler underside.
+ * The clusters overlap into a full mass; no leaf is larger than a few percent of the card.
+ */
+function drawLeafSpray(c: Canvas, tile: Rect, seed: number, o: {
+  leaf: number; width: number; step: number; dark: RGB; light: RGB; under: RGB; wood: RGB
+}): void {
+  const random = rng(seed)
+  const x0 = tile.x + GUTTER + 2, x1 = tile.x + tile.w - GUTTER - 4
+  const cy = tile.y + tile.h / 2, halfH = tile.h / 2 - GUTTER - 3
+  const length = x1 - x0
+  const leafAt = (x: number, y: number, angle: number, size: number) => {
+    const l = size * (0.75 + random() * 0.45), w = o.width * (0.75 + random() * 0.4)
+    const mx = x + Math.cos(angle) * l * 0.4, my = y + Math.sin(angle) * l * 0.4
+    const ex = x + Math.cos(angle) * l, ey = y + Math.sin(angle) * l
+    const flip = random() < 0.22
+    const lit = 0.75 + random() * 0.4
+    const face = scale(flip ? o.under : mix(o.dark, o.light, random()), lit)
+    const edge = scale(face, 0.82)
+    c.stroke(tile, x, y, mx, my, 0.8, w, edge, face)
+    c.stroke(tile, mx, my, ex, ey, w, 0.4, face, scale(face, 1.06))
+    c.stroke(tile, x, y, ex, ey, 0.7, 0.3, scale(face, 0.7), scale(face, 0.8), 0.55)
+  }
+  const shoot = (ax: number, ay: number, angle: number, reach: number, depth: number) => {
+    const ex = ax + Math.cos(angle) * reach, ey = ay + Math.sin(angle) * reach
+    let side = random() < 0.5 ? -1 : 1
+    for (let s = 6; s < reach; s += o.step * (0.8 + random() * 0.4)) {
+      const t = s / reach
+      const px = ax + Math.cos(angle) * s, py = ay + Math.sin(angle) * s
+      leafAt(px, py, angle + side * (0.6 + random() * 0.5), o.leaf * (0.65 + 0.35 * Math.sin(Math.PI * Math.min(1, 0.2 + t))))
+      if (depth === 0 && random() < 0.3 && reach - s > o.leaf * 2) {
+        shoot(px, py, angle + side * (0.5 + random() * 0.3), Math.min(reach - s, halfH * (0.4 + random() * 0.4)), 1)
+      }
+      side = -side
+    }
+    leafAt(ex, ey, angle, o.leaf * 0.8)
+    c.stroke(tile, ax, ay, ex, ey, depth ? 1.1 : 2, 0.8, o.wood, o.wood, 0.7)
+  }
+  shoot(x0, cy, 0, length, 0)
+  for (let x = x0 + 30; x < x1 - 40; x += 26 + random() * 18) {
+    const side = random() < 0.5 ? -1 : 1
+    shoot(x, cy, side * (0.45 + random() * 0.35), halfH * (0.55 + random() * 0.45), 0)
+  }
+}
+
 /** Furrowed bark: vertical plates between dark fissures, broken by cross checks. */
 function drawBark(c: Canvas, tile: Rect, seed: number, plate: RGB, fissure: RGB, ridges: number): void {
   for (let y = 0; y < tile.h; y++) for (let x = 0; x < tile.w; x++) {
@@ -264,6 +313,10 @@ export function coniferAtlasLevels(): { data: Uint8Array; width: number; height:
   drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
   drawBark(c, BARK.fir, 7624, srgb(0x93766a), srgb(0x3e2a22), 7)
   drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
+  // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
+  drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
+  drawLeafSpray(c, SPRAY.alder, 7627, { leaf: 15, width: 8.5, step: 7, dark: srgb(0x2f4f24), light: srgb(0x6f9a45), under: srgb(0x7f9563), wood: srgb(0x5d5444) })
+  drawBark(c, BARK.alder, 7628, srgb(0x8d8a80), srgb(0x4a463e), 3)
 
   // Unpremultiply the composited strokes, then give clear texels the mean foliage colour
   // of their tile so filtering never pulls black into an edge.
