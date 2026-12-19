@@ -1,6 +1,4 @@
 import { expect, it } from 'vitest'
-import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
-import { plantSierraShoreStones } from '../../src/world/terrain/sierraShoreStoneLayout'
 import { CREATURE_ACTIVITIES, bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/terrain/sierraFauna/species'
@@ -11,18 +9,14 @@ import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 // players looking at the same deer in different places.
 // Every seed at revision 0 (today's basin) and revision 1 (the basin frame turns and moves it).
 it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, on planted hooves', (seed, revision) => {
-  const { terrain, sampler, ground, frame, pad, trees } = sierraWorld(seed, revision)
+  const { ground, frame, pad, trees, rocks, inRock } = sierraWorld(seed, revision)
   // Every collider the terrain reports near the deer: trunks, solid erratics and shore boulders.
-  // At revision 1 the rocks, like the forest, are not yet placed through the basin frame, so
-  // they are left out there (sierraWorlds.ts).
-  const erratics = revision ? [] : plantSierraErratics(terrain, sampler)
-  const rocks = revision ? [] : [...erratics, ...plantSierraShoreStones(terrain, sampler, erratics)].filter(rock => rock.solid)
-  if (!revision) expect(rocks.length, 'solid rocks to route round').toBeGreaterThan(0)
+  expect(rocks.length, 'solid rocks to route round').toBeGreaterThan(0)
   const family = homeIn(frame, SIERRA_DEER_FAMILY)
-  const inRock = (x: number, z: number, r: number) => rocks.some(rock => Math.hypot(rock.x - x, rock.z - z) < rock.radius + r)
+  // Deer keep a hand's breadth further off rocks than the game's own disc test asks.
   const world = {
     seed, ground, water: WATER,
-    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees?.overlaps(x, z, r) && !inRock(x, z, r + .45),
+    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r) && !inRock(x, z, r + .45),
   }
   const plan = planCreatures(world, [family])
   const late = planCreatures(world, [family])
@@ -57,7 +51,7 @@ it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, 
       if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.roll)) throw Error(`Non-finite body, ${label}`)
       if (!(ground(pose.x, pose.z) > WATER)) throw Error(`Body over water, ${label}`)
       if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the arrival pad, ${label}`)
-      if (trees?.overlaps(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a tree, ${label}`)
+      if (trees.overlaps(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a tree, ${label}`)
       if (inRock(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a rock, ${label}`)
       farthest = Math.max(farthest, Math.hypot(pose.x - family.home.x, pose.z - family.home.z))
       if (pose.graze > .9 || pose.drink > .9) grazed = true

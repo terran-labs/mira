@@ -14,6 +14,8 @@ import { smoothstep } from '../noise'
 import type { HeightSampler } from '../sampler'
 import { terrainFloraSeed } from '../settings'
 import { makeSierraShoreField } from '../sierraShore'
+import { sierraBasinFrame } from '../sierraBasinFrame'
+import { sierraForestActive } from '../sierraForest'
 
 /** 0 bare or shingle to 1 a lush, tall sward; undefined where the world grows no Sierra floor. */
 export function sierraCover(sampler: HeightSampler): ((x: number, z: number) => number) | undefined {
@@ -22,7 +24,9 @@ export function sierraCover(sampler: HeightSampler): ((x: number, z: number) => 
   const data = sampler.data
   // The plant seed groundcover.ts plants with, so the shore's turf and shingle patches match.
   const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
-  const shoreAt = makeSierraShoreField(data.size, seed, (x, z) => sampler.heightAt(x, z))
+  // The same basin frame groundcover.ts plants the shore with, so the shore follows the lake.
+  const frame = sierraForestActive(data) ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
+  const shoreAt = makeSierraShoreField(data.size, seed, (x, z) => sampler.heightAt(x, z), frame)
   const meadowGrass = sierraMeadowGrass.value
   const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
   const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }

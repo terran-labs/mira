@@ -9,9 +9,9 @@ import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 // spot forever, a paw that skates or a leg that cannot reach it, a body or paw that jumps, an
 // animal in the lake or on the arrival pad, or two players seeing it in different places.
 // Small feet step fast, so the clock is sampled finely enough to see every swing.
-// Every seed at revision 0 and 1; at revision 1 trees are left out (sierraWorlds.ts).
+// Every seed at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts).
 it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
-  const { ground, frame, pad, trees, world, sampler } = sierraWorld(seed, revision)
+  const { ground, frame, pad, trees, inRock, world, sampler } = sierraWorld(seed, revision)
   const groups = smallGroupsIn(frame)
   const plan = planCreatures(world, groups)
   const late = planCreatures(world, groups)
@@ -49,7 +49,8 @@ it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sie
         if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.roll)) throw Error(`Non-finite body, ${label}`)
         if (!(ground(pose.x, pose.z) > WATER)) throw Error(`Body over water, ${label}`)
         if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the arrival pad, ${label}`)
-        if (trees?.overlaps(pose.x, pose.z, .5 * species.radius * scale)) throw Error(`Inside a tree, ${label}`)
+        if (trees.overlaps(pose.x, pose.z, .5 * species.radius * scale)) throw Error(`Inside a tree, ${label}`)
+        if (inRock(pose.x, pose.z, .5 * species.radius * scale)) throw Error(`Inside a rock, ${label}`)
         if (!pose.moving) stood = true
         if (!frame) { x0 = pose.x; z0 = pose.z }
         farthest = Math.max(farthest, Math.hypot(pose.x - x0, pose.z - z0))
@@ -117,13 +118,15 @@ it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sie
 // The swimming beaver: always on open water, never up the bank, never a jump, and the same
 // for every player. It may dive out of sight when crowded, but where it is comes from the clock.
 it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
-  const { ground, frame } = sierraWorld(seed, revision)
+  const { ground, frame, trees, inRock } = sierraWorld(seed, revision)
   const lane = swimHome(ground, frame)
   expect(lane, `a lane on seed ${seed} revision ${revision}`).toBeDefined()
   if (!lane) return
   const spec = swimmingBeaverGroup(lane)
-  const plan = planCreatures({ seed, ground, water: WATER }, [spec])
-  const late = planCreatures({ seed, ground, water: WATER }, [spec])
+  // As the mount plans it: round every trunk and solid rock, islets and boulders included.
+  const swimWorld = { seed, ground, water: WATER, clear: (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && !inRock(x, z, r) }
+  const plan = planCreatures(swimWorld, [spec])
+  const late = planCreatures(swimWorld, [spec])
   const group = plan.groups[0], member = group.members[0], species = member.spec.species
   expect(member.legs.length, 'a planned loop').toBeGreaterThan(0)
   const surface = () => WATER
@@ -140,6 +143,7 @@ it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, 
     for (const along of [-species.radius, 0, species.radius]) {
       if (!(ground(pose.x + along * pose.hx, pose.z + along * pose.hz) < WATER)) throw Error(`Swimmer on the bank, ${label}`)
     }
+    if (inRock(pose.x, pose.z, .5 * species.radius)) throw Error(`Swimmer inside a rock, ${label}`)
     if (!pose.moving) stood = true
     if (frame) {
       const moved = Math.hypot(pose.x - old.x, pose.z - old.z)

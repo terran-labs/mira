@@ -8,7 +8,7 @@ import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 // A visit is a walk off the shared round and back. What a player would see as a bug: a hoof that
 // skates, a body that jumps when the visit begins or ends, an animal that walks into the person
 // or the lake, or one that does not end up exactly where the rest of the room expects it.
-// Every seed at revision 0 and 1; at revision 1 trees are left out (sierraWorlds.ts).
+// Every seed at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts).
 it.each(SIERRA_WORLDS)('lets the fawn visit a patient person and return to its place, seed %i, revision %i', (seed, revision) => {
   const { ground, frame, pad, trees, world } = sierraWorld(seed, revision)
   const plan = planCreatures(world, [homeIn(frame, SIERRA_DEER_FAMILY)])
