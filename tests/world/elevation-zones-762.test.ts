@@ -28,6 +28,10 @@ it('runs the zones in order from valley to snow, and grows nothing at or above r
     const zone = zoneOf(e).zone, index = order.indexOf(zone)
     expect(index).toBeGreaterThanOrEqual(last)
     last = index
+    if (zone === 'treeLimit') {
+      // At the tree limit only krummholz: upright trees there are the wrong picture (owner direction, #762).
+      for (const pick of [0, 0.5, 0.99]) expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, pick, 1)?.kind).toBe('krum')
+    }
     if (zone === 'rock' || zone === 'snow') {
       expect(zoneTreeDensity(zoneOf(e), 1)).toBe(0)
       expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, 0.5, 1)).toBeNull()
