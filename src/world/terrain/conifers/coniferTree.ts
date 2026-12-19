@@ -97,7 +97,7 @@ export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit:
       stem, sway: 0.5, spray: 'fir', bark: 'fir', fullness: 0.64, flag: 0, deadLimbs: false, tint: [0.96, 1, 1.02],
     }
     case 'pine': return {
-      form, height: CONIFER_HEIGHT.pine, radius: 5.0, limit, crownBase: 0.14, spacing: [0.5, 0.85], boughs: [3, 5],
+      form, height: CONIFER_HEIGHT.pine, radius: 5.0, limit, crownBase: 0.14, spacing: [0.42, 0.68], boughs: [4, 6],
       // A broad, round-shouldered crown with a blunt top.
       profile: t => Math.sin(Math.PI * Math.min(1, 0.35 + t * 0.75)) ** 0.7 * (1 - t ** 3 * 0.5),
       pitch: t => lerp(-0.18, 0.6, t), droop: 0.38, lift: 0.62,
@@ -467,13 +467,13 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       // A fan of tufts at the limb's end, as a pine shoot forks into its candles.
       const endDir = tangentAt(b, 0.9)
       const flatEnd = norm(v3(endDir.x, 0, endDir.z))
-      const tipLen = Math.min(1.2, L * 0.28 + 0.35)
+      const tipLen = Math.min(1.5, L * 0.34 + 0.45)
       tuft(path(0.72), endDir, tipLen, b.tone, hero ? 3 : 2)
       for (const side of [-1, 1]) {
         const d = norm(add(turn(flatEnd, side * lerp(0.5, 0.8, random()), -0.25), endDir, 0.5))
         tuft(path(lerp(0.62, 0.72, random())), d, tipLen * lerp(0.7, 0.9, random()), b.tone * 0.95, hero ? 2 : 1)
       }
-      const twigs = Math.max(1, Math.round(L / (hero ? 0.55 : 1.0)))
+      const twigs = Math.max(1, Math.round(L / (hero ? 0.8 : 1.5)))
       for (let k = 0; k < twigs; k++) {
         const s = lerp(0.25, 0.7, (k + 0.5) / twigs)
         const flat = norm(v3(tangentAt(b, s).x, 0, tangentAt(b, s).z))
@@ -483,7 +483,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
           flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
         const reach = Math.min(1.1, L * lerp(0.2, 0.32, random()))
         if (hero) limb([path(s), add(path(s), dir, reach * 0.4)], 0.018, 0.008, 3)
-        tuft(add(path(s), dir, reach * 0.3), dir, reach * 0.9 + 0.3, b.tone * 0.92, hero ? 2 : 1)
+        tuft(add(path(s), dir, reach * 0.3), dir, reach * 1.05 + 0.4, b.tone * 0.92, hero ? 2 : 1)
       }
       continue
     }
