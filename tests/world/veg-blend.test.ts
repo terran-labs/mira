@@ -8,8 +8,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { defaultForChannel, params } from '../../shared/params'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../shared/previewParams'
 import { GroundCover } from '../../src/world/terrain/groundcover'
+import { SPECIES } from '../../src/world/terrain/forest'
+import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { recordSierraErraticContacts } from '../../src/world/terrain/sierraFootprints'
 import { SeabedLife } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import {
@@ -171,6 +174,63 @@ describe('plants blended into the ground (#330)', () => {
       field.end()
       expect(field.data.every((v) => v === 0)).toBe(true)
     } finally { field.dispose() }
+  })
+
+  it('draws the visible edge of a large seat beyond the shade reach without wrapping across the map', () => {
+    const field = new PuddleField()
+    try {
+      field.begin(0, 0)
+      field.splat(PUDDLE_REACH + 1, 0, 1, 1)
+      expect(field.data.some(v => v > 0)).toBe(false)
+      field.splatFootprint(PUDDLE_REACH + 1, 0, 5, .4, 3)
+      field.end()
+      expect(field.valueAt(PUDDLE_REACH - 2, 0)).toBeGreaterThan(0)
+      expect(field.valueAt(-PUDDLE_REACH, 0)).toBe(0)
+    } finally { field.dispose() }
+  })
+
+  it('keeps seated Sierra roots and rocks shaded across quality changes and clears their shade on off or world swap', () => {
+    const world = params.snapshot('world'), client = params.snapshot('client')
+    applyPlanet('alpine', 5, { fresh: true })
+    const data = generateTerrain(5, currentTerrainSettings(), { size: 128, resolution: 17, passes: [] })
+    data.trees = Float32Array.of(-62, 1, 0, 1, SPECIES.alpineFir)
+    recordSierraErraticContacts(data, [{ x: -57, y: 1, z: 0, sx: 2, sy: 1.4, sz: 1.5,
+      yaw: 0, pitch: 0, roll: 0, radius: 2, variant: 0, solid: true, footMinY: 1 }])
+    const sampler = new HeightSampler(data), camera = new THREE.PerspectiveCamera()
+    camera.position.set(64, 3, 0)
+    const cover = new GroundCover(new THREE.Scene(), sampler, camera)
+    try {
+      for (const level of [1, 2, 3]) {
+        cover.setLevel(level, 6)
+        cover.update(.2)
+        expect(puddleDepth()).toBeGreaterThan(0)
+        expect(puddles.valueAt(66, 0)).toBeGreaterThan(0)
+        expect(puddles.valueAt(71, 0)).toBeGreaterThan(0)
+      }
+      params.set(vegBlend.def.id, 0)
+      cover.update()
+      expect(puddleDepth()).toBe(0)
+      expect(puddles.valueAt(66, 0)).toBe(0)
+      params.set(vegBlend.def.id, 1)
+      cover.update()
+      expect(puddles.valueAt(71, 0)).toBeGreaterThan(0)
+      params.set(vegContactShade.def.id, 0)
+      cover.update()
+      expect(puddles.valueAt(71, 0)).toBe(0)
+      params.set(vegContactShade.def.id, vegContactShade.def.default)
+      cover.update()
+      expect(puddles.valueAt(71, 0)).toBeGreaterThan(0)
+      sampler.data = { ...data, settings: { ...data.settings, alpineRelief: 3 } }
+      cover.rebuild()
+      expect(puddleDepth()).toBe(0)
+      expect(puddles.valueAt(71, 0)).toBe(0)
+      cover.update()
+      expect(puddles.valueAt(66, 0)).toBe(0)
+    } finally {
+      cover.dispose()
+      params.applySnapshot(world, 'preset')
+      params.applySnapshot(client, 'preset')
+    }
   })
 
   // Bug: the preview on, and lone plants have no shade under them; or the preview off, and the

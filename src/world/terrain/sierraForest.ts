@@ -1,15 +1,21 @@
 import type { TerrainData } from './generate'
-import { alpineLandscapeEnabled } from './alpineValley'
+import { isSierra } from './sierraBasin'
 import { hash2, perlin, pperlin, smoothstep } from './noise'
 
 export const SIERRA_PAD = { x: 0, z: 24, radius: 26 }
 export const SIERRA_TREE_LINE = 510
+/** Crown height in metres at unit scale, shared with the lake's reflection trace. */
+export const SIERRA_CROWN_HEIGHT = { fir: 19.4, hemlock: 16.8, krum: 9.3, willow: 1.55 } as const
 /** The rendered lake crests 0.075 m above its zero datum. */
 export const SIERRA_PLANT_HEIGHT = 0.42
 export const SIERRA_ROOT_DRY_HEIGHT = 0.21
+export const SIERRA_WILLOW_RADIUS = 2.2
+/** Upper bound for the stand field, also used to skip impossible rolls before sampling ground. */
+export const SIERRA_STAND_MAX = 0.94
+export const SIERRA_BANK_WILLOW_CHANCE = 0.38
 
 export function sierraForestActive(data: Pick<TerrainData, 'settings'>): boolean {
-  return data.settings.alpineRelief === 3 && alpineLandscapeEnabled(data)
+  return isSierra(data)
 }
 
 // Separate patches on the inlet points, then dry pockets across the lake and behind launch.
@@ -22,7 +28,7 @@ const POCKETS = [
   [-245, -364, 45, 54], [218, 83, 51, 40], [-196, 250, 51, 50], [141, 295, 51, 48],
 ] as const
 
-export function sierraStandField(size: number, seed: number) {
+export function sierraStandField(size: number, seed: number, glacial = false) {
   const pockets = POCKETS.map(([x, z, rx, rz], i) => {
     const hash = hash2(i, 31, seed)
     const drift = i < 9 ? 1.4 : 5.5
@@ -30,8 +36,26 @@ export function sierraStandField(size: number, seed: number) {
   })
   const period = Math.max(1, Math.round(size / 138))
   const frequency = period / size
+  const edgePeriod = period * 4
+  const edgeFrequency = edgePeriod / size
   return (x: number, y: number, z: number): number => {
+    // Keep the lake's open sightlines. Outside the surveyed groves, let a
+    // broad shelter field collect trees on broken, seed-specific shoulders.
+    // Both frequencies repeat across the edges of the world.
+    let wood = 0
+    if (glacial && (y > 235 || Math.abs(x) > 150 || z > 80 || z < -380)) {
+      const shelter = pperlin(x * frequency, z * frequency, seed + 48, period, period)
+      const ragged = pperlin(x * edgeFrequency, z * edgeFrequency, seed + 52, edgePeriod, edgePeriod)
+      const pocket = smoothstep(0.23, 0.43, shelter + 0.23 * ragged)
+      const outer = smoothstep(0, 94, Math.max(Math.abs(x) - 150, z - 80, -z - 380))
+      const line = 362 + 110 * shelter + 42 * ragged
+      const altitude = smoothstep(165, 295, y)
+      // Fewer, smaller stands on ledges above the main belt. Steep faces
+      // and wet ground are rejected separately by the forest pass.
+      wood = pocket * Math.max(outer, altitude) * (0.66 - 0.40 * altitude) * (1 - smoothstep(line - 65, line, y))
+    }
     if (y > 265) {
+      if (glacial) return wood
       const shelter = 0.5 + 0.5 * pperlin(x * frequency, z * frequency, seed + 48, period, period)
       const line = 345 + 165 * shelter
       return 0.061 * smoothstep(0.40, 0.77, shelter) * smoothstep(265, 323, y) * (1 - smoothstep(line - 74, line, y))
@@ -42,9 +66,10 @@ export function sierraStandField(size: number, seed: number) {
       const r2 = dx * dx + dz * dz
       if (r2 < 1.34) footprint = Math.max(footprint, 1.34 - r2)
     }
-    if (!footprint) return 0
+    if (!footprint) return wood
     const ragged = perlin(x / 28, z / 24, seed + 16) * 0.32
-    return 0.94 * smoothstep(0.18, 0.58, footprint + ragged) * (1 - 0.82 * smoothstep(170, 265, y))
+    const shore = SIERRA_STAND_MAX * smoothstep(0.18, 0.58, footprint + ragged) * (1 - 0.82 * smoothstep(170, 265, y))
+    return Math.max(wood, shore)
   }
 }
 
@@ -57,4 +82,120 @@ export function sierraLaunchClear(x: number, z: number, crown: number): boolean 
 export function sierraBankCover(x: number, y: number, z: number): number {
   if (y > 20 || Math.abs(x) > 167 || z > 13 || z < -397) return 0
   return smoothstep(0.37, 2.6, y) * (1 - smoothstep(9, 20, y))
+}
+
+const ANIMAL_PADS = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2.8], [-13, 0, 2]] as const
+const D = Math.SQRT1_2
+const BANK_DIRECTIONS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
+const ISLET_TREES = [[-45, -306], [-38, -301]] as const
+const WILLOW_BANKS = [[-20, -22], [20, -16], [-68, -121], [79, -248], [-49, -308], [-32, -302]] as const
+const HEADLAND_FIRS = [[-27, -21], [-26, -27], [27, -14], [28, -22]] as const
+
+export function sierraIsletFootprint(x: number, z: number): boolean {
+  return Math.hypot((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24) < 1
+}
+
+export function sierraShorePlantClear(x: number, z: number, crown: number): boolean {
+  if (!sierraLaunchClear(x, z, crown)) return false
+  const approachEnd = Math.max(-65 - z, z - SIERRA_PAD.z, 0)
+  if (Math.hypot(x, approachEnd) < 3.8 + crown) return false
+  return sierraWildlifeClear(x, z, crown)
+}
+
+/** Stems and boulders must leave the same room for wildlife. */
+export function sierraWildlifeClear(x: number, z: number, crown: number): boolean {
+  if (Math.abs(x) > 17 + crown || z < -66 - crown || z > 9 + crown) return true
+  if (ANIMAL_PADS.some(([ax, az, r]) => Math.hypot(x - ax, z - az) < r + crown + 1)) return false
+  // Includes fallback swim lanes, travel during each stroke and the wake.
+  const dx = Math.max(-15.6 - x, x - 14.6, 0)
+  const dz = Math.max(-65 - z, z + 12, 0)
+  return Math.hypot(dx, dz) >= crown + 1
+}
+
+interface ShorePlantSite {
+  slot: number
+  x: number
+  z: number
+  scale: number
+  tree: boolean
+}
+
+/** The tall willow crowns sit behind the low lip, with their existing girth and rooted spring. */
+export function sierraHeadlandWillowHeight(x: number, z: number, scale: number): number {
+  const bank = x < 0 ? x >= -39 && x <= -23.5 : x >= 25 && x <= 39
+  return bank && z >= -22 && z <= -7 ? scale * (1 + 0.46 * smoothstep(1, 1.21, scale)) : scale
+}
+
+/** Survey two pairs behind the inlet points. Forest placement can reject every trial for a slot. */
+export function sierraHeadlandFirSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  HEADLAND_FIRS.forEach(([x, z], slot) => {
+    const companion = slot % 2 === 1
+    if (companion && cover < 0.55) return
+    const scale = (companion ? 0.31 : 0.36) + 0.04 * ((hash2(slot, 51, seed) & 255) / 255)
+    const trials: { site: ShorePlantSite; score: number }[] = []
+    const phase = 2 * Math.PI * ((hash2(slot, 53, seed) & 1023) / 1024)
+    for (let i = 0; i < 20; i++) {
+      const radius = Math.sqrt(i / 19) * 3.5
+      const azimuth = phase + 2.39996323 * i
+      const sx = x + radius * Math.cos(azimuth), sz = z + radius * Math.sin(azimuth)
+      // The rock and water lanes occupy the inner tips, with the trees on the landward edges.
+      if (x < 0 ? sx > -24.5 : sx < 25 && sz > -27) continue
+      const y = heightAt(sx, sz)
+      if (!(y >= SIERRA_PLANT_HEIGHT && y <= 5.6)) continue
+      const outward = Math.sign(x)
+      const shelter = Math.max(heightAt(sx + outward * 4, sz), heightAt(sx + outward * 8, sz + 2)) - y
+      const score = 0.34 * Math.min(3, shelter) + 0.24 * Math.min(y, 2) - 0.21 * radius
+      trials.push({ site: { slot, x: sx, z: sz, scale, tree: true }, score })
+    }
+    trials.sort((a, b) => b.score - a.score)
+    for (const { site } of trials) sites.push(site)
+  })
+  return sites
+}
+
+/** Candidates in preference order within each slot. Forest placement still checks the rooted footprint. */
+export function sierraShorePlantSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  ISLET_TREES.forEach(([x, z], slot) => {
+    if (slot > 0 && cover < 0.5) return
+    const scale = (slot === 0 ? 0.77 : 0.61) + 0.09 * ((hash2(slot, 41, seed) & 255) / 255)
+    for (const [dx, dz] of [[0, 0], ...BANK_DIRECTIONS]) {
+      const sx = x + dx * 2.5, sz = z + dz * 2.5
+      if (sierraIsletFootprint(sx, sz)) sites.push({ slot, x: sx, z: sz, scale, tree: true })
+    }
+  })
+  WILLOW_BANKS.forEach(([x, z], bank) => {
+    const candidates: { x: number; z: number; shelter: number; y: number }[] = []
+    const phase = 2 * Math.PI * ((hash2(bank, 43, seed) & 1023) / 1024)
+    for (let i = 0; i < 44; i++) {
+      const angle = phase + i * 2.39996323, reach = 2.2 * Math.sqrt(i)
+      const sx = x + reach * Math.cos(angle), sz = z + reach * Math.sin(angle)
+      if (bank >= 4 && !sierraIsletFootprint(sx, sz)) continue
+      const y = heightAt(sx, sz)
+      if (!(y >= SIERRA_PLANT_HEIGHT && y <= 5.6)) continue
+      let wet = false, open = 0, shelter = 0
+      for (const [dx, dz] of BANK_DIRECTIONS) {
+        const edge = heightAt(sx + 8 * dx, sz + 8 * dz)
+        const horizon = heightAt(sx + 24 * dx, sz + 24 * dz)
+        wet ||= edge < -0.1 || heightAt(sx + 12 * dx, sz + 12 * dz) < -0.1
+        if (edge <= y + 3 && horizon <= y + 11) open++
+        shelter = Math.max(shelter, edge - y)
+      }
+      if (wet && open >= 4) candidates.push({ x: sx, z: sz, y, shelter: smoothstep(0.3, 4, shelter) })
+    }
+    const layers = Math.min(3, Math.ceil(cover * 4))
+    for (let layer = layers - 1; layer >= 0; layer--) {
+      // Favor low exposed cushions at the lip and taller stems against a bank.
+      const score = (c: typeof candidates[number]) => layer === 0 ? -c.y : c.shelter + 0.11 * c.y
+      candidates.sort((a, b) => score(b) - score(a))
+      for (const c of candidates) {
+        const scale = 0.62 + 0.27 * layer + 0.19 * c.shelter
+        sites.push({ slot: 2 + bank * 3 + layer, x: c.x, z: c.z, scale, tree: false })
+      }
+    }
+  })
+  return sites
 }

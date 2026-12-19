@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
+  abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
@@ -53,7 +53,7 @@ import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
-import { useWaterLighting } from './headlightGlint'
+import { useWaterLighting, WaterLightingModel } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 export { buildBedTexture, type WaterBed } from './bed'
@@ -65,7 +65,8 @@ import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
 import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { createMobileSeaSurface } from './mobileSea'
-import { alpineLakeLook } from './alpineLakeLook'
+import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
+import { createSierraCanopyBed, type SierraCanopy } from './sierraCanopyBed'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -90,6 +91,7 @@ export interface WaterSurface {
   update(level: number): void
   /** The bed under the water, from `buildBedTexture`: depth per pixel, not per sea vertex. */
   setBed(bed: WaterBed): void
+  setSierraCanopy?(data: SierraCanopy): void
   setIceLine(line: number): void
   /** The sky reflection capture. Mirrored at full strength, not at the scene's subdued fill. */
   setEnvironment(texture: THREE.Texture | null): void
@@ -796,6 +798,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   useWaterLighting(material)
   const p = positionWorld
   const bedMap = texture(NO_BED)
+  const glacialGravel = alpineAscentLake && mode === 'sea' ? uniform(0).setGroup(renderGroup) : null
+  const sierraBed = glacialGravel ? createSierraCanopyBed((texture, glacial) => {
+    bedMap.value = texture
+    glacialGravel.value = Number(glacial)
+  }) : null
+  if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
@@ -1315,8 +1323,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   })).toConst() as N
   const chopWarpMidVec = vec4(CHOP_WARP[0][1], CHOP_WARP[1][1], CHOP_WARP[2][1], CHOP_WARP[3][1])
   // The sea and still water: chop and fine ripples driven by the room's shared wind and clock.
-  const windDetail = Fn(() => {
+  const windDetailData = Fn(() => {
       const nx = float(0).toVar(), cx = float(0).toVar(), cz = float(0).toVar(), lostDetail = float(0).toVar()
+      const lakeRipples = sierraBed ? vec2(0).toVar() : null
       const where = detailOn.greaterThan(0.5).and(uIsRiver.not().or(settle.greaterThan(0.001)))
       If(where, () => {
         const driftHere = seaDrift.toVar()
@@ -1371,6 +1380,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
             const hasRipple = rippleSeen.greaterThan(0.001).and(rippleResolved(CHOP[longCount][0]).greaterThan(0.001))
             If(hasRipple, () => {
               const n3 = waterNoise3DFn(vec3(p.x.mul(1.7).add(seaSeedOffset.x), p.z.mul(1.7).add(seaSeedOffset.y), driftHere.mul(1.6).add(31.7))).toVar()
+              const fineSlope = lakeRipples ? vec2(0).toVar() : null
               Loop(CHOP.length - longCount, ({ i }) => {
                 const idx = i.add(longCount)
                 const cg = chopGeomArr.element(idx) as N
@@ -1380,9 +1390,17 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
                 const slope = rippleShare.mul(cp.x).mul(weight)
                 const keep = resolved(cg.x).mul(facet).mul(rippleSeen.mul(rippleResolved(cg.x)))
                 const warp = n1.mul(cp.y).add(n2.mul(cp.z)).add(n3.mul(cp.w))
-                const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+                const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+                const r = fineSlope ? slot.toVar() : slot
                 cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
+                if (fineSlope) fineSlope.addAssign(r.xy)
               })
+              if (lakeRipples && fineSlope) {
+                lakeRipples.assign(vec2(
+                  fineSlope.x.mul(seaWindDir.x).sub(fineSlope.y.mul(seaWindDir.y)),
+                  fineSlope.x.mul(seaWindDir.y).add(fineSlope.y.mul(seaWindDir.x)),
+                ))
+              }
             }).Else(() => {
               lostDetail.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y))
             })
@@ -1397,8 +1415,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
           lostDetail.addAssign(noiseSlope.mul(noiseSlope).mul(0.5))
         })
       })
-      return vec4(cx, cz, lostDetail, nx)
-    })().toVar()
+      // Sierra carries the short slope alongside the existing result. Both consumers
+      // depend on the same evaluation of the wind field.
+      return lakeRipples ? mat3(vec3(cx, cz, lostDetail), vec3(nx, lakeRipples), vec3(0)) : vec4(cx, cz, lostDetail, nx)
+    })().toVar() as N
+  const windDetail = sierraBed ? vec4(windDetailData.element(0), windDetailData.element(1).x) : windDetailData
+  const lakeRipples = sierraBed ? windDetailData.element(1).yz : null
   const detailShare = mix(float(1), settle, waterModeU.y)
   lost = lost.add(windDetail.z.mul(detailShare))
   sx = sx.add(windDetail.x.mul(detailShare))
@@ -1443,9 +1465,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   sz = sz.toVar()
   const slopeSq = sx.mul(sx).add(sz.mul(sz)).toVar()
   const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1))).toVar()
-  const worldNormal = upNormal.mul(faceDirection)
-  // worldNormal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
-  material.normalNode = cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
   const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
@@ -1454,7 +1473,21 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // The same shallow-to-deep palette applies wherever this water flows or collects.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
   const lakeLook = alpineAscentLake ? alpineLakeLook : null
+  const sierra = sierraBed ? sierraLakeLook : null
+  const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
   const toEye = toCam.mul(invDist)
+  // The resolved short band already lives in upNormal. Put a little more of that
+  // band into glancing reflections without changing the base slope or tracing again.
+  const reflectionRipples = lakeRipples
+    ? lakeRipples.mul(detailShare).mul(float(1).sub(smoothstep(0.08, 0.54, toEye.y))).mul(0.55).toVar()
+    : vec2(0)
+  const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples) : upNormal
+  const skySlope = lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : null
+  const surfaceNormal = skySlope
+    ? select(faceDirection.greaterThan(0), vec3(skySlope.x, upNormal.y, skySlope.y).normalize(), upNormal)
+    : upNormal
+  // cameraViewMatrix is orthonormal, so the view-space normal needs no further normalization.
+  material.normalNode = cameraViewMatrix.mul(vec4(surfaceNormal.mul(faceDirection), 0)).xyz
   const opticalGrazing = lakeLook ? lakeLook.grazing(grazingHere, upNormal, toEye) : grazingHere
   // The water's own colour by the length of water along the sight line (#731), not the depth below.
   const path = sightPath(depth, grazingHere).toVar()
@@ -1555,7 +1588,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
             const lines = hermite(sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)), 0.76, 1 / 0.22).toVar()
             If(lines.greaterThan(0.001), () => {
               const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(hermite(toShore, 0, invShoreRoll)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
-              sFoam.assign(max(sFoam, roll))
+              // Sierra V4's shallow roll obeys the same shore foam control as its shore band.
+              sFoam.assign(max(sFoam, glacialGravel ? roll.mul(mix(float(1), shoreFoam, glacialGravel)) : roll))
             })
           })
         })
@@ -1601,6 +1635,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
       })
       outRiverFade.assign(mix(hermite(sightPath(depth, grazingHere), 0.02, 1 / 0.33), float(1), settle).mul(mix(hermite(edge, 0, 1 / RIVER_SKIRT), float(1), settle.mul(whole))).mul(thin))
     })
+    // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
+    if (glacialGravel) {
+      If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1)) })
+    }
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
   const shoreClear = shoreFoamState.x
@@ -1609,7 +1647,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
-  const extinction = lakeLook ? negInvClarity1.mul(lakeLook.extinction) : negInvClarity1
+  const extinction = lakeLook ? negInvClarity1.mul((sierra ?? lakeLook).extinction) : negInvClarity1
   const foamOpacity = foam.mul(0.9)
   const surfaceOpacity = Fn(() => {
     // Plain blending reads along the straight screen ray. Its bed estimate uses the local
@@ -1635,7 +1673,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     }
     return mix(lifted, color(FOAM), foam.mul(0.9))
   })() as N
-  const above = lakeLook ? lakeLook.gravel(aboveBody, p.xz, depth, path, toEye, dist, foam) : aboveBody
+  const lakeBody = sierra ? sierra.body(aboveBody, depth, foam) : aboveBody
+  const above = sierra && glacialGravel ? sierra.gravel(lakeBody, p.xz, depth, path, toEye, dist, foam, glacialGravel)
+    : lakeLook ? lakeLook.gravel(lakeBody, p.xz, depth, path, toEye, dist, foam) : aboveBody
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
@@ -1809,20 +1849,32 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   })()
   // The sun's (or the night key's) glint and crest light are drawn as emission but are reflected
   // light: deep in a cave the water cannot see the sky they come from (#715). 1 outside a cave.
-  const glint = lakeLook ? sunPathGlow.mul(lakeLook.glint) : sunPathGlow
-  let aboveLight = glint.add(crestLight)
-  let ambientAccess = float(1)
-  if (lakeLook && mode === 'sea') {
-    const cosine = upNormal.dot(toEye).clamp(0, 1).toVar()
-    const ray = upNormal.mul(cosine.mul(2)).sub(toEye).toVar()
-    const land = lakeLook.landscape(p, ray, bedAt, sunDir, sunLightCol, false)
+  const glint = sierra ? sunPathGlow.mul(sierra.glint(depth, lakeGust)) : lakeLook ? sunPathGlow.mul(lakeLook.glint) : sunPathGlow
+  const aboveLight = glint.add(crestLight)
+  if (sierra && glacialGravel) {
+    const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()
+    const ray = lakeNormal.mul(cosine.mul(2)).sub(toEye).toVar()
+    const land = sierra.landscape(p, ray, xz => {
+      const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
+      return packed.add(vec2(bedFrame.z, 0))
+    }, sunDir, sunLightCol, false, glacialGravel, grazingHere.sub(toEye.y), ray.y)
     // Replace the masked sky reflection with the light returned by the valley.
     // The reflected component is independent of the water column's extinction.
     const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
-    const fresnel = float(1).sub(cosine).pow(5).mul(0.98).add(0.02)
+    const fresnel = sierra.fresnel(cosine, depth, float(1))
     const gain = strength.mul(fresnel).mul(float(1).sub(foamOpacity)).mul(daylightAt(p, float(1)))
-    aboveLight = aboveLight.add(land.rgb.mul(gain).mul(liquidDaylightNode))
-    ambientAccess = land.w.mul(0.85).add(0.15)
+    const landReflection = land.rgb.mul(gain).mul(caveSkyAccess(positionWorld))
+    // Mask the reflected sky in the lighting model. Using material AO here also
+    // darkens indirect diffuse across the lake wherever the terrain trace hits.
+    material.setupLightingModel = () => new class extends WaterLightingModel {
+      override indirect(builder: THREE.NodeBuilder): void {
+        super.indirect(builder)
+        const { indirectSpecular } = (builder.context as { reflectedLight: { indirectSpecular: N } }).reflectedLight
+        If(faceDirection.greaterThan(0), () => {
+          indirectSpecular.assign(indirectSpecular.mul(land.w).add(landReflection))
+        })
+      }
+    }()
   }
   material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
   // The captured hull and sky already took the water column's extinction. Only the
@@ -1876,7 +1928,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // Roughness alone still lets the capture light the underside as a blurred blue sky. Under
   // water the surface outside Snell's window reflects the dark water below, so occlude nearly
   // all ambient and reflected light there and leave the top exactly as it is.
-  material.aoNode = select(faceDirection.greaterThan(0), ambientAccess, float(0.1))
+  material.aoNode = select(faceDirection.greaterThan(0), float(1), float(0.1))
 
   configureWaterFog(material)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
@@ -1891,7 +1943,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   })
   const absorbExtra = Fn(([distance]: [N]) => {
     const out = vec3(1).toVar()
-    const opticalDistance = lakeLook ? distance.mul(lakeLook.extinction) : distance
+    const opticalDistance = lakeLook ? distance.mul((sierra ?? lakeLook).extinction) : distance
     If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(opticalDistance))) })
     return out
   })
@@ -1928,12 +1980,14 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
 
   return {
     material,
+    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      bedMap.value = bed.texture
+      if (sierraBed) sierraBed.setBed(bed)
+      else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },

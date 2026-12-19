@@ -904,7 +904,10 @@ export class Volcanics implements System {
       : (this.ocean ??= createWaterSurface('sea'))
     if (previousSea !== this.newSea) this.sunDirtyMask |= 1
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
-    if (isSierra(data)) this.newSea.setColours(0x338c84, 0x083949)
+    if (isSierra(data)) {
+      this.newSea.setColours(0x338c84, 0x083949)
+      this.newSea.setSierraCanopy?.(data)
+    }
     setWaterSplitBed(this.bed)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is

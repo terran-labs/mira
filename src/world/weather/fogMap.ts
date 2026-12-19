@@ -88,6 +88,8 @@ export interface FogMap {
 }
 
 export interface FogGround {
+  /** A glacial lake occupies the low-water plane. Its fog ends at the basin rim. */
+  freshwaterBasin?: boolean
   size: number
   heightAt(x: number, z: number): number
   /** 'water', 'lava' or null for dry ground. */
@@ -299,7 +301,19 @@ export function buildFogMap(
       // blurred so neighbouring cells of one hollow share it.
       // The seeded fine noise breaks the top into an uneven, wispy surface.
       data[o + 2] = Math.max(0, h[i] + VALLEY_FILL * (diff > 0 ? diff : 0) + (pf - 0.5) * valleyRough2)
-      if (alpineAscent) {
+      if (ground.freshwaterBasin) {
+        // A marine bank can drift hundreds of metres inland. Here the cold
+        // pool follows the lake and collects at the feet of the shore trees.
+        // The existing distance transforms include the islands and coves.
+        const inland = toWater[i] * cell
+        const shelter = (1 - smooth(5, 22, h[i])) * (1 - smooth(20, 85, inland))
+        const shore = water[i] ? 1 - smooth(8, 78, toLand[i] * cell) : 1
+        data[o] *= shelter
+        data[o + 1] = shelter * shore * Math.min(1, broken)
+        // Keep the mist top close to the water even where the adjacent
+        // cliffs would raise the ordinary valley average by hundreds of metres.
+        data[o + 2] = 6 + 7 * pf
+      } else if (alpineAscent) {
         // Use the authored basin for the valley channel on this route. Terrain, water
         // and open sky all see the same bank through the existing fog graph.
         const px = -half + (x + 0.5) * cell

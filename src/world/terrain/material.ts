@@ -28,7 +28,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
-import { sierraLandColour, sierraStone } from './sierraStone'
+import { sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -1971,38 +1971,64 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   const worldFoot = worldFootprintSq.sqrt().toVar()
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
+  // A stretched grain in the ground plane. Use the same transform for its
+  // position and derivatives so grazing pixels filter across the short axis.
+  const duffCoordinates = (at: GroundNode) => vec3(
+    float(at.x).mul(0.60).add(float(at.z).mul(0.34)), at.y,
+    float(at.z).mul(1.13).sub(float(at.x).mul(0.64)),
+  )
 
   /**
-   * The close octaves of grain (3.1, 8.7 and 23 to the metre; sub-pixel 23/m omitted on leanMobile),
+   * The close octaves of grain (primary, 8.7 and 23 to the metre; 23/m omitted on lean mobile),
    * packed as `vec2(closeSum, grainMix)` once inside `camDist < 60` so normal, colour, and roughness
-   * share one evaluation without carrying separate octaves or recomputing the fade.
+   * share one evaluation. Sierra also packs a ground colour channel weighted
+   * toward the isotropic octaves, without changing the existing two outputs.
    */
-  const makeCloseGrain = (withMicro23: boolean): GroundNode => Fn(() => {
-    const out = vec2(0).toVar()
-    If(camDist.lessThan(60).and(uDetail.greaterThan(0)), () => {
-      const r31 = resolved(3.1).toVar()
-      If(r31.greaterThan(0.001), () => {
-        const g0 = mx_noise_float(p.mul(3.1)).mul(r31).toVar()
+  const makeCloseGrain = (withMicro23: boolean, sierra = false): GroundNode => Fn(() => {
+    const out = sierra ? null : vec2(0).toVar()
+    const sierraOut = sierra ? vec3(0).toVar() : null
+    const near = camDist.lessThan(60)
+    const detail = uDetail.greaterThan(0)
+    const primaryFrequency = sierra ? (withMicro23 ? 2.55 : 1.45) : 3.1
+    const sierraPrimary = sierra ? Fn(() => {
+      const dx = duffCoordinates(pDx).toVar(), dy = duffCoordinates(pDy).toVar()
+      const cycles = max(dx.dot(dx), dy.dot(dy)).sqrt().mul(primaryFrequency)
+      return float(1).sub(smoothstep(0.28, 0.78, cycles))
+    })().toVar() : undefined
+    If(sierra ? near : near.and(detail), () => {
+      const primary = sierraPrimary ?? resolved(primaryFrequency).toVar()
+      If(primary.greaterThan(0.001), () => {
+        const g0 = mx_noise_float((sierra ? duffCoordinates(p) : p).mul(primaryFrequency)).mul(primary).toVar()
         const sum = g0.mul(0.05).toVar()
         const mixSum = g0.mul(0.5).toVar()
+        // The duff's long axis can still resolve on a grazing pixel while
+        // its short axis is lost. Fade that colour separately; roughness
+        // and the close normal retain their existing filtered signals.
+        const fragments = sierra ? g0.mul(0.19)
+          .mul(float(1).sub(smoothstep(0.095, 0.27, worldFoot))).toVar() : null
         const r87 = resolved(8.7).toVar()
-        If(r87.greaterThan(0.001), () => {
+        const secondary = r87.greaterThan(0.001)
+        If(sierra ? secondary.and(detail) : secondary, () => {
           const g1 = mx_noise_float(p.mul(8.7)).mul(r87).toVar()
           sum.addAssign(g1.mul(0.02))
           mixSum.addAssign(g1.mul(0.3))
+          if (fragments) fragments.addAssign(g1.mul(0.78))
           if (withMicro23) {
             const r23 = resolved(23).toVar()
             If(r23.greaterThan(0.001), () => {
               const g2 = mx_noise_float(p.mul(23)).mul(r23).toVar()
               sum.addAssign(g2.mul(0.008))
               mixSum.addAssign(g2.mul(0.2))
+              if (fragments) fragments.addAssign(g2.mul(0.28))
             })
           }
         })
-        out.assign(vec2(sum, mixSum.mul(invHermite(camDist, 6, 1 / 54))))
+        const fade = invHermite(camDist, 6, 1 / 54)
+        if (sierraOut && fragments) sierraOut.assign(vec3(sum, mixSum.mul(fade), fragments.mul(fade)))
+        else if (out) out.assign(vec2(sum, mixSum.mul(fade)))
       })
     })
-    return out
+    return sierraOut ?? out ?? vec2(0)
   })().toVar()
   const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
   let leanMobile = wantLeanMobile()
@@ -2135,6 +2161,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeAlpine = false
   let biomeAscent = false
   let biomeSierra = false
+  let biomeGranitic = false
   let curAscentGranite: GroundNode | null = null
   let biomeRouteLook = false
   let biomeSparkle = false
@@ -2288,6 +2315,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
     const glacial = curGlacial
     const ascentStone = curAscentGranite
+    const sierra = biomeSierra
+    const granitic = biomeGranitic
+    const shelfSnow = granitic ? base.snow : undefined
+    const sierraCloseGrain = granitic ? curCloseGrain.z : undefined
     const shadeCover = coverShade
     let col = base.col
     const curZone = withAlpine ? base.zone : float(0)
@@ -2447,6 +2478,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .add(roadSignals.x)
         .add(paved)
         .add(roadAlongWave.x)
+      // Anchor the shared grain before the natural-ground branch so colour
+      // and the other material outputs can reference it in the same scope.
+      if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
       if (withWetShore) anchorNode = anchorNode.add(shoreWet)
       if (withSnow) anchorNode = anchorNode.add(curSnow)
       if (withRouteLook) {
@@ -2597,10 +2631,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
         })
       }
-      if (biomeSierra && ascentStone) {
+      if (sierra && ascentStone) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
-          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine, worldFoot, withSnow ? snowLine : null)
+          const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
+          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
         })
       } else if (ascentStone) {
@@ -2610,13 +2646,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (withWetShore) {
-        If(shoreWet.greaterThan(0.001), () => {
+        // Sierra's natural bank already darkens toward the water. Keep the
+        // shared wet colour where the underlying pad and road still show.
+        const wetColour = granitic ? shoreWet.mul(max(paved, max(padMask, padShoulder))).toVar() : shoreWet
+        If(wetColour.greaterThan(0.001), () => {
           out.assign(Fn((_: unknown[], builder: GroundNode) => {
             if (useShaderF16(builder)) {
               enableF16(builder)
-              return terrainShoreWetF16({ col: out, shoreWet })
+              return terrainShoreWetF16({ col: out, shoreWet: wetColour })
             }
-            return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet)
+            return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), wetColour)
           })())
         })
       }
@@ -2759,7 +2798,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })()
       em = em.add(color(KALRAITH_OBSIDIAN_COLORS.seamGlow).mul(kalraithVein).mul(0.52))
     }
-    if (withSnow) em = em.add(vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45).mul(curSnowShadowAmt))
+    if (withSnow) {
+      const snowSky = biomeGranitic ? vec3(0.027, 0.031, 0.036) : vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45)
+      em = em.add(snowSky.mul(curSnowShadowAmt))
+    }
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
@@ -3150,7 +3192,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
-    | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0)
+    | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -3206,13 +3248,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
         roadWeather: roadWeather ?? undefined,
       })
-      curCloseGrain = makeCloseGrain(!leanMobile)
+      // The wider Sierra primary octave remains available to colour on
+      // tiers that omit close normal detail. Fine octaves keep the tier gate.
+      curCloseGrain = makeCloseGrain(!leanMobile, biomeGranitic)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
-      const bareGround = smoothstep(0, 1, aboveSea)
-        .mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1))
+      const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+      const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
+      if (biomeGranitic && biomeSnow) {
+        const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
+        base = { ...base, snow: mix(base.snow, shelves, bareGround).toVar() }
+      }
       const richGranite = rich && geoTier2 && !leanMobile
       curAscentGranite = biomeSierra
-        ? sierraStone(p, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
+        ? sierraStone(p, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite,
+          biomeGranitic, biomeGranitic ? sierraJointInputs(p, uInvWorldSize, pDx, pDy, surfaceNormal) : undefined)
         : biomeAscent
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
@@ -3419,7 +3468,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextSnow = snowLine.value < 10000
       const nextAlpine = look === LOOK_ALPINE
       const nextAscent = nextAlpine && ascent
-      const nextSierra = ascent && relief === 3
+      const nextGranitic = ascent && relief === 4
+      const nextSierra = nextGranitic || (ascent && relief === 3)
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS
@@ -3433,7 +3483,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextWetShore = wantWetShore(nextLava)
       if (
         nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
-        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra
+        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra || nextGranitic !== biomeGranitic
         || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
         || nextMars !== biomeMars || nextLeanMobile !== leanMobile || includeDecking !== prevDecking
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
@@ -3448,6 +3498,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeAlpine = nextAlpine
         biomeAscent = nextAscent
         biomeSierra = nextSierra
+        biomeGranitic = nextGranitic
         biomeRouteLook = nextRouteLook
         biomeSparkle = nextSparkle
         biomeMars = nextMars

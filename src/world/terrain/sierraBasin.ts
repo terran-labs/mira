@@ -1,8 +1,15 @@
 import type { TerrainData, TerrainPass } from './generate'
 import { KIND_ALPINE } from './settings'
+import { makeGraniticRelief } from './sierraRelief'
 
 export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
-  return settings.kind === KIND_ALPINE && settings.alpineAscent === 1 && settings.alpineRelief === 3
+  return settings.kind === KIND_ALPINE && settings.alpineAscent === 1
+    && (settings.alpineRelief === 3 || settings.alpineRelief === 4)
+}
+
+/** Only the new lake has freshwater ecology. Earlier worlds keep their solid scenery. */
+export function isGlacialBasin(data: Pick<TerrainData, 'settings'>): boolean {
+  return data.settings.alpineRelief === 4 && isSierra(data)
 }
 
 const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
@@ -89,7 +96,68 @@ function profilePower(x: number) {
   return square * fourth * Math.sqrt(Math.sqrt(fourth))
 }
 
-function makeShape(seed: number) {
+/** A tilted bedrock rib with a broad lee ramp and two broken waterline ledges. */
+function skerryHeight(x: number, z: number, seed: number, bed: number): number {
+  const dx = x + 43, dz = z + 304
+  if (Math.abs(dx) > 31 || Math.abs(dz) > 34) return bed
+  const along = 0.8 * dx - 0.6 * dz
+  const across = 0.6 * dx + 0.8 * dz
+  const reach = norm(along / 30, across / 24)
+  if (reach >= 1) return bed
+
+  // Break the edges at scales the native grid can sample. Leave the central
+  // rib smooth across both existing krum root footprints.
+  const broken = smooth(5, 12, Math.abs(across))
+  const edge = across + broken * (noise(along / 7, across / 9, seed + 211) - 0.5) * 4.4
+  const flank = smooth(7, 17, edge) + smooth(6, 13, -edge)
+  const ends = smooth(6, 23, along) + smooth(8, 20, -along)
+  const split = smooth(8, 12, -edge + along * 0.17) * (1 - smooth(2, 8, Math.abs(along + 6)))
+  const crown = 3.85 - 0.095 * along + 0.035 * across - 5.9 * flank - 5.15 * ends - 0.72 * split
+  // Taper the low submerged apron into the original lake bed before it
+  // reaches the outer lake. The water plane and its shoreline still use Y=0.
+  return lerp(Math.max(bed, crown), bed, smooth(0.73, 1, reach))
+}
+
+/** Cut a longer west rib and a shorter east shelf into the existing inlet flanks. */
+function makeInletRibs(seed: number, cell: number) {
+  const banks = [
+    { x: 24.2, z: -24, length: 11.5, width: 6.8, strike: 0.31, bench: 0.28 },
+    { x: 24.8, z: -20, length: 8.8, width: 6.4, strike: -0.19, bench: 0.50 },
+  ].map((bank, i) => ({
+    ...bank,
+    x: bank.x + (hash(i, 111, seed) - 0.5) * 1.6,
+    z: bank.z + (hash(i, 113, seed) - 0.5) * 3,
+    strike: bank.strike + (hash(i, 117, seed) - 0.5) * 0.16,
+  }))
+  // The reserved swim and wildlife strip fits in |x| < 17 m here. Keep
+  // the adjoining triangles outside the strip, including on coarser grids.
+  const inner = 17 + cell * Math.SQRT2
+  return (x: number, z: number, ground: number): number => {
+    if (Math.abs(x) < inner) return ground
+    const bank = banks[x < 0 ? 0 : 1]
+    const along = (z - bank.z) / bank.length
+    const across = (Math.abs(x) - bank.x - (z - bank.z) * bank.strike) / bank.width
+    const edge = Math.max(Math.abs(along), Math.abs(across))
+    if (edge >= 1) return ground
+
+    // The crest falls to a submerged toe. An offset fracture leaves a ledge
+    // on the channel side and an unbroken tie into the higher woodland.
+    const ramp = smooth(-0.87, bank.bench, along)
+    const split = 0.52 * (1 - smooth(-0.64, -0.12, across + 0.19 * along))
+    const profile = -0.57 + 1.98 * ramp - split * smooth(-0.7, 0.05, along)
+    const feather = (1 - smooth(0.30, 1, edge))
+      * smooth(-1.6, -0.62, ground) * (1 - smooth(0.78, 1.55, ground))
+    // Leave deep water, higher root ground and the existing shallow wet
+    // connection intact. A dry cut keeps at least its original planting floor.
+    const target = ground < 0
+      ? Math.min(profile, Math.max(ground, -0.14))
+      : Math.max(profile, Math.min(ground, 0.5))
+    return ground + clamp(target - ground, -1.1, 1.1) * feather
+  }
+}
+
+/** Base valley profile before pad grading, inlet ribs and the outer divide blend. */
+function makeSierraBasinShape(seed: number, glacial: boolean) {
   const alternate = seed === 1
   // These are separate glacial basins. The alternate bends the high dividing
   // range northwest and breaks up its right wall into staggered buttresses.
@@ -122,7 +190,7 @@ function makeShape(seed: number) {
       * (1 - smooth(12, 42, Math.abs(z + 248 - (x - 79) * 0.37)))
     const inlet = 18 * (1 - smooth(12, 48, Math.abs(z + 185 - x * 0.11)))
       * smooth(40, 110, Math.abs(x - center))
-    const island = 66 * (1 - smooth(0.24, 1, norm((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24)))
+    const island = glacial ? 0 : 66 * (1 - smooth(0.24, 1, norm((x + 41) / 19, (z + 305 + (x + 41) * 0.36) / 24)))
     const inside = shore + (inlet - 95 * left - 97 * right - island) * smooth(21, 38, launchDistance)
     const floorNoise = noise(x * 0.013, z * 0.013, seed + 12)
     const valleyY = 1.8 + floorNoise * 3.1
@@ -142,8 +210,9 @@ function makeShape(seed: number) {
       }
     }
     if (inside > 0) {
-      return Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
+      const bed = Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
         - smooth(0, 8, inside) * noise(x * 0.12, z * 0.12, seed + 9) * 0.65)
+      return glacial ? skerryHeight(x, z, seed, bed) : bed
     }
     const shoreY = Math.max(moraine,lerp(-inside * 0.105, valleyY, smooth(1.2, 24, -inside)))
     if (launchDistance <= 120) return shoreY
@@ -183,8 +252,11 @@ export const sierraBasinPass: TerrainPass = {
   name: 'sierraBasin',
   run(data) {
     const { size, resolution: n, cell, layout, heights } = data
-    const shape = makeShape(data.seed)
+    const glacial = isGlacialBasin(data)
+    const shape = makeSierraBasinShape(data.seed, glacial)
+    const inletRibs = glacial ? makeInletRibs(data.seed, cell) : null
     const half = size / 2
+    const relief = data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
     const start = Math.min(346, half * 0.52)
     const scale = Math.max(1, 2650 / half)
     const pad = {x:0, z:24, dirX:0, dirZ:1}
@@ -203,17 +275,27 @@ export const sierraBasinPass: TerrainPass = {
     let summit = -Infinity, sx = 0, sz = 0
     for (let j=0;j<n;j++) {
       const z = j*cell - half
+      const shapeInlet = z > -38 && z < -9 ? inletRibs : null
       const wz = .5*smooth(.87,1,Math.abs(z)/half)
       const otherZ = z - Math.sign(z)*size
       for (let i=0;i<n;i++) {
         const x = i*cell - half
         const wx = .5*smooth(.87,1,Math.abs(x)/half)
         const otherX = x - Math.sign(x)*size
-        let y = sample(x,z)
-        if (wx) y = lerp(y,sample(otherX,z),wx)
-        if (wz) {
-          const across = sample(x,otherZ)
-          y = lerp(y, wx ? lerp(across,sample(otherX,otherZ),wx) : across,wz)
+        // Keep the outer wall blend off the inlet, lake, launch and wildlife
+        // shelf. The isolated rock uses its own profile within the lake.
+        const useRelief = relief ? smooth(0, 85, Math.max(Math.abs(x) - 170, -z - 380, z - 85)) : 0
+        let y: number
+        if (relief && useRelief === 1) {
+          y = relief(x, z)
+        } else {
+          y = sample(x,z)
+          if (wx) y = lerp(y,sample(otherX,z),wx)
+          if (wz) {
+            const across = sample(x,otherZ)
+            y = lerp(y, wx ? lerp(across,sample(otherX,otherZ),wx) : across,wz)
+          }
+          if (relief && useRelief > 0) y = lerp(y, relief(x, z), useRelief)
         }
         // A low shelf behind the inlet with a smooth transition to the strand.
         const distance = norm(x,z-pad.z)
@@ -221,6 +303,7 @@ export const sierraBasinPass: TerrainPass = {
           const falloff = smooth(26, z<pad.z ? 34+19*smooth(-5,16,z) : 53, distance)
           y = lerp(2.45,y,falloff)
         }
+        if (shapeInlet && Math.abs(x) >= 20 && Math.abs(x) < 36) y = shapeInlet(x, z, y)
         heights[j*n+i] = y
         if(y>summit){summit=y;sx=x;sz=z}
       }

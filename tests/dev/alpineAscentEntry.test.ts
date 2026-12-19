@@ -50,7 +50,7 @@ describe('Alpine Ascent entry', () => {
     expect(isParallelRoom(room)).toBe(true)
     expect(roomFromQuery(alpineAscentPlaytestURL(lab).searchParams)).not.toBe(room)
 
-    expect(applyStartWorld(query, null)).toEqual({ saved: null, source: 'link' })
+    expect(applyStartWorld(query, null)).toEqual({ saved: null, source: 'link', freshAlpineSelection: false })
     expect(currentPlanet().id).toBe('alpine')
     expect(worldSeed.value).toBe(373048)
     expect(joinRoom(room, currentPlanet().id)).toEqual({ room, recipe: null })
@@ -107,7 +107,7 @@ describe('Alpine Ascent entry', () => {
     const raw = JSON.stringify(previous)
     expect(parseResume(raw)).toEqual(previous)
     const query = alpineAscentPlaytestURL(lab).searchParams
-    expect(applyStartWorld(query, { getItem: () => raw })).toEqual({ saved: null, source: 'link' })
+    expect(applyStartWorld(query, { getItem: () => raw })).toEqual({ saved: null, source: 'link', freshAlpineSelection: false })
     expect(currentTerrainSettings().alpineAscent).toBe(1)
     expect(currentTerrainSettings().treeCover).toBeGreaterThan(0)
   })

@@ -19,6 +19,7 @@
 import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
 import { exactPublicBase } from '../../shared/publicRooms'
+import { isParallelRoom } from '../net/parallel'
 
 export const PUBLIC_PREFIX = 'public-'
 
@@ -45,6 +46,16 @@ export const recipeOfWorld = (code: string | null | undefined): string | null =>
 export function namesItsOwnWorld(query: URLSearchParams, currentSeed: number): boolean {
   const seed = linkSeed(query)
   return seed !== null && seed === currentSeed
+}
+
+/** A room name entered by the player can address an existing world or a new one. */
+export function isNamedWorldRoom(room: string): boolean {
+  return !isDefaultRoom(room) && !exactPublicBase(canonicalRoom(room)) && !isParallelRoom(room)
+}
+
+/** Decide at Play, after the last Room edit and any automatic private room assignment. */
+export function proposesNamedAlpine(room: string, recipe: string, freshAlpineSelection: boolean): boolean {
+  return freshAlpineSelection && recipe === 'alpine' && isNamedWorldRoom(room)
 }
 
 export function joinRoom(asked: string, currentRecipe: string): { room: string; recipe: string | null } {

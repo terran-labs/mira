@@ -763,6 +763,24 @@ describe('Room idle reset', () => {
   const parked = (p: Peer) => room.receive(p, state([0, 0, 0], [0, 0, 0], { paused: true }))
   const live = (p: Peer) => room.receive(p, state([0, 0, 0]))
 
+  it.each([false, true])('keeps the same ground for a parked player and a Sierra visitor (parked support %s)', supported => {
+    const a = join('Parked', {}, supported ? { alpineRelief4: true } : {})
+    for (let elapsed = 0; elapsed < IDLE_RESET_MS * 2 && !a.peer.last('reset'); elapsed += 1000) {
+      clock += 1000
+      parked(a.peer)
+    }
+    expect(a.peer.last('reset')?.reason).toBe('idle')
+    const before = room.snapshot().params['terrain.alpineRelief']
+    const b = join('Visitor', {
+      'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4,
+    }, { alpineRelief4: true })
+    const expected = supported ? 4 : before
+    expect(a.peer.last('reset')?.reason).toBe(supported ? 'join' : 'idle')
+    expect(a.peer.last('reset')?.params['terrain.alpineRelief']).toBe(expected)
+    expect(knownParams(b.peer.json)['terrain.alpineRelief']).toBe(expected)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(expected)
+  })
+
   it('keeps the world while someone plays, even past the idle limit', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })

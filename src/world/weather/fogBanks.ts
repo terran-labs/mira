@@ -98,6 +98,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     lastCamX = NaN; lastCamZ = NaN; lastHadSample = false; lastHour = NaN
     const ground = {
       size: terrain.size,
+      freshwaterBasin: terrain.isFreshwaterSea?.() ?? false,
       heightAt: (x: number, z: number) => terrain.heightAt(x, z),
       liquidAt: (x: number, z: number) => terrain.liquidKindAt?.(x, z) ?? null,
     }

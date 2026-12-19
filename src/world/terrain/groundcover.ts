@@ -33,6 +33,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
 import { alpineForestFloorSampler, forestOccupancy } from './forest'
+import type { TerrainData } from './generate'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
@@ -46,7 +47,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, unit } from './flora'
+import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
@@ -56,6 +57,10 @@ import { hash2, phash2, pperlin, smoothstep } from './noise'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
+import { isGlacialBasin } from './sierraBasin'
+import { prepareSierraRootContacts, shadeSierraContacts } from './sierraFootprints'
+import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './sierraShore'
+import { seaLevel, seaSettled } from '../seaLevel'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -851,6 +856,8 @@ class Layer {
   private readonly slotShape: Uint8Array
   private readonly hasFar: boolean
   private readonly sierra: boolean
+  private readonly glacialGrass: boolean
+  private readonly glacialStone: boolean
   // What each slot holds, by slot. Only slots where something grows are copied to the
   // instance attributes, so empty cells cost nothing to draw: most layers are sparse.
   private readonly slotOrigin: Float32Array
@@ -943,6 +950,9 @@ class Layer {
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     this.sierra = sierraForestActive(sampler.data)
+    const glacial = isGlacialBasin(sampler.data)
+    this.glacialGrass = this.kind === 'grass' && glacial
+    this.glacialStone = spec.forestFloor === 'stone' && glacial
     const count = spec.n * spec.n
     this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
     this.slotOrigin = new Float32Array(count * 3)
@@ -1716,11 +1726,15 @@ class Layer {
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    if (y < sea + (this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN) || y > this.maxHeight || UP.y < 0.84) return false
+    const dryMargin = this.glacialStone ? SIERRA_SHINGLE_DRY : this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN
+    if (y < sea + dryMargin || y > this.maxHeight || UP.y < 0.84) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
-    if (this.sierra && (wx - SIERRA_PAD.x) ** 2 + (wz - SIERRA_PAD.z) ** 2 < (SIERRA_PAD.radius + 0.8) ** 2) return false
+    // The graded shelf extends past the actual pad. Only short grass can use
+    // its apron, subject to the ordinary spawn clearance and feather below.
+    const apron = this.sierra && (wx - SIERRA_PAD.x) ** 2 + (wz - SIERRA_PAD.z) ** 2 < (SIERRA_PAD.radius + 0.8) ** 2
+    if (apron && !this.glacialGrass) return false
     let minPadDist2 = Infinity
     const spawns = this.nearSpawns
     for (let i = 0; i < spawns.length; i++) {
@@ -1837,6 +1851,7 @@ class Layer {
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return Math.round(rootCover)
+    if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
@@ -2932,13 +2947,19 @@ export class GroundCover implements System {
     const data = this.sampler.data
     const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
     const ascent = alpineAscentActive(data)
+    const glacial = isGlacialBasin(data)
     const sierra = sierraForestActive(data)
+    if (data !== this.puddleTerrain && (glacial || this.puddleTerrain && isGlacialBasin(this.puddleTerrain))) {
+      this.hidePuddles()
+    }
+    this.puddleTerrain = data
+    if (glacial && this.budget.density > 0) prepareSierraRootContacts(data)
     this.treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
     shadeTint.value.setHex(flora.shade)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
-    const specs = (this.budget.density > 0 ? flora.layers(this.treeLine).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
+    const specs = (this.budget.density > 0 ? flora.layers(this.treeLine, glacial).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
       if (spec.motes) return spec
       const expandedN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
       return expandedN === spec.n ? spec : { ...spec, n: expandedN }
@@ -2950,6 +2971,9 @@ export class GroundCover implements System {
     const valley = !sierra && (ascent || alpineValleyActive(data))
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
+    const shoreField = glacial ? makeSierraShoreField(data.size, seed, this.heightAtBound) : null
+    const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
+    const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
@@ -2965,7 +2989,59 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n < SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const growForestFloor = forestFloor && !spec.motes
+      const growForestFloor = shoreField && !spec.motes
+        ? (ground: Ground, hash: number, plant: Plant): number => {
+            const x = wrapCoord(ground.x, data.size), z = wrapCoord(ground.z, data.size)
+            const sea = this.plantedSierraSea ?? worldLavaAltitude.value
+            shoreField(x, z, ground.y, sea, shore)
+            forestFloor?.(x, z, floor)
+            const pick = unit(hash, 11)
+            if (spec.forestFloor === 'stone') {
+              const bed = shore.gravel
+              // Only actual banks use the wider slope range and lower seat.
+              if (shore.open || (bed < 0.07 && (UP.y < 0.94 || ground.y < sea + SIERRA_PLANT_HEIGHT)) ||
+                  unit(hash, 22) >= 0.018 + 0.67 * bed + 0.035 * floor.shelter * shore.turf) return 0
+              const scale = (0.49 + 0.48 * unit(hash, 2)) * (0.86 + 0.36 * bed)
+              if (!sierraDryFootprint(this.heightAtBound, x, z, 0.65 * scale, sea + SIERRA_SHINGLE_DRY)) return 0
+              plant.scale = scale
+              setTint(plant, unit(hash, 6) < 0.54 ? 0xaeb3ad : 0xcabb9f, 0.14, hash)
+              return 0
+            }
+            if (!shading && !spec.forestFloor) {
+              if (shore.open || pick >= 0.15 + 0.44 * shore.turf + 0.23 * shore.bank) return 0
+              spec.grow(ground, hash, plant)
+              plant.scale *= 0.63 + 0.26 * shore.turf
+              return 0
+            }
+            sierraFloorCover(shore, floor.shelter, floor.root, sierraCover)
+            if (spec.forestFloor === 'low') {
+              // This is the same roll as the cheap rejection at the head of planting.
+              if (unit(hash, 22) >= sierraCover.scrub) return 0
+              const scale = 0.78 + 0.61 * unit(hash, 2) + 0.15 * shore.turf
+              if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.scrub * scale, sea + SIERRA_SHINGLE_DRY)) return 0
+              plant.scale = scale
+              setTint(plant, shore.shoulder > 0.24 ? 0xc3cbb3 : floor.dry > 0.42 ? 0xcdbfaf : 0xbec9b1, 0.16, hash)
+              return 0
+            }
+            if (spec.forestFloor === 'sprig') {
+              if (unit(hash, 22) >= sierraCover.sprigs) return 0
+              const scale = 0.67 + 0.39 * unit(hash, 2)
+              if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.sprig * scale, sea + SIERRA_SHINGLE_DRY)) return 0
+              plant.scale = scale
+              setTint(plant, 0xd0c3ab, 0.18, hash)
+              return 0
+            }
+            const shade = 90 * floor.root * floor.soil * (1 - ground.flow) + 23 * shore.gravel
+            if (pick >= sierraCover.grass) return shade
+            const heightRand = unit(hash, 2)
+            const scale = shore.open ? 0.24 + 0.12 * heightRand
+              : 0.61 + 0.53 * heightRand + 0.35 * shore.turf + 0.18 * shore.bank
+            if (shore.bank > 0.02 && !sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.grass * scale, sea + SIERRA_SHINGLE_DRY)) return shade
+            plant.scale = scale
+            setTint(plant, shore.bank > 0.4 || floor.dry < 0.32 ? 0xc2c9b1 : 0xcfc2ac, 0.18, hash)
+            return shade
+          }
+        : forestFloor && !spec.motes
         ? (ground: Ground, hash: number, plant: Plant): number => {
             forestFloor(ground.x, ground.z, floor)
             const rootShade = shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
@@ -3062,19 +3138,36 @@ export class GroundCover implements System {
     this.plantedWildflowers = wildflowers.value
     this.plantedBankMargin = bankMarginNow()
     this.plantedCaptureReach = captureGroundCoverReach.value
+    this.plantedSierraSea = glacial ? seaLevel() : undefined
     this.puddlesStale = true
   }
 
+  private puddleTerrain?: TerrainData
   /** The shade map was drawn for plants that have since changed, and when (this.clock) it was last drawn. */
   private puddlesStale = true
   private puddlesAt = -1
+
+  private hidePuddles(): void {
+    puddles.setDepth(0)
+    const leavingSierra = this.puddleTerrain && isGlacialBasin(this.puddleTerrain)
+    if (this.puddlesAt < 0 || (!leavingSierra && !isGlacialBasin(this.sampler.data))) return
+    puddles.begin(puddles.centreX, puddles.centreZ)
+    puddles.end()
+    this.puddlesAt = -1
+    this.puddlesStale = true
+  }
 
   /**
    * Keep the map of shade at the feet of plants (vegBlend.ts) drawn round the camera: again
    * when plants near it changed or it has moved a metre and a half, ten times a second at most.
    */
   private shadePuddles(camX: number, camZ: number, changed: boolean, on: boolean): void {
-    if (!on) { puddles.setDepth(0); this.puddlesStale = true; return }
+    const data = this.sampler.data
+    if (!on || (isGlacialBasin(data) && vegContactShade.value === 0)) {
+      this.puddlesStale = true
+      this.hidePuddles()
+      return
+    }
     puddles.setDepth(PUDDLE_DEPTH * vegContactShade.value)
     if (changed) this.puddlesStale = true
     const dx = camX - puddles.centreX, dz = camZ - puddles.centreZ
@@ -3087,6 +3180,7 @@ export class GroundCover implements System {
       const l = this.layers[i]
       if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
     }
+    shadeSierraContacts(data, puddles)
     puddles.end()
   }
 
@@ -3100,6 +3194,7 @@ export class GroundCover implements System {
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   private plantedCaptureReach = 0
+  private plantedSierraSea?: number
 
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
@@ -3111,6 +3206,7 @@ export class GroundCover implements System {
       || wildflowers.value !== this.plantedWildflowers
       || bankMarginNow() !== this.plantedBankMargin
       || captureGroundCoverReach.value !== this.plantedCaptureReach
+      || (this.plantedSierraSea !== undefined && this.plantedSierraSea !== worldLavaAltitude.value && seaSettled())
   }
 
   private lastHeading = NaN
@@ -3131,13 +3227,13 @@ export class GroundCover implements System {
   private updateLayers(dt: number): void {
     this.applyBudget()
     const blended = syncVegBlend()
-    if (!(this.budget.density > 0)) { puddles.setDepth(0); return }
+    if (!(this.budget.density > 0)) { this.hidePuddles(); return }
     // These are looks only, so the terrain does not regenerate: replant here.
     if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0
-    if (this.amount <= 0) { puddles.setDepth(0); return }
+    if (this.amount <= 0) { this.hidePuddles(); return }
     const over = this.exposureOver()
     // Night is when the exposure has been raised well above its daytime value: measured,
     // it is about 1.9 by day and 7.6 at night on a volcanic world.
@@ -3181,7 +3277,7 @@ export class GroundCover implements System {
     const deadline = performance.now() + (this.plantedCaptureReach > 0 ? Math.max(this.sliceMs, 16) : this.sliceMs)
     const flowers = this.amount * this.budget.flowers * terrainFlowers.value
     const nightLife = this.budget.nightlife * terrainNightLife.value
-    const sea = worldLavaAltitude.value
+    const sea = this.plantedSierraSea ?? worldLavaAltitude.value
     // Draped river polylines are a pure function of (terrain data, sea level); only recompute when either changes.
     if (this.riversSea !== sea || this.riversData !== this.sampler.data) {
       this.riversLoaded = false
@@ -3438,7 +3534,7 @@ export class GroundCover implements System {
     this.flyLook?.dispose()
     this.flyLook = null
     this.look?.setCoverShade(null)
-    puddles.setDepth(0)
+    this.hidePuddles()
     if (activeCoverUpload === this.boundCoverUpload) activeCoverUpload = null
     this.coverTex.dispose()
     this.unregisterPrePassSkip()

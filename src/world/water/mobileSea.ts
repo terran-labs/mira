@@ -21,7 +21,7 @@ import {
 } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopWeight0, currentSeaDetailSnapshot, detailHeight, detailOn,
-  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  gustBandsAt, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 import {
   waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
@@ -39,7 +39,8 @@ import { cutCockpit } from './vehicleCutout'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
-import { alpineLakeLook } from './alpineLakeLook'
+import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
+import { createSierraCanopyBed } from './sierraCanopyBed'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -56,38 +57,43 @@ const bodyRatesScratch: [number, number, number] = [1, 1, 1]
 const fallbackEnvCube = new THREE.CubeTexture()
 ;(fallbackEnvCube as unknown as { isRenderTargetTexture: boolean }).isRenderTargetTexture = true
 
-const mobileSeaSunF16 = wgslFn(`
-fn mobileSeaSunF16(
+function createMobileSeaSunF16(fineGlint: boolean) {
+  // Specialize only the Sierra graph so the shared ocean/river shader keeps its compact signature.
+  const specNormal = fineGlint ? 'G' : 'N'
+  const specDotV = fineGlint ? 'GdotV' : 'NdotV'
+  const specDotH = fineGlint ? 'GdotH' : 'NdotH'
+  return wgslFn(`
+fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(
   upNormal : vec3<f32>, viewDir : vec3<f32>, sunDir : vec3<f32>,
   sunLightCol : vec3<f32>, shallowCol : vec3<f32>,
   px : f32, pz : f32, tNow : f32,
   rough : f32, foam : f32, crestN : f32,
   sunPathStrength : f32, glitter : f32, sunPathParams : vec4<f32>,
-  sunLowShare : f32, opticalOn : f32, dayAt : f32
+  sunLowShare : f32, opticalOn : f32, dayAt : f32${fineGlint ? ', glintNormal : vec3<f32>' : ''}
 ) -> vec3<f32> {
   if (sunDir.y <= 0.001) { return vec3<f32>(0.0); }
   let N = vec3<f16>(upNormal);
   let V = vec3<f16>(viewDir);
   let L = vec3<f16>(sunDir);
   let sunCol = vec3<f16>(sunLightCol);
-  let NdotL = max(dot(N, L), 0.0h);
+${fineGlint ? '  let G = vec3<f16>(glintNormal);\n' : ''}  let NdotL = max(dot(${specNormal}, L), 0.0h);
   let NdotV = max(dot(N, V), 0.002h);
   let foamMask = max(1.0h - f16(foam) * 0.85h, 0.0h);
   let hRaw = sunDir + viewDir + vec3<f32>(0.0, 1e-4, 0.0);
   let invH = inverseSqrt(max(dot(hRaw, hRaw), 1e-12));
   let H = vec3<f16>(hRaw * invH);
   let NdotH = max(dot(N, H), 0.0h);
-  var spec = vec3<f16>(0.0h);
-  if (NdotL > 0.001h && NdotH > 0.001h) {
+${fineGlint ? '  let GdotV = max(dot(G, V), 0.002h);\n  let GdotH = max(dot(G, H), 0.0h);\n' : ''}  var spec = vec3<f16>(0.0h);
+  if (NdotL > 0.001h && ${specDotH} > 0.001h) {
     // Keep alpha^2 in f32 so glossy water (r = 0.05 -> a2 = 6.25e-6) never flushes to zero in f16 FTZ.
     let rF = clamp(rough, 0.05, 1.0);
     let aF = rF * rF;
     let a2 = aF * aF;
-    let nhF = f32(NdotH);
+    let nhF = f32(${specDotH});
     let dTerm = nhF * nhF * (a2 - 1.0) + 1.0;
     let D = a2 / max(3.14159265 * dTerm * dTerm, 1e-7);
     let nlF = f32(NdotL);
-    let nvF = f32(NdotV);
+    let nvF = f32(${specDotV});
     let v1 = nlF * sqrt(nvF * nvF * (1.0 - a2) + a2);
     let v2 = nvF * sqrt(nlF * nlF * (1.0 - a2) + a2);
     let Vis = 0.5 / max(v1 + v2, 1e-6);
@@ -132,6 +138,10 @@ fn mobileSeaSunF16(
   return vec3<f32>(spec);
 }
 `)
+}
+
+const mobileSeaSunF16 = createMobileSeaSunF16(false)
+const mobileSierraSunF16 = createMobileSeaSunF16(true)
 
 export interface MobileSeaHelpers {
   hermite: (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>) => THREE.Node<'float'>
@@ -141,11 +151,11 @@ export interface MobileSeaHelpers {
   sightPath: (depth: THREE.Node<'float'>, grazing: THREE.Node<'float'>) => THREE.Node<'float'>
   callWaterOpacity: (vy: N, floorOp: N, pathVal: N, negInvClarity: N, grz: N) => N
   waterNoise3DFn: (v: N) => THREE.Node<'float'>
-  callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => N
+  callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => THREE.Node<'vec3'>
   swellSlotF16: N
   waterUndersideF16: N
   waterBodyLiftedF16: N
-  chopLostBase: N
+  chopLostBase: THREE.Node<'vec2'>
   configureWaterBlending: (material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial) => void
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
   riverSkirt: number
@@ -196,7 +206,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   ))
   const uIsSea = waterModeU.x.greaterThan(0.5)
   const uIsRiver = waterModeU.y.greaterThan(0.5)
-  const uStillScale = waterModeU.w
+  const uStillScale: THREE.Node<'float'> = waterModeU.w
   const hasRiverAttrs = mode !== 'still'
   const confluence = hasRiverAttrs ? attribute<'vec2'>('confluence', 'vec2') : null
   const vertSettle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
@@ -236,6 +246,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
   const p = positionWorld
   const bedMap = texture(NO_BED)
+  const glacialGravel = alpineAscentLake && mode === 'sea' ? uniform(0).setGroup(renderGroup) : null
+  const sierraBed = glacialGravel ? createSierraCanopyBed((texture, glacial) => {
+    bedMap.value = texture
+    glacialGravel.value = Number(glacial)
+  }) : null
+  if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
   const bedTexels = bedFrame.w
@@ -429,7 +445,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
   const lakeLook = alpineAscentLake ? alpineLakeLook : null
-  const extinction = lakeLook ? negInvClarity1.mul(lakeLook.extinction) : negInvClarity1
+  const sierra = sierraBed ? sierraLakeLook : null
+  const extinction = lakeLook ? negInvClarity1.mul((sierra ?? lakeLook).extinction) : negInvClarity1
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
@@ -459,7 +476,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const footprint = footprintSq.mul(invFootprint).toConst()
     const fpGone = footprint.mul(FOOTPRINT_GONE).toConst()
     const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toConst()
-    const resolved = (length: THREE.Node<'float'> | number) => hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
+    const resolved = (length: THREE.Node<'float'> | number): THREE.Node<'float'> =>
+      hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
     const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
@@ -470,6 +488,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const sz = float(0).toVar()
     const crest = float(0).toVar()
     const lost = float(0).toVar()
+    const lakeRipple = sierra ? vec3(0).toVar() : null
 
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
     If(anySwell.greaterThan(0.0001), () => {
@@ -518,7 +537,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
     // One shared 3D Simplex noise evaluated only when still/sea chop is resolved or shoreline/whitecap foam needs it.
     const needStill = uIsRiver.not().or(settle.greaterThan(0.001)).toConst()
-    const detailShare = mix(float(1), settle, waterModeU.y).toConst()
+    const detailShare: THREE.Node<'float'> = mix(float(1), settle, waterModeU.y).toConst()
     const sharedNoise = float(0).toVar()
     const hasChop = resolved(CHOP[0][0]).greaterThan(0.001).toConst()
     const nearShore = frontFacing.and(depth.lessThan(3.6)).and(depth.greaterThan(-0.25))
@@ -532,30 +551,55 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
     // Long wind chop CHOP[0..3] with cheap trigonometric gust envelope; fine ripples folded into Toksvig variance.
     If(detailOn.greaterThan(0.5).and(needStill), () => {
-      const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toConst()
-      const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toConst()
-      const gust = sin(along.mul(0.024).add(across.mul(0.008)).sub(seaNoiseTime.mul(0.14)))
-        .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(seaNoiseTime.mul(0.18))))
+      const windX: THREE.Node<'float'> = seaWindDir.x
+      const windZ: THREE.Node<'float'> = seaWindDir.y
+      const along = p.x.mul(windX).add(p.z.mul(windZ)).toConst()
+      const across = p.z.mul(windX).sub(p.x.mul(windZ)).toConst()
+      const gustTime: THREE.Node<'float'> = seaNoiseTime
+      const gust: THREE.Node<'float'> = sin(along.mul(0.024).add(across.mul(0.008)).sub(gustTime.mul(0.14)))
+        .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(gustTime.mul(0.18))))
         .mul(0.25).add(0.5)
-      const patch = mix(float(0.5), gust, patchiness).toConst()
-      const calmChop = select(churn.lessThan(-0.5), float(0.14), float(1))
-      const chopShare = chop.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toConst()
-      const rippleShare = chop.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
-      lost.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare))
+      const patch: THREE.Node<'float'> = mix(float(0.5), gust, patchiness).toConst()
+      const calmChop: THREE.Node<'float'> = select(churn.lessThan(-0.5), float(0.14), float(1))
+      const chopStrength: THREE.Node<'float'> = chop
+      const chopShare = chopStrength.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toConst()
+      const rippleShare = chopStrength.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
+      const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
+      lost.addAssign(fineVariance)
       If(hasChop, () => {
         const cAlong = float(0).toVar(), cAcross = float(0).toVar()
+        // Each harmonic may resolve up to 36% of the original fine-wave variance.
+        const rippleAmplitude = lakeRipple ? fineVariance.mul(0.72).sqrt().toConst() : null
         const chopKeep = mix(float(1), float(0.25), smoothstep(70, 320, dist)).toConst()
         const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toConst()
         Loop(longEnd, ({ i }) => {
-          const cg = chopGeomArr.element(i) as N
-          const cp = chopParamArr.element(i) as N
-          const phase = (chopPhase0 as N).element(i)
-          const weight = (chopWeight0 as N).element(i)
-          const slope = chopShare.mul(cp.x).mul(weight)
-          const keep = resolved(cg.x).mul(facet).mul(chopKeep)
+          const cg: THREE.Node<'vec4'> = chopGeomArr.element(i)
+          const cp: THREE.Node<'vec4'> = chopParamArr.element(i)
+          const phase: THREE.Node<'float'> = (chopPhase0 as N).element(i)
+          const weight: THREE.Node<'float'> = (chopWeight0 as N).element(i)
+          const slope: THREE.Node<'float'> = chopShare.mul(cp.x).mul(weight)
+          const keep: THREE.Node<'float'> = resolved(cg.x).mul(facet).mul(chopKeep)
           const warp = sharedNoise.mul(cp.y)
-          const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+          const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+          const r = lakeRipple ? slot.toConst() : slot
           cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
+          if (lakeRipple && rippleAmplitude && sierra) {
+            // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
+            // two crossed, wind-driven ripples with no extra wave or noise evaluation.
+            If(frontFacing.and(i.greaterThanEqual(longEnd - 2)), () => {
+              const resolvedSlope = slope.mul(keep).toConst()
+              const shortFootprint: THREE.Node<'float'> = sierra.rippleFootprint(cg.x.mul(0.5), invFootprint)
+              const shortKeep = shortFootprint.mul(keep)
+                .mul(sharedNoise.mul(0.22).add(0.76).clamp(0.5, 1)).toConst()
+              If(resolvedSlope.greaterThan(0.001).and(shortKeep.greaterThan(0.001)), () => {
+                const direction = vec2(cg.z, cg.w).toConst()
+                const phaseCos = dot(r.xy, direction).div(resolvedSlope).clamp(-1, 1).toConst()
+                const amplitude = rippleAmplitude.mul(shortKeep).toConst()
+                const harmonic = phaseCos.mul(phaseCos).mul(2).sub(1)
+                lakeRipple.addAssign(vec3(direction.mul(harmonic.mul(amplitude)), amplitude.mul(amplitude).mul(0.5)))
+              })
+            })
+          }
         })
         sx.addAssign(cAlong.mul(seaWindDir.x).sub(cAcross.mul(seaWindDir.y)).mul(detailShare))
         sz.addAssign(cAlong.mul(seaWindDir.y).add(cAcross.mul(seaWindDir.x)).mul(detailShare))
@@ -616,7 +660,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         If(uIsSea.and(depth.lessThan(2.6)).and(breakup.greaterThan(0.35)), () => {
           const lines = smoothstep(0.76, 0.98, sin(depth.add(breakup.mul(1.2)).mul(1.7).add(seaFoamPhase.y)))
           const roll = lines.mul(invHermite(depth, 0.5, 1 / 2.1)).mul(hermite(depth, 0.12, 1 / 0.35)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
-          foam.assign(max(foam, roll))
+          // Sierra V4's shallow roll obeys the same shore foam control as its shore band.
+          foam.assign(max(foam, glacialGravel ? roll.mul(mix(float(1), shoreFoam, glacialGravel)) : roll))
         })
         foam.mulAssign(detailShare)
       })
@@ -657,6 +702,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         )
       })
 
+      // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
+      if (glacialGravel) {
+        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1)) })
+      }
+
       // Water body lagoon-to-deep palette.
       let aboveCol: N
       if (f16) {
@@ -675,12 +725,20 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Toksvig roughness AA + gentle distance sheen floor.
       const baseR = float(0.05).add(foam.mul(0.6)).add(smoothstep(80, 900, dist).mul(0.04)).clamp(0.04, 1).toConst()
       const rough = filteredRoughness(baseR, lost).toConst()
+      // The resolved share now turns the reflection ray and no longer belongs in its roughness.
+      const reflectionRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
       const NdotV = max(upNormal.dot(viewDir), float(0.002)).toConst()
-      const rawReflect = reflect(viewDir.negate(), upNormal)
+      const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
+      const lakeSlope = lakeRipple ? vec2(
+        lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
+        lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
+      ) : zeroVec2
+      const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust, lakeSlope) : upNormal
+      const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
-      const mip = envMaxLodU.mul(rough).mul(float(2).sub(rough)).toConst()
+      const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough)).toConst()
       const envSpec = vec3(0).toVar()
       const ambientSky = vec3(0).toVar()
       If(envReadyU.greaterThan(0.5), () => {
@@ -692,54 +750,72 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         ambientSky.assign(vec3(0.28, 0.34, 0.42).mul(day))
       })
 
-      if (lakeLook && mode === 'sea') {
-        const land = lakeLook.landscape(p, reflectDir, bedAt, sunDir, sunLightCol, true)
-        envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU).mul(liquidDaylightNode)))
+      if (sierra && glacialGravel) {
+        const land = sierra.landscape(p, rawReflect, xz => {
+          const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
+          return packed.add(vec2(bedFrame.z, 0))
+        }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y)
+        envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toConst()
       const f2 = f1.mul(f1).toConst()
-      const f90 = max(float(1).sub(rough), float(0.04))
-      const fresnel = float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1))).toConst()
+      const f90 = max(float(1).sub(reflectionRough), float(0.04))
+      const fresnel = (sierra
+        ? sierra.fresnel(lakeNormal.dot(viewDir), depth, f90)
+        : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
-      const bodyWithGravel = lakeLook ? lakeLook.gravel(aboveCol, p.xz, depth, path, viewDir, dist, foam) : aboveCol
+      const lakeBody = sierra ? sierra.body(aboveCol, depth, foam) : aboveCol
+      const bodyWithGravel = sierra && glacialGravel ? sierra.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam, glacialGravel)
+        : lakeLook ? lakeLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
+      // Add only resolved fine slopes to the existing swell normal. As with the cube
+      // reflection, that variance now lives in the normal instead of the GGX roughness.
+      const resolvedGlint = glacialGravel && lakeRipple
+        ? glacialGravel.greaterThan(0.5).and(lakeRipple.z.greaterThan(0)) : null
+      const glintNormal: THREE.Node<'vec3'> = resolvedGlint
+        ? select(resolvedGlint, upNormal.sub(vec3(lakeSlope.x, 0, lakeSlope.y).mul(upNormal.y)).normalize(), upNormal)
+        : upNormal
+      const glintRoughness: THREE.Node<'float'> = resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough
       let sunSpec: N
       if (f16) {
-        sunSpec = mobileSeaSunF16({
+        const sunInputs = {
           upNormal, viewDir, sunDir, sunLightCol, shallowCol: shallowColour,
           px: p.x, pz: p.z, tNow: time,
-          rough, foam, crestN,
+          rough: glintRoughness, foam, crestN,
           sunPathStrength, glitter, sunPathParams,
           sunLowShare, opticalOn, dayAt,
-        })
+        }
+        sunSpec = resolvedGlint ? mobileSierraSunF16({ ...sunInputs, glintNormal }) : mobileSeaSunF16(sunInputs)
       } else {
         const sp = vec3(0).toVar()
         If(sunDir.y.greaterThan(0.001), () => {
           const H = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).normalize().toConst()
-          const NdotH = max(upNormal.dot(H), float(0)).toConst()
+          const specDotL = resolvedGlint ? max(glintNormal.dot(sunDir), float(0)).toConst() : NdotL
+          const specDotV = resolvedGlint ? max(glintNormal.dot(viewDir), float(0.002)).toConst() : NdotV
+          const NdotH = max(glintNormal.dot(H), float(0)).toConst()
           const foamMask = float(1).sub(foam.mul(0.85)).max(0)
-          If(NdotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
-            const a = rough.clamp(0.05, 1).mul(rough.clamp(0.05, 1))
+          If(specDotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
+            const a = glintRoughness.clamp(0.05, 1).mul(glintRoughness.clamp(0.05, 1))
             const a2 = a.mul(a).toConst()
             const dTerm = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
             const D = a2.div(max(dTerm.mul(dTerm).mul(Math.PI), float(1e-7)))
-            const v1 = NdotL.mul(NdotV.mul(NdotV).mul(float(1).sub(a2)).add(a2).sqrt())
-            const v2 = NdotV.mul(NdotL.mul(NdotL).mul(float(1).sub(a2)).add(a2).sqrt())
+            const v1 = specDotL.mul(specDotV.mul(specDotV).mul(float(1).sub(a2)).add(a2).sqrt())
+            const v2 = specDotV.mul(specDotL.mul(specDotL).mul(float(1).sub(a2)).add(a2).sqrt())
             const Vis = float(0.5).div(max(v1.add(v2), float(1e-6)))
             const fv = float(1).sub(max(viewDir.dot(H), float(0))).toConst()
             const fv2 = fv.mul(fv).toConst()
             const F = float(0.04).add(fv2.mul(fv2).mul(fv).mul(0.96))
-            sp.addAssign(sunLightCol.mul(D.mul(Vis).mul(F).mul(NdotL).min(8).mul(foamMask)))
+            sp.addAssign(sunLightCol.mul(D.mul(Vis).mul(F).mul(specDotL).min(8).mul(foamMask)))
           })
         })
         sunSpec = sp
       }
 
-        const glint = lakeLook ? sunSpec.mul(lakeLook.glint) : sunSpec
+        const glint = sierra ? sunSpec.mul(sierra.glint(depth, lakeGust)) : lakeLook ? sunSpec.mul(lakeLook.glint) : sunSpec
         const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint)
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = lakeLook ? lakeLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
@@ -810,12 +886,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
   return {
     material,
+    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      bedMap.value = bed.texture
+      if (sierraBed) sierraBed.setBed(bed)
+      else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },
