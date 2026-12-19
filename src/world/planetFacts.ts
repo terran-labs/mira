@@ -8,6 +8,7 @@
  * range and the kind of weather, chosen to suit the biome. No renderer imports.
  */
 import { worldGravity } from '../../shared/params'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { PLANETS, type PlanetRecipe } from './planetRecipes'
 import { effectiveDayLength, formatDayLength, rotationHours } from './sky/dayCycle'
 import { sunDayLength } from './sky/dayParams'
@@ -126,6 +127,7 @@ function surfaceFact(recipe: PlanetRecipe): PlanetFact {
   if (recipe.id === 'ares' && num(recipe, 'terrain.marsOceans', 0) > 0) return { key: 'surface', label: 'Surface', value: 'Dust, craters and small seas', detail: recipe.centre }
   if (lava) return { key: 'surface', label: 'Surface', value: `${sea}% lava sea`, detail: 'Molten at the shore' }
   if (frozen) return { key: 'surface', label: 'Surface', value: `${sea}% frozen sea`, detail: 'Thick enough to drive on' }
+  if (recipe.id === 'alpine') return { key: 'surface', label: 'Surface', value: 'Glacial valley', detail: recipe.centre }
   return { key: 'surface', label: 'Surface', value: `${sea}% sea`, detail: recipe.centre }
 }
 
@@ -133,7 +135,10 @@ function surfaceFact(recipe: PlanetRecipe): PlanetFact {
 export function planetCard(recipe: PlanetRecipe | undefined): PlanetCard | undefined {
   const lore = recipe && PLANET_LORE[recipe.id]
   if (!recipe || !lore) return undefined
-  const seconds = planetDaySeconds(recipe), hours = rotationHours(recipe.id), cloud = Math.round(num(recipe, 'weather.cloudCoverage', 0) * 100)
+  const seconds = planetDaySeconds(recipe), hours = rotationHours(recipe.id)
+  // The lobby describes a new world. Old Alpine codes keep their original recipe.
+  const coverage = recipe.id === 'alpine' ? ALPINE_SIERRA_SETTINGS['weather.cloudCoverage'] : num(recipe, 'weather.cloudCoverage', 0)
+  const cloud = Math.round(coverage * 100)
   const facts: PlanetFact[] = [
     // Day and night share the turn: each lasts half of it in play.
     { key: 'day', label: 'Day / Night', value: seconds > 0 ? `${formatDayLength(seconds / 2)} each` : 'Sun stands still', detail: `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day` },

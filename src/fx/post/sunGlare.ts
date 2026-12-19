@@ -14,7 +14,7 @@
  * thin high veil at a low sun the disc's glow went dark. The shafts keep their transmittance for
  * their beams; the probe now uses these thresholds on every path.
  */
-import { Fn, If, clamp, exp, float, max, smoothstep } from 'three/tsl'
+import { Fn, If, clamp, exp, float, max, mix, smoothstep } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -79,6 +79,13 @@ export const cloudHdrBackgroundScale = Fn(([bg, opacity]: [N, N]) => {
 export const cloudCompositeHdr = Fn(([bg, cloud]: [N, N]) => {
   return bg.mul(cloudHdrBackgroundScale(bg, cloud.a)).add(cloud.rgb)
 }, { bg: 'vec3', cloud: 'vec4', return: 'vec3' })
+
+/** Thin clouds scatter enough diffuse light to blend into the sky at their edges.
+ * Pass both colours in the same form, either straight or premultiplied. */
+export function sierraCloudEdgeRadiance(light: N, diffuseSky: N, opacity: N, daylight: N): N {
+  const edge = float(1).sub(smoothstep(0.14, 0.60, opacity))
+  return mix(light, max(light, diffuseSky.mul(0.98)), daylight.mul(edge))
+}
 
 const smooth = (e0: number, e1: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))

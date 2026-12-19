@@ -338,12 +338,34 @@ export class PuddleField {
     if (!(weight > 0.02)) return
     const dx = x - this.cx, dz = z - this.cz
     if (dx * dx + dz * dz > PUDDLE_REACH_SQ) return
-    const radius = puddleRadius(scale), data = this.data
+    this.drawPuddle(x, z, puddleRadius(scale), weight, 0, false)
+  }
+
+  /** Draw a seated footprint with a soft outer edge on the same camera-local map. */
+  splatFootprint(x: number, z: number, radius: number, weight: number, core = 0): void {
+    if (!(weight > 0.02)) return
+    const dx = x - this.cx, dz = z - this.cz
+    const reach = PUDDLE_REACH + radius
+    if (dx * dx + dz * dz >= reach * reach) return
+    this.drawPuddle(x, z, radius, weight, core, true)
+  }
+
+  private drawPuddle(x: number, z: number, radius: number, weight: number, core: number, clip: boolean): void {
+    const data = this.data
     const radiusSq = radius * radius
-    const lutScale = PUDDLE_LUT_STEPS / radiusSq
+    const coreSq = core * core
+    const lutScale = PUDDLE_LUT_STEPS / (radiusSq - coreSq)
+    const lutOffset = 0.5 - coreSq * lutScale
     const scale255 = 255 * weight
-    const i0 = Math.floor((x - radius) * INV_PUDDLE_CELL), i1 = Math.floor((x + radius) * INV_PUDDLE_CELL)
-    const j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
+    let i0 = Math.floor((x - radius) * INV_PUDDLE_CELL), i1 = Math.floor((x + radius) * INV_PUDDLE_CELL)
+    let j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
+    // A large footprint near the edge must not wrap into the opposite side of this camera's map.
+    if (clip) {
+      const firstX = Math.round(this.cx * INV_PUDDLE_CELL) - PUDDLE_N / 2
+      const firstZ = Math.round(this.cz * INV_PUDDLE_CELL) - PUDDLE_N / 2
+      i0 = Math.max(i0, firstX); i1 = Math.min(i1, firstX + PUDDLE_N - 1)
+      j0 = Math.max(j0, firstZ); j1 = Math.min(j1, firstZ + PUDDLE_N - 1)
+    }
     const txStart = (i0 + 0.5) * PUDDLE_CELL - x
     let tz = (j0 + 0.5) * PUDDLE_CELL - z
     let wrote = false
@@ -356,7 +378,8 @@ export class PuddleField {
       for (let i = i0; i <= i1; i++, tx += PUDDLE_CELL) {
         const tx2 = tx * tx
         if (tx2 >= remSq) continue
-        const v = (scale255 * PUDDLE_FALLOFF_LUT[((tx2 + tz2) * lutScale + 0.5) | 0] + 0.5) | 0
+        const index = ((tx2 + tz2) * lutScale + lutOffset) | 0
+        const v = (scale255 * PUDDLE_FALLOFF_LUT[Math.max(0, index)] + 0.5) | 0
         if (v <= 0) continue
         const at = row + (i & PUDDLE_MASK)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.

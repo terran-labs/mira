@@ -16,6 +16,8 @@ import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
+import { resumesLegacyAlpineHost } from '../core/startWorld'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicWorldClaim } from './publicWorlds'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
@@ -54,6 +56,7 @@ import { createVehicle, type VehicleKind } from '../vehicles'
 import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
+import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../weapons/BotGear'
 import { Lasers } from '../weapons/Lasers'
@@ -196,6 +199,8 @@ export interface NetContext {
   name?: string
   /** Room name from the URL (?room=name). No parameter is the public room, internally 'lobby'. */
   room: string
+  /** Only the initial hello may propose Sierra for this named room. */
+  proposeAlpineCreation?: boolean
   /**
    * Room voice (src/voice): its field diagnostic switches, read once at start, and hooks to
    * mount it into the Chat card's Voice tab. Without mountVoice there is no voice control at all.
@@ -346,6 +351,7 @@ export class NetClient implements System {
   private overflowRetries = 0
   private busyRetries = 0
   private helloSent = false
+  private offeredSierra = false
   private welcomedAt = -Infinity
   readonly lasers: Lasers
   /** Impacts push nearby vehicles this client simulates (Weapons lane). */
@@ -765,15 +771,22 @@ export class NetClient implements System {
       }
       // Only a new room consumes the hello's world. An existing room sends its own clock back.
       const world = params.snapshot('world', true)
+      const room = this.ctx.room
+      if (world['terrain.alpineRelief'] === undefined && resumesLegacyAlpineHost(room, worldSeed.value)) {
+        world['terrain.alpineRelief'] = 0
+      }
+      this.offeredSierra = world['terrain.kind'] === KIND_ALPINE && world['terrain.alpineAscent'] === 1
+        && world['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
       if (world['sun.dayLength'] === undefined) world['sun.dayLength'] = planetDayLength(currentPlanet().id)
+      // An older room may ignore a proposal. Sending it as regular params could replace its world.
+      const worldOffer = this.ctx.proposeAlpineCreation ? { alpineCreation: world } : { params: world }
       const dev = safe(() => deviceFacts(this.ctx.game), undefined)
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
-      const room = this.ctx.room
       const generated = createdPublicRoom(room)
       const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
       const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: world,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
@@ -943,6 +956,7 @@ export class NetClient implements System {
    */
   switchRoom(nextRoom: string, beforeOpen?: () => void): void {
     this.closeRoom()
+    this.ctx.proposeAlpineCreation = false
     this.outsideWorld = false
     this.leaveVoiceRoom()
     this.resetGear()
@@ -2644,6 +2658,13 @@ export class NetClient implements System {
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
+          && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+        if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
+          this.stopExactJoin('This server needs an update to open this Alpine world.')
+          reloadForNewProtocol()
+          break
+        }
         const room = this.ctx.room
         if (createdPublicRoom(room)) {
           if (msg.room !== room) {
@@ -2694,6 +2715,7 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }

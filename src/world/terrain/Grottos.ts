@@ -15,7 +15,8 @@ import { SceneryCatalog } from './sceneryCatalog'
  * are matte, earthy forms; after dark their gills breathe light (`fungalGlow`, the light the
  * sea mushrooms had), each cap on its own clock.
  *
- * Off by default: `world.grottos` 0 builds nothing at all, so the game is exactly as it was.
+ * A treatment of zero disables grottos. Fresh glacial lakes exclude them even if
+ * a host carries a mushroom setting from another biome.
  * There are three formations:
  *
  *   Elder grove   one towering umbrella cap with its family round it.
@@ -60,6 +61,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
+import { isGlacialBasin } from './sierraBasin'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
@@ -112,7 +114,7 @@ export function buildGrottoLayout(
   treatment: number, seed: number, density: number,
 ): GrottoSite[] {
   const sites: GrottoSite[] = []
-  if (!(treatment >= 1)) return sites
+  if (!(treatment >= 1) || isGlacialBasin(data)) return sites
   // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
   const look = Math.round(data.settings.look)
   if (look === 7 || look === 9) return sites
@@ -827,6 +829,7 @@ export class Grottos implements System {
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
+    if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
     this.builtFlex = flex

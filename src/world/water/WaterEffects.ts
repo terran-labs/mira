@@ -376,7 +376,7 @@ export class WaterEffects implements System {
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
     if (hasW) {
-      this.motes.updatePlankton(game, camWaterSurface > camPos.y)
+      this.motes.updatePlankton(game, camWaterSurface > camPos.y && !terrain.isFreshwaterSea?.())
       this.trailBubbles(dt,splitView,camWaterSurface,vehicles ?? activeVehicles,playerPos,playerVel)
       this.thrusterBubbles(dt,splitView,camWaterSurface)
       if (waterSpray.value) this.emitSurfCrestMist(dt, terrain, camPos, size)

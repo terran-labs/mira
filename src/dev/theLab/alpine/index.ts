@@ -111,7 +111,7 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   page.innerHTML = `
     <header class="alpine-head">
       <div><p class="alpine-label">Solar Laboratory · Field study</p><h2 id="alpine-title" tabindex="-1">Alpine</h2></div>
-      <p>Follow the fractures from the skyline to the shore. Try Traverse to inspect the rock under four wheels. This experiment runs separately from the Alpine drive.</p>
+      <p>Play Sierra Light to explore the glacial valley in morning light. New Alpine worlds use the same landscape and follow the sun through the day. The vista below is an earlier field study.</p>
     </header>
     <div class="alpine-viewer">
     <div class="alpine-vista" id="alpine-vista" tabindex="-1" aria-label="Alpine vista">

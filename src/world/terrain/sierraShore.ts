@@ -1,0 +1,128 @@
+import { lerp, pperlin, smoothstep } from './noise'
+
+const clearings = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2], [-13, 0, 2]] as const
+const LANDING_DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1],
+  [Math.SQRT1_2, Math.SQRT1_2], [-Math.SQRT1_2, Math.SQRT1_2],
+  [-Math.SQRT1_2, -Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2]] as const
+export const SIERRA_SHINGLE_DRY = 0.20
+export const SIERRA_FLOOR_SUPPORT = { grass: 0.50, scrub: 0.60, sprig: 0.22 } as const
+
+/** Leave a quiet path through the mouth and preserve wildlife footing. */
+export function sierraShoreOpen(x: number, z: number): boolean {
+  if (z > -42 && z < 12 && Math.abs(x) < 4.4) return true
+  return clearings.some(([cx, cz, radius]) => (x - cx) ** 2 + (z - cz) ** 2 < (radius + .8) ** 2)
+}
+
+export interface ShoreCover {
+  bank: number
+  gravel: number
+  turf: number
+  shoulder: number
+  open: boolean
+}
+
+export interface SierraFloorCover {
+  grass: number
+  scrub: number
+  sprigs: number
+}
+
+type HeightAt = (x: number, z: number) => number
+
+/** Large cover needs a dry footprint as well as a dry centre. */
+export function sierraDryFootprint(heightAt: HeightAt, x: number, z: number, radius: number, minimum: number): boolean {
+  if (!(heightAt(x, z) >= minimum) || sierraShoreOpen(x, z)) return false
+  for (const [dx, dz] of LANDING_DIRECTIONS) {
+    const px = x + dx * radius, pz = z + dz * radius
+    if (!(heightAt(px, pz) >= minimum) || sierraShoreOpen(px, pz)) return false
+  }
+  return true
+}
+
+/** Shape the existing cover grids around turf runs, shingle openings and real canopy edges. */
+export function sierraFloorCover(shore: ShoreCover, shelter: number, root: number, out: SierraFloorCover): void {
+  const turf = smoothstep(0.37, 0.70, shore.turf)
+  const canopy = smoothstep(0.12, 0.65, shelter)
+  if (shore.open) {
+    out.grass = 0.09 + 0.14 * smoothstep(0.29, 0.78, shore.turf)
+    out.scrub = 0
+    out.sprigs = 0
+    return
+  }
+  const pocket = Math.max(shore.bank, canopy)
+  const patch = turf * pocket
+  const shingle = 1 - 0.78 * shore.gravel
+  const drift = shore.shoulder
+  out.grass = Math.max(0.028 + 0.14 * turf + 0.70 * patch, (0.43 + 0.16 * turf) * drift) * shingle
+  // Put the heavier leaves outside the roots. A little sedge reaches past the turf's edge.
+  out.scrub = (0.01 + Math.max(0.89 * patch, (0.40 + 0.15 * turf) * drift) * (1 - 0.67 * root)) * shingle
+  const edge = 4 * turf * (1 - turf)
+  const sprigs = shore.bank * (0.31 * edge + 0.12 * turf) + 0.035 * canopy * edge
+  out.sprigs = (0.008 + Math.max(sprigs, 0.26 * drift * (1 - 0.34 * turf))) * shingle
+}
+
+const SHORE_CELL = 4
+const SHORE_REACH = 20
+const X_MIN = -48, X_COUNT = 97, Z_MIN = -105, Z_COUNT = 115
+const WET_OFFSETS: { dx: number; dz: number; distance: number }[] = []
+for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
+  const distance = Math.hypot(dx, dz) * SHORE_CELL
+  if (distance <= SHORE_REACH) WET_OFFSETS.push({ dx, dz, distance })
+}
+WET_OFFSETS.sort((a, b) => a.distance - b.distance)
+
+export function makeSierraShoreField(size: number, seed: number, heightAt: HeightAt) {
+  const patchPeriod = Math.max(1, Math.round(size / 9))
+  const regionPeriod = Math.max(1, Math.round(size / 32))
+  const detail = patchPeriod / size
+  const broad = regionPeriod / size
+  // Only the small lake rectangle is cached. Layers reuse the same lazy samples.
+  const wet = new Uint8Array(X_COUNT * Z_COUNT)
+  const distances = new Uint8Array(wet.length)
+  let waterline = NaN
+  const index = (x: number, z: number) => (z - Z_MIN) * X_COUNT + x - X_MIN
+  function distanceAt(x: number, z: number): number {
+    const at = index(x, z)
+    if (distances[at]) return distances[at] - 1
+    let nearest = SHORE_REACH
+    for (const { dx, dz, distance } of WET_OFFSETS) {
+      const sx = x + dx, sz = z + dz, sample = index(sx, sz)
+      if (wet[sample] === 0) wet[sample] = heightAt(sx * SHORE_CELL, sz * SHORE_CELL) < waterline - 0.08 ? 2 : 1
+      if (wet[sample] !== 2) continue
+      nearest = Math.round(distance)
+      break
+    }
+    distances[at] = nearest + 1
+    return nearest
+  }
+  return (x: number, z: number, y: number, sea: number, out: ShoreCover): void => {
+    const patch = pperlin(x * detail, z * detail, seed + 137, patchPeriod, patchPeriod)
+    const region = pperlin(x * broad, z * broad, seed + 211, regionPeriod, regionPeriod)
+    out.open = sierraShoreOpen(x, z)
+    out.turf = smoothstep(-0.25, 0.25, region * 0.56 + patch * 0.75)
+    out.bank = out.gravel = out.shoulder = 0
+    const height = y - sea
+    if (out.open || !(height >= SIERRA_SHINGLE_DRY && height < 11) ||
+        Math.abs(x) >= 169 || z <= -395 || z >= 13) return
+    if (sea !== waterline) {
+      waterline = sea
+      wet.fill(0)
+      distances.fill(0)
+    }
+    const gx = x / SHORE_CELL, gz = z / SHORE_CELL
+    const ix = Math.floor(gx), iz = Math.floor(gz)
+    const distance = lerp(
+      lerp(distanceAt(ix, iz), distanceAt(ix + 1, iz), gx - ix),
+      lerp(distanceAt(ix, iz + 1), distanceAt(ix + 1, iz + 1), gx - ix), gz - iz)
+    // Leave broken runs along the waterline and let the rooted cover widen uphill.
+    out.gravel = (1 - smoothstep(2, 11, distance)) * (1 - smoothstep(2, 5, height)) *
+      smoothstep(-0.12, 0.24, region * 0.8 - patch * 0.53)
+    out.bank = (1 - smoothstep(9, SHORE_REACH, distance)) * smoothstep(0.42, 1.25, height) *
+      (1 - smoothstep(7, 11, height))
+    // On the dry shoulders, broader runs survive the fine turf variation.
+    // Leave the lower shingle lip and the dry openings between drifts exposed.
+    const dryCrest = smoothstep(0.68, 1.28, height) * (1 - smoothstep(2.9, 5.4, height))
+    const run = smoothstep(-0.20, 0.32, region * 0.90 + patch * 0.35)
+    out.shoulder = out.bank * dryCrest * (0.30 + 0.70 * run) * (1 - smoothstep(0.19, 0.66, out.gravel))
+  }
+}

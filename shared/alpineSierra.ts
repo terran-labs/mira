@@ -1,0 +1,47 @@
+/**
+ * Apply only at creation. An older Alpine room or world code may omit the relief
+ * entirely and still describe valid ground under a saved player.
+ */
+export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.freeze({
+  'terrain.alpineAscent': 1,
+  'terrain.alpineRelief': 4,
+  'terrain.treeCover': 0.7,
+  'terrain.nightLife': 0,
+  'world.grottos': 0,
+  'water.thermalVents': 0,
+  'terrain.snowLine': 0.64,
+  // Keep the far shore above the horizon on a small planet.
+  'world.curve': 0.03,
+  'sun.timeOfDay': 9.2,
+  'sun.ambient': 0.48,
+  'sky.exposure': 0.26,
+  // Keep Alpine's own moon and occasional aurora over the divide.
+  'sky.neighbourWorlds': 0,
+  'weather.auroraFrequency': 0.06,
+  'sky.meteors': 0.2,
+  'weather.cloudCoverage': 0.15,
+  'weather.cloudDensity': 0.16,
+  'weather.cloudElevation': 0.8,
+  'weather.cloudScale': 0.00017,
+  // The atmospheric sky supplies both aerial extinction and the horizon veil.
+  // Keep most of the visible moisture down on the lake instead.
+  'weather.aerialRayleigh': 0.09,
+  'weather.aerialMie': 0.04,
+  'weather.fogDensity': 0.0001,
+  'weather.hazeDensity': 0.00034,
+  'weather.hazeHeight': 13,
+  'weather.fogBanks': 0.1,
+  'weather.fogBankHeight': 9,
+  'weather.fogCoast': 0.65,
+  'weather.fogValley': 0.2,
+  'weather.fogAllDay': 0.2,
+  'water.reflection': 0.6,
+  'water.waveHeight': 0.15,
+  'water.waveLength': 13,
+  'water.chop': 0.25,
+  'water.ripple': 0.8,
+  'water.shoreFoam': 0.04,
+  'water.shoreFade': 0.45,
+  'water.clarity': 19,
+  'water.scatter': 0.21,
+})

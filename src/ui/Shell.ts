@@ -19,7 +19,7 @@ import { markShaderReveal } from '../core/diagnosticShaders'
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
-import { canonicalNameSeed, canonicalSeed, publicRoomFor } from '../core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../weapons/Gear'
 import { GearSelector, type GearSource } from './gear/GearSelector'
@@ -98,7 +98,8 @@ import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
-import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
+import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
@@ -352,6 +353,8 @@ export interface CinematicCamera {
 export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
+  hasWorldToResume = false
+  selectedFreshAlpine = false
   onPreconnect?: (galaxyId: string) => void
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
@@ -1857,7 +1860,7 @@ export class Shell implements System {
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
       if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
-      if (id !== currentPlanet().id) this.applyGalaxyWorld(galaxyId, timeOfDay)
+      if (id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)) this.applyGalaxyWorld(galaxyId, timeOfDay)
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
     })
     return true
@@ -1865,7 +1868,7 @@ export class Shell implements System {
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
     if (this.dropping) return
     const id = galaxyId.split('~')[0]
-    const changed = id !== currentPlanet().id
+    const changed = id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
@@ -2003,7 +2006,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -2021,7 +2024,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed)
+    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -3371,7 +3374,7 @@ export class Shell implements System {
 
   private async enterClaimedPublicWorld(recipe: RecipeId, world: ClaimedPublicWorld): Promise<boolean> {
     const address = publicRoomAddress(world.room)
-    if (!address || createdPublicRoom(address)?.recipeId !== recipe || this.dropping) return false
+    if (!address || createdPublicRoom(address)?.recipeId !== recipe || this.dropping || this.savedEntering) return false
     const timeOfDay = this.lobbySolarHour(recipe)
     const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!this.started) {
@@ -3388,14 +3391,17 @@ export class Shell implements System {
         return entered
       }
       this.roomInput.value = address
-      applyPlanet(recipe, world.seed, { nameSeed: world.nameSeed, timeOfDay, source: 'preset' })
+      applyPlanet(recipe, world.seed, { nameSeed: world.nameSeed, timeOfDay, source: 'preset', fresh: true })
       this.begin()
       this.onPlay?.({ timeOfDay })
       entered = true
       return true
     }
-    if (flight) await this.descent(recipe, join, world.seed)
-    else {
+    if (flight) {
+      // The claim is a known new target. Borrow the globe for the flight, then restore its public map.
+      const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, world.seed, freshAlpineSettings(), address) : undefined
+      try { await this.descent(recipe, join, world.seed, recipe === 'alpine') } finally { release?.() }
+    } else {
       this.galaxy?.setSurfaceWorld(recipe)
       await this.enterWithoutFlight(join, true)
     }
@@ -3547,7 +3553,7 @@ export class Shell implements System {
         ? this.galaxyWorldKeys.get(privateId) : this.galaxyChips.get(privateId)
       this.showPlanetDetails({
         id: privateId, recipe, name: `Your ${planetLabelText(world).name}`, opener,
-        enter: () => this.onPrivateTwin?.(recipe, twinWorldCode(recipe, world.seed, world.nameSeed)),
+        enter: () => this.onPrivateTwin?.(recipe, freshAlpineWorldCode(twinWorldCode(recipe, world.seed, world.nameSeed))),
       })
     }
   }
@@ -4548,7 +4554,7 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed?: number): void {
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
     const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
@@ -4556,18 +4562,24 @@ export class Shell implements System {
     const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
-    if (targetId === currentPlanet().id && targetSeed === worldSeed.value) return
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) return
     const recipe = planetById(targetId)
     if (!recipe) return
+    const leavingAlpine = hasAlpineWorldSettings()
     const target = { ...currentTerrainSettings() } as Record<keyof TerrainSettings, number>
     for (const [field, param] of Object.entries(TERRAIN_PARAMS) as [keyof TerrainSettings, Param<number>][]) {
       const id = param.def.id
-      if (recipeKeys.has(id)) {
-        const value = recipe.values[id]
+      if (recipeKeys.has(id) || ((sierra || leavingAlpine) && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id))) {
+        const value = (sierra ? ALPINE_SIERRA_SETTINGS[id] : undefined) ?? recipe.values[id]
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+  }
+
+  private isFreshAlpineSelection(galaxyId: string): boolean {
+    return galaxyId.split('~')[0] === 'alpine' && !this.started && !this.invited && !this.savedEntering
+      && !this.hasWorldToResume && (isDefaultRoom(this.room) || isNamedWorldRoom(this.room))
   }
 
   /**
@@ -4576,7 +4588,10 @@ export class Shell implements System {
    */
   private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): void {
     const world = this.galaxyWorlds.find(w => w.id === galaxyId)
+    const fresh = this.isFreshAlpineSelection(galaxyId)
+    this.selectedFreshAlpine = fresh
     applyPlanet(galaxyId.split('~')[0], world?.seed, {
+      fresh,
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
       ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     })

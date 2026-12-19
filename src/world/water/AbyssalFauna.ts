@@ -132,7 +132,7 @@ export const waterAbyssalGlow = defineParam({
 })
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
-export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt'>
+export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea'>
 export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
@@ -244,6 +244,7 @@ const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.
  * oases, rivers, perched pools, and spring cavern pools when the terrain distinguishes bodies.
  */
 export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean {
+  if (water.isFreshwaterSea?.()) return false
   if (water.liquidBodyAt) {
     const body = water.liquidBodyAt(x, z)
     return Boolean(body && body.kind === 'sea' && body.liquid === 'water' && !body.frozen)
@@ -1226,11 +1227,13 @@ export class AbyssalFauna {
   private jelliesWarmed = false
   private lastMapKey = ''
   private lastLookIdx = -1
+  private freshWater = false
 
   get meshes(): readonly Batch[] { return this.meshList }
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
+    if (this.terrain.isFreshwaterSea?.()) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
     if (hasMarsOceans({ look: this.lastLookIdx, marsOceans: terrainMarsOceans.value })) return false
     return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
@@ -1241,9 +1244,18 @@ export class AbyssalFauna {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
     const lookIdx = this.terrain.lookIndex?.() ?? 0
-    if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx) {
+    const freshWater = !!this.terrain.isFreshwaterSea?.()
+    if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx || freshWater !== this.freshWater) {
       this.lastMapKey = mapKey; this.lastLookIdx = lookIdx
       this.sinceKey = 0.4; this.field.clear(lookIdx)
+      this.freshWater = freshWater
+    }
+    if (freshWater) {
+      for (const mesh of this.meshList) {
+        mesh.geometry.instanceCount = 0
+        mesh.visible = false
+      }
+      return
     }
     if (this.sinceKey > 0) this.sinceKey -= Math.max(0, dt)
     // Minimal draws none; Low half. Above that the slider alone decides.

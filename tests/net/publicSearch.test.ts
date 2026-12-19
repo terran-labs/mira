@@ -10,7 +10,7 @@ import { emptyInputLike } from './helpers'
 function connected(room: Room, name: string, resume?: string): Peer {
   const peer: Peer = { send() {}, close() {} }
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, name, params: {}, resume }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, alpineRelief4: true, name, params: {}, resume }))
   return peer
 }
 

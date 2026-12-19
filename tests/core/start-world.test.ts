@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { applyStartWorld } from '../../src/core/startWorld'
-import { params, worldNameSeed, worldSeed } from '../../shared/params'
+import { applyStartWorld, resumesLegacyAlpineHost } from '../../src/core/startWorld'
+import { params, voiceVolume, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
-import { currentPlanet } from '../../src/world/planets'
+import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { proposesNamedAlpine } from '../../src/core/publicWorlds'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -12,6 +15,145 @@ const session = (seed: number, extra: Partial<ResumeSnapshot> = {}): Pick<Storag
     colors: { body: '#123456', accent: '#abcdef' }, p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
     wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10, ...extra,
   }),
+})
+
+describe('ordinary Alpine world version', () => {
+  const defaults = params.snapshot('world')
+  afterEach(() => params.applySnapshot(defaults, 'preset'))
+
+  it('opens bare Alpine on the canonical seed with registered curvature and a normal day', () => {
+    applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
+    params.set('sun.dayLength', 0, 'preset')
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    expect(worldSeed.value).toBe(canonicalSeed('alpine'))
+    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    expect(params.get('world.curve')?.value).toBe(ALPINE_SIERRA_SETTINGS['world.curve'])
+    expect(params.get('sun.dayLength')?.value).toBe(params.get('sun.dayLength')?.def.default)
+    expect(params.get('sun.dayLength')?.value).not.toBe(0)
+  })
+
+  it('keeps sparse legacy host defaults when bare Alpine reopens the same room', () => {
+    const seed = canonicalSeed('alpine')
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    const saved = session(seed, { room: 'public-alpine', world: { 'world.seed': seed, 'terrain.kind': 2 } })
+    expect(applyStartWorld(new URLSearchParams('planet=alpine'), saved).source).toBe('resume')
+    expect(params.get('terrain.alpineRelief')?.value).toBe(0)
+    expect(params.get('terrain.treeCover')?.value).toBe(0)
+    expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
+    expect(params.get('sun.timeOfDay')?.value).toBe(10)
+    expect(resumesLegacyAlpineHost('public-alpine#1', seed)).toBe(true)
+    expect(resumesLegacyAlpineHost('public-alpine#2', seed)).toBe(false)
+    expect(resumesLegacyAlpineHost('public-alpine', seed + 1)).toBe(false)
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    expect(resumesLegacyAlpineHost('public-alpine', seed)).toBe(false)
+  })
+
+  it.each([undefined, 0, 1])('restores saved Alpine neighbour visibility (%s) after a fresh Sierra preview', visibility => {
+    const seed = canonicalSeed('alpine')
+    const key = 'sky.neighbourWorlds'
+    applyStartWorld(new URLSearchParams('planet=alpine'), none)
+    expect(params.get(key)?.value).toBe(0)
+    const world: ResumeSnapshot['world'] = { 'world.seed': seed, 'terrain.kind': 2 }
+    if (visibility !== undefined) world[key] = visibility
+    const saved = session(seed, { room: 'public-alpine', world })
+    expect(applyStartWorld(new URLSearchParams('planet=alpine'), saved).source).toBe('resume')
+    expect(params.get(key)?.value).toBe(visibility ?? 1)
+  })
+
+  it.each([1, 373048, 82341])('selects Sierra for fresh seeded Alpine %i and writes an explicit share', seed => {
+    applyStartWorld(new URLSearchParams({ planet: 'alpine', seed: String(seed) }), none)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)
+    expect(worldSeed.value).toBe(seed)
+    const world = encodeWorld()
+    expect(world).toContain('terrain.alpineRelief=4')
+    params.set('sun.dayLength', 0, 'preset')
+    applyPlanet('desert', 81, { source: 'preset' })
+    expect(params.get('sun.dayLength')?.value).toBe(params.get('sun.dayLength')?.def.default)
+    const desert = planetById('desert')!
+    for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
+      const p = params.get(id)!
+      expect(p.value).toBe(desert.values[id] ?? p.def.default)
+    }
+    applyStartWorld(new URLSearchParams({ world }), none)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    expect(worldSeed.value).toBe(seed)
+  })
+
+  it('proposes Sierra for an unversioned named entry and keeps explicit world links historical', () => {
+    const room = 'snowline-friends'
+    const query = new URLSearchParams({ room, planet: 'alpine' })
+    expect(applyStartWorld(query, none, () => 82341).freshAlpineSelection).toBe(true)
+    expect(worldSeed.value).toBe(82341)
+    expect(params.snapshot('world')).toMatchObject(ALPINE_SIERRA_SETTINGS)
+
+    query.set('world', 'alpine.82341')
+    expect(applyStartWorld(query, none).freshAlpineSelection).toBe(false)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(0)
+    expect(worldSeed.value).toBe(82341)
+  })
+
+  it.each(['planet=alpine', 'planet=alpine&room=snowline-friends', 'planet=alpine&seed=82341'])('proposes Alpine for the final named Room after %s', entry => {
+    const { freshAlpineSelection } = applyStartWorld(new URLSearchParams(entry), none, () => 82341)
+    expect(proposesNamedAlpine('ridge-friends', currentPlanet().id, freshAlpineSelection)).toBe(true)
+    expect(proposesNamedAlpine('lobby', currentPlanet().id, freshAlpineSelection)).toBe(false)
+    expect(proposesNamedAlpine('p-abcdefghijklmnopqrstuv', currentPlanet().id, freshAlpineSelection)).toBe(false)
+    expect(proposesNamedAlpine('public-alpine#1', currentPlanet().id, freshAlpineSelection)).toBe(false)
+    expect(proposesNamedAlpine('ridge-friends', 'ice', freshAlpineSelection)).toBe(false)
+  })
+
+  it('resumes a named room before considering its Alpine proposal and restores sparse values', () => {
+    const room = 'snowline-friends', seed = 82341
+    applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), none, () => seed)
+    const legacy = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.look': 2 } })
+    expect(applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), legacy)).toMatchObject({
+      source: 'resume', freshAlpineSelection: false,
+    })
+    expect(params.snapshot('world')).toMatchObject({ 'terrain.kind': 2, 'terrain.alpineRelief': 0, 'world.seed': seed })
+    expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
+    const otherBiome = session(seed, { room, world: { 'world.seed': seed } })
+    expect(applyStartWorld(new URLSearchParams({ room, planet: 'alpine' }), otherBiome).freshAlpineSelection).toBe(false)
+    expect(currentPlanet().id).not.toBe('alpine')
+  })
+
+  it('clears Alpine world controls after a relief edit and preserves client preferences', () => {
+    const priorVolume = voiceVolume.value
+    try {
+      applyPlanet('alpine', 82341, { fresh: true, source: 'preset' })
+      params.set('terrain.alpineRelief', 3)
+      params.set(voiceVolume.def.id, .4)
+      const volume = voiceVolume.value
+      applyPlanet('desert', 81, { source: 'preset' })
+      const desert = planetById('desert')!
+      for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
+        const p = params.get(id)!
+        expect(p.value).toBe(desert.values[id] ?? p.def.default)
+      }
+      expect(voiceVolume.value).toBe(volume)
+    } finally { params.set(voiceVolume.def.id, priorVolume) }
+  })
+
+  it('preserves a manual non-recipe control when leaving a different mountain biome', () => {
+    applyPlanet('ice', 82341, { source: 'preset' })
+    params.set('world.curve', .5)
+    const curve = params.get('world.curve')?.value
+    applyPlanet('desert', 81, { source: 'preset' })
+    expect(params.get('world.curve')?.value).toBe(curve)
+  })
+
+  it('keeps matching sparse legacy saves and every explicit Ascent version', () => {
+    const room = 'p-abcdefghijklmnopqrstuv', seed = 82341
+    for (const version of [undefined, 0, 1, 2, 3]) {
+      applyPlanet('alpine', seed, { fresh: true, source: 'preset' })
+      const world = `alpine.${seed}${version === undefined ? '' : `~terrain.alpineRelief=${version}`}`
+      const storage = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2 } })
+      expect(applyStartWorld(new URLSearchParams({ room, world }), storage).source).toBe('resume')
+      expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
+    }
+    const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
+    applyStartWorld(new URLSearchParams({ room, world: twin }), none)
+    expect(worldNameSeed.value).toBe(91)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+  })
 })
 const none: Pick<Storage, 'getItem'> = { getItem: () => null }
 afterEach(() => { params.set(worldSeed.def.id, 1); params.set(worldNameSeed.def.id, 0) })

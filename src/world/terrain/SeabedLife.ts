@@ -48,6 +48,7 @@ import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
+import { isGlacialBasin } from './sierraBasin'
 
 /** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
@@ -387,6 +388,7 @@ export function buildSeabedLifeLayout(
   const weedSeed = subSeed(data.seed, 95)
   const lanternSeed = subSeed(data.seed, 97)
   const look = Math.round(data.settings.look)
+  const freshWater = isGlacialBasin(data)
   const tropical = look === 3
   const iceLook = look === 4
 
@@ -467,6 +469,9 @@ export function buildSeabedLifeLayout(
           }
         }
       }
+
+      // The basin keeps low grass and cobbles. The remaining anchored species are marine.
+      if (freshWater) continue
 
       // Exotic alien seaweeds (spiraling whips and scalloped lace fans, depth 1.2..24 m)
       if (seaweed.length < MAX_SEAWEED && depth >= 1.2 && depth <= 24 && slopeDiff < 0.48) {
@@ -653,7 +658,7 @@ export function buildSeabedLifeLayout(
     seaweed: seaweed.filter(p => reserve(p.x, p.z, p.scaleXZ, 'seaweed')),
     lanterns: lanterns.filter(p => reserve(p.x, p.z, p.scaleXZ, 'lantern')),
     grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
-    vents: ventsOn ? placeThermalVents(data, s, sea, occupancy) : [],
+    vents: ventsOn && !freshWater ? placeThermalVents(data, s, sea, occupancy) : [],
   }
 }
 
@@ -2193,7 +2198,9 @@ export class SeabedLife implements System {
 
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
     const invWorldSizeU = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => 1 / this.worldSizeVal)
-    const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
+    // Grass and fish keep their natural colours. The sea's emission returns on world changes.
+    const marineGlowScale = () => isGlacialBasin(sampler.data) ? 0 : Math.max(0, Math.min(2, waterKelpGlow.value))
+    const kelpGlowU = uniform(marineGlowScale()).setGroup(renderGroup).onRenderUpdate(marineGlowScale)
     // Where the full kelp form starts and finishes its way to the plain one (metres from the
     // camera), and 1 while water.kelpMorph is on. Off, the full form is drawn as it always was.
     const kelpMorphAt = new THREE.Vector3(0, 1, 0)
@@ -2886,7 +2893,12 @@ export class SeabedLife implements System {
     this.builtFrozen = frozen
 
     const layout = buildSeabedLifeLayout(data, sea, seaKind, frozen, true)
+    const hadVents = this.sites.length > 0
     this.sites = layout.vents
+    if (hadVents && !this.sites.length && this.camera) {
+      this.chimneys.update(this.sites, this.camera.position, this.sampler, false)
+      this.ventFauna.update(this.sites, this.camera.position, this.sampler, sea, false)
+    }
     this.cobbleCount = layout.cobbles.length
     this.grassCount = layout.grass.length
     this.kelp = layout.kelp

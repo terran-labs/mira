@@ -81,8 +81,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
     },
   },
   {
-    id: 'alpine', label: BIOME_NAMES[2], centre: 'A snow peak with a tarn at its summit',
-    blurb: 'Pine forest and granite ranges under a snow peak, in a cold blue sea.',
+    id: 'alpine', label: BIOME_NAMES[2], centre: 'A glacial lake below granite cliffs',
+    blurb: 'Fir groves line the lake. Above the meadows, snow holds in the cracks of the granite walls.',
     swatch: [0x5f8a3a, 0x1c5f9a], body: { size: 1.0, heat: 0.4, density: 2.8 },
     values: {
       ...planetWeather('alpine'),
