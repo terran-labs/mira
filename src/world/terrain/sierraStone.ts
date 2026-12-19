@@ -194,7 +194,9 @@ export function sierraLandColour(
     ? mix(mix(color(0x50583d), color(0x5a6046), mottled), color(0x86795d), pale.mul(warmLight.mul(0.31).add(0.66)))
       .mul(float(1).add(soilTone).sub(dark.mul(0.48)))
     : mix(color(0x273d1e), color(0x838347), mottled).mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
-  const granite = mix(color(granitic ? 0x90867a : 0x464a50), color(granitic ? 0xcfc1aa : 0xcabfae), stone.x)
+  // #762: granite reflects about 0.25 to 0.35 of light. The earlier 0.55 bleached under a
+  // morning sun on the walls that face it.
+  const granite = mix(color(granitic ? 0x5e5952 : 0x464a50), color(granitic ? 0x9f9686 : 0xcabfae), stone.x)
     .mul(mix(vec3(1), granitic ? vec3(0.26, 0.26, 0.27) : vec3(0.21, 0.26, 0.32), stone.y))
   const dryGranite = granitic && sunward
     ? granite.mul(mix(vec3(1), vec3(1.16, 1.05, 0.88), sunward))
