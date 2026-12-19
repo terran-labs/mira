@@ -264,7 +264,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Mips average coverage away; give it back so a far crown stays solid.
   material.opacityNode = Fn(() => {
     If(fade.lessThan(ditherThreshold()), () => { Discard() })
-    return colorTex.a.mul(float(1).add(level.mul(0.35)))
+    return colorTex.a.mul(float(1).add(level.mul(0.15)))
   })()
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   material.alphaToCoverage = true
