@@ -53,10 +53,12 @@ import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
-import { hash2, phash2, pperlin, smoothstep } from './noise'
+import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
+import { zoneTop } from './elevationZones'
+import { alpineRevision } from './settings'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
-import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
+import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraZoneSite, type SierraZoneSite } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { prepareSierraRootContacts, shadeSierraContacts } from './sierraFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './sierraShore'
@@ -174,6 +176,51 @@ function roadDistAt(data: HeightSampler['data'], wx: number, wz: number, half = 
   return a + (b - a) * tz
 }
 
+/**
+ * Ground cover by height zone on revised Alpine worlds (#762): full in the valley and montane bands,
+ * thinning through the subalpine, a little left in sheltered spots at the tree limit, none on the
+ * rock band or the snow. The zones are the trees' own (elevationZones.ts, sierraZoneSite).
+ */
+export function zoneCoverShare(site: Pick<SierraZoneSite, 'point' | 'shelter'>): number {
+  const { zone, within } = site.point
+  switch (zone) {
+    case 'valley': case 'montane': return 1
+    case 'subalpine': return 1 - 0.6 * within
+    case 'treeLimit': return 0.35 * (1 - within) * (0.7 + 0.6 * smoothstep(0.1, 0.6, site.shelter))
+    default: return 0
+  }
+}
+
+/**
+ * zoneCoverShare over a world, sampled on an 8 m lattice and blended between its corners, so
+ * every layer's cells share a few lattice samples instead of each sampling the slope ring.
+ */
+export function zoneCoverField(data: TerrainData, heightAt: (x: number, z: number) => number): (x: number, z: number) => number {
+  const top = zoneTop(data)
+  const maskSeed = subSeed(data.seed, 71)
+  const cells = Math.max(1, Math.round(data.size / 8))
+  const spacing = data.size / cells, half = data.size * 0.5
+  const cache = new Map<number, number>()
+  const at = (ix: number, iz: number): number => {
+    ix = ((ix % cells) + cells) % cells; iz = ((iz % cells) + cells) % cells
+    const key = iz * cells + ix
+    let v = cache.get(key)
+    if (v === undefined) {
+      const x = ix * spacing - half, z = iz * spacing - half
+      v = zoneCoverShare(sierraZoneSite(heightAt, x, heightAt(x, z), z, top, maskSeed))
+      if (cache.size >= 16384) cache.clear()
+      cache.set(key, v)
+    }
+    return v
+  }
+  return (x: number, z: number): number => {
+    const fx = (wrapCoord(x, data.size) + half) / spacing, fz = (wrapCoord(z, data.size) + half) / spacing
+    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
+    const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1)
+    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz
+  }
+}
+
 /** Plants count as near a river, pool or shore within this many metres of its edge. */
 const FLOW_REACH = 35
 const INV_FLOW_REACH = 1 / FLOW_REACH
@@ -281,11 +328,11 @@ export const coverFlowers = defineParam({ id: 'cover.flowers', label: 'Flower de
 export const coverBend = defineParam({ id: 'cover.bend', label: 'Grass bends under vehicles', group: 'Graphics', scope: 'client', default: true })
 export const coverNightLife = defineParam({ id: 'cover.nightLife', label: 'Fireflies and spores', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 /**
- * Share of the undergrowth (ferns, low shrubs and forest litter, LayerSpec.undergrowth) that is
+ * Share of the undergrowth (ferns, low shrubs, rushes, short sward and forest litter, LayerSpec.undergrowth) that is
  * planted, on top of the flowers row. A row of PRESET_TABLE in core/quality.ts by level; only the
  * glacial Alpine lake grows undergrowth today, so every other world is untouched by it.
  */
-export const coverUndergrowth = defineParam({ id: 'cover.undergrowth', label: 'Ferns, shrubs and litter', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+export const coverUndergrowth = defineParam({ id: 'cover.undergrowth', label: 'Ferns, shrubs, short sward and litter', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 
 /** The glacial Alpine lake's open meadow grass (#762): 0 leaves only the bank turf, 1 a full sward. */
 export const sierraMeadowGrass = defineParam({
@@ -873,6 +920,8 @@ class Layer {
   private readonly sierra: boolean
   private readonly glacialGrass: boolean
   private readonly glacialStone: boolean
+  /** On the glacial lake, cover may grow on steeper banks than elsewhere. */
+  private readonly glacialSlope: boolean
   // What each slot holds, by slot. Only slots where something grows are copied to the
   // instance attributes, so empty cells cost nothing to draw: most layers are sparse.
   private readonly slotOrigin: Float32Array
@@ -970,6 +1019,7 @@ class Layer {
     const glacial = isGlacialBasin(sampler.data)
     this.glacialGrass = this.kind === 'grass' && glacial
     this.glacialStone = spec.forestFloor === 'stone' && glacial
+    this.glacialSlope = glacial && !spec.motes && spec.forestFloor !== 'stone' && spec.forestFloor !== 'litter'
     const count = spec.n * spec.n
     this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
     this.slotOrigin = new Float32Array(count * 3)
@@ -1744,7 +1794,8 @@ class Layer {
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     const dryMargin = this.glacialStone ? SIERRA_SHINGLE_DRY : this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN
-    if (y < sea + dryMargin || y > this.maxHeight || UP.y < 0.84) return false
+    // The lake's banks and headlands carry turf, sedge and rushes on slopes to about 50 degrees (#762).
+    if (y < sea + dryMargin || y > this.maxHeight || UP.y < (this.glacialSlope ? 0.64 : 0.84)) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
@@ -2990,6 +3041,8 @@ export class GroundCover implements System {
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const shoreField = glacial ? makeSierraShoreField(data.size, seed, this.heightAtBound) : null
     const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
+    // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
+    const zoneCover = glacial && alpineRevision(data.settings) >= 1 ? zoneCoverField(data, this.heightAtBound) : null
     const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     // Undergrowth drifts (#762): runs some fifteen to thirty metres long with open gaps between,
     // so the banks keep ways down to the water for animals and vehicles.
@@ -2997,6 +3050,15 @@ export class GroundCover implements System {
     const driftScale = driftPeriod / data.size
     const meadowGrass = sierraMeadowGrass.value
     const underAmount = sierraUndergrowth.value
+    // Sward patches (#762): a six-metre field shared by the short sward and the taller clumps, so
+    // grass gathers into continuous patches with bare soil only between some of them.
+    const swardPeriod = Math.max(1, Math.round(data.size / 6))
+    const swardScale = swardPeriod / data.size
+    const swardPatch = (x: number, z: number) => {
+      const broad = pperlin(x * swardScale, z * swardScale, data.seed + 763, swardPeriod, swardPeriod)
+      const fine = pperlin(x * swardScale * 3, z * swardScale * 3, data.seed + 764, swardPeriod * 3, swardPeriod * 3)
+      return broad + 0.35 * fine
+    }
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
@@ -3015,10 +3077,25 @@ export class GroundCover implements System {
       const growForestFloor = shoreField && !spec.motes
         ? (ground: Ground, hash: number, plant: Plant): number => {
             const x = wrapCoord(ground.x, data.size), z = wrapCoord(ground.z, data.size)
+            if (zoneCover && spec.forestFloor !== 'stone') {
+              const share = zoneCover(x, z)
+              if (share <= 0 || (share < 1 && ((hash2(Math.floor(x * 5), Math.floor(z * 5), data.seed + 919) >>> 4) & 1023) / 1023 >= share)) return 0
+            }
             const sea = this.plantedSierraSea ?? worldLavaAltitude.value
             shoreField(x, z, ground.y, sea, shore)
             forestFloor?.(x, z, floor)
             const pick = unit(hash, 11)
+            if (spec.forestFloor === 'sward') {
+              if (shore.open || shore.gravel > 0.4) return 0
+              const patch = swardPatch(x, z)
+              const cover = smoothstep(-0.32, 0.05, patch) * (0.7 + 0.3 * smoothstep(0.05, 0.35, patch))
+              const chance = Math.min(0.95, meadowGrass * underAmount * floor.soil * cover * (1 - 0.6 * smoothstep(0.45, 0.85, floor.shelter))
+                * (1 - shore.gravel))
+              if (unit(hash, 22) >= chance) return 0
+              plant.scale = (0.75 + 0.5 * unit(hash, 2)) * (0.7 + 0.3 * cover)
+              setTint(plant, floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.18, hash)
+              return 0
+            }
             if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {
               if (shore.open || shore.gravel > 0.7) return 0
               if (spec.forestFloor === 'litter') {
@@ -3045,14 +3122,17 @@ export class GroundCover implements System {
               // the damp lee of a stand and on the bank between.
               const wetEdge = bank * (1 - smoothstep(0.9, 2.6, ground.y - sea))
               const roll = unit(hash, 6)
-              const shape = roll < 0.75 * wetEdge ? 2 : roll < 0.18 + 0.42 * floor.dry + 0.3 * shore.shoulder ? 1 : 0
+              // Dwarf willow on the bank's dry shoulders and the headlands above the rushes.
+              const willowBank = bank * smoothstep(0.8, 1.6, ground.y - sea) * (1 - smoothstep(5, 8, ground.y - sea))
+              const shape = roll < 0.75 * wetEdge ? 2 : roll < 0.75 * wetEdge + 0.35 * willowBank ? 3
+                : roll < 0.18 + 0.42 * floor.dry + 0.3 * shore.shoulder ? 1 : 0
               if (shape !== 2 && shore.gravel > 0.35) return 0
               plant.shape = shape
               const r = unit(hash, 2)
-              const scale = shape === 1 ? 0.95 + 0.35 * r : shape === 2 ? 0.95 + 0.4 * r : 0.95 + 0.45 * r * (0.6 + 0.4 * Math.max(edge, bank))
+              const scale = shape === 1 || shape === 3 ? 0.95 + 0.35 * r : shape === 2 ? 0.95 + 0.4 * r : 0.95 + 0.45 * r * (0.6 + 0.4 * Math.max(edge, bank))
               if (!sierraDryFootprint(this.heightAtBound, x, z, (shape === 2 ? 0.2 : 0.42) * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
-              setTint(plant, shape === 1 ? (floor.dry > 0.55 ? 0xf2ead2 : 0xe4ecd4) : shape === 2 ? 0xeeeedc
+              setTint(plant, shape === 3 ? 0xeef0e6 : shape === 1 ? (floor.dry > 0.55 ? 0xf2ead2 : 0xe4ecd4) : shape === 2 ? 0xeeeedc
                 : floor.dry > 0.5 ? 0xf0ecca : 0xe6f2d8, 0.16, hash)
               return 0
             }
@@ -3096,6 +3176,8 @@ export class GroundCover implements System {
             // onto shingle, under the crowns and over granite. The launch lane stays short.
             const sward = shore.open ? 0 : meadowGrass * floor.soil * (0.55 + 0.3 * floor.meadow + 0.15 * shore.turf)
               * (1 - 0.75 * shore.gravel) * (1 - 0.55 * smoothstep(0.35, 0.8, floor.shelter))
+              // Clumps rise out of the sward's patches, thickest in their hearts.
+              * (0.3 + 0.7 * smoothstep(-0.25, 0.2, swardPatch(x, z)))
             const grass = Math.max(sierraCover.grass, Math.min(0.92, sward))
             if (pick >= grass) return shade
             const heightRand = unit(hash, 2)
