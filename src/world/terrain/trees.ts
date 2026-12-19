@@ -37,7 +37,7 @@ import { sierraTreeGeometry } from './sierraTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
 import { ConiferForest, coniferDeepCrowns, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
-import { coniferMaterial } from './conifers/coniferMaterial'
+import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 
 /** Half the yaw that turns local +x (a krummholz's lean and flag) to the Alpine wind's downwind direction. */
@@ -540,7 +540,7 @@ export class Trees implements System {
   private coniferAtlasTexture?: THREE.DataTexture
   private atlasWorker?: Worker
   private finerAtlas?: AtlasLevels
-  private coniferMaterials?: [THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial]
+  private coniferMaterial?: THREE.MeshStandardNodeMaterial
   private shrubMaterial?: THREE.MeshStandardNodeMaterial
   private renderer?: () => THREE.WebGPURenderer | undefined
   /** Plants currently planted. */
@@ -832,15 +832,15 @@ export class Trees implements System {
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
     }
-    // Built once per tree system: a rebuild of the world reuses their pipelines.
-    if (!this.coniferMaterials) {
-      const material = coniferMaterial(this.coniferAtlasTexture), midMaterial = coniferMaterial(this.coniferAtlasTexture)
+    // Built once per tree system: a rebuild of the world reuses its pipeline. One material for
+    // hero and mid trees (the impostor fade inside it); phones leave the bark bump out, at
+    // their pixel size it is invisible and it adds three texture reads.
+    if (!this.coniferMaterial) {
+      const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
       prepare(material)
-      prepare(midMaterial)
-      midMaterial.name = 'Conifer sprays (mid)'
-      this.coniferMaterials = [material, midMaterial]
+      this.coniferMaterial = material
     }
-    this.conifers = new ConiferForest(planted, data.size, ...this.coniferMaterials, !!coniferDeepCrowns.value)
+    this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
@@ -850,7 +850,8 @@ export class Trees implements System {
   private shrubMaterialFor(): THREE.MeshStandardNodeMaterial {
     if (!this.shrubMaterial) {
       this.coniferAtlasTexture ??= this.paintConiferAtlas()
-      const material = coniferMaterial(this.coniferAtlasTexture)
+      // No bark relief: a 1.5 m willow's stems are too thin for it to show.
+      const material = coniferMaterial(this.coniferAtlasTexture, { relief: 0 })
       material.name = 'Bank shrub leaves'
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
@@ -1294,7 +1295,7 @@ export class Trees implements System {
     this.geometries.clear()
     this.material.dispose()
     this.glow.dispose()
-    for (const material of this.coniferMaterials ?? []) material.dispose()
+    this.coniferMaterial?.dispose()
     this.shrubMaterial?.dispose()
     this.coniferAtlasTexture?.dispose()
     this.atlasWorker?.terminate()

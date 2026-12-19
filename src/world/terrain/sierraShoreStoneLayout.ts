@@ -230,7 +230,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   }
 
   /** A shore cluster: a primary boulder at the waterline, companions, stones out in the shallows and a cobble apron. */
-  function cluster(x: number, z: number, key: number, strength: number): boolean {
+  /** `big`: one of a few seeded groups of three or four large stones, each 2.5 to 4 m across. */
+  function cluster(x: number, z: number, key: number, strength: number, big = false): boolean {
     const form = hash2(key, 31, seed)
     const [wx, wz] = lakeward(x, z)
     const tx = -wz, tz = wx
@@ -246,15 +247,16 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     }
     if (!primary) return false
     // Companions lean against the primary, mostly along the bank.
-    const companions = 1 + (unit(form, 8) < 0.45 ? 1 : 0)
+    const companions = big ? 2 + (unit(form, 8) < 0.5 ? 1 : 0) : 1 + (unit(form, 8) < 0.45 ? 1 : 0)
     let planted = 0
-    for (let i = 0; i < 14 && planted < companions; i++) {
+    for (let i = 0; i < (big ? 24 : 14) && planted < companions; i++) {
       const bits = hash2(key, 100 + i, seed)
-      const cs = Math.max(0.45, s * lerp(0.35, 0.6, unit(bits, 2)))
+      const cs = big ? Math.max(0.95, s * lerp(0.8, 1.0, unit(bits, 2))) : Math.max(0.45, s * lerp(0.35, 0.6, unit(bits, 2)))
       const angle = Math.atan2(tz, tx) + (unit(bits, 12) < 0.5 ? 0 : Math.PI) + (unit(bits, 22) - 0.5) * 2.2
       const gap = primary.radius * 0.8 + cs * SHORE_STONE_REACH * lerp(0.6, 1.1, unit(bits, 17))
       if (boulder(primary.x + Math.cos(angle) * gap, primary.z + Math.sin(angle) * gap, cs, bits, 0.12 + 0.78 * unit(bits, 27))) planted++
     }
+    companionsPlanted = planted
     // Large stones up the dry bank behind the waterline: a cluster reads as half in the water
     // and half on the land, not as a rim of pebbles.
     // Every cluster sends one stone up the bank, a strong run sometimes two, so a bare turf
@@ -377,11 +379,16 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   // Groups, not a kerb: each group claims an open stretch of 15 to 40 m of bank round it, seeded,
   // with nothing else in it. Islet shores keep their groups a little closer.
   const centres = new SceneryOccupancy(size)
+  // A few groups per lake are three or four large stones together, seeded along the bank.
+  let bigGroups = 0, companionsPlanted = 0
   for (const site of [...shoreline].sort((p, q) => p.key - q.key)) {
     if (unit(site.key, 20) > 0.5 + 0.4 * site.strength) continue
     const open = lerp(15, 40, unit(hash2(site.key, 23, seed), 3)) * (site.strength > 0.9 ? 0.7 : 1)
     if (centres.overlaps(site.x, site.z, open * 0.5, 0)) continue
-    if (cluster(site.x, site.z, site.key, site.strength)) {
+    const big = bigGroups < 4 && unit(hash2(site.key, 29, seed), 5) < 0.16
+    if (cluster(site.x, site.z, site.key, site.strength, big)) {
+      // Counted only when it really is three or more large stones.
+      if (big && companionsPlanted >= 2) bigGroups++
       centres.register({ x: site.x, z: site.z, radius: open * 0.5, clearance: 0, category: 'shore-cluster' })
     }
   }
