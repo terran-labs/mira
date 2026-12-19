@@ -1,6 +1,6 @@
 import type { TerrainData, TerrainPass } from './generate'
 import { KIND_ALPINE } from './settings'
-import { makeGraniticRelief } from './sierraRelief'
+import { makeGlacialLandform, makeGraniticRelief } from './sierraRelief'
 
 export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
   return settings.kind === KIND_ALPINE && settings.alpineAscent === 1
@@ -8,6 +8,20 @@ export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
 }
 
 /** Only the new lake has freshwater ecology. Earlier worlds keep their solid scenery. */
+/** The Alpine world revision a world was made with (#762). Mirrors alpineRevision() from
+ * feature/762-elevation (src/world/terrain/settings.ts); replace this with that helper when
+ * the branches meet. 0 is every world made before the setting, and keeps its heights. */
+export function sierraRevision(settings: object): number {
+  const r = Number((settings as { alpineRevision?: unknown }).alpineRevision ?? 0)
+  return Number.isFinite(r) ? Math.max(0, Math.round(r)) : 0
+}
+
+/** Revision 1 replaces everything outside the lake, its shore and the arrival shelf with
+ * the glacial landform. Smaller tiles than the 2048 m default keep the earlier relief. */
+export function isGlacialLandform(data: Pick<TerrainData, 'settings' | 'size'>): boolean {
+  return isGlacialBasin(data) && sierraRevision(data.settings) >= 1 && data.size >= 2048
+}
+
 export function isGlacialBasin(data: Pick<TerrainData, 'settings'>): boolean {
   return data.settings.alpineRelief === 4 && isSierra(data)
 }
@@ -157,7 +171,7 @@ function makeInletRibs(seed: number, cell: number) {
 }
 
 /** Base valley profile before pad grading, inlet ribs and the outer divide blend. */
-function makeSierraBasinShape(seed: number, glacial: boolean) {
+function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, wet = { inside: 0 }) {
   const alternate = seed === 1
   // These are separate glacial basins. The alternate bends the high dividing
   // range northwest and breaks up its right wall into staggered buttresses.
@@ -209,13 +223,14 @@ function makeSierraBasinShape(seed: number, glacial: boolean) {
         moraine = lerp(h,-32, smooth(1.17,1.51,d))
       }
     }
+    wet.inside = inside
     if (inside > 0) {
       const bed = Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
         - smooth(0, 8, inside) * noise(x * 0.12, z * 0.12, seed + 9) * 0.65)
       return glacial ? skerryHeight(x, z, seed, bed) : bed
     }
     const shoreY = Math.max(moraine,lerp(-inside * 0.105, valleyY, smooth(1.2, 24, -inside)))
-    if (launchDistance <= 120) return shoreY
+    if (launchDistance <= 120 || rockless) return shoreY
     let upper = Math.max(0, cirqueHeight(x, z, seed, alternate))
     for (const peak of peaks) {
       const dx = x - peak.x, dz = z - peak.z
@@ -253,10 +268,14 @@ export const sierraBasinPass: TerrainPass = {
   run(data) {
     const { size, resolution: n, cell, layout, heights } = data
     const glacial = isGlacialBasin(data)
-    const shape = makeSierraBasinShape(data.seed, glacial)
+    const landform = isGlacialLandform(data)
+    const wet = { inside: 0 }
+    const shape = makeSierraBasinShape(data.seed, glacial, landform, wet)
     const inletRibs = glacial ? makeInletRibs(data.seed, cell) : null
     const half = size / 2
-    const relief = data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
+    const relief = !landform && data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
+    const rock = landform ? makeGlacialLandform(data.seed) : null
+    const stretch = half / 1024
     const start = Math.min(346, half * 0.52)
     const scale = Math.max(1, 2650 / half)
     const pad = {x:0, z:24, dirX:0, dirZ:1}
@@ -286,7 +305,20 @@ export const sierraBasinPass: TerrainPass = {
         // shelf. The isolated rock uses its own profile within the lake.
         const useRelief = relief ? smooth(0, 85, Math.max(Math.abs(x) - 170, -z - 380, z - 85)) : 0
         let y: number
-        if (relief && useRelief === 1) {
+        if (rock) {
+          // The lake, its shore and the arrival shelf keep the basin's own ground. The
+          // floor beyond eases to a periodic meadow so the tile's seam stays exact.
+          const core = norm(x, (z + 160) * .75)
+          const far = 6 + 16 * noise((x / half + 1) * 4, (z / half + 1) * 4, data.seed + 77, 8)
+          let floor = far, keep = 1
+          if (core < 520) {
+            const near = shape(x, z)
+            const t = smooth(330, 520, core)
+            floor = lerp(near, far, t)
+            keep = lerp(smooth(2, 30, -wet.inside), 1, t) * smooth(58, 140, norm(x, z - pad.z))
+          }
+          y = floor + rock(x / stretch, z / stretch) * keep
+        } else if (relief && useRelief === 1) {
           y = relief(x, z)
         } else {
           y = sample(x,z)
